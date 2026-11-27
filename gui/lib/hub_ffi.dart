@@ -1,10 +1,11 @@
-// The hub inside the app (iOS): rust/hub-ffi, statically linked, over dart:ffi. The same JSON lines as rapp-hub's
+// The hub inside the app (iOS: rust/hub-ffi, statically linked; Android: inside librapp_android.so), over dart:ffi. The same JSON lines as rapp-hub's
 // stdin/stdout (rust/hub-ffi/include/rapp_hub.h).
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 
 import 'hub_client.dart';
 
@@ -21,29 +22,58 @@ typedef _FreeD = void Function(Pointer<Utf8>);
 typedef _StopC = Void Function();
 typedef _StopD = void Function();
 
-/// The four C functions, looked up in the app binary itself.
-class _Lib {
-  _Lib()
-      : start = _process.lookupFunction<_StartC, _StartD>('rapp_hub_start'),
-        send = _process.lookupFunction<_SendC, _SendD>('rapp_hub_send'),
-        free = _process.lookupFunction<_FreeC, _FreeD>('rapp_hub_free_line'),
-        stop = _process.lookupFunction<_StopC, _StopD>('rapp_hub_stop');
+/// The [HubException] text for a non-zero rapp_hub_start result.
+@visibleForTesting
+String hubStartError(int rc) => switch (rc) {
+      -1 => 'hub 已经在运行',
+      -2 => 'hub 的参数不对',
+      -4 => 'hub 内部出错（-4）',
+      _ => 'hub 起不来（$rc）',
+    };
 
-  static final _process = DynamicLibrary.process();
+/// The [HubException] text for a non-zero rapp_hub_send result.
+@visibleForTesting
+String hubSendError(int rc) => switch (rc) {
+      -1 || -3 => 'hub 已退出',
+      -4 => 'hub 内部出错（-4）',
+      _ => 'hub 不收这一行（$rc）',
+    };
+
+/// The app binary itself (iOS, statically linked) when [library] is null, else that shared library (Android:
+/// `librapp_android.so`). Throws [HubException] naming the library when it cannot be opened.
+DynamicLibrary _open(String? library) {
+  if (library == null) return DynamicLibrary.process();
+  try {
+    return DynamicLibrary.open(library);
+  } on ArgumentError catch (e) {
+    throw HubException('打不开 $library：${e.message}');
+  }
+}
+
+/// The four C functions.
+class _Lib {
+  _Lib(DynamicLibrary lib)
+      : start = lib.lookupFunction<_StartC, _StartD>('rapp_hub_start'),
+        send = lib.lookupFunction<_SendC, _SendD>('rapp_hub_send'),
+        free = lib.lookupFunction<_FreeC, _FreeD>('rapp_hub_free_line'),
+        stop = lib.lookupFunction<_StopC, _StopD>('rapp_hub_stop');
+
   final _StartD start;
   final _SendD send;
   final _FreeD free;
   final _StopD stop;
 }
 
-/// rapp_hub_stop waits up to 2 s for the hub to end: off the UI isolate.
-Future<void> _stopOffThread() =>
-    Isolate.run(() => DynamicLibrary.process().lookupFunction<_StopC, _StopD>('rapp_hub_stop')());
+/// rapp_hub_stop waits up to 2 s for the hub to end: off the UI isolate. The library goes by name: a
+/// [DynamicLibrary] cannot be sent to another isolate.
+Future<void> _stopOffThread(String? library) =>
+    Isolate.run(() => _open(library).lookupFunction<_StopC, _StopD>('rapp_hub_stop')());
 
 class FfiHubTransport implements HubTransport {
-  FfiHubTransport._(this._lib);
+  FfiHubTransport._(this._lib, this._library);
 
   final _Lib _lib;
+  final String? _library;
   final _lines = StreamController<String>();
   late final NativeCallable<_OnLineC> _onLine;
   bool _stopping = false;
@@ -51,20 +81,17 @@ class FfiHubTransport implements HubTransport {
   @override
   Stream<String> get lines => _lines.stream;
 
-  /// Starts the hub with [home] (the data root's `local/`), its log in [logDir], introducing itself as [name].
-  /// Throws [HubException] when it cannot start.
-  static FfiHubTransport start({required String home, required String logDir, required String name}) {
-    final t = FfiHubTransport._(_Lib());
+  /// Starts the hub with [home] (the data root's `local/`), its log in [logDir], introducing itself as [name];
+  /// the functions are in [library] (null: the app binary). Throws [HubException] when it cannot start.
+  static FfiHubTransport start(
+      {required String home, required String logDir, required String name, String? library}) {
+    final t = FfiHubTransport._(_Lib(_open(library)), library);
     t._onLine = NativeCallable<_OnLineC>.listener(t._line);
     final rc = using((arena) => t._lib.start(home.toNativeUtf8(allocator: arena),
         logDir.toNativeUtf8(allocator: arena), name.toNativeUtf8(allocator: arena), t._onLine.nativeFunction));
     if (rc != 0) {
       t._onLine.close();
-      throw HubException(switch (rc) {
-        -1 => 'hub 已经在运行',
-        -2 => 'hub 的参数不对',
-        _ => 'hub 起不来（$rc）',
-      });
+      throw HubException(hubStartError(rc));
     }
     return t;
   }
@@ -77,7 +104,7 @@ class FfiHubTransport implements HubTransport {
       // Ended on its own: the slot stays taken (start -1, send -3) until rapp_hub_stop.
       if (!_stopping) {
         _stopping = true;
-        unawaited(_stopOffThread());
+        unawaited(_stopOffThread(_library));
       }
       return;
     }
@@ -95,8 +122,7 @@ class FfiHubTransport implements HubTransport {
   @override
   void send(String line) {
     final rc = using((arena) => _lib.send(toHubLine(line).toNativeUtf8(allocator: arena)));
-    if (rc == -1 || rc == -3) throw HubException('hub 已退出');
-    if (rc != 0) throw HubException('hub 不收这一行（$rc）');
+    if (rc != 0) throw HubException(hubSendError(rc));
   }
 
   /// Like closing rapp-hub's stdin: the hub closes all sessions and ends; [lines] closes on its NULL.
@@ -104,6 +130,6 @@ class FfiHubTransport implements HubTransport {
   Future<void> close() async {
     if (_stopping) return;
     _stopping = true;
-    await _stopOffThread();
+    await _stopOffThread(_library);
   }
 }
