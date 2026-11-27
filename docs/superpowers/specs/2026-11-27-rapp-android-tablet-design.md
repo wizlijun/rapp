@@ -695,3 +695,51 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 - [S9] Flutter 关于本地网络权限：https://docs.flutter.dev/platform-integration/android/local-network-permission
 - [S10] `SpeechRecognizer`：https://developer.android.com/reference/android/speech/SpeechRecognizer
 - [S11] `RecognitionSupport`：https://developer.android.com/reference/android/speech/RecognitionSupport
+
+## 附录 A：iPad 和 Linux 端口的差别
+
+写于 P1b 动手前（§6.3、§15.2 第 17 条）。规矩：用户看得见的表现以 iPad 为准，端口内部的做法沿用 Linux。安卓用的是 `WorkerSessionPort`（P1a）加 `AndroidSessionHost`，所以「安卓取哪边」说的是 `AndroidSessionHost` 和入口怎么填。
+
+读法：`iPad` 一列是 `ChannelSessionPort`（`gui/lib/embed/session_port.dart`）加 Swift 一侧（`gui/macos/Runner/SessionPlugin.swift`，iOS 和 macOS 同一份，`#if os(iOS)` 分支；`Sources/RappSession/`；`gui/ios/Runner/`）。`Linux` 一列是 `WorkerSessionPort`（`gui/lib/embed/worker_session_port.dart`）加 `LinuxSessionHost`（`gui/lib/embed/linux_session_host.dart`）。路径都从仓库根算，行号是 2026-11-28 `feat/android-p1`（合并 `99835be3` 之后）上的。
+
+| 行为 | iPad（ChannelSessionPort） | Linux（WorkerSessionPort） | 安卓取哪边 | 落在哪 |
+|---|---|---|---|---|
+| 写作条原生还是 Flutter | Flutter：基类 `supportsInlineNativeComposer => false`（`session_port.dart:613`），ChannelSessionPort 没覆盖 | 原生：`LinuxSessionHost` 返回 `true`（`linux_session_host.dart:33`），端口转给宿主（`worker_session_port.dart:108`）；只在分离窗口里用（`nativeComposerOptions` 等，`worker_session_port.dart:236–260`） | iPad：`false`。没有分离窗口，也就没有原生写作条 | `AndroidSessionHost.supportsInlineNativeComposer => false` |
+| 写作条「粘贴」按钮 | `composer_paste` 经通道进 Swift，读 `UIPasteboard`（`SessionPlugin.swift:318–320`，`LocalPasteboard.swift:81`，`EmbeddedComposer.swift:30`） | `composer_paste` 调 `host.readClipboard()`（`worker_session_port.dart:702–707`），再 `insert`（长文字变块，`:1173–1180`） | Linux 的做法，内容照 iPad：文字。`readClipboard()` 读 `Clipboard.getData(kTextPlain)`，没有文字返回 null（图片、文件 P2，§14.4）。P1 的 `insert` 对文字就是 iPad 那条规则（短的直接进框，长的变块） | `AndroidSessionHost.readClipboard`（Task 9，照 `linux_session_host.dart:63–74` 的文字退路） |
+| 写作条「附件…」按钮 | 按钮在（`composer_plus.dart:336`）；点了 `composer_attach` 在 Swift 一侧回 `FlutterMethodNotImplemented`（`SessionPlugin.swift:325–326`，注释「iOS 还没有文件选择器」），Dart 吞掉缺方法，什么也不发生（`session_port.dart:708–720`） | 调 `host.chooseFiles()`（`worker_session_port.dart:708–714`），选中的文件变成块 | iPad：P1 按钮在、点了没反应。`chooseFiles()` 返回空列表，`insert` 对空列表什么也不加（`worker_session_port.dart:1181–1186`）。选文件 P2 才做（§14.2、§14.4）（待定：iPad 的「没反应」没有一句话告诉用户，安卓上想不想加一句「P1 还不能传文件」，见文末） | `AndroidSessionHost.chooseFiles => const []`（Task 9 已这样写）；P2 换成 `pickFiles` |
+| 分离窗口（`supportsDetach`） | 基类 `true`（`session_port.dart:577`），ChannelSessionPort 没覆盖；但 Swift 一侧 `detach` 回错误「not on iOS」，`attach` 和 `raise_detached` 空操作（`SessionPlugin.swift:395–408`）。菜单靠「标签页非空」才亮（`main_state.dart:1551`） | `host.supportsDetach`（`worker_session_port.dart:106`），`LinuxSessionHost` 取决于 `rapp/linux` 的 `init` 是否成功（`linux_session_host.dart:31`） | 都不对：iPad 的 `true` 是基类遗留，靠别处挡住；安卓取 `false`，从根上关掉 `main_state.dart:1551`、`:3082` 两处用法，写作条也不走 `detach` | `AndroidSessionHost.supportsDetach => false`、`detachChannel => null`、`init` 什么也不做 |
+| 文字剪贴板：B 读 | 只在用户点「粘贴」时读（上一行的 `composer_paste`，`SessionPlugin.swift:318–320`）。回前台、按键都不读 | 同样只在 `composer_paste` 里读（`worker_session_port.dart:704`，全文件只有这一处 `host.readClipboard`） | 两边一样：只在用户粘贴时读（§8.5）。不加任何回前台读 | `AndroidSessionHost.readClipboard` 只被端口的 `composer_paste` 调；不加别的调用点 |
+| 文字剪贴板：B 写 | 两处：用户在剪贴板历史里选「复制到本机」（`copy_local`，`SessionPlugin.swift:291`）；A 复制了文字，B 自动跟着写（`ClipHistory.swift:38` → `LocalPasteboard.swift:88`，内容相同就不写） | 同样两处：`copy_local`（`worker_session_port.dart:452–455`）；A 的 `clip` 事件到了、是文字就 `host.writeClipboard`（`:1252–1259`） | Linux 的做法，行为和 iPad 一致：两处都写，只写文字（`kind == 'text'` 且非空，其余返回 false，P2 再加图片） | `AndroidSessionHost.writeClipboard`（Task 9，`Clipboard.setData`） |
+| 传文件的按钮 | 「附件…」见上；另有从 A 的剪贴板历史取文件、拖入文件（`drop_files`，`worker_session_port.dart:200–204` 是 Linux 的，iPad 没有拖入） | 「附件…」选文件；拖入文件（`drop_files`） | iPad：P1 没有传文件。按钮见「附件…」一行，在但不发生任何事；拖入文件安卓没有 | 同上 |
+| 收到文件后的那一行 | 资源页的行，下面有「显示位置」（`resources_tab.dart:315–322`），点了 `reveal`：只认下载目录里的文件，然后 `IosPlugin.share`（分享面板，存到「文件」、AirDrop）（`SessionPlugin.swift:305–316`） | 同一行；`reveal` 调 `host.reveal`（`worker_session_port.dart:487–490`），`LinuxSessionHost` 用 `xdg-open` 打开所在文件夹（`linux_session_host.dart:49–60`） | iPad 的表现：P1 收不到文件（传文件 P2），`reveal` 返回 false，界面上会提示「文件不在了：…」（`main_state.dart:5738–5740`），P1 里走不到。P2 换成系统「下载」列表（§8.6、§15.2 第 19 条）。落盘目录取 Linux 那样放在数据根的 `files/transfers` | `AndroidSessionHost.reveal => false`、`downloads() => '$root/files/transfers'`（Task 9 已这样写）；P2 接 `showDownloads` |
+| 断开时 `reason` 的文字 | Swift 把 A 的错误前面加 `host says: `（`EmbeddedSession.swift:315`），其余是 `cannot decode frame: …`（`:300`）；用户断开是 `user`，进后台是 `background`（`main_state.dart:3129`、`:3357`） | Rust 会话库把 A 的错误原样放进 `reason`，不带前缀；正常结束是 `closed`（`rust/client-core/src/session/mod.rs:239–242`，`:317`）。Dart 一侧 `disconnect(reason)`（`worker_session_port.dart:1420–1425`） | 两边都不对（待定：同一句「被另一台设备接管」「远端关闭了 app」在 iPad 上是带 `host says: ` 前缀的，`disconnectWord` 和 `takenOver` 只认带前缀的（`lifecycle.dart:65–71`、`:90`）；Linux 的不带，读代码看会落到最后一支 `hubWord(rest)`，没有「拿回来」。按代码读，没有实机验证；安卓走的是同一个 Rust 会话库，会和 Linux 一样。见文末） | 待定后定：Rust `session/mod.rs:317`，或 `WorkerSessionPort` 的 `disconnect` |
+| 「重连 / 结束会话」框 | Dart 共用，不分端口：`DisconnectedStage` 的「重连」「结束会话」（`disconnected_stage.dart:19`、`:127`），台上冻结时的顶条（`stage.dart:33–40`，`offline_bar.dart:54`），文字来自 `disconnectWord` | 同一份 Dart | 共用，不用动。差别只在上一行的 `reason` 文字；`freeze`（hub 丢了链路时让本地进程先停）iPad 没有（基类空），Linux 有（`worker_session_port.dart:271`），安卓走 Linux：会话在进程内，需要这一步 | 不用改；`freeze` 随 `WorkerSessionPort` |
+| `dropTextures`、内存警告 | `drop_textures` 经通道进 Swift，注销不在台上的会话的纹理（`SessionPlugin.swift:418–429`）；触发：iOS 的 `memoryWarning` 事件 → `MainState.memoryWarning`（`main_state.dart:3437–3444`、`background.dart:25`） | `dropTextures` → `_Session.dropPictures` 放掉缓存的 `ui.Image`（`worker_session_port.dart:274`、`:1452–1460`）。P1a 已经写好；Linux 没有触发它的事件 | Linux 的端口 + iPad 的触发：`onTrimMemory` 到 `RUNNING_CRITICAL` 发 `memoryWarning`（`mobile_channel` 事件，§6.4）。P1 先不接触发（§14.4），端口一侧已经能用 | 端口：不用改。触发：P2 的 `AndroidChannel` 事件 `memoryWarning` |
+| 捏合缩放 | 开：`pinchZoom` 只认 iOS（`platform_caps.dart:60`），`TouchGestures(zoomable: pinchZoom)`（`picture.dart:93`）；缩放后 `set_view`（`session_port.dart:660`）两边端口都有 | 关（`pinchZoom` 为 false）；`setView` 端口有（`worker_session_port.dart:389`） | iPad：开。能力位改认 `touchPlatform`（§6.5、Task 8）。`setView` 不用改 | `platform_caps.dart:60`（Task 8） |
+| 双指滚动 | `TouchGestures` 把两指判成滚动（`touch_gestures.dart:187–212`）→ `port.scroll`（`picture.dart:125–131`）→ Swift `scroll`（`SessionPlugin.swift:235–241`） | 同一份 Dart；端口 `scroll`（`worker_session_port.dart:661–663`）。触控板的滚轮和 `PointerPanZoom` 也走同一份（`picture.dart:281`、`:287`） | 共用，不用动 | — |
+| 悬停 | 只有菜单和弹出框跟着指针（`picture.dart:268–278`）→ `mouse('move')` | 同一份 | 共用，不用动 | — |
+| 右键 | 触摸：两指轻点 T8（`touch_gestures.dart:18`、`:41`）→ `rightTap`（`picture.dart:260–266`）；鼠标：副键（`picture.dart:145`） | 同一份 | 共用，不用动 | — |
+| 光标形状 | 没有。A 的光标形状不回传到 B，两边都没有这个功能（`gui/lib/embed/` 里只有写作条自己的拖动手形，`composer_float.dart:262`） | 同 iPad | 全部对齐：安卓也不做 | — |
+| 键码（`hidMacKeyCode`） | 不走 Dart：实体键由 `RappViewController` 的 `pressesBegan` 交给 Swift（`SessionPlugin.swift:727`，`RappViewController.swift:59`），用 `macKeyCode(hidUsage:)`（`PressRouting.swift:42`）；Dart 的 `handleKeyEvent` 基类返回 false（`session_port.dart:578`） | 走 Dart：`handleKeyEvent` → `hidMacKeyCode(physicalKey)`（`worker_session_port.dart:296`、`:361`、定义在 `:1500`），按物理位置，和本机键盘布局无关 | Linux（U8，§8.3、§6.3「按键例外」）：用 `handleKeyEvent`，不另写映射 | 不用改；`WorkerSessionPort` 自带 |
+| Ctrl 当 ⌘ | 不转：⌃ 发 ⌃，⌘ 发 ⌘（`HIDKeys.swift:11` 掩码 `0x1F0000` 原样带上 UIKit 的修饰位）。iPad 键盘有 ⌘ 键 | 转：Ctrl 发成 ⌘（`1 << 20`，`worker_session_port.dart:376–379`）；Alt 发 ⌥，Shift 发 ⇧ | Linux（U8，§8.3）：Ctrl 当 ⌘；要发真 ⌃ 用键条上的 ⌃。这是「表现以 iPad 为准」唯一明说的例外 | 不用改 |
+| 按着 Meta 的键不发 | iPad 没有这条（⌘ 就是 Meta，要发给 A） | 有：`keyboard.isMetaPressed` 时 `handleKeyEvent` 返回 false，留给桌面（`worker_session_port.dart:333`） | Linux（U8，§8.3）：Win、搜索键、Mac 布局键盘的 ⌘ 都不发，留给安卓系统 | 不用改 |
+| 双击间隔（`init()` 的返回值） | `init` 回 `doubleClickMs`：iOS 写死 500（`SessionPlugin.swift:191–196`、`:213`）；Dart 取不到时也是 500（`session_port.dart:592–596`） | 固定返回 500（`worker_session_port.dart:113–119`） | 两边一样，500。不用安卓系统的值（`ViewConfiguration` 的 300 ms 偏短，和 iPad 不一致） | 不用改；`main_mobile.dart` 沿用 `main_ios.dart:86–89` 的写法 |
+| `sessionActive` | 会话在台上时发 `sessionActive(true)`，iOS 把屏幕边缘手势推迟（`background.dart:46–50`，`IosPlugin.swift:67–69`，`RappViewController.swift:11–23`、`:65`、`:68`） | 没有（Linux 不起 `BackgroundWatch`） | 安卓：`rapp/android` 的 `sessionActive` 空操作（§6.4 表）。系统返回手势不能推迟，也没申请手势排除区（§8.1） | `AndroidChannel.sessionActive`（Task 7） |
+| 屏幕常亮 | `BackgroundWatch` 在 `keepAwake && 有会话在台上` 时发 `keepAwake`（`background.dart:42–45`）→ `isIdleTimerDisabled`（`IosPlugin.swift:64–66`） | 没有（桌面不起 `BackgroundWatch`） | iPad：同一条 Dart 规则，通道一侧用 `FLAG_KEEP_SCREEN_ON`（§6.4 表） | `AndroidChannel.keepAwake`（Task 7） |
+| 帧节流 | 原生端控：Swift 把帧画进 `SurfaceTexture`，每次 `textureFrameAvailable` 由 Flutter 按显示节奏取，旧帧被盖掉（`SessionPlugin.swift:813–818`） | 管道背压：Dart 一侧「最新帧信箱」`queueFrame` 只留最新一帧，被顶掉的帧在 `link.ack()` 里告诉那头用完了（`worker_session_port.dart:957–971`、`:974–992`）；`ProcessSessionLink.ack` 空操作（`session_link.dart:65–67`） | Linux 的信箱，但安卓靠 `ack` 回压（`FfiSessionLink` 的 `ack` 真的发 `rapp_session_ack`，§6.2、Task 5），不是管道。契约：每个帧包恰好 `ack` 一次，`close` 之后也是（`session_link.dart:12–14`） | `FfiSessionLinks`（Task 5）；端口不用改 |
+
+### 表里没有、但和上面相关的两条
+
+- `freeze`、`dropTarget`、`setHidden` 等其余基类方法，两边按各自的做法，安卓走 Linux 的，没有第三种做法。
+- `Platform.isAndroid`：见下一段。
+
+### `gui/lib/` 里新加的 `Platform.isAndroid`
+
+只有一处：`gui/lib/main.dart` 里 `if (Platform.isIOS) return mainIos();`（现在在第 42 行）的下面，加 `if (Platform.isAndroid) return mainAndroid();`（计划 Task 9）。它是按平台分入口的那一行，是 §2.3「不加 `Platform.isAndroid`」唯一的例外。
+
+其他安卓的差别走能力位（Task 8，`PlatformCaps`、`touchPlatform`），或者由 `main_android.dart` 设进去：全局 `mobileChannel = channel`（Task 7），参数 `prepareDataDir(..., chmod: false)`（`data_dir.dart:205` 的 `_chmod` 现在认 `Platform.isWindows || Platform.isIOS`，安卓不起子进程，也不该跑 `chmod`，由入口传参数跳过，不加新判断）。
+
+### 待定（P1b 动手前要定的，我先写了建议）
+
+1. **「附件…」在 P1 点了没有反应。** 建议：照 iPad，什么也不做，不加提示；P2 接 `pickFiles` 时自然补上。理由：加提示要改 `AndroidSessionHost` 之外的共用代码（`worker_session_port.dart:708–714` 里 `chooseFiles` 的结果是空列表时回一句 `status`），那一片是 P1a 等 Linux 回归的，不碰。
+2. **断开原因的文字，安卓会和 Linux 一样不带 `host says: ` 前缀。** 建议：P1 不改，记进验收「被另一台设备接管时，安卓上的文字和按钮」；要改就改 `rust/client-core/src/session/mod.rs:317` 让它带前缀，但那会让 Linux 的行为变（要 Linux 实机回归），所以放到 P1a 合并之后再做。要不要在 P1 里先做，请你定。
