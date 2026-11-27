@@ -682,9 +682,10 @@ mod tests {
     }
 
     /// 这条钉住 P1a 终审第 11 条：关输入（丢掉 `Lines` 的发送端）就是 EOF，`serve` 的读线程随之 `shutdown`，
-    /// 空闲的会话（A 不说话、没有帧在路上）也在 2 s 内结束。
+    /// 空闲的会话（A 不说话、没有帧在路上）马上结束：`close` 不到 1 s 就返回（等不到 2 s 的上限），
+    /// kind 2 随后就来。`close` 要是留着发送端，会话要等 2 s 的上限过了才结束，这里就会失败。
     #[test]
-    fn close_on_an_idle_session_ends_with_kind_2_within_2_s() {
+    fn close_on_an_idle_session_ends_promptly_with_kind_2() {
         let _g = serial();
         let (port, a) = fake_a();
         let id = open(port);
@@ -702,7 +703,7 @@ mod tests {
         // A stays connected and silent: only closing the input can end this session.
         let started = Instant::now();
         rapp_session_close(id);
-        assert!(started.elapsed() < Duration::from_millis(2500), "close waits at most 2 s");
+        assert!(started.elapsed() < Duration::from_secs(1), "closing the input ends the idle session at once");
         assert!(wait_end(id, Duration::from_millis(2500)), "kind 2 within 2.5 s of the close");
         std::thread::sleep(Duration::from_millis(300));
         let all = got(id);
