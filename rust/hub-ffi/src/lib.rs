@@ -2,6 +2,7 @@
 //! pipe pair behind C functions (`include/rapp_hub.h`). The hub's own code is unchanged.
 
 use std::ffi::{c_char, CStr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +30,22 @@ static HUB: Mutex<Option<Running>> = Mutex::new(None);
 #[cfg(test)]
 static FORCE_PANIC: AtomicBool = AtomicBool::new(false);
 
+/// Tests: the next C entry point that checks it panics in its own body (one-shot).
+#[cfg(test)]
+static PANIC_IN_CALL: AtomicBool = AtomicBool::new(false);
+
+/// A panic must not cross the C boundary (that aborts the process): it becomes `fallback`.
+fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+fn panic_if_forced() {
+    #[cfg(test)]
+    if PANIC_IN_CALL.swap(false, Ordering::SeqCst) {
+        panic!("forced panic in the call");
+    }
+}
+
 fn text(p: *const c_char) -> Option<String> {
     if p.is_null() {
         return None;
@@ -43,6 +60,11 @@ pub extern "C" fn rapp_hub_start(
     name: *const c_char,
     on_line: OnLine,
 ) -> i32 {
+    guard(-4, || start_hub(home, log_dir, name, on_line))
+}
+
+fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, on_line: OnLine) -> i32 {
+    panic_if_forced();
     let mut slot = HUB.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
         return -1;
@@ -119,13 +141,20 @@ pub extern "C" fn rapp_hub_start(
 /// `line` must be null or a pointer `on_line` received, not yet freed. Anything else is a double or foreign free.
 #[no_mangle]
 pub unsafe extern "C" fn rapp_hub_free_line(line: *mut c_char) {
-    if !line.is_null() {
-        drop(unsafe { std::ffi::CString::from_raw(line) });
-    }
+    guard((), || {
+        if !line.is_null() {
+            drop(unsafe { std::ffi::CString::from_raw(line) });
+        }
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn rapp_hub_send(line: *const c_char) -> i32 {
+    guard(-4, || send_line(line))
+}
+
+fn send_line(line: *const c_char) -> i32 {
+    panic_if_forced();
     let slot = HUB.lock().unwrap_or_else(|e| e.into_inner());
     let Some(running) = slot.as_ref() else { return -1 };
     if running.exited.load(Ordering::SeqCst) {
@@ -143,6 +172,10 @@ pub extern "C" fn rapp_hub_send(line: *const c_char) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn rapp_hub_stop() {
+    guard((), stop)
+}
+
+fn stop() {
     let running = HUB.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(Running { rt, input, hub, .. }) = running else { return };
     drop(input);
@@ -219,6 +252,26 @@ mod tests {
         assert_eq!(send("{\"cmd\":\"hosts\"}\n"), 0);
         assert!(wait_for(hosts, Duration::from_secs(5)), "hosts answer after restart");
         rapp_hub_stop();
+    }
+
+    #[test]
+    fn start_that_panics_answers_minus_4() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        PANIC_IN_CALL.store(true, Ordering::SeqCst);
+        assert_eq!(start(home.path()), -4);
+        assert!(HUB.lock().unwrap_or_else(|e| e.into_inner()).is_none(), "nothing started");
+        assert_eq!(start(home.path()), 0, "the flag is one-shot: the next start works");
+        rapp_hub_stop();
+    }
+
+    #[test]
+    fn send_that_panics_answers_minus_4() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        PANIC_IN_CALL.store(true, Ordering::SeqCst);
+        // No hub is running: the panic comes before the HUB lock, so it is -4, not -1.
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), -4);
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), -1, "then the usual answer");
     }
 
     #[test]

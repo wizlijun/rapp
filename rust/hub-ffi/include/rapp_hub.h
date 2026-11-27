@@ -11,11 +11,13 @@
 // seeing NULL, but from another thread: never call rapp_hub_stop from inside on_line, and on_line must not
 // block waiting on the thread that calls rapp_hub_stop).
 // 0 ok; -1 already running; -2 bad args (NULL / not UTF-8); -3 the runtime could not start.
+// -4 internal error (panic): nothing started.
 int32_t rapp_hub_start(const char *home, const char *log_dir, const char *name, void (*on_line)(const char *line));
 // Frees a line on_line handed over. NULL is ignored.
 void    rapp_hub_free_line(char *line);
 // Sends one command line (a trailing newline is optional). Any thread.
 // 0 ok; -1 not started; -2 bad text; -3 the hub has exited.
+// -4 internal error (panic): nothing sent.
 int32_t rapp_hub_send(const char *line);
 // Like closing stdin: the hub closes all sessions and ends (waits at most 2 s; afterwards no on_line call is pending). Nothing when not running.
 void rapp_hub_stop(void);

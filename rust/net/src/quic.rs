@@ -265,7 +265,7 @@ pub fn mapped(a: SocketAddr) -> SocketAddr {
     }
 }
 
-/// The libc calls behind the dual-stack pieces (no `socket2` in the tree). Only the iOS hub uses them.
+/// The libc calls behind the dual-stack pieces (no `socket2` in the tree). Only the in-process hub (iOS, Android) uses them.
 #[cfg(unix)]
 mod sys {
     use std::ffi::CString;
