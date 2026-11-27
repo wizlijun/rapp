@@ -1,0 +1,45 @@
+import 'package:flutter/services.dart';
+
+import 'session_copy.dart';
+import 'session_host.dart';
+
+/// Android: no detached windows, no file picker yet (P2). The clipboard carries text only.
+class AndroidSessionHost implements SessionHost {
+  AndroidSessionHost(this.root);
+  final String root;
+
+  @override
+  Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async {}
+
+  @override
+  bool get supportsDetach => false;
+  @override
+  bool get supportsInlineNativeComposer => false;
+  @override
+  MethodChannel? get detachChannel => null;
+  @override
+  String? get traceDir => null;
+
+  @override
+  String downloads() => '$root/files/transfers';
+
+  @override
+  Future<bool> reveal(String path) async => false;
+
+  @override
+  Future<SessionCopy?> readClipboard() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    return text == null ? null : SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
+  }
+
+  @override
+  Future<bool> writeClipboard(SessionCopy copy) async {
+    final t = copy.text;
+    if (copy.kind != 'text' || t == null || t.isEmpty) return false;
+    await Clipboard.setData(ClipboardData(text: t));
+    return true;
+  }
+
+  @override
+  Future<List<String>> chooseFiles() async => const [];
+}

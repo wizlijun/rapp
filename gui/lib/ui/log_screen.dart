@@ -43,6 +43,7 @@ class LogScreen extends StatefulWidget {
     required this.onBack,
     this.openFolder,
     this.logDir,
+    this.top,
   });
 
   /// The caller owns it: it calls [LogModel.open] and disposes it.
@@ -55,6 +56,9 @@ class LogScreen extends StatefulWidget {
   /// 打开文件夹 (本机 only), the same as the 访问记录 button.
   final Future<void> Function(String dir)? openFolder;
   final String? logDir;
+
+  /// Shown above the header (Android: the 调试 panel); null elsewhere.
+  final Widget? top;
 
   @override
   State<LogScreen> createState() => _LogScreenState();
@@ -150,6 +154,7 @@ class _LogScreenState extends State<LogScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.top != null) widget.top!,
         Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: _header(t)),
         if (around != null) ...[
           _aroundBar(t, around),

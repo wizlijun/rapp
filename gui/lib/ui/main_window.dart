@@ -58,6 +58,7 @@ class MainWindow extends StatefulWidget {
     required this.fullscreen,
     this.hooks,
     this.rime,
+    this.debugPanel,
   });
 
   final MainState state;
@@ -73,6 +74,9 @@ class MainWindow extends StatefulWidget {
 
   /// The built-in input method's settings (iOS only); null elsewhere.
   final RimeGlue? rime;
+
+  /// Android's 调试 panel (key log, frame rate), shown at the top of the log page; null elsewhere.
+  final Widget? debugPanel;
 
   @override
   State<MainWindow> createState() => _MainWindowState();
@@ -199,6 +203,7 @@ class _MainWindowState extends State<MainWindow> {
       onBack: state.closeLogs,
       openFolder: _folderOpener(),
       logDir: widget.monitor?.status?.logDir ?? '${state.data.root}/logs',
+      top: widget.debugPanel,
     );
   }
 

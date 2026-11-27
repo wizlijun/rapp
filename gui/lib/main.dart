@@ -34,12 +34,14 @@ import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart';
+import 'main_android.dart';
 import 'main_ios.dart';
 import 'ui/tokens.dart';
 import 'ui/controls.dart';
 
 Future<void> main(List<String> args) async {
   if (Platform.isIOS) return mainIos();
+  if (Platform.isAndroid) return mainAndroid();
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
   final env = Platform.environment;
