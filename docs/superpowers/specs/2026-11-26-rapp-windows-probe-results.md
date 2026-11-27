@@ -31,6 +31,7 @@
 | 号 | 级 | 结论（过 / 没过 / 部分） | 走的是原方案还是退路 | 日期 | 做的人 |
 |---|---|---|---|---|---|
 | C1 | 一 | 过 | 原方案：`libz-sys` 静态链接的原版 zlib（已在 W11-L MSVC x64 上核实 `deflate.bin` 逐字节相同） | 2026-11-27 | Mac + Windows agent |
+| G1 | 一 | 部分（W11-L 构建、无服务启动与单实例已过；交互桌面托盘目视与 W11-D / S22-C 待补） | 原方案：现有 `gui/windows/` 原样编过；托盘换 `.ico`、runner 加命名互斥体单实例、`rapp_rime` 仅 iOS 无需替代 | 2026-11-27 | Windows agent |
 | T1 | 一 | 过（W11-L 已过；S22-C 暂无机器） | 原方案：随包 `conpty.dll` + `OpenConsole.exe` `1.25.261109001`（配合 `portable-pty =0.9.0` 或直接调 `ConptyCreatePseudoConsole`） | 2026-11-27 | Windows agent |
 
 <!-- 每个探针照下面的样子写一节：
@@ -143,3 +144,39 @@
   - `CreateProcessW` 不显式把三路标准句柄设为 `INVALID_HANDLE_VALUE`：在父进程被重定向 stdio 时子进程输出会漏出伪终端。
 - **改了系统的什么，还原了没有**：没改任何系统设置；NuGet 包解在会话临时目录，探针运行时的临时目录已自动删除。
 - **带进哪一段计划的结论**：带进 **E 段（`rapp-term` Windows 一支）** 和 **G 段（打包脚本把 `conpty.dll`、`OpenConsole.exe` 放进 `app-<版本>\`）**。
+
+## G1：Flutter 界面在 Windows 上能不能起来
+
+- **分支和提交**：`probe/windows-g1` @ `412afe4a`（在 `W11-L` 上）。没推，不合进 `main`。
+- **插件盘点**（`gui/pubspec.yaml` 全部直接依赖）：
+
+| 包名 | 锁定版本（`pubspec.lock`） | 类型 | 声明 `platforms.windows` | 结论与处置 |
+|---|---|---|---|---|
+| `flutter` | SDK `3.44.1` | SDK | 内置 | 仓库现有 `gui/windows/` CMake 工程无需重新 `flutter create`，直接编过 |
+| `clock` / `crypto` / `ffi` | `1.1.3` / `3.0.8` / `2.2.0` | 纯 Dart / FFI | 不适用 | 原样可用 |
+| `tray_manager` | `0.5.3` | Flutter 插件 | **是**（`TrayManagerPlugin`） | 可用；Windows 实现走 `LoadImageW(..., IMAGE_ICON, LR_LOADFROMFILE)`，必须传 `.ico` 资产路径，不能传 macOS 模板 `.png` |
+| `window_manager` | `0.5.2`（含传递依赖 `screen_retriever_windows` `0.2.2`） | Flutter 插件 | **是**（`WindowManagerPlugin`） | 原样可用 |
+| `rapp_rime` | `0.1.0`（`packages/rapp_rime`） | FFI 插件 | **否**（仅 `ios`） | Flutter Windows 注册器自动忽略；Dart 调用点仅在 iOS 分支触发。无需替代，Windows 走 Flutter `TextField` + 系统输入法（规格 §2.2、§10.4） |
+
+- **做了什么**：
+  1. 在 `probe/windows-g1` 分支补入 `gui/assets/tray_icon.ico`，`gui/lib/main.dart` 在 `Platform.isWindows` 时传 `'assets/tray_icon.ico'`（`isTemplate: false`）；
+  2. 在 `gui/windows/runner/main.cpp` 加入会话内单实例互斥体 `CreateMutexW(nullptr, FALSE, L"Local\\rapp-gui-instance")`（`--cm` 连接管理器窗口豁免），检测到已有实例时 `FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"rApp")` + `ShowWindow` + `SetForegroundWindow` 并以退出码 `0` 退出；
+  3. 开启系统「开发者模式」（放开非管理员符号链接权限）后执行 `flutter build windows --release`，并用 `dumpbin /dependents` 检查全部生成二进制与 DLL 的动态库依赖；在无 `rapp-service` 环境下做首实例常驻与第二实例单实例退出冒烟测试。
+- **量到什么**：
+
+| 机器 | `flutter build windows --release` | 产物大小 | 无服务启动与单实例互斥 | 托盘菜单与关窗隐藏目视 | 备注 |
+|---|---|---|---|---|---|
+| `W11-L` | **过**（79.3 s） | `rapp.exe` 134 KB、`flutter_windows.dll` 21.28 MB、3 个插件 DLL 共 357 KB | **过**（首实例常驻运行；第二实例立即以 `code=0` 退出） | 待用户在 `WinSta0\Default` 交互桌面目视确认 | Agent 命令运行于隔离桌面 `WinSta0\exebox-...` |
+| `W11-D` | 没有机器 | —— | —— | —— | 暂无此机器 |
+| `S22-C` | 没有机器 | —— | —— | —— | 暂无此机器（按 U12 仅需配对/设置页可用） |
+
+- **过关线**：Windows 11 上主窗口、中文渲染、`.ico` 托盘及菜单、关窗藏入托盘与单实例唤醒全过；`S22-C` 上配对与设置可用。**结论**：**部分过**（构建、插件兼容、无服务启动与单实例互斥已在 `W11-L` 跑通；`W11-L` 交互桌面托盘目视及 `S22-C` 无显卡软件渲染待补）。
+- **能用的做法**（给 C 段和 G 段直接照搬）：
+  1. 保留现有 `gui/windows/` 目录结构不用重生成；`gui/lib/main.dart` 托盘图标在 Windows 分支使用 `.ico` 资产，`isTemplate: false`。
+  2. `gui/windows/runner/main.cpp` 用 `Local\rapp-gui-instance` 命名互斥体守单实例（注意先检查命令行不含 `--cm`）；若主窗口已隐藏到托盘（`!IsWindowVisible`），建议注册自定义窗口消息通知已运行实例恢复显示，比单纯 `ShowWindow` 更稳。
+  3. **关键发现（C++ 运行库依赖）**：`dumpbin /dependents` 实测表明，Google 预编译的 `flutter_windows.dll` 是静态链接 CRT 的（不依赖 `VCRUNTIME140.dll`），所有 Rust 二进制也已静态链接 CRT；**唯独 `gui/windows/CMakeLists.txt` 编出的 `rapp.exe`（`rapp-gui.exe`）及 3 个插件 DLL 默认走 `/MD`，依赖 `MSVCP140.dll`、`VCRUNTIME140.dll`、`VCRUNTIME140_1.dll`**。在未装 VC++ 运行库的裸机上直接启动会报缺 DLL——C 段或 G 段打包时应在 `gui/windows/CMakeLists.txt` 设 `cmake_policy(SET CMP0091 NEW)` + `set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")`（或由 `stage-windows.ps1` 从 MSVC Redist 目录把这 3 个 DLL 一并拷入 `app-<版本>\`）。
+- **不能用的做法和原因**：
+  - 未开「开发者模式」的普通标准账户上直接跑 `flutter pub get` / `flutter build windows`：Flutter 创建 `.plugin_symlinks` 目录符号链接会报权限不足（仅影响编译机，不影响最终用户运行）。
+  - Windows 上继续给 `tray_manager.setIcon` 传 `.png`：Win32 `IMAGE_ICON` 只认 `.ico`。
+- **改了系统的什么，还原了没有**：用户在编译机开启了 Windows「开发者模式」（`AllowDevelopmentWithoutDevLicense=1`），作为开发机常驻前置保留；探针临时 `RAPP_HOME` 目录已删除。
+- **带进哪一段计划的结论**：带进 **C 段（Windows 控制端界面：托盘 `.ico`、单实例唤醒、CMake CRT 处理）** 与 **G 段（打包自检确保不漏 VC 运行库 DLL）**。
