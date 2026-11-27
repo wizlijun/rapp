@@ -127,4 +127,27 @@ void main() {
     ]);
     expect(await fs.isFullScreen(), isTrue);
   });
+
+  test('MobileFullscreen leaves and comes back with the window', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('rapp/android');
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <List<Object?>>[]; // lists, not records: a record holding a Map never compares equal
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add([c.method, c.arguments]);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+
+    final fs = FoldFullscreen(MobileFullscreen(AndroidChannel(channel)));
+    await fs.start(want: true, size: const Size(2560, 1600));
+    expect(calls, [
+      ['fullscreen', {'on': true}],
+    ]);
+    await fs.windowSize(const Size(500, 1600)); // split screen: short side under 600
+    expect(calls.last, ['fullscreen', {'on': false}]);
+    await fs.windowSize(const Size(2560, 1600));
+    expect(calls.last, ['fullscreen', {'on': true}]);
+    expect(calls, hasLength(3));
+  });
 }

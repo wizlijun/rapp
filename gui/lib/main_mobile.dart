@@ -42,7 +42,7 @@ Future<void> mainMobile({
   required DeviceOs Function() localOs,
   RimeGlue Function(MainState state)? rime, // iOS only
   Widget Function(MainState state)? debugPanel, // Android only
-  Future<void> Function()? onBack, // Android only: Task 10 hands it to the back gesture
+  Future<void> Function()? onBack, // Android only: the back key's last step
   bool chmodData = true, // Android passes false
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -146,7 +146,7 @@ Future<void> mainMobile({
   runApp(_MobileApp(
     state: state,
     home: MainWindow(state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
-        debugPanel: debugPanel?.call(state)),
+        debugPanel: debugPanel?.call(state), onBack: onBack),
   ));
 }
 

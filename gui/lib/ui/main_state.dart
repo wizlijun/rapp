@@ -1218,6 +1218,15 @@ class MainState extends ChangeNotifier {
     return rs?.tabs.tabs.length ?? 0;
   }
 
+  /// The writing panel of the session on the stage is open (the back key closes it before it leaves the stage).
+  bool get composerOpen => !overview && !logs && (currentRemote?.composer.open ?? false);
+
+  /// Closes the stage session's writing panel; the text stays. Does nothing when it is already closed.
+  void closeComposer() {
+    if (!composerOpen) return;
+    currentRemote?.composer.collapse();
+  }
+
   /// Ctrl+Enter: the panel opens with the caret; from the picture the caret comes back to the
   /// editor; from the editor the keys go to the picture (the panel stays). A frozen picture takes
   /// no keys: the caret stays in the editor (offline-freeze spec).

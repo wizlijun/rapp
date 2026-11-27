@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'back_step.dart';
 import '../pages/access_log_section.dart';
 import '../data_relocate.dart';
 import '../embed/rime_glue.dart';
@@ -59,6 +60,7 @@ class MainWindow extends StatefulWidget {
     this.hooks,
     this.rime,
     this.debugPanel,
+    this.onBack,
   });
 
   final MainState state;
@@ -77,6 +79,9 @@ class MainWindow extends StatefulWidget {
 
   /// Android's 调试 panel (key log, frame rate), shown at the top of the log page; null elsewhere.
   final Widget? debugPanel;
+
+  /// Android: the back key's last step, the app goes to the back. Null elsewhere: no back key is taken.
+  final Future<void> Function()? onBack;
 
   @override
   State<MainWindow> createState() => _MainWindowState();
@@ -228,6 +233,33 @@ class _MainWindowState extends State<MainWindow> {
     }
   }
 
+  /// The Android back key: one layer per press (see [backStep]).
+  void _back() {
+    switch (backStep(
+      corner: state.corner != null,
+      panel: state.panel != null,
+      logs: state.logs,
+      composer: state.composerOpen,
+      fullscreen: _full,
+      overview: state.overview,
+    )) {
+      case BackStep.closeCorner:
+        state.closeCorner();
+      case BackStep.closePanel:
+        state.closePanel();
+      case BackStep.closeLogs:
+        state.closeLogs();
+      case BackStep.closeComposer:
+        state.closeComposer();
+      case BackStep.leaveFullscreen:
+        _setFull(false);
+      case BackStep.toOverview:
+        state.toggleOverview();
+      case BackStep.toSystem:
+        widget.onBack?.call();
+    }
+  }
+
   Widget _local() {
     final m = widget.monitor;
     if (!caps.hasService || m == null) return _iosLocal();
@@ -313,7 +345,7 @@ class _MainWindowState extends State<MainWindow> {
     final prefixOf = mac
         ? (LogicalKeyboardKey k) => SingleActivator(k, control: true, meta: true)
         : (LogicalKeyboardKey k) => SingleActivator(k, control: true);
-    return CallbackShortcuts(
+    final window = CallbackShortcuts(
       bindings: {
         mac
             ? const SingleActivator(LogicalKeyboardKey.keyF, control: true, meta: true)
@@ -437,6 +469,14 @@ class _MainWindowState extends State<MainWindow> {
           ),
         ),
       ),
+    );
+    if (widget.onBack == null) return window;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: window,
     );
   }
 }
