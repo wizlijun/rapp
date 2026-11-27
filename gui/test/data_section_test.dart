@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/pages/data_section.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/data_dir.dart';
 import 'package:rapp/data_relocate.dart';
 import 'package:rapp/hub_client.dart';
@@ -58,6 +59,20 @@ void main() {
     File('${d.localDir}/sync.json').writeAsStringSync('{"git":"conflict"}');
     await t.pump(const Duration(seconds: 10));
     expect(find.text('同步有冲突，需要手工处理'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('android caps: no 打开数据目录 button, the path is still shown', (t) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('android');
+    addTearDown(() => caps = saved);
+    final tmp = Directory.systemTemp.createTempSync('rapp-data-section');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final d = DataDir(tmp.path);
+    Directory(d.localDir).createSync(recursive: true);
+    await t.pumpWidget(wrap(SizedBox(width: 600, child: DataSection(data: d))));
+    expect(find.text(tmp.path), findsOneWidget);
+    expect(find.text('打开数据目录'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

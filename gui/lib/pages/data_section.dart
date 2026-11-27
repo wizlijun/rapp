@@ -187,7 +187,8 @@ class _DataSectionState extends State<DataSection> {
           spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
-          children: [RappButton.secondary(label: '打开数据目录', onPressed: _open), ..._moveButtons()],
+          children: [if (caps.opensFolders) RappButton.secondary(label: '打开数据目录', onPressed: _open),
+            ..._moveButtons()],
         ),
       ]);
 }

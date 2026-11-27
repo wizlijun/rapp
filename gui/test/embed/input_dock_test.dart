@@ -83,6 +83,11 @@ void main() {
       });
 
   void iosTest(String name, Future<void> Function(WidgetTester) body) => dockTest(TargetPlatform.iOS, name, body);
+  // Android is a touch platform like iOS: the same layout, so the same test.
+  void touchTest(String name, Future<void> Function(WidgetTester) body) {
+    iosTest(name, body);
+    dockTest(TargetPlatform.android, name, body);
+  }
 
   SessionPort portOf(RemoteSession rs) => rs == tsess ? term : port;
 
@@ -131,7 +136,7 @@ void main() {
   double topOf(WidgetTester tester, Finder f) => stage.height - tester.getRect(f).top;
   double barH(RemoteSession rs) => keyBarHeightOf(s, rs);
   // The default anchor's height off the stage's bottom on this platform.
-  double anchor() => defaultTargetPlatform == TargetPlatform.iOS
+  double anchor() => touchPlatform(defaultTargetPlatform)
       ? defaultComposerAt.dy
       : desktopComposerAt(controlHeightFor(defaultTargetPlatform)).dy;
   Rect block(RemoteSession rs) => panelPlaceOf(rs).value!;
@@ -199,7 +204,7 @@ void main() {
         isFalse);
   });
 
-  iosTest('iPhone landscape: the closed stack lies in a row above the 快捷区 and covers no key', (tester) async {
+  touchTest('iPhone landscape: the closed stack lies in a row above the 快捷区 and covers no key', (tester) async {
     stage = const Size(844, 340);
     tester.view.physicalSize = stage;
     s.dispose();
@@ -219,7 +224,12 @@ void main() {
     expect(toggle, findsOneWidget);
     expect(bar, findsOneWidget);
     final keys = tester.getRect(bar);
-    for (final b in [toggle, find.byKey(const Key('composer-open')), find.byKey(const Key('voice-hold'))]) {
+    for (final b in [
+      toggle,
+      find.byKey(const Key('composer-open')),
+      // 语音 is iOS's alone for now; the rest of the stack is the same on both.
+      if (defaultTargetPlatform == TargetPlatform.iOS) find.byKey(const Key('voice-hold')),
+    ]) {
       final r = tester.getRect(b);
       expect(r.bottom <= keys.top, isTrue, reason: '$b at $r over the key bar at $keys');
       expect(r.top >= 0, isTrue);

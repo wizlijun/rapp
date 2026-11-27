@@ -47,7 +47,7 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
 /// Opens [url] in this computer's browser.
 Future<void> openUrl(String url) async {
   try {
-    if (caps.systemOpen) {
+    if (caps.systemLinks) {
       await mobileChannel.openUrl(url);
     } else if (Platform.isMacOS) {
       await Process.start('open', [url], mode: ProcessStartMode.detached);

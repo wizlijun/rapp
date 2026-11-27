@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
 import 'package:rapp/embed/panel_place.dart';
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -57,6 +60,29 @@ RemoteWindow pane(int id) => RemoteWindow(
 
 void main() {
   late Directory tmp;
+
+  test('android caps: a link goes to rapp/android openUrl, not to a child process', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('rapp/android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    final savedCaps = caps, savedChannel = mobileChannel;
+    caps = PlatformCaps.forOs('android');
+    mobileChannel = AndroidChannel();
+    addTearDown(() {
+      caps = savedCaps;
+      mobileChannel = savedChannel;
+      m.setMockMethodCallHandler(channel, null);
+    });
+    await openUrl('https://example.com/x');
+    expect(calls.map((c) => c.method), ['openUrl']);
+    expect((calls.single.arguments as Map)['url'], 'https://example.com/x');
+  });
+
   late MainState state;
   late RemoteSession session;
   late FakeTermSessionPort port;

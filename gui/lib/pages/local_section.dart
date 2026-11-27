@@ -40,7 +40,7 @@ class UpdateHooks {
 Future<void> openInstallerPage(String page) async {
   final uri = Uri.tryParse(page);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) throw const FormatException('安装包地址无效');
-  if (caps.systemOpen) return mobileChannel.openUrl(page);
+  if (caps.systemLinks) return mobileChannel.openUrl(page);
   final result = await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [page]);
   if (result.exitCode != 0) throw const FileSystemException('无法打开浏览器');
 }

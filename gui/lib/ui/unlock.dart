@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
 
@@ -14,12 +14,12 @@ class UnlockCredential {
 }
 
 /// The macOS and iOS runners store both fields in a local, non-syncing Keychain item.
-/// Linux keeps them in memory for this run only; other platforms have no backend.
+/// Linux and Android keep them in memory for this run only; other platforms have no backend.
 class UnlockStore {
   UnlockStore({bool? supported, MethodChannel? channel, bool? memory})
-    : memory = memory ?? Platform.isLinux,
+    : memory = memory ?? caps.secretStore == SecretStore.memory,
       _channel = channel ?? const MethodChannel('rapp/unlock') {
-    this.supported = supported ?? (Platform.isMacOS || Platform.isIOS || this.memory);
+    this.supported = supported ?? caps.secretStore != SecretStore.none;
   }
   late final bool supported;
 

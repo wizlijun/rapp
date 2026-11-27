@@ -578,6 +578,7 @@ void main() {
 
     testWidgets('iOS with no hardware key: Return is a newline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      lastHardwareKey = null; // earlier tests may have left a key stamp
       try {
         expect(hardwareKeyboard(), isFalse);
         await tester.pumpWidget(_host(ed));

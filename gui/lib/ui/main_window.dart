@@ -38,6 +38,9 @@ import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
 
+/// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
+Future<void> Function(String dir)? _folderOpener() => caps.opensFolders ? _openFolder : null;
+
 /// iOS has no file manager to open a folder in: the share sheet instead.
 Future<void> _openFolder(String dir) async {
   if (caps.systemOpen) return iosChannel.share(dir);
@@ -194,7 +197,7 @@ class _MainWindowState extends State<MainWindow> {
       model: _log!,
       devices: [for (final h in hosts) (h.id, label(h.id), state.probes[h.id]?.lamp ?? Lamp.connecting)],
       onBack: state.closeLogs,
-      openFolder: _openFolder,
+      openFolder: _folderOpener(),
       logDir: widget.monitor?.status?.logDir ?? '${state.data.root}/logs',
     );
   }
@@ -245,14 +248,14 @@ class _MainWindowState extends State<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _openFolder),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener()),
       ),
       ListenableBuilder(
         listenable: m,
         builder: (context, _) => AccessLogSection(
           load: m.history,
           logDir: m.status?.logDir,
-          openFolder: _openFolder,
+          openFolder: _folderOpener(),
           reload: m,
           limit: 5,
           onMore: state.hub == null ? null : state.openLogs,
@@ -275,12 +278,12 @@ class _MainWindowState extends State<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _openFolder),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener()),
       ),
       AccessLogSection(
         load: () async => const <Map<String, dynamic>>[],
         logDir: '${state.data.root}/logs',
-        openFolder: _openFolder,
+        openFolder: _folderOpener(),
         limit: 5,
         onMore: state.hub == null ? null : state.openLogs,
       ),

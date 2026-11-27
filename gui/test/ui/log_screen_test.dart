@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/log_model.dart';
 import 'package:rapp/ui/log_screen.dart';
@@ -647,7 +648,7 @@ void main() {
     expect(m.rows, hasLength(40));
     expect(offset(t), at);
     await end(t, m);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('old device message', (t) async {
     f.reply = (id, q) async {
@@ -717,6 +718,9 @@ void main() {
 
   testWidgets('ipad has no source toggles when only hub rows exist', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
     try {
       f.reply = (id, q) async => first(events: [route]);
       final m = await show(t);
@@ -724,6 +728,24 @@ void main() {
       expect(find.byKey(const Key('log-src-service')), findsNothing);
       expect(find.byKey(const Key('log-src-hub')), findsNothing);
       expect(f.last.src, isNull);
+      await end(t, m);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('android: no source toggles without a service, and rows are 48 tall like the ipad', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final saved = caps;
+    caps = PlatformCaps.forOs('android');
+    addTearDown(() => caps = saved);
+    try {
+      f.reply = (id, q) async => first(events: [route]);
+      final m = await show(t);
+      expect(find.byKey(const Key('log-row-u1')), findsOneWidget);
+      expect(find.byKey(const Key('log-src-service')), findsNothing);
+      expect(find.byKey(const Key('log-src-hub')), findsNothing);
+      expect(t.getSize(find.byKey(const Key('log-back'))).height, greaterThanOrEqualTo(48));
       await end(t, m);
     } finally {
       debugDefaultTargetPlatformOverride = null;

@@ -151,7 +151,14 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('android: 常用语条 is there as on iOS, the built-in input method switch is not', (tester) async {
+    final store = storeWith();
+    await open(tester, store, appId: _chrome);
+    expect(find.byKey(const Key('phrases-profile-switch')), findsOneWidget);
+    expect(find.byKey(const Key('rime-profile-switch')), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('panel place row: default, then a saved place, then 回到默认', (tester) async {
     final store = storeWith();

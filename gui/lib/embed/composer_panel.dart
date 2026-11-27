@@ -136,7 +136,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
       onFocus: _focused,
       onArrow: _arrow,
       onZoom: widget.state.zoomKey,
-      onLetter: (l) => defaultTargetPlatform == TargetPlatform.iOS && sendLatchedLetter(widget.state, _s, widget.port, l),
+      onLetter: (l) => touchPlatform(defaultTargetPlatform) && sendLatchedLetter(widget.state, _s, widget.port, l),
     );
     _attached = _m.attach(_ed);
     _focusSeen = _m.focusTick;
@@ -545,7 +545,7 @@ List<Widget> composerLayer(
     ComposerEditor Function()? editor}) {
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
-  final ios = defaultTargetPlatform == TargetPlatform.iOS;
+  final ios = touchPlatform(defaultTargetPlatform);
   return [
     Positioned.fill(
       child: _InputStage(
@@ -752,7 +752,7 @@ class _TidyLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final tidy = state.tidyOf(session.sid);
     final control = controlHeightOf(context);
-    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final ios = touchPlatform(defaultTargetPlatform);
     return ListenableBuilder(
       listenable: Listenable.merge([both, session.zooms, panelPlaceOf(session), tidy, state.stageSide]),
       builder: (context, _) => LayoutBuilder(

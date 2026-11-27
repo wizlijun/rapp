@@ -2,7 +2,7 @@
 // (spec 2026-11-25-rapp-overview-open-apps-design).
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -23,7 +23,7 @@ const _edge = 8.0;
 /// The filter, a row or two and the foot.
 const _minHeight = 200.0;
 
-bool get _touch => defaultTargetPlatform == TargetPlatform.iOS;
+bool get _touch => touchPlatform(defaultTargetPlatform);
 
 /// Rows are 32 with a pointer; on touch 44, so the star and the row are not easy to mix up.
 double get _rowHeight => _touch ? 44 : 32;

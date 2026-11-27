@@ -755,7 +755,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byKey(menu), findsNothing);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('设备详情 goes to the device panel; a bundle id opens that app', (tester) async {
     twoApps();
@@ -881,7 +881,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     expect(s.entries.map((e) => e.app), ['com.x.A12']);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('the link reads 打开应用，<name> and has a tap action', (tester) async {
     final handle = tester.ensureSemantics();

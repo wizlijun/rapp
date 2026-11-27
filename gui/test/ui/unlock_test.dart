@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:rapp/embed/session_port.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/stage.dart';
 import 'desktop_test.dart' show DesktopEnv;
@@ -39,6 +40,21 @@ class MemoryUnlockStore extends UnlockStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('rapp/unlock');
+  test('by capability: android and Linux keep it in memory; macOS and iOS use the Keychain; Windows has none', () {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    for (final (os, supported, memory) in [
+      ('android', true, true),
+      ('linux', true, true),
+      ('macos', true, false),
+      ('ios', true, false),
+      ('windows', false, false),
+    ]) {
+      caps = PlatformCaps.forOs(os);
+      final s = UnlockStore();
+      expect((s.supported, s.memory), (supported, memory), reason: os);
+    }
+  });
   test(
     'Keychain bridge round trips, forgets, and never invokes storage on other platforms',
     () async {

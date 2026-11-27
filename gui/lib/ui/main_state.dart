@@ -63,6 +63,7 @@ import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
+import '../platform_caps.dart';
 import 'tokens.dart';
 import 'unlock.dart';
 import 'waits.dart';
@@ -966,7 +967,7 @@ class MainState extends ChangeNotifier {
   final ServiceMonitor? monitor;
 
   /// This machine's device id while its service gives a load; null on iOS.
-  String? get localLoadId => defaultTargetPlatform == TargetPlatform.iOS ? null : monitor?.status?.id;
+  String? get localLoadId => !caps.hasService ? null : monitor?.status?.id;
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
@@ -975,7 +976,7 @@ class MainState extends ChangeNotifier {
   DeviceLoad? columnLoad(String? id, {ServiceMonitor? local, bool offline = false}) {
     final l = id != null
         ? (offline ? null : hub?.loads[id])
-        : (defaultTargetPlatform == TargetPlatform.iOS ? null : (local ?? monitor)?.load);
+        : (!caps.hasService ? null : (local ?? monitor)?.load);
     return l == null || _now().difference(_loadArrived(l)) > loadStaleAfter ? null : l;
   }
 
@@ -4824,7 +4825,7 @@ class MainState extends ChangeNotifier {
   }
 
   /// 打字后自动收起: the pref, or on everywhere but iOS when unset.
-  bool get quickAutoHide => prefs.quickAutoHide ?? defaultTargetPlatform != TargetPlatform.iOS;
+  bool get quickAutoHide => prefs.quickAutoHide ?? !touchPlatform(defaultTargetPlatform);
 
   void setQuickAutoHide(bool v) {
     prefs.quickAutoHide = v;
