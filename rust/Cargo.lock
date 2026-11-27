@@ -1593,6 +1593,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-android-ffi"
+version = "0.15.69"
+dependencies = [
+ "flate2",
+ "libc",
+ "rapp-client-core",
+ "rapp-hub-ffi",
+]
+
+[[package]]
 name = "rapp-center"
 version = "0.15.69"
 dependencies = [

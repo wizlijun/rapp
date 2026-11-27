@@ -1,0 +1,18 @@
+[package]
+name = "rapp-android-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rapp_android"
+crate-type = ["cdylib"]
+
+# Android (and the macOS/Linux test runs) only: on Windows the crate is empty and pulls in nothing.
+[target.'cfg(not(windows))'.dependencies]
+rapp-hub-ffi = { path = "../hub-ffi" }
+rapp-client-core = { path = "../client-core" }
+libc = "0.2"
+
+[target.'cfg(not(windows))'.dev-dependencies]
+flate2 = "1"
