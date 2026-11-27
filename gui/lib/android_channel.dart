@@ -1,0 +1,77 @@
+// The `rapp/android` channel (MainActivity.kt). Native-to-Dart events arrive as method calls (`pathChanged`).
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import 'mobile_channel.dart';
+
+/// `files` is the app's private files folder, `cache` its cache folder.
+class AndroidPaths implements MobilePaths {
+  const AndroidPaths(this.files, this.cache);
+  final String files, cache;
+
+  @override
+  String get dataRoot => '$files/rapp';
+}
+
+class AndroidChannel implements MobileChannel {
+  AndroidChannel([MethodChannel? channel]) : _channel = channel ?? const MethodChannel('rapp/android');
+
+  final MethodChannel _channel;
+  StreamController<String>? _events;
+
+  @override
+  Future<MobilePaths> paths() async {
+    final m = await _channel.invokeMapMethod<String, Object?>('paths') ?? const {};
+    return AndroidPaths('${m['files'] ?? ''}', '${m['cache'] ?? ''}');
+  }
+
+  @override
+  Future<String> deviceName() async => await _channel.invokeMethod<String>('deviceName') ?? '';
+
+  /// versionName: `x.y.z`, no build number.
+  @override
+  Future<String> version() async => await _channel.invokeMethod<String>('version') ?? '';
+
+  /// Android has no per-app network prompt: never blocked, nothing to ask.
+  @override
+  Future<MobileNet> net() async => const MobileNet(ok: true);
+
+  @override
+  Future<void> openSettings() => _channel.invokeMethod<void>('openSettings');
+
+  @override
+  Future<void> keepAwake(bool on) => _channel.invokeMethod<void>('keepAwake', {'on': on});
+
+  @override
+  Future<void> sessionActive(bool on) async {}
+
+  @override
+  Future<void> fullscreen(bool on) => _channel.invokeMethod<void>('fullscreen', {'on': on});
+
+  @override
+  Future<void> beginBackground() async {}
+
+  @override
+  Future<void> endBackground() async {}
+
+  @override
+  Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
+
+  @override
+  Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
+
+  /// `pathChanged`, as MainActivity calls it.
+  @override
+  Stream<String> get events {
+    var c = _events;
+    if (c == null) {
+      final made = c = _events = StreamController<String>.broadcast();
+      _channel.setMethodCallHandler((call) async {
+        made.add(call.method);
+        return null;
+      });
+    }
+    return c.stream;
+  }
+}

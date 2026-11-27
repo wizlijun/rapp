@@ -128,12 +128,12 @@ Future<void> mainIos() async {
   final rime = RimeGlue(state);
   // Background freezes and closes every session, coming back reconnects them; the screen stays awake while
   // a session is live (spec §9). Lives as long as the app.
-  BackgroundWatch(state: state, ios: iosChannel);
+  BackgroundWatch(state: state, channel: iosChannel);
 
   // Out of fullscreen the status bar stays and MainWindow keeps the top bar below it and the stage off the home
   // bar; in it the status bar goes and the picture fills the screen. A folded Duo is never fullscreen; unfolding
   // brings it back.
-  final fullscreen = FoldFullscreen(IosFullscreen());
+  final fullscreen = FoldFullscreen(MobileFullscreen());
   try {
     await fullscreen.start(want: prefs.startFullscreen, size: _windowSize());
   } catch (e) {

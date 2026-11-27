@@ -1,8 +1,9 @@
 // FoldFullscreen: the Duo folded (a window whose short side is under 600) leaves fullscreen, unfolded brings it back.
 import 'dart:async';
-import 'dart:ui' show Size;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
 import 'package:rapp/ui/fullscreen.dart';
 
 class _Fake implements FullscreenControl {
@@ -107,5 +108,23 @@ void main() {
     expect(seen, [true, false]);
     expect(await fs.isFullScreen(), isFalse);
     await sub.cancel();
+  });
+
+  test('MobileFullscreen sends fullscreen over rapp/android', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('test/android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    final fs = MobileFullscreen(AndroidChannel(channel));
+    await fs.setFullScreen(true);
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      ['fullscreen', {'on': true}],
+    ]);
+    expect(await fs.isFullScreen(), isTrue);
   });
 }

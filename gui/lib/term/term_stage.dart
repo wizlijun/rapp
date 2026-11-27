@@ -20,7 +20,7 @@ import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
@@ -48,7 +48,7 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
 Future<void> openUrl(String url) async {
   try {
     if (caps.systemOpen) {
-      await iosChannel.openUrl(url);
+      await mobileChannel.openUrl(url);
     } else if (Platform.isMacOS) {
       await Process.start('open', [url], mode: ProcessStartMode.detached);
     } else if (Platform.isLinux) {

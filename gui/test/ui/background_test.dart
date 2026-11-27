@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/paths.dart';
+import 'package:flutter/services.dart';
+import 'package:rapp/android_channel.dart';
 import 'package:rapp/ios_channel.dart';
 import 'package:rapp/ui/background.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -73,7 +75,7 @@ void main() {
   });
 
   testWidgets('inactive then resumed is not the background', (tester) async {
-    w = BackgroundWatch(state: s, ios: ios);
+    w = BackgroundWatch(state: s, channel: ios);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
@@ -81,7 +83,7 @@ void main() {
   });
 
   testWidgets('hidden is the background once; shown again is the foreground', (tester) async {
-    w = BackgroundWatch(state: s, ios: ios);
+    w = BackgroundWatch(state: s, channel: ios);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pump();
@@ -96,7 +98,7 @@ void main() {
   });
 
   test('the screen stays awake while a session is live, and only the changes are sent', () {
-    w = BackgroundWatch(state: s, ios: ios, listen: ({required onHide, required onShow}) => null);
+    w = BackgroundWatch(state: s, channel: ios, listen: ({required onHide, required onShow}) => null);
     expect(ios.sent, ['keepAwake false', 'sessionActive false']);
     ios.sent.clear();
     s.notifyListeners();
@@ -115,11 +117,31 @@ void main() {
   });
 
   test('a memory warning and a network change go to the state', () async {
-    w = BackgroundWatch(state: s, ios: ios, listen: ({required onHide, required onShow}) => null);
+    w = BackgroundWatch(state: s, channel: ios, listen: ({required onHide, required onShow}) => null);
     ios.events$.add('pathChanged');
     ios.events$.add('memoryWarning');
     ios.events$.add('somethingElse');
     await Future<void>.delayed(Duration.zero);
     expect(s.calls, ['net', 'memory']);
+  });
+
+  test('BackgroundWatch keeps the screen awake over rapp/android', () async {
+    const channel = MethodChannel('test/android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    w = BackgroundWatch(state: s, channel: AndroidChannel(channel), listen: ({required onHide, required onShow}) => null);
+    await Future<void>.delayed(Duration.zero);
+    calls.clear();
+    s.live = true;
+    s.notifyListeners();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      ['keepAwake', {'on': true}],
+    ]);
   });
 }

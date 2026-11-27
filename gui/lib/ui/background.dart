@@ -1,10 +1,10 @@
 // The iPad app going to the background and coming back (iPad spec §9), the screen kept awake while a session
-// is live (§9.5) and the system's memory warning. Installed only by main_ios.dart: desktop never builds one.
+// is live (§9.5) and the system's memory warning. Installed only by main_channel.dart: desktop never builds one.
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import 'main_state.dart';
 
 /// Makes the lifecycle listener; tests pass one that makes none.
@@ -16,12 +16,12 @@ AppLifecycleListener? _listen({required VoidCallback onHide, required VoidCallba
 class BackgroundWatch {
   /// Only `hidden` is the background: `inactive` (Control Center, the app switcher's first touch, a call
   /// banner) keeps every session.
-  BackgroundWatch({required this.state, required this.ios, LifecycleListen? listen}) {
+  BackgroundWatch({required this.state, required this.channel, LifecycleListen? listen}) {
     _listener = (listen ?? _listen)(
-      onHide: () => unawaited(state.enterBackground(begin: ios.beginBackground, end: ios.endBackground)),
+      onHide: () => unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground)),
       onShow: () => unawaited(state.enterForeground()),
     );
-    _events = ios.events.listen((e) {
+    _events = channel.events.listen((e) {
       if (e == 'memoryWarning') state.memoryWarning();
       if (e == 'pathChanged') state.netChanged();
     });
@@ -30,7 +30,7 @@ class BackgroundWatch {
   }
 
   final MainState state;
-  final IosChannel ios;
+  final MobileChannel channel;
   AppLifecycleListener? _listener;
   StreamSubscription<String>? _events;
   bool? _awake, _active;
@@ -42,11 +42,11 @@ class BackgroundWatch {
     final awake = state.prefs.keepAwake && live;
     if (awake != _awake) {
       _awake = awake;
-      unawaited(ios.keepAwake(awake).catchError((Object _) {}));
+      unawaited(channel.keepAwake(awake).catchError((Object _) {}));
     }
     if (live != _active) {
       _active = live;
-      unawaited(ios.sessionActive(live).catchError((Object _) {}));
+      unawaited(channel.sessionActive(live).catchError((Object _) {}));
     }
   }
 
