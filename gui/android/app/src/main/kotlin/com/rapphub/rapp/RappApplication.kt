@@ -74,6 +74,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         if (activity === a) activity = null
     }
 
+    /** From MainActivity.onActivityResult. */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
+    }
+
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "paths" -> result.success(mapOf("files" to app.filesDir.absolutePath, "cache" to app.cacheDir.absolutePath))
@@ -105,6 +110,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                     result.error("no_app", "No app can open $url", null)
                 }
             }
+            "pickFiles" -> Files.pickFiles(activity, result)
             "moveToBack" -> {
                 activity?.moveTaskToBack(true)
                 result.success(null)

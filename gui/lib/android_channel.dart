@@ -78,6 +78,11 @@ class AndroidChannel implements MobileChannel {
   Future<bool> clipboardWrite(Uint8List png) async =>
       await _channel.invokeMethod<bool>('clipboardWrite', {'bytes': png}) ?? false;
 
+  /// The system file picker (several files); each is copied to the cache folder, these are the copies.
+  /// Cancelled, or the platform answering null: []. A second picker while one is open: PlatformException(code: 'busy').
+  Future<List<String>> pickFiles() async =>
+      List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []);
+
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
 

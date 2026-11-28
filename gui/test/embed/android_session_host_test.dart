@@ -92,4 +92,18 @@ void main() {
     expect(await host().writeClipboard(const SessionCopy('files', files: ['/r/a'], uti: 'public.file-url')), isFalse);
     expect(calls, isEmpty);
   });
+
+  test('chooseFiles gives what the picker copied', () async {
+    native = (c) => c.method == 'pickFiles' ? ['/c/picked/1/a.txt', '/c/picked/1/b.png'] : null;
+    expect(await host().chooseFiles(), ['/c/picked/1/a.txt', '/c/picked/1/b.png']);
+    expect(calls, ['pickFiles']);
+  });
+
+  test('chooseFiles is empty when the picker is cancelled, fails or is busy', () async {
+    native = (c) => <String>[];
+    expect(await host().chooseFiles(), isEmpty);
+    native = (c) => throw PlatformException(code: 'busy');
+    expect(await host().chooseFiles(), isEmpty);
+    expect(calls, ['pickFiles', 'pickFiles']);
+  });
 }

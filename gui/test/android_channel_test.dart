@@ -75,4 +75,9 @@ void main() {
     );
     expect(await first, 'pathChanged');
   });
+
+  test('pickFiles goes over the channel; null from the platform is []', () async {
+    expect(await ch.pickFiles(), isEmpty);
+    expect(calls.map((c) => c.$1), ['pickFiles']);
+  });
 }

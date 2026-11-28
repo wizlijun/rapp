@@ -4,7 +4,7 @@ import '../android_channel.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 
-/// Android: no detached windows, no file picker yet (P2). Text rides the Flutter clipboard,
+/// Android: no detached windows, the file picker copies into the cache folder. Text rides the Flutter clipboard,
 /// an image the system clipboard through [AndroidChannel]; files never go to the clipboard.
 class AndroidSessionHost implements SessionHost {
   AndroidSessionHost(this.root, this.channel);
@@ -50,5 +50,11 @@ class AndroidSessionHost implements SessionHost {
   }
 
   @override
-  Future<List<String>> chooseFiles() async => const [];
+  Future<List<String>> chooseFiles() async {
+    try {
+      return await channel.pickFiles();
+    } catch (_) {
+      return const []; // busy, no Activity, a copy that failed
+    }
+  }
 }

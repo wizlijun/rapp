@@ -5,10 +5,12 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -35,6 +37,83 @@ object Files {
 
     /** A content:// address for [path]; a path outside the listed folders throws IllegalArgumentException. */
     fun uriFor(ctx: Context, path: String): Uri = FileProvider.getUriForFile(ctx, AUTHORITY, File(path))
+
+    const val PICK_FILES = 7101
+    private var picking: MethodChannel.Result? = null
+
+    /** The picker for several files; the answer comes back through [onPicked]. One at a time: the second gets `busy`. */
+    fun pickFiles(activity: Activity?, result: MethodChannel.Result) {
+        if (picking != null) return result.error("busy", "a file picker is already open", null)
+        if (activity == null) return result.error("no_activity", "no window", null)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        picking = result
+        try {
+            activity.startActivityForResult(intent, PICK_FILES)
+        } catch (e: Exception) {
+            Log.w("rapp", "picker failed to start", e)
+            picking = null
+            result.error("failed", e.message, null)
+        }
+    }
+
+    /** From MainActivity.onActivityResult via AndroidHost; copies each chosen file to cacheDir/picked/<ms>/<name>. */
+    fun onPicked(ctx: Context, resultCode: Int, data: Intent?) {
+        val result = picking ?: return
+        picking = null
+        val uris = mutableListOf<Uri>()
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            data.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let(uris::add) }
+            if (uris.isEmpty()) data.data?.let(uris::add)
+        }
+        if (uris.isEmpty()) return result.success(emptyList<String>())
+        io.execute {
+            val reply = try {
+                val dir = File(File(ctx.cacheDir, "picked"), System.currentTimeMillis().toString()).apply { mkdirs() }
+                val taken = HashSet<String>()
+                uris.map { uri ->
+                    val file = File(dir, uniqueName(taken, displayName(ctx, uri)))
+                    ctx.contentResolver.openInputStream(uri)?.use { i -> file.outputStream().use { i.copyTo(it) } }
+                        ?: throw java.io.IOException("cannot open $uri")
+                    file.absolutePath
+                }
+            } catch (e: Exception) {
+                Log.w("rapp", "pick copy failed", e)
+                null
+            }
+            main.post { if (reply == null) result.error("failed", "copy failed", null) else result.success(reply) }
+        }
+    }
+
+    private fun displayName(ctx: Context, uri: Uri): String {
+        val n = try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+        return safeName(n ?: uri.lastPathSegment ?: "")
+    }
+
+    /** `/`, `\` and NUL become `_`; empty, `.` and `..` become `file`. */
+    fun safeName(raw: String): String {
+        val s = raw.replace('/', '_').replace('\\', '_').replace('\u0000', '_').trim()
+        return if (s.isEmpty() || s == "." || s == "..") "file" else s
+    }
+
+    /** Same rule as client-core transfer.rs `unique`: `name`, then `base (2).ext`, `base (3).ext`; [taken] remembers the batch. */
+    fun uniqueName(taken: MutableSet<String>, name: String): String {
+        val dot = name.lastIndexOf('.')
+        val base = if (dot <= 0) name else name.substring(0, dot)
+        val ext = if (dot <= 0) "" else name.substring(dot)
+        var n = 1
+        while (true) {
+            val cand = if (n == 1) name else "$base ($n)$ext"
+            if (taken.add(cand)) return cand
+            n++
+        }
+    }
 
     /** Called from AndroidHost.handle; false: not one of ours. */
     fun handle(ctx: Context, start: (Intent) -> Unit, call: MethodCall, result: MethodChannel.Result): Boolean {
