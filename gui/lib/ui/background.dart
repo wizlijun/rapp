@@ -10,16 +10,26 @@ import 'main_state.dart';
 /// Makes the lifecycle listener; tests pass one that makes none.
 typedef LifecycleListen = AppLifecycleListener? Function({required VoidCallback onHide, required VoidCallback onShow});
 
+/// `onResume` too: an Android Activity rebuilt over the same engine goes from detached straight to resumed,
+/// with no `onShow`. [BackgroundWatch] counts a show only after a hide, so the usual hidden → inactive →
+/// resumed is still one.
 AppLifecycleListener? _listen({required VoidCallback onHide, required VoidCallback onShow}) =>
-    AppLifecycleListener(onHide: onHide, onShow: onShow);
+    AppLifecycleListener(onHide: onHide, onShow: onShow, onResume: onShow);
 
 class BackgroundWatch {
   /// Only `hidden` is the background: `inactive` (Control Center, the app switcher's first touch, a call
   /// banner) keeps every session.
   BackgroundWatch({required this.state, required this.channel, LifecycleListen? listen}) {
     _listener = (listen ?? _listen)(
-      onHide: () => unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground)),
-      onShow: () => unawaited(state.enterForeground()),
+      onHide: () {
+        _away = true;
+        unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground));
+      },
+      onShow: () {
+        if (!_away) return;
+        _away = false;
+        unawaited(state.enterForeground());
+      },
     );
     _events = channel.events.listen((e) {
       if (e == 'memoryWarning') state.memoryWarning();
@@ -34,6 +44,7 @@ class BackgroundWatch {
   AppLifecycleListener? _listener;
   StreamSubscription<String>? _events;
   bool? _awake, _active;
+  bool _away = false;
 
   /// The screen stays awake (if 屏幕常亮 is on) and the edge gestures are held while a session is live on
   /// the stage; each is sent only when it changes.

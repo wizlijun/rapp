@@ -27,14 +27,14 @@ cp "$repo/rust/target/aarch64-linux-android/release/librapp_android.so" "$dst/"
 so="$dst/librapp_android.so"
 ls -l "$so"
 
-# exports: exactly 9 rapp_* symbols (4 hub, 5 session)
+# exports: exactly 10 rapp_* symbols (5 hub, 5 session)
 syms="$("$llvm/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | /usr/bin/grep '^rapp_' | sort)"
 total="$(printf '%s\n' "$syms" | /usr/bin/grep -c . || true)"
 hub="$(printf '%s\n' "$syms" | /usr/bin/grep -c '^rapp_hub_' || true)"
 sess="$(printf '%s\n' "$syms" | /usr/bin/grep -c '^rapp_session_' || true)"
 echo "exports: $total rapp_* ($hub hub, $sess session)"
-if [ "$total" != 9 ] || [ "$hub" != 4 ] || [ "$sess" != 5 ]; then
-  echo "FAIL: expected 9 rapp_* exports (4 hub + 5 session)" >&2
+if [ "$total" != 10 ] || [ "$hub" != 5 ] || [ "$sess" != 5 ]; then
+  echo "FAIL: expected 10 rapp_* exports (5 hub + 5 session)" >&2
   printf '%s\n' "$syms" >&2
   exit 1
 fi

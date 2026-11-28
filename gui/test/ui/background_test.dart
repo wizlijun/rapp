@@ -97,6 +97,30 @@ void main() {
     expect(s.calls, ['background', 'foreground']);
   });
 
+  // Android: the system rebuilds the Activity over the same engine (MainActivity keeps it). The old one goes
+  // down to detached, the new one comes straight up to resumed; that is the foreground too.
+  testWidgets('detached then resumed (a new Activity on the same engine) is the foreground', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    for (final st in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(st);
+    }
+    await tester.pump();
+    expect(s.calls, ['background', 'foreground']);
+    // And the usual way back after that still counts once.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(s.calls, ['background', 'foreground', 'background', 'foreground']);
+  });
+
   test('the screen stays awake while a session is live, and only the changes are sent', () {
     w = BackgroundWatch(state: s, channel: ios, listen: ({required onHide, required onShow}) => null);
     expect(ios.sent, ['keepAwake false', 'sessionActive false']);

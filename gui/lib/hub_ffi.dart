@@ -21,6 +21,19 @@ typedef _FreeC = Void Function(Pointer<Utf8>);
 typedef _FreeD = void Function(Pointer<Utf8>);
 typedef _StopC = Void Function();
 typedef _StopD = void Function();
+typedef _PostC = Bool Function(Int64, Pointer<Void>);
+typedef _StartPortC = Int32 Function(
+    Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_PostC>>, Int64);
+typedef _StartPortD = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_PostC>>, int);
+
+/// One message on the hub's port (rapp_hub_start_port): a line goes to [line], null is the end (false), anything
+/// else is ignored (the hub posts an int to test whether the port is still open).
+@visibleForTesting
+bool hubPortMessage(Object? m, void Function(String) line) {
+  if (m == null) return false;
+  if (m is String) line(m);
+  return true;
+}
 
 /// The [HubException] text for a non-zero rapp_hub_start result.
 @visibleForTesting
@@ -75,7 +88,8 @@ class FfiHubTransport implements HubTransport {
   final _Lib _lib;
   final String? _library;
   final _lines = StreamController<String>();
-  late final NativeCallable<_OnLineC> _onLine;
+  NativeCallable<_OnLineC>? _onLine;
+  ReceivePort? _port;
   bool _stopping = false;
 
   @override
@@ -83,29 +97,59 @@ class FfiHubTransport implements HubTransport {
 
   /// Starts the hub with [home] (the data root's `local/`), its log in [logDir], introducing itself as [name];
   /// the functions are in [library] (null: the app binary). Throws [HubException] when it cannot start.
+  ///
+  /// [viaPort] (Android): the lines come over a [ReceivePort] (rapp_hub_start_port), not a NativeCallable, so
+  /// the hub can outlive this isolate without aborting the process; the next isolate's start takes it over.
   static FfiHubTransport start(
-      {required String home, required String logDir, required String name, String? library}) {
-    final t = FfiHubTransport._(_Lib(_open(library)), library);
-    t._onLine = NativeCallable<_OnLineC>.listener(t._line);
-    final rc = using((arena) => t._lib.start(home.toNativeUtf8(allocator: arena),
-        logDir.toNativeUtf8(allocator: arena), name.toNativeUtf8(allocator: arena), t._onLine.nativeFunction));
+      {required String home,
+      required String logDir,
+      required String name,
+      String? library,
+      bool viaPort = false}) {
+    final lib = _open(library);
+    final t = FfiHubTransport._(_Lib(lib), library);
+    final int rc;
+    if (viaPort) {
+      final startPort = lib.lookupFunction<_StartPortC, _StartPortD>('rapp_hub_start_port');
+      final port = t._port = ReceivePort();
+      port.listen((m) {
+        if (!hubPortMessage(m, t._add)) t._ended();
+      });
+      rc = using((arena) => startPort(home.toNativeUtf8(allocator: arena), logDir.toNativeUtf8(allocator: arena),
+          name.toNativeUtf8(allocator: arena), NativeApi.postCObject.cast(), port.sendPort.nativePort));
+    } else {
+      final onLine = t._onLine = NativeCallable<_OnLineC>.listener(t._line);
+      rc = using((arena) => t._lib.start(home.toNativeUtf8(allocator: arena), logDir.toNativeUtf8(allocator: arena),
+          name.toNativeUtf8(allocator: arena), onLine.nativeFunction));
+    }
     if (rc != 0) {
-      t._onLine.close();
+      t._onLine?.close();
+      t._port?.close();
       throw HubException(hubStartError(rc));
     }
     return t;
   }
 
-  /// One line from the hub (copied, then freed); NULL is the end, after a stop or when the hub ended on its own.
+  void _add(String line) {
+    if (!_lines.isClosed) _lines.add(line);
+  }
+
+  /// The end, after a stop or when the hub ended on its own.
+  void _ended() {
+    _onLine?.close();
+    _port?.close();
+    _lines.close();
+    // Ended on its own: the slot stays taken (start -1, send -3) until rapp_hub_stop.
+    if (!_stopping) {
+      _stopping = true;
+      unawaited(_stopOffThread(_library));
+    }
+  }
+
+  /// One line from the hub (copied, then freed); NULL is the end.
   void _line(Pointer<Utf8> p) {
     if (p == nullptr) {
-      _onLine.close();
-      _lines.close();
-      // Ended on its own: the slot stays taken (start -1, send -3) until rapp_hub_stop.
-      if (!_stopping) {
-        _stopping = true;
-        unawaited(_stopOffThread(_library));
-      }
+      _ended();
       return;
     }
     String? line;
@@ -116,7 +160,7 @@ class FfiHubTransport implements HubTransport {
     } finally {
       _lib.free(p);
     }
-    if (line != null && !_lines.isClosed) _lines.add(line);
+    if (line != null) _add(line);
   }
 
   @override

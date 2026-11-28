@@ -1,5 +1,11 @@
 //! The hub in-process for iOS (spec 2026-11-17-rapp-ipad-duo-design §6.1): `rapp_hub::run` on an in-memory
 //! pipe pair behind C functions (`include/rapp_hub.h`). The hub's own code is unchanged.
+//!
+//! The lines go out one of two ways. `rapp_hub_start` calls a C function (iOS: a Dart
+//! `NativeCallable.listener`). `rapp_hub_start_port` posts them to a Dart port with
+//! `Dart_PostCObject` (Android): there the engine's isolate can die while the process, and the hub
+//! in it, live on (an Activity rebuilt by the system), and calling a deleted `NativeCallable`
+//! aborts the process, while a post to a closed port only answers false.
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -15,6 +21,83 @@ use tokio::sync::mpsc;
 
 pub type OnLine = extern "C" fn(*const c_char);
 
+/// `Dart_PostCObject` (dart_native_api.h), as Dart's `NativeApi.postCObject` hands it over. Any thread;
+/// false when the port is closed (its isolate is gone), and then nothing is delivered. The message is
+/// copied before it returns.
+pub type PostCObject = unsafe extern "C" fn(port: i64, message: *mut DartCObject) -> bool;
+
+/// `Dart_CObject_Type`: the ones used here.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CObjectKind(pub i32);
+
+impl CObjectKind {
+    pub const NULL: Self = Self(0);
+    pub const INT64: Self = Self(3);
+    pub const STRING: Self = Self(5);
+}
+
+/// `Dart_CObject`.
+#[repr(C)]
+pub struct DartCObject {
+    pub kind: CObjectKind,
+    pub value: CObjectValue,
+}
+
+/// The part of `Dart_CObject`'s value union used here, at its full size.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union CObjectValue {
+    pub as_int64: i64,
+    pub as_string: *const c_char,
+    _size: [u64; 5],
+}
+
+/// Where the hub's lines go.
+#[derive(Clone, Copy)]
+enum Out {
+    Call(OnLine),
+    Port(PostCObject, i64),
+}
+
+impl Out {
+    fn post(post: PostCObject, port: i64, kind: CObjectKind, value: CObjectValue) -> bool {
+        let mut m = DartCObject { kind, value };
+        unsafe { post(port, &mut m) }
+    }
+
+    /// One line. To a closed port it is dropped.
+    fn line(self, line: String) {
+        let Ok(c) = std::ffi::CString::new(line) else { return };
+        match self {
+            // Ownership goes to the callee: Dart's listener reads the line later, then frees it.
+            Out::Call(f) => f(c.into_raw()),
+            // Copied by the post; `c` is freed here.
+            Out::Port(post, port) => {
+                Out::post(post, port, CObjectKind::STRING, CObjectValue { as_string: c.as_ptr() });
+            }
+        }
+    }
+
+    /// The end: NULL, or a null message.
+    fn end(self) {
+        match self {
+            Out::Call(f) => f(ptr::null()),
+            Out::Port(post, port) => {
+                Out::post(post, port, CObjectKind::NULL, CObjectValue { as_int64: 0 });
+            }
+        }
+    }
+
+    /// A port whose isolate is gone: probed with an int, which the receiver ignores. A callback is never gone.
+    fn gone(self) -> bool {
+        match self {
+            Out::Call(_) => false,
+            Out::Port(post, port) => !Out::post(post, port, CObjectKind::INT64, CObjectValue { as_int64: 0 }),
+        }
+    }
+}
+
 /// A running hub: its runtime, the writer of its input and the task running it (and, last, signalling the end).
 struct Running {
     rt: tokio::runtime::Runtime,
@@ -22,6 +105,7 @@ struct Running {
     hub: tokio::task::JoinHandle<()>,
     /// Set once the hub has ended (before the NULL line); `send` then answers -3.
     exited: Arc<AtomicBool>,
+    out: Out,
 }
 
 static HUB: Mutex<Option<Running>> = Mutex::new(None);
@@ -60,11 +144,39 @@ pub extern "C" fn rapp_hub_start(
     name: *const c_char,
     on_line: OnLine,
 ) -> i32 {
-    guard(-4, || start_hub(home, log_dir, name, on_line))
+    guard(-4, || start_hub(home, log_dir, name, Out::Call(on_line)))
 }
 
-fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, on_line: OnLine) -> i32 {
+/// Like `rapp_hub_start`, but each line is posted to the Dart port `port` as a string, and the end as
+/// null (`include/rapp_hub.h`). While a hub runs whose port is closed (the isolate that started it is
+/// gone), this stops that hub and starts a new one.
+#[no_mangle]
+pub extern "C" fn rapp_hub_start_port(
+    home: *const c_char,
+    log_dir: *const c_char,
+    name: *const c_char,
+    post: Option<PostCObject>,
+    port: i64,
+) -> i32 {
+    guard(-4, || match post {
+        Some(post) => start_hub(home, log_dir, name, Out::Port(post, port)),
+        None => -2,
+    })
+}
+
+fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, out: Out) -> i32 {
     panic_if_forced();
+    let stale = {
+        let mut slot = HUB.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            None => None,
+            Some(r) if r.out.gone() => slot.take(),
+            Some(_) => return -1,
+        }
+    };
+    if let Some(r) = stale {
+        end(r);
+    }
     let mut slot = HUB.lock().unwrap_or_else(|e| e.into_inner());
     if slot.is_some() {
         return -1;
@@ -88,10 +200,7 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
     let forwarder = rt.spawn(async move {
         let mut lines = BufReader::new(from_hub).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            // Ownership goes to the callee: Dart's listener reads the line later, then frees it.
-            if let Ok(c) = std::ffi::CString::new(line) {
-                on_line(c.into_raw());
-            }
+            out.line(line);
         }
     });
     let log = Log::file(&PathBuf::from(&log_dir), "hub.log");
@@ -132,9 +241,9 @@ fn start_hub(home: *const c_char, log_dir: *const c_char, name: *const c_char, o
         log.flush();
         done.store(true, Ordering::SeqCst);
         let _ = forwarder.await;
-        on_line(ptr::null());
+        out.end();
     });
-    *slot = Some(Running { rt, input, hub, exited });
+    *slot = Some(Running { rt, input, hub, exited, out });
     0
 }
 
@@ -180,7 +289,13 @@ pub extern "C" fn rapp_hub_stop() {
 
 fn stop() {
     let running = HUB.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(Running { rt, input, hub, .. }) = running else { return };
+    if let Some(r) = running {
+        end(r);
+    }
+}
+
+fn end(running: Running) {
+    let Running { rt, input, hub, .. } = running;
     drop(input);
     // The hub task ends after the forwarder has delivered everything, so nothing is pending afterwards.
     let _ = rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), hub).await });
@@ -348,6 +463,88 @@ mod tests {
         assert_eq!(send(r#"{"cmd":"hosts"}"#), -3);
         let log = std::fs::read_to_string(home.path().join("logs").join("hub.log")).unwrap_or_default();
         assert!(log.contains("panic"), "panic is in hub.log: {log}");
+        rapp_hub_stop();
+    }
+
+    /// Ports the fake `Dart_PostCObject` delivers to; any other is a closed port (its isolate died).
+    static OPEN_PORTS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+    /// What reached each port: a line, or None for the end.
+    static POSTED: Mutex<Vec<(i64, Option<String>)>> = Mutex::new(Vec::new());
+
+    /// Like `Dart_PostCObject`: false for a closed port, and the message is not looked at.
+    unsafe extern "C" fn fake_post(port: i64, msg: *mut DartCObject) -> bool {
+        if !OPEN_PORTS.lock().unwrap().contains(&port) {
+            return false;
+        }
+        let m = unsafe { &*msg };
+        match m.kind {
+            CObjectKind::NULL => POSTED.lock().unwrap().push((port, None)),
+            CObjectKind::STRING => {
+                let s = unsafe { CStr::from_ptr(m.value.as_string) }.to_string_lossy().into_owned();
+                POSTED.lock().unwrap().push((port, Some(s)));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn start_port(home: &std::path::Path, port: i64) -> i32 {
+        let h = CString::new(home.to_str().unwrap()).unwrap();
+        let l = CString::new(home.join("logs").to_str().unwrap()).unwrap();
+        let n = CString::new("test").unwrap();
+        rapp_hub_start_port(h.as_ptr(), l.as_ptr(), n.as_ptr(), Some(fake_post), port)
+    }
+
+    fn posted_to(port: i64, f: impl Fn(&str) -> bool, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            if POSTED.lock().unwrap().iter().any(|(p, l)| *p == port && l.as_deref().is_some_and(&f)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// Android (the isolate that started the hub can die while the process, and the hub, live on): lines
+    /// go to a Dart port, never into the isolate's code. A closed port drops them; the next isolate's start
+    /// takes the hub over.
+    #[test]
+    fn lines_to_a_closed_port_are_dropped_and_the_next_start_takes_over() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        let hosts = |l: &str| l.contains(r#""event":"hosts""#);
+        POSTED.lock().unwrap().clear();
+        *OPEN_PORTS.lock().unwrap() = vec![1];
+        assert_eq!(start_port(home.path(), 1), 0);
+        assert_eq!(start_port(home.path(), 2), -1, "the first isolate is alive: already running");
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), 0);
+        assert!(posted_to(1, hosts, Duration::from_secs(5)), "hosts answer on port 1");
+
+        // The isolate dies: its port closes, the hub lives on and keeps writing.
+        OPEN_PORTS.lock().unwrap().clear();
+        let before = POSTED.lock().unwrap().len();
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), 0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(POSTED.lock().unwrap().len(), before, "nothing delivered to a closed port");
+
+        // The next isolate starts: the old hub is stopped and a new one answers on its port.
+        *OPEN_PORTS.lock().unwrap() = vec![2];
+        assert_eq!(start_port(home.path(), 2), 0, "takes over the hub whose port is closed");
+        assert_eq!(send(r#"{"cmd":"hosts"}"#), 0);
+        assert!(posted_to(2, hosts, Duration::from_secs(5)), "hosts answer on port 2");
+        rapp_hub_stop();
+        assert_eq!(POSTED.lock().unwrap().last(), Some(&(2, None)), "the end goes to port 2");
+    }
+
+    /// The callback start (iOS) is not taken over: a second start is -1 as before.
+    #[test]
+    fn callback_hub_is_never_taken_over() {
+        let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = tempfile::tempdir().unwrap();
+        *OPEN_PORTS.lock().unwrap() = vec![];
+        assert_eq!(start(home.path()), 0);
+        assert_eq!(start_port(home.path(), 3), -1);
         rapp_hub_stop();
     }
 }

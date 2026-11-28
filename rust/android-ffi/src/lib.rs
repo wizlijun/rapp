@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use rapp_client_core::session;
 
-pub use rapp_hub_ffi::{rapp_hub_free_line, rapp_hub_send, rapp_hub_start, rapp_hub_stop};
+pub use rapp_hub_ffi::{rapp_hub_free_line, rapp_hub_send, rapp_hub_start, rapp_hub_start_port, rapp_hub_stop};
 
 /// Called on a library thread. kind 0 is an event, 1 a frame: `ptr`/`len` is one whole packet of the
 /// pipe format (first byte 0 or 1, then the event's JSON or the 24-byte frame header and BGRA), from
