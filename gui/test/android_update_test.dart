@@ -84,7 +84,10 @@ void main() {
       updateDir().existsSync() ? [for (final e in updateDir().listSync()) e.uri.pathSegments.last] : const [];
   Map<String, Object?> stateJson() => jsonDecode(File(stateFile).readAsStringSync()) as Map<String, Object?>;
 
+  late List<String> logged;
+
   AndroidUpdate updater({Duration stall = const Duration(seconds: 30)}) => AndroidUpdate(
+    log: logged.add,
     channel: AndroidChannel(channel),
     cacheDir: cacheDir,
     stateFile: stateFile,
@@ -100,6 +103,7 @@ void main() {
     canInstall = true;
     versionCode = 9001;
     installCalls = [];
+    logged = [];
     stateAtInstall = [];
     openSettingsCalls = 0;
     installError = null;
@@ -592,6 +596,29 @@ void main() {
       expect(stateJson()['installing'], {'version': '0.0.2', 'from_code': 9001});
     });
 
+    test('two quick installs: a stale cancelled after the first one returned is not taken', () async {
+      final u = await downloaded();
+      final g1 = Completer<void>(), g2 = Completer<void>();
+      installGate = g1;
+      final first = u.run(AndroidUpdateAction.install);
+      await until(() => installCalls.length == 1);
+      installGate = g2;
+      final second = u.run(AndroidUpdateAction.install);
+      await until(() => installCalls.length == 2);
+      g1.complete();
+      await first;
+      // The abandoned first session answers cancelled while the second installApk is still pending.
+      await emitInstall(3);
+      expect(u.status.state, AndroidUpdateState.installing);
+      g2.complete();
+      await second;
+      await pumpEventQueue();
+      expect(u.status.state, AndroidUpdateState.installing);
+      // Results after the last installApk returned are taken again.
+      await emitInstall(3);
+      expect(u.status.state, AndroidUpdateState.ready);
+    });
+
     test('resumed with permission now granted goes on to install', () async {
       canInstall = false;
       final u = await downloaded();
@@ -649,6 +676,40 @@ void main() {
       await u.start();
       expect(stateJson().containsKey('installing'), isFalse);
       expect(updateDir().existsSync(), isFalse);
+      expect(u.status.state, AndroidUpdateState.available);
+    });
+
+    test('start logs whether the last install took', () async {
+      pending();
+      versionCode = 9002;
+      final u = updater();
+      addTearDown(u.dispose);
+      await u.start();
+      expect(logged, contains('更新：上次安装 0.0.2 装上了（9001 → 9002）'));
+    });
+
+    test('start logs when the last install did not take', () async {
+      pending();
+      final u = updater();
+      addTearDown(u.dispose);
+      await u.start();
+      expect(logged, contains('更新：上次安装 0.0.2 没装上（9001 → 9001）'));
+    });
+
+    test('a failing record cleanup leaves the section usable', () async {
+      pending();
+      Process.runSync('chmod', ['444', stateFile]);
+      addTearDown(() => Process.runSync('chmod', ['644', stateFile]));
+      final u = updater();
+      addTearDown(u.dispose);
+      await u.start();
+      expect(u.status.current, '0.0.1');
+      expect(u.status.state, isNot(AndroidUpdateState.checking));
+      expect(logged.any((l) => l.contains('could not clear the install record')), isTrue);
+      // The install-results listener is attached: a result is routed (ignored here, not an error).
+      await emitInstall(3);
+      Process.runSync('chmod', ['644', stateFile]);
+      await u.run(AndroidUpdateAction.retry);
       expect(u.status.state, AndroidUpdateState.available);
     });
 

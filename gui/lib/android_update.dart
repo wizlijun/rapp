@@ -132,14 +132,17 @@ class AndroidUpdate extends ChangeNotifier {
     required this._cacheDir,
     required String stateFile,
     DateTime Function()? now,
+    void Function(String)? log,
     @visibleForTesting this._stallTimeout = const Duration(seconds: 30),
   }) : _stateFile = File(stateFile),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _log = log ?? ((s) => debugPrint(s));
 
   final AndroidChannel _channel;
   final String _cacheDir;
   final File _stateFile;
   final DateTime Function() _now;
+  final void Function(String) _log;
   final Duration _stallTimeout;
 
   static const _checkEvery = Duration(hours: 20);
@@ -153,6 +156,7 @@ class AndroidUpdate extends ChangeNotifier {
 
   /// Results are only taken once our own installApk call has returned (see [_install]).
   bool _takeResults = false;
+  int _installGen = 0;
 
   HttpClient? _download;
   bool _cancelled = false;
@@ -175,14 +179,25 @@ class AndroidUpdate extends ChangeNotifier {
     if (_startCalled) return;
     _startCalled = true;
     final current = await _channel.version();
+    _set(AndroidUpdateStatus(AndroidUpdateState.idle, current: current));
     _versionCode = await _channel.versionCode();
+    _results = _channel.installResults.listen(_onInstallResult);
     // Whether the pending install took (a higher versionCode) or not, the record and the package are done with;
     // without a record, whatever is in update/ is left over from a process that was killed.
-    final state = await _readState();
-    if (state.remove('installing') != null) await _writeState(state);
+    try {
+      final state = await _readState();
+      final pending = state.remove('installing');
+      if (pending != null) {
+        final v = pending is Map ? pending['version'] : null;
+        final from = pending is Map ? pending['from_code'] : null;
+        final took = from is int && _versionCode > from;
+        _log('更新：上次安装 $v ${took ? '装上了' : '没装上'}（$from → $_versionCode）');
+        await _writeState(state);
+      }
+    } catch (e) {
+      _log('更新: could not clear the install record: $e');
+    }
     await _deleteUpdateDir();
-    _results = _channel.installResults.listen(_onInstallResult);
-    _set(AndroidUpdateStatus(AndroidUpdateState.idle, current: current));
     await _check();
     _started = true;
   }
@@ -276,7 +291,7 @@ class AndroidUpdate extends ChangeNotifier {
             : _with(AndroidUpdateState.upToDate),
       );
     } catch (e) {
-      debugPrint('update: check failed: $e');
+      _log('更新: check failed: $e');
       _set(_with(AndroidUpdateState.failed, failure: AndroidUpdateFailure.check));
     }
   }
@@ -358,7 +373,7 @@ class AndroidUpdate extends ChangeNotifier {
         _set(_with(AndroidUpdateState.available, latest: r));
       } else {
         final failure = e is _DownloadFailed ? e.failure : AndroidUpdateFailure.download;
-        debugPrint('update: download failed: ${failure.name} $e');
+        _log('更新: download failed: ${failure.name} $e');
         _set(_with(AndroidUpdateState.failed, latest: r, failure: failure));
       }
     } finally {
@@ -373,29 +388,32 @@ class AndroidUpdate extends ChangeNotifier {
     final r = _status.latest;
     if (r == null) return;
     final apk = File('${_updateDir.path}/rapp-${r.version}.apk');
+    // Before any await: a second tap during the file work must see `installing` and a closed gate too.
+    final gen = ++_installGen;
+    _takeResults = false;
+    _set(_with(AndroidUpdateState.installing, latest: r));
     final state = await _readState();
     state['installing'] = {'version': r.version, 'from_code': _versionCode};
     await _writeState(state);
-    _takeResults = false;
-    _set(_with(AndroidUpdateState.installing, latest: r));
     try {
       await _channel.installApk(apk.path);
     } catch (e) {
-      debugPrint('update: installApk failed: $e');
+      _log('更新: installApk failed: $e');
       await _deleteQuietly(apk);
       await _clearInstalling();
       _set(_with(AndroidUpdateState.failed, latest: r, failure: AndroidUpdateFailure.rejected));
       return;
     }
     // installApk abandons an earlier session before it makes this one, and that can answer `cancelled` first;
-    // the receiver carries no session id, so only results after this point are ours.
-    _takeResults = true;
+    // the receiver carries no session id, so only results after this point are ours, and only if no newer
+    // _install has started since.
+    if (gen == _installGen) _takeResults = true;
   }
 
   Future<void> _onInstallResult(InstallResult res) async {
     if (!_takeResults || _status.state != AndroidUpdateState.installing) return;
     final r = _status.latest;
-    debugPrint('update: install result ${res.outcome.name} ${res.message}');
+    _log('更新: install result ${res.outcome.name} ${res.message}');
     switch (res.outcome) {
       case InstallOutcome.success:
         // The process is about to be killed; the next start decides.
@@ -437,7 +455,7 @@ class AndroidUpdate extends ChangeNotifier {
     try {
       if (await _updateDir.exists()) await _updateDir.delete(recursive: true);
     } catch (e) {
-      debugPrint('update: could not clear ${_updateDir.path}: $e');
+      _log('更新: could not clear ${_updateDir.path}: $e');
     }
   }
 
