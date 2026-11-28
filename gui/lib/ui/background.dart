@@ -1,5 +1,5 @@
 // The iPad app going to the background and coming back (iPad spec §9), the screen kept awake while a session
-// is live (§9.5) and the system's memory warning. Installed only by main_channel.dart: desktop never builds one.
+// is live (§9.5) and the system's memory warning. Installed only by main_ios.dart and main_android.dart: desktop never builds one.
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -17,9 +17,9 @@ AppLifecycleListener? _listen({required VoidCallback onHide, required VoidCallba
     AppLifecycleListener(onHide: onHide, onShow: onShow, onResume: onShow);
 
 class BackgroundWatch {
-  /// Only `hidden` is the background: `inactive` (Control Center, the app switcher's first touch, a call
+  /// [initial] is for tests; the real one is the binding's current state. Only `hidden` is the background: `inactive` (Control Center, the app switcher's first touch, a call
   /// banner) keeps every session.
-  BackgroundWatch({required this.state, required this.channel, LifecycleListen? listen}) {
+  BackgroundWatch({required this.state, required this.channel, LifecycleListen? listen, AppLifecycleState? initial}) {
     _listener = (listen ?? _listen)(
       onHide: () {
         _away = true;
@@ -31,6 +31,13 @@ class BackgroundWatch {
         unawaited(state.enterForeground());
       },
     );
+    // Startup (hub, data dir, assets) takes a while and the lifecycle listener sees only later changes: an app
+    // already hidden or paused by now must go to the background at once, or it stays fully online there.
+    final now = initial ?? WidgetsBinding.instance.lifecycleState;
+    if (now == AppLifecycleState.hidden || now == AppLifecycleState.paused) {
+      _away = true;
+      unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground));
+    }
     _events = channel.events.listen((e) {
       if (e == 'memoryWarning') state.memoryWarning();
       if (e == 'pathChanged') state.netChanged();

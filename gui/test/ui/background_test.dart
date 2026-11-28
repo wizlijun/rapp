@@ -82,6 +82,23 @@ void main() {
     expect(s.calls, isEmpty);
   });
 
+  // Startup takes a while (hub, data dir, assets); leaving the app meanwhile must not be missed.
+  testWidgets('built while the app is already hidden or paused, it goes to the background at once', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios, initial: AppLifecycleState.paused);
+    await tester.pump();
+    expect(s.calls, ['background']);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(s.calls, ['background', 'foreground']);
+  });
+
+  testWidgets('built while the app is resumed or inactive, nothing happens', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios, initial: AppLifecycleState.inactive);
+    await tester.pump();
+    expect(s.calls, isEmpty);
+  });
+
   testWidgets('hidden is the background once; shown again is the foreground', (tester) async {
     w = BackgroundWatch(state: s, channel: ios);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
