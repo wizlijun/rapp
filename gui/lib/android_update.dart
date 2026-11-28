@@ -126,18 +126,24 @@ class _DigestSink implements Sink<Digest> {
 }
 
 class AndroidUpdate extends ChangeNotifier {
-  AndroidUpdate({required this._channel, required this._cacheDir, required String stateFile, DateTime Function()? now})
-    : _stateFile = File(stateFile),
-      _now = now ?? DateTime.now;
+  /// `stallTimeout`: how long a response may go quiet (headers or body) before it counts as failed; tests shorten it.
+  AndroidUpdate({
+    required this._channel,
+    required this._cacheDir,
+    required String stateFile,
+    DateTime Function()? now,
+    @visibleForTesting this._stallTimeout = const Duration(seconds: 30),
+  }) : _stateFile = File(stateFile),
+       _now = now ?? DateTime.now;
 
   final AndroidChannel _channel;
   final String _cacheDir;
   final File _stateFile;
   final DateTime Function() _now;
+  final Duration _stallTimeout;
 
   static const _checkEvery = Duration(hours: 20);
   static const _connectTimeout = Duration(seconds: 10);
-  static const _stallTimeout = Duration(seconds: 30);
   static const _manifestMax = 64 * 1024;
 
   AndroidUpdateStatus _status = const AndroidUpdateStatus(AndroidUpdateState.idle, current: '');
@@ -278,7 +284,7 @@ class AndroidUpdate extends ChangeNotifier {
   Future<String> _fetchManifest(Uri uri) async {
     final client = HttpClient()..connectionTimeout = _connectTimeout;
     try {
-      final resp = await (await client.getUrl(uri)).close();
+      final resp = await (await client.getUrl(uri)).close().timeout(_stallTimeout);
       if (resp.statusCode != 200) throw HttpException('status ${resp.statusCode}', uri: uri);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in resp.timeout(_stallTimeout)) {
@@ -317,7 +323,7 @@ class AndroidUpdate extends ChangeNotifier {
     IOSink? sink;
     try {
       await _updateDir.create(recursive: true);
-      final resp = await (await client.getUrl(Uri.parse(r.url))).close();
+      final resp = await (await client.getUrl(Uri.parse(r.url))).close().timeout(_stallTimeout);
       if (resp.statusCode != 200) throw const _DownloadFailed(AndroidUpdateFailure.download);
       sink = part.openWrite();
       final digest = _DigestSink();

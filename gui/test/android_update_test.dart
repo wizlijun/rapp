@@ -84,11 +84,12 @@ void main() {
       updateDir().existsSync() ? [for (final e in updateDir().listSync()) e.uri.pathSegments.last] : const [];
   Map<String, Object?> stateJson() => jsonDecode(File(stateFile).readAsStringSync()) as Map<String, Object?>;
 
-  AndroidUpdate updater() => AndroidUpdate(
+  AndroidUpdate updater({Duration stall = const Duration(seconds: 30)}) => AndroidUpdate(
     channel: AndroidChannel(channel),
     cacheDir: cacheDir,
     stateFile: stateFile,
     now: () => clock,
+    stallTimeout: stall,
   );
 
   setUp(() async {
@@ -368,6 +369,19 @@ void main() {
       expect(u.status.state, AndroidUpdateState.available);
     });
 
+    test('a server that never answers the manifest: 检查失败, and 重试 works again', () async {
+      onManifest = (r) => Completer<void>().future; // accepts, never sends headers
+      final u = updater(stall: const Duration(milliseconds: 200));
+      addTearDown(u.dispose);
+      await u.start();
+      expect(u.status.state, AndroidUpdateState.failed);
+      expect(u.status.failure, AndroidUpdateFailure.check);
+      expect(File(stateFile).existsSync(), isFalse, reason: 'checked_at is not written');
+      onManifest = body(manifest());
+      await u.run(AndroidUpdateAction.retry);
+      expect(u.status.state, AndroidUpdateState.available);
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
     test('a failed check does not move checked_at', () async {
       final at = clock.subtract(const Duration(hours: 30));
       File(stateFile)
@@ -477,6 +491,19 @@ void main() {
       expect(leftovers(), isEmpty);
       expect(installCalls, isEmpty);
     });
+
+    test('a server that never answers the apk request: 下载失败, nothing left', () async {
+      onApk = (r) => Completer<void>().future; // accepts, never sends headers
+      final u = updater(stall: const Duration(milliseconds: 200));
+      addTearDown(u.dispose);
+      await u.start();
+      await u.run(AndroidUpdateAction.update);
+      expect(u.status.state, AndroidUpdateState.failed);
+      expect(u.status.failure, AndroidUpdateFailure.download);
+      expect(apkHits, 1);
+      expect(leftovers(), isEmpty);
+      expect(installCalls, isEmpty);
+    }, timeout: const Timeout(Duration(seconds: 5)));
 
     test('cancel while downloading: back to available, nothing left', () async {
       onApk = (r) async {
