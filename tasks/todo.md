@@ -1727,7 +1727,7 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - 第 8 项：点「更新」后 2 s 进程没了、回到桌面，versionCode 9002；两台 App 都没有自己起来。
   - 第 11 项：正式包查真地址，两台都是 `当前 0.0.1 · 已是最新`。
   - 第 14 项：计划里用 `p3-v1.apk`（9001）覆盖正式包 9002，系统先报 `INSTALL_FAILED_VERSION_DOWNGRADE`，轮不到签名检查；改用同版本号的调试包 0.0.2（9002）覆盖，两台都是 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。
-  - 第 3 项在 36 上本机下载太快，没看到进度行；34 和第 4 项都看到了（`正在下载 0.0.2 · N%`）。
+  - 第 3 项两台都下载太快，没截到进度行；第 4 项用慢服务，两台都看到了（36 上 `正在下载 0.0.2 · 78%`，34 上 `· 9%`）。
   - 第 12 项：钩子写在正式包里不起作用，本机服务器零请求；事前事后各用 `nc` 从模拟器打一次，证明转发是通的（`adb root` 会清掉 `adb reverse`，要重设）。
   - 门禁（e9392168）：swift、cargo test、clippy、analyze、三套脚本测试（`test-package.sh`、`test-build-android.sh`、`releases.test.mjs`）都过；flutter test 4565 过、2 失败，都是上面记过的本机原有失败 `linux_detach_test.dart`（disconnected=false/true）。
 - [ ] 另存签名密钥：把 ~/.rapp/android-release.jks 和 ~/.rapp/android-release.properties 两个文件另存一份到这台 Mac 以外的地方（密码管理器、加密的移动硬盘）。这把密钥丢了，之后的安卓版本就装不上去，所有用户只能卸载重装、数据全丢。证书指纹 SHA-256 D5:29:37:EE:EA:B1:D7:6A:7C:9E:AA:7C:61:CE:88:18:0D:F7:44:13:F9:AF:6A:4B:99:74:0C:6C:C7:F5:27:F9，用来核对另存的那份是不是同一把。
