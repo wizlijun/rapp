@@ -5066,6 +5066,11 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// A touch [VoiceHold]'s first-use language hint: only where the engine brings its own
+  /// ([VoiceInput.languageHint], Android); null elsewhere, so iOS's touch buttons stay without one.
+  bool Function()? get touchLanguageHintDue =>
+      voice?.languageHint == null ? null : () => !prefs.voiceLanguageHintShown;
+
   /// The LLM gateway (全局设置 → LLM 接入点), `local/llm.json`; reread by [relocate].
   LlmEndpoint llm;
   final LlmApi llmApi;

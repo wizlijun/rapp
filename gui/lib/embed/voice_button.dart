@@ -108,6 +108,7 @@ Duration _life(String hint, VoiceInput voice) => switch (hint) {
   voiceUnavailable => const Duration(seconds: 2),
   _ when hint == voice.deniedText => const Duration(seconds: 4),
   _ when hint == voice.unavailableText => const Duration(seconds: 6),
+  _ when hint == voice.languageHint => const Duration(seconds: 6),
   _ => const Duration(seconds: 2),
 };
 

@@ -912,6 +912,8 @@ class _InputStageState extends State<_InputStage> {
         prefetch: (t) => t == null
             ? widget.state.tidyIfAny(widget.session.sid)?.prefetch(null)
             : widget.state.tidyOf(widget.session.sid).prefetch(t),
+        languageHintDue: widget.state.touchLanguageHintDue,
+        languageHintShown: widget.state.voiceLanguageHintDone,
       );
     }
   }

@@ -5,6 +5,8 @@
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <!-- Removed when the Flutter engine draws its first frame. -->
         <item name="android:windowBackground">@drawable/launch_background</item>
+        <!-- The Android 12+ system splash paints this, not windowBackground. -->
+        <item name="android:windowSplashScreenBackground">@color/launch_background</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>

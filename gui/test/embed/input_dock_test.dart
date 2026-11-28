@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_voice.dart';
 import 'package:rapp/embed/app_profile.dart' show InputPoint, ResolvedProfile, defaultComposerAt;
 import 'package:rapp/embed/composer_panel.dart';
 import 'package:rapp/embed/flutter_editor.dart';
@@ -17,6 +18,7 @@ import 'package:rapp/embed/panel_place.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/stage_buttons.dart';
+import 'package:rapp/embed/voice_button.dart' show voiceLanguageHint;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/controls.dart';
@@ -467,6 +469,31 @@ void main() {
       expect(bar.evaluate().length, bars);
       expect(bottomOf(tester, voice), at);
       await tester.pump(const Duration(seconds: 2));
+    }
+  });
+
+  // The touch hold on a session's stage: the first-use language hint where the engine brings its own (Android),
+  // none for the system engine (iOS).
+  touchTest('a first voice send shows the engine\'s own language hint once', (tester) async {
+    for (final own in [androidVoiceLanguageHint, null]) {
+      s.dispose();
+      final v = FakeVoice()
+        ..languageHint = own
+        ..stopResult = '你好';
+      s = stateWith(voice: v);
+      await tester.pumpWidget(layer(app));
+      await settle(tester);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(const Key('voice-hold'))));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      await g.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(androidVoiceLanguageHint), own == null ? findsNothing : findsOneWidget, reason: '$own');
+      expect(find.text(voiceLanguageHint), findsNothing);
+      expect(s.prefs.voiceLanguageHintShown, own != null);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpWidget(const SizedBox());
     }
   });
 
