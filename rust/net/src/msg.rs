@@ -45,6 +45,19 @@ pub enum Op {
     },
     /// End terminal session `term`.
     EndTerm { term: String },
+    /// Text, then Return, then keys into terminal session `term`, with no view (so no resize).
+    /// With `seq`, only while the session's program status is still that snapshot.
+    ReplyTerm {
+        term: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        enter: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<String>,
+    },
     /// Restore saved terminals (those of `keys`; none given: all of them), opened with `app`.
     RestoreTerms {
         #[serde(default)]
@@ -110,6 +123,13 @@ pub enum Op {
     },
     /// This device's load with its history, then one line per sample, until the stream closes.
     WatchLoad,
+    /// 不锁屏 of the device asked: turn it on or off; without `on`, only ask where it stands. The reply is
+    /// `{"ok":true,"no_lock":bool,"no_lock_held":bool}`. Same rule as `SetService`: a key-trusted device only.
+    /// An older device answers "unknown op".
+    NoLock {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
 }
 
 #[cfg(test)]
@@ -191,6 +211,14 @@ mod tests {
     }
 
     #[test]
+    fn no_lock_shapes() {
+        assert_eq!(serde_json::to_value(Op::NoLock { on: None }).unwrap(), json!({"op":"no_lock"}));
+        assert_eq!(serde_json::to_value(Op::NoLock { on: Some(true) }).unwrap(), json!({"op":"no_lock","on":true}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"no_lock"})).unwrap(), Op::NoLock { on: None });
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"no_lock","on":false})).unwrap(), Op::NoLock { on: Some(false) });
+    }
+
+    #[test]
     fn terminal_requests() {
         assert_eq!(serde_json::to_value(Op::ListTerms).unwrap(), json!({"op":"list_terms"}));
         assert_eq!(serde_json::to_value(Op::WatchTerms).unwrap(), json!({"op":"watch_terms"}));
@@ -235,6 +263,23 @@ mod tests {
         let op = Op::EndTerm { term: "term:pty:k".into() };
         assert_eq!(serde_json::to_value(&op).unwrap(), json!({"op":"end_term","term":"term:pty:k"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"end_term","term":"term:pty:k"})).unwrap(), op);
+    }
+
+    #[test]
+    fn reply_term_roundtrip() {
+        let v = json!({"op":"reply_term","term":"term:pty:k","seq":3,"text":"y","enter":true,"keys":["Enter"]});
+        let op = Op::ReplyTerm { term: "term:pty:k".into(), seq: Some(3), text: Some("y".into()), enter: true, keys: vec!["Enter".into()] };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        // The fewest fields: what is none, false or empty is not written.
+        let v = json!({"op":"reply_term","term":"term:pty:k","keys":["Enter"]});
+        let op = Op::ReplyTerm { term: "term:pty:k".into(), seq: None, text: None, enter: false, keys: vec!["Enter".into()] };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        let v = json!({"op":"reply_term","term":"term:pty:k"});
+        let op = Op::ReplyTerm { term: "term:pty:k".into(), seq: None, text: None, enter: false, keys: vec![] };
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
     }
 
     #[test]

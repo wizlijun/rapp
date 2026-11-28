@@ -2,7 +2,7 @@
 # Tested by scripts/test-package.sh with recorded security/codesign output.
 
 # Sub-programs and the code-signing identifiers they must end up with.
-EXPECTED_IDS="rapp-service:com.rapp.service rapp-hub:com.rapp.hub rapp-term:com.rapp.term rapp-state:com.rapp.state rapp-cli:com.rapp.cli rapp-host:com.rapp.host rapp-client:com.rapp.client"
+EXPECTED_IDS="rapp-service:com.rapp.service rapp-hub:com.rapp.hub rapp-term:com.rapp.term rapp-center:com.rapp.center rapp-cli:com.rapp.cli rapp-host:com.rapp.host rapp-client:com.rapp.client"
 
 # pick_identity <find-identity text> [set|unset] [RAPP_SIGN_APP value]
 # Prints "<kind> <sha>", kind = devid|dev|custom|adhoc (sha is "-" for adhoc).
@@ -26,6 +26,15 @@ pick_identity() {
     sha=$(pick_by_name "Apple Development")
     if [ -n "$sha" ]; then echo "dev $sha"; return 0; fi
     echo "adhoc -"
+}
+
+# apple_events_entitlements <program> <repo root>: the entitlements file that lets <program> send Apple Events under
+# the hardened runtime, or nothing. rapp-term sends them (Terminal tabs) and rapp-service starts it, so macOS checks
+# the entitlement on rapp-service; without it macOS refuses at once, and no prompt ever shows.
+apple_events_entitlements() {
+    case $1 in
+    rapp-service | rapp-term) echo "$2/scripts/apple-events.entitlements" ;;
+    esac
 }
 
 # runtime_flags <kind>: hardened runtime + timestamp only for Developer ID.

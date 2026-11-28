@@ -1178,3 +1178,107 @@ async fn open_with_shell_and_from_uses_request_shell_and_source_cwd() {
     end_all(&dir).await;
     w.stop().await;
 }
+
+/// A worker whose launcher, asked `--front <tty>`, writes the tty to `front.txt` and fails while `front-fail` is
+/// there.
+async fn front_worker() -> (Worker, std::path::PathBuf) {
+    let dir = short_dir();
+    let log = dir.path().join("log");
+    std::fs::create_dir(&log).unwrap();
+    let script = dir.path().join("launch.sh");
+    let body = format!(
+        "#!/bin/sh\nd='{}'\n[ \"$1\" = --front ] || exit 1\nprintf '%s' \"$2\" > \"$d/front.txt\"\n\
+         [ -e \"$d/front-fail\" ] && exit 1\nexit 0\n",
+        log.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    (Worker::start_with(dir, None, None, Some(&script)).await, log)
+}
+
+#[tokio::test]
+async fn front_raises_the_holders_tty() {
+    let (w, log) = front_worker().await;
+    let _win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"ok": true})]);
+    let tty = pty::wait_status(&w.pty_dir(), "t").await.tty.expect("a window has a tty");
+    assert_eq!(std::fs::read_to_string(log.join("front.txt")).unwrap(), tty);
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn front_of_an_unknown_term_is_not_found() {
+    let (w, log) = front_worker().await;
+    let _win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    let key = id.trim_start_matches("term:pty:").to_string();
+    for term in ["term:pty:nope".to_string(), format!("term:tmux:{key}"), format!("term:pty@srv:{key}"), "x".into()] {
+        assert_eq!(w.ask(json!({"op": "front", "term": term})).await, [json!({"error": "not-found"})], "{term}");
+    }
+    assert!(!log.join("front.txt").exists(), "no launcher ran");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn front_that_finds_no_tab_is_not_found() {
+    let (w, log) = front_worker().await;
+    std::fs::write(log.join("front-fail"), "").unwrap();
+    let _win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"error": "not-found"})]);
+    assert!(log.join("front.txt").exists(), "the launcher was asked");
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn front_with_terminals_off_is_refused() {
+    let w = Worker::start(Some(r#"{"allow":false}"#)).await;
+    let v = w.ask(json!({"op": "front", "term": "term:pty:x"})).await;
+    assert!(v[0]["error"].is_string() && v[0]["error"] != "not-found", "{v:?}");
+    w.stop().await;
+}
+
+/// A reply goes through serve to the run with no view; the session row says it takes one.
+#[tokio::test]
+async fn reply_reaches_the_program_with_no_view() {
+    let w = Worker::start(None).await;
+    let win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    let l = w.ask(json!({"op": "list"})).await;
+    assert_eq!(l[0]["terms"][0]["reply"], true, "{l:?}");
+    let r = w.ask(json!({"op": "reply", "term": id, "text": "secret-word-3", "enter": true})).await;
+    assert_eq!(r, [json!({"ok": true})]);
+    win.wait_output("secret-word-3\r\n");
+    // No status yet, so any seq is stale.
+    let r = w.ask(json!({"op": "reply", "term": id, "seq": 1, "keys": ["Enter"]})).await;
+    assert_eq!(r, [json!({"error": "changed"})]);
+    let r = w.ask(json!({"op": "reply", "term": "term:pty:0123456789abcdef", "keys": ["Enter"]})).await;
+    assert_eq!(r, [json!({"error": "no such text terminal"})]);
+    assert!(!win.output().contains("\x1b[8;"));
+    let (rest, err, _) = w.stop().await;
+    assert!(!rest.iter().any(|l| l.contains("secret-word-3")) && !err.contains("secret-word-3"), "{rest:?} {err}");
+}
+
+/// Neither the words nor the session id reach any log line.
+#[tokio::test]
+async fn reply_text_not_logged() {
+    let w = Worker::start(None).await;
+    let win = Window::start(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    let key = id.strip_prefix("term:pty:").unwrap().to_string();
+    for req in [
+        json!({"op": "reply", "term": id, "text": "hush-phrase-91", "enter": true}),
+        json!({"op": "reply", "term": id, "seq": 9, "text": "hush-phrase-92"}),
+        json!({"op": "reply", "term": id, "keys": ["Nope-Nope"], "text": "hush-phrase-93"}),
+    ] {
+        w.ask(req).await;
+    }
+    win.wait_output("hush-phrase-91");
+    let (rest, err, _) = w.stop().await;
+    // The only stdout lines are serve's own status lines (none carry the text or the id).
+    for bad in ["hush-phrase", key.as_str()] {
+        assert!(!err.contains(bad), "{err}");
+        assert!(!rest.iter().any(|l| l.contains(bad)), "{rest:?}");
+    }
+}

@@ -86,6 +86,11 @@ fn host_bin(state: &State) -> Result<PathBuf> {
     rapp_net::bins::find("rapp-host", state.bin_dir.as_deref()).ok_or_else(|| anyhow!("rapp-host not found"))
 }
 
+/// Whether replies without a view work here: `rapp-term` is there and replying is unix-only so far.
+fn reply_capable(terminal: bool) -> bool {
+    terminal && cfg!(unix)
+}
+
 /// Installed capabilities, independent of whether a particular session is enabled.
 /// Linux can serve terminals and ports without a graphical host worker.
 pub fn capabilities(state: &State) -> Value {
@@ -94,6 +99,10 @@ pub fn capabilities(state: &State) -> Value {
         "terminal": rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
         "ports": true,
     });
+    // Only where it works: a missing bit means no.
+    if reply_capable(caps["terminal"] == true) {
+        caps["reply"] = json!(true);
+    }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
     if state.permissions.lock().unwrap()["platform"] == "linux" {
@@ -124,10 +133,16 @@ fn client_only_linux(state: &State) -> bool {
     cfg!(target_os = "linux") && host_bin(state).is_err()
 }
 
-/// Runs `rapp-host <args> --json` and returns its first non-event JSON line.
-async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
+/// A `rapp-host` command with the desktop session's environment.
+pub(crate) async fn host_command(state: &State) -> Result<Command> {
     let mut command = rapp_net::proc::tokio_command(host_bin(state)?);
     desktop_environment(&mut command).await;
+    Ok(command)
+}
+
+/// Runs `rapp-host <args> --json` and returns its first non-event JSON line.
+async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
+    let mut command = host_command(state).await?;
     let out = command.args(args).arg("--json").stdin(Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(RUN_WAIT, out).await.map_err(|_| anyhow!("rapp-host {} timed out", args[0]))??;
     String::from_utf8_lossy(&out.stdout)
@@ -150,6 +165,10 @@ fn permissions(v: &Value) -> Value {
     let mut p = json!({"screen_recording": v["screen_recording"] == true, "accessibility": v["accessibility"] == true});
     if v["platform"] == "linux" {
         p["platform"] = json!("linux");
+        #[cfg(target_os = "linux")]
+        if let Some(apps) = v["applications"].as_bool() {
+            p["applications"] = json!(apps);
+        }
         if let Some(error) = v["error"].as_str() { p["error"] = json!(error); }
     }
     p
@@ -414,6 +433,17 @@ fn transcribe(state: &State, app: &str, ev: &str, v: &Value) {
 }
 
 #[cfg(test)]
+mod reply_cap_tests {
+    use super::reply_capable;
+
+    #[test]
+    fn capabilities_has_reply_when_terminal() {
+        assert_eq!(reply_capable(true), cfg!(unix));
+        assert!(!reply_capable(false));
+    }
+}
+
+#[cfg(test)]
 mod os_tests {
     use super::{os_from, os_name};
 
@@ -431,5 +461,16 @@ mod os_tests {
     fn os_name_is_this_build() {
         assert_eq!(os_name(), os_name());
         assert!(["macos", "windows", "linux", "omarchy"].contains(&os_name()), "{}", os_name());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_permissions_preserve_applications_flag() {
+        use super::permissions;
+        use serde_json::json;
+        let yes = permissions(&json!({"screen_recording": true, "accessibility": true, "platform": "linux", "applications": true}));
+        assert_eq!(yes["applications"], json!(true));
+        let no = permissions(&json!({"screen_recording": true, "accessibility": true, "platform": "linux", "applications": false}));
+        assert_eq!(no["applications"], json!(false));
     }
 }

@@ -141,7 +141,7 @@ class AppList {
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell});
+      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -162,6 +162,9 @@ class TermRow {
   /// Whether the program in front is the shell the session started; null from an old device, which cannot end the
   /// session either (the gate for 「结束终端」).
   final bool? shell;
+
+  /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
+  final bool reply;
 
   /// What to show for the session: the program's title, else its name.
   String get shown => title ?? name;
@@ -243,7 +246,8 @@ class TermList {
 int _int(Object? v) => v is num ? v.toInt() : 0;
 String? _str(Object? v) => v is String ? v : null;
 
-TermList _termList(Map<String, dynamic> m, String fallbackId) {
+/// A `TermList` as a device (or this machine's service, `term_watch`) sends it; [fallbackId] when it carries no `id`.
+TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
   final id = '${m['id'] ?? fallbackId}';
   if (m['off'] == true) return TermList(id, off: true);
   if (m['error'] != null) return TermList(id, error: '${m['error']}');
@@ -256,7 +260,8 @@ TermList _termList(Map<String, dynamic> m, String fallbackId) {
           TermRow('${r['id']}', '${r['name'] ?? ''}', '${r['command'] ?? ''}', _str(r['host']), _int(r['panes']),
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
-            fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null }),
+            fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
+            reply: r['reply'] == true),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
@@ -345,14 +350,14 @@ class _Pending {
 
 typedef PortMap = ({String id, int port, int local, String? kind});
 
-/// Where this device reaches the rapp-state service through a share: the one with the smallest device id (the ids are
+/// Where this device reaches the center service (rapp-center) through a share: the one with the smallest device id (the ids are
 /// fixed-width). Null when no share is of that kind.
 String? stateUrlFromPorts(List<PortMap> maps) {
   final best = stateMapOf(maps);
   return best == null ? null : 'http://localhost:${best.local}';
 }
 
-/// The share of the rapp-state service this device uses: the `state` one with the smallest device id; null if none.
+/// The share of the center service (rapp-center) this device uses: the `state` one with the smallest device id; null if none.
 PortMap? stateMapOf(List<PortMap> maps) {
   PortMap? best;
   for (final p in maps) {
@@ -379,7 +384,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   String? meFp;
   String? meName;
 
-  /// The share maps of the last `ports` event (the whole list each time); `kind` is `state` for the rapp-state service.
+  /// The share maps of the last `ports` event (the whole list each time); `kind` is `state` for the center service (rapp-center).
   List<PortMap> portMaps = const [];
   bool alive = true;
 
@@ -476,7 +481,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   Future<TermList> terms(String id) async {
     final m = await _request({'cmd': 'terms', 'id': id}, 'terms');
-    return termLists[id] ?? _termList(m, id);
+    return termLists[id] ?? termListFromJson(m, id);
   }
 
   /// Each online device's load from its watch (device-load spec §10); a device that went offline, is too old or
@@ -538,6 +543,21 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     labels[id] = t;
   }
 
+  /// Answers session [term] of device [id] without opening a view: [seq] is the question's number, [text] and [keys]
+  /// are typed, [enter] presses Enter. The refusal is thrown with its word (`changed`, `typed`, `empty`...).
+  Future<void> replyTerm(String id, String term,
+      {int? seq, String? text, bool enter = false, List<String> keys = const []}) async {
+    await _request({
+      'cmd': 'reply_term',
+      'id': id,
+      'term': term,
+      'seq': ?seq,
+      'text': ?text,
+      if (enter) 'enter': true,
+      if (keys.isNotEmpty) 'keys': keys,
+    }, 'term_replied');
+  }
+
   /// Ends text terminal [term] of device [id] for good (its program too); the refusal is thrown with its words.
   /// Refreshes the device's list afterwards.
   Future<void> endTerm(String id, String term) async {
@@ -588,6 +608,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = await _request({'cmd': 'set_service', 'id': to, 'name': 'state', 'on': ?on}, 'service');
     final r = m['reply'];
     return r is Map ? Map<String, Object?>.from(r) : <String, Object?>{};
+  }
+
+  /// Turns 「不锁屏」 on or off on device [id] (without [on]: asks). Answers the reply; a refusal is thrown with its words.
+  Future<Map<String, Object?>> noLock(String id, {bool? on}) async {
+    final m = await _request({'cmd': 'no_lock', 'id': id, 'on': ?on}, 'no_lock');
+    final r = m['reply'];
+    final reply = r is Map ? Map<String, Object?>.from(r) : <String, Object?>{};
+    if (reply['ok'] != true) throw HubException('${reply['error']}');
+    return reply;
   }
 
   @override
@@ -734,7 +763,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         _paths.clear();
         loads.clear();
       case 'terms':
-        if (m['id'] != null) termLists['${m['id']}'] = _termList(m, '${m['id']}');
+        if (m['id'] != null) termLists['${m['id']}'] = termListFromJson(m, '${m['id']}');
       case 'load' when m['req'] is! int && m['id'] != null:
         _onLoad('${m['id']}', m);
       case 'labels':

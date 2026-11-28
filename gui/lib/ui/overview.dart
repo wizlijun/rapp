@@ -2,13 +2,18 @@
 // It takes the stage's place; the top bar and overlays stay as they are.
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart';
 import '../service_client.dart';
 import 'inbound.dart';
 import 'lamp.dart';
+import 'device_os.dart';
 import 'load_row.dart';
+import 'no_lock_card.dart';
+import 'local_services.dart';
+import 'local_terms.dart';
 import 'os_mark.dart';
 import 'main_state.dart';
 import 'open_apps_menu.dart';
@@ -71,9 +76,9 @@ class Overview extends StatelessWidget {
                   runSpacing: _gap,
                   children: [
                     for (final c in cols)
-                      // No local service (iPad/Duo): 本机 holds nothing, so it starts as a narrow strip.
-                      if (c.id == null && monitor == null)
-                        _LocalFold(state: state, col: c)
+                      // 本机 folds to a narrow strip while nobody is connected in (always on iPad/Duo).
+                      if (c.id == null)
+                        _LocalFold(state: state, col: c, monitor: monitor)
                       else
                         _Column(state: state, col: c, monitor: monitor),
                   ],
@@ -287,26 +292,36 @@ class _CountCell extends StatelessWidget {
   }
 }
 
-/// The 本机 column without a local service: folded to a strip until tapped; open for the rest of this run
-/// ([MainState.localColumnOpen]).
+/// The 本机 column: a strip while nobody is connected in, open while someone is; once the user opens or folds it,
+/// it stays as they chose for the rest of this run ([MainState.localColumnOpen]).
 class _LocalFold extends StatelessWidget {
-  const _LocalFold({required this.state, required this.col});
+  const _LocalFold({required this.state, required this.col, this.monitor});
   final MainState state;
   final DeviceColumn col;
+  final ServiceMonitor? monitor;
 
   @override
-  Widget build(BuildContext context) => state.localColumnOpen
-      ? _Column(state: state, col: col, onFold: () => state.openLocalColumn(false))
-      : _FoldedColumn(col: col, onOpen: () => state.openLocalColumn(true));
+  Widget build(BuildContext context) =>
+      state.localColumnOpen(
+          inbound: monitor?.status?.sessions.isNotEmpty ?? false,
+          terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
+      ? _Column(state: state, col: col, monitor: monitor, onFold: () => state.openLocalColumn(false))
+      : _FoldedColumn(
+          col: col,
+          noLock: state.columnLoad(null, local: monitor)?.noLock == true,
+          onOpen: () => state.openLocalColumn(true));
 }
 
 const _foldedWidth = 56.0;
 
 /// A folded column: system mark, lamp and name, stacked in a narrow strip. One tap opens it.
 class _FoldedColumn extends StatelessWidget {
-  const _FoldedColumn({required this.col, required this.onOpen});
+  const _FoldedColumn({required this.col, required this.onOpen, this.noLock = false});
   final DeviceColumn col;
   final VoidCallback onOpen;
+
+  /// 「不锁屏」 is on there: the card is out of sight, so the strip carries a mark (no-lock spec §7).
+  final bool noLock;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +333,7 @@ class _FoldedColumn extends StatelessWidget {
       width: _foldedWidth,
       child: Semantics(
         button: true,
-        label: '展开 ${col.name}',
+        label: noLock ? '展开 ${col.name}，不锁屏开着' : '展开 ${col.name}',
         excludeSemantics: true,
         onTap: onOpen,
         child: Material(
@@ -342,6 +357,13 @@ class _FoldedColumn extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: small?.copyWith(fontWeight: FontWeight.w600, color: col.offline ? t.muted : t.text),
                 ),
+                if (noLock) ...[
+                  const SizedBox(height: 6),
+                  Tooltip(
+                    message: '不锁屏开着',
+                    child: Icon(Icons.lock_open, key: Key('column-$key-no-lock'), size: 14, color: t.accent),
+                  ),
+                ],
               ]),
             ),
           ),
@@ -387,7 +409,7 @@ class _Column extends StatelessWidget {
             else
               Row(children: [
                 Expanded(child: title),
-                // A touch-sized target (this column only folds on iPad/Duo).
+                // A touch-sized target (only 本机 folds).
                 Semantics(
                   button: true,
                   label: '折叠 ${col.name}',
@@ -417,11 +439,30 @@ class _Column extends StatelessWidget {
               ),
             ]),
             LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
+            NoLockCard(
+              id: id ?? 'local',
+              load: load,
+              mac: col.os == DeviceOs.macos,
+              // 本机 goes to the service this column reads.
+              onSet: (on) => id == null && monitor != null ? monitor!.setNoLock(on) : state.setNoLock(id, on),
+              say: state.say,
+              margin: const EdgeInsets.only(top: 4),
+            ),
           ]),
         ),
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // The text terminals rapp-term runs here, first: the ones other devices can open too.
+          if (id == null && monitor?.localTerms != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: LocalTerms(
+                rows: MainState.localTermRows(monitor!.localTerms),
+                onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
+                onFront: defaultTargetPlatform == TargetPlatform.macOS ? state.frontLocalTerm : null,
+              ),
+            ),
           if (col.entries.isEmpty) Text('没有打开的 app', style: TextStyle(color: t.muted)),
           for (final (i, e) in col.entries.indexed) ...[
             if (i > 0) const SizedBox(height: 8),
@@ -461,6 +502,16 @@ class _Column extends StatelessWidget {
             ],
           ],
         ]),
+        // rapp's own services this device uses (中心服务, LLM 网关), only on 本机.
+        if (id == null)
+          LocalServices(
+            sync: state.stateSync,
+            llm: state.llm,
+            llmApi: state.llmApi,
+            hostApi: monitor ?? state.hub,
+            localId: monitor?.status?.id,
+            nameOf: state.deviceName,
+          ),
         // The version, and on a remote column 打开应用 at the right: all its apps in one menu.
         if (col.version != null || id != null)
           Padding(

@@ -28,9 +28,14 @@ import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
 import 'ui/main_state.dart';
 import 'ui/main_window.dart';
+import 'quick/quick_prefs.dart';
+import 'quick/quick_sync.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart';
 import 'main_ios.dart';
+import 'phone/form.dart' show phoneFormWanted;
+import 'phone/phone_nav.dart';
+import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
 import 'ui/controls.dart';
 
@@ -90,6 +95,8 @@ Future<void> main(List<String> args) async {
   final control = serviceExe == null ? null : ServiceController(serviceExe: serviceExe, env: env);
 
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
+  // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
+  final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (Platform.isMacOS || Platform.isLinux) {
@@ -110,7 +117,8 @@ Future<void> main(List<String> args) async {
   try {
     builtinRules = await rootBundle.loadString('assets/state_rules.json');
   } catch (_) {}
-  final stateSync = StateSync(localDir: data.localDir, find: monitor.stateUrl)..start();
+  final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: monitor.stateHost);
+  final stateSync = StateSync(localDir: data.localDir, find: monitor.stateUrl, quick: quickSync)..start();
   // The service may connect after the first look: look again when it does.
   refreshStateOn(monitor, () => monitor.running, stateSync);
   final state = MainState(
@@ -119,6 +127,8 @@ Future<void> main(List<String> args) async {
       hubError: hubError,
       data: data,
       prefs: prefs,
+      quick: quick,
+      quickSync: quickSync,
       port: port,
       // Terminals only beside embedded app sessions (Windows has neither yet).
       termPort: port == null ? null : TermSessionPort(),
@@ -154,28 +164,33 @@ Future<void> main(List<String> args) async {
   hub?.addListener(reportWindows);
   reportWindows();
 
+  // Built once: a MainWindow per build would make a WindowManagerFullscreen (a windowManager listener) per unfold.
+  final mainWindow = MainWindow(
+    state: state,
+    monitor: monitor,
+    control: control,
+    relocator: DataRelocator(
+      env: env,
+      os: os,
+      restartService: () async =>
+          control == null ? '找不到 rapp-service' : await control.run(ServiceAction.restart),
+      setHubHome: (d) async => await hub?.setHome(d),
+      state: state,
+    ),
+    fullscreen: WindowManagerFullscreen(),
+    hooks: UpdateHooks(
+      confirmQuit: shell._askUpgrade,
+      quitNow: shell._quitNow,
+    ),
+  );
   runApp(_App(
     textSize: textSize,
     navigatorKey: shell.navigatorKey,
     state: state,
-    home: MainWindow(
-      state: state,
-      monitor: monitor,
-      control: control,
-      relocator: DataRelocator(
-        env: env,
-        os: os,
-        restartService: () async =>
-            control == null ? '找不到 rapp-service' : await control.run(ServiceAction.restart),
-        setHubHome: (d) async => await hub?.setHome(d),
-        state: state,
-      ),
-      fullscreen: WindowManagerFullscreen(),
-      hooks: UpdateHooks(
-        confirmQuit: shell._askUpgrade,
-        quitNow: shell._quitNow,
-      ),
-    ),
+    // Off by default; RAPP_PHONE_FORM=1 puts the form switch in MaterialApp.home (R25), under the root Navigator.
+    home: phoneFormWanted(env)
+        ? phoneFormSwitch(state: state, nav: PhoneNav(state), data: state.data, pad: (_) => mainWindow)
+        : mainWindow,
   ));
 }
 
