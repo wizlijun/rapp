@@ -28,7 +28,7 @@ Future<void> mainAndroid() async {
     hub: (data, root, name) =>
         FfiHubTransport.start(home: data.localDir, logDir: '$root/logs', name: name, library: _lib, viaPort: true),
     port: (data, root) async {
-      final p = WorkerSessionPort(FfiSessionLinks(_lib), AndroidSessionHost(root), sink: frames);
+      final p = WorkerSessionPort(FfiSessionLinks(_lib), AndroidSessionHost(root, channel), sink: frames);
       return (p, Duration(milliseconds: await p.init()));
     },
     localIme: const NoLocalIme(),

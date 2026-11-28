@@ -2,8 +2,12 @@ package com.rapphub.rapp
 
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -12,13 +16,14 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * share / openFile / showDownloads of the `rapp/android` channel. Files go out through [FileProvider]
+ * share / openFile / showDownloads / clipboardRead / clipboardWrite of the `rapp/android` channel. Files go out through [FileProvider]
  * (res/xml/file_paths.xml lists what it may hand out); a folder is zipped into cacheDir/share first.
  * Zipping runs on one background thread, the result and the Activity start on the main thread.
  */
@@ -59,12 +64,74 @@ object Files {
                     }
                 }
             }
+            "clipboardRead" -> clipboardRead(ctx, result)
+            "clipboardWrite" -> clipboardWrite(ctx, call.argument<ByteArray>("bytes"), result)
             "showDownloads" -> {
                 finish(result) { start(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
             }
             else -> return false
         }
         return true
+    }
+
+    /**
+     * The image on the system clipboard as PNG bytes `{kind, uti, bytes}`, or null (no image, a file we cannot
+     * decode, a read that throws). Called only when the user pastes (§8.5): the clipboard is never polled.
+     */
+    private fun clipboardRead(ctx: Context, result: MethodChannel.Result) {
+        val item = try {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip
+            if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
+        } catch (e: Exception) {
+            Log.w("rapp", "clipboard read failed", e)
+            null
+        }
+        if (item == null) return result.success(null)
+        io.execute {
+            val reply: Map<String, Any>? = try {
+                val bitmap = ctx.contentResolver.openInputStream(item)?.use { BitmapFactory.decodeStream(it) }
+                if (bitmap == null) null else {
+                    val out = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    mapOf("kind" to "image", "uti" to "public.png", "bytes" to out.toByteArray())
+                }
+            } catch (e: Exception) {
+                Log.w("rapp", "clipboard image read failed", e)
+                null
+            }
+            main.post { result.success(reply) }
+        }
+    }
+
+    /** [png] to cacheDir/clip/<ms>.png (the newest 3 stay), set as the one image on the system clipboard. */
+    private fun clipboardWrite(ctx: Context, png: ByteArray?, result: MethodChannel.Result) {
+        if (png == null || png.isEmpty()) return result.success(false)
+        io.execute {
+            val uri = try {
+                val dir = File(ctx.cacheDir, "clip").apply { mkdirs() }
+                val file = File(dir, "${System.currentTimeMillis()}.png")
+                file.writeBytes(png)
+                dir.listFiles { f -> f.extension == "png" }
+                    ?.sortedByDescending { it.name.removeSuffix(".png").toLongOrNull() ?: 0L }
+                    ?.drop(3)?.forEach { it.delete() }
+                uriFor(ctx, file.absolutePath)
+            } catch (e: Exception) {
+                Log.w("rapp", "clipboard write failed", e)
+                null
+            }
+            main.post {
+                val ok = uri != null && try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "rApp", uri))
+                    true
+                } catch (e: Exception) {
+                    Log.w("rapp", "setPrimaryClip failed", e)
+                    false
+                }
+                result.success(ok)
+            }
+        }
     }
 
     /**

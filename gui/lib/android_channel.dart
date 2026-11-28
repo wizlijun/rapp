@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
 
 /// `files` is the app's private files folder, `cache` its cache folder.
@@ -68,6 +69,14 @@ class AndroidChannel implements MobileChannel {
 
   /// The system Downloads list.
   Future<void> showDownloads() => _channel.invokeMethod<void>('showDownloads');
+
+  /// The image on the system clipboard as PNG, read now (only when the user pastes); no image: null.
+  Future<SessionCopy?> clipboardRead() async =>
+      SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboardRead'));
+
+  /// [png] becomes the one image on the system clipboard; the platform answering null counts as false.
+  Future<bool> clipboardWrite(Uint8List png) async =>
+      await _channel.invokeMethod<bool>('clipboardWrite', {'bytes': png}) ?? false;
 
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');

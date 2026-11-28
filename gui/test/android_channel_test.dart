@@ -38,6 +38,14 @@ void main() {
     ]);
   });
 
+  test('clipboardRead and clipboardWrite go over the channel', () async {
+    final png = Uint8List.fromList([1, 2]);
+    expect(await ch.clipboardRead(), isNull);
+    expect(await ch.clipboardWrite(png), isFalse, reason: 'null from the platform is false');
+    expect(calls.map((c) => c.$1), ['clipboardRead', 'clipboardWrite']);
+    expect((calls[1].$2 as Map)['bytes'], png);
+  });
+
   test('keepAwake, fullscreen, openUrl and moveToBack go over the channel', () async {
     await ch.keepAwake(true);
     await ch.fullscreen(false);

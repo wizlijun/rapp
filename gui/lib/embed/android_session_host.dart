@@ -1,12 +1,15 @@
 import 'package:flutter/services.dart';
 
+import '../android_channel.dart';
 import 'session_copy.dart';
 import 'session_host.dart';
 
-/// Android: no detached windows, no file picker yet (P2). The clipboard carries text only.
+/// Android: no detached windows, no file picker yet (P2). Text rides the Flutter clipboard,
+/// an image the system clipboard through [AndroidChannel]; files never go to the clipboard.
 class AndroidSessionHost implements SessionHost {
-  AndroidSessionHost(this.root);
+  AndroidSessionHost(this.root, this.channel);
   final String root;
+  final AndroidChannel channel;
 
   @override
   Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async {}
@@ -28,12 +31,18 @@ class AndroidSessionHost implements SessionHost {
 
   @override
   Future<SessionCopy?> readClipboard() async {
+    try {
+      final image = await channel.clipboardRead();
+      if (image != null) return image;
+    } catch (_) {} // fall back to text
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     return text == null ? null : SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
   }
 
   @override
   Future<bool> writeClipboard(SessionCopy copy) async {
+    final bytes = copy.bytes;
+    if (copy.kind == 'image' && bytes != null && bytes.isNotEmpty) return channel.clipboardWrite(bytes);
     final t = copy.text;
     if (copy.kind != 'text' || t == null || t.isEmpty) return false;
     await Clipboard.setData(ClipboardData(text: t));
