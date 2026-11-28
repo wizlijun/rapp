@@ -1,23 +1,69 @@
 #!/usr/bin/env bash
-# Android build: `build-android.sh debug` builds librapp_android.so (arm64-v8a), checks it,
-# packs it into the debug APK. `release` is P3.
+# Android build. Usage: build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
+#   debug    debug-signed  -> gui/build/app/outputs/flutter-apk/app-debug.apk (last line: its path)
+#   release  release-signed -> dist/rapp-<version>-android-arm64.apk (last lines: sha256, size, path); key from scripts/android-keygen.sh
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+usage() {
+  echo "usage: build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]" >&2
+  exit 2
+}
 mode="${1:-debug}"
-if [ "$mode" = release ]; then
-  echo "release 包在 P3" >&2
-  exit 1
+case "$mode" in debug | release) ;; *) usage ;; esac
+shift || true
+serial="" name="" number=""
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#-}" = "$2" ] || usage
+  case "$1" in
+  --install) serial="$2" ;;
+  --build-name) name="$2" ;;
+  --build-number) number="$2" ;;
+  *) usage ;;
+  esac
+  shift 2
+done
+override=()
+if [ -n "$name$number" ]; then
+  [ -n "$name" ] && [ -n "$number" ] || usage
+  override=(--build-name "$name" --build-number "$number")
+  echo "测试构建：版本号被覆盖，这个包不能发" >&2
 fi
-[ "$mode" = debug ] || { echo "usage: $0 debug" >&2; exit 2; }
 
 sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export ANDROID_HOME="$sdk"
+bt="$sdk/build-tools/36.0.0"
+adb="$sdk/platform-tools/adb"
+
+# release: find the key (and the checking tools) before anything is built
+if [ "$mode" = release ]; then
+  props="${RAPP_ANDROID_KEY_PROPS:-$HOME/.rapp/android-release.properties}"
+  store=""
+  [ -f "$props" ] && store="$(sed -n 's/^storeFile=//p' "$props" | head -1)"
+  if [ -z "$store" ] || [ ! -f "$store" ]; then
+    echo "没有发版密钥：${props}（生成见 scripts/android-keygen.sh）" >&2
+    exit 1
+  fi
+  export RAPP_ANDROID_KEY_PROPS="$props"
+  for t in apksigner zipalign; do
+    [ -x "$bt/$t" ] || { echo "找不到 ${t}：${bt}/${t}（装 build-tools;36.0.0）" >&2; exit 1; }
+  done
+fi
+if [ -n "$serial" ] && [ ! -x "$adb" ]; then
+  echo "找不到 adb：${adb}（装 platform-tools）" >&2
+  exit 1
+fi
+
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$sdk/ndk/28.2.13676358}"
 if [ -z "${JAVA_HOME:-}" ]; then
   export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
 fi
+export PATH="$JAVA_HOME/bin:$PATH"
 cargo="${CARGO:-$HOME/.cargo/bin/cargo}"
 flutter="${FLUTTER:-$HOME/development/flutter/bin/flutter}"
+[ -d "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" ] || {
+  echo "找不到 NDK：${ANDROID_NDK_HOME}（装 ndk;28.2.13676358，或设 ANDROID_NDK_HOME）" >&2
+  exit 1
+}
 llvm="$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)"
 
 (cd "$repo/rust" && "$cargo" ndk -t arm64-v8a -P 34 build --release -p rapp-android-ffi)
@@ -49,7 +95,39 @@ if [ "$bad" != 0 ]; then
 fi
 
 status=0
-(cd "$repo/gui" && "$flutter" build apk --debug --target-platform android-arm64) || status=$?
+(cd "$repo/gui" && "$flutter" build apk "--$mode" --target-platform android-arm64 ${override[@]+"${override[@]}"}) || status=$?
 (cd "$repo" && git checkout -- gui/pubspec.lock)
 [ "$status" = 0 ] || exit "$status"
-echo "$repo/gui/build/app/outputs/flutter-apk/app-debug.apk"
+apk="$repo/gui/build/app/outputs/flutter-apk/app-$mode.apk"
+
+if [ "$mode" = release ]; then
+  # signed with the release key, never the debug certificate
+  certs="$("$bt/apksigner" verify --print-certs "$apk" 2>&1)" || {
+    echo "FAIL: apksigner verify failed" >&2
+    printf '%s\n' "$certs" >&2
+    exit 1
+  }
+  if [[ $certs == *"CN=Android Debug"* ]]; then
+    echo "FAIL: signed with the debug certificate" >&2
+    exit 1
+  fi
+  echo "signer: $(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate DN: //p' | head -1)"
+  # 16 KB page alignment of the uncompressed .so entries
+  aligned="$("$bt/zipalign" -c -P 16 4 "$apk" 2>&1)" || {
+    echo "FAIL: zipalign -c -P 16 4" >&2
+    printf '%s\n' "$aligned" >&2
+    exit 1
+  }
+  ver="${name:-$(sed -n 's/^version: \([0-9.]*\).*/\1/p' "$repo/gui/pubspec.yaml")}"
+  mkdir -p "$repo/dist"
+  out="$repo/dist/rapp-$ver-android-arm64.apk"
+  cp "$apk" "$out"
+  apk="$out"
+  echo "sha256 $(shasum -a 256 "$apk" | cut -d' ' -f1)"
+  echo "size $(stat -f %z "$apk")"
+fi
+echo "$apk"
+
+if [ -n "$serial" ]; then
+  "$adb" -s "$serial" install -r "$apk"
+fi

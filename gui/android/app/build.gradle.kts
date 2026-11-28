@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Release signing key: RAPP_ANDROID_KEY_PROPS, else ~/.rapp/android-release.properties
+// (made by scripts/android-keygen.sh). Read only, never printed.
+val releaseKeyProps = System.getenv("RAPP_ANDROID_KEY_PROPS")
+    ?: "${System.getProperty("user.home")}/.rapp/android-release.properties"
+val releaseKey = Properties().also { p ->
+    val f = file(releaseKeyProps)
+    if (f.isFile) f.inputStream().use(p::load)
+}.takeIf { it.getProperty("storeFile") != null }
 
 android {
     namespace = "com.rapphub.rapp"
@@ -15,10 +26,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.rapphub.rapp"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 34
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -28,11 +36,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // No fallback to the debug key: debug and release builds must not install over each other.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }
@@ -45,4 +63,11 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Second gate for a direct `flutter build apk --release`: no key, no release build.
+gradle.taskGraph.whenReady {
+    if (releaseKey == null && allTasks.any { it.name.contains("Release") }) {
+        throw GradleException("没有发版密钥：$releaseKeyProps（生成见 scripts/android-keygen.sh）")
+    }
 }
