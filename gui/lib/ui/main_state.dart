@@ -3531,15 +3531,20 @@ class MainState extends ChangeNotifier {
   /// after a loss): the hub starts over on a new socket.
   void netChanged() => hub?.netChanged();
 
-  /// The system is short of memory (iOS): frozen sessions off the stage let go of their pictures.
+  /// The system is short of memory (iOS, Android): frozen sessions off the stage let go of their pictures.
   /// The one on the stage keeps its last frame (spec §9.1).
   void memoryWarning() {
     final cur = currentRecord;
+    var n = 0;
     for (final r in _records.values) {
       if (!r.frozen || r == cur || r.phase != Phase.disconnected) continue;
       final sid = r.sid;
-      if (sid != null) portOf(sid)?.dropTextures(sid);
+      if (sid != null) {
+        portOf(sid)?.dropTextures(sid);
+        n++;
+      }
     }
+    _log('memory warning: $n off-stage session${n == 1 ? '' : 's'} let go of ${n == 1 ? 'its picture' : 'their pictures'}');
   }
 
   // ---- moving to a new route (UX spec §3) ----

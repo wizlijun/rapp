@@ -2932,6 +2932,7 @@ void main() {
       });
 
       test('memory warning drops the pictures of frozen sessions only, not the one on the stage', () {
+        final logs = <String>[];
         env((a, t, port, st, hints) {
           port.emit(WindowsEvent(1, [rw(3)]));
           port.emit(WindowsEvent(2, [rw(4)]));
@@ -2942,7 +2943,8 @@ void main() {
           a.flushMicrotasks();
           st.memoryWarning();
           expect([for (final c in port.calls) if (c.$1 == 'drop_textures') c.$2['sid']], [1]);
-        }, sessions: 3);
+          expect(logs, contains('memory warning: 1 off-stage session let go of its picture'));
+        }, sessions: 3, log: logs.add);
       });
 
       test('stageLive: a live session on the stage, not 全景, not in the background (§9.5)', () {

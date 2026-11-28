@@ -2,6 +2,7 @@ package com.rapphub.rapp
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -39,12 +40,29 @@ class RappApplication : Application() {
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
+        registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (memoryWarns(level)) host.memoryWarning()
+            }
+
+            override fun onLowMemory() = host.memoryWarning()
+
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+        })
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE, engine)
     }
 
     companion object {
         const val ENGINE = "rapp"
+
+        /**
+         * Whether a trim level means the system is short of memory. From API 34 the system sends only
+         * UI_HIDDEN and BACKGROUND; UI_HIDDEN just means the UI is out of sight, not that memory is low.
+         * RUNNING_CRITICAL is kept for `am send-trim-memory` and later versions.
+         */
+        fun memoryWarns(level: Int): Boolean =
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
     }
 }
 
@@ -52,7 +70,7 @@ class RappApplication : Application() {
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
  * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake and fullscreen are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
- * `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
+ * `memoryWarning`, from the process's trim callbacks; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
 class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "rapp/android")
@@ -80,6 +98,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onActivityResult. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
+    }
+
+    /** The system is short of memory: Dart lets off-stage sessions drop their pictures. Called on the main thread. */
+    fun memoryWarning() {
+        channel.invokeMethod("memoryWarning", null)
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
