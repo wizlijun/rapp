@@ -123,7 +123,8 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 val n = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)
                 result.success(if (n.isNullOrEmpty()) Build.MODEL else n)
             }
-            "version" -> result.success(app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "")
+            // NameNotFoundException is a checked exception the channel does not catch; a crash for a label is too much.
+            "version" -> result.success(try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (_: Exception) { "" })
             "openSettings" -> {
                 start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
                 result.success(null)

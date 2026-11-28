@@ -46,7 +46,8 @@ object Installer {
                 result.success(null)
             }
             "installApk" -> install(app, call.argument<String>("path") ?: "", result)
-            "versionCode" -> result.success(app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode)
+            // 0 on a failed lookup: it only tells the log whether the last install took ("没装上" then).
+            "versionCode" -> result.success(try { app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode } catch (_: Exception) { 0L })
             "updateTestUrl" -> result.success(updateTestUrl(app))
             else -> return false
         }
