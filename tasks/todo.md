@@ -1722,6 +1722,16 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - [ ] 已知：`gui/test/voice_desktop_test.dart`「macOS: press shows 正在听… then send」整套跑时偶发失败，单独跑过。
   - [ ] Linux 回归：`landed` 钩子进了共用的 `linux_transfer.dart`（Linux 上恒等），P1a 的 Linux 回归里收一个文件时顺便看路径对。
   - [ ] P2 小事（先放着）：`systemUiEnded` 在有被占用的分享计数时会降到 0 就触发；`_heldUntil` 在被占用的调用抛错时也被设了；PNG 直通没有大小上限；没有「attach 被丢」和「系统界面嵌套」的测试。
+- [ ] P3 验收过，未合（等 P1a、P1b、P2 进 main）。feat/android-p3 @ e9392168。模拟器 34、36 验收结果（2026-11-28）：两台 1–14 都过。
+  - 第 1 项：两台都是 `当前 0.0.1 · 已是最新` 加「检查更新」（真 `latest.json` 没有安卓项）。
+  - 第 8 项：点「更新」后 2 s 进程没了、回到桌面，versionCode 9002；两台 App 都没有自己起来。
+  - 第 11 项：正式包查真地址，两台都是 `当前 0.0.1 · 已是最新`。
+  - 第 14 项：计划里用 `p3-v1.apk`（9001）覆盖正式包 9002，系统先报 `INSTALL_FAILED_VERSION_DOWNGRADE`，轮不到签名检查；改用同版本号的调试包 0.0.2（9002）覆盖，两台都是 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`。
+  - 第 3 项在 36 上本机下载太快，没看到进度行；34 和第 4 项都看到了（`正在下载 0.0.2 · N%`）。
+  - 第 12 项：钩子写在正式包里不起作用，本机服务器零请求；事前事后各用 `nc` 从模拟器打一次，证明转发是通的（`adb root` 会清掉 `adb reverse`，要重设）。
+  - 门禁（e9392168）：swift、cargo test、clippy、analyze、三套脚本测试（`test-package.sh`、`test-build-android.sh`、`releases.test.mjs`）都过；flutter test 4565 过、2 失败，都是上面记过的本机原有失败 `linux_detach_test.dart`（disconnected=false/true）。
+- [ ] 另存签名密钥：把 ~/.rapp/android-release.jks 和 ~/.rapp/android-release.properties 两个文件另存一份到这台 Mac 以外的地方（密码管理器、加密的移动硬盘）。这把密钥丢了，之后的安卓版本就装不上去，所有用户只能卸载重装、数据全丢。证书指纹 SHA-256 D5:29:37:EE:EA:B1:D7:6A:7C:9E:AA:7C:61:CE:88:18:0D:F7:44:13:F9:AF:6A:4B:99:74:0C:6C:C7:F5:27:F9，用来核对另存的那份是不是同一把。
+- [ ] 合并后第一个发版：发版 session 要先有 `~/.rapp/android-release.*`；README 和网站会多出安卓，第一次发出 APK 时看一眼下载页那一行。
 - [ ] 安卓遗留（模拟器里看到的）：
   - [ ] 第二次回前台重连用了约 21 秒
   - [ ] 被别的设备接管后，要 20–30 秒才显示断开
@@ -1733,13 +1743,13 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - [ ] Rust 会话库的断开原因不带 `host says: ` 前缀（Linux 同），接管/远端关 app 的文字和 iPad 不同；改 `rust/client-core/src/session/mod.rs:237-242` 要连 Linux 一起验，和上面「closed」那条一起做
   - [ ] 产品问题：设备→本机页的接入点一行显示 relay 地址（iPad 本来就这样），要不要像 key 一样遮住
   - [ ] 整支审查留下的小事（都不挡合并）：
-    - 会话回调改走 Dart 端口推迟到 P3（只在调试热重启时会中止；引擎缓存着，正式使用碰不到；规格 §6.2 不变，到时只在 `android-ffi` 里做，不动 `hub-ffi`）
+    - 会话回调改走 Dart 端口：P3 不做，以后单独做。只在调试热重启时会中止，正式使用碰不到；要改的是 `rust/android-ffi` 和 `session_ffi.dart`，不在 P3 的文件里；更新时进程本来就被杀掉，碰不到它。规格 §6.2 不变，到时只在 `android-ffi` 里做，不动 `hub-ffi`
     - 台上有会话时 Activity 重建会走一遍完整的后台周期（会话被关再重连），keepAwake 和全屏重设也没和 Flutter 自己的系统栏处理对过；和第 17 项一起在实机看
     - hub-ffi 发现旧 hub 时接管最多阻塞 2–3 秒（只在热重启后出现）
     - [x] ~~日志页靠 `offline: in the background` 前缀跳过轮询，要在 `rust/hub/tests/quiet.rs` 里断言完整文字~~（P2 做了）
     - 前几轮复审留下的小事：presence 行解析两次、~~日志第一页在后台被拒后要点 ⟳~~（P2 做了）、探测中的设备回前台先显示离线、回前台后本机 LLM/状态行丢一个周期、~~`_first(quiet)` 没测~~（P2 做了）、回前台后过期的 `load gone`、测试 c 少第二个检查
     - 任务 1–10 评审留下的文档小事：HIDKeys 路径和行号范围、光标形状措辞、双击「iOS 分支」；~~`kill()` 里 `native.close` 没有 `catchError`~~（P2 做了）；`composerOpen` 该要求 `composerAllowed`；规格附录表里 `main.dart` 行号
-    - 3 个 Rust 小事：被捕获的 panic 不记日志、~~`guard` 的 AssertUnwindSafe 说明~~、~~空闲关闭/ack 后关闭的补测~~（P2 做了）；NDK 路径报错文字、模板里的 TODO；正式签名留到 P3
+    - 3 个 Rust 小事：被捕获的 panic 不记日志、~~`guard` 的 AssertUnwindSafe 说明~~、~~空闲关闭/ack 后关闭的补测~~（P2 做了）；~~NDK 路径报错文字、模板里的 TODO；正式签名留到 P3~~（P3 做了）
 
 未经实机验证（探查包已从模拟器和平板上卸掉，下面都在 P1 第一个包上做；编号同规格 §14.6）：
 
