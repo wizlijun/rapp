@@ -218,7 +218,7 @@ class FfiSessionLink implements SessionLink {
       _finish(-1);
       return;
     }
-    unawaited(_native.close(_id));
+    unawaited(_native.close(_id).catchError((Object _) {}));
     _killTimer ??= Timer(const Duration(seconds: 3), () => _finish(-1));
   }
 }

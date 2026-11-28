@@ -36,8 +36,13 @@ class FakeNative implements SessionNative {
   @override
   void ack(int id) => acks.add(id);
 
+  Object? closeError;
+
   @override
-  Future<void> close(int id) async => closed.add(id);
+  Future<void> close(int id) async {
+    closed.add(id);
+    if (closeError != null) throw closeError!;
+  }
 
   @override
   void release(SessionSink sink) {
@@ -144,6 +149,20 @@ void main() {
     unawaited(link.inputDone.then((_) => done = true, onError: (_) => done = true));
     await pumpEventQueue();
     expect(done, isFalse, reason: 'kind 2 is what ends it');
+  });
+
+  test('kill whose close throws still ends with -1 and leaks no error', () {
+    fakeAsync((t) {
+      native.closeError = StateError('gone');
+      int? code;
+      link.send('{"start":1}');
+      link.exitCode.then((c) => code = c);
+      link.kill();
+      t.elapse(const Duration(seconds: 3));
+      t.flushMicrotasks();
+      expect(code, -1);
+      expect(native.closed, [7]);
+    });
   });
 
   test('kill that never sees kind 2 keeps the callable open', () {

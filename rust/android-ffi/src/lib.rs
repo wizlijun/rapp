@@ -300,6 +300,11 @@ static SESSIONS: LazyLock<Mutex<HashMap<u64, Session>>> = LazyLock::new(|| Mutex
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Runs `f`; a panic becomes `fallback` instead of crossing into C.
+///
+/// `AssertUnwindSafe` holds here: once the panic is caught, the only things `f` borrowed that are
+/// used again are `SESSIONS` and a session's `Gate`. Both go through `lock()`, which ignores
+/// poison, and their contents are whole at every point that can panic (each change is one insert,
+/// one remove or one field write).
 fn guard<R>(fallback: R, f: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
@@ -341,6 +346,7 @@ pub extern "C" fn rapp_session_open(start: *const c_char, sink: Sink) -> u64 {
         // The table is held across the spawn: the thread's own removal waits for this insert.
         let mut table = lock(&SESSIONS);
         let spawned = std::thread::Builder::new().name(format!("rapp-session-{id}")).spawn(move || {
+            // After a panic the session is over (kind 2 follows); nobody reads its half-done state.
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 if boom {
                     panic!("forced panic before serve");
@@ -350,6 +356,7 @@ pub extern "C" fn rapp_session_open(start: *const c_char, sink: Sink) -> u64 {
             // `serve` has joined its writer; after a panic it may not have, and the writer must not
             // call the sink after kind 2. So: end the gate, leave the table, then kind 2.
             ending.end();
+            // After a panic the session is over (kind 2 follows); nobody reads its half-done state.
             let _ = catch_unwind(AssertUnwindSafe(|| lock(&SESSIONS).remove(&id)));
             sink(id, 2, ptr::null_mut(), 0);
             drop(done_tx);
@@ -709,6 +716,43 @@ mod tests {
         let all = got(id);
         assert_eq!(all.iter().filter(|g| g.0 == 2).count(), 1);
         assert_eq!(all.last().unwrap().0, 2, "kind 2 is the last callback");
+        drop(a);
+    }
+
+    /// ack 放出了等在闸门后面的事件，紧接着 close：结束恰好一次，事件在 kind 2 之前到，之后什么都没有。
+    /// 和 close_on_an_idle_session_ends_promptly_with_kind_2 不同：那条 ack 时没有东西在等。
+    #[test]
+    fn close_right_after_an_ack_that_released_a_waiting_event_ends_once() {
+        let _g = serial();
+        let (port, a) = fake_a();
+        let id = open(port);
+        assert_ne!(id, 0);
+        let mut a = a.recv_timeout(Duration::from_secs(10)).expect("connected");
+        let mut z = flate2::Compress::new(flate2::Compression::fast(), true);
+        a.write_all(&ready()).unwrap();
+        a.write_all(&tiny_frame(&mut z, true, 1)).unwrap();
+        a.write_all(&p::packet(33, vec![1])).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while story(id).len() < 2 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(story(id).len(), 2, "ready and the frame; the weak event waits on the gate");
+        rapp_session_ack(id);
+        let end = Instant::now() + Duration::from_secs(10);
+        while story(id).len() < 3 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let s = story(id);
+        assert!(s.len() == 3 && s[2].0 == 0, "the ack let the waiting event through: {s:?}");
+        let started = Instant::now();
+        rapp_session_close(id);
+        assert!(started.elapsed() < Duration::from_secs(1), "nothing waits on the gate any more");
+        assert!(wait_end(id, Duration::from_millis(2500)), "kind 2 within 2.5 s of the close");
+        std::thread::sleep(Duration::from_millis(300));
+        let all = got(id);
+        assert_eq!(all.iter().filter(|g| g.0 == 2).count(), 1);
+        assert_eq!(all.last().unwrap().0, 2, "kind 2 is the last callback");
+        assert_eq!(story(id).len(), 4, "ready, frame, event, kind 2: {:?}", story(id));
         drop(a);
     }
 }
