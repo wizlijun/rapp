@@ -1,4 +1,5 @@
-// The `rapp/android` channel (MainActivity.kt). Native-to-Dart events arrive as method calls (`pathChanged`, `memoryWarning`).
+// The `rapp/android` channel (RappApplication.kt). Native-to-Dart events arrive as method calls (`pathChanged`,
+// `memoryWarning`, `installResult`).
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -24,6 +25,7 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   /// as long as BackgroundWatch's cap (2 minutes).
   static const _held = Duration(minutes: 2);
   StreamController<String>? _events;
+  StreamController<InstallResult>? _installResults;
 
   @override
   Future<MobilePaths> paths() async {
@@ -102,17 +104,71 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
 
-  /// `pathChanged`, as MainActivity calls it.
+  /// Whether the user let this app install packages (the "install unknown apps" switch).
+  Future<bool> canInstall() async => await _channel.invokeMethod<bool>('canInstall') ?? false;
+
+  /// This app's "install unknown apps" page in the system settings.
+  Future<void> openInstallSettings() =>
+      withSystemUi(() => _channel.invokeMethod<void>('openInstallSettings'), hold: _held);
+
+  /// Hands [path] (under the cache folder's `update/`) to the system installer; returns once the session is
+  /// committed. The outcome comes later on [installResults]. Not under `update/`: PlatformException(code: 'bad_path');
+  /// the copy failing: PlatformException(code: 'install_failed').
+  Future<void> installApk(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('installApk', {'path': path}), hold: _held);
+
+  /// This package's versionCode.
+  Future<int> versionCode() async => await _channel.invokeMethod<int>('versionCode') ?? 0;
+
+  /// Debug builds only: the first line of `files/rapp-update-test`, if that file is there; otherwise null.
+  Future<String?> updateTestUrl() => _channel.invokeMethod<String>('updateTestUrl');
+
+  /// `pathChanged` and `memoryWarning`, as RappApplication calls them.
   @override
   Stream<String> get events {
-    var c = _events;
-    if (c == null) {
-      final made = c = _events = StreamController<String>.broadcast();
-      _channel.setMethodCallHandler((call) async {
-        made.add(call.method);
-        return null;
-      });
-    }
-    return c.stream;
+    _listen();
+    return _events!.stream;
   }
+
+  /// The installer's answers (`installResult`), and only those.
+  Stream<InstallResult> get installResults {
+    _listen();
+    return _installResults!.stream;
+  }
+
+  /// One handler for both streams, set on the first listen to either.
+  void _listen() {
+    if (_events != null) return;
+    final events = _events = StreamController<String>.broadcast();
+    final installs = _installResults = StreamController<InstallResult>.broadcast();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'installResult') {
+        final args = call.arguments;
+        installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
+      } else {
+        events.add(call.method);
+      }
+      return null;
+    });
+  }
+}
+
+enum InstallOutcome { success, cancelled, failed }
+
+/// One answer from the system installer: PackageInstaller's status 0 is success, 3 (aborted) is the user
+/// cancelling, anything else failed. [message] is the installer's status message ('' when none).
+class InstallResult {
+  const InstallResult(this.outcome, this.message);
+
+  factory InstallResult.fromMap(Map<Object?, Object?> m) => InstallResult(
+    switch (m['status']) {
+      0 => InstallOutcome.success,
+      3 => InstallOutcome.cancelled,
+      _ => InstallOutcome.failed,
+    },
+    '${m['message'] ?? ''}',
+  );
+
+  final InstallOutcome outcome;
+  final String message;
 }

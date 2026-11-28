@@ -44,6 +44,8 @@ class RappApplication : Application() {
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         speech = SpeechHost(this, engine.dartExecutor.binaryMessenger, host)
+        Installer.register(this) { status, message -> host.installResult(status, message) }
+        Installer.checkPaths(this)
         registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
                 if (memoryWarns(level)) host.memoryWarning()
@@ -74,7 +76,7 @@ class RappApplication : Application() {
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
  * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake and fullscreen are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
- * `memoryWarning`, from the process's trim callbacks; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
+ * `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
 class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "rapp/android")
@@ -102,6 +104,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onActivityResult. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
+    }
+
+    /** The system installer's answer (Installer's receiver), as `installResult`. Called on the main thread. */
+    fun installResult(status: Int, message: String) {
+        channel.invokeMethod("installResult", mapOf("status" to status, "message" to message))
     }
 
     /** The system is short of memory: Dart lets off-stage sessions drop their pictures. Called on the main thread. */
@@ -145,7 +152,9 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 activity?.moveTaskToBack(true)
                 result.success(null)
             }
-            else -> if (!Files.handle(app, ::start, call, result)) result.notImplemented()
+            else -> if (!Files.handle(app, ::start, call, result) && !Installer.handle(app, ::start, call, result)) {
+                result.notImplemented()
+            }
         }
     }
 

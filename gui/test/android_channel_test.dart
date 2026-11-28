@@ -80,4 +80,60 @@ void main() {
     expect(await ch.pickFiles(), isEmpty);
     expect(calls.map((c) => c.$1), ['pickFiles']);
   });
+
+  group('install', () {
+    // Runs after the file's own setUp (which resets `calls` and builds `ch`); only the answers change.
+    setUp(() => m.setMockMethodCallHandler(channel, (c) async {
+          calls.add((c.method, c.arguments));
+          return switch (c.method) { 'canInstall' => true, 'versionCode' => 9001, _ => null };
+        }));
+
+    test('canInstall, versionCode and updateTestUrl ask the platform', () async {
+      expect(await ch.canInstall(), isTrue);
+      expect(await ch.versionCode(), 9001);
+      expect(await ch.updateTestUrl(), isNull);
+      expect(calls.map((c) => c.$1), ['canInstall', 'versionCode', 'updateTestUrl']);
+    });
+
+    test('installApk sends the path and holds the system UI', () async {
+      expect(ch.systemUiActive, isFalse);
+      await ch.installApk('/c/update/rapp-0.0.2.apk');
+      expect(calls.map((c) => [c.$1, c.$2]), [
+        ['installApk', {'path': '/c/update/rapp-0.0.2.apk'}],
+      ]);
+      expect(ch.systemUiActive, isTrue, reason: 'held for 2 minutes after the call returns');
+    });
+
+    test('openInstallSettings goes over the channel and holds the system UI', () async {
+      expect(ch.systemUiActive, isFalse);
+      await ch.openInstallSettings();
+      expect(calls.map((c) => [c.$1, c.$2]), [
+        ['openInstallSettings', null],
+      ]);
+      expect(ch.systemUiActive, isTrue);
+    });
+  });
+
+  test('installResult from the platform arrives on installResults, not on events', () async {
+    final results = <InstallResult>[], events = <String>[];
+    ch.installResults.listen(results.add);
+    ch.events.listen(events.add);
+    await m.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('installResult', {'status': 3, 'message': 'INSTALL_FAILED_ABORTED'})),
+      (_) {},
+    );
+    await m.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(const MethodCall('pathChanged')), (_) {});
+    await pumpEventQueue();
+    expect(results.single.outcome, InstallOutcome.cancelled);
+    expect(results.single.message, 'INSTALL_FAILED_ABORTED');
+    expect(events, ['pathChanged']);
+  });
+
+  test('InstallResult.fromMap: 0 success, 3 cancelled, anything else failed', () {
+    expect(InstallResult.fromMap({'status': 0}).outcome, InstallOutcome.success);
+    expect(InstallResult.fromMap({'status': 3}).outcome, InstallOutcome.cancelled);
+    expect(InstallResult.fromMap({'status': 4, 'message': 'x'}).outcome, InstallOutcome.failed);
+    expect(InstallResult.fromMap({}).outcome, InstallOutcome.failed);
+  });
 }
