@@ -351,6 +351,28 @@ void main() {
     await end(t, m);
   });
 
+  testWidgets('a poll the hub refuses as in the background skips its tick: no error, polling on', (t) async {
+    final m = await show(t);
+    final n = f.calls.length;
+    final shown = m.rows.map((e) => e.at).toList();
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(f.calls.length, n + 2);
+    expect(m.error, isNull);
+    expect(m.rows.map((e) => e.at), shown);
+    // Back in the foreground: the next tick brings what is new.
+    f.reply = (id, q) async => page([ev('g', {'ev': 'service_start'})], newer: 'g');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(f.calls.length, n + 3);
+    expect(f.last.after, 'u1');
+    expect(m.rows.first.at, 'g');
+    await end(t, m);
+  });
+
   testWidgets('a failing gap re-ask makes one request a tick, then stops; a filter change starts again', (t) async {
     final m = await show(t);
     final n = f.calls.length;

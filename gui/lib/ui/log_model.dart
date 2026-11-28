@@ -117,6 +117,10 @@ class LogModel extends ChangeNotifier {
 
   bool _stale(int gen, String? device) => _disposed || gen != _gen || device != _device;
 
+  /// The hub refused a poll because this app is in the background (a quiet hub, Android spec §2.3): the tick
+  /// is skipped, not a failure, so the polls go on and the first one after the return brings what is new.
+  static bool _away(Object e) => e is HubException && e.message.startsWith('offline: in the background');
+
   /// ⟳: the first page again, with the cards and the 启动输出; leaves the ±1 min window. Ignored while a first
   /// page is already on its way (each one costs the device a full read).
   Future<void> refresh() => _loading ? Future.value() : _first(quiet: false);
@@ -153,7 +157,7 @@ class LogModel extends ChangeNotifier {
         if (!quiet) _resets++;
       }
     } catch (e) {
-      if (_stale(gen, device)) return;
+      if (_stale(gen, device) || (quiet && _away(e))) return;
       _error = _words(e);
       _halted = true;
       if (!quiet) {
@@ -231,7 +235,7 @@ class LogModel extends ChangeNotifier {
       _error = null;
       _notify();
     } catch (e) {
-      if (_disposed || _pollToken != token) return;
+      if (_disposed || _pollToken != token || _away(e)) return;
       _error = _words(e);
       _halted = true;
       _notify();
