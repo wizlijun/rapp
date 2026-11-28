@@ -322,7 +322,7 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 `PlatformCaps.forOs` 加：
 
 ```dart
-// onlineUpdate：P3 做 App 内更新时再开（用户 2026-11-27 同意 P1 不带）
+// onlineUpdate 在安卓上保持 false：它说的是由 service 驱动的更新（`UpdateSection`）；安卓的更新由 `main_android.dart` 传进 `MainWindow`
 // systemOpen：打开文件夹交给系统（iOS 分享面板 / 安卓分享），P2 接上；fileActions：收到的文件那一行有「打开」「分享」；sharesDataRoot：数据根里有身份密钥，安卓上不给「打开数据目录」
 // secretStore、systemLinks、opensFolders 是 P1b 新加的三位（计划 Task 8）
 'android' => const PlatformCaps(hubInProcess: true, systemOpen: true, secretStore: SecretStore.keystore, systemLinks: true, opensFolders: true, fileActions: true, sharesDataRoot: false),
@@ -498,7 +498,7 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 每次发版多一个资源：`rapp-<版本>-android-arm64.apk`，和 macOS 的 zip、pkg 一起传到 GitHub release。`latest.json` 的 `assets` 里加一项 `"android-arm64": {url, sha256, size}`。`rust/update` 解析清单时不认识的平台键会被忽略（审阅时对过代码），旧的 macOS 客户端不受影响。
 
-清单由谁写：`scripts/lib/release.sh` 的 `write_manifest` 现在只写死 `macos-arm64` 一项。改成能多带一项安卓的；`scripts/package-macos.sh` 加一个可选参数收 APK 的路径，有就把它的地址、哈希、大小写进去。所以发版时先出 APK，再打 macOS 包。
+清单由谁写：`scripts/lib/release.sh` 的 `write_manifest` 现在只写死 `macos-arm64` 一项。改成能多带一项安卓的；`scripts/package-macos.sh` 加一个可选参数收 APK 的路径，有就把它的地址、哈希、大小写进去。所以发版时先出 APK，再打 macOS 包。`package-macos.sh` 收到的 APK，文件名、`versionName`、`versionCode` 要和 pubspec 一致，否则停下；它清空 `dist/` 之前先把 APK 拷到一边。
 
 清单里没有安卓这一项的时候（比如哪次发版 APK 没出，或者最新的 release 是另一台机器发的 Linux 版），安卓端显示「已是最新」，不报错。这和 macOS 现在遇到同样情况时的表现一致，可以接受。
 
@@ -508,9 +508,9 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 ### 13.2 App 内更新
 
-安卓没有 `rapp-service`，更新逻辑在 Dart（新文件，建议 `gui/lib/android_update.dart`，一个 `ChangeNotifier`），状态沿用 `UpdateInfo` 的那几个（`idle`、`checking`、`downloading`、`ready`、`installing`、`failed`、`up_to_date`）。
+安卓没有 `rapp-service`，更新逻辑在 Dart（新文件，建议 `gui/lib/android_update.dart`，一个 `ChangeNotifier`），状态做出来九个：`idle`、`checking`、`upToDate`、`available`、`downloading`、`needsPermission`、`ready`、`installing`、`failed`。
 
-**界面在哪**：侧边面板「全局设置」里、iOS 放内置输入法设置的那个位置（`main_window.dart:391` 的 `settings:`），安卓放一节「版本与升级」。「本机」上的红点（`localBadge`）在有新版本时亮，数据来自这个新的更新器。
+**界面在哪**：侧边面板「全局设置」里、iOS 放内置输入法设置的那个位置（`main_window.dart:432` 左右的 `settings:`（`gui/lib/ui/main_window.dart`，现在在第 438 行）），安卓放一节「版本与升级」。「本机」上的红点（`localBadge`）在有新版本时亮，数据来自这个新的更新器。
 
 **每个状态显示什么**（文案照 `updateView` 现有的口气，按钮是新的一套，不复用 `UpdateAction` 里 macOS 专有的 `apply`、`reinstall`）：
 
@@ -522,26 +522,29 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 | 正在下载 | 正在下载 y · 百分比 | 取消 |
 | 下好了，还没有安装权限 | 需要允许 rApp 安装应用 | 去设置 |
 | 下好了 | y 已下载 | 安装 |
+| 正在安装 y | 安装 |
 | 失败 | 原因（下载失败、校验不对、被系统拒绝） | 重试 |
+| 检查失败 | 重试 |
+| 当前 x · 已是最新 | 检查更新 |
 
 macOS 那句「10 分钟后自动安装」之类的话安卓上不出现。
 
 **流程**：
 
-1. **查**：回前台时，距上次查过了 20 小时就查一次（和 macOS 的间隔一样）；设置里也能手动查。取 `latest.json`（地址同 macOS），读 `android-arm64` 那一项，和本机版本比。清单里没有这一项，就是「已是最新」。
-2. **下**：用户点了「更新」才下，不自动下（平板可能在用流量）。下到 `cacheDir/update/`，显示进度，能取消。
+1. **查**：启动时也查一次，不看 20 小时（重开后新版本和红点马上回来）；20 小时只管回前台：回前台时，距上次查过了 20 小时就查一次（和 macOS 的间隔一样）；设置里也能手动查。取 `latest.json`（地址同 macOS），读 `android-arm64` 那一项，和本机版本比。清单里没有这一项，就是「已是最新」。
+2. **下**：用户点了「更新」才下，不自动下（平板可能在用流量）。「更新」和「重试」都先重读一次清单，再按新读到的大小和哈希下（release 的资源重传过也不会一直「校验不对」）。下到 `cacheDir/update/`，显示进度，能取消。
 3. **验**：大小和 SHA-256 对上才算好。对不上就删掉、报失败。
-4. **装**：`installApk` 用 `PackageInstaller` 会话交给系统，系统弹确认，装完 App 被系统杀掉、不会自己重启（模拟器 34、36 实测：进程没了、没有自己起来，要用户点图标；34 上没查到「打开」通知，36 没查；`success` 回调没观察到，页面也观察不了，因为进程死了），所以成败靠下次启动读到的 `versionCode` 判断。进程被杀前要先把「正在装、目标版本」落盘；下次启动比对上就清状态、删 `cacheDir/update/` 里的包。能免确认的情形（上一版就是它自己装的）让系统自己决定，App 不依赖这一点。接安装结果的广播接收器不能只跟着 Activity 活；写安装会话出错时要 `abandon()`；拷贝不在 UI 线程上做。（P0 结果 §7）
+4. **装**：`installApk` 用 `PackageInstaller` 会话交给系统，系统弹确认，装完 App 被系统杀掉、不会自己重启（模拟器 34、36 实测：进程没了、没有自己起来，要用户点图标；34 上没查到「打开」通知，36 没查；`success` 回调没观察到，页面也观察不了，因为进程死了），所以成败靠下次启动读到的 `versionCode` 判断。进程被杀前要先把「正在装、目标版本」落盘；下次启动比对上就清状态、删 `cacheDir/update/` 里的包；没装成，下次启动也清状态、删包。能免确认的情形（上一版就是它自己装的）让系统自己决定，App 不依赖这一点。接安装结果的广播接收器不能只跟着 Activity 活；写安装会话出错时要 `abandon()`；拷贝不在 UI 线程上做。（P0 结果 §7）
 5. **第一次**：系统要求用户先给 rApp「允许安装未知应用」。`canInstall` 是否，就先说明一句、带用户去那个设置页（`openInstallSettings`），回来接着装。
 6. 更新不看有没有会话开着：是用户自己点的（和 macOS 手动更新的规矩一致）。
-7. **先说清楚会发生什么**（用户定，2026-11-27，P0 建议 1、3）：「更新」/「安装」按钮旁一直有一行小字「装完会回到桌面，请再打开 rApp」。点「安装」前多说一句「系统可能会让你勾选一项风险提示、再输锁屏密码」，所有机器都说，不按厂商分（用户选的是「提前说一句」而不是「只在荣耀上说」）——荣耀上点安装后多出三层：安全检测、勾「已了解此应用未经荣耀应用市场检测，可能存在风险。」、输锁屏密码（P0 结果 §7.4）。两句合成一段，文案按 `CLAUDE.md`「写给用户看的文字」再磨一遍。
+7. **先说清楚会发生什么**（用户定，2026-11-27，P0 建议 1、3）：「更新」/「安装」按钮旁一直有一行小字「装完会回到桌面，请再打开 rApp」。点「安装」前多说一句「系统可能会让你勾选一项风险提示、再输锁屏密码」，所有机器都说，不按厂商分（用户选的是「提前说一句」而不是「只在荣耀上说」）——荣耀上点安装后多出三层：安全检测、勾「已了解此应用未经荣耀应用市场检测，可能存在风险。」、输锁屏密码（P0 结果 §7.4）。两句合成一段，最终文案是 `androidInstallNote`（`gui/lib/android_update.dart`）。
 
 GitHub 在国内直连慢或不通，和 macOS 的更新是同一个已知限制，不在这里解决。
 
 ### 13.3 签名密钥
 
 - 发版用一把固定的密钥签。密钥库文件和口令放在发版那台 Mac 上、仓库之外（建议 `~/.rapp/android-release.jks` 和 `~/.rapp/android-release.properties`，`build-android.sh` 从那里读）。
-- **这把密钥丢了，之后的版本就装不上去了，所有用户只能卸载重装（数据全丢）。** 生成后必须由用户另存一份到别处。这件事在 P3 生成密钥时当面提醒用户。
+- **这把密钥丢了，之后的版本就装不上去了，所有用户只能卸载重装（数据全丢）。** 生成后必须由用户另存一份到别处。这件事在 P3 生成密钥时当面提醒用户（已提醒，2026-11-28，用户答「现在生成，我之后另存」，待办里留「另存签名密钥」）。
 - 调试包用 Flutter 默认的调试密钥，和发版包不能互相覆盖安装。
 
 ### 13.4 构建
@@ -552,25 +555,30 @@ GitHub 在国内直连慢或不通，和 macOS 的更新是同一个已知限制
 build-android.sh [debug|release] [--install <序列号>]
   debug    调试签名的 APK
   release  发版签名的 APK -> dist/rapp-<版本>-android-arm64.apk，并打印 sha256 和大小
+  --build-name <x.y.z> --build-number <N>   覆盖版本名和构建号（只给测试包用）
 ```
+
+发版密钥的位置可用 `RAPP_ANDROID_KEY_PROPS` 指定（默认 `~/.rapp/android-release.properties`）；`scripts/android-keygen.sh [<dir>]` 生成密钥库和口令文件（默认 `~/.rapp`，已有就拒绝，不打印口令）。
 
 - Rust：`cargo ndk -t arm64-v8a -P 34 build --release -p rapp-android-ffi`，产物拷到 `gui/android/app/src/main/jniLibs/arm64-v8a/`（这个目录不进仓库）。
 - Flutter：`flutter build apk --release --target-platform android-arm64`。
-- 脚本末尾检查 `.so` 是 16 KB 对齐的，不是就失败。
+- 脚本末尾检查 `.so` 是 16 KB 对齐的，不是就失败；release 还核对 `apksigner verify` 和 `zipalign -c -P 16 4` 两项。
 - 和 iOS 一样不带密钥、不传 `--dart-define`。
 
 工具（P0 装，版本写进 P0 的结果里）：NDK 28.2.x、`platforms;android-36`、对应的 build-tools、模拟器和两个 arm64 系统镜像（一个不带 Google 的 AOSP 14，一个带 Google API 的 16）、Rust 目标 `aarch64-linux-android`、`cargo-ndk`。不装 Android Studio。
 
-### 13.5 发版流程要加的（P3 落地时改 `CLAUDE.md`，现在不改）
+### 13.5 发版流程要加的（已在 P3 落进 `CLAUDE.md`）
 
 发版 session：
 
-- 第 3 步之后加：`scripts/build-android.sh release` 出 APK；它编不过就是门禁失败，停下来报告。
+- 第 3 步先出 APK（`scripts/build-android.sh release`；编不过就是门禁失败，停下来报告），再把它交给 `package-macos.sh`。
 - 第 4 步上传的资源里加 APK，核对 digest 时一并核对；`latest.json` 带上 `android-arm64`。
 - 只影响安卓的改动（`gui/android/`、`rust/android-ffi/`、`scripts/build-android.sh`）也照常发一个完整的补丁版本，macOS 包照打。理由：只有一份清单、一条流程；代价是 macOS 用户收到一次内容没变的更新。
 - 只影响 Linux 或 Windows 的改动不发 macOS 版，也就不出 APK（现有规矩，不变）。
 
 做功能的 session：改了 `gui/android/` 或 `rust/android-ffi/` 的分支，合并前本机跑一次 `scripts/build-android.sh debug`。
+
+以上已在 P3 落进 `CLAUDE.md`。
 
 ## 14. 分期和验收
 
@@ -618,9 +626,9 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 
 ### 14.5 P3 发布
 
-签名密钥（当面提醒用户另存）、`build-android.sh release`、App 内更新、`latest.json` 的安卓项、网站下载行、`CLAUDE.md` 的发版步骤（§13.5）、README 里安卓的安装说明（含「允许安装未知应用」那一步）。
+签名密钥（当面提醒用户另存）、`build-android.sh release`、App 内更新、`latest.json` 的安卓项、网站下载行、`CLAUDE.md` 的发版步骤（§13.5）、README 里安卓的安装说明（含「安装未知应用」（荣耀上叫「安装外部来源应用」）那一步）。
 
-验收：从上一个发版包更新到新包，数据还在；把清单里的哈希改错，App 报失败并且不调安装。
+验收：从上一个发版包更新到新包，数据还在；把清单里的哈希改错，App 报失败并且不调安装。怎么验：调试对走 App 内更新，正式对用 `adb install -r`（理由见 P3 计划「已定」第 1 条）；正式包的 App 内更新第一次在实机上看（待办「第一次从正式包 App 内更新」）。
 
 ### 14.6 实机（用户有设备后）
 
