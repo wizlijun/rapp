@@ -51,8 +51,12 @@ class BackgroundWatch {
       _goBackground();
     }
     // The result is back but the app is still hidden (the Activity did not resume): nothing keeps the sessions.
+    // On Android onActivityResult runs before onResume, so the reply can reach Dart a moment before the show:
+    // wait a short grace for it, and only then go to the background.
     _ui = channel.systemUiEnded.listen((_) {
-      if (_away && _cap != null) _goBackground();
+      if (!_away || _cap == null) return;
+      _cap?.cancel();
+      _cap = Timer(systemUiGrace, _goBackground);
     });
     _events = channel.events.listen((e) {
       if (e == 'memoryWarning') state.memoryWarning();
@@ -64,6 +68,9 @@ class BackgroundWatch {
 
   /// How long a hidden app keeps its sessions for a system screen it opened.
   static const systemUiCap = Duration(minutes: 2);
+
+  /// How long a hidden app waits for the show after the system screen's result is back.
+  static const systemUiGrace = Duration(seconds: 2);
 
   final MainState state;
   final MobileChannel channel;

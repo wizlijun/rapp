@@ -191,15 +191,32 @@ void main() {
     result.complete();
   });
 
-  testWidgets('the result is back but the app is still hidden: background at once', (tester) async {
+  testWidgets('the result is back before the show: a show within 2 s keeps the sessions', (tester) async {
     w = BackgroundWatch(state: s, channel: ios);
     final result = Completer<void>();
     final pick = ios.withSystemUi(() => result.future);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     await tester.pump();
-    expect(s.calls, isEmpty);
     result.complete();
     await pick;
+    await tester.pump(const Duration(seconds: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(minutes: 3));
+    expect(s.calls, isEmpty);
+  });
+
+  testWidgets('the result is back and no show comes: background after 2 s', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    final result = Completer<void>();
+    final pick = ios.withSystemUi(() => result.future);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    result.complete();
+    await pick;
+    await tester.pump(const Duration(milliseconds: 1900));
+    expect(s.calls, isEmpty);
+    await tester.pump(const Duration(milliseconds: 200));
     expect(s.calls, ['background']);
   });
 
