@@ -3,7 +3,9 @@ const rules = {
   macos: { preferred: /^rapp-\d[^/]*\.pkg$/i, alternate: /^rapp-.*macos-arm64\.zip$/i },
   linux: { preferred: /^rapp-omarchy-.*-x86_64\.pkg\.tar\.zst$/i, alternate: /^rapp-.*omarchy-x86_64\.tar\.gz$/i },
   windows: { preferred: /^rapp-.*(?:windows|win32|win64).*(?:\.exe|\.msi)$/i },
+  android: { preferred: /^rapp-.*-android-arm64\.apk$/i },
 };
+export const PLATFORMS = ['macos', 'linux', 'windows', 'android'];
 
 export function selectDownloads(releases) {
   const stable = releases.filter(r => !r.draft && !r.prerelease)

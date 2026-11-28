@@ -1,9 +1,9 @@
-import { selectDownloads, detectOS, fetchReleases } from './releases.mjs';
+import { PLATFORMS, selectDownloads, detectOS, fetchReleases } from './releases.mjs';
 
 const copy = {
-  en: { headline1:'More agents.', headline2:'One Pad.', intro:'Your agents work across machines. Keep your attention in one place.', recommendation:'Recommended: an Omarchy tablet.', download:'Download for', choose:'Choose your download', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', apple:'Apple silicon', linuxArch:'x86_64', unavailable:'No build yet', all:'All releases ↗', relayTitle:'Your relay. Your rules.', e2e:'End-to-end encrypted. Your relay only sees ciphertext.', relayNote:'rApp 0.6+ on both devices · Open UDP 22026 · Save the key printed at install', script:'View script ↗', releases:'Releases ↗', theme:'Theme', copied:'Copied', copy:'Copy install command', legacy:'Linux v0.5.2 uses legacy connections. The E2E relay requires rApp 0.6+ on both devices.', cached:'Saved release list', unsupported:'Choose a supported platform below.', apple_mobile:'Works on iPhone Duo · iOS / iPadOS app coming soon' },
-  ja: { headline1:'エージェントが増えても。', headline2:'One Pad.', intro:'エージェントは複数のマシンで。あなたの集中は、ひとつの場所に。', recommendation:'おすすめ：Omarchy 搭載のタブレット。', download:'ダウンロード：', choose:'ダウンロードを選択', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', apple:'Apple シリコン', linuxArch:'x86_64', unavailable:'未提供', all:'すべてのリリース ↗', relayTitle:'自分の中継サーバーを、自由に。', e2e:'エンドツーエンド暗号化。中継サーバーが扱うのは暗号文だけ。', relayNote:'両端に rApp 0.6 以降が必要 · UDP 22026 を開放 · インストール時のキーを保存', script:'スクリプト ↗', releases:'リリース ↗', theme:'テーマ', copied:'コピーしました', copy:'インストールコマンドをコピー', legacy:'Linux v0.5.2 は旧接続方式です。E2E 中継には両端で rApp 0.6 以降が必要です。', cached:'保存済みリリース一覧', unsupported:'下から対応プラットフォームを選択してください。', apple_mobile:'iPhone Duo 対応 · iOS / iPadOS 版まもなく公開' },
-  zh: { headline1:'更多 Agent。', headline2:'一个 Pad。', intro:'Agent 分布在不同机器，你的注意力，留在一处。', recommendation:'推荐使用 Omarchy 平板电脑。', download:'下载', choose:'选择下载版本', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', apple:'Apple 芯片', linuxArch:'x86_64', unavailable:'暂未提供', all:'全部版本 ↗', relayTitle:'自己的中继，自己掌握。', e2e:'端到端加密，中继只转发密文。', relayNote:'两端均需 rApp 0.6+ · 开放 UDP 22026 · 保存安装时显示的 key', script:'查看脚本 ↗', releases:'发布记录 ↗', theme:'主题', copied:'已复制', copy:'复制安装命令', legacy:'Linux v0.5.2 使用旧连接方式；E2E 新中继需要两端均为 rApp 0.6+。', cached:'已保存的版本列表', unsupported:'请从下方选择支持的平台。', apple_mobile:'已适配 iPhone Duo · iOS / iPadOS 版即将推出' },
+  en: { headline1:'More agents.', headline2:'One Pad.', intro:'Your agents work across machines. Keep your attention in one place.', recommendation:'Recommended: an Omarchy tablet.', download:'Download for', choose:'Choose your download', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', android:'Android', androidArch:'arm64 · Android 14+', apple:'Apple silicon', linuxArch:'x86_64', unavailable:'No build yet', all:'All releases ↗', relayTitle:'Your relay. Your rules.', e2e:'End-to-end encrypted. Your relay only sees ciphertext.', relayNote:'rApp 0.6+ on both devices · Open UDP 22026 · Save the key printed at install', script:'View script ↗', releases:'Releases ↗', theme:'Theme', copied:'Copied', copy:'Copy install command', legacy:'Linux v0.5.2 uses legacy connections. The E2E relay requires rApp 0.6+ on both devices.', cached:'Saved release list', unsupported:'Choose a supported platform below.', apple_mobile:'Works on iPhone Duo · iOS / iPadOS app coming soon' },
+  ja: { headline1:'エージェントが増えても。', headline2:'One Pad.', intro:'エージェントは複数のマシンで。あなたの集中は、ひとつの場所に。', recommendation:'おすすめ：Omarchy 搭載のタブレット。', download:'ダウンロード：', choose:'ダウンロードを選択', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', android:'Android', androidArch:'arm64 · Android 14 以降', apple:'Apple シリコン', linuxArch:'x86_64', unavailable:'未提供', all:'すべてのリリース ↗', relayTitle:'自分の中継サーバーを、自由に。', e2e:'エンドツーエンド暗号化。中継サーバーが扱うのは暗号文だけ。', relayNote:'両端に rApp 0.6 以降が必要 · UDP 22026 を開放 · インストール時のキーを保存', script:'スクリプト ↗', releases:'リリース ↗', theme:'テーマ', copied:'コピーしました', copy:'インストールコマンドをコピー', legacy:'Linux v0.5.2 は旧接続方式です。E2E 中継には両端で rApp 0.6 以降が必要です。', cached:'保存済みリリース一覧', unsupported:'下から対応プラットフォームを選択してください。', apple_mobile:'iPhone Duo 対応 · iOS / iPadOS 版まもなく公開' },
+  zh: { headline1:'更多 Agent。', headline2:'一个 Pad。', intro:'Agent 分布在不同机器，你的注意力，留在一处。', recommendation:'推荐使用 Omarchy 平板电脑。', download:'下载', choose:'选择下载版本', macos:'macOS', linux:'Omarchy / Arch', windows:'Windows', android:'安卓', androidArch:'arm64 · Android 14 及以上', apple:'Apple 芯片', linuxArch:'x86_64', unavailable:'暂未提供', all:'全部版本 ↗', relayTitle:'自己的中继，自己掌握。', e2e:'端到端加密，中继只转发密文。', relayNote:'两端均需 rApp 0.6+ · 开放 UDP 22026 · 保存安装时显示的 key', script:'查看脚本 ↗', releases:'发布记录 ↗', theme:'主题', copied:'已复制', copy:'复制安装命令', legacy:'Linux v0.5.2 使用旧连接方式；E2E 新中继需要两端均为 rApp 0.6+。', cached:'已保存的版本列表', unsupported:'请从下方选择支持的平台。', apple_mobile:'已适配 iPhone Duo · iOS / iPadOS 版即将推出' },
 };
 const sceneCopy = {
   en: { sceneTitle:'A command pad for your agents', sceneDescription:'Terminal runs on cloud Linux and Claude on a remote Mac. View and control both in One Pad on Omarchy. A note labeled Context sits beside the sessions.', sceneCloud:'LINUX IN THE CLOUD', sceneMac2:'MAC AT WORK', sceneHere:'OMARCHY', sceneCloudTab:'cloud', sceneWork:'work', sceneInput:'Reply from here…', sceneCaption:'A command pad for your agents.' },
@@ -32,20 +32,21 @@ function render() {
   $('#theme').setAttribute('aria-label', t.theme);
   $('#copy').setAttribute('aria-label', t.copy);
   $('#copy-label').textContent = t.copy;
+  const arch = name => name === 'macos' ? t.apple : name === 'android' ? t.androidArch : t.linuxArch;
   const os = selectedOS;
   const asset = downloads[os];
   $('#download-label').textContent = asset ? `${t.download} ${t[os]}` : t.choose;
   $('#download').href = asset?.browser_download_url ?? 'https://github.com/wizlijun/rapp/releases';
-  $('#download-meta').textContent = asset ? `${asset.version} · ${os === 'macos' ? t.apple : t.linuxArch} · ${(asset.size / 1e6).toFixed(1)} MB${cached ? ` · ${t.cached}` : ''}` : t.unsupported;
+  $('#download-meta').textContent = asset ? `${asset.version} · ${arch(os)} · ${(asset.size / 1e6).toFixed(1)} MB${cached ? ` · ${t.cached}` : ''}` : t.unsupported;
   $('#platforms').replaceChildren();
-  for (const name of ['macos', 'linux', 'windows']) {
+  for (const name of PLATFORMS) {
     const available = downloads[name];
     const el = document.createElement(available ? 'a' : 'span');
     if (available) {
       el.href = available.browser_download_url;
       el.textContent = `${t[name]} ${available.version} ↗`;
-      el.addEventListener('click', event => { if (event.shiftKey) return; selectedOS = name; });
-      el.title = `${t[name]} · ${name === 'macos' ? t.apple : t.linuxArch}`;
+      if (name !== 'android') el.addEventListener('click', event => { if (event.shiftKey) return; selectedOS = name; });
+      el.title = `${t[name]} · ${arch(name)}`;
     } else { el.className = 'unavailable'; el.textContent = `${t[name]} — ${t.unavailable}`; }
     $('#platforms').append(el);
   }

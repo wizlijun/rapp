@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { selectDownloads, detectOS, fetchReleases, REPOSITORY } from './releases.mjs';
+import { selectDownloads, detectOS, fetchReleases, PLATFORMS, REPOSITORY } from './releases.mjs';
 
 // The selection rules are tested against a frozen fixture, not against releases.json: that snapshot is
 // refreshed at every release, and tests pinned to whatever it held that day fail on the next one.
@@ -28,6 +28,25 @@ test('finds the latest package independently for every platform', () => {
   assert.match(result.macos.browser_download_url, /v2\.0\.0\/rapp-2\.0\.0\.pkg$/);
   assert.match(result.linux.name, /\.pkg\.tar\.zst$/);
   assert.equal(result.windows, null);
+  assert.equal(result.android, null);
+});
+
+test('finds the Android apk as its own row, newest first', () => {
+  const result = selectDownloads([
+    release('v2.0.0', '2026-03-02T00:00:00Z', ['rapp-2.0.0.pkg', 'rapp-2.0.0-android-arm64.apk', 'latest.json']),
+    release('v1.0.0', '2026-01-01T00:00:00Z', ['rapp-1.0.0-android-arm64.apk']),
+  ]);
+  assert.equal(result.android.version, 'v2.0.0');
+  assert.equal(result.android.name, 'rapp-2.0.0-android-arm64.apk');
+});
+
+test('other apk names are not the Android download', () => {
+  const result = selectDownloads([release('v2.0.0', '2026-03-02T00:00:00Z', ['app-release.apk', 'rapp-2.0.0-android-x86_64.apk'])]);
+  assert.equal(result.android, null);
+});
+
+test('every platform row has a selection rule', () => {
+  assert.deepEqual(Object.keys(selectDownloads([])).sort(), [...PLATFORMS].sort());
 });
 
 test('prefers the pkg but falls back to the zip', () => {
