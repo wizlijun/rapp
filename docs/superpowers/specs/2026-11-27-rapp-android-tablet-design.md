@@ -469,6 +469,7 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 - 按住说话，最长 5 分钟（现有上限）。系统识别器遇到停顿会自己结束一段。先试分段连续识别（`EXTRA_SEGMENTED_SESSION`）；识别器不支持，就在一段结束、手还按着时立刻开下一段，文字接在后面。对 Dart 来说始终是一次录音。分段时的静音时长参数要给 `int`，给 `Long` 模拟器 36 的识别器会拒绝；分段会话结束（`onEndOfSegmentedSession`）是单独的一个事件，不用带占位文字的 `final` 顶替。（P0 结果 §6）
 - 识别中报 `error 12`（`LANGUAGE_NOT_SUPPORTED`）或 `error 13`（`LANGUAGE_UNAVAILABLE`）：设备上识别器没装中文时就是这两个码。和别的识别错误一样，经 `error` 事件交给 Dart，走现有的错误处理。（P0 结果 §6）
+- 开始说话之前（第一次 `onReadyForSpeech` / `onBeginningOfSpeech` 之前）报错：这一次按住失败，不往磁盘上记任何东西。`error 9` 算没有权限，给「去设置」；其他码都是「语音不可用」。只有 3 s 没回应才记成不能用。识别器连续三次报 `error 6`/`7`，每次都在开始后 1 s 内，按识别失败处理。
 - 热词经 `EXTRA_BIASING_STRINGS` 传；识别器不理也不报错。
 - `level` 用 `onRmsChanged`。
 - 有的识别器开始、结束时会响一声，关不掉，不处理。

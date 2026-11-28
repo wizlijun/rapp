@@ -147,6 +147,9 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         var startedAt = 0L
         var firstPartialAt = 0L
         var stoppedAt = 0L
+        var listenAt = 0L
+        var quick = 0
+        var textSince = false
         var timeoutTask: Runnable? = null
         var stopTask: Runnable? = null
     }
@@ -225,6 +228,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             val intent = recognitionIntent(hotwords)
             p.intent = intent
             r.setRecognitionListener(listener(p))
+            p.listenAt = android.os.SystemClock.uptimeMillis()
             r.startListening(intent)
         } catch (e: Exception) {
             logRun("start: recognizer threw ${e.javaClass.simpleName}")
@@ -278,7 +282,10 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
 
     /** A recognizer without segments ended its one go: start the next one on the same object. */
     private fun again(p: Press) {
+        p.acc = join(p.acc, p.seg)
         p.seg = ""
+        p.textSince = false
+        p.listenAt = android.os.SystemClock.uptimeMillis()
         try {
             p.rec?.startListening(p.intent)
         } catch (e: Exception) {
@@ -319,6 +326,8 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         override fun onPartialResults(partialResults: Bundle?) {
             if (!live(p)) return
             sign()
+            p.quick = 0
+            p.textSince = true
             p.seg = text(partialResults)
             partial(p)
         }
@@ -326,6 +335,8 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         override fun onSegmentResults(segmentResults: Bundle) {
             if (!live(p)) return
             sign()
+            p.quick = 0
+            p.textSince = true
             p.acc = join(p.acc, text(segmentResults))
             p.seg = ""
             partial(p)
@@ -356,7 +367,11 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
                     sign()
                     finish(p, "error $error after stop")
                 }
-                continuing && p.ok -> again(p)
+                continuing && p.ok -> {
+                    // A recognizer that errors 6/7 at once, three times running, is failing, not listening.
+                    if (!p.textSince && android.os.SystemClock.uptimeMillis() - p.listenAt < QUICK_MS) p.quick++ else p.quick = 0
+                    if (p.quick >= QUICK_MAX) fail(p, "error $error ${QUICK_MAX} times within ${QUICK_MS / 1000} s each, restart cap") else again(p)
+                }
                 !p.answered && error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     reply(p, "denied")
                     endPress(p, "error $error before ok")
@@ -442,6 +457,8 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         const val MIC = 7102
         const val NO_RESPONSE_MS = 3_000L
         const val STOP_WAIT_MS = 4_000L
+        const val QUICK_MS = 1_000L
+        const val QUICK_MAX = 3
 
         /** A BCP-47 tag for Chinese: `cmn-...` or `zh-...`, any case. */
         fun isChinese(tag: String): Boolean = tag.lowercase().let { it.startsWith("cmn") || it.startsWith("zh") }
