@@ -88,10 +88,11 @@ Cached correction rules fix recognized words locally before sending or editing.
 The input dock (with a full-top-edge drag handle and 1/3-width grip bar), corner
 quick-area toggle (staying beside 收起/输入 and 语音 whether the writing panel is
 open or closed), customizable key bar (default first row `Tab Esc ⌃C ⌫ ⏎ ↑ ⋯`,
-editable in the sidebar `键盘布局` page; second row
-`⌘C ⌘V ⌘T ⌘ ⌃ PgUp PgDn ← ↓ →` with inverted-T arrows aligning `↓` under `↑`
-and `→` under `⋯`, terminal `PgUp`/`PgDn` history paging or alt-screen keys,
-terminal `⌘T`, sticky `⌘` + letter rApp shortcuts, and automatic `⌃`/`⌘`
+editable in the sidebar `键盘布局` page; thick-line drawn Enter and arrow icons,
+platform UI key-face fonts, `Ctrl` label, 3-character minimum phrase-chip width,
+second row `⌘C ⌘V ⌘T ⌘ Ctrl PgUp PgDn ← ↓ →` with inverted-T arrows aligning `↓`
+under `↑` and `→` under `⋯`, terminal `PgUp`/`PgDn` history paging or alt-screen
+keys, terminal `⌘T`, sticky `⌘` + letter rApp shortcuts, and automatic `Ctrl`/`⌘`
 release when `⋯` folds), redesigned quick-area first row (starred items or
 30-day usage-ranked items in front, pinned `命令▾` and `常用语▾` menus on the
 right whose refused items explain why inside the menu only, dedicated sidebar
@@ -101,8 +102,13 @@ agy and opencode, stored in `quick.json` with one-time migration from `0.15.63`/
 key actions without overwriting unreadable unmovable files or newer-version schemas,
 and synced across devices via `rapp-center` `/prefs/v1/…` while dropping closed links
 on pause or reconnect), overview Open App
-dropdown menu, overview Local column inbound sessions, OSC 7501 program
-status, GUI app state rules client support, top-bar status queue, Needs You
+dropdown menu, overview Local column `终端` card (live local `rapp-term` list with
+one-click `新建`, auto-expanding the Local column while terminals run; rows are
+display-only on Linux), overview Local column inbound sessions, per-device `不锁屏`
+switch card under the headroom bar (holding Hyprland/Omarchy awake via
+`systemd-inhibit --what=idle:sleep`, skipping auto-lock, and marking the folded
+Local strip while active), 256 KiB hub load-history replies without dropping links,
+OSC 7501 program status, `rapp emit` + `RAPP_TERM` status events, GUI app state rules client support, top-bar status queue, Needs You
 direct jump, OSC 0/1/2 terminal titles (with · 2 numbering on clashes),
 multi-terminal Ctrl+Shift+T / Ctrl+Shift+W / End Terminal / clean exit /
 host `<dir> · <prog>` window titles, foreground-program terminal titles with
@@ -126,17 +132,17 @@ open-elsewhere session cards (`/v1/watch`, `/v1/seen`, `/v1/desk/<fp>`, `/v1/rou
 IME switching (local `fcitx5-remote` / `ibus` Chinese in the writing panel and
 English on the stage, remote auto-English before stage keys, streamed terminal
 `typeToCompose: false` default, and overview 本机 column auto-folding to a 56 px
-strip while nobody is connected in), remote macOS Terminal consent prompts with screen preservation,
+strip while nobody is connected in and no local rapp terminal runs), remote macOS Terminal consent prompts with screen preservation,
 `Ctrl+Shift+V` Linux terminal paste with Wayland selection roundtrip, and the
 enlarged 3-line non-blocking `WaitCard` stage overlay (for slow `Ctrl+Shift+T`,
 新建, 恢复, standby 启动 and device-tab shell opens, with queued counts and
-automatic switch to a remote Mac's desktop on consent) share the macOS 0.15.66
+automatic switch to a remote Mac's desktop on consent) share the macOS 0.15.74
 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.66); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.74); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -168,7 +174,8 @@ session, a supported terminal app, and a working systemd user manager.
 They run in separate transient user services and survive a rapp-service restart.
 Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp pipe`, `rapp term restore`
 (`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off`, with
-`rapp state` kept as an alias), `rapp load` (`pick` / `--top` / `--json`), or `rapp update`
+`rapp state` kept as an alias), `rapp load` (`pick` / `--top` / `--json`),
+`rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json`), or `rapp update`
 (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.
