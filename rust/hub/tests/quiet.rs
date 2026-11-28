@@ -127,6 +127,26 @@ async fn hushed_hub_dials_nobody_for_a_gui_request() {
     assert!(error.starts_with("offline") && error.contains("background"), "{answer}");
 }
 
+/// Coming back, the app sends `presence false` and at once reopens its sessions. Every command after the
+/// resume on the same connection must see it: none is refused as "in the background". The hub runs on
+/// several threads, as in the app, and the two lines arrive in one write, so the only order is theirs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_right_after_the_resume_is_never_refused_as_background() {
+    let dir = tempfile::tempdir().unwrap();
+    // No LAN address and no relay: a request fails at once, as offline but not as background.
+    hosts(dir.path(), json!([{"id":"h1","name":"h1","lan":[]}]));
+    let mut hub = Run::start(opts(dir.path(), None));
+    for req in 1..=40 {
+        hub.send(json!({"cmd":"presence","paused":true})).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let back = format!("{}\n{}\n", json!({"cmd":"presence","paused":false}), json!({"cmd":"logs","id":"h1","req":req}));
+        hub.w.write_all(back.as_bytes()).await.unwrap();
+        let answer = hub.answer(req, Duration::from_secs(5)).await.expect("an answer");
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(!error.contains("background"), "try {req}: refused as background after the resume: {answer}");
+    }
+}
+
 /// Presence probes hosts one after another. A pause in the middle of a round ends it there: the host being
 /// probed is let go, the next is not dialed, and nobody is reported offline for it.
 #[tokio::test]

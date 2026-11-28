@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// host id → its watch.
 #[derive(Default)]
-pub(crate) struct Watches(Mutex<HashMap<String, Watch>>);
+pub(crate) struct Watches(pub(crate) Mutex<HashMap<String, Watch>>);
 
 /// `{"cmd":"load","id":..,"top"?:bool}`: the device's load once (no history).
 pub(crate) async fn command(hub: &Arc<Hub>, v: &Value) -> Result<Value> {

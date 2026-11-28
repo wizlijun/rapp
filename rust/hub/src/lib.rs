@@ -141,8 +141,76 @@ where
 {
     opts.log.event(Lvl::Info, "hub_start", json!({"version": env!("CARGO_PKG_VERSION")}));
     rapp_net::log::forward_lib_warnings(opts.log.clone());
+    let (map_ports, presence_every) = (opts.map_ports, opts.presence_every);
+    let hub = build(opts, output)?;
+    let maps = map_ports.map(|range| {
+        let p = ports::start(&hub, range);
+        let _ = hub.ports.set(p.clone());
+        tokio::spawn(ports::run(hub.clone(), p))
+    });
+    let probe = presence_every.map(|every| tokio::spawn(presence::run(hub.clone(), every)));
+    let upgrade = tokio::spawn(upgrade::run(hub.clone()));
+    let netmon = tokio::spawn(netmon::run(hub.clone()));
+    let mut lines = BufReader::new(input).lines();
+    let read = async {
+        while let Some(line) = lines.next_line().await? {
+            if line.trim().is_empty() {
+                continue;
+            }
+            // A pause or resume takes effect before the next line is read, so every command after it sees
+            // it (the app reopens its sessions right after `presence false`). It never waits on anything.
+            if let Some(paused) = presence_paused(&line) {
+                hub.set_paused(paused);
+                continue;
+            }
+            let hub = hub.clone();
+            tokio::spawn(async move { hub.command(&line).await });
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    if let Some(p) = probe {
+        p.abort();
+        let _ = p.await;
+    }
+    upgrade.abort();
+    let _ = upgrade.await;
+    netmon.abort();
+    let _ = netmon.await;
+    if let Some(m) = maps {
+        m.abort();
+        let _ = m.await;
+    }
+    if let Some(p) = hub.ports.get() {
+        p.stop();
+    }
+    read?;
+    hub.close_all().await;
+    if let Some(c) = hub.relay.lock().await.take() {
+        c.conn.close();
+    }
+    hub.ep.close(0u32.into(), b"hub exit");
+    let _ = hub.out.lock().await.shutdown().await;
+    Ok(())
+}
+
+/// `{"cmd":"presence","paused":bool}`'s `paused`; None for any other line (a malformed `presence` too, which
+/// `dispatch` then answers with its error).
+fn presence_paused(line: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("cmd")?.as_str()? != "presence" {
+        return None;
+    }
+    v.get("paused")?.as_bool()
+}
+
+/// The hub's state, before any of its loops runs.
+fn build<W>(opts: Opts, output: W) -> Result<Arc<Hub>>
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let identity = Arc::new(rapp_wire::Identity::load_or_create(&opts.home, "device").context("device key")?);
-    let hub = Arc::new(Hub {
+    Ok(Arc::new(Hub {
         at: RwLock::new(HomeState { home: opts.home.clone(), identity }),
         ep: if opts.dual_stack {
             rapp_net::quic::client_endpoint_dual()?
@@ -179,50 +247,7 @@ where
         net: Default::default(),
         watches: Default::default(),
         ports: Default::default(),
-    });
-    let maps = opts.map_ports.map(|range| {
-        let p = ports::start(&hub, range);
-        let _ = hub.ports.set(p.clone());
-        tokio::spawn(ports::run(hub.clone(), p))
-    });
-    let probe = opts.presence_every.map(|every| tokio::spawn(presence::run(hub.clone(), every)));
-    let upgrade = tokio::spawn(upgrade::run(hub.clone()));
-    let netmon = tokio::spawn(netmon::run(hub.clone()));
-    let mut lines = BufReader::new(input).lines();
-    let read = async {
-        while let Some(line) = lines.next_line().await? {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let hub = hub.clone();
-            tokio::spawn(async move { hub.command(&line).await });
-        }
-        anyhow::Ok(())
-    }
-    .await;
-    if let Some(p) = probe {
-        p.abort();
-        let _ = p.await;
-    }
-    upgrade.abort();
-    let _ = upgrade.await;
-    netmon.abort();
-    let _ = netmon.await;
-    if let Some(m) = maps {
-        m.abort();
-        let _ = m.await;
-    }
-    if let Some(p) = hub.ports.get() {
-        p.stop();
-    }
-    read?;
-    hub.close_all().await;
-    if let Some(c) = hub.relay.lock().await.take() {
-        c.conn.close();
-    }
-    hub.ep.close(0u32.into(), b"hub exit");
-    let _ = hub.out.lock().await.shutdown().await;
-    Ok(())
+    }))
 }
 
 impl Hub {

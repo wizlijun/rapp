@@ -179,3 +179,47 @@ pub(crate) async fn resumed(quiet: bool, rx: &mut watch::Receiver<bool>) {
     }
     std::future::pending().await
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::terms::Watch;
+    use crate::{Opts, UpgradeTimes};
+
+    /// The sweep checks the pause's epoch, sets `hushed`, then waits for the relay (a dial in flight holds
+    /// it). A resume that lands in that wait must win: the sweep closes nothing once it has the relay.
+    #[tokio::test]
+    async fn a_resume_while_the_sweep_waits_for_the_relay_leaves_everything_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = Opts {
+            home: dir.path().to_path_buf(),
+            bin_dir: None,
+            log: rapp_net::log::Log::file(&dir.path().join("logs"), "hub.log"),
+            presence_every: None,
+            upgrade: UpgradeTimes::default(),
+            name: Some("Tab".into()),
+            owns_access: true,
+            embed_only: true,
+            dual_stack: false,
+            log_dir: None,
+            map_ports: None,
+            quiet_paused: true,
+        };
+        let hub = crate::build(opts, tokio::io::sink()).unwrap();
+        // What the resumed hub holds: a device's load watch.
+        hub.load.0.lock().unwrap().insert("h1".into(), Watch::Unsupported);
+        let relay = hub.relay.lock().await;
+        hub.set_paused(true);
+        let epoch = *hub.pause_epoch.lock().unwrap();
+        let sweep = tokio::spawn({
+            let hub = hub.clone();
+            async move { hub.hush(epoch).await }
+        });
+        // Past the first check: hushed, and waiting for the relay.
+        hub.hushed.subscribe().wait_for(|h| *h).await.unwrap();
+        hub.set_paused(false);
+        drop(relay);
+        assert!(!sweep.await.unwrap(), "the sweep went on after the resume");
+        assert!(!hub.hushed(), "still hushed after the resume");
+        assert!(hub.load.0.lock().unwrap().contains_key("h1"), "the sweep closed what the resumed hub holds");
+    }
+}

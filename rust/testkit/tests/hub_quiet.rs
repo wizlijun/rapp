@@ -72,9 +72,11 @@ impl HoldingProxy {
     }
 }
 
-/// The app goes to the background while presence is dialing the relay, and comes back before that dial
-/// ends. The sweep that the pause started must not close what the resumed hub then holds: the device
-/// comes up online, and is never reported offline after the resume.
+/// The app goes to the background while presence is dialing the relay, and comes back after the sweep
+/// has begun but before that dial would have ended. The resume clears the hush, so the resumed round
+/// dials the relay again: the device comes up online, and is never reported offline after the resume.
+/// (The pause cuts presence's dial at once, so the sweep never waits for the relay here; the resume
+/// landing in that wait is `pause::tests::a_resume_while_the_sweep_waits_for_the_relay_leaves_everything_open`.)
 #[tokio::test]
 async fn a_resume_wins_over_the_sweep_of_the_pause_before_it() {
     let rig = RelayRig::start().await;
