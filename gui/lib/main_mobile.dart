@@ -160,10 +160,10 @@ Future<void> mainMobile({
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
   runApp(_MobileApp(
     state: state,
-    home: os == 'ios'
-        // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25).
-        ? phoneFormSwitch(state: state, nav: PhoneNav(state), data: data, pad: (_) => mainWindow())
-        : mainWindow(),
+    // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
+    // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
+    home: phoneFormSwitch(
+        state: state, nav: PhoneNav(state, update: androidUpdate), data: data, onBack: onBack, pad: (_) => mainWindow()),
   ));
 }
 

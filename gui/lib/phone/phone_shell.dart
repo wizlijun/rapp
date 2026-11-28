@@ -20,8 +20,11 @@ import 'session_view.dart';
 import 'settings_page.dart';
 
 class PhoneShell extends StatefulWidget {
-  const PhoneShell({super.key, required this.state, required this.nav, required this.data});
+  const PhoneShell({super.key, required this.state, required this.nav, required this.data, this.onBack});
   final MainState state;
+
+  /// Android: the back key's last step (the app goes to the back). Null: the back key is not taken (iOS).
+  final Future<void> Function()? onBack;
 
   /// Made by the holder of the [FormSwitch], so it lives as long as the app and survives a form swap.
   final PhoneNav nav;
@@ -80,8 +83,32 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
 
   Widget _page(Widget child) => Scaffold(resizeToAvoidBottomInset: false, body: child);
 
+  /// The Android back key: one layer per press (see [phoneBackStep]).
+  void _back() {
+    switch (phoneBackStep(now: widget.nav.now, composer: _s.composerOpen)) {
+      case PhoneBack.closeComposer:
+        _s.closeComposer();
+      case PhoneBack.home:
+        widget.nav.home();
+      case PhoneBack.toSystem:
+        widget.onBack?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final page = _build(context);
+    if (widget.onBack == null) return page;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: page,
+    );
+  }
+
+  Widget _build(BuildContext context) {
     if (_needsAccess && _s.hub != null) {
       return Scaffold(
         body: SafeArea(child: AccessSetup(key: const Key('access-setup'), hub: _s.hub!, onDone: _onAccessDone)),
@@ -108,6 +135,7 @@ Widget phoneFormSwitch({
   required WidgetBuilder pad,
   required DataDir data,
   Duration settle = phoneFormSettle,
+  Future<void> Function()? onBack, // Android: the back key's last step, as the Pad's MainWindow.onBack
 }) {
   // One build per fold: `waiting` and `isWaiting` read the same model; onFold drops it.
   HomeModel? memo;
@@ -116,7 +144,7 @@ Widget phoneFormSwitch({
     state: state,
     settle: settle,
     pad: pad,
-    phone: (_) => PhoneShell(state: state, nav: nav, data: data),
+    phone: (_) => PhoneShell(state: state, nav: nav, data: data, onBack: onBack),
     onFold: (landing) {
       nav.entered = null; // an old phone visit must not beat where the Pad is now
       if (landing.screen == PhoneScreen.session) {

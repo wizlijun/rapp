@@ -15,7 +15,7 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
     builder: (sheet) {
       final t = RappTokens.of(sheet);
       final style = Theme.of(sheet).textTheme.bodyMedium;
-      Widget row(String label, PhoneView v) => InkWell(
+      Widget row(String label, PhoneView v, {Listenable? dot, bool Function()? dotOn}) => InkWell(
             onTap: () {
               Navigator.of(sheet).pop();
               nav.open(v);
@@ -24,7 +24,26 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
               constraints: const BoxConstraints(minHeight: phoneTap),
               alignment: Alignment.centerLeft,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(label, style: style?.copyWith(color: t.text)),
+              child: dot == null
+                  ? Text(label, style: style?.copyWith(color: t.text))
+                  // Android: an update waits (the Pad puts the same 8 px muted dot on 本机).
+                  : ListenableBuilder(
+                      listenable: dot,
+                      builder: (_, _) => Row(children: [
+                        Text(label, style: style?.copyWith(color: t.text)),
+                        if (dotOn!()) ...[
+                          const SizedBox(width: 8),
+                          ExcludeSemantics(
+                            child: Container(
+                              key: const Key('update-dot'),
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(color: t.muted, shape: BoxShape.circle),
+                            ),
+                          ),
+                        ],
+                      ]),
+                    ),
             ),
           );
       return SafeArea(
@@ -42,7 +61,7 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
                   const SizedBox(height: 12), // Q2
                   row('设备', PhoneView.devices),
                   const SizedBox(height: 12),
-                  row('设置', PhoneView.settings),
+                  row('设置', PhoneView.settings, dot: nav.update, dotOn: () => nav.update?.badge ?? false),
                 ],
               ),
             ),
