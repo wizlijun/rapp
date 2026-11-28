@@ -158,8 +158,11 @@ class LogModel extends ChangeNotifier {
       }
     } catch (e) {
       if (_stale(gen, device) || (quiet && _away(e))) return;
-      _error = _words(e);
-      _halted = true;
+      // Refused in the background: no error and no halt, so the next poll asks for the first page again.
+      if (!_away(e)) {
+        _error = _words(e);
+        _halted = true;
+      }
       if (!quiet) {
         _rows = const [];
         _pending = const [];

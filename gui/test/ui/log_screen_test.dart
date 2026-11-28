@@ -373,6 +373,46 @@ void main() {
     await end(t, m);
   });
 
+  testWidgets('a first page refused in the background is asked for again by the next tick', (t) async {
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    final m = await show(t);
+    expect(m.error, isNull);
+    f.reply = (id, q) async => first(events: [route]);
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.rows.map((e) => e.at), ['u1']);
+    expect(m.error, isNull);
+    await end(t, m);
+  });
+
+  testWidgets('a quiet first page refused in the background keeps polling with no error', (t) async {
+    f.reply = (id, q) async => first(events: const []);
+    final m = await show(t);
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.error, isNull);
+    f.reply = (id, q) async => first(events: [route]);
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.rows.map((e) => e.at), ['u1']);
+    await end(t, m);
+  });
+
+  testWidgets('a quiet first page that fails for another reason shows it and stops', (t) async {
+    f.reply = (id, q) async => first(events: const []);
+    final m = await show(t);
+    f.reply = (id, q) async => throw HubException('boom');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.error, contains('boom'));
+    final n = f.calls.length;
+    await t.pump(const Duration(seconds: 30));
+    await t.pump();
+    expect(f.calls.length, n, reason: 'halted until ⟳');
+    await end(t, m);
+  });
+
   testWidgets('a failing gap re-ask makes one request a tick, then stops; a filter change starts again', (t) async {
     final m = await show(t);
     final n = f.calls.length;

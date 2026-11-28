@@ -124,7 +124,7 @@ async fn hushed_hub_dials_nobody_for_a_gui_request() {
     let answer = answer.expect("an answer");
     assert_eq!(answer["event"], "error", "{answer}");
     let error = answer["error"].as_str().unwrap_or_default();
-    assert!(error.starts_with("offline") && error.contains("background"), "{answer}");
+    assert!(error.starts_with("offline: in the background"), "{answer}");
 }
 
 /// Coming back, the app sends `presence false` and at once reopens its sessions. Every command after the
