@@ -61,7 +61,12 @@ class IosChannel implements MobileChannel {
   Future<void> endBackground() => _channel.invokeMethod<void>('endBackground');
 
   /// The share sheet for [path] (a file or a folder).
+  @override
   Future<void> share(String path) => _channel.invokeMethod<void>('share', {'path': path});
+
+  /// iOS has no "open with" here: the share sheet.
+  @override
+  Future<void> openFile(String path) => share(path);
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 

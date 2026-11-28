@@ -76,6 +76,19 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('ios caps: 打开数据目录 is there', (t) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    final tmp = Directory.systemTemp.createTempSync('rapp-data-section');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final d = DataDir(tmp.path);
+    Directory(d.localDir).createSync(recursive: true);
+    await t.pumpWidget(wrap(SizedBox(width: 600, child: DataSection(data: d))));
+    expect(find.text('打开数据目录'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   group('relocate', () {
     late Directory tmp;
     late String from, cfg, pointer;

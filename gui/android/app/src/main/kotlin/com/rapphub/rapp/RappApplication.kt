@@ -32,6 +32,7 @@ class RappApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Files.sweep(this)
         val engine = FlutterEngine(this)
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
@@ -108,7 +109,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 activity?.moveTaskToBack(true)
                 result.success(null)
             }
-            else -> result.notImplemented()
+            else -> if (!Files.handle(app, ::start, call, result)) result.notImplemented()
         }
     }
 

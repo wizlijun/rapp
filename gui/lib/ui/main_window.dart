@@ -17,7 +17,7 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import '../service_control.dart';
@@ -42,9 +42,9 @@ import 'wait_card.dart';
 /// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
 Future<void> Function(String dir)? _folderOpener() => caps.opensFolders ? _openFolder : null;
 
-/// iOS has no file manager to open a folder in: the share sheet instead.
+/// iOS / Android: the share sheet (no file manager to open a folder in).
 Future<void> _openFolder(String dir) async {
-  if (caps.systemOpen) return iosChannel.share(dir);
+  if (caps.systemOpen) return mobileChannel.share(dir);
   final c = openFolderCommand(dir, Platform.operatingSystem);
   await Process.run(c.exe, c.args);
 }

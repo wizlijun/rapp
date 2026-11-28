@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only what may leave the app. Not the whole data root: the identity key is in it. -->
+<paths>
+    <files-path name="transfers" path="rapp/files/transfers/"/>
+    <files-path name="logs" path="rapp/logs/"/>
+    <cache-path name="cache" path="."/>
+</paths>

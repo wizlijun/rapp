@@ -32,6 +32,12 @@ abstract class MobileChannel {
   Future<void> endBackground();
   Future<void> openUrl(String url);
 
+  /// The share sheet for [path] (a file or a folder).
+  Future<void> share(String path);
+
+  /// Open [path] with an app that can. None: PlatformException(code: 'no_app'). On iOS this is [share]; nobody calls it.
+  Future<void> openFile(String path);
+
   /// Android: moveTaskToBack. iOS: nothing.
   Future<void> moveToBack();
 

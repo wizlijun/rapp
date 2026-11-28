@@ -36,7 +36,8 @@ void main() {
   test('android caps', () {
     final c = PlatformCaps.forOs('android');
     expect([c.hubInProcess, c.hasService, c.canDetach, c.systemOpen, c.systemLinks, c.opensFolders, c.onlineUpdate],
-        [true, false, false, false, true, false, false]);
+        [true, false, false, true, true, true, false]);
+    expect([c.fileActions, c.sharesDataRoot], [true, false]);
     expect(c.secretStore, SecretStore.memory);
     expect(PlatformCaps.forOs('linux').secretStore, SecretStore.memory);
     expect(PlatformCaps.forOs('macos').secretStore, SecretStore.keychain);
@@ -44,15 +45,18 @@ void main() {
     expect(PlatformCaps.forOs('windows').secretStore, SecretStore.none);
   });
 
-  test('links open through the system on iOS and Android only; folders open everywhere but Android', () {
+  test('links open through the system on iOS and Android only; folders open everywhere; only android hides the data root and has file actions', () {
     for (final os in ['ios', 'android']) {
       expect(PlatformCaps.forOs(os).systemLinks, isTrue, reason: os);
     }
     for (final os in ['macos', 'linux', 'windows']) {
       expect(PlatformCaps.forOs(os).systemLinks, isFalse, reason: os);
-      expect(PlatformCaps.forOs(os).opensFolders, isTrue, reason: os);
     }
-    expect(PlatformCaps.forOs('ios').opensFolders, isTrue);
+    for (final os in ['ios', 'android', 'macos', 'linux', 'windows']) {
+      final c = PlatformCaps.forOs(os);
+      expect(c.opensFolders, isTrue, reason: os);
+      expect([c.fileActions, c.sharesDataRoot], os == 'android' ? [true, false] : [false, true], reason: os);
+    }
   });
 
   // lastHardwareKey is global: clear it first, then compare with "now", so keys seen by earlier tests do not matter.

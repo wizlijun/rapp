@@ -58,6 +58,17 @@ class AndroidChannel implements MobileChannel {
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 
+  /// The share sheet for [path]; a folder goes as a zip.
+  @override
+  Future<void> share(String path) => _channel.invokeMethod<void>('share', {'path': path});
+
+  /// [path] in an app that can open it; none: PlatformException(code: 'no_app').
+  @override
+  Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
+
+  /// The system Downloads list.
+  Future<void> showDownloads() => _channel.invokeMethod<void>('showDownloads');
+
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
 

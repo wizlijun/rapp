@@ -27,6 +27,17 @@ void main() {
     expect(calls, isEmpty);
   });
 
+  test('share, openFile and showDownloads go over the channel', () async {
+    await ch.share('/data/f/rapp/logs');
+    await ch.openFile('/data/f/rapp/files/transfers/a.txt');
+    await ch.showDownloads();
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['share', {'path': '/data/f/rapp/logs'}],
+      ['openFile', {'path': '/data/f/rapp/files/transfers/a.txt'}],
+      ['showDownloads', null],
+    ]);
+  });
+
   test('keepAwake, fullscreen, openUrl and moveToBack go over the channel', () async {
     await ch.keepAwake(true);
     await ch.fullscreen(false);

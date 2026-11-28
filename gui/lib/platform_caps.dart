@@ -23,6 +23,8 @@ class PlatformCaps {
     this.secretStore = SecretStore.none,
     this.systemLinks = false,
     this.opensFolders = true,
+    this.fileActions = false,
+    this.sharesDataRoot = true,
   });
 
   /// The hub runs inside the app over dart:ffi (iOS), not as the `rapp-hub` child process.
@@ -42,7 +44,7 @@ class PlatformCaps {
   /// The port-sharing panels.
   final bool showsPorts;
 
-  /// Folders and links open through the system API (`rapp/ios`), not a child process.
+  /// Folder opens hand off to the system through [mobileChannel] (iOS share sheet / Android share), not a child process.
   final bool systemOpen;
 
   /// Where the 解锁口令 is kept.
@@ -54,11 +56,22 @@ class PlatformCaps {
   /// There is somewhere to open a folder (a file manager, or the share sheet); false hides those buttons.
   final bool opensFolders;
 
+  /// A received file's row has 打开 and 分享.
+  final bool fileActions;
+
+  /// 打开数据目录 is offered. Android shares folders but not the data root (the identity key is in it).
+  final bool sharesDataRoot;
+
   static PlatformCaps forOs(String os) => switch (os) {
         'ios' => const PlatformCaps(
             hubInProcess: true, systemOpen: true, secretStore: SecretStore.keychain, systemLinks: true),
         'android' => const PlatformCaps(
-            hubInProcess: true, secretStore: SecretStore.memory, systemLinks: true, opensFolders: false),
+            hubInProcess: true,
+            systemOpen: true,
+            secretStore: SecretStore.memory,
+            systemLinks: true,
+            fileActions: true,
+            sharesDataRoot: false),
         'windows' => const PlatformCaps(
             hasService: true, hasTray: true, hasWindowManager: true, onlineUpdate: true, showsPorts: true),
         'linux' => const PlatformCaps(
