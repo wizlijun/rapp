@@ -111,12 +111,12 @@ enum UpdateAction { check, apply, applyAnyway, dismiss, openPage, reinstall }
     );
   }
   if (u.state == 'idle' && u.latest == null) return (line: cur, actions: check);
-  if (u.state == 'idle' && _newer(u.latest, u.current)) return (line: '$cur · 有新版本 $v', actions: check);
+  if (u.state == 'idle' && isNewerVersion(u.latest, u.current)) return (line: '$cur · 有新版本 $v', actions: check);
   return (line: '$cur · 已是最新', actions: check);
 }
 
 /// True when dotted version [a] is above [b]; an unreadable part counts as 0.
-bool _newer(String? a, String b) {
+bool isNewerVersion(String? a, String b) {
   if (a == null) return false;
   List<int> p(String s) => [for (final x in s.split('.')) int.tryParse(x) ?? 0];
   final x = p(a), y = p(b);
