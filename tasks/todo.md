@@ -1712,6 +1712,16 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - 第 5 项：软键盘回车在写作条里是换行；硬键盘回车在 34（AOSP 键盘）上是发送，在 36 上 Gboard 在屏幕上时被它吃掉，用 ↑ 发送。文字都一个不少。
   - 第 16 项：断开框里的「结束会话」能结束会话。要两下（第一下变「再点一次确认」，3 秒内再点）。
   - 第 17 项：从屏幕左右边缘往里拖，被系统当返回（会话回全景），画面收不到；离边缘约 60 dp 的拖动那次碰上 iPhone 接管，没结论。切导航方式（Activity 重建）不再崩。
+- [ ] P2 验收过，未合（等 P1a、P1b 进 main；`cab34ce3` 和 `f8b76a1f` 当前都不在 main）。feat/android-p2 @ ca370b99。模拟器 34、36 验收结果（2026-11-28，包是 ca370b99）：34 上 1、3–9（9 等实机）、11–13 过，2、10 待定；36 上 1、11、13–16 过，2 待定，3–8、10 这遍没重跑（同样的代码路径 34 上过）；9 两台都等实机（不能给 Mac 送密码）。
+  - 第 5 项：「打开」在模拟器上交给系统 `com.android.htmlviewer` 打开了 b.txt。
+  - 第 13 项：34 上 `speech available: off, rule 3 (no recognition service)`，台上没有语音按钮。36 上第一次冷启动是 `default check: error 14`、`off, rule 4 (no Chinese recognition)`；之后几次启动都是 `on, rule 1 (on-device, Chinese installed)` 且台上有语音按钮。结论：36 的第一次检查有时序，规则 4 不稳。
+  - 第 14 项（36）：按住 2 秒，`speech start: reply ok`，结束 `final (error 7 after stop)`，没有 `rapp-speech-dead`；短按是 `reply cancelled`、`end: cancel`。代码里没有 `release-early` 钩子（只有 `use-default`、`silent`），用短按代替。在 `onResults` 里再次 `startListening` 的 error 8/5 这遍没单独触发，没有记录。
+  - 第 15 项（36）：`silent` 按住 4 秒，3 秒后出现「这台设备的语音识别没有回应，请用输入法上的语音键」，日志一次 `reply noresponse`，`files/rapp-speech-dead` 生成；删钩子重启后 `off, rule 5`，没有按钮。第 16 项（36）：撤销权限后第一次按弹系统框，拒绝后第二次出「需要麦克风和语音识别权限」和「去设置」，点开是系统设置页。
+  - 第 2 项（图片从平板发到 Mac）：Gboard 的图片粘贴被输入块拒绝（不接受 image/png），模拟器里没有别的路径，待定。第 10 项：`send-trim-memory` 的 HIDDEN 级在前台进程上被拒，CRITICAL 那次日志是 `0 off-stage sessions`（TextEdit 还没冻住），不是 `1`，待定。
+  - 门禁（总协调在 ca370b99 上跑的，见其 `p2-gate2/summary.txt`）：swift、cargo、clippy、analyze 过；flutter 4519 过、2 失败，都是 `voice_desktop_test` 的「macOS: press shows 正在听… then send」，单独跑 3 次都过，整套跑时以前也出现过。
+  - [ ] 已知：`gui/test/voice_desktop_test.dart`「macOS: press shows 正在听… then send」整套跑时偶发失败，单独跑过。
+  - [ ] Linux 回归：`landed` 钩子进了共用的 `linux_transfer.dart`（Linux 上恒等），P1a 的 Linux 回归里收一个文件时顺便看路径对。
+  - [ ] P2 小事（先放着）：`systemUiEnded` 在有被占用的分享计数时会降到 0 就触发；`_heldUntil` 在被占用的调用抛错时也被设了；PNG 直通没有大小上限；没有「attach 被丢」和「系统界面嵌套」的测试。
 - [ ] 安卓遗留（模拟器里看到的）：
   - [ ] 第二次回前台重连用了约 21 秒
   - [ ] 被别的设备接管后，要 20–30 秒才显示断开
@@ -1723,13 +1733,13 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - [ ] Rust 会话库的断开原因不带 `host says: ` 前缀（Linux 同），接管/远端关 app 的文字和 iPad 不同；改 `rust/client-core/src/session/mod.rs:237-242` 要连 Linux 一起验，和上面「closed」那条一起做
   - [ ] 产品问题：设备→本机页的接入点一行显示 relay 地址（iPad 本来就这样），要不要像 key 一样遮住
   - [ ] 整支审查留下的小事（都不挡合并）：
-    - 会话的回调还是 `NativeCallable.listener`（`session_ffi.dart`）：调试热重启时 isolate 没了、Rust 线程还在回调，会中止进程；P2 传文件前改走和 hub 一样的 Dart 端口
+    - 会话回调改走 Dart 端口推迟到 P3（只在调试热重启时会中止；引擎缓存着，正式使用碰不到；规格 §6.2 不变，到时只在 `android-ffi` 里做，不动 `hub-ffi`）
     - 台上有会话时 Activity 重建会走一遍完整的后台周期（会话被关再重连），keepAwake 和全屏重设也没和 Flutter 自己的系统栏处理对过；和第 17 项一起在实机看
     - hub-ffi 发现旧 hub 时接管最多阻塞 2–3 秒（只在热重启后出现）
-    - 日志页靠 `offline: in the background` 前缀跳过轮询，Rust 那边只测了「offline」和「background」；要在 `rust/hub/tests/quiet.rs` 里断言完整文字
-    - 前几轮复审留下的小事：presence 行解析两次、日志第一页在后台被拒后要点 ⟳、探测中的设备回前台先显示离线、回前台后本机 LLM/状态行丢一个周期、`_first(quiet)` 没测、回前台后过期的 `load gone`、测试 c 少第二个检查
-    - 任务 1–10 评审留下的文档小事：HIDKeys 路径和行号范围、光标形状措辞、双击「iOS 分支」；`kill()` 里 `native.close` 没有 `catchError`；`composerOpen` 该要求 `composerAllowed`；规格附录表里 `main.dart` 行号
-    - 3 个 Rust 小事：被捕获的 panic 不记日志、`guard` 的 AssertUnwindSafe 说明、空闲关闭/ack 后关闭的补测；NDK 路径报错文字、模板里的 TODO；正式签名留到 P3
+    - [x] ~~日志页靠 `offline: in the background` 前缀跳过轮询，要在 `rust/hub/tests/quiet.rs` 里断言完整文字~~（P2 做了）
+    - 前几轮复审留下的小事：presence 行解析两次、~~日志第一页在后台被拒后要点 ⟳~~（P2 做了）、探测中的设备回前台先显示离线、回前台后本机 LLM/状态行丢一个周期、~~`_first(quiet)` 没测~~（P2 做了）、回前台后过期的 `load gone`、测试 c 少第二个检查
+    - 任务 1–10 评审留下的文档小事：HIDKeys 路径和行号范围、光标形状措辞、双击「iOS 分支」；~~`kill()` 里 `native.close` 没有 `catchError`~~（P2 做了）；`composerOpen` 该要求 `composerAllowed`；规格附录表里 `main.dart` 行号
+    - 3 个 Rust 小事：被捕获的 panic 不记日志、~~`guard` 的 AssertUnwindSafe 说明~~、~~空闲关闭/ack 后关闭的补测~~（P2 做了）；NDK 路径报错文字、模板里的 TODO；正式签名留到 P3
 
 未经实机验证（探查包已从模拟器和平板上卸掉，下面都在 P1 第一个包上做；编号同规格 §14.6）：
 
