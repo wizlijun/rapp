@@ -1440,6 +1440,20 @@ macOS、Linux、Duo、iPad 各一遍。
 - [ ] 6 「恢复所选」碰到授权框也是同样的提示和切桌面
 - [ ] 7 多屏 Mac（用户截图里框在屏幕 2）：画面上正开着它的屏幕 2 时新建，不被切回主屏，提示「不在这块屏上就换一块屏看看」
 
+## 新建文本终端说有授权框，其实没有（分支 `fix/term-consent-entitlement`，2026-11-28）
+
+用户：「在文本终端那里点新建时会报错，说有警告要去点，然后自动切到桌面，但实际上并没有警告。」原因：正式包用 Developer ID 签名、开了 hardened runtime，但所有程序都没有 `com.apple.security.automation.apple-events`。macOS 对 Apple Events 看的是「负责进程」rapp-service（rapp-term 由它启动），缺这条就**不弹框**直接拒：tccd 日志里一直是 `Prompting policy for hardened runtime; ... requires entitlement com.apple.security.automation.apple-events but it is missing for responsible=com.rapp.service, accessing=com.rapp.term`。探针（同样 hardened、无 entitlement、用 disclaim 让它自己当负责进程）实测：不弹框地问 → -1744（会问），真问 → 立刻 -1743、什么都不显示；所以 rapp-term 每次都说「弹出了授权框」。加上 entitlement 的探针真问 → 弹了框（用户点「不允许」，14 秒后回 -1743）。
+
+改法：
+- 打包时 rapp-service、rapp-term 签上 `scripts/apple-events.entitlements`；app 的 Info.plist 加 `NSAppleEventsUsageDescription`（授权框上的理由）
+- 兜底：`consent::put_up` 等 0.8 秒，macOS 这么快就回了说明没弹框，不再叫用户去点：新建照常跑脚本（失败就开新窗口），「到前面」当作被拒
+
+- [x] `test-package.sh` 新增检查（签名循环那条在旧脚本上确实失败）；`consent` 单测 8 条；rapp-term 全量、clippy 通过
+- [ ] 1 装上新包的被控 Mac 上点新建：弹出「“rApp”想要控制“终端”」（理由一行写着开新标签页），点「允许」后新建开成新标签；以后不再问
+- [ ] 2 `codesign -d --entitlements - /Applications/rapp.app/Contents/MacOS/rapp-service`（rapp-term 同样）看得到 apple-events
+- [ ] 3 rapp-service 有了这条后，rapp-host 打开应用（打开应用菜单、共享窗口时拉起应用）不多出授权框
+- [ ] 4 点「不允许」后新建：开成新窗口；「到前面」提示去系统设置打开
+
 ## Linux 0.15.45 与 0.15.50 版本跟随对齐与发布（2026-11-26）
 
 - [x] 严格遵循版本号跟随规则（不抢先递增版本号、不新建 tag），依次将 Linux / Omarchy `x86_64` 产物构建并挂载至已发布的 `v0.15.45` 与 `v0.15.50` GitHub Release（保留原有 macOS `.pkg`、`.zip`、`latest.json` 及 `Latest` 标记）。
@@ -1864,3 +1878,34 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 回复条在会话等选项时会拒绝，但这个保护只在手机这一侧。手机还没看到新提示的亚秒窗口里，回复条发的回车仍可能选中第 1 项
 - [ ] 回复条的「先点上面卡片的按钮」，在没画卡片时也会出现（需求还没到，或短舞台上卡片被藏了）
 - [ ] 「它已经不在等这一问了」显示 3 秒，这期间新问题的按钮是藏着的；真机上看手感对不对
+
+## 语音换成微信离线模型（验证用，`RAPP_SPEECH=wx`；设计 `docs/superpowers/specs/2026-11-28-rapp-wx-offline-asr-design.md`）
+
+默认构建（apple）没有微信的东西；wx 版只在本机自己编。模型在 `~/rapp/local/wx-asr`（Mac 已放好），不进仓库、不进包。
+
+- [ ] 默认版手测和以前一样：Mac 和 Duo 各按住说一句，松手出定稿；新装时先问语音识别、再问麦克风
+- [ ] Mac wx 版（`RAPP_SPEECH=wx scripts/package-macos.sh`，或 `cd rust && cargo build --release -p rapp-speech-wx` 后 `FLUTTER_XCODE_RAPP_SPEECH=wx flutter build macos`）：边说边出字；松手出定稿；关 Wi-Fi 也行；说话时界面不卡；日志有 `voice wx: model loaded`、`voice: first … final …`、`voice wx: … final decoded`
+- [ ] Mac wx 版挪走 `local/wx-asr`：按住提示「没有找到离线语音模型，要放在 …」；拷回去，再按就能用，不用重启
+- [ ] iPhone wx 版（`RAPP_SPEECH=wx scripts/build-ios.sh device --install <udid>`，装包前和发版 session 打招呼）：模型拷进 app 的 `Application Support/rapp/local/wx-asr`；同上几条，另记 10 秒、30 秒各一段的定稿等待、内存峰值、连续说 5 分钟后是否发烫
+- [ ] A12 及更早的 iPhone 跑不了 wx 版（`sdot`），只有验证用，暂不处理
+
+## 不锁屏 实机检查（分支 `feat/no-lock`，规格 `docs/superpowers/specs/2026-11-28-rapp-no-lock-design.md` §9）
+
+- [ ] 1. Mac A 打开「不锁屏」，所有设备断开，等过系统设置的熄屏时间 + 屏保时间：A 不熄屏、不锁；`pmset -g assertions` 里看得到 rapp-host 进程（按 pid 找）的 PreventUserIdleDisplaySleep 断言（断言名是中文，pmset 里显示为空白）。
+- [ ] 2. 关掉后：不会马上锁；系统按自己的设置熄屏、锁屏；再连一次远程 app 并关掉，10 秒后自动锁屏（自动锁屏开着的话）。
+- [ ] 3. 从 iPhone 开关 Mac A 的「不锁屏」，Mac 本机总览几秒内跟着变；反过来也一样。
+- [ ] 4. 重启 A：开关还开着，开机登录后马上保持。
+- [ ] 5. Hyprland（Omarchy）电脑同 1–3：hypridle 不熄屏、不进 hyprlock。
+- [ ] 6. 老版本电脑、Windows 电脑、Hyprland 以外的 Linux：没有这张卡片。
+- [ ] 7. 本机栏折着时，竖条上看得到「不锁屏开着」的标记。
+- [ ] 8. 不锁屏开着时 `kill -9` rapp-service：`pmset -g assertions` 里 rapp-host 的断言随之消失；服务被 launchd 拉起后又重新保持。
+
+### 后续
+
+- ASCII 断言名（pmset 里显示空白）。
+- PowerHold 在 stay-awake 模式下日志仍写 "while the session is open"。
+- Linux testkit 可注入命令（现在跑真的 systemd-inhibit）。
+- 不支持的设备远程打开后 armed() 仍跳过自动锁屏（考虑按 supported() 门控）。
+- autolock 同一次唤醒里会话结束+关开关的合并窗口。
+- MainState.setNoLock 在 monitor/hub 为 null 时抛原生 TypeError、hub 无 reply 时消息是 "null"。
+- 卡片快速反转闪一下、15 秒计时从成功起算。

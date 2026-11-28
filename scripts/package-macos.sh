@@ -14,10 +14,22 @@
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
 # (name, versionName, versionCode against pubspec), then shipped in dist/ and latest.json.
+# RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
+# files are never packaged.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 export PATH="$HOME/.cargo/bin:$HOME/development/flutter/bin:$PATH"
+SPEECH=${RAPP_SPEECH:-apple}
+case $SPEECH in
+apple | wx) ;;
+*)
+    echo "RAPP_SPEECH is apple or wx, not '$SPEECH'" >&2
+    exit 2
+    ;;
+esac
+# Flutter hands FLUTTER_XCODE_<name> to xcodebuild as the build setting <name> (gui/Speech.xcconfig).
+export FLUTTER_XCODE_RAPP_SPEECH=$SPEECH
 DIST=$ROOT/dist
 source "$ROOT/scripts/lib/sign-check.sh"
 source "$ROOT/scripts/lib/release.sh"
@@ -57,6 +69,8 @@ swift build -c release
 
 echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli)"
 (cd rust && cargo build --release -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli)
+# The wx speech engine's static library, which the Runner links (gui/Speech.xcconfig).
+if [ "$SPEECH" = wx ]; then (cd rust && cargo build --release -p rapp-speech-wx); fi
 
 echo "== flutter (rapp.app)"
 # Universal builds fail in lipo with this Xcode; the GUI ships arm64 only.
@@ -74,8 +88,10 @@ if [ "$KIND" != adhoc ]; then
     "${SIGN[@]}" "$APP"/Contents/Frameworks/*.framework
 fi
 # Identifiers: -i com.rapp.service / com.rapp.hub / com.rapp.term / com.rapp.center / com.rapp.cli / com.rapp.host / com.rapp.client (EXPECTED_IDS).
+# rapp-service and rapp-term also get the Apple Events entitlement (sign-check.sh).
 for pair in $EXPECTED_IDS; do
-    "${SIGN[@]}" -i "${pair#*:}" "$APP/Contents/MacOS/${pair%%:*}"
+    ent=$(apple_events_entitlements "${pair%%:*}" "$ROOT")
+    "${SIGN[@]}" ${ent:+--entitlements "$ent"} -i "${pair#*:}" "$APP/Contents/MacOS/${pair%%:*}"
 done
 "${SIGN[@]}" --preserve-metadata=entitlements "$APP"
 codesign --verify --deep --strict "$APP"
