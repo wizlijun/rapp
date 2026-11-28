@@ -300,13 +300,13 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 | `share` | `ACTION_SEND` + `FileProvider` |
 | `openUrl` | `ACTION_VIEW` |
 | `pickFiles`（新） | `ACTION_OPEN_DOCUMENT`，可多选；选中的文件拷到缓存目录，返回路径 |
-| `publishDownload`（新） | 把一个文件经 MediaStore 放进系统「下载/rApp/」，返回能打开它的地址 |
+| `publishDownload`（新） | 把一个文件经 MediaStore 放进系统「下载/rApp/」，返回发布后的路径（`/storage/emulated/0/Download/rApp/<名字>`，重名由 MediaStore 起成 `名字 (1).扩展名`）；失败时文件留在落脚处，那一行照样能打开、分享 |
 | `openFile`（新） | 用系统里能开它的 App 打开（`ACTION_VIEW` + `FileProvider`） |
 | `showDownloads`（新） | 打开系统的「下载」列表（`DownloadManager.ACTION_VIEW_DOWNLOADS`）；`reveal` 在安卓上就是它 |
 | `clipboardRead`、`clipboardWrite`（新） | 剪贴板里的图片；文字走 Flutter 自带的 `Clipboard` |
 | `installApk`（新） | 见 §13 |
 | `canInstall`、`openInstallSettings`（新） | 查、去开「允许安装未知应用」 |
-| 事件 `memoryWarning` | `onTrimMemory` 到 `RUNNING_CRITICAL` 及以上 |
+| 事件 `memoryWarning` | `onTrimMemory` 的 level 是 `RUNNING_CRITICAL`（15）或不小于 `BACKGROUND`（40），以及 `onLowMemory`；`UI_HIDDEN`（20）不算（API 34 起系统只发 `UI_HIDDEN` 和 `BACKGROUND`，`UI_HIDDEN` 只是界面看不见了） |
 | 事件 `pathChanged` | `ConnectivityManager.registerDefaultNetworkCallback` |
 
 通道 `rapp/unlock`（方法 `save`、`forget` 等，和 iOS 的同名同参）：口令用 Android Keystore 里的一把 AES-GCM 密钥加密，密文放 `filesDir`。`UnlockStore` 里 `supported` 的判断（`unlock.dart:22`）改成从 `PlatformCaps` 取。
@@ -323,12 +323,12 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 
 ```dart
 // onlineUpdate：P3 做 App 内更新时再开（用户 2026-11-27 同意 P1 不带）
-// systemOpen：等安卓的打开文件、分享通道接上再开
+// systemOpen：打开文件夹交给系统（iOS 分享面板 / 安卓分享），P2 接上；fileActions：收到的文件那一行有「打开」「分享」；sharesDataRoot：数据根里有身份密钥，安卓上不给「打开数据目录」
 // secretStore、systemLinks、opensFolders 是 P1b 新加的三位（计划 Task 8）
-'android' => const PlatformCaps(hubInProcess: true, secretStore: SecretStore.memory, systemLinks: true, opensFolders: false),
+'android' => const PlatformCaps(hubInProcess: true, systemOpen: true, secretStore: SecretStore.keystore, systemLinks: true, opensFolders: true, fileActions: true, sharesDataRoot: false),
 ```
 
-`systemOpen` 现在的四处用法（`main_window.dart:43`、`term_stage.dart:50`、`local_section.dart:43`、`data_section.dart:54`）都走 `iosChannel`。要先给安卓接一个通道（打开文件、分享），再开这一位；没接之前安卓上留 false（上面的代码就是这样）。（P0 结果 §3）
+`systemOpen` 只有两处用：`main_window.dart` 的 `_openFolder` 和 `data_section.dart` 的 `openFolderDefault`，P2 起都走 `mobileChannel.share`；`term_stage.dart:50`、`local_section.dart:43` 用的是 `systemLinks`。安卓 P2 接上分享通道后开了这一位。（P0 结果 §3）
 
 `onlineUpdate` 在安卓上的数据来源和界面位置都不同，见 §13.2。现在这个能力位的两处用法（`main_window.dart:411` 的红点、`pages/global_sections.dart:64` 的「版本与升级」行）读的都是 `ServiceMonitor` 的状态，安卓没有 service，`GlobalSections` 也不会出现（`main_window.dart:391`）。
 
@@ -351,7 +351,7 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 | 东西 | 位置 | 说明 |
 |---|---|---|
 | 身份、设备表、设置、输入历史 | `filesDir/rapp/` | 卸载就没了；不进备份 |
-| 日志 | `filesDir/rapp/logs/` | 日志页里能「分享」导出 |
+| 日志 | `filesDir/rapp/logs/` | 日志页「打开文件夹」把整个日志文件夹打成 zip 分享出去（和 iPad 一样，没有另起「分享」按钮） |
 | 传文件的落脚处 | `filesDir/rapp/files/transfers/` | 收完后发布到系统「下载/rApp/」，这里的删掉 |
 | 更新包 | `cacheDir/update/` | 装完或下次启动时删 |
 | 解锁口令 | Keystore 加密后放 `filesDir` | 卸载就没了 |
@@ -612,7 +612,7 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 
 图片剪贴板、传文件（选、收、发布到下载、打开、分享）、解锁口令、日志导出、端口共享检查、语音、内存警告。
 
-验收：每项在模拟器上走一遍；语音在两个镜像上分别是「能用」和「按钮不出现」。
+验收：每项在模拟器上走一遍。语音：P0 结果里两个镜像都判不能用（34 第 3 条、36 第 4 条），验判词和「按钮不出现」；「能用」那一支在 36 上用调试钩子（只在调试包里起作用）走识别和第 5 条的 3 s，真的「能用」留到实机（§14.6 第 5 条）。
 
 ### 14.5 P3 发布
 
