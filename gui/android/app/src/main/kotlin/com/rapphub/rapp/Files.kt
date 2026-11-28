@@ -75,11 +75,12 @@ object Files {
             (resolver.openOutputStream(uri) ?: throw java.io.IOException("cannot write $uri")).use { out ->
                 file.inputStream().use { it.copyTo(out) }
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val cleared = resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            if (cleared <= 0) throw java.io.IOException("IS_PENDING not cleared for $uri")
             val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             } ?: file.name
-            file.delete()
+            if (!file.delete()) Log.w("rapp", "published ${file.name} but could not delete the landing copy")
             return File(PUBLIC_DIR, name).path
         } catch (e: Exception) {
             try { resolver.delete(uri, null, null) } catch (_: Exception) {}
