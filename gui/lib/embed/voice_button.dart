@@ -1,4 +1,4 @@
-// Hold to talk (iOS): the voice button, what a press, a slide and a release do, and where the words go
+// Hold to talk (iOS, Android): the voice button, what a press, a slide and a release do, and where the words go
 // (voice-input spec §5.1, §5.2). The drawing is in voice_overlay.dart.
 import 'dart:async';
 import 'dart:io';
@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -19,6 +19,7 @@ import 'voice_fix.dart';
 import 'voice_input.dart';
 import 'voice_ring.dart';
 
+const voiceNoResponse = '这台设备的语音识别没有回应，请用输入法上的语音键';
 const linuxVoicePreparing = '首次使用正在下载本地语音模型（约 142MB），请稍后再试';
 const linuxVoiceUnavailable = '本地语音不可用，请检查网络、麦克风和 libpulse，再重试';
 const linuxVoiceLanguageHint = '语音在本机识别，语言跟随系统；录音不保存、不上传';
@@ -58,7 +59,7 @@ Future<void> openVoiceSettings(
   }
 }
 
-bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
+bool get _touch => touchPlatform(defaultTargetPlatform);
 
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
 /// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is.
@@ -101,7 +102,7 @@ Duration _life(String hint) => switch (hint) {
   voiceBlank => const Duration(milliseconds: 1500),
   voiceDenied => const Duration(seconds: 4),
   voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
-  linuxVoicePreparing || linuxVoiceUnavailable => const Duration(seconds: 4),
+  linuxVoicePreparing || linuxVoiceUnavailable || voiceNoResponse => const Duration(seconds: 4),
   _ => const Duration(seconds: 2),
 };
 
@@ -273,7 +274,7 @@ class VoiceHold extends ChangeNotifier {
         voice.onError = _interrupted;
         _said = fixedText;
         if (prefetch != null) voice.addListener(_onWords);
-        if (_ios) unawaited(HapticFeedback.mediumImpact());
+        if (_touch) unawaited(HapticFeedback.mediumImpact());
         notifyListeners();
       case VoiceStart.asked:
         _pressed = false;
@@ -292,6 +293,10 @@ class VoiceHold extends ChangeNotifier {
       case VoiceStart.unavailable:
         _pressed = false;
         _setHint(_linux ? linuxVoiceUnavailable : voiceUnavailable);
+        _end(null);
+      case VoiceStart.noResponse:
+        _pressed = false;
+        _setHint(voiceNoResponse);
         _end(null);
     }
   }
@@ -329,7 +334,7 @@ class VoiceHold extends ChangeNotifier {
     final n = r.pick(p);
     if (n == pick) return;
     pick = n;
-    if (_ios) unawaited(HapticFeedback.selectionClick());
+    if (_touch) unawaited(HapticFeedback.selectionClick());
     notifyListeners();
   }
 
@@ -446,7 +451,7 @@ class VoiceHold extends ChangeNotifier {
         _logRelease(r, fixing, out);
         // R14, narrowed on macOS: an 编辑 opens the panel, which takes the stage row in the same frame, so the
         // hint could never paint there; it stays due for the next send.
-        if (!taken && hint == null && (which == VoicePick.send || _ios) && (languageHintDue?.call() ?? false)) {
+        if (!taken && hint == null && (which == VoicePick.send || defaultTargetPlatform == TargetPlatform.iOS) && (languageHintDue?.call() ?? false)) {
           _setHint(_linux ? linuxVoiceLanguageHint : voiceLanguageHint, settings: _linux ? VoiceSettings.none : VoiceSettings.language);
           languageHintShown?.call();
         }
@@ -551,7 +556,7 @@ Widget voiceHint(VoiceHold hold, {double? maxWidth}) => Builder(
   builder: (context) {
     final t = RappTokens.of(context);
     // iOS only has a pane for the permission; the language one is a hint to read.
-    final button = hold.settings == VoiceSettings.privacy || (hold.settings == VoiceSettings.language && !_ios);
+    final button = hold.settings == VoiceSettings.privacy || (hold.settings == VoiceSettings.language && !_touch);
     final text = Text(hold.hint ?? '', style: TextStyle(color: t.text));
     final box = DecoratedBox(
       key: const Key('voice-hint'),
@@ -573,7 +578,7 @@ Widget voiceHint(VoiceHold hold, {double? maxWidth}) => Builder(
                 key: const Key('voice-settings'),
                 label: '去设置',
                 onPicture: true,
-                onPressed: () => unawaited(_ios ? iosChannel.openSettings() : openVoiceSettings(hold.settings)),
+                onPressed: () => unawaited(_touch ? mobileChannel.openSettings() : openVoiceSettings(hold.settings)),
               ),
             ],
           ],

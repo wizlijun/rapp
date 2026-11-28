@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
 import 'package:rapp/embed/app_profile.dart' show defaultComposerAt;
 import 'package:rapp/embed/composer_float.dart' show gripSize;
 import 'package:rapp/embed/composer_model.dart';
@@ -22,6 +23,7 @@ import 'package:rapp/embed/voice_input.dart';
 import 'package:rapp/embed/voice_overlay.dart';
 import 'package:rapp/embed/voice_ring.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -169,6 +171,24 @@ void main() {
         }
       });
 
+  void androidTest(String name, Future<void> Function(WidgetTester) body) => testWidgets(name, (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        haptics = [];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+          if (c.method == 'HapticFeedback.vibrate') haptics.add('${c.arguments}');
+          return null;
+        });
+        try {
+          tester.view.physicalSize = const Size(1200, 900);
+          tester.view.devicePixelRatio = 1;
+          await body(tester);
+        } finally {
+          tester.view.reset();
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+
   Widget layer({RemoteSession? session, bool reduced = false, SessionPort? p, Size size = stage}) => wrap(
       SizedBox(
           key: const Key('stage'),
@@ -207,6 +227,50 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 120));
   }
+
+  androidTest('android with a voice input gets hold to talk on the stage', (tester) async {
+    await tester.pumpWidget(layer());
+    expect(hold, findsOneWidget);
+  });
+
+  androidTest('noresponse: its hint for 4 s, no 去设置', (tester) async {
+    voice.startResult = VoiceStart.noResponse;
+    await tester.pumpWidget(layer());
+    final g = await press(tester);
+    await g.up();
+    await tester.pump();
+    expect(ringFinder, findsNothing);
+    expect(find.text(voiceNoResponse), findsOneWidget);
+    expect(find.text('去设置'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 3600));
+    expect(find.text(voiceNoResponse), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(voiceNoResponse), findsNothing);
+  });
+
+  androidTest('denied on android: 去设置 opens the app settings through mobileChannel', (tester) async {
+    final saved = mobileChannel;
+    const ch = MethodChannel('test/android');
+    final got = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
+      got.add(c.method);
+      return null;
+    });
+    mobileChannel = AndroidChannel(ch);
+    addTearDown(() {
+      mobileChannel = saved;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+    });
+    voice.startResult = VoiceStart.denied;
+    await tester.pumpWidget(layer());
+    final g = await press(tester);
+    await g.up();
+    await tester.pump();
+    expect(find.text('需要麦克风和语音识别权限'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('voice-settings')));
+    await tester.pump();
+    expect(got, ['openSettings']);
+  });
 
   iosTest('hold grows the disc; release in the disc sends the final text', (tester) async {
     rs.composer.draft = 'draft';

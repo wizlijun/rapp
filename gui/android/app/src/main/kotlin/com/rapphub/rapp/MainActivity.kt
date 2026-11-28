@@ -11,6 +11,7 @@ import io.flutter.embedding.android.FlutterActivity
  */
 class MainActivity : FlutterActivity() {
     private val host get() = (application as RappApplication).host
+    private val speech get() = (application as RappApplication).speech
 
     // The cached-engine path (not provideFlutterEngine): with it Flutter also carries the framework's back
     // handling across a rebuilt Activity.
@@ -21,6 +22,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         host.attach(this)
+        speech.attach(this)
     }
 
     @Deprecated("Deprecated in Java")
@@ -29,8 +31,14 @@ class MainActivity : FlutterActivity() {
         host.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        speech.onRequestPermissionsResult(requestCode, grantResults)
+    }
+
     override fun onDestroy() {
         host.detach(this)
+        speech.detach(this)
         super.onDestroy()
     }
 }

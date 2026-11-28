@@ -889,7 +889,7 @@ class _InputStageState extends State<_InputStage> {
   void initState() {
     super.initState();
     final voice = widget.state.voice;
-    if (voice != null && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (voice != null && touchPlatform(defaultTargetPlatform)) {
       _hold = VoiceHold(
         voice: voice,
         // The widget, not the first one: a rebuild may bring a new port for the same session.

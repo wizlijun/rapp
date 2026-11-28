@@ -23,6 +23,28 @@ void main() {
 
   Future<Object?> ok(MethodCall c) async => c.method == 'start' ? 'ok' : null;
 
+  Future<Object?> noResponse(MethodCall c) async => c.method == 'start' ? 'noresponse' : null;
+
+  test('noresponse from start is VoiceStart.noResponse and leaves it idle', () async {
+    mock(noResponse);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    expect(await v.start(), VoiceStart.noResponse);
+    expect(v.phase, VoicePhase.idle);
+  });
+
+  test('events after noresponse are ignored', () async {
+    mock(noResponse);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    await v.start();
+    var notified = 0;
+    v.addListener(() => notified++);
+    v.handle(const MethodCall('partial', {'text': '晚了'}));
+    expect(v.text, isEmpty);
+    expect(notified, 0);
+  });
+
   test('start hands the hotwords to native, none when there are none', () async {
     final args = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (c) async {

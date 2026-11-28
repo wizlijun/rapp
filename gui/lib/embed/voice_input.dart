@@ -7,8 +7,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// [noResponse]: the recogniser gave no sign in 3 s (Android; it is then recorded as dead).
 /// [cancelled]: a stop or cancel came while starting (or native was overtaken); nothing to show.
-enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled }
+enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled, noResponse }
 
 enum VoicePhase { idle, starting, listening, finishing }
 
@@ -105,6 +106,7 @@ class VoiceInput extends ChangeNotifier {
         'denied' => VoiceStart.denied,
         'preparing' => VoiceStart.preparing,
         'cancelled' => VoiceStart.cancelled,
+        'noresponse' => VoiceStart.noResponse,
         _ => VoiceStart.unavailable,
       };
     } on PlatformException {

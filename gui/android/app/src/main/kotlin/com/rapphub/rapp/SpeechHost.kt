@@ -1,10 +1,15 @@
 package com.rapphub.rapp
 
+import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
@@ -26,7 +31,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
     private val channel = MethodChannel(messenger, "rapp/speech")
     private val main = Handler(Looper.getMainLooper())
 
-    /** The recognizer the check chose; `start` (a later task) builds the one it needs from this. */
+    /** The recognizer the check chose; `start` builds the one it needs from this. */
     var mode: String? = null
         private set
 
@@ -34,22 +39,55 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
     var silent = false
         private set
 
+    private var activity: Activity? = null
+
+    /** The press in progress, if any. Every callback checks it is still this one ([live]). */
+    private var cur: Press? = null
+    private var gen = 0
+
     init {
         channel.setMethodCallHandler(::handle)
+    }
+
+    /** From MainActivity.onCreate / onDestroy: the permission prompt goes through this window. */
+    fun attach(a: Activity) {
+        activity = a
+    }
+
+    fun detach(a: Activity) {
+        if (activity === a) activity = null
+    }
+
+    /** From MainActivity.onRequestPermissionsResult. Nothing more happens: the next press sees the new state. */
+    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray) {
+        if (requestCode == MIC) Log.i("rapp", "speech mic permission answered: granted=${grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED}")
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "available" -> available(result)
+            "start" -> start(call, result)
+            "stop" -> {
+                stop()
+                result.success(null)
+            }
+            "cancel" -> {
+                cancel()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
 
     private fun log(s: String) = Log.i("rapp", "speech available: $s")
 
+    private fun logRun(s: String) = Log.i("rapp", "speech $s")
+
     private fun debuggable() = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     private fun available(result: MethodChannel.Result) {
+        mode = null
+        silent = false
         val dead = File(app.filesDir, DEAD)
         if (dead.exists()) {
             log("off, rule 5 (recorded by an earlier run)")
@@ -61,7 +99,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             if (hook == "use-default" || hook == "silent") {
                 mode = DEFAULT
                 silent = hook == "silent"
-                log("on, test hook $hook")
+                log("on, debug hook $hook (no rule)")
                 result.success(true)
                 return
             }
@@ -94,6 +132,240 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
                 }
             }
         }
+    }
+
+    /** One hold-to-talk press. Its [gen] tells it from any earlier one; [answered] guards its single `start` reply. */
+    private class Press(val gen: Int, val result: MethodChannel.Result) {
+        var rec: SpeechRecognizer? = null
+        var intent: Intent? = null
+        var answered = false
+        var ok = false
+        var ended = false
+        var stopped = false
+        var acc = ""
+        var seg = ""
+        var startedAt = 0L
+        var firstPartialAt = 0L
+        var stoppedAt = 0L
+        var timeoutTask: Runnable? = null
+        var stopTask: Runnable? = null
+    }
+
+    private fun live(p: Press) = !p.ended && cur === p
+
+    /** Answer the `start` call once; whoever comes first (a callback, the 3 s timer, `cancel`) wins. */
+    private fun reply(p: Press, s: String) {
+        if (p.answered) return
+        p.answered = true
+        p.ok = s == "ok"
+        p.timeoutTask?.let { main.removeCallbacks(it) }
+        logRun("start: reply $s")
+        p.result.success(s)
+    }
+
+    /** Ends the press on every path: timers off, recognizer destroyed. No event leaves after this. */
+    private fun endPress(p: Press, why: String) {
+        if (p.ended) return
+        p.ended = true
+        p.timeoutTask?.let { main.removeCallbacks(it) }
+        p.stopTask?.let { main.removeCallbacks(it) }
+        try { p.rec?.destroy() } catch (_: Exception) {}
+        p.rec = null
+        if (cur === p) cur = null
+        logRun("end: $why")
+    }
+
+    private fun emit(p: Press, name: String, args: Any? = null) {
+        if (!live(p) || !p.ok) return
+        channel.invokeMethod(name, args)
+    }
+
+    private fun start(call: MethodCall, result: MethodChannel.Result) {
+        cur?.let {
+            reply(it, "cancelled")
+            endPress(it, "replaced by a new press")
+        }
+        val m = mode
+        if (m == null) {
+            logRun("start: no mode recorded, reply unavailable")
+            result.success("unavailable")
+            return
+        }
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val asked = File(app.filesDir, MIC_ASKED)
+            val a = activity
+            if (!asked.exists() && a != null) {
+                try { asked.writeText("1") } catch (_: Exception) {}
+                a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC)
+                logRun("start: reply asked")
+                result.success("asked")
+            } else {
+                logRun("start: reply denied")
+                result.success("denied")
+            }
+            return
+        }
+        val hotwords = (call.argument<List<*>>("hotwords") ?: emptyList<Any>()).filterIsInstance<String>()
+        val p = Press(++gen, result)
+        cur = p
+        p.startedAt = android.os.SystemClock.uptimeMillis()
+        logRun("start: mode $m${if (silent) ", silent" else ""}")
+        val t = Runnable {
+            if (!live(p) || p.answered) return@Runnable
+            reply(p, "noresponse")
+            try { File(app.filesDir, DEAD).writeText("noresponse") } catch (_: Exception) {}
+            endPress(p, "no response in ${NO_RESPONSE_MS / 1000} s, recorded as dead")
+        }
+        p.timeoutTask = t
+        main.postDelayed(t, NO_RESPONSE_MS)
+        if (silent) return
+        try {
+            val r = if (m == ON_DEVICE) SpeechRecognizer.createOnDeviceSpeechRecognizer(app) else SpeechRecognizer.createSpeechRecognizer(app)
+            p.rec = r
+            val intent = recognitionIntent(hotwords)
+            p.intent = intent
+            r.setRecognitionListener(listener(p))
+            r.startListening(intent)
+        } catch (e: Exception) {
+            logRun("start: recognizer threw ${e.javaClass.simpleName}")
+            reply(p, "unavailable")
+            endPress(p, "recognizer threw")
+        }
+    }
+
+    /** Hand let go. Before the `ok` there is nothing to finish, so that is a cancel. */
+    private fun stop() {
+        val p = cur ?: return
+        if (!p.ok) return cancel()
+        if (p.stopped) return
+        p.stopped = true
+        p.stoppedAt = android.os.SystemClock.uptimeMillis()
+        try { p.rec?.stopListening() } catch (e: Exception) { finish(p, "stop threw") ; return }
+        // Dart settles for the last partial after 1 s; a recognizer that never answers is let go silently.
+        val t = Runnable { endPress(p, "stop: no final in ${STOP_WAIT_MS / 1000} s") }
+        p.stopTask = t
+        main.postDelayed(t, STOP_WAIT_MS)
+    }
+
+    private fun cancel() {
+        val p = cur ?: return
+        reply(p, "cancelled")
+        endPress(p, "cancel")
+    }
+
+    private fun text(b: Bundle?): String =
+        b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+
+    private fun join(a: String, b: String) = if (a.isEmpty()) b else if (b.isEmpty()) a else a + b
+
+    /** `timing`, then `final`, then the press is over. */
+    private fun finish(p: Press, why: String) {
+        if (!live(p)) return
+        val text = join(p.acc, p.seg)
+        val now = android.os.SystemClock.uptimeMillis()
+        emit(p, "timing", mapOf(
+            "first_partial_ms" to if (p.firstPartialAt > 0) (p.firstPartialAt - p.startedAt).toInt() else null,
+            "final_ms" to if (p.stoppedAt > 0) (now - p.stoppedAt).toInt() else null,
+        ))
+        emit(p, "final", mapOf("text" to text))
+        endPress(p, "final ($why)")
+    }
+
+    private fun partial(p: Press) {
+        if (p.firstPartialAt == 0L) p.firstPartialAt = android.os.SystemClock.uptimeMillis()
+        emit(p, "partial", mapOf("text" to join(p.acc, p.seg)))
+    }
+
+    /** A recognizer without segments ended its one go: start the next one on the same object. */
+    private fun again(p: Press) {
+        p.seg = ""
+        try {
+            p.rec?.startListening(p.intent)
+        } catch (e: Exception) {
+            fail(p, "restart threw")
+        }
+    }
+
+    private fun fail(p: Press, why: String) {
+        if (!live(p)) return
+        if (p.ok) {
+            emit(p, "error", mapOf("code" to "failed"))
+            endPress(p, "error event ($why)")
+        } else {
+            reply(p, "unavailable")
+            endPress(p, "failed before ok ($why)")
+        }
+    }
+
+    /** Every callback first asks [live]: a press that is over, replaced or cancelled hears nothing. */
+    private fun listener(p: Press) = object : RecognitionListener {
+        private fun sign() {
+            if (live(p)) reply(p, "ok")
+        }
+
+        override fun onReadyForSpeech(params: Bundle?) = sign()
+
+        override fun onBeginningOfSpeech() = sign()
+
+        override fun onRmsChanged(rmsdB: Float) {
+            if (!live(p)) return
+            emit(p, "level", mapOf("value" to ((rmsdB + 2) / 12).coerceIn(0f, 1f).toDouble()))
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        override fun onEndOfSpeech() {}
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!live(p)) return
+            sign()
+            p.seg = text(partialResults)
+            partial(p)
+        }
+
+        override fun onSegmentResults(segmentResults: Bundle) {
+            if (!live(p)) return
+            sign()
+            p.acc = join(p.acc, text(segmentResults))
+            p.seg = ""
+            partial(p)
+        }
+
+        override fun onEndOfSegmentedSession() {
+            if (!live(p)) return
+            sign()
+            finish(p, "segmented session ended")
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!live(p)) return
+            sign()
+            p.acc = join(p.acc, text(results))
+            p.seg = ""
+            if (p.stopped) finish(p, "results after stop") else {
+                partial(p)
+                again(p)
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (!live(p)) return
+            val continuing = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            when {
+                p.stopped -> {
+                    sign()
+                    finish(p, "error $error after stop")
+                }
+                continuing && p.ok -> again(p)
+                !p.answered && error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    reply(p, "denied")
+                    endPress(p, "error $error before ok")
+                }
+                else -> fail(p, "error $error")
+            }
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
     /** Rule 1: the on-device recognizer exists and has Chinese installed. */
@@ -166,6 +438,10 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         const val DEAD = "rapp-speech-dead"
         const val TEST = "rapp-speech-test"
         const val CHECK_TIMEOUT_MS = 10_000L
+        const val MIC_ASKED = "rapp-mic-asked"
+        const val MIC = 7102
+        const val NO_RESPONSE_MS = 3_000L
+        const val STOP_WAIT_MS = 4_000L
 
         /** A BCP-47 tag for Chinese: `cmn-...` or `zh-...`, any case. */
         fun isChinese(tag: String): Boolean = tag.lowercase().let { it.startsWith("cmn") || it.startsWith("zh") }
@@ -174,5 +450,12 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         fun speechIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "cmn-Hans-CN")
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+
+        /** The intent for a press: [speechIntent] plus partials, segments and the hotwords. The silence length is an `Int` (36 refuses a `Long`). */
+        fun recognitionIntent(hotwords: List<String>): Intent = speechIntent()
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000)
+            .also { if (hotwords.isNotEmpty()) it.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hotwords)) }
     }
 }
