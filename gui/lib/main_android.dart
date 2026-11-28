@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'android_channel.dart';
+import 'android_update.dart';
 import 'embed/android_session_host.dart';
 import 'embed/local_ime.dart';
 import 'embed/session_ffi.dart';
@@ -48,5 +49,10 @@ Future<void> mainAndroid() async {
     debugPanel: (s) => DebugPanel(keys: keyLog, frames: () => frames.count),
     onBack: channel.moveToBack,
     chmodData: false,
+    update: (data, paths) => AndroidUpdate(
+      channel: channel,
+      cacheDir: (paths as AndroidPaths).cache,
+      stateFile: '${data.localDir}/android-update.json',
+    ),
   );
 }

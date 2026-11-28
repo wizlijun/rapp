@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'android_update.dart';
 import 'data_dir.dart';
 import 'embed/local_ime.dart';
 import 'embed/rime_glue.dart';
@@ -48,6 +49,7 @@ Future<void> mainMobile({
   Future<void> Function()? onBack, // Android only: the back key's last step
   bool chmodData = true, // Android passes false
   Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
+  AndroidUpdate Function(DataDir data, MobilePaths paths)? update, // Android only: 全局设置 › 版本与升级
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   watchHardwareKeys(); // a hardware keyboard's Return sends from the writing panel (spec §8.4)
@@ -148,8 +150,14 @@ Future<void> mainMobile({
     log('全屏: $e');
   }
   WidgetsBinding.instance.addObserver(_WindowSize(() => unawaited(fullscreen.windowSize(_windowSize()))));
+  // The updater lives as long as the app. Not waited for: its first check can take the 10 s connect timeout.
+  final androidUpdate = update?.call(data, paths);
+  if (androidUpdate != null) {
+    unawaited(androidUpdate.start().catchError((Object e) => log('更新: $e')));
+    AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
+  }
   Widget mainWindow() => MainWindow(state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
-      debugPanel: debugPanel?.call(state), onBack: onBack);
+      debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
   runApp(_MobileApp(
     state: state,
     home: os == 'ios'

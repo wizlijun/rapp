@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/android_update.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/pages/android_update_section.dart';
 import 'package:rapp/pages/ios_local_section.dart';
 import 'package:rapp/pages/state_section.dart';
 import 'package:rapp/state/state_sync.dart';
@@ -436,6 +439,58 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       });
     }
+  });
+
+  group('Android: the updater lives in Dart', () {
+    late PlatformCaps was;
+    late AndroidUpdate update;
+
+    setUp(() {
+      was = caps;
+      caps = PlatformCaps.forOs('android');
+      final base = t.onSend!;
+      t.onSend = (cmd) {
+        if (cmd['cmd'] == 'access') {
+          t.emit({'event': 'access', 'relay': 'r:1', 'has_key': true, 'name': 'pad', 'req': cmd['req']});
+        } else {
+          base(cmd);
+        }
+      };
+      s.overview = true;
+      update = AndroidUpdate(
+        channel: AndroidChannel(const MethodChannel('test/main-window-android-update')),
+        cacheDir: '${tmp.path}/cache',
+        stateFile: '${tmp.path}/android-update.json',
+      );
+    });
+    tearDown(() {
+      update.dispose();
+      caps = was;
+    });
+
+    testWidgets('android: 全局设置 has 版本与升级, and 本机 lights for a new version', (tester) async {
+      const rel = AndroidRelease(version: '0.0.2', url: 'https://x/a.apk', sha256: '', size: 12345678);
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.available, current: '0.0.1', latest: rel));
+      tester.view.physicalSize = const Size(1194, 834);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      s.togglePanel(PanelTab.devices);
+      await tester.pumpWidget(wrap(
+        MainWindow(state: s, monitor: null, control: null, fullscreen: fs, androidUpdate: update),
+        disableAnimations: true,
+      ));
+      await settle(tester);
+      expect(tester.widget<SidePanel>(find.byType(SidePanel)).settings, isA<AndroidUpdateSection>());
+      expect(tester.getSemantics(find.byKey(const Key('device-local'))).label, contains('本机，有新版本'));
+      expect(find.byKey(const Key('update-dot')), findsOneWidget);
+
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.upToDate, current: '0.0.1'));
+      await settle(tester);
+      expect(find.byKey(const Key('update-dot')), findsNothing);
+      expect(tester.getSemantics(find.byKey(const Key('device-local'))).label, '本机');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   testWidgets('desktop: a device page has its 端口 section', (tester) async {
