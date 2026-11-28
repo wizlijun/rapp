@@ -735,11 +735,11 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 
 ### `gui/lib/` 里新加的 `Platform.isAndroid`
 
-只有一处：`gui/lib/main.dart` 里 `if (Platform.isIOS) return mainIos();`（现在在第 42 行）的下面，加 `if (Platform.isAndroid) return mainAndroid();`（计划 Task 9）。它是按平台分入口的那一行，是 §2.3「不加 `Platform.isAndroid`」唯一的例外。
+只有一处：`gui/lib/main.dart` 里 `if (Platform.isIOS) return mainIos();`（现在在第 47 行）的下面，加 `if (Platform.isAndroid) return mainAndroid();`（计划 Task 9）。它是按平台分入口的那一行，是 §2.3「不加 `Platform.isAndroid`」唯一的例外。
 
 其他安卓的差别走能力位（Task 8，`PlatformCaps`、`touchPlatform`），或者由 `main_android.dart` 设进去：全局 `mobileChannel = channel`（Task 7），参数 `prepareDataDir(..., chmod: false)`（`data_dir.dart:205` 的 `_chmod` 现在认 `Platform.isWindows || Platform.isIOS`，安卓不起子进程，也不该跑 `chmod`，由入口传参数跳过，不加新判断）。
 
-### 待定（P1b 动手前要定的，我先写了建议）
+### 已定（P1b 动手前的两个待定，已按建议定）
 
-1. **「附件…」在 P1 点了没有反应。** 建议：照 iPad，什么也不做，不加提示；P2 接 `pickFiles` 时自然补上。理由：加提示要改 `AndroidSessionHost` 之外的共用代码（`worker_session_port.dart:708–714` 里 `chooseFiles` 的结果是空列表时回一句 `status`），那一片是 P1a 等 Linux 回归的，不碰。
-2. **断开原因的文字，安卓会和 Linux 一样不带 `host says: ` 前缀。** 建议：P1 不改，记进验收「被另一台设备接管时，安卓上的文字和按钮」；要改就改 `rust/client-core/src/session/mod.rs:317` 让它带前缀，但那会让 Linux 的行为变（要 Linux 实机回归），所以放到 P1a 合并之后再做。要不要在 P1 里先做，请你定。
+1. **「附件…」在 P1 点了没有反应。** 照 iPad，什么也不做，不加提示；P2 接 `pickFiles` 时自然补上。理由：加提示要改 `AndroidSessionHost` 之外的共用代码（`worker_session_port.dart:708–714`），那一片是 P1a 等 Linux 回归的，不碰。
+2. **断开原因的文字，安卓和 Linux 一样不带 `host says: ` 前缀。** P1 不改：要改就改 `rust/client-core/src/session/mod.rs` 让它带前缀，但那会让 Linux 的行为变，要 Linux 实机回归。已记进 `tasks/todo.md` 的「安卓遗留」，放到 P1a 合并之后和 Linux 一起做。

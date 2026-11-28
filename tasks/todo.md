@@ -1708,7 +1708,7 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
 - 探查分支 `probe/android-p0`、worktree `.worktrees/android-p0` 和 `.worktrees/android-p0-docs` 留到 P1 计划写完，之后可以删。工具和两个 AVD（`rapp-p0-34`、`rapp-p0-36`）留给 P1。
 - [ ] `refactor/session-port`（`cab34ce3`，已推到 origin，只推了这个分支）Mac 门禁已过、整支审查已过，等 Linux 实机回归（接入、打字、拖动、复制粘贴、传文件、分离窗口，做法和标准见 P1a 计划 Task 8 Step 2）后合并；合并前先往「## Windows 版 A 段（地基）」一节记会话端口接口的位置（Task 8 Step 3a）；合并后 `git push origin --delete refactor/session-port`；P1b 在这之前不能合。
 
-- [ ] P1 验收过，未合（等 P1a）。P1b 验收过，等 P1a 合并后再合（feat/android-p1 @ f3e90933）。模拟器 34、36 验收结果（2026-11-28，第二遍用修好的包）：36 上 1–7、9–16 过；34 上 1–7、10、12–16 过；第 11 项第一遍两台都不过，修好后 36 上过（34 当时是占位会话，没重跑）；第 8 项等实机；第 17 项只有 36 的记录。
+- [ ] P1 验收过，未合（等 P1a）。P1b 验收过，等 P1a 合并后再合（feat/android-p1，整支审查后的修复提交之前是 15774cc6）。模拟器 34、36 验收结果（2026-11-28，第二遍用修好的包）：36 上 1–7、9–16 过；34 上 1–7、10、12–16 过；第 11 项第一遍两台都不过，修好后 36 上过（34 当时是占位会话，没重跑）；第 8 项等实机；第 17 项只有 36 的记录。
   - 第 5 项：软键盘回车在写作条里是换行；硬键盘回车在 34（AOSP 键盘）上是发送，在 36 上 Gboard 在屏幕上时被它吃掉，用 ↑ 发送。文字都一个不少。
   - 第 16 项：断开框里的「结束会话」能结束会话。要两下（第一下变「再点一次确认」，3 秒内再点）。
   - 第 17 项：从屏幕左右边缘往里拖，被系统当返回（会话回全景），画面收不到；离边缘约 60 dp 的拖动那次碰上 iPhone 接管，没结论。切导航方式（Activity 重建）不再崩。
@@ -1720,7 +1720,16 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
   - [ ] 用包名打开的应用，会话标注显示的是 bundle id
   - [ ] Gboard 在屏幕上时吃掉硬键盘回车
   - [ ] 「结束会话」的 3 秒确认窗口偏短
-  - [ ] 设备→本机页的接入点一行明文显示 relay 地址
+  - [ ] Rust 会话库的断开原因不带 `host says: ` 前缀（Linux 同），接管/远端关 app 的文字和 iPad 不同；改 `rust/client-core/src/session/mod.rs:237-242` 要连 Linux 一起验，和上面「closed」那条一起做
+  - [ ] 产品问题：设备→本机页的接入点一行显示 relay 地址（iPad 本来就这样），要不要像 key 一样遮住
+  - [ ] 整支审查留下的小事（都不挡合并）：
+    - 会话的回调还是 `NativeCallable.listener`（`session_ffi.dart`）：调试热重启时 isolate 没了、Rust 线程还在回调，会中止进程；P2 传文件前改走和 hub 一样的 Dart 端口
+    - 台上有会话时 Activity 重建会走一遍完整的后台周期（会话被关再重连），keepAwake 和全屏重设也没和 Flutter 自己的系统栏处理对过；和第 17 项一起在实机看
+    - hub-ffi 发现旧 hub 时接管最多阻塞 2–3 秒（只在热重启后出现）
+    - 日志页靠 `offline: in the background` 前缀跳过轮询，Rust 那边只测了「offline」和「background」；要在 `rust/hub/tests/quiet.rs` 里断言完整文字
+    - 前几轮复审留下的小事：presence 行解析两次、日志第一页在后台被拒后要点 ⟳、探测中的设备回前台先显示离线、回前台后本机 LLM/状态行丢一个周期、`_first(quiet)` 没测、回前台后过期的 `load gone`、测试 c 少第二个检查
+    - 任务 1–10 评审留下的文档小事：HIDKeys 路径和行号范围、光标形状措辞、双击「iOS 分支」；`kill()` 里 `native.close` 没有 `catchError`；`composerOpen` 该要求 `composerAllowed`；规格附录表里 `main.dart` 行号
+    - 3 个 Rust 小事：被捕获的 panic 不记日志、`guard` 的 AssertUnwindSafe 说明、空闲关闭/ack 后关闭的补测；NDK 路径报错文字、模板里的 TODO；正式签名留到 P3
 
 未经实机验证（探查包已从模拟器和平板上卸掉，下面都在 P1 第一个包上做；编号同规格 §14.6）：
 
