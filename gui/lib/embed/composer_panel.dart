@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../term/term_session_port.dart';
+import 'input_metrics.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/prefs.dart' show StageSide;
@@ -46,8 +47,9 @@ const _border = 2.0;
 /// ＋ and 发送's margin to the box (they are 40 square): one line is 40 + 2 × 8 = 56 inside the border.
 const _edge = 8.0;
 
-/// The editor's extra room above and below, so its one line (48) fills those 56.
-const _pad = (40 + 2 * _edge - _line) / 2;
+/// The editor's extra room above and below, so its one line (48) fills the button plus its margins
+/// (for a button of [button] points; today's 40 gives 4, the phone's 56 gives 12)
+double _padFor(double button) => (button + 2 * _edge - _line) / 2;
 
 /// The text's least width in the box when the zoom makes the keys big (a phone at the top zoom step).
 const _minText = 120.0;
@@ -56,7 +58,7 @@ const _minText = 120.0;
 const _fixed = _border + 2 * 8;
 
 /// The box row's key width per unit of zoom: ＋ and 发送 (40 each), and [_edge] on both sides of each.
-const _keysPerScale = 2 * 40 + 4 * _edge;
+double _keysPerScaleFor(double button) => 2 * button + 4 * _edge;
 
 /// The panel's boxes let the picture behind show through: the float fill 30% transparent.
 const composerFillOpacity = 0.7;
@@ -139,6 +141,16 @@ class _ComposerPanelState extends State<ComposerPanel> {
       onLetter: (l) => touchPlatform(defaultTargetPlatform) && sendLatchedLetter(widget.state, _s, widget.port, l),
     );
     _attached = _m.attach(_ed);
+    final saved = _m.caret;
+    _m.caret = null; // once: taken or dropped
+    final ed = _ed;
+    if (saved != null && ed is SelectionEditor) {
+      // After the draft is in the editor (setText puts the caret at the end); only for the same text.
+      _attached.then((_) {
+        final e = ed as SelectionEditor;
+        if (mounted && saved.sel.isValid && e.text == saved.text) e.selection = saved.sel;
+      });
+    }
     _focusSeen = _m.focusTick;
     _releaseSeen = _m.releaseTick;
     _m.addListener(_modelChanged);
@@ -164,6 +176,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
     // Collapse, a session switch, the stage going away: the editor's text goes into the draft
     // first, then the editor is let go.
     final ed = _ed;
+    // Only the shell-switch unmount keeps the caret: a collapse closes the panel first, and reopening puts it at the end.
+    if (_m.open && ed is SelectionEditor) {
+      final se = ed as SelectionEditor;
+      _m.caret = (text: se.text, sel: se.selection);
+    }
     _m.detach(ed).whenComplete(ed.dispose);
     super.dispose();
   }
@@ -396,7 +413,9 @@ class _ComposerPanelState extends State<ComposerPanel> {
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(_k)),
           child: Builder(builder: (context) {
           final t = RappTokens.of(context);
-          final k = _k, line = _line * k, pad = _pad * k;
+          final m = InputMetrics.of(context);
+          final k = _k, line = _line * k, pad = _padFor(m.panelButton) * k;
+          final unit = m.panelButton / 40; // the buttons' size against today's 40
           final style = EditorStyle(
             text: TextStyle(
               fontSize: t.textSize * k, height: 22 / 15, fontFamily: t.font,
@@ -432,7 +451,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
               LayoutBuilder(builder: (context, c) {
               // The keys zoom with the text, but give way on a narrow panel so the text keeps [_minText] wide
               // (never under their default 40); the text itself keeps the zoom.
-              final kk = math.min(k, math.max(1.0, (c.maxWidth - _fixed - _minText) / _keysPerScale));
+              final kk = math.min(k, math.max(1.0, (c.maxWidth - _fixed - _minText) / _keysPerScaleFor(m.panelButton)));
               final edge = _edge * kk;
               return Container(
                 key: const Key('composer-box'),
@@ -460,7 +479,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                             : (on) => widget.state.setAfterSend(_s, on ? AfterSend.pressReturn : AfterSend.none),
                         terminal: _terminal,
                         blocked: _blocked,
-                        scale: kk,
+                        scale: kk * unit,
                         zoom: widget.state.composerZoom.value,
                         onZoom: widget.state.setComposerZoom,
                       ),
@@ -511,7 +530,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                             label: '发送',
                             semanticLabel: '发送',
                             icon: Icons.arrow_upward,
-                            size: 40 * kk,
+                            size: 40 * kk * unit,
                             onPressed: _m.sending || _blocked ? null : _submit,
                           ),
                         ],
@@ -542,7 +561,8 @@ List<Widget> composerLayer(
     required RemoteSession session,
     required SessionPort port,
     double keyboard = 0,
-    ComposerEditor Function()? editor}) {
+    ComposerEditor Function()? editor,
+    Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack}) {
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
   final ios = touchPlatform(defaultTargetPlatform);
@@ -572,7 +592,9 @@ List<Widget> composerLayer(
             port: port,
             maxHeight: maxHeight,
           ),
-          stack: (context, bottom, stage, upright) => ios
+          stack: (context, bottom, stage, upright) => phoneStack != null
+              ? phoneStack(context, hold, bottom)
+              : ios
               ? _iosStack(context, state, session, port, hold, bottom, stage, upright)
               : _cornerRow(context, state, session, port, keyboard, rowRight, stage),
         ),

@@ -17,7 +17,7 @@ use super::grid::Emu;
 use super::ps::{Fed, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
-use crate::id::{clean_name, default_name, session_name};
+use crate::id::{clean_name, default_name, session_name, TermId};
 use anyhow::{anyhow, Context};
 use portable_pty::{native_pty_system, CommandBuilder, ExitStatus, MasterPty, PtySize};
 use std::io::{Read, Write};
@@ -184,6 +184,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         fg_rev: watch::channel(0).0,
         shell: Mutex::default(),
         input_at: AtomicU64::new(0),
+        input_ms: AtomicU64::new(0),
+        seq_ms: AtomicU64::new(0),
         dirty: watch::channel(0).0,
         tty: tty_name(),
         end: tokio::sync::Notify::new(),
@@ -233,6 +235,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
             c
         }
     };
+    // The id the list reports for this terminal, so `rapp emit` can say which terminal it came from.
+    cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
     if let Some(d) = opts.cwd.clone().or(start_dir).or_else(|| std::env::var_os("HOME").map(PathBuf::from)) {
         cmd.cwd(d);
     }
@@ -641,11 +645,11 @@ fn pump_output<W: Write>(
                         let _ = shared.input.send(PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES)));
                     }
                     if fed.changed {
-                        *shared.ps.lock().unwrap_or_else(|e| e.into_inner()) = tracker.as_ref().and_then(|t| t.ps().cloned());
+                        shared.set_ps(tracker.as_ref().and_then(|t| t.ps().cloned()));
                     }
                 }
                 // The tracker panicked and is gone: the status stops, the output keeps flowing.
-                None if tracker.is_none() => *shared.ps.lock().unwrap_or_else(|e| e.into_inner()) = None,
+                None if tracker.is_none() => shared.set_ps(None),
                 None => {}
             }
         }
@@ -804,6 +808,17 @@ async fn client(s: UnixStream, shared: Arc<Shared>, token: Arc<str>) {
                     serde_json::json!({ "ok": true })
                 }
                 None => serde_json::json!({ "error": "invalid name" }),
+            };
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
+        // Bytes with no view, so no fit and no resize. Nothing about the text is logged.
+        "reply" => {
+            let reply = match head.reply.as_ref() {
+                Some(r) => match super::reply::apply(&shared, r) {
+                    Ok(()) => serde_json::json!({ "ok": true }),
+                    Err(e) => e,
+                },
+                None => serde_json::json!({ "error": "empty" }),
             };
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
@@ -1123,6 +1138,8 @@ mod tests {
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
             input_at: AtomicU64::new(0),
+            input_ms: AtomicU64::new(0),
+            seq_ms: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
             end: tokio::sync::Notify::new(),

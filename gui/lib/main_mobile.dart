@@ -28,6 +28,8 @@ import 'ui/main_state.dart';
 import 'ui/main_window.dart';
 import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
+import 'phone/phone_shell.dart' show phoneFormSwitch;
+import 'phone/phone_nav.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart' show fallbackTextSize;
 import 'ui/tokens.dart';
@@ -143,10 +145,14 @@ Future<void> mainMobile({
     log('全屏: $e');
   }
   WidgetsBinding.instance.addObserver(_WindowSize(() => unawaited(fullscreen.windowSize(_windowSize()))));
+  Widget mainWindow() => MainWindow(state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
+      debugPanel: debugPanel?.call(state), onBack: onBack);
   runApp(_MobileApp(
     state: state,
-    home: MainWindow(state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
-        debugPanel: debugPanel?.call(state), onBack: onBack),
+    home: os == 'ios'
+        // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25).
+        ? phoneFormSwitch(state: state, nav: PhoneNav(state), data: data, pad: (_) => mainWindow())
+        : mainWindow(),
   ));
 }
 

@@ -18,6 +18,7 @@ import '../ui/star_button.dart';
 import '../ui/tokens.dart';
 import 'composer_plus.dart';
 import 'phrase_send.dart';
+import 'input_metrics.dart';
 import 'phrases.dart';
 import 'remote_session.dart';
 import 'session_port.dart';
@@ -300,33 +301,43 @@ class _PhraseStripState extends State<PhraseStrip> {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
+    final m = InputMetrics.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([widget.state, widget.session.composer]),
       builder: (context, _) {
         final blocked = phraseBlock(widget.state, widget.session) != null;
         final hint = _hint;
+        final label13 = TextStyle(fontSize: 13, color: t.text);
+        // The narrowest a chip gets: three characters in its own font, so 「用量」 is as easy to hit as 「搜历史」.
+        final minLabel = (TextPainter(
+          text: TextSpan(text: '常用语', style: DefaultTextStyle.of(context).style.merge(label13)),
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout())
+            .width;
         Widget chip(Key key, String label, {required VoidCallback onTap, GestureLongPressStartCallback? onLong,
             bool ticked = false, bool put = false, bool cmd = false, bool grey = false}) {
           final color = ticked ? t.on : (cmd ? t.accent : t.line);
           Widget c = Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: EdgeInsets.only(right: stripGapOf(m)),
             child: GestureDetector(
               key: key,
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
               onLongPressStart: onLong,
               child: Container(
-                height: phraseStripChip,
+                height: m.chip,
+                constraints: BoxConstraints(minWidth: minLabel + 2 * (10 + 1)), // padding + border
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: ticked ? Color.alphaBlend(t.on.withValues(alpha: .18), t.raise.first) : t.raise.first,
-                  borderRadius: BorderRadius.circular(phraseStripChip / 2),
+                  borderRadius: BorderRadius.circular(m.chip / 2),
                   border: Border.all(color: color, width: ticked ? 2 : 1),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (ticked) ...[Icon(Icons.check, size: 14, color: t.on), const SizedBox(width: 3)],
-                  Text(label, maxLines: 1, style: TextStyle(fontSize: 13, color: t.text)),
+                  Text(label, maxLines: 1, textAlign: TextAlign.center, style: label13),
                   if (put) ...[const SizedBox(width: 3), Icon(Icons.keyboard_return, size: 12, color: t.muted)],
                 ]),
               ),
@@ -366,7 +377,7 @@ class _PhraseStripState extends State<PhraseStrip> {
           }
         }
         return SizedBox(
-          height: phraseStripChip,
+          height: m.chip,
           child: Row(children: [
             Expanded(
               child: hint != null
