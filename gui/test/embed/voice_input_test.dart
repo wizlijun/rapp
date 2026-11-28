@@ -307,4 +307,30 @@ void main() {
     await v.start();
     expect(v.lastTiming, isNull);
   });
+
+  group('voiceAvailable', () {
+    const speech = MethodChannel('test/speech');
+    tearDown(() => messenger.setMockMethodCallHandler(speech, null));
+
+    test('voiceAvailable is what the channel says', () async {
+      final asked = <String>[];
+      messenger.setMockMethodCallHandler(speech, (c) async {
+        asked.add(c.method);
+        return true;
+      });
+      expect(await voiceAvailable(speech), isTrue);
+      messenger.setMockMethodCallHandler(speech, (c) async => false);
+      expect(await voiceAvailable(speech), isFalse);
+      expect(asked, ['available']);
+    });
+
+    test('voiceAvailable is false on an error, a null or no implementation', () async {
+      messenger.setMockMethodCallHandler(speech, (c) async => throw PlatformException(code: 'x'));
+      expect(await voiceAvailable(speech), isFalse);
+      messenger.setMockMethodCallHandler(speech, (c) async => null);
+      expect(await voiceAvailable(speech), isFalse);
+      messenger.setMockMethodCallHandler(speech, null); // MissingPluginException
+      expect(await voiceAvailable(speech), isFalse);
+    });
+  });
 }

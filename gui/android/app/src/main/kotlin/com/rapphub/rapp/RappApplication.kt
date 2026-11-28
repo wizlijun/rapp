@@ -33,6 +33,9 @@ class RappApplication : Application() {
     lateinit var unlock: UnlockHost
         private set
 
+    lateinit var speech: SpeechHost
+        private set
+
     override fun onCreate() {
         super.onCreate()
         Files.sweep(this)
@@ -40,6 +43,7 @@ class RappApplication : Application() {
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
+        speech = SpeechHost(this, engine.dartExecutor.binaryMessenger, host)
         registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
                 if (memoryWarns(level)) host.memoryWarning()

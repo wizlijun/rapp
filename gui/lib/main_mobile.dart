@@ -11,6 +11,7 @@ import 'data_dir.dart';
 import 'embed/local_ime.dart';
 import 'embed/rime_glue.dart';
 import 'embed/session_port.dart';
+import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
@@ -46,6 +47,7 @@ Future<void> mainMobile({
   Widget Function(MainState state)? debugPanel, // Android only
   Future<void> Function()? onBack, // Android only: the back key's last step
   bool chmodData = true, // Android passes false
+  Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   watchHardwareKeys(); // a hardware keyboard's Return sends from the writing panel (spec §8.4)
@@ -127,6 +129,7 @@ Future<void> mainMobile({
       builtinStateRules: builtinRules,
       localOs: localOs(),
       localIme: localIme,
+      voice: voice == null ? null : await voice,
       log: log);
   state.overview = true;
   // iOS: the built-in input method follows 全局设置 and the session on the stage. Lives as long as the app.

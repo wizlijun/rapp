@@ -23,6 +23,15 @@ class VoiceTiming {
   final int? finalMs;
 }
 
+/// rapp/speech `available`: an error, no implementation or a null all count as not available.
+Future<bool> voiceAvailable([MethodChannel? channel]) async {
+  try {
+    return await (channel ?? const MethodChannel('rapp/speech')).invokeMethod<bool>('available') == true;
+  } catch (_) {
+    return false;
+  }
+}
+
 class VoiceInput extends ChangeNotifier {
   VoiceInput({
     MethodChannel? channel,

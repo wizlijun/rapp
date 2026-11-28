@@ -6,6 +6,7 @@ import 'android_channel.dart';
 import 'embed/android_session_host.dart';
 import 'embed/local_ime.dart';
 import 'embed/session_ffi.dart';
+import 'embed/voice_input.dart';
 import 'embed/worker_session_port.dart';
 import 'hub_ffi.dart';
 import 'main_mobile.dart';
@@ -21,7 +22,15 @@ Future<void> mainAndroid() async {
   mobileChannel = channel; // shared code uses rapp/android from here on
   final frames = CountingFrameSink();
   final keyLog = KeyLog()..install();
+  // Asked before anything else; the whole answer is capped so a cold start never waits long for it.
+  final voice = voiceAvailable()
+      .timeout(const Duration(seconds: 12), onTimeout: () {
+        debugPrint('rapp: speech available: timed out, off for this run');
+        return false;
+      })
+      .then((ok) => ok ? VoiceInput(finalWait: const Duration(seconds: 2)) : null);
   return mainMobile(
+    voice: voice,
     channel: channel,
     os: 'android',
     log: (s) => debugPrint('rapp: $s'),
