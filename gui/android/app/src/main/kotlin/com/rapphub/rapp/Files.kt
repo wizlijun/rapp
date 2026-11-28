@@ -36,6 +36,9 @@ object Files {
         when (call.method) {
             "share" -> run(call, result) { path ->
                 val f = File(path)
+                if (f.isDirectory && !shareableDir(File(ctx.filesDir, "rapp"), f)) {
+                    throw IllegalArgumentException("not a shareable folder")
+                }
                 val file = if (f.isDirectory) zip(ctx, f) else f
                 val uri = uriFor(ctx, file.absolutePath)
                 val send = Intent(Intent.ACTION_SEND).setType(mime(file))
@@ -62,6 +65,20 @@ object Files {
             else -> return false
         }
         return true
+    }
+
+    /**
+     * Whether [dir] may be zipped and handed out: it is (inside) one of the data root's `logs`, `files/transfers`
+     * or `shared`. Canonical paths, compared by whole components: the root itself, its ancestors, `logs/..`,
+     * a symlink pointing out and a sibling like `logsX` all fail. The identity key lives elsewhere in the root.
+     */
+    fun shareableDir(root: File, dir: File): Boolean {
+        val d = try { dir.canonicalFile } catch (e: java.io.IOException) { return false }
+        val r = try { root.canonicalFile } catch (e: java.io.IOException) { return false }
+        return listOf("logs", "files/transfers", "shared").any { sub ->
+            val allowed = File(r, sub)
+            d == allowed || d.path.startsWith(allowed.path + File.separator)
+        }
     }
 
     /** At start: what share/picked left behind more than a day ago goes. */
@@ -111,7 +128,9 @@ object Files {
     private fun zip(ctx: Context, dir: File): File {
         val out = File(ctx.cacheDir, "share").apply { mkdirs() }.let { File(it, "${dir.name}.zip") }
         ZipOutputStream(out.outputStream().buffered()).use { z ->
-            dir.walkTopDown().filter { it.isFile }.forEach { f ->
+            // A symlink inside the folder that points out is left behind.
+            val base = dir.canonicalPath + File.separator
+            dir.walkTopDown().filter { it.isFile && it.canonicalPath.startsWith(base) }.forEach { f ->
                 z.putNextEntry(ZipEntry(f.relativeTo(dir).path.replace(File.separatorChar, '/')))
                 f.inputStream().use { it.copyTo(z) }
                 z.closeEntry()
