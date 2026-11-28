@@ -7,8 +7,8 @@ import 'package:flutter/services.dart';
 
 import 'ui/tokens.dart' show touchPlatform;
 
-/// Where the unlock password lives: nowhere, this run's memory, or the system Keychain.
-enum SecretStore { none, memory, keychain }
+/// Where the unlock password lives: nowhere, this run's memory, the system Keychain, or the Android Keystore.
+enum SecretStore { none, memory, keychain, keystore }
 
 class PlatformCaps {
   const PlatformCaps({
@@ -68,7 +68,7 @@ class PlatformCaps {
         'android' => const PlatformCaps(
             hubInProcess: true,
             systemOpen: true,
-            secretStore: SecretStore.memory,
+            secretStore: SecretStore.keystore,
             systemLinks: true,
             fileActions: true,
             sharesDataRoot: false),
@@ -96,6 +96,9 @@ class PlatformCaps {
 
 /// This platform's capabilities; tests may replace it.
 PlatformCaps caps = PlatformCaps.forOs(Platform.operatingSystem);
+
+/// What the UI calls the secret store: 系统密钥库 on Android, 钥匙串 elsewhere.
+String get secretStoreName => caps.secretStore == SecretStore.keystore ? '系统密钥库' : '钥匙串';
 
 /// Fingers and a trackpad's pinch zoom the picture and the terminal (pinch-zoom spec §6.2): iOS only, so macOS and
 /// Linux never zoom.

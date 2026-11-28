@@ -29,6 +29,8 @@ import io.flutter.plugin.common.MethodChannel
 class RappApplication : Application() {
     lateinit var host: AndroidHost
         private set
+    lateinit var unlock: UnlockHost
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +38,7 @@ class RappApplication : Application() {
         val engine = FlutterEngine(this)
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
+        unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE, engine)
     }

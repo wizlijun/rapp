@@ -38,11 +38,20 @@ void main() {
     expect([c.hubInProcess, c.hasService, c.canDetach, c.systemOpen, c.systemLinks, c.opensFolders, c.onlineUpdate],
         [true, false, false, true, true, true, false]);
     expect([c.fileActions, c.sharesDataRoot], [true, false]);
-    expect(c.secretStore, SecretStore.memory);
+    expect(c.secretStore, SecretStore.keystore);
     expect(PlatformCaps.forOs('linux').secretStore, SecretStore.memory);
     expect(PlatformCaps.forOs('macos').secretStore, SecretStore.keychain);
     expect(PlatformCaps.forOs('ios').secretStore, SecretStore.keychain);
     expect(PlatformCaps.forOs('windows').secretStore, SecretStore.none);
+  });
+
+  test('the secret store is called 系统密钥库 on android, 钥匙串 elsewhere', () {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    for (final (os, name) in [('android', '系统密钥库'), ('ios', '钥匙串'), ('macos', '钥匙串'), ('linux', '钥匙串')]) {
+      caps = PlatformCaps.forOs(os);
+      expect(secretStoreName, name, reason: os);
+    }
   });
 
   test('links open through the system on iOS and Android only; folders open everywhere; only android hides the data root and has file actions', () {

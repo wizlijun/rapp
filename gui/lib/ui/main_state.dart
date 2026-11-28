@@ -4524,7 +4524,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     if (failed) {
-      hint = '无法读取钥匙串；请手动输入系统密码';
+      hint = '无法读取$secretStoreName；请手动输入系统密码';
       notifyListeners();
     }
     if (r.key == currentKey) _unlockAsks.add(r.id);
@@ -4575,7 +4575,7 @@ class MainState extends ChangeNotifier {
         }
       } catch (_) {
         if (_disposed) return;
-        hint = remember ? '密码已发送，但未能保存到钥匙串' : '密码已发送，但未能从钥匙串删除原密码';
+        hint = remember ? '密码已发送，但未能保存到$secretStoreName' : '密码已发送，但未能从$secretStoreName删除原密码';
       }
     }
     notifyListeners();
