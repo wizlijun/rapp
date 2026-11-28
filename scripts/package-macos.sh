@@ -33,12 +33,24 @@ if [ -n "$APK_ARG" ]; then
     [ -f "$APK_ARG" ] || { echo "没有这个 APK：$APK_ARG" >&2; exit 1; }
     APK_STASH=$(mktemp -d)/$(basename "$APK_ARG")
     cp "$APK_ARG" "$APK_STASH"
+    # dist/ is wiped below, which takes the original APK with it. If the script fails after that, put the
+    # stashed copy back (it is moved into place on success, so a good run leaves nothing to restore).
+    apk_restore() {
+        local rc=$?
+        if [ "$rc" -ne 0 ] && [ -n "${APK_WIPED-}" ] && [ -f "$APK_STASH" ]; then
+            mkdir -p "$DIST" && cp "$APK_STASH" "$DIST/$(basename "$APK_STASH")" &&
+                echo "打包失败，APK 已放回 $DIST/$(basename "$APK_STASH")" >&2
+        fi
+    }
+    trap apk_restore EXIT
     CODE=$(sed -n 's/^version: [0-9.]*+\([0-9]*\).*/\1/p' gui/pubspec.yaml)
     AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}
+    [ -x "$AAPT2" ] || { echo "找不到 aapt2：$AAPT2" >&2; exit 1; }
     apk_asset_check "$APK_STASH" "$VERSION" || exit 1
     apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
 fi
 rm -rf "$DIST" && mkdir -p "$DIST"
+APK_WIPED=1
 
 echo "== swift (rapp-host, rapp-client)"
 swift build -c release

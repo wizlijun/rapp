@@ -164,6 +164,19 @@ apk_checks_guarded() {
     ' scripts/package-macos.sh
 }
 check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
+check "package-macos stops when aapt2 is missing" /usr/bin/grep -q '\[ -x "\$AAPT2" \].*找不到 aapt2' scripts/package-macos.sh
+aapt2_checked_before_use() {
+    local chk use
+    chk=$(/usr/bin/grep -n '找不到 aapt2' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    use=$(/usr/bin/grep -n 'dump badging' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    [ -n "$chk" ] && [ -n "$use" ] && [ "$chk" -lt "$use" ]
+}
+check "aapt2 is checked before it runs" aapt2_checked_before_use
+apk_restore_wired() {
+    /usr/bin/grep -q 'trap apk_restore EXIT' scripts/package-macos.sh &&
+        [ "$(/usr/bin/grep -n 'trap apk_restore EXIT' scripts/package-macos.sh | head -1 | cut -d: -f1)" -lt "$(/usr/bin/grep -n 'rm -rf "\$DIST"' scripts/package-macos.sh | head -1 | cut -d: -f1)" ]
+}
+check "a failed run after the wipe puts the stashed apk back (trap set before the wipe)" apk_restore_wired
 check "publish line prints APK_OUT" /usr/bin/grep -q 'publish: .*\$APK_OUT' scripts/package-macos.sh
 check "APK_OUT names the android apk" /usr/bin/grep -q 'APK_OUT=.*android-arm64\.apk' scripts/package-macos.sh
 
