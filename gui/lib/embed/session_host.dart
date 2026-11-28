@@ -10,6 +10,8 @@ abstract class SessionHost {
   Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall);
   String downloads(); // 传文件落盘目录
   Future<bool> reveal(String path); // 去看收到的文件
+  /// A file has landed at [path] in downloads(): where it lives now. Linux: [path] itself.
+  Future<String> landed(String path);
   Future<SessionCopy?> readClipboard();
   Future<bool> writeClipboard(SessionCopy copy);
   Future<List<String>> chooseFiles();

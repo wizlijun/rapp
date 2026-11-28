@@ -9,6 +9,7 @@ import '../embed/session_port.dart';
 import '../history/history_list.dart';
 import 'controls.dart';
 import 'lamp.dart';
+import '../platform_caps.dart';
 import 'main_state.dart';
 import 'resources_state.dart';
 import 'tokens.dart';
@@ -314,10 +315,27 @@ class _EndedRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: RappButton.secondary(
-                  key: Key('reveal-${x.seq}'),
-                  label: '显示位置',
-                  onPressed: () => state.reveal(x),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    if (caps.fileActions) ...[
+                      RappButton.secondary(
+                        key: Key('open-${x.seq}'),
+                        label: '打开',
+                        onPressed: () => state.openTransfer(x),
+                      ),
+                      RappButton.secondary(
+                        key: Key('share-${x.seq}'),
+                        label: '分享',
+                        onPressed: () => state.shareTransfer(x),
+                      ),
+                    ],
+                    RappButton.secondary(
+                      key: Key('reveal-${x.seq}'),
+                      label: '显示位置',
+                      onPressed: () => state.reveal(x),
+                    ),
+                  ],
                 ),
               ),
             ),

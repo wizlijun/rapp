@@ -25,8 +25,7 @@ void main() {
         server.port,
         'secret',
         downloads: () => dir.path,
-        progress: progress.add,
-      );
+        progress: progress.add, landed: (p) async => p);
       final data = Uint8List.fromList(List.generate(700000, (i) => i % 251));
       final file = File('${dir.path}/upload.bin')..writeAsBytesSync(data);
       final accepted = server.first;
@@ -88,8 +87,7 @@ void main() {
         't',
         downloads: () => dir.path,
         progress: progress.add,
-        retryDelays: const [],
-      );
+        retryDelays: const [], landed: (p) async => p);
       File('${dir.path}/report.txt').writeAsStringSync('keep');
       final download = transfers.download(
         clip: 1,
@@ -157,8 +155,7 @@ void main() {
         't',
         downloads: () => dir.path,
         progress: (_) {},
-        retryDelays: const [],
-      );
+        retryDelays: const [], landed: (p) async => p);
       await expectLater(
         transfers.download(
           clip: 1,
@@ -237,4 +234,39 @@ void main() {
       );
     },
   );
+
+  Future<(String, List<LinuxTransferProgress>)> landOne(Future<String> Function(String) landed) async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final progress = <LinuxTransferProgress>[];
+    final transfers = LinuxTransfers(server.port, 't',
+        downloads: () => dir.path, progress: progress.add, retryDelays: const [], landed: landed);
+    final download = transfers.download(clip: 1, index: 0, name: 'a.txt', total: 3, toDisk: true);
+    final socket = await server.first;
+    final input = StreamIterator(wire.packets(socket));
+    try {
+      expect(await input.moveNext(), true);
+      socket.add(wire.packet(24, wire.u64(3)));
+      socket.add(wire.packet(25, [1, 2, 3]));
+      return (await download.timeout(const Duration(seconds: 3)) as String, progress);
+    } finally {
+      transfers.close();
+      socket.destroy();
+      await input.cancel();
+      await server.close();
+    }
+  }
+
+  test('a file that landed is reported where landed puts it', () async {
+    final (path, progress) = await landOne((p) async => '/pub/${p.split('/').last}');
+    expect(path, '/pub/a.txt');
+    expect([progress.last.state, progress.last.path], ['done', '/pub/a.txt']);
+  });
+
+  test('landed that throws keeps the local path', () async {
+    final (path, progress) = await landOne((p) async => throw StateError('publish_failed'));
+    expect(path, '${dir.path}/a.txt');
+    expect(File(path).readAsBytesSync(), [1, 2, 3]);
+    expect([progress.last.state, progress.last.path], ['done', '${dir.path}/a.txt']);
+    expect(progress.where((p) => p.state == 'failed'), isEmpty);
+  });
 }

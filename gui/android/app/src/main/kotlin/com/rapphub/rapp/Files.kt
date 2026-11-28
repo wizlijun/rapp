@@ -3,6 +3,8 @@ package com.rapphub.rapp
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.Activity
@@ -10,7 +12,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -36,7 +40,52 @@ object Files {
     private val main = Handler(Looper.getMainLooper())
 
     /** A content:// address for [path]; a path outside the listed folders throws IllegalArgumentException. */
-    fun uriFor(ctx: Context, path: String): Uri = FileProvider.getUriForFile(ctx, AUTHORITY, File(path))
+    fun uriFor(ctx: Context, path: String): Uri {
+        if (path.startsWith(PUBLIC_DIR + "/")) return publishedUri(ctx, File(path).name)
+        return FileProvider.getUriForFile(ctx, AUTHORITY, File(path))
+    }
+
+    private val PUBLIC_DIR = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "rApp").path
+    private const val RELATIVE = "Download/rApp/"
+
+    /** The MediaStore row of a file in Download/rApp/ (looked up by name); none: IllegalArgumentException. */
+    private fun publishedUri(ctx: Context, name: String): Uri {
+        ctx.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(RELATIVE, name), null,
+        )?.use {
+            if (it.moveToFirst()) return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getLong(0))
+        }
+        throw IllegalArgumentException("not in Download/rApp: $name")
+    }
+
+    /** [file] into Download/rApp/ (MediaStore picks the name on a clash); gives the published path. The source is deleted. */
+    private fun publish(ctx: Context, file: File): String {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime(file))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = ctx.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw java.io.IOException("MediaStore refused ${file.name}")
+        try {
+            (resolver.openOutputStream(uri) ?: throw java.io.IOException("cannot write $uri")).use { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } ?: file.name
+            file.delete()
+            return File(PUBLIC_DIR, name).path
+        } catch (e: Exception) {
+            try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+            throw e
+        }
+    }
 
     const val PICK_FILES = 7101
     private var picking: MethodChannel.Result? = null
@@ -140,6 +189,27 @@ object Files {
                         result.error("no_app", "No app can open ${file.name}", null)
                     } else {
                         finish(result) { start(view) }
+                    }
+                }
+            }
+            "publishDownload" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) return result.error("bad_path", "no path", null).let { true }
+                io.execute {
+                    val reply = try {
+                        val file = File(path).canonicalFile
+                        val inbox = File(ctx.filesDir, "rapp/files/transfers").canonicalFile
+                        if (!file.isFile || !file.path.startsWith(inbox.path + File.separator)) {
+                            throw IllegalArgumentException("not a received file")
+                        }
+                        publish(ctx, file)
+                    } catch (e: Exception) {
+                        Log.w("rapp", "publishDownload failed", e)
+                        null
+                    }
+                    main.post {
+                        if (reply == null) result.error("publish_failed", "could not publish $path", null)
+                        else result.success(reply)
                     }
                 }
             }

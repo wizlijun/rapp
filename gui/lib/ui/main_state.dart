@@ -7,7 +7,7 @@ import 'dart:ui' show Offset, Size;
 
 import '../paths.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard;
+import 'package:flutter/services.dart' show Clipboard, PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
 import '../embed/local_ime.dart';
@@ -63,6 +63,7 @@ import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import 'tokens.dart';
 import 'unlock.dart';
@@ -5842,6 +5843,32 @@ class MainState extends ChangeNotifier {
     if (_disposed || ok) return;
     hint = '文件不在了：${t.name}';
     notifyListeners();
+  }
+
+  Future<void> openTransfer(TransferRow t) =>
+      _fileAction(t, () => mobileChannel.openFile(t.path!), 'openFile');
+
+  Future<void> shareTransfer(TransferRow t) =>
+      _fileAction(t, () => mobileChannel.share(t.path!), 'share');
+
+  Future<void> _fileAction(TransferRow t, Future<void> Function() run, String what) async {
+    final path = t.path;
+    if (path == null || path.isEmpty || !File(path).existsSync()) {
+      hint = '文件不在了：${t.name}';
+      notifyListeners();
+      return;
+    }
+    try {
+      await run();
+    } on PlatformException catch (e) {
+      if (_disposed) return;
+      if (e.code == 'no_app') {
+        hint = '没有能打开它的应用';
+        notifyListeners();
+      } else {
+        _log('$what failed: ${e.code} ${e.message}');
+      }
+    }
   }
 
   @override

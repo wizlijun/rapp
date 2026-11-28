@@ -70,6 +70,14 @@ class AndroidChannel implements MobileChannel {
   /// The system Downloads list.
   Future<void> showDownloads() => _channel.invokeMethod<void>('showDownloads');
 
+  /// [path] (in the app's transfers folder) into Download/rApp/ through MediaStore; the app's copy is deleted.
+  /// Gives the published path, named as MediaStore named it. Failure: PlatformException(code: 'publish_failed').
+  Future<String> publishDownload(String path) async {
+    final out = await _channel.invokeMethod<String>('publishDownload', {'path': path});
+    if (out == null) throw StateError('publishDownload answered null');
+    return out;
+  }
+
   /// The image on the system clipboard as PNG, read now (only when the user pastes); no image: null.
   Future<SessionCopy?> clipboardRead() async =>
       SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboardRead'));

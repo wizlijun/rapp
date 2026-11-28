@@ -46,6 +46,9 @@ class LinuxSessionHost implements SessionHost {
       '${dataRoot(env, Platform.operatingSystem)}/files/transfers';
 
   @override
+  Future<String> landed(String path) async => path;
+
+  @override
   Future<bool> reveal(String path) async {
     final file = File(path);
     if (!await file.exists()) return false;

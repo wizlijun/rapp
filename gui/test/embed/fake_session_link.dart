@@ -78,6 +78,8 @@ class FakeHost implements SessionHost {
   @override
   Future<bool> reveal(String path) async => false;
   @override
+  Future<String> landed(String path) async => path;
+  @override
   Future<SessionCopy?> readClipboard() async => null;
   @override
   Future<bool> writeClipboard(SessionCopy copy) async => false;

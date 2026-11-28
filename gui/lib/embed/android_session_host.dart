@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 
 import '../android_channel.dart';
@@ -27,7 +29,20 @@ class AndroidSessionHost implements SessionHost {
   String downloads() => '$root/files/transfers';
 
   @override
-  Future<bool> reveal(String path) async => false;
+  Future<String> landed(String path) async {
+    try {
+      return await channel.publishDownload(path);
+    } catch (_) {
+      return path; // stays in the app's folder, still usable
+    }
+  }
+
+  @override
+  Future<bool> reveal(String path) async {
+    if (!File(path).existsSync()) return false;
+    await channel.showDownloads();
+    return true;
+  }
 
   @override
   Future<SessionCopy?> readClipboard() async {

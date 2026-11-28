@@ -820,6 +820,7 @@ class _Session {
       port,
       token,
       downloads: host.downloads,
+      landed: host.landed,
       progress: (p) {
         emit(
           TransferProgressEvent(

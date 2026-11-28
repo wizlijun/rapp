@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
@@ -105,5 +107,27 @@ void main() {
     native = (c) => throw PlatformException(code: 'busy');
     expect(await host().chooseFiles(), isEmpty);
     expect(calls, ['pickFiles', 'pickFiles']);
+  });
+
+  test('android landed publishes and gives the new path', () async {
+    native = (c) => c.method == 'publishDownload' ? '/storage/emulated/0/Download/rApp/a (1).txt' : null;
+    expect(await host().landed('/r/files/transfers/a.txt'), '/storage/emulated/0/Download/rApp/a (1).txt');
+    expect(calls, ['publishDownload']);
+  });
+
+  test('android landed falls back to the local path on a platform error', () async {
+    native = (c) => throw PlatformException(code: 'publish_failed');
+    expect(await host().landed('/r/files/transfers/a.txt'), '/r/files/transfers/a.txt');
+  });
+
+  test('reveal opens the downloads list for a file that is there', () async {
+    final tmp = Directory.systemTemp.createTempSync('rapp-reveal');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final f = File('${tmp.path}/a.txt')..writeAsStringSync('x');
+    expect(await host().reveal(f.path), isTrue);
+    expect(calls, ['showDownloads']);
+    f.deleteSync();
+    expect(await host().reveal(f.path), isFalse);
+    expect(calls, ['showDownloads'], reason: 'no call for a missing file');
   });
 }
