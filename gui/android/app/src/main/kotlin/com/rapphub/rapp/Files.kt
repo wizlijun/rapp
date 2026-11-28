@@ -89,6 +89,7 @@ object Files {
     }
 
     const val PICK_FILES = 7101
+    private const val MAX_PASTE_PIXELS = 16_000_000L
     private var picking: MethodChannel.Result? = null
 
     /** The picker for several files; the answer comes back through [onPicked]. One at a time: the second gets `busy`. */
@@ -111,27 +112,33 @@ object Files {
     fun onPicked(ctx: Context, resultCode: Int, data: Intent?) {
         val result = picking ?: return
         picking = null
-        val uris = mutableListOf<Uri>()
-        if (resultCode == Activity.RESULT_OK && data != null) {
-            data.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let(uris::add) }
-            if (uris.isEmpty()) data.data?.let(uris::add)
-        }
-        if (uris.isEmpty()) return result.success(emptyList<String>())
-        io.execute {
-            val reply = try {
-                val dir = File(File(ctx.cacheDir, "picked"), System.currentTimeMillis().toString()).apply { mkdirs() }
-                val taken = HashSet<String>()
-                uris.map { uri ->
-                    val file = File(dir, uniqueName(taken, displayName(ctx, uri)))
-                    ctx.contentResolver.openInputStream(uri)?.use { i -> file.outputStream().use { i.copyTo(it) } }
-                        ?: throw java.io.IOException("cannot open $uri")
-                    file.absolutePath
-                }
-            } catch (e: Exception) {
-                Log.w("rapp", "pick copy failed", e)
-                null
+        // Throwable all the way: whatever goes wrong, the caller gets exactly one answer.
+        try {
+            val uris = mutableListOf<Uri>()
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                data.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let(uris::add) }
+                if (uris.isEmpty()) data.data?.let(uris::add)
             }
-            main.post { if (reply == null) result.error("failed", "copy failed", null) else result.success(reply) }
+            if (uris.isEmpty()) return result.success(emptyList<String>())
+            io.execute {
+                val reply = try {
+                    val dir = File(File(ctx.cacheDir, "picked"), System.currentTimeMillis().toString()).apply { mkdirs() }
+                    val taken = HashSet<String>()
+                    uris.map { uri ->
+                        val file = File(dir, uniqueName(taken, displayName(ctx, uri)))
+                        ctx.contentResolver.openInputStream(uri)?.use { i -> file.outputStream().use { i.copyTo(it) } }
+                            ?: throw java.io.IOException("cannot open $uri")
+                        file.absolutePath
+                    }
+                } catch (e: Throwable) {
+                    Log.w("rapp", "pick copy failed", e)
+                    null
+                }
+                main.post { if (reply == null) result.error("failed", "copy failed", null) else result.success(reply) }
+            }
+        } catch (e: Throwable) {
+            Log.w("rapp", "pick result failed", e)
+            result.error("failed", "pick failed", null)
         }
     }
 
@@ -229,28 +236,49 @@ object Files {
      * decode, a read that throws). Called only when the user pastes (§8.5): the clipboard is never polled.
      */
     private fun clipboardRead(ctx: Context, result: MethodChannel.Result) {
+        var isPng = false
         val item = try {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = cm.primaryClip
-            if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) clip.getItemAt(0).uri else null
+            if (clip != null && clip.itemCount > 0 && clip.description.hasMimeType("image/*")) {
+                isPng = clip.description.hasMimeType("image/png")
+                clip.getItemAt(0).uri
+            } else null
         } catch (e: Exception) {
             Log.w("rapp", "clipboard read failed", e)
             null
         }
         if (item == null) return result.success(null)
         io.execute {
+            // Throwable: a huge image must fall back to text, not take the process down with an OutOfMemoryError.
             val reply: Map<String, Any>? = try {
-                val bitmap = ctx.contentResolver.openInputStream(item)?.use { BitmapFactory.decodeStream(it) }
-                if (bitmap == null) null else {
-                    val out = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    mapOf("kind" to "image", "uti" to "public.png", "bytes" to out.toByteArray())
-                }
-            } catch (e: Exception) {
+                val png = if (isPng) ctx.contentResolver.openInputStream(item)?.use { it.readBytes() } else null
+                if (png != null && png.isNotEmpty()) {
+                    mapOf("kind" to "image", "uti" to "public.png", "bytes" to png)
+                } else decodeToPng(ctx, item)
+            } catch (e: Throwable) {
                 Log.w("rapp", "clipboard image read failed", e)
                 null
             }
             main.post { result.success(reply) }
+        }
+    }
+
+    /** Decodes [uri] at no more than about 16 MP (bounds first, then a power-of-two sample) and encodes it as PNG. */
+    private fun decodeToPng(ctx: Context, uri: Uri): Map<String, Any>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while ((bounds.outWidth.toLong() / sample) * (bounds.outHeight.toLong() / sample) > MAX_PASTE_PIXELS) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        try {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            return mapOf("kind" to "image", "uti" to "public.png", "bytes" to out.toByteArray())
+        } finally {
+            bitmap.recycle()
         }
     }
 

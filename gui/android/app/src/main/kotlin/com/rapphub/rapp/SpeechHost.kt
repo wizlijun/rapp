@@ -148,6 +148,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         var firstPartialAt = 0L
         var stoppedAt = 0L
         var listenAt = 0L
+        var restarted = false
         var quick = 0
         var textSince = false
         var timeoutTask: Runnable? = null
@@ -280,17 +281,26 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         emit(p, "partial", mapOf("text" to join(p.acc, p.seg)))
     }
 
-    /** A recognizer without segments ended its one go: start the next one on the same object. */
+    /**
+     * A recognizer without segments ended its one go: start the next one on the same object. Not from inside the
+     * callback that reported the end: many recognizers are still tearing the last go down and answer BUSY (8) or
+     * CLIENT (5). One short turn of the main loop later is enough for most, and a quick 8/5 still counts as 6/7.
+     */
     private fun again(p: Press) {
         p.acc = join(p.acc, p.seg)
         p.seg = ""
         p.textSince = false
-        p.listenAt = android.os.SystemClock.uptimeMillis()
-        try {
-            p.rec?.startListening(p.intent)
-        } catch (e: Exception) {
-            fail(p, "restart threw")
-        }
+        main.postDelayed({
+            if (!live(p)) return@postDelayed
+            if (p.stopped) return@postDelayed finish(p, "stopped before restart")
+            p.restarted = true
+            p.listenAt = android.os.SystemClock.uptimeMillis()
+            try {
+                p.rec?.startListening(p.intent)
+            } catch (e: Exception) {
+                fail(p, "restart threw")
+            }
+        }, RESTART_DELAY_MS)
     }
 
     private fun fail(p: Press, why: String) {
@@ -353,6 +363,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             sign()
             p.acc = join(p.acc, text(results))
             p.seg = ""
+            if (text(results).isNotEmpty()) p.quick = 0
             if (p.stopped) finish(p, "results after stop") else {
                 partial(p)
                 again(p)
@@ -361,7 +372,10 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
 
         override fun onError(error: Int) {
             if (!live(p)) return
-            val continuing = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            val quickAfterRestart = p.restarted && android.os.SystemClock.uptimeMillis() - p.listenAt < QUICK_MS
+            val continuing = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                // BUSY / CLIENT right after a restart: the recognizer was not ready yet, counted like 6/7.
+                ((error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) && quickAfterRestart)
             when {
                 p.stopped -> {
                     sign()
@@ -459,6 +473,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         const val STOP_WAIT_MS = 4_000L
         const val QUICK_MS = 1_000L
         const val QUICK_MAX = 3
+        const val RESTART_DELAY_MS = 50L
 
         /** A BCP-47 tag for Chinese: `cmn-...` or `zh-...`, any case. */
         fun isChinese(tag: String): Boolean = tag.lowercase().let { it.startsWith("cmn") || it.startsWith("zh") }
