@@ -54,6 +54,10 @@ class VoiceInput extends ChangeNotifier {
   /// until it answered (or where there is no `engine` method, as on Linux).
   String? engineName, deniedText, unavailableText;
 
+  /// The one-time language hint in place of the system-language one, shown without 「去设置」: set where the
+  /// recognition language is fixed rather than the system's (Android: Chinese, spec §11). Null: the default.
+  String? languageHint;
+
   /// Native `log` {line}: a line for the app's log.
   void Function(String line)? onLog;
 

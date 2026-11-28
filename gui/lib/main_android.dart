@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'android_channel.dart';
 import 'android_update.dart';
+import 'android_voice.dart';
 import 'embed/android_session_host.dart';
 import 'embed/local_ime.dart';
 import 'embed/session_ffi.dart';
@@ -29,7 +30,7 @@ Future<void> mainAndroid() async {
         debugPrint('rapp: speech available: timed out, off for this run');
         return false;
       })
-      .then((ok) => ok ? VoiceInput(finalWait: const Duration(seconds: 2)) : null);
+      .then((ok) => ok ? androidVoiceInput() : null);
   return mainMobile(
     voice: voice,
     channel: channel,

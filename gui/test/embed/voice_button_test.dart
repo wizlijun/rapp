@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_voice.dart';
 import 'package:rapp/android_channel.dart';
 import 'package:rapp/embed/app_profile.dart' show defaultComposerAt;
 import 'package:rapp/embed/composer_float.dart' show gripSize;
@@ -1504,6 +1505,30 @@ void main() {
       h.finish(VoicePick.send);
       await Future<void>.delayed(Duration.zero);
       expect(h.hint, isNull);
+    });
+
+    test('an engine with a fixed language shows its own hint once, without 去设置 (Android)', () async {
+      voice.languageHint = androidVoiceLanguageHint;
+      voice.stopResult = '你好';
+      await h.start();
+      h.finish(VoicePick.send);
+      await Future<void>.delayed(Duration.zero);
+      expect(h.hint, androidVoiceLanguageHint);
+      expect(h.settings, VoiceSettings.none);
+      expect(shown, 1);
+    });
+
+    test('Android wording: microphone only, unavailable points at the IME voice key', () async {
+      final a = androidVoiceInput();
+      addTearDown(a.dispose);
+      expect(a.deniedText, androidVoiceDenied);
+      expect(a.unavailableText, androidVoiceUnavailable);
+      expect(a.languageHint, androidVoiceLanguageHint);
+      expect(a.finalWait, const Duration(seconds: 2));
+      voice.startResult = VoiceStart.unavailable;
+      voice.unavailableText = androidVoiceUnavailable;
+      await h.start();
+      expect(h.hint, androidVoiceUnavailable);
     });
 
     test('a 没听清 release does not show the language hint', () async {
