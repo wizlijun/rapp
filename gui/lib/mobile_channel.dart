@@ -1,6 +1,39 @@
 // What shared mobile code (background watch, fullscreen, the local section) asks of the platform, whichever
 // of `rapp/ios` or `rapp/android` is behind it. Which one is used is decided by the entry point, never here.
+import 'dart:async';
+
 import 'ios_channel.dart';
+
+/// A system screen rApp itself opens (file picker, share sheet, open-with, Downloads, a browser) hides the
+/// Activity without the user leaving the app: [BackgroundWatch] keeps the sessions while this is active
+/// (spec §9). iOS never sets it.
+mixin SystemUiScope {
+  int _open = 0;
+  DateTime? _heldUntil;
+  final _ended = StreamController<void>.broadcast(sync: true);
+
+  /// Some system screen opened by this app is up (or was opened within its `hold`).
+  bool get systemUiActive => _open > 0 || (_heldUntil?.isAfter(DateTime.now()) ?? false);
+
+  /// The last awaited system screen finished (the result is back).
+  Stream<void> get systemUiEnded => _ended.stream;
+
+  /// Runs [f] (the call that opens the system screen). A call that returns at once while the screen stays up
+  /// (share sheet, open-with) passes [hold], how long to keep counting it after the call returns.
+  Future<T> withSystemUi<T>(Future<T> Function() f, {Duration hold = Duration.zero}) async {
+    _open++;
+    try {
+      return await f();
+    } finally {
+      _open--;
+      if (hold > Duration.zero) {
+        _heldUntil = DateTime.now().add(hold);
+      } else if (_open == 0) {
+        _ended.add(null);
+      }
+    }
+  }
+}
 
 /// The app's data folder.
 abstract class MobilePaths {
@@ -41,7 +74,11 @@ abstract class MobileChannel {
   /// Android: moveTaskToBack. iOS: nothing.
   Future<void> moveToBack();
 
-  /// `pathChanged` (all platforms), `memoryWarning` (iOS).
+  bool get systemUiActive;
+  Stream<void> get systemUiEnded;
+  Future<T> withSystemUi<T>(Future<T> Function() f, {Duration hold = Duration.zero});
+
+  /// `pathChanged` (all platforms), `memoryWarning` (iOS, and Android on TRIM_MEMORY_BACKGROUND and worse).
   Stream<String> get events;
 }
 

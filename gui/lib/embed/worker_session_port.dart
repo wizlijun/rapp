@@ -707,9 +707,15 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         }
       case 'composer_attach':
         try {
-          return await s.insert(
-            SessionCopy('files', files: await host.chooseFiles()),
-          );
+          // The picker can take long enough for the session to be closed and reopened (new sid): put the
+          // files into the session that is current now, or drop them with a log line, never into a dead one.
+          final files = await host.chooseFiles();
+          final now = _sessions[sid];
+          if (_disposed || now == null || now.closed || !identical(now, s)) {
+            debugPrint('rapp: attach: session gone while picking, ${files.length} file(s) dropped');
+            return {'status': '添加没成功：连接已重开，请再添加一次'};
+          }
+          return await now.insert(SessionCopy('files', files: files));
         } catch (e) {
           return {'status': '添加没成功：$e'};
         }

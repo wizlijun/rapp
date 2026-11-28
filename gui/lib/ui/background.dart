@@ -23,12 +23,24 @@ class BackgroundWatch {
     _listener = (listen ?? _listen)(
       onHide: () {
         _away = true;
-        unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground));
+        // A system screen this app opened itself (file picker, share sheet) is not leaving the app: keep the
+        // sessions, but not forever (the user may have wandered off).
+        if (channel.systemUiActive) {
+          _cap?.cancel();
+          _cap = Timer(systemUiCap, _goBackground);
+        } else {
+          _goBackground();
+        }
       },
       onShow: () {
+        _cap?.cancel();
+        _cap = null;
         if (!_away) return;
         _away = false;
-        unawaited(state.enterForeground());
+        if (_backgrounded) {
+          _backgrounded = false;
+          unawaited(state.enterForeground());
+        }
       },
     );
     // Startup (hub, data dir, assets) takes a while and the lifecycle listener sees only later changes: an app
@@ -36,8 +48,12 @@ class BackgroundWatch {
     final now = initial ?? WidgetsBinding.instance.lifecycleState;
     if (now == AppLifecycleState.hidden || now == AppLifecycleState.paused) {
       _away = true;
-      unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground));
+      _goBackground();
     }
+    // The result is back but the app is still hidden (the Activity did not resume): nothing keeps the sessions.
+    _ui = channel.systemUiEnded.listen((_) {
+      if (_away && _cap != null) _goBackground();
+    });
     _events = channel.events.listen((e) {
       if (e == 'memoryWarning') state.memoryWarning();
       if (e == 'pathChanged') state.netChanged();
@@ -46,12 +62,24 @@ class BackgroundWatch {
     _sync();
   }
 
+  /// How long a hidden app keeps its sessions for a system screen it opened.
+  static const systemUiCap = Duration(minutes: 2);
+
   final MainState state;
   final MobileChannel channel;
   AppLifecycleListener? _listener;
   StreamSubscription<String>? _events;
   bool? _awake, _active;
-  bool _away = false;
+  bool _away = false, _backgrounded = false;
+  Timer? _cap;
+  StreamSubscription<void>? _ui;
+
+  void _goBackground() {
+    _cap?.cancel();
+    _cap = null;
+    _backgrounded = true;
+    unawaited(state.enterBackground(begin: channel.beginBackground, end: channel.endBackground));
+  }
 
   /// The screen stays awake (if 屏幕常亮 is on) and the edge gestures are held while a session is live on
   /// the stage; each is sent only when it changes.
@@ -70,6 +98,10 @@ class BackgroundWatch {
 
   void dispose() {
     state.removeListener(_sync);
+    _cap?.cancel();
+    _cap = null;
+    unawaited(_ui?.cancel());
+    _ui = null;
     _listener?.dispose();
     _listener = null;
     unawaited(_events?.cancel());

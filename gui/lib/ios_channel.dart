@@ -16,7 +16,7 @@ class IosPaths implements MobilePaths {
   String get dataRoot => '$support/rapp';
 }
 
-class IosChannel implements MobileChannel {
+class IosChannel with SystemUiScope implements MobileChannel {
   IosChannel([MethodChannel? channel]) : _channel = channel ?? const MethodChannel('rapp/ios');
 
   final MethodChannel _channel;

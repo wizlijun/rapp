@@ -1,4 +1,4 @@
-// The `rapp/android` channel (MainActivity.kt). Native-to-Dart events arrive as method calls (`pathChanged`).
+// The `rapp/android` channel (MainActivity.kt). Native-to-Dart events arrive as method calls (`pathChanged`, `memoryWarning`).
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -15,10 +15,14 @@ class AndroidPaths implements MobilePaths {
   String get dataRoot => '$files/rapp';
 }
 
-class AndroidChannel implements MobileChannel {
+class AndroidChannel with SystemUiScope implements MobileChannel {
   AndroidChannel([MethodChannel? channel]) : _channel = channel ?? const MethodChannel('rapp/android');
 
   final MethodChannel _channel;
+
+  /// These calls return as soon as the system screen is launched, while it stays up: keep counting them
+  /// as long as BackgroundWatch's cap (2 minutes).
+  static const _held = Duration(minutes: 2);
   StreamController<String>? _events;
 
   @override
@@ -57,18 +61,21 @@ class AndroidChannel implements MobileChannel {
   Future<void> endBackground() async {}
 
   @override
-  Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
+  Future<void> openUrl(String url) =>
+      withSystemUi(() => _channel.invokeMethod<void>('openUrl', {'url': url}), hold: _held);
 
   /// The share sheet for [path]; a folder goes as a zip.
   @override
-  Future<void> share(String path) => _channel.invokeMethod<void>('share', {'path': path});
+  Future<void> share(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('share', {'path': path}), hold: _held);
 
   /// [path] in an app that can open it; none: PlatformException(code: 'no_app').
   @override
-  Future<void> openFile(String path) => _channel.invokeMethod<void>('openFile', {'path': path});
+  Future<void> openFile(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('openFile', {'path': path}), hold: _held);
 
   /// The system Downloads list.
-  Future<void> showDownloads() => _channel.invokeMethod<void>('showDownloads');
+  Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);
 
   /// [path] (in the app's transfers folder) into Download/rApp/ through MediaStore; the app's copy is deleted.
   /// Gives the published path, named as MediaStore named it. Failure: PlatformException(code: 'publish_failed').
@@ -88,8 +95,9 @@ class AndroidChannel implements MobileChannel {
 
   /// The system file picker (several files); each is copied to the cache folder, these are the copies.
   /// Cancelled, or the platform answering null: []. A second picker while one is open: PlatformException(code: 'busy').
-  Future<List<String>> pickFiles() async =>
-      List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []);
+  Future<List<String>> pickFiles() => withSystemUi(
+    () async => List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []),
+  );
 
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');

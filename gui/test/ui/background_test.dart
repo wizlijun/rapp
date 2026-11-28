@@ -138,6 +138,80 @@ void main() {
     expect(s.calls, ['background', 'foreground', 'background', 'foreground']);
   });
 
+  // A system screen rApp opened itself (file picker, share sheet) hides the Activity; the sessions stay.
+  testWidgets('a hide during a system screen keeps the sessions', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    final result = Completer<void>();
+    final pick = ios.withSystemUi(() => result.future);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 30));
+    expect(s.calls, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    result.complete();
+    await pick;
+    await tester.pump(BackgroundWatch.systemUiCap);
+    expect(s.calls, isEmpty, reason: 'nothing left, nothing to come back to, and the cap timer is gone');
+  });
+
+  testWidgets('after the 2 minute cap a hidden app goes to the background', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    final result = Completer<void>();
+    unawaited(ios.withSystemUi(() => result.future));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 119));
+    expect(s.calls, isEmpty);
+    await tester.pump(const Duration(seconds: 2));
+    expect(s.calls, ['background']);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(s.calls, ['background', 'foreground']);
+    result.complete();
+  });
+
+  testWidgets('a hide with no system screen goes to the background as before', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(s.calls, ['background']);
+  });
+
+  testWidgets('a show cancels the cap timer', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    final result = Completer<void>();
+    unawaited(ios.withSystemUi(() => result.future));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 60));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(minutes: 5));
+    expect(s.calls, isEmpty);
+    result.complete();
+  });
+
+  testWidgets('the result is back but the app is still hidden: background at once', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    final result = Completer<void>();
+    final pick = ios.withSystemUi(() => result.future);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(s.calls, isEmpty);
+    result.complete();
+    await pick;
+    expect(s.calls, ['background']);
+  });
+
+  testWidgets('a share-sheet style call is counted for its hold time after it returns', (tester) async {
+    w = BackgroundWatch(state: s, channel: ios);
+    await ios.withSystemUi(() async {}, hold: const Duration(minutes: 2));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 10));
+    expect(s.calls, isEmpty);
+    w.dispose(); // the cap timer is still running
+  });
+
   test('the screen stays awake while a session is live, and only the changes are sent', () {
     w = BackgroundWatch(state: s, channel: ios, listen: ({required onHide, required onShow}) => null);
     expect(ios.sent, ['keepAwake false', 'sessionActive false']);
