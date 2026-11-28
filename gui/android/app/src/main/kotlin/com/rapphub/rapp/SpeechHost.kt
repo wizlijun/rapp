@@ -258,6 +258,23 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         endPress(p, "cancel")
     }
 
+    /**
+     * The Activity was paused (a call, the home key, the recents screen): as iOS's resign-active, a live recording
+     * is cancelled and Dart told `interrupted`; one not started yet answers `cancelled`. A stopped one is only
+     * waiting for its text and keeps going.
+     */
+    fun interrupt() {
+        val p = cur ?: return
+        if (p.stopped) return
+        if (p.ok) {
+            emit(p, "error", mapOf("code" to "interrupted"))
+            endPress(p, "interrupted (activity paused)")
+        } else {
+            reply(p, "cancelled")
+            endPress(p, "interrupted before ok")
+        }
+    }
+
     private fun text(b: Bundle?): String =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
 
