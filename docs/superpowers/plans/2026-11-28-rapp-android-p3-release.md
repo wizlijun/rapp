@@ -13,7 +13,7 @@
 **Architecture:**
 - 安卓没有 `rapp-service`，更新逻辑全在 Dart。新文件 `gui/lib/android_update.dart` 是一个 `ChangeNotifier`：读清单、下载、边下边算 SHA-256、落盘「正在装」。界面是 `gui/lib/pages/android_update_section.dart`，放在侧边面板「全局设置」的 `settings:` 位（iOS 放内置输入法设置的那个位置）。
 - Kotlin 壳新加 `Installer.kt`。它用 `PackageInstaller` 会话交给系统，接收器挂在 `Application` 上、不跟 Activity。写会话时出错就 `abandon()`，拷贝放在后台线程。
-- 清单由 `scripts/lib/release.sh` 的 `write_manifest` 多带一项安卓。`package-macos.sh` 多收一个可选的 APK 路径；它先核对 APK 的文件名、`versionName` 和 `versionCode` 都和 pubspec 一致，才写进清单。
+- 清单由 `scripts/lib/release.sh` 的 `write_manifest` 多带一项安卓。`package-macos.sh` 多收一个可选的 APK 路径；它一开始（清空 `dist/` 之前、macOS 构建之前）就核对 APK 的文件名、`versionName` 和 `versionCode` 都和 pubspec 一致，对不上就停下，对上了才写进清单。
 - 验收用本机 HTTP 服务。清单地址只有调试包能改（`files/rapp-update-test`，照 P2 `rapp-speech-test` 的写法，挡在 `FLAG_DEBUGGABLE` 后面），正式包永远用真地址。所以 App 内更新整条路在调试包对上走；正式签名的两个包用 `adb install -r` 证明签名连得上、数据还在（见「已定」第 1 条）。
 - macOS 的更新器（`update.dart` 的 `updateView`、`UpdateAction`、`updateBadge`，`rust/update`）行为一点不变。只把 `update.dart` 私有的 `_newer` 改名为公开的 `isNewerVersion`，给安卓复用；只改名，不改逻辑。
 
@@ -61,7 +61,7 @@
   - 不改 rApp 的 macOS 部分，除非是规格要求的共用代码。macOS 更新器的行为不能变。
   - 本计划动到的共用代码只有这几处：
     - `scripts/lib/release.sh`：`write_manifest` 不带安卓参数时输出逐字节不变，Task 1 有测试；
-    - `scripts/package-macos.sh`：不带参数时行为不变；
+    - `scripts/package-macos.sh`：不带参数时行为不变（所有用到 `APK_STASH` 的地方都在守卫里，Task 1 有测试）；
     - `gui/lib/update.dart`：只改名 `_newer` → `isNewerVersion`；
     - `gui/lib/main_mobile.dart`：加一个可选参数 `update`，iOS 不传；
     - `gui/lib/ui/main_window.dart`：加一个可选的 `androidUpdate`，不传时和现在一样；
@@ -101,7 +101,7 @@
   - 网络安全配置已经只对 `localhost`、`127.0.0.1` 放行明文（规格 §6.4），正式包里也一样，不用改。
 - **流程：**
   - 实施者从不问用户。他们只回报，由控制方定（用户的长期指示「全部做完，中途不用问我」）。
-  - 只有 Task 8（生成发版密钥）由控制方自己做，先用 AskUserQuestion 告诉用户（见 Task 8）。
+  - 只有 Task 8（生成发版密钥）由控制方自己做。要另存密钥这件事已经告诉过用户，用户答的是「现在生成，我之后另存」（SDD 记录），所以 Task 8 不再问；待办里留一条「另存签名密钥」（Task 9）。
   - 只能在实机上验的项写进待办「未经实机验证」。
   - 最后的验收只在模拟器上做（34 是不带 Google 的 AOSP，36 是 google_apis）。验收完分支不合并：要等 P1a、P1b、P2 都进 main。
 - **Gradle：** 每条命令单独带 `JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home`。打包一律走 `scripts/build-android.sh`。导出数不变：脚本打印 `exports: 10 rapp_* (5 hub, 5 session)`。
@@ -125,8 +125,8 @@
    - 期望：「下载失败」或「校验不对」，带「重试」。
    - `.part` 被删掉，安装一次都不调。多给的字节一超过清单里的大小就停下，不读到底。
    - → 测试在 Task 5：`'server sends more bytes than the manifest: 校验不对, reading stops'`、`'a 404 or a dropped connection: 下载失败, nothing left'`、`'wrong sha256: 校验不对, the file is deleted and installApk is never called'`。
-2. **App 在下载或安装途中被杀：** 用户划掉了，或者系统确认框还开着的时候进程没了。下次启动不能卡在「正在安装」，不能留下几十 MB 的残包；状态文件读坏了，就当没有。
-   - → Task 5：`'start with a pending install and a higher versionCode clears the record and cacheDir/update'`、`'start with a pending install but the same versionCode also clears'`、`'start without a pending install deletes leftovers'`、`'an unreadable state file counts as empty'`。
+2. **App 在下载或安装途中被杀：** 用户划掉了，或者系统确认框还开着的时候进程没了。下次启动不能卡在「正在安装」，不能留下几十 MB 的残包；状态文件读坏了，就当没有。启动时总会查一次，所以上次看到的新版本和红点不会因为重开就没了。
+   - → Task 5：`'start with a pending install and a higher versionCode clears the record and cacheDir/update'`、`'start with a pending install but the same versionCode also clears'`、`'start without a pending install deletes leftovers'`、`'an unreadable state file counts as empty'`、`'start checks even when checked_at is recent'`。
 3. **用户反悔：**
    - 在系统确认框点了取消：回到「y 已下载」+「安装」，包还在。
    - 去了设置但没开开关就回来：留在「需要允许 rApp 安装应用」，不自动再开设置页，不进安装。
@@ -137,7 +137,7 @@
    - 正式包里有 `files/rapp-update-test` 也不读；
    - 清单里的 APK 地址是 `http://` 时，只有在用了测试地址的前提下、而且是 `127.0.0.1`，才接受；
    - Kotlin 只装 `cacheDir/update/` 下的文件。
-   - → Task 5：`'http asset url is refused unless local http is allowed, and then only 127.0.0.1'`；Task 4：`installApk` 收到别处的路径就回 `bad_path`，由 Task 9 第 13 项、第 3 项的 logcat 证明；Task 9 第 13 项：正式包放了钩子文件，本机服务器一次请求都没收到。
+   - → Task 5：`'http asset url is refused unless local http is allowed, and then only 127.0.0.1'`；Task 4：`installApk` 收到别处的路径就回 `bad_path`，判断是纯函数 `Installer.inUpdateDir`，由 Task 4 第 5 步调试包启动时的自检日志 `install: path check ok` 证明（Dart 测试碰不到 Kotlin），审查 `Installer.kt` 时再对一遍 `installApk` 确实先调它；Task 9 第 12 项：正式包放了钩子文件，本机服务器一次请求都没收到。
 
 ---
 
@@ -160,8 +160,8 @@
   - `write_manifest <out> <version> <url> <sha256> <size> <notes> <published_at> [<apk_url> <apk_sha256> <apk_size>]`：三个都给，就在 `assets` 里 `macos-arm64` 之后多写一项 `"android-arm64": {"url", "sha256", "size"}`；不给就和现在逐字节一样。
   - `apk_asset_check <apk> <version>`：文件不存在、空文件、或者文件名不是 `rapp-<version>-android-arm64.apk` 时，在 stderr 说明，返回 1。
   - `apk_badging_check <badging-first-line> <version> <code>`：参数是 `aapt2 dump badging` 的第一行。`versionName` 等于 `<version>`、`versionCode` 等于 `<code>` 时返回 0，否则在 stderr 说明、返回 1。
-  - `package-macos.sh [<apk>]`：给了 APK 时，`dist/` 里多一个 `rapp-<版本>-android-arm64.apk`；`latest.json` 带 `android-arm64`，地址是 `$RELEASE_BASE/rapp-$VERSION-android-arm64.apk`；最后那行 `publish:` 提示里带上这个 APK。
-  - Task 3 的 `build-android.sh release`、Task 7 的 `CLAUDE.md`、Task 9 的验收清单都用这三个函数。
+  - `package-macos.sh [<apk>]`：给了 APK 时，一开始（清空 `dist/` 和 macOS 构建之前）就核对，对不上就 exit 1；对上了，`dist/` 里多一个 `rapp-<版本>-android-arm64.apk`；`latest.json` 带 `android-arm64`，地址是 `$RELEASE_BASE/rapp-$VERSION-android-arm64.apk`；最后那行 `publish:` 提示里带上这个 APK。
+  - 谁用：`apk_asset_check`、`apk_badging_check` 只有 `package-macos.sh` 调；`write_manifest` 的 10 个参数写法由 Task 6 第 4 步（验收服务器的清单）用，Task 9 照用它的 7 个参数写法。Task 3 的 `build-android.sh` 一个都不调，Task 7 的 `CLAUDE.md` 只写 `package-macos.sh [<apk>]` 的用法。
 
 - [ ] **Step 1: 先写测试（`scripts/test-package.sh`，加在 `manifest_ok` 那段后面、`echo "ALL OK"` 前面）**
 
@@ -180,9 +180,22 @@ check "manifest carries android-arm64 when given" manifest_android
 manifest_no_android() {
     local f=$T/n.json
     write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z
-    ! /usr/bin/grep -q android "$f"
+    cmp -s "$f" - <<EXPECT
+{
+  "version": "0.5.0",
+  "published_at": "2026-11-20T08:00:00Z",
+  "notes": "",
+  "assets": {
+    "macos-arm64": {
+      "url": "https://x/r.zip",
+      "sha256": "$A64",
+      "size": 123
+    }
+  }
 }
-check "manifest without apk args has no android key" manifest_no_android
+EXPECT
+}
+check "manifest without apk args is byte-for-byte what it was" manifest_no_android
 mkdir -p "$T/apk"; printf x >"$T/apk/rapp-0.5.0-android-arm64.apk"; : >"$T/apk/rapp-0.5.1-android-arm64.apk"
 printf x >"$T/apk/app-release.apk"
 check "apk name and content ok" apk_asset_check "$T/apk/rapp-0.5.0-android-arm64.apk" 0.5.0
@@ -194,16 +207,31 @@ check "badging matches pubspec" apk_badging_check "$BADGE" 0.15.71 127
 check "badging versionName mismatch refused" not apk_badging_check "$BADGE" 0.0.1 127
 check "badging versionCode mismatch refused" not apk_badging_check "$BADGE" 0.15.71 9001
 apk_copied_before_wipe() {
-    local copy wipe
+    local copy badge wipe
     copy=$(/usr/bin/grep -n 'APK_STASH' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    badge=$(/usr/bin/grep -n 'apk_badging_check' scripts/package-macos.sh | head -1 | cut -d: -f1)
     wipe=$(/usr/bin/grep -n 'rm -rf "\$DIST"' scripts/package-macos.sh | head -1 | cut -d: -f1)
-    [ -n "$copy" ] && [ -n "$wipe" ] && [ "$copy" -lt "$wipe" ]
+    [ -n "$copy" ] && [ -n "$badge" ] && [ -n "$wipe" ] && [ "$copy" -lt "$wipe" ] && [ "$badge" -lt "$wipe" ]
 }
-check "package-macos stashes the apk before wiping dist" apk_copied_before_wipe
-check "publish line names the apk" /usr/bin/grep -q 'publish: .*android-arm64.apk' scripts/package-macos.sh
+check "package-macos stashes and checks the apk before wiping dist" apk_copied_before_wipe
+apk_checks_guarded() {
+    awk '
+        /^[[:space:]]*if / { d++; if (!g && /APK_ARG|APK_STASH/) g = d }
+        /APK_STASH/ && !g { print "unguarded APK_STASH, line " NR > "/dev/stderr"; bad = 1 }
+        /^[[:space:]]*fi([[:space:];]|$)/ { if (g == d) g = 0; d-- }
+        END { exit bad }
+    ' scripts/package-macos.sh
+}
+check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
+check "publish line prints APK_OUT" /usr/bin/grep -q 'publish: .*\$APK_OUT' scripts/package-macos.sh
+check "APK_OUT names the android apk" /usr/bin/grep -q 'APK_OUT=.*android-arm64\.apk' scripts/package-macos.sh
 ```
 
-`apk_copied_before_wipe` 只认变量名 `APK_STASH`：`package-macos.sh` 里拷到一边的那个临时路径就叫这个名字。
+- `manifest_no_android` 把今天 7 个参数的输出整段写死，`cmp` 逐字节比：多一个空格、换一个键的顺序都过不了。heredoc 那几行顶格写（不缩进），`$A64` 会展开。
+- 后四条是**源码检查**，不跑 `package-macos.sh`（它要签名、要几分钟）：
+  - `apk_copied_before_wipe` 只认变量名 `APK_STASH` 和函数名 `apk_badging_check`：拷到一边的临时路径就叫 `APK_STASH`；文件头的说明里不写这两个名字，免得第一处匹配落在注释上。
+  - `apk_checks_guarded` 要求每一处 `APK_STASH` 都在一个多行的 `if … fi` 里，`if` 那一行要判 `APK_ARG` 或 `APK_STASH`（守卫块里可以再套别的 `if`）。守卫写成多行，不写单行的 `if …; then …; fi`。这条今天就过（源码里还没有 `APK_STASH`），它钉住的是以后。
+  - 两条 `APK_OUT` 只证明源码那一行把它拼进去了，不证明运行时的输出。
 
 - [ ] **Step 2: 跑，看它失败**
 
@@ -217,25 +245,37 @@ Expected: `FAIL: manifest carries android-arm64 when given`
 
 - [ ] **Step 4: 改 `package-macos.sh`**
 
-- 在 `rm -rf "$DIST"` 之前：
+- 在 `rm -rf "$DIST"` 之前（第 28 行之前，签名身份那几行之后）：先算版本，拷到一边，马上核对。核对不过就 exit 1，不清 `dist/`、不跑几分钟的 macOS 构建：
   ```bash
+  VERSION=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' gui/pubspec.yaml)
   APK_ARG=${1:-}
   if [ -n "$APK_ARG" ]; then
     [ -f "$APK_ARG" ] || { echo "没有这个 APK：$APK_ARG" >&2; exit 1; }
     APK_STASH=$(mktemp -d)/$(basename "$APK_ARG")
     cp "$APK_ARG" "$APK_STASH"
+    CODE=$(sed -n 's/^version: [0-9.]*+\([0-9]*\).*/\1/p' gui/pubspec.yaml)
+    AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}
+    apk_asset_check "$APK_STASH" "$VERSION" || exit 1
+    apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
   fi
   ```
-  第 1 行的说明里加一句：可选参数是 `build-android.sh release` 出的 APK。
-- `VERSION=` 那行之后，紧跟着做核对（核对不过就 exit 1，不往下打包）：
-  - `CODE=$(sed -n 's/^version: [0-9.]*+\([0-9]*\).*/\1/p' gui/pubspec.yaml)`；
-  - `apk_asset_check "$APK_STASH" "$VERSION"`；
-  - `apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE"`，其中 `AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}`。
-- 「release outputs」那一段：
-  - `mv "$APK_STASH" "$DIST/"`；
-  - `write_manifest` 后面多传 `"$RELEASE_BASE/rapp-$VERSION-android-arm64.apk"`、APK 的 `shasum -a 256`、`stat -f %z`；
-  - `publish:` 那行在 `"$PKG"` 后面加上 `"$DIST/rapp-$VERSION-android-arm64.apk"`。没给 APK 时，那一行写成 `(no android apk)`，但模式 `publish: .*android-arm64.apk` 要能在源码里找到。最简单的写法：用变量 `APK_OUT` 拼进去，源码那一行里写着 `android-arm64.apk`。
-- 不给参数时，其他行为一点不变。
+  - 原来第 72 行的 `VERSION=` 删掉，后面照用这个变量。
+  - 文件头的说明里加一句：可选参数是 `build-android.sh release` 出的 APK。
+- 「release outputs」那一段，安卓的部分全在守卫里。安卓的三个参数不要拼成数组再展开：`/bin/bash` 是 3.2，`set -u` 下空数组的 `"${a[@]}"` 会报 unbound。写成两条 `write_manifest`：
+  ```bash
+  APK_OUT='(no android apk)'
+  if [ -n "${APK_STASH-}" ]; then
+    APK=$DIST/rapp-$VERSION-android-arm64.apk
+    mv "$APK_STASH" "$APK"
+    write_manifest …原来的 7 个参数… "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+      "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
+    APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
+  else
+    write_manifest …原来的 7 个参数…
+  fi
+  ```
+  - `publish:` 那行在 `\"$PKG\"` 后面加上 ` $APK_OUT`。
+- 不给参数时，其他行为一点不变：`APK_STASH` 不会被读到（`apk_checks_guarded` 钉住），`latest.json` 和今天逐字节一样（`manifest_no_android` 钉住），`publish:` 那行只多一句 `(no android apk)`。
 
 - [ ] **Step 5: Rust 加一条测试（`rust/update/src/lib.rs` 的 tests，挨着 `manifest_without_platform_is_none`）**
 
@@ -323,6 +363,7 @@ Expected: FAIL（`PLATFORMS` 没有导出，`result.android` 是 `undefined`）
   - `arch` 写在 `render` 里：`const arch = name => name === 'macos' ? t.apple : name === 'android' ? t.androidArch : t.linuxArch;`。
   - `#download-meta` 和平台那一排的 `title` 都用它。
   - 平台那一排 `for (const name of PLATFORMS)`。没有 APK 时这一行显示 `安卓 — 暂未提供`（现有的 `unavailable` 写法）。
+  - 那一排现在每一行的点击都会 `selectedOS = name`（`app.js` 第 46 行），之后一重画（比如换语言），主按钮就变成那个平台。这个 `click` 处理只在 `name !== 'android'` 时挂上，安卓那一行只是普通的下载链接，主按钮永远不会变成「下载 安卓」。
   - `apple_mobile` 那句「即将推出」不动。
 
 - [ ] **Step 4: 跑**
@@ -359,8 +400,9 @@ git commit -m "feat(website): 下载页多一行安卓"
 **Interfaces:**
 - Produces:
   - `build-android.sh [debug|release] [--install <序列号>] [--build-name <x.y.z> --build-number <N>]`：
-    - `debug`：调试签名，出 `gui/build/app/outputs/flutter-apk/app-debug.apk`，最后一行打印它的路径。
-    - `release`：发版签名，出 `dist/rapp-<版本>-android-arm64.apk`。版本是 `--build-name`，没给就是 pubspec 的版本。最后三行依次是 `sha256 <64 位>`、`size <字节数>` 和 APK 的路径。
+    - `debug`：调试签名，出 `gui/build/app/outputs/flutter-apk/app-debug.apk`，脚本自己打印的最后一行是它的路径。
+    - `release`：发版签名，出 `dist/rapp-<版本>-android-arm64.apk`。版本是 `--build-name`，没给就是 pubspec 的版本。脚本自己打印的最后三行依次是 `sha256 <64 位>`、`size <字节数>` 和 APK 的路径。
+    - 给了 `--install` 时，这几行之后还有 adb 自己的输出（`Performing Streamed Install`、`Success`）；「最后一行」「最后三行」说的是 adb 输出之前的。
     - `--install <序列号>`：打完 `"$adb" -s <序列号> install -r <apk>`。序列号不打印。
     - `--build-name` 和 `--build-number` 要一起给，原样传给 `flutter build apk`。给了就在 stderr 写 `测试构建：版本号被覆盖，这个包不能发`。
     - 退出码：用法不对是 2；没有发版密钥、找不到 NDK、对齐不对、签名是调试证书，都是 1。
@@ -373,7 +415,7 @@ git commit -m "feat(website): 下载页多一行安卓"
 
 - [ ] **Step 1: 先写 `scripts/test-build-android.sh`（照 `test-package.sh` 的 `check`、`eq`、`not` 写法，最后一行 `ALL OK`）**
 
-每条都在 `T=$(mktemp -d)` 里做，`trap` 删掉。`CARGO` 指向一个假 cargo：`printf '#!/bin/sh\ntouch "%s/cargo-ran"\nexit 1\n' "$T" > "$T/cargo"; chmod +x "$T/cargo"`。下面这些都不会跑到 Gradle：
+每条都在 `T=$(mktemp -d)` 里做，`trap` 删掉。`CARGO` 指向一个假 cargo：`printf '#!/bin/sh\ntouch "%s/cargo-ran"\nexit 1\n' "$T" > "$T/cargo"; chmod +x "$T/cargo"`。看 `cargo-ran` 的每条函数先 `rm -f "$T/cargo-ran"`，前一条漏跑了 cargo 不会连累后面。下面这些都不会跑到 Gradle：
 
 ```bash
 bad_usage() { CARGO=$T/cargo bash scripts/build-android.sh bogus >/dev/null 2>&1; [ $? = 2 ]; }
@@ -382,12 +424,14 @@ half_override() { CARGO=$T/cargo bash scripts/build-android.sh debug --build-nam
 check "--build-name without --build-number is exit 2" half_override
 no_key() {
     local err rc=0
+    rm -f "$T/cargo-ran"
     err=$(RAPP_ANDROID_KEY_PROPS=$T/none.properties CARGO=$T/cargo bash scripts/build-android.sh release 2>&1 >/dev/null) || rc=$?
     [ "$rc" = 1 ] && [[ $err == *没有发版密钥* ]] && [ ! -e "$T/cargo-ran" ]
 }
 check "release without the key fails before building" no_key
 no_store() {
     local err rc=0
+    rm -f "$T/cargo-ran"
     printf 'storeFile=%s\n' "$T/missing.jks" >"$T/p.properties"
     err=$(RAPP_ANDROID_KEY_PROPS=$T/p.properties CARGO=$T/cargo bash scripts/build-android.sh release 2>&1 >/dev/null) || rc=$?
     [ "$rc" = 1 ] && [[ $err == *没有发版密钥* ]] && [ ! -e "$T/cargo-ran" ]
@@ -395,6 +439,7 @@ no_store() {
 check "release with a properties file but no keystore fails the same way" no_store
 no_ndk() {
     local err rc=0
+    rm -f "$T/cargo-ran"
     err=$(ANDROID_NDK_HOME=$T/nondk CARGO=$T/cargo bash scripts/build-android.sh debug 2>&1 >/dev/null) || rc=$?
     [ "$rc" = 1 ] && [[ $err == *找不到\ NDK* ]] && [ ! -e "$T/cargo-ran" ]
 }
@@ -424,7 +469,7 @@ check "keygen refuses to overwrite" keygen_again
 - [ ] **Step 2: 跑，看它失败**
 
 Run: `bash scripts/test-build-android.sh`
-Expected: `FAIL: unknown mode is exit 2`（现在的脚本对 `bogus` 也是 2，那就是 `FAIL: --build-name without --build-number is exit 2`），总之停在前几条。
+Expected: `FAIL: --build-name without --build-number is exit 2`。现在的脚本对 `bogus` 已经回 2，第一条过；`debug --build-name 0.0.1` 它不认多余的参数、照常往下跑，假 cargo 回 1，所以停在第二条。
 
 - [ ] **Step 3: 写 `scripts/android-keygen.sh`**
 
@@ -451,7 +496,7 @@ Expected: `FAIL: unknown mode is exit 2`（现在的脚本对 `bogus` 也是 2�
 - 解析参数：
   - 第一个是模式；后面 `--install <序列号>`、`--build-name <x>`、`--build-number <n>` 顺序随意。
   - 不认识的参数、缺值、或者覆盖只给了一个，都 `usage` 并 exit 2。
-- `release` 时、在任何构建之前，先找密钥：
+- `release` 时、在任何构建之前，也在下面的 NDK 检查之前，先找密钥（顺序要这样，`no_key`、`no_store` 才不会因为 NDK 不在而碰巧过）：
   - `props=${RAPP_ANDROID_KEY_PROPS:-$HOME/.rapp/android-release.properties}`；
   - 只用 `sed -n 's/^storeFile=//p'` 读 `storeFile` 一个键；
   - 文件不在、或者 `storeFile` 指的文件不在，就 `echo "没有发版密钥：$props（生成见 scripts/android-keygen.sh）" >&2; exit 1`；
@@ -465,12 +510,12 @@ Expected: `FAIL: unknown mode is exit 2`（现在的脚本对 `bogus` 也是 2�
   - `mkdir -p "$repo/dist"`，拷成 `dist/rapp-$name-android-arm64.apk`。
   - 打印 `sha256 $(shasum -a 256 … | cut -d' ' -f1)`、`size $(stat -f %z …)`、路径。
 - `git checkout -- gui/pubspec.lock` 照旧。
-- `--install` 放在最后做。
+- `--install` 放在最后做，在上面那几行打印之后。
 
 - [ ] **Step 5: 改 `gui/android/app/build.gradle.kts`**
 
 - 删掉模板留下的三段注释：`// TODO: Specify your own unique Application ID …`、`// You can update the following values …` 那两行、`// TODO: Add your own signing config …` 那两行。
-- 文件顶上读密钥。只读文件，不打印：
+- 紧跟在 `plugins {}` 之后读密钥（Kotlin DSL 里 `plugins {}` 必须是第一条语句，`val` 不能放在它上面）。只读文件，不打印：
   ```kotlin
   val releaseKey = java.util.Properties().also { p ->
       val f = file(System.getenv("RAPP_ANDROID_KEY_PROPS") ?: "${System.getProperty("user.home")}/.rapp/android-release.properties")
@@ -534,8 +579,9 @@ git commit -m "feat(android): build-android.sh release 用发版密钥签名，�
 - Produces (Kotlin，通道 `rapp/android`)：
   - `canInstall` → `Boolean`（`packageManager.canRequestPackageInstalls()`）。
   - `openInstallSettings` → `null`。用现有的 `start(...)` 打开 `Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))`。
+  - `Installer.inUpdateDir(cacheDir: File, path: String): Boolean`：纯函数。`File(path).canonicalPath` 以 `File(cacheDir, "update").canonicalPath + File.separator` 开头才是 `true`。
   - `installApk {path}`：
-    - `path` 不在 `cacheDir/update/` 下（用 `canonicalPath` 比），回 `error("bad_path")`，不建会话。
+    - `inUpdateDir(app.cacheDir, path)` 是假，回 `error("bad_path")`，不建会话。
     - 否则在单线程 executor 上做这几步：
       1. 先 `abandonSession` 掉本包留下的 `mySessions`；
       2. `createSession(SessionParams(MODE_FULL_INSTALL))`；
@@ -553,6 +599,7 @@ git commit -m "feat(android): build-android.sh release 用发版密钥签名，�
   - logcat（tag `rapp`）：
     - `install: start <字节数>`：每次 `installApk` 进来、路径核对过之后都打这一行。Task 9 拿它当「调没调安装」的证据。
     - `install: committed <sessionId>`、`install: abandoned <消息>`、`install: status <s>`。
+    - 路径自检（只在 `FLAG_DEBUGGABLE` 时，`onCreate` 里注册完接收器后跑一次）：`inUpdateDir` 对 `cacheDir/update/a.apk` 是真，对 `cacheDir/update/../a.apk`、`cacheDir/update-x/a.apk`、`filesDir/a.apk` 都是假，就打 `install: path check ok`；任何一个不对就打 `install: path check FAILED`。正式包不跑。
 - Produces (Dart，`AndroidChannel`)：
   ```dart
   Future<bool> canInstall();
@@ -577,27 +624,49 @@ git commit -m "feat(android): build-android.sh release 用发版密钥签名，�
 - [ ] **Step 1: 先写 Dart 通道测试（`gui/test/android_channel_test.dart`）**
 
 ```dart
-test('canInstall, versionCode and updateTestUrl ask the platform', () async {
-  // handler answers canInstall → true, versionCode → 9001, updateTestUrl → null
-  expect(await ch.canInstall(), isTrue);
-  expect(await ch.versionCode(), 9001);
-  expect(await ch.updateTestUrl(), isNull);
-  expect(calls.map((c) => c.method), ['canInstall', 'versionCode', 'updateTestUrl']);
-});
+group('install', () {
+  // Runs after the file's own setUp (which resets `calls` and builds `ch`); only the answers change.
+  setUp(() => m.setMockMethodCallHandler(channel, (c) async {
+        calls.add((c.method, c.arguments));
+        return switch (c.method) { 'canInstall' => true, 'versionCode' => 9001, _ => null };
+      }));
 
-test('installApk sends the path and holds the system UI', () async {
-  await ch.installApk('/c/update/rapp-0.0.2.apk');
-  expect(calls.single.method, 'installApk');
-  expect(calls.single.arguments, {'path': '/c/update/rapp-0.0.2.apk'});
-  // same check as the existing share/openFile tests: systemUiActive is true while the call is out
+  test('canInstall, versionCode and updateTestUrl ask the platform', () async {
+    expect(await ch.canInstall(), isTrue);
+    expect(await ch.versionCode(), 9001);
+    expect(await ch.updateTestUrl(), isNull);
+    expect(calls.map((c) => c.$1), ['canInstall', 'versionCode', 'updateTestUrl']);
+  });
+
+  test('installApk sends the path and holds the system UI', () async {
+    expect(ch.systemUiActive, isFalse);
+    await ch.installApk('/c/update/rapp-0.0.2.apk');
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['installApk', {'path': '/c/update/rapp-0.0.2.apk'}],
+    ]);
+    expect(ch.systemUiActive, isTrue, reason: 'held for 2 minutes after the call returns');
+  });
+
+  test('openInstallSettings goes over the channel and holds the system UI', () async {
+    expect(ch.systemUiActive, isFalse);
+    await ch.openInstallSettings();
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['openInstallSettings', null],
+    ]);
+    expect(ch.systemUiActive, isTrue);
+  });
 });
 
 test('installResult from the platform arrives on installResults, not on events', () async {
   final results = <InstallResult>[], events = <String>[];
   ch.installResults.listen(results.add);
   ch.events.listen(events.add);
-  // m.handlePlatformMessage(... encodeMethodCall(MethodCall('installResult', {'status': 3, 'message': 'INSTALL_FAILED_ABORTED'})) ...)
-  // then a 'pathChanged'
+  await m.handlePlatformMessage(
+    channel.name,
+    channel.codec.encodeMethodCall(const MethodCall('installResult', {'status': 3, 'message': 'INSTALL_FAILED_ABORTED'})),
+    (_) {},
+  );
+  await m.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(const MethodCall('pathChanged')), (_) {});
   await pumpEventQueue();
   expect(results.single.outcome, InstallOutcome.cancelled);
   expect(results.single.message, 'INSTALL_FAILED_ABORTED');
@@ -612,7 +681,10 @@ test('InstallResult.fromMap: 0 success, 3 cancelled, anything else failed', () {
 });
 ```
 
-「holds the system UI」照这个文件里现有 `share` 那条测试的断言写。
+- 这个文件里 `calls` 是 `List<(String, Object?)>`，取方法名和参数用 `c.$1`、`c.$2`。
+- 文件自己的 `setUp` 除了 `paths` 都回 `null`，所以 `install` 这一组自己再设一次 handler：`canInstall` 回 `true`，`versionCode` 回 `9001`，`updateTestUrl` 回 `null`。
+- 「holds the system UI」：每条测试的 `ch` 是新建的，调用前 `systemUiActive` 是假；调用返回后因为 `hold: _held`（2 分钟）还是真。现有的 `share` 那条只比了调用列表，不能照抄它。
+- 这一组放在 `main()` 里、现有测试之后，用的是文件里已有的 `m`、`channel`、`calls`、`ch`。
 
 - [ ] **Step 2: 跑，看它失败**
 
@@ -631,8 +703,9 @@ Run: 同上。Expected: 全过。`git checkout gui/pubspec.lock`
 
 1. `scripts/build-android.sh debug`，装到 36，起。
 2. `$ANDROID_HOME/build-tools/36.0.0/aapt2 dump permissions gui/build/app/outputs/flutter-apk/app-debug.apk | /usr/bin/grep -c REQUEST_INSTALL_PACKAGES` 是 `1`。
-3. 这时界面还没有入口（Task 6 才有），这一步只证明包能编、能起，`logcat -d -s rapp:I` 里没有 `FATAL`。几个方法的真实行为在 Task 6 第 5 步验。
-4. `git checkout gui/pubspec.lock rust/Cargo.lock`。
+3. `"$adb" -s emulator-5556 logcat -d -s rapp:I | /usr/bin/grep 'install: path check'` 是一行 `install: path check ok`。这是 `bad_path` 那条判断唯一的运行证据（Review Focus 5）。
+4. 这时界面还没有入口（Task 6 才有），这一步另外只证明包能编、能起，`logcat -d -s rapp:I` 里没有 `FATAL`。几个方法的真实行为在 Task 6 第 5 步、Task 9 验。
+5. `git checkout gui/pubspec.lock rust/Cargo.lock`。
 
 - [ ] **Step 6: 提交**
 
@@ -649,7 +722,7 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
 
 **Files:**
 - Create: `gui/lib/android_update.dart`
-- Modify: `gui/lib/update.dart`（只改名：`_newer` → `isNewerVersion`，两处调用跟着改）
+- Modify: `gui/lib/update.dart`（只改名：`_newer` → `isNewerVersion`，定义在第 119 行，一处调用在第 114 行跟着改。只在 `update.dart` 里改：`log_model.dart` 里也有叫 `_newer` 的私有字段，和这个无关，不要全局替换）
 - Test: `gui/test/android_update_test.dart`
 
 **Interfaces:**
@@ -686,8 +759,8 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
     AndroidUpdate({required AndroidChannel channel, required String cacheDir, required String stateFile, DateTime Function()? now});
     AndroidUpdateStatus get status;
     bool get badge;                         // available, downloading, needsPermission, ready, installing
-    Future<void> start();                   // once, at launch
-    Future<void> resumed();                 // every return to the foreground
+    Future<void> start();                   // once, at launch; always checks once, ignoring the 20 h gate
+    Future<void> resumed();                 // every return to the foreground; no-op until start() is done
     Future<void> run(AndroidUpdateAction a); // what the section's buttons call
     @visibleForTesting
     void debugSetStatus(AndroidUpdateStatus s);
@@ -721,8 +794,9 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
   1. 先读 `versionName`、`versionCode`。
   2. 状态文件里有 `installing`：不管 `versionCode > from_code`（装成了）还是没变（没装成），都删掉 `installing` 和整个 `cacheDir/update/`，从 idle 开始。没有 `installing`：也删 `cacheDir/update/`，清掉上次被杀时留下的残包。
   3. 订阅 `installResults`。
-  4. 调一次 `resumed()`。
+  4. 调一次 `check`，**不看 `checked_at`**：启动时总查一次。这样重开（包括系统在后台把进程杀了）以后，上次看到的新版本和「本机」红点马上回来，不会空等 20 小时。20 小时只管回前台。
 - `resumed()`：
+  - `start()` 还没做完，或者正在 checking：什么都不做（免得和启动时那次检查叠成两次请求）。
   - 在 needsPermission，而且 `canInstall()` 已经是真：接着 `install`。不是真就什么都不做，不再打开设置页。
   - 在 idle、upToDate 或 failed(check)，而且距 `checked_at` 满 20 小时（或者从没查过）：调 `check`。
   - 其他状态什么都不做。
@@ -735,6 +809,9 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
     - 出错：failed(check)。
   - 只有成功时才写 `checked_at`。
 - `update`：从 available，或者 latest 已知时的 failed(download/hash/rejected) 开始。
+  - 先重读一次清单（就是 `check`，成功照样写 `checked_at`），不拿手里旧的 `latest` 直接下：release 的资源可能重传过，或者上一次的清单本来就是错的。
+    - 重读后还是 available：按新的 `latest` 下。
+    - 重读后是 upToDate（安卓项没了、或者不比当前新）或 failed(check)：停在那里，不下。
   - 下载用同一套超时，中间 30 s 没收到字节也算失败。
   - 边下边喂 `sha256.startChunkedConversion`。进度每多 1% 才 `notifyListeners` 一次。
   - 累计字节一超过 `size` 就停下：failed(hash)。
@@ -749,7 +826,10 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
      - `cancelled`：回 ready，包留着，删 `installing`。
      - `failed`：failed(rejected)，删包、删 `installing`。
      - `success`：什么都不做，等进程被杀，下次启动再判。
-- `retry`：latest 已知时调 `update`，否则调 `check`。
+- `retry`：
+  - 从 failed(check)：调 `check`。查到新版本就停在 available，不自己下（规格 §13.2 第 2 步：点了「更新」才下）。
+  - 从 failed(download/hash/rejected)：调 `update`，也就是先重读清单，还是 available 才接着下。
+- `cancel` 回到 available 时，`latest` 是这次下载前刚重读过的，所以之后再点「更新」也不会拿到过期的哈希。
 - 更新不看有没有会话开着（第 6 步）。
 
 - [ ] **Step 1: 先写测试（`gui/test/android_update_test.dart`）**
@@ -779,7 +859,11 @@ git commit -m "feat(android): PackageInstaller 安装器和通道上的 installA
 - `'same version: 已是最新'`：清单里是 0.0.1。
 - `'check failure: 检查失败; 重试 checks again'`：第一次回 500，第二次正常，`run(retry)` 之后是 available。
 - `'resumed checks again only after 20 hours'`：`start` 查了一次；`now` + 19 h 时 `resumed` 不发请求（服务器计数不变）；+ 20 h 时发。
+- `'start checks even when checked_at is recent'`：状态文件里 `checked_at` 是 1 小时前；`start` 照样发一次请求，结果是 available，`badge` 亮。
+- `'resumed does nothing until start has finished, or while checking'`：服务器把清单挂住不回；`start()` 不等它，接着调两次 `resumed()`；放行后服务器总共只收到一次清单请求。
 - `'a failed check does not move checked_at'`。
+- `'retry after 校验不对 re-reads the manifest'`：第一份清单的 sha256 是 64 个 `0` → `run(update)` 后是 failed(hash)；服务器换成正确的清单；`run(retry)` 之后是 ready（或 needsPermission），服务器多收到一次清单请求。
+- `'update re-reads the manifest before downloading'`：在 available 时，服务器换成不带安卓项的清单；`run(update)` 之后是 upToDate，服务器没收到 APK 的请求。
 
 下载：
 - `'download verifies and becomes ready; without permission it is needsPermission'`：两种 `canInstall` 各跑一遍；`rapp-0.0.2.apk` 在，`.part` 不在。
@@ -836,7 +920,7 @@ git commit -m "feat(android): App 内更新的模型：查、下、验、装，�
   - 改 `settings:` 和 `localBadge`（约 432–455 行）。
 - Modify: `gui/lib/main_mobile.dart`
   - 加可选参数 `AndroidUpdate Function(DataDir data, MobilePaths paths)? update`。
-  - 建好后 `start()`，挂上 `AppLifecycleListener(onResume: u.resumed)`，传给 `MainWindow`。
+  - 建好后 `unawaited(u.start())`：不等它，`runApp` 照常走（检查最多要等 10 s 的连接超时）。再挂上 `AppLifecycleListener(onResume: u.resumed)`，传给 `MainWindow`。`start()` 没做完时来的 `resumed()` 由 Task 5 自己挡掉。
 - Modify: `gui/lib/main_android.dart`
   - 传 `update: (data, paths) => AndroidUpdate(channel: channel, cacheDir: (paths as AndroidPaths).cache, stateFile: '${data.localDir}/android-update.json')`。
 - Test: `gui/test/pages/android_update_section_test.dart`、`gui/test/ui/main_window_test.dart`
@@ -853,7 +937,7 @@ git commit -m "feat(android): App 内更新的模型：查、下、验、装，�
     - `settings:`：`androidUpdate != null` 时是 `AndroidUpdateSection`；否则走原来的分支。
     - `localBadge:`：`caps.onlineUpdate && updateBadge(...) || (widget.androidUpdate?.badge ?? false)`。
     - 包它的 `ListenableBuilder` 改成 `Listenable.merge([widget.monitor, widget.androidUpdate])`。
-  - `caps.onlineUpdate` 在安卓上仍然是 `false`（`platform_caps_test.dart:14` 不改）。
+  - `caps.onlineUpdate` 在安卓上仍然是 `false`（`platform_caps_test.dart` 第 36–39 行的 `'android caps'` 不改）。
 
 - [ ] **Step 1: 先写测试**
 
@@ -864,7 +948,7 @@ git commit -m "feat(android): App 内更新的模型：查、下、验、装，�
 - `'the note shows under 更新 and 安装, not under 检查更新'`：available、ready 时 `find.text(androidInstallNote)` 找到一个；idle 时找不到。
 - `'no 自动安装 anywhere'`：所有状态下 `find.textContaining('自动')` 都找不到。
 
-`gui/test/ui/main_window_test.dart`（挨着 iOS 那组，换 `caps` 为 `PlatformCaps.of('android')`）：
+`gui/test/ui/main_window_test.dart`（挨着 iOS 那组，换 `caps` 为 `PlatformCaps.forOs('android')`，照那组先存旧值、`tearDown` 还回去）：
 - `'android: 全局设置 has 版本与升级, and 本机 lights for a new version'`：
   - 传入的 `androidUpdate` 先 `debugSetStatus(available)`；
   - `tester.widget<SidePanel>(find.byType(SidePanel)).settings` 是 `AndroidUpdateSection`；
@@ -901,7 +985,7 @@ Run: 同上，再加 `~/development/flutter/bin/flutter analyze`。Expected: 全
 1. 卸载，装 `p3-v1.apk`，起。
 2. 写钩子：`"$adb" -s emulator-5556 shell "run-as com.rapphub.rapp sh -c 'echo http://127.0.0.1:8765/latest.json > files/rapp-update-test'"`。
 3. 重开：`am force-stop`，再 `am start`。
-4. 侧边面板「全局设置」：应该是 `当前 0.0.1 · 有新版本 0.0.2（…MB）` 加「更新」，下面有那一行小字，「本机」有红点。点击用 `uiautomator dump` 找坐标。
+4. 侧边面板「全局设置」：应该是 `当前 0.0.1 · 有新版本 0.0.2（…MB）` 加「更新」，下面有那一行小字，「本机」有红点。不用点「检查更新」：重开时 `start()` 不看 20 小时、总会查一次（第 1 步那次已经查过真地址也一样）。服务器日志里有一条 `GET /latest.json`。点击用 `uiautomator dump` 找坐标。
 5. 只看到这里就行，整条路在 Task 9 走。
 6. 截图放 scratchpad。
 
@@ -933,7 +1017,7 @@ git commit -m "feat(android): 全局设置里的「版本与升级」，有新�
 
 - 第 3 步改成两句：
   - 先 `scripts/build-android.sh release`，出 `dist/rapp-<版本>-android-arm64.apk`，它会打印 sha256 和大小。编不过、或者没有密钥，就是门禁失败：停下来报告用户。
-  - 再 `scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 的 latest.json）。`package-macos.sh` 会先清空 `dist/`，APK 它自己先拷到一边。
+  - 再 `scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 的 latest.json）。它一开始就核对 APK 的文件名、版本名和构建号是不是和 pubspec 一致，对不上就停下、不打包（测试包、上一版的包都过不去）；对上了，先把 APK 拷到一边，再清空 `dist/`。
 - 第 4 步：上传的资源里加上 APK。核对 digest 时，APK 的值和 `plutil -extract assets.android-arm64.sha256 raw -o - dist/latest.json` 对一遍。
 - 「只影响 Linux」「只影响 Windows」那两条各加半句：也就不出 APK。
 - 新加一条：只影响安卓的改动（`gui/android/`、`rust/android-ffi/`、`scripts/build-android.sh`）也照常发一个完整的补丁版本，macOS 包照打。只有一份清单、一条流程，代价是 macOS 用户收到一次内容没变的更新。
@@ -945,9 +1029,10 @@ git commit -m "feat(android): 全局设置里的「版本与升级」，有新�
 安装表在 iPhone Duo 那一行前面加一行。
 - `README.zh-CN.md`：
   ```
-  | 安卓平板 · Android 14 及以上 · arm64 | 在发布页下载 `rapp-<版本>-android-arm64.apk`，点开安装。第一次装时，系统会要你给浏览器或文件管理器打开「允许安装未知应用」，打开后返回继续。以后在「全局设置 › 版本与升级」里更新；第一次更新也要给 rApp 打开同一项。装完 rApp 会回到桌面，再点一下打开。 |
+  | 安卓平板 · Android 14 及以上 · arm64 | 在发布页下载 `rapp-<版本>-android-arm64.apk`，点开安装。第一次装时，系统会带你去「安装未知应用」（荣耀上叫「安装外部来源应用」），给浏览器或文件管理器打开，再返回继续。以后在「全局设置 › 版本与升级」里更新；第一次更新也要在同一页给 rApp 打开。装完 rApp 会回到桌面，再点一下打开。 |
   ```
-- `README.md` 写意思一样的英文。界面上的词照写中文，后面括号里写英文意思：「允许安装未知应用」(Install unknown apps)、「全局设置 › 版本与升级」。
+- 设置页的名字：原生安卓的页名是「安装未知应用」（英文 Install unknown apps），荣耀上叫「安装外部来源应用」。README 写通用的那个，括号里补荣耀的叫法，和待办第 10 条的说法对得上。
+- `README.md` 写意思一样的英文。界面上的词照写中文，后面括号里写英文意思：「安装未知应用」(Install unknown apps; on Honor 「安装外部来源应用」)、「全局设置 › 版本与升级」。
 - `website/README.md`：把「There is currently no Windows package.」换成「There is currently no Windows package. The Android tablet package, `rapp-<version>-android-arm64.apk` (Android 14+, arm64), gets its own row; it is never the main download, which only offers desktop systems.」
 
 - [ ] **Step 3: 提交文档**
@@ -965,11 +1050,16 @@ git commit -m "docs: 发版步骤带上安卓 APK，README 写安卓平板怎么
   - 状态写成做出来的九个：`idle`、`checking`、`upToDate`、`available`、`downloading`、`needsPermission`、`ready`、`installing`、`failed`。
   - 表里补三行：「正在安装 y | 安装」「检查失败 | 重试」「当前 x · 已是最新 | 检查更新」。
   - 第 7 步的小字写成最终文案 `androidInstallNote`。
-  - `main_window.dart:391` 改成现在的行号。
+  - `main_window.dart:391` 改成现在的行号（`settings:` 现在在第 432 行左右，实施时再看一眼）。
   - 补一句：没装成，下次启动也清状态、删包。
+  - 第 1 步补：启动时也查一次，不看 20 小时（重开后新版本和红点马上回来）；20 小时只管回前台。
+  - 补一句：「更新」和「重试」都先重读一次清单，再按新读到的大小和哈希下（release 的资源重传过也不会一直「校验不对」）。
 - §13.4：用法补 `--build-name`、`--build-number`（只给测试包用），补 `RAPP_ANDROID_KEY_PROPS`、`android-keygen.sh`，补 `apksigner` 和 `zipalign -P 16` 两项核对。
-- §13.5：在末尾加一句「已在 P3 落进 `CLAUDE.md`」。
-- §14.5：补一句验收怎么做（调试对走 App 内更新，正式对用 `adb install -r`），理由见本计划「已定」第 1 条。
+- §13.5：
+  - 第一条「第 3 步之后加：…」改成「第 3 步先出 APK（`scripts/build-android.sh release`；编不过就是门禁失败，停下来报告），再把它交给 `package-macos.sh`」。和 §13.1「先出 APK，再打 macOS 包」、和 `CLAUDE.md` 的写法一致。
+  - 标题里的「（P3 落地时改 `CLAUDE.md`，现在不改）」改成「（已在 P3 落进 `CLAUDE.md`）」，末尾也加这一句。
+- §14.5：补一句验收怎么做（调试对走 App 内更新，正式对用 `adb install -r`），理由见本计划「已定」第 1 条；正式包的 App 内更新第一次在实机上看（待办「第一次从正式包 App 内更新」）。同一节里「含「允许安装未知应用」那一步」改成「含「安装未知应用」（荣耀上叫「安装外部来源应用」）那一步」，和 README 一致。
+- §13.3：「这件事在 P3 生成密钥时当面提醒用户」后面补「已提醒（2026-11-28，用户答「现在生成，我之后另存」），待办里留「另存签名密钥」」。
 
 ```bash
 git add docs/superpowers/specs/2026-11-27-rapp-android-tablet-design.md
@@ -987,15 +1077,11 @@ git commit -m "docs(spec): 安卓 P3 按做出来的改规格"
 - [ ] **Step 1: 先确认还没有密钥**
 
 Run: `ls -la ~/.rapp/android-release.jks ~/.rapp/android-release.properties 2>&1 | /usr/bin/grep -c 'No such file'`
-Expected: `2`。不是 2 就不生成，告诉用户已经有了，问要不要用现有的；`android-keygen.sh` 本来也拒绝覆盖。
+Expected: `2`。不是 2 就不生成、也不问用户：用现有的那把（`android-keygen.sh` 本来也拒绝覆盖），跳过第 3 步，指纹从 Task 9 第 10 项的 `apksigner verify --print-certs` 读，回报里写明「用的是已有的密钥」。
 
-- [ ] **Step 2: 用 AskUserQuestion 告诉用户（第 1/1 件，中文）**
+- [ ] **Step 2: 不再问用户**
 
-问题：「要生成安卓发版密钥了。这把密钥丢了，之后的版本就装不上去，所有用户只能卸载重装、数据全丢。生成后请把 `~/.rapp/android-release.jks` 和 `~/.rapp/android-release.properties` 两个文件另存一份到这台 Mac 以外的地方（比如密码管理器、加密的移动硬盘）。口令只在 properties 文件里，我不会打印它。现在生成吗？」
-
-选项：
-- 「现在生成，我会另存」
-- 「先不生成」：Task 9 只做 A 组，B 组记成 BLOCKED，待办里写一行
+另存的提醒已经说过，用户答的是「现在生成，我之后另存」（SDD 记录 progress.md）。这一步不发 AskUserQuestion，直接做第 3 步。「之后另存」由 Task 9 第 2 步写进待办的「另存签名密钥」一条跟着。
 
 - [ ] **Step 3: 生成**
 
@@ -1006,7 +1092,7 @@ Expected: 输出只有两个路径、一行 `SHA256: …` 和那句另存提醒�
 
 - [ ] **Step 4: 把结果告诉用户**
 
-告诉用户这三样：两个路径、证书指纹、「请现在另存」。不打印口令，不 `cat` properties 文件。指纹写进待办「安卓平板」，用来以后核对另存的那份是不是同一把。
+在控制方的回报里写这三样：两个路径、证书指纹、「记得另存」。这是告知，不是提问，不等用户回答。不打印口令，不 `cat` properties 文件。指纹记下来，Task 9 第 2 步写进待办「另存签名密钥」那一条，用来以后核对另存的那份是不是同一把。
 
 ---
 
@@ -1019,7 +1105,7 @@ Expected: 输出只有两个路径、一行 `SHA256: …` 和那句另存提醒�
 
 **Interfaces:**
 - Consumes：Task 1–8 的全部。
-- Produces：验收记录；待办里一行「P3 验收过，未合」；不合并。
+- Produces：验收记录；待办里一行「P3 验收过，未合」和一条「另存签名密钥」；不合并。
 
 两组，34 和 36 各做一遍。这个验收不开会话，不用 relay、不用 Mac 会话，所以不需要占位会话。
 
@@ -1036,11 +1122,11 @@ Expected: 输出只有两个路径、一行 `SHA256: …` 和那句另存提醒�
 
 | # | 做法 | 过的标准 |
 |---|---|---|
-| 1 | A：卸载，`install p3-v1.apk`，起；记下 id 的哈希，写标记文件。侧边面板「全局设置」 | 有「版本与升级」，一行 `当前 0.0.1`，按钮「检查更新」；整页没有「自动」字样 |
-| 2 | A：服务器上的 `latest.json` 换成不带安卓项的（`write_manifest` 只给前 7 个参数）；写钩子（Task 6 第 5 步），重开 | 启动时自己查了一次（服务器日志一条 `GET /latest.json`）；`当前 0.0.1 · 已是最新`；没有红点 |
-| 3 | A：清单换成带安卓项、但 sha256 是 64 个 `0`；点「检查更新」→「更新」 | 先 `有新版本 0.0.2（…MB）`、红点亮，下载时 `正在下载 0.0.2 · N%`；完了 `校验不对` 加「重试」；`run-as … ls cache/update` 是空的；`logcat -d -s rapp:I` 里没有 `install: start`；`dumpsys window \| /usr/bin/grep mCurrentFocus` 还是 `com.rapphub.rapp`；`dumpsys package com.rapphub.rapp \| /usr/bin/grep versionCode` 还是 9001 |
-| 4 | A：取消。服务器换成 scratchpad 里一个慢服务：Python 写的，每 64 KB 停 50 ms，同一端口。清单改回正确的哈希；「重试」→ 下载中点「取消」 | 回到 `有新版本 0.0.2（…MB）`；`cache/update` 是空的。验完换回普通的 `http.server` |
-| 5 | A：「更新」，下完 | `需要允许 rApp 安装应用` 加「去设置」，下面一段小字是 `androidInstallNote` 原文 |
+| 1 | A：卸载，`install p3-v1.apk`，起；记下 id 的哈希，写标记文件。侧边面板「全局设置」 | 有「版本与升级」。启动时已经查过一次真地址（还没写钩子），所以是 `当前 0.0.1 · 已是最新` 加「检查更新」（真 `latest.json` 没有安卓项），或者 `检查失败` 加「重试」（模拟器连不上 GitHub），记下是哪种，两种都算过；整页没有「自动」字样 |
+| 2 | A：服务器上的 `latest.json` 换成不带安卓项的（`write_manifest` 只给前 7 个参数）；写钩子（Task 6 第 5 步），重开 | 启动时自己查了一次，不看第 1 项刚查过（服务器日志一条 `GET /latest.json`）；`当前 0.0.1 · 已是最新`；没有红点 |
+| 3 | A：清单换成带安卓项、但 sha256 是 64 个 `0`；点「检查更新」→「更新」 | 先 `有新版本 0.0.2（…MB）`、红点亮；点「更新」时服务器先多一条 `GET /latest.json`（重读清单，还是那份错的），再下载，下载时 `正在下载 0.0.2 · N%`；完了 `校验不对` 加「重试」；`run-as … ls cache/update` 是空的；`logcat -d -s rapp:I` 里没有 `install: start`；`dumpsys window \| /usr/bin/grep mCurrentFocus` 还是 `com.rapphub.rapp`；`dumpsys package com.rapphub.rapp \| /usr/bin/grep versionCode` 还是 9001 |
+| 4 | A：取消。服务器换成 scratchpad 里一个慢服务：Python 写的，每 64 KB 停 50 ms，同一端口、同一个目录（清单也由它给）。清单改回正确的哈希；「重试」→ 下载中点「取消」 | 「重试」先重读清单（服务器日志多一条 `GET /latest.json`），拿到正确的哈希才开始下；取消后回到 `有新版本 0.0.2（…MB）`；`cache/update` 是空的。验完换回普通的 `http.server` |
+| 5 | A：「更新」，下完 | 又重读一次清单；`需要允许 rApp 安装应用` 加「去设置」，下面一段小字是 `androidInstallNote` 原文 |
 | 6 | A：「去设置」→ 系统页 `Install unknown apps`，打开 `Allow from this source` →`input keyevent BACK` | 自己接着装：系统框 `Do you want to update this app?`；这时 `run-as … cat files/rapp/local/android-update.json \| jq -c .installing` 是 `{"version":"0.0.2","from_code":9001}`；logcat 有 `install: start` |
 | 7 | A：先点 `CANCEL` | 回到 `0.0.2 已下载` 加「安装」；`cache/update` 里有 `rapp-0.0.2.apk`；`installing` 没了；logcat 有 `install: status 3` |
 | 8 | A：「安装」→ `UPDATE` | 2 s 后 `pidof com.rapphub.rapp` 是空的；回到桌面；versionCode 9002 |
@@ -1061,11 +1147,12 @@ Expected: 输出只有两个路径、一行 `SHA256: …` 和那句另存提醒�
    - `git -C /Users/bruce/git/rapp merge-base --is-ancestor feat/android-p2 main && echo p2-in-main || echo p2-not-in-main`
 2. 跑 Global Constraints 里的整套 Mac 门禁，再跑三套脚本测试。
 3. `tasks/todo.md`「安卓平板」：
-   - 加一行「P3 验收过，未合（等 P1a、P1b、P2 进 main）。feat/android-p3 @ <`git rev-parse --short HEAD`>。模拟器 34、36 验收结果：…」，第 8、11 项写实际看到的。
-   - 加一行发版密钥的指纹（Task 8）；没生成就写「发版密钥没生成，B 组 BLOCKED」。
+   - 加一行「P3 验收过，未合（等 P1a、P1b、P2 进 main）。feat/android-p3 @ <`git rev-parse --short HEAD`>。模拟器 34、36 验收结果：…」，第 1、8、11 项写实际看到的。
+   - 加一条（不写口令）：`- [ ] 另存签名密钥：把 ~/.rapp/android-release.jks 和 ~/.rapp/android-release.properties 两个文件另存一份到这台 Mac 以外的地方（密码管理器、加密的移动硬盘）。这把密钥丢了，之后的安卓版本就装不上去，所有用户只能卸载重装、数据全丢。证书指纹 SHA-256 <Task 8 记下的指纹>，用来核对另存的那份是不是同一把。`
    - 整支审查小事里划掉「NDK 路径报错文字、模板里的 TODO；正式签名留到 P3」（Task 3 做了）。
    - 「会话回调改走 Dart 端口推迟到 P3」那一条不划，改成：「会话回调改走 Dart 端口：P3 不做，以后单独做。只在调试热重启时会中止，正式使用碰不到；要改的是 `rust/android-ffi` 和 `session_ffi.dart`，不在 P3 的文件里；更新时进程本来就被杀掉，碰不到它。规格 §6.2 不变，到时只在 `android-ffi` 里做，不动 `hub-ffi`」。
    - 加一行：「合并后第一个发版：发版 session 要先有 `~/.rapp/android-release.*`；README 和网站会多出安卓，第一次发出 APK 时看一眼下载页那一行」。
+   - 「另存签名密钥」和这几行都写在「安卓平板」一节里，不写进顶上那个「未经实机验证（交给用户验收）」。
    - 提交 `docs(todo): 安卓 P3 模拟器验收`，`git add tasks/todo.md`。
 4. 不合并，不论第 1 步结果如何。三个都在 main 里时也不在本计划里合：告诉控制方可以合了，由它决定。
 
@@ -1076,18 +1163,18 @@ Expected: 输出只有两个路径、一行 `SHA256: …` 和那句另存提醒�
 ### Task 10: 实机清单写进待办
 
 **Files:**
-- Modify: `tasks/todo.md`（「未经实机验证」）
+- Modify: `tasks/todo.md`（「安卓平板」一节里的「未经实机验证」清单，约第 1744 行。不是顶上第 60 行那个同名的大标题，也不是别处的 `### 未经实机验证`）
 
 **Interfaces:**
 - Consumes：Task 9 验收过的包。
 - Produces：待办里的清单。
 
-- [ ] **Step 1: 改「未经实机验证」**
+- [ ] **Step 1: 改「安卓平板」一节里的「未经实机验证」清单**
 
-- 第 10 条：「先重新打开「安装外部来源应用」（P1 包里没有，等 P3）」改成「P3 包里有：在「全局设置 › 版本与升级」里点「更新」，第一次会带你去「安装外部来源应用」」。
-- 新加（编号接在后面，注明「P3」）：
-  - 23（P3）：正式包第一次从网页装：平板自带浏览器下载 `rapp-<版本>-android-arm64.apk`，给浏览器开「允许安装未知应用」，装上能起。README 里那一段字和实际看到的对得上。
-  - 24（P3）：从上一个正式包更新到新的正式包（发版后才有两个真版本）。荣耀的三层确认之后版本变新，数据还在；装完是回到桌面，还是 App 自己起来。
+- 第 10 条：「先重新打开「安装外部来源应用」（P1 包里没有，等 P3）」改成「P3 包里有：在「全局设置 › 版本与升级」里点「更新」，第一次会带你去「安装外部来源应用」（原生安卓叫「安装未知应用」）」。
+- 新加（编号接在 22 后面，注明「P3」）：
+  - 23（P3）：正式包第一次从网页装：平板自带浏览器下载 `rapp-<版本>-android-arm64.apk`，给浏览器开「安装外部来源应用」（README 里写的是「安装未知应用」，括号里是荣耀的叫法），装上能起。README 里那一段字和实际看到的对得上。
+  - 24（P3）：第一次从正式包 App 内更新：在「全局设置 › 版本与升级」里点「更新」，从上一个正式包更新到新的正式包（发版后才有两个真版本）。正式包的 App 内更新在模拟器上没走过（清单地址只有调试包能改，「已定」第 1 条），这是第一次。看：查、下、验、去设置开权限、荣耀的三层确认，之后版本变新，数据还在；装完是回到桌面，还是 App 自己起来。
   - 25（P3）：没设锁屏密码的机器上更新是什么样。
   - 26（P3）：国内网络下「检查更新」和下载的速度，失败时是「检查失败」还是「下载失败」。
 - 实体平板能连上时也不装包（用户没空）；只写「下一次装包带上 P3」。
@@ -1109,7 +1196,7 @@ git commit -m "docs(todo): 安卓 P3 实机清单"
 2. **`caps.onlineUpdate` 在安卓上保持 `false`。** 规格 §6.5 的注释说 P3 再开；但这个能力位的定义是「service 的版本与升级（`UpdateSection`）」，两处用法读的都是 `ServiceMonitor`。打开它在安卓上什么也不会多出来，反而误导人。安卓的更新器由 `main_android.dart` 传进 `MainWindow`。Task 7 改规格。
 3. **状态多两个。** 规格表里有「有新版本」和「下好了，还没有安装权限」两行，但 `UpdateInfo` 的状态名里没有，做成 `available`、`needsPermission`。表里没写的三行补上：「正在安装 y」（按钮留「安装」，系统框被划掉时还能再点）、「检查失败」（加「重试」）、「当前 x · 已是最新」（查过以后）。
 4. **成败靠 `versionCode` 判。** 清单里没有 `versionCode`，所以落盘的是 `from_code`（装之前的号），下次启动比 `>`。没装成也清状态、删包：下次检查照样会提示有新版本，不留着几十 MB。
-5. **`package-macos.sh` 会先清空 `dist/`。** 它先把 APK 拷到一边，再核对文件名、`versionName`、`versionCode` 都和 pubspec 一致。这样测试包、版本对不上的包都上不了 release。
+5. **`package-macos.sh` 会先清空 `dist/`。** 所以给了 APK 时，它一开始（清空 `dist/`、编 macOS 之前）就核对文件名、`versionName`、`versionCode` 都和 pubspec 一致，再把 APK 拷到一边，然后才清空。对不上马上停，不白编十分钟。这样测试包、版本对不上的包都上不了 release。不给 APK 时这些都不跑（`apk_checks_guarded` 测试看着）。
 6. **网站的主下载按钮只给桌面系统。** `detectOS` 对安卓仍是 `null`，安卓只在下面那一排出现。在安卓平板上打开页面时，主按钮显示「选择下载版本」，下面有「安卓」那一行。
 7. **会话回调改走 Dart 端口：P3 不做。** 理由：
    - 它不在 §14.5 的范围里；
@@ -1118,15 +1205,18 @@ git commit -m "docs(todo): 安卓 P3 实机清单"
    - 更新时进程本来就被系统杀掉；
    - 在第一个公开 APK 的计划里改 FFI，只添风险。
    Task 9 把待办那一条改成「P3 不做，以后单独做」。
-8. **密钥。** Task 3 用 scratchpad 里一把一次性密钥测签名；真密钥只在 Task 8 由控制方生成，先告诉用户要另存。生成用仓库里的 `scripts/android-keygen.sh`，两处共用：口令随机，只进 properties 文件，600 权限，不进参数、不打印。
-9. **README 里的「允许安装未知应用」。** 第一次装是给浏览器或文件管理器开，第一次更新是给 rApp 开，两处都写。
+8. **密钥。** Task 3 用 scratchpad 里一把一次性密钥测签名；真密钥只在 Task 8 由控制方生成。另存的提醒已经问过，用户答「现在生成，我之后另存」，Task 8 不再问；Task 9 在待办里留一条「另存签名密钥」（两个文件在哪、为什么要紧、指纹，不写口令）。生成用仓库里的 `scripts/android-keygen.sh`，两处共用：口令随机，只进 properties 文件，600 权限，不进参数、不打印。
+9. **README 里的「安装未知应用」。** 原生安卓的页名是「安装未知应用」，荣耀上叫「安装外部来源应用」，README 写前者、括号里补后者。第一次装是给浏览器或文件管理器开，第一次更新是给 rApp 开，两处都写。
 10. **`isNewerVersion`。** 安卓复用 macOS 的版本比较：只改名，不改逻辑，`update.dart` 的测试原样过。
+11. **启动总查一次；「更新」「重试」先重读清单。**
+   - `start()` 不看 `checked_at`：只靠 20 小时的话，重开（或被系统杀掉）以后，已经查到的新版本和红点要等将近一天才回来。20 小时只管回前台；`start()` 没做完时的 `resumed()` 什么都不做，免得叠成两次请求。
+   - 「更新」和「重试」都先重读清单，再按新读到的大小和哈希下：release 资源重传过、或者上一份清单本来就错，不会一直卡在「校验不对」。重读后没有更新就停在「已是最新」，不下。Task 7 把这两条补进规格 §13.2。
 
 ## Self-review（写完后自查，已就地改过）
 
 - **规格覆盖：**
   - §13.1：APK 资源、`write_manifest`、`package-macos.sh` 的参数 → Task 1；网站一行 → Task 2；没有安卓项时显示「已是最新」→ Task 5 的测试、Task 9 第 2、11 项。versionName 和 versionCode 来自 pubspec → Task 1 的 `apk_badging_check`。
-  - §13.2：表里每个状态 → Task 5 的 `androidUpdateView` 测试和 Task 6；第 1 步（20 小时、手动）、第 2 步（点了才下、进度、取消）、第 3 步（大小和哈希）、第 4 步（落盘、下次启动判、接收器、`abandon`、后台线程）、第 5 步（权限、回来接着装）、第 6 步（不看会话）、第 7 步（小字）→ Task 4、5、6、9。
+  - §13.2：表里每个状态 → Task 5 的 `androidUpdateView` 测试和 Task 6；第 1 步（启动总查一次、回前台 20 小时、手动；「已定」第 11 条）、「更新」「重试」先重读清单（「已定」第 11 条）、第 2 步（点了才下、进度、取消）、第 3 步（大小和哈希）、第 4 步（落盘、下次启动判、接收器、`abandon`、后台线程）、第 5 步（权限、回来接着装）、第 6 步（不看会话）、第 7 步（小字）→ Task 4、5、6、9。
   - §13.3 → Task 3、8；§13.4 → Task 3；§13.5 → Task 7。
   - §14.5 的两条验收 → Task 9 第 3 项（哈希不对）、第 9、13 项（数据还在）。
   - §14.6 第 7、10 条 → Task 10。
@@ -1140,11 +1230,12 @@ git commit -m "docs(todo): 安卓 P3 实机清单"
   - `MainWindow` 不传 `androidUpdate` 时不变，iOS 那条测试原样过；
   - `rust/update` 只加测试。
 - **类型一致：** 下面这些名字在各任务里写法一致：
-  - Task 1：`apk_asset_check`、`apk_badging_check`、`APK_STASH`；
+  - Task 1：`apk_asset_check`、`apk_badging_check`、`APK_ARG`、`APK_STASH`、`APK_OUT`，测试 `apk_copied_before_wipe`、`apk_checks_guarded`、`manifest_no_android`；
   - Task 3：`RAPP_ANDROID_KEY_PROPS`、`android-keygen.sh`、`test-build-android.sh`；
-  - Task 4：`installApk`、`canInstall`、`openInstallSettings`、`versionCode`、`updateTestUrl`、`installResults`、`InstallResult`、`InstallOutcome`、logcat 的 `install: start`；
+  - Task 4：`Installer.inUpdateDir`、logcat 的 `install: path check ok`、`installApk`、`canInstall`、`openInstallSettings`、`versionCode`、`updateTestUrl`、`installResults`、`InstallResult`、`InstallOutcome`、logcat 的 `install: start`；
   - Task 5：`AndroidUpdate`、`AndroidUpdateStatus`、`AndroidUpdateState`、`AndroidUpdateFailure`、`AndroidUpdateAction`、`androidUpdateView`、`androidInstallNote`、`androidManifestUrl`、`parseAndroidManifest`、`isNewerVersion`、`debugSetStatus`；
-  - Task 6：`AndroidUpdateSection`、`MainWindow.androidUpdate`、`mainMobile(update:)`。
+  - Task 6：`AndroidUpdateSection`、`MainWindow.androidUpdate`、`mainMobile(update:)`、`PlatformCaps.forOs('android')`；
+  - Task 9/10 的待办：「另存签名密钥」「第一次从正式包 App 内更新」。
 - **秘密：**
   - 口令只在 properties 文件里：keytool 走 `:env`，测试只做比较；
   - 计划里不写任何口令、relay、密钥或序列号；
