@@ -40,7 +40,19 @@ import 'top_bar.dart';
 import 'wait_card.dart';
 
 /// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
-Future<void> Function(String dir)? _folderOpener() => caps.opensFolders ? _openFolder : null;
+Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.opensFolders
+    ? (dir) async {
+        try {
+          await _openFolder(dir);
+        } catch (e) {
+          // A failed share (the zip could not be made, no such folder) is shown, not left as an uncaught error.
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('打不开这个文件夹')));
+          }
+          debugPrint('rapp: open folder failed: ${e.runtimeType}');
+        }
+      }
+    : null;
 
 /// iOS / Android: the share sheet (no file manager to open a folder in).
 Future<void> _openFolder(String dir) async {
@@ -193,7 +205,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       model: _log!,
       devices: [for (final h in hosts) (h.id, label(h.id), state.probes[h.id]?.lamp ?? Lamp.connecting)],
       onBack: state.closeLogs,
-      openFolder: _folderOpener(),
+      openFolder: _folderOpener(context),
       logDir: widget.monitor?.status?.logDir ?? '${state.data.root}/logs',
       top: widget.debugPanel,
     );
@@ -272,14 +284,14 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener()),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),
       ),
       ListenableBuilder(
         listenable: m,
         builder: (context, _) => AccessLogSection(
           load: m.history,
           logDir: m.status?.logDir,
-          openFolder: _folderOpener(),
+          openFolder: _folderOpener(context),
           reload: m,
           limit: 5,
           onMore: state.hub == null ? null : state.openLogs,
@@ -302,12 +314,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener()),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),
       ),
       AccessLogSection(
         load: () async => const <Map<String, dynamic>>[],
         logDir: '${state.data.root}/logs',
-        openFolder: _folderOpener(),
+        openFolder: _folderOpener(context),
         limit: 5,
         onMore: state.hub == null ? null : state.openLogs,
       ),

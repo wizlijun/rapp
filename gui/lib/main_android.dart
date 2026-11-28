@@ -22,9 +22,9 @@ Future<void> mainAndroid() async {
   mobileChannel = channel; // shared code uses rapp/android from here on
   final frames = CountingFrameSink();
   final keyLog = KeyLog()..install();
-  // Asked before anything else; the whole answer is capped so a cold start never waits long for it.
+  // Asked before anything else; the whole answer is capped at 3 s so a cold start never waits long for it; a late answer counts as unavailable.
   final voice = voiceAvailable()
-      .timeout(const Duration(seconds: 12), onTimeout: () {
+      .timeout(const Duration(seconds: 3), onTimeout: () {
         debugPrint('rapp: speech available: timed out, off for this run');
         return false;
       })
