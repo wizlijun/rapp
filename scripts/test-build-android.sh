@@ -47,6 +47,28 @@ no_ndk() {
     [ "$rc" = 1 ] && [[ $err == *找不到\ NDK* ]] && [ ! -e "$T/cargo-ran" ]
 }
 check "missing NDK is a clear message" no_ndk
+# fake JDKs: <dir>/bin/java prints a `java -version` banner for the given major
+fake_jdk() {
+    mkdir -p "$1/bin"
+    printf '#!/bin/sh\necho '\''openjdk version "%s" 2026-09-15'\'' >&2\n' "$2" >"$1/bin/java"
+    chmod +x "$1/bin/java"
+}
+fake_jdk "$T/jdk27" 27
+fake_jdk "$T/jdk21" 21.0.9
+jdk_too_new() {
+    local err rc=0
+    rm -f "$T/cargo-ran"
+    err=$(JAVA_HOME=$T/jdk27 RAPP_JDK21=$T/nojdk21 CARGO=$T/cargo bash scripts/build-android.sh debug 2>&1 >/dev/null) || rc=$?
+    [ "$rc" = 1 ] && [[ $err == *"JDK 27 太新，AGP 要 17–21"* ]] && [ ! -e "$T/cargo-ran" ]
+}
+check "JDK 27 without openjdk@21 is a clear message" jdk_too_new
+jdk_switch() {
+    local err rc=0
+    rm -f "$T/cargo-ran"
+    err=$(JAVA_HOME=$T/jdk27 RAPP_JDK21=$T/jdk21 ANDROID_NDK_HOME=$T/nondk CARGO=$T/cargo bash scripts/build-android.sh debug 2>&1 >/dev/null) || rc=$?
+    [ "$rc" = 1 ] && [[ $err == *"这次改用 $T/jdk21"* ]] && [[ $err != *太新* ]] && [[ $err == *找不到\ NDK* ]]
+}
+check "JDK 27 with openjdk@21 present switches to 21" jdk_switch
 keygen() {
     local out pw
     out=$(bash scripts/android-keygen.sh "$T/k") || return 1

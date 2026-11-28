@@ -54,8 +54,27 @@ if [ -n "$serial" ] && [ ! -x "$adb" ]; then
 fi
 
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$sdk/ndk/28.2.13676358}"
-if [ -z "${JAVA_HOME:-}" ]; then
-  export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
+# AGP needs JDK 17–21; a newer JAVA_HOME (Homebrew's openjdk is 27 here) fails deep in Gradle.
+jdk21="${RAPP_JDK21:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}"
+java_major() { "$1/bin/java" -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -1; }
+export JAVA_HOME="${JAVA_HOME:-$jdk21}"
+jv="$( [ -x "$JAVA_HOME/bin/java" ] && java_major "$JAVA_HOME" || true)"
+if [ -n "$jv" ] && [ "$jv" -gt 21 ] && [ -x "$jdk21/bin/java" ]; then
+  echo "JAVA_HOME 是 JDK ${jv}，AGP 要 17–21，这次改用 ${jdk21}" >&2
+  export JAVA_HOME="$jdk21"
+  jv="$(java_major "$JAVA_HOME" || true)"
+fi
+if [ -z "$jv" ]; then
+  echo "找不到 JDK：${JAVA_HOME}/bin/java（装 openjdk@21，或设 JAVA_HOME）" >&2
+  exit 1
+fi
+if [ "$jv" -gt 21 ]; then
+  echo "JDK ${jv} 太新，AGP 要 17–21（设 JAVA_HOME 为 openjdk@21）" >&2
+  exit 1
+fi
+if [ "$jv" -lt 17 ]; then
+  echo "JDK ${jv} 太旧，AGP 要 17–21（设 JAVA_HOME 为 openjdk@21）" >&2
+  exit 1
 fi
 export PATH="$JAVA_HOME/bin:$PATH"
 cargo="${CARGO:-$HOME/.cargo/bin/cargo}"
