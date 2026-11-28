@@ -42,6 +42,8 @@ pub(crate) struct HubPorts {
     told: Mutex<Option<Vec<Value>>>,
     /// What kind each device's shares said they were, by (device, port).
     kinds: Mutex<HashMap<(String, u16), String>>,
+    /// The hub's pause, with `quiet_paused`: no connection is carried while paused.
+    quiet: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 /// The table as told in the `ports` event: each map with its `kind` when the device's share list
@@ -68,6 +70,9 @@ impl Carrier for HubPorts {
     }
 
     async fn open(&self, id: &str, port: u16) -> Result<Pipe, String> {
+        if self.quiet.as_ref().is_some_and(|q| *q.borrow()) {
+            return Err("in the background".into());
+        }
         let s = rapp_conn::settings::load(&self.home);
         let way = Way { out: &self.out, home: &self.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
         rapp_ports::open(&way, id, port).await.map(|(pipe, _)| pipe).map_err(|e| e.as_str().to_string())
@@ -92,6 +97,7 @@ pub(crate) fn start(hub: &Arc<Hub>, (first, count): (u16, u16)) -> Arc<HubPorts>
         dead: Notify::new(),
         told: Default::default(),
         kinds: Default::default(),
+        quiet: hub.quiet_paused.then(|| hub.pause_watch()),
     });
     let known = rapp_ports::known_ids(&ports.home);
     ports.taken(ports.maps.start(known.as_deref(), &ports.serve()));
@@ -102,6 +108,11 @@ impl HubPorts {
     /// Ask every device now (the host list changed).
     pub(crate) fn poke(&self) {
         self.poke.notify_one();
+    }
+
+    /// Closes the connections to the devices (the app went to the background); the listeners stay.
+    pub(crate) fn hush(&self) {
+        self.out.close();
     }
 
     /// Stops listening (the hub exits); the table and the file stay.
@@ -225,11 +236,14 @@ pub(crate) async fn run(hub: Arc<Hub>, ports: Arc<HubPorts>) {
     let mut tick = interval(ASK_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut wake = hub.net.wake.subscribe();
+    let mut pause = hub.pause_watch();
     let mut backoff = Backoff::default();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = ports.poke.notified() => {}
+            // The app came back: ask now, not at the end of the minute.
+            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => tick.reset(),
             _ = wake.changed() => {
                 // Connections being carried move to the new socket with the endpoint.
                 ports.relisten().await;
@@ -241,6 +255,9 @@ pub(crate) async fn run(hub: Arc<Hub>, ports: Arc<HubPorts>) {
                 // A listener ending says nothing about the devices' shares: no ask.
                 continue;
             }
+        }
+        if hub.quiet() {
+            continue;
         }
         ports.ask_all().await;
         ports.tell(&hub).await;

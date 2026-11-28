@@ -32,13 +32,16 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last: HashMap<String, bool> = HashMap::new();
     let mut wake = hub.net.wake.subscribe();
+    let mut pause = hub.pause_watch();
     loop {
-        // The network changed (`Hub::rebind`): a round now, and the next one `every` after it.
+        // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
+        // `every` after it.
         tokio::select! {
             _ = tick.tick() => {}
             _ = wake.changed() => tick.reset(),
+            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => tick.reset(),
         }
-        if hub.presence_paused.load(std::sync::atomic::Ordering::Relaxed) {
+        if hub.paused() {
             continue;
         }
         let hosts = hub.hosts.all();

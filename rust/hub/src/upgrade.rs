@@ -139,6 +139,9 @@ pub(crate) async fn run(hub: Arc<Hub>) {
     let mut addrs = local_addrs();
     loop {
         tick.tick().await;
+        if hub.quiet() {
+            continue;
+        }
         let now = local_addrs();
         if now != addrs {
             addrs = now;

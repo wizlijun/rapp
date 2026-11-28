@@ -8,6 +8,7 @@ mod hosts;
 mod labels;
 mod link;
 mod netmon;
+mod pause;
 mod ports;
 mod presence;
 mod services;
@@ -26,7 +27,7 @@ use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 pub use upgrade::UpgradeTimes;
@@ -54,6 +55,10 @@ pub struct Opts {
     /// The local ports of other devices' shares, listened on by this hub (first, how many): an
     /// app with no service (iOS). None: the service on this machine has them (a PC).
     pub map_ports: Option<(u16, u16)>,
+    /// While `presence` is paused (the app is in the background), the hub holds no connection and
+    /// dials none (Android spec §2.3): every loop waits, the cached links, the relay and the share
+    /// connections are closed, and the host watches stop. Off: only the presence probe skips its ticks.
+    pub quiet_paused: bool,
 }
 
 /// One open session. `tx` is the writer of the client's stdin (None once closed).
@@ -108,8 +113,9 @@ pub(crate) struct Hub {
     embed_only: bool,
     log_dir: Option<PathBuf>,
     dual_stack: bool,
-    /// `presence` with `paused`: the probe skips its ticks.
-    presence_paused: AtomicBool,
+    /// `presence` with `paused`: the probe skips its ticks (and, with `quiet_paused`, all goes quiet).
+    paused: tokio::sync::watch::Sender<bool>,
+    quiet_paused: bool,
     /// One terminal-session watch per online host.
     terms: terms::Watches,
     /// host id → its `watch_labels`.
@@ -159,7 +165,8 @@ where
         embed_only: opts.embed_only,
         log_dir: opts.log_dir,
         dual_stack: opts.dual_stack,
-        presence_paused: AtomicBool::new(false),
+        paused: tokio::sync::watch::channel(false).0,
+        quiet_paused: opts.quiet_paused,
         terms: Default::default(),
         labels: Default::default(),
         load: Default::default(),
@@ -430,7 +437,7 @@ impl Hub {
             }
             Some("presence") => {
                 let paused = v.get("paused").and_then(Value::as_bool).context("missing paused")?;
-                self.presence_paused.store(paused, Ordering::Relaxed);
+                self.set_paused(paused);
                 return Ok(None);
             }
             Some("net") => self.net_event(),

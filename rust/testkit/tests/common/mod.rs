@@ -364,6 +364,7 @@ impl Hub {
             dual_stack: false,
             log_dir,
             map_ports,
+            quiet_paused: false,
         };
         let task = tokio::spawn(rapp_hub::run(opts, cmd_r, out_w));
         Hub { w: cmd_w, lines: BufReader::new(out_r).lines(), task, home: home.to_path_buf(), paths: Vec::new(), nets: Vec::new() }
