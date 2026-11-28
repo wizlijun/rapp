@@ -116,6 +116,10 @@ pub(crate) struct Hub {
     /// `presence` with `paused`: the probe skips its ticks (and, with `quiet_paused`, all goes quiet).
     paused: tokio::sync::watch::Sender<bool>,
     quiet_paused: bool,
+    /// Quiet and past the grace after the pause (`pause`): nothing dials, nothing stays connected.
+    hushed: tokio::sync::watch::Sender<bool>,
+    /// Bumped on each pause and resume, under this lock: a sweep acts only for the pause it was started by.
+    pause_epoch: Mutex<u64>,
     /// One terminal-session watch per online host.
     terms: terms::Watches,
     /// host id → its `watch_labels`.
@@ -167,6 +171,8 @@ where
         dual_stack: opts.dual_stack,
         paused: tokio::sync::watch::channel(false).0,
         quiet_paused: opts.quiet_paused,
+        hushed: tokio::sync::watch::channel(false).0,
+        pause_epoch: Mutex::new(0),
         terms: Default::default(),
         labels: Default::default(),
         load: Default::default(),

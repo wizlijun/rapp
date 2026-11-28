@@ -160,7 +160,17 @@ impl HubPorts {
             asks.spawn(async move {
                 let s = rapp_conn::settings::load(&me.home);
                 let way = Way { out: &me.out, home: &me.home, relay: s.relay.as_deref(), key: s.key.as_ref() };
-                let got = tokio::time::timeout(ASK_WAIT, rapp_ports::shares_of(&way, &id)).await;
+                let ask = tokio::time::timeout(ASK_WAIT, rapp_ports::shares_of(&way, &id));
+                let mut pause = me.quiet.clone();
+                let got = match pause.as_mut() {
+                    // The app went to the background: given up, as if unanswered (the device keeps its maps).
+                    Some(p) => tokio::select! {
+                        biased;
+                        _ = p.wait_for(|on| *on) => return (id, None),
+                        r = ask => r,
+                    },
+                    None => ask.await,
+                };
                 (id, got.ok().and_then(Result::ok))
             });
         }
@@ -187,6 +197,9 @@ impl HubPorts {
             let wants = rapp_ports::wants(&items);
             self.maps.keep(&id, &wants.iter().map(|(port, _)| *port).collect::<Vec<u16>>());
             rapp_ports::ensure_all(&self.maps, &id, &wants, &avoid, &[], &serve).await;
+        }
+        if self.quiet.as_ref().is_some_and(|q| *q.borrow()) {
+            return; // cut short by the pause: not a round to tell of
         }
         self.log.event(Lvl::Info, "ports_asked", json!({"asked": hosts.len(), "answered": answered}));
     }

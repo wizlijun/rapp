@@ -8,6 +8,7 @@
 //! LAN is moved to the LAN when it answers (`upgrade`).
 
 use crate::hosts::Host;
+use crate::pause::is_background;
 use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
@@ -302,6 +303,10 @@ impl Hub {
     /// dialing, until the key (or the relay) is changed: the relay locks out a device that keeps
     /// trying a wrong key. This covers the user's requests and presence probes alike.
     pub(crate) async fn relay(&self) -> Result<Option<(RelayConn, Arc<Key>)>> {
+        self.unless_hushed(self.relay_now()).await
+    }
+
+    async fn relay_now(&self) -> Result<Option<(RelayConn, Arc<Key>)>> {
         let (home, identity) = self.at_home();
         let settings = rapp_conn::settings::load(&home);
         let (Some(addr), Some(key)) = (settings.relay, settings.key) else { return Ok(None) };
@@ -352,7 +357,8 @@ impl Hub {
         let (home, identity) = self.at_home();
         let settings = rapp_conn::settings::load(&home);
         let (Some(addr), Some(key)) = (settings.relay, settings.key) else { return Ok(None) };
-        Ok(Some(RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack).await?))
+        let dial = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack);
+        Ok(Some(self.unless_quiet(dial).await?))
     }
 
     /// Puts `new` (from `relay_fresh`) in place of `old` and closes `old`. False, and `new` is
@@ -446,7 +452,7 @@ impl Hub {
             Ok(None) => bail!("relay not set: add the host as id@ip"),
             // The dial says `relay unreachable: ...` itself, and a refused key is the relay's answer;
             // other failures (a wrong relay identity) get it.
-            Err(e) if is_relay_unreachable(&e) || refused_key(&e).is_some() => return Err(e),
+            Err(e) if is_relay_unreachable(&e) || refused_key(&e).is_some() || is_background(&e) => return Err(e),
             Err(e) => bail!("relay unreachable: {e:#}"),
         };
         match self.relay_connect(&relay, &host.id).await {
@@ -605,6 +611,10 @@ impl Hub {
     /// `add_host`: a host reached over `rapp/2` is saved with its fingerprint and no password; one
     /// that only the password gets into is saved the old way.
     pub(crate) async fn add_host(&self, host_ref: &str, password: Option<&str>) -> Result<Value> {
+        self.unless_away(self.add_host_now(host_ref, password)).await
+    }
+
+    async fn add_host_now(&self, host_ref: &str, password: Option<&str>) -> Result<Value> {
         let (id, addr) = split_host_ref(host_ref)?;
         let Some(addr) = addr else { return self.add_by_id(id).await };
         let sock: SocketAddr = addr.parse().with_context(|| format!("bad address {addr}"))?;
@@ -784,6 +794,11 @@ impl Hub {
     /// and schedules its LAN tries. False: nothing changed.
     fn put_link(&self, id: &str, link: Link, fits: impl FnOnce(Option<&Link>) -> bool) -> bool {
         let mut links = self.links.lock().unwrap();
+        if self.hushed() {
+            // Opened as the hub was hushed: nothing stays connected in the background.
+            link.close(b"background");
+            return false;
+        }
         if !cacheable(self.hosts.get(id).as_ref(), link.path()) || !fits(links.get(id)) {
             return false;
         }
@@ -818,6 +833,10 @@ impl Hub {
     /// only, tried quietly over `rapp/2`. A link only when the host answered as itself, with the
     /// fingerprint stored for it; `None` when no private address is known or none answered so.
     pub(crate) async fn try_lan(&self, host: &Host) -> Result<Option<Link>> {
+        self.unless_quiet(self.try_lan_now(host)).await
+    }
+
+    async fn try_lan_now(&self, host: &Host) -> Result<Option<Link>> {
         let mut lan = host.lan.clone();
         for a in self.relay_lan.lock().unwrap().get(&host.id).into_iter().flatten() {
             if !lan.contains(a) {
@@ -862,6 +881,10 @@ impl Hub {
     /// Whether `host` is there, for presence. A host reached through the relay is looked up with the
     /// relay's `connect` (ok means online); no stream is opened through the relay.
     pub async fn probe(&self, host: &Host) -> Result<()> {
+        self.unless_quiet(self.probe_now(host)).await
+    }
+
+    async fn probe_now(&self, host: &Host) -> Result<()> {
         let cached = self.links.lock().unwrap().get(&host.id).cloned();
         if matches!(cached, Some(Link::Relay)) {
             let looked_up = match self.relay().await {
@@ -869,7 +892,7 @@ impl Hub {
                 Ok(None) => Err(anyhow!("relay not set: add the host as id@ip")),
                 Err(e) => Err(e),
             };
-            if looked_up.is_err() {
+            if looked_up.as_ref().is_err_and(|e| !is_background(e)) {
                 // Offline now; the next probe finds the way again (LAN may be back).
                 self.forget(&host.id);
             }
@@ -881,8 +904,13 @@ impl Hub {
         }
     }
 
-    /// Sends `op` to `host` and returns the open stream, the ok reply and the path used.
+    /// Sends `op` to `host` and returns the open stream, the ok reply and the path used. Refused while
+    /// the app is quiet in the background (`pause`), and given up once the hub is hushed.
     pub async fn request(&self, host: &Host, op: &Op) -> Result<(Pipe, Value, &'static str)> {
+        self.unless_away(self.request_now(host, op)).await
+    }
+
+    async fn request_now(&self, host: &Host, op: &Op) -> Result<(Pipe, Value, &'static str)> {
         if !quiet() {
             // The user is acting on this host: presence may try it again.
             self.probe_halt.lock().unwrap().remove(&host.id);
