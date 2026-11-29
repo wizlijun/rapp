@@ -6,13 +6,17 @@
 
 #include <memory>
 
+#include "desktop_channel.h"
+#include "system_channel.h"
+#include "unlock_channel.h"
 #include "win32_window.h"
 
-// A window that does nothing but host a Flutter view.
+// A window that hosts the Flutter view and registers rApp's runner channels.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  FlutterWindow(const flutter::DartProject& project, bool is_cm,
+                UINT show_message);
   virtual ~FlutterWindow();
 
  protected:
@@ -25,9 +29,15 @@ class FlutterWindow : public Win32Window {
  private:
   // The project to run.
   flutter::DartProject project_;
+  bool is_cm_ = false;
+  UINT show_message_ = 0;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  std::unique_ptr<rapp::SystemChannel> system_channel_;
+  std::unique_ptr<rapp::UnlockChannel> unlock_channel_;
+  std::unique_ptr<rapp::DesktopChannel> desktop_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

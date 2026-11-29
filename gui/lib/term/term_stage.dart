@@ -3,7 +3,6 @@
 // Fingers mean what they mean on the app picture (the shared recognizer); on an iPad they also pinch-zoom the
 // grid, purely on B: bigger cells, panned and clipped. A never hears of the zoom (pinch-zoom spec §6).
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -20,8 +19,8 @@ import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
-import '../ios_channel.dart';
 import '../platform_caps.dart';
+import '../system_open.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -46,19 +45,7 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
 
 /// Opens [url] in this computer's browser.
 Future<void> openUrl(String url) async {
-  try {
-    if (caps.systemOpen) {
-      await iosChannel.openUrl(url);
-    } else if (Platform.isMacOS) {
-      await Process.start('open', [url], mode: ProcessStartMode.detached);
-    } else if (Platform.isLinux) {
-      await Process.start('xdg-open', [url], mode: ProcessStartMode.detached);
-    } else if (Platform.isWindows) {
-      await Process.start('cmd', ['/c', 'start', '', url], mode: ProcessStartMode.detached);
-    }
-  } catch (_) {
-    // No opener: nothing to do.
-  }
+  await openWithSystem(url, OpenKind.url);
 }
 
 /// Test probe: every key event the terminal's own key handling is given, in order (the gate's flush included).

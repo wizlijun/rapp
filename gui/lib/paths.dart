@@ -56,35 +56,40 @@ String dataRoot(Map<String, String> env, String os, {String? Function(String pat
   return p ?? defaultDataRoot(env, os);
 }
 
-/// The data root's sub paths (spec §1), joined with `/`.
+/// The data root's sub paths (spec §1), joined with `/` (or `\` when [os] is `'windows'`).
 class DataDir {
-  const DataDir(this.root);
+  const DataDir(this.root, {this.os});
   final String root;
+  final String? os;
+
+  String get _sep => os == 'windows' ? '\\' : '/';
 
   /// This device's private dir (secrets, state); never in git.
-  String get localDir => '$root/local';
+  String get localDir => '$root${_sep}local';
 
   /// Shared between devices; holds `workspace.json` and `apps.json`.
-  String get sharedDir => '$root/shared';
+  String get sharedDir => '$root${_sep}shared';
+
   /// The user's own state rule packs and patches (`*.json`).
-  String get stateRulesDir => '$sharedDir/state_rules';
-  String deviceDir(String id) => '$root/devices/$id';
+  String get stateRulesDir => '$sharedDir${_sep}state_rules';
+  String deviceDir(String id) => '$root${_sep}devices$_sep$id';
+
   /// Unsent input drafts, private to this device.
-  String get draftsDir => '$localDir/drafts';
+  String get draftsDir => '$localDir${_sep}drafts';
 
   /// Every device's folder.
-  String get devicesDir => '$root/devices';
+  String get devicesDir => '$root${_sep}devices';
 
   /// This device's append-only input history (`YYYY-MM-DD.jsonl`).
-  String inputsDir(String id) => '${deviceDir(id)}/inputs';
-  String get filesDir => '$root/files';
-  String get clipboardDir => '$root/clipboard';
-  String get filesClipboardDir => '$root/files/clipboard';
+  String inputsDir(String id) => '${deviceDir(id)}${_sep}inputs';
+  String get filesDir => '$root${_sep}files';
+  String get clipboardDir => '$root${_sep}clipboard';
+  String get filesClipboardDir => '$root${_sep}files${_sep}clipboard';
 
   /// `id` in `local/service.json`; null on any problem (R22).
   String? deviceId() {
     try {
-      final v = jsonDecode(File('$localDir/service.json').readAsStringSync());
+      final v = jsonDecode(File('$localDir${_sep}service.json').readAsStringSync());
       final id = v is Map ? v['id'] : null;
       return (id is String && id.isNotEmpty) ? id : null;
     } catch (_) {
@@ -101,19 +106,20 @@ class DataDir {
 
 /// Where the rApp logs go: the same rules as `rapp_net::log::log_dir` (observability spec §3).
 String logDir(Map<String, String> env, String os) {
-  String? v(String k) => (env[k] == null || env[k]!.isEmpty) ? null : env[k];
-  final dir = v('RAPP_LOG_DIR');
+  final dir = _v(env, 'RAPP_LOG_DIR');
   if (dir != null) return dir;
-  final rappHome = v('RAPP_HOME');
-  if (rappHome != null) return '$rappHome/local/logs';
-  final home = v('HOME') ?? '.';
+  final rappHome = _v(env, 'RAPP_HOME');
+  if (rappHome != null) return os == 'windows' ? '$rappHome\\local\\logs' : '$rappHome/local/logs';
   switch (os) {
     case 'macos':
-      return '$home/Library/Logs/rapp';
+      return '${_v(env, 'HOME') ?? '.'}/Library/Logs/rapp';
     case 'windows':
-      return '${v('LOCALAPPDATA') ?? home}\\rapp\\logs';
+      final base = _v(env, 'LOCALAPPDATA') ??
+          (_v(env, 'USERPROFILE') != null ? '${_v(env, 'USERPROFILE')}\\AppData\\Local' : '.');
+      return '$base\\rapp\\logs';
     default:
-      return '${v('XDG_STATE_HOME') ?? '$home/.local/state'}/rapp';
+      final home = _v(env, 'HOME') ?? '.';
+      return '${_v(env, 'XDG_STATE_HOME') ?? '$home/.local/state'}/rapp';
   }
 }
 
@@ -126,7 +132,8 @@ String binDir(Map<String, String> env, String executable) {
 }
 
 /// Full path of [name] in [dir] if it exists (`.exe` added on Windows).
-String? findBinary(String name, String dir, String os) {
-  final file = '$dir${Platform.pathSeparator}$name${os == 'windows' ? '.exe' : ''}';
-  return File(file).existsSync() ? file : null;
+String? findBinary(String name, String dir, String os, {bool Function(String)? exists}) {
+  final sep = exists != null ? (os == 'windows' ? '\\' : '/') : Platform.pathSeparator;
+  final file = '$dir$sep$name${os == 'windows' ? '.exe' : ''}';
+  return (exists ?? (p) => File(p).existsSync())(file) ? file : null;
 }

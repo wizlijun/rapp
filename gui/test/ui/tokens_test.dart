@@ -218,4 +218,15 @@ void main() {
       expect(d.sliderTheme.overlayShape, SliderComponentShape.noOverlay);
     }
   });
+
+  test('monospace fallback includes Cascadia Mono and Consolas before monospace without moving macOS/Linux entries', () {
+    for (final theme in RappTheme.values) {
+      final fb = tokensFor(theme).monoFallback;
+      expect(fb.take(2), ['SF Mono', 'Menlo'], reason: '$theme');
+      expect(fb, contains('Cascadia Mono'), reason: '$theme');
+      expect(fb, contains('Consolas'), reason: '$theme');
+      expect(fb.indexOf('Cascadia Mono'), lessThan(fb.indexOf('monospace')), reason: '$theme');
+      expect(fb.indexOf('Consolas'), lessThan(fb.indexOf('monospace')), reason: '$theme');
+    }
+  });
 }

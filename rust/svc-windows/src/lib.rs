@@ -1,0 +1,16 @@
+//! Windows supervisor (`rapp-svc`, spec §7): supervises `rapp-service`, serves the local
+//! control pipe, and implements `rapp-svc ctl`. Portable modules compile and test everywhere.
+
+pub mod backoff;
+pub mod ctl;
+pub mod layout;
+pub mod proto;
+
+#[cfg(windows)]
+pub mod client;
+#[cfg(windows)]
+pub mod pipe;
+#[cfg(windows)]
+pub mod supervise;
+#[cfg(windows)]
+pub mod user;

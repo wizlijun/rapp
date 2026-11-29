@@ -1851,6 +1851,37 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - MainState.setNoLock 在 monitor/hub 为 null 时抛原生 TypeError、hub 无 reply 时消息是 "null"。
 - 卡片快速反转闪一下、15 秒计时从成功起算。
 
+## Windows 版 C 段（控制端）
+
+规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §15.6；计划：`docs/superpowers/plans/2026-11-26-rapp-windows-c-controller.md`；分支 `feat/windows-controller`。
+
+### §15.6 逐行验收状态（不含按住说话 [H 段] 与任务栏图标固定 [H 段 / G4]）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 主窗口、总览（含“打开应用”“正在被接入”）、顶栏、侧栏、会话卡片 | pass（代码与单测） | Release 构建 `rapp-gui.exe`（静态 CRT `/MT`，零 VC++ DLL 依赖）编过；待交互桌面目视 |
+| 嵌入的远程画面 | pass（代码与单测） | `LinuxSessionPort` + `WindowsDesktopShell` + 无黑框 `rapp-session.exe`（`windows_subsystem = "windows"`）；G2 已验 1080p 29.6 fps；待实机连 Mac 核对 |
+| 把会话拆成独立窗口、独立的 `rapp-client` | 有限制（非目标） | `canDetach = false`，`supportsDetach = false`（规格 §2.2） |
+| 窗口菜单、多屏挑选、焦点面板的显示、捏合缩放、缩放快捷键 | pass（代码与单测） | 逻辑坐标缩放映射单测通过；触控板捏合与双屏不同缩放比拖拽待实机验证 |
+| 键盘：本机键 → 远端键 | pass | `ctrl_c_is_command_c`、`alt_is_option`、`win_key_is_not_sent`、`f11_is_local_fullscreen`、`ctrl_enter_goes_to_the_composer`、`altgr_e_is_not_sent_as_command_option_e` 全绿；系统截走的组合键走键栏 |
+| 输入板、在画面上直接打字、输入历史、输入块、快捷区开关 | pass（代码与单测） | Flutter 输入框 + 系统输入法；微软拼音/搜狗/微信输入法细节打磨归 H 段（G3） |
+| 原生输入框和 Sumi 候选栏 | 有限制（非目标） | 规格 §2.2 不做 |
+| 键栏、常用语条 | pass | `caps.ctrlIsAppModifier` 接入 `collapsesKeyBar`，Ctrl 组合键不误收起键栏 |
+| 剪贴板、选文件、拖文件进来、传输列表 | pass（代码与单测） | `rapp/windows` 通道实现 `clipboard_read`/`clipboard_write`（文字、PNG/DIB ≤ 64 MB、CF_HDROP，5×20ms 重试）、`choose_files`（`IFileOpenDialog`）、`drop_files`（`IDropTarget`，支持长路径）；待交互桌面手测 |
+| 语音整理、语音学习、本地纠词 | pass（共用代码） | 共用 Dart 路径；本地录音与语音按钮待 H 段开启 `speechReady` |
+| 文本终端的界面 | pass（代码与单测） | `buildSessionPorts` 在 Windows 上同时启用 `TermSessionPort`，等宽回退加入 `Cascadia Mono`、`Consolas` |
+| 记住解锁密码 | pass（代码与单测） | `rapp/unlock` 走 Windows 凭据管理器（`CRED_PERSIST_LOCAL_MACHINE`，`SecureZeroMemory` 清零，不漫游） |
+| 打开文件、文件夹、网址 | pass | `system_open.dart` 统一六处调用（目录走 `explorer.exe`，文件/网址走 `rundll32.exe url.dll,FileProtocolHandler`，不经过 `cmd /c start`） |
+| 日志页、访问记录 | pass（共用代码） | `logDir` 在无 `HOME` 时兜底 `%USERPROFILE%\AppData\Local\rapp\logs`；`ensurePrivateDir` 在 Windows 上不调 `chmod` |
+| 设置：本机、数据、全局设置 | pass（代码与单测） | 数据目录搬家走纯 Dart `copyTree`（不调 `cp -Rp`）；服务控制走 `rapp-svc.exe ctl start/stop/restart`（退出码 2 自动拉起 `rapp-svc.exe user`）；本机页常驻方式/显示器文案归 D 段 |
+| 端口共享（`localhost` 28000–28999 与端口面板） | pass（代码与单测） | `rust/ports` 识别 `WSAEACCES` (10013) 为 `端口被系统保留` 并自动让位 |
+
+### 需人工在交互桌面（`WinSta0\Default`）复核的实机项
+
+- [ ] **Task 5 单实例与托盘**：首次启动后关窗藏到托盘；再次启动（含藏在托盘、最小化、跨虚拟桌面）唤起主窗且第二进程 1 s 内退出 0；主窗可见时 `--cm` 立刻退出 0，主窗隐藏时 `--cm` 正常打开；托盘菜单点击退出真正结束进程。
+- [ ] **Task 5 剪贴板与长路径拖拽**：剪贴板放 40 MB 位图不卡死主线程；拖入 300 字符长路径文件能到达聚焦会话。
+- [ ] **Task 6 端到端连真实 Mac**：在带空格和中文的安装路径（如 `C:\Users\张 三\AppData\...`）运行 staged bundle；添加一台 Mac；打开应用与整桌面；中英文（微软拼音）打字；双向复制文字和图片；拖入与接收文件并“在文件夹中显示”；打开文本终端；共享端口并打开 `http://localhost:28000`；跨两块不同缩放比的显示器拖拽窗口确认画面清晰度与鼠标命中（Review Focus 1 & 5）。
+
 ## Windows 版 E 段（文本终端）
 
 分支 `feat/windows-term`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-e-terminal.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §9、§8.1、§13.2、§15.5。

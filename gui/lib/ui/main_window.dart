@@ -16,10 +16,10 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
-import '../ios_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import '../service_control.dart';
+import '../system_open.dart';
 import '../update.dart';
 import 'access_setup.dart';
 import 'backdrop.dart';
@@ -38,11 +38,9 @@ import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
 
-/// iOS has no file manager to open a folder in: the share sheet instead.
+/// Opens [dir] in the platform's file manager (iOS: the share sheet).
 Future<void> _openFolder(String dir) async {
-  if (caps.systemOpen) return iosChannel.share(dir);
-  final c = openFolderCommand(dir, Platform.operatingSystem);
-  await Process.run(c.exe, c.args);
+  await openWithSystem(dir, OpenKind.folder);
 }
 
 class MainWindow extends StatefulWidget {

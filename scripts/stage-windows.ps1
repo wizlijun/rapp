@@ -49,9 +49,9 @@ $programs = @(
     @{ Package = 'rapp-hub';         Built = 'rapp-hub.exe';      Staged = 'rapp-hub.exe' },
     @{ Package = 'rapp-client-core'; Built = 'rapp-session.exe';  Staged = 'rapp-session.exe' },
     @{ Package = 'rapp-cli';         Built = 'rapp-cli.exe';      Staged = 'rapp-cli.exe' },
-    @{ Package = 'rapp-term';        Built = 'rapp-term.exe';     Staged = 'rapp-term.exe' }
+    @{ Package = 'rapp-term';        Built = 'rapp-term.exe';     Staged = 'rapp-term.exe' },
+    @{ Package = 'rapp-svc-windows'; Built = 'rapp-svc.exe';      Staged = 'rapp-svc.exe' }
     # Not staged yet:
-    # @{ Package = 'rapp-svc-windows';  Built = 'rapp-svc.exe';          Staged = 'rapp-svc.exe' }   # phase C
     # @{ Package = 'rapp-host-windows'; Built = 'rapp-host-windows.exe'; Staged = 'rapp-host.exe' }  # phase D
     # @{ Package = 'rapp-speech-linux'; Built = 'rapp-speech.exe';       Staged = 'rapp-speech.exe' }  # phase H
 )
@@ -95,12 +95,15 @@ New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
 if ($Gui) {
     $flutterOut = Join-Path $repo 'gui\build\windows\x64\runner\Release'
-    if (-not (Test-Path -LiteralPath (Join-Path $flutterOut 'rapp.exe'))) {
+    $hasGuiExe = Test-Path -LiteralPath (Join-Path $flutterOut 'rapp-gui.exe')
+    $hasOldExe = Test-Path -LiteralPath (Join-Path $flutterOut 'rapp.exe')
+    if (-not $hasGuiExe -and -not $hasOldExe) {
         throw "no Flutter build at $flutterOut (run: flutter build windows --release, in gui\)"
     }
     Copy-Item -Path (Join-Path $flutterOut '*') -Destination $appDir -Recurse -Force
-    # The runner is still called rapp (phase C renames it); in the stage it is the interface.
-    Move-Item -LiteralPath (Join-Path $appDir 'rapp.exe') -Destination (Join-Path $appDir 'rapp-gui.exe') -Force
+    if (-not $hasGuiExe -and $hasOldExe) {
+        Move-Item -LiteralPath (Join-Path $appDir 'rapp.exe') -Destination (Join-Path $appDir 'rapp-gui.exe') -Force
+    }
 }
 
 foreach ($p in $programs) {

@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset, Size;
 
 import '../paths.dart';
+import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show Clipboard;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
@@ -218,11 +219,11 @@ class MainState extends ChangeNotifier {
         stateRules = stateRules ?? StateRulesLibrary.parse(builtinStateRules, const {}),
         resources = ResourcesState(clock: clock),
         voice = voice ??
-            (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS
-                ? VoiceInput()
-                : defaultTargetPlatform == TargetPlatform.linux
+            (!caps.speechReady
+                ? null
+                : caps.speechWorker
                     ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
-                    : null),
+                    : VoiceInput()),
         unlockStore = unlockStore ?? UnlockStore(),
         _now = clock ?? DateTime.now,
         positions = ProjectPositions.load(data.localDir),
