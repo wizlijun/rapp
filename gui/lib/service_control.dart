@@ -112,11 +112,17 @@ List<ShellCommand> serviceCommands(
 String _xml(String s) =>
     s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-/// Shows [dir] in the platform's file manager (「打开日志文件夹」).
 /// Creates [path] if needed and makes it owner-only (observability spec §3: logs are 0700).
-String ensurePrivateDir(String path) {
+/// On Windows, private ACLs are set by `rapp-service` (§13.2), so Dart runs no process.
+String ensurePrivateDir(
+  String path, {
+  String? os,
+  ProcessResult Function(String, List<String>)? runSync,
+}) {
   Directory(path).createSync(recursive: true);
-  if (!Platform.isWindows) Process.runSync('chmod', ['700', path]);
+  if ((os ?? Platform.operatingSystem) != 'windows') {
+    (runSync ?? Process.runSync)('chmod', ['700', path]);
+  }
   return path;
 }
 

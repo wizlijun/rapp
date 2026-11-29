@@ -256,4 +256,22 @@ void main() {
     ensurePrivateDir(open.path);
     expect(mode(open.path), '700');
   });
+
+  test('private_dir_is_a_no_op_on_windows', () {
+    final tmp = Directory.systemTemp.createTempSync('rapp-logs-win');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final fresh = '${tmp.path}${Platform.pathSeparator}nested${Platform.pathSeparator}logs';
+    final ran = <String>[];
+    final out = ensurePrivateDir(
+      fresh,
+      os: 'windows',
+      runSync: (exe, args) {
+        ran.add('$exe ${args.join(' ')}');
+        return ProcessResult(0, 0, '', '');
+      },
+    );
+    expect(out, fresh);
+    expect(Directory(fresh).existsSync(), isTrue);
+    expect(ran, isEmpty);
+  });
 }

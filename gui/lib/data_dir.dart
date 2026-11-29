@@ -201,8 +201,8 @@ void writePrivate(String path, List<int> data) {
 }
 
 void _chmod(String mode, String path) {
-  // iOS starts no processes; the app sandbox keeps the data private.
-  if (Platform.isWindows || Platform.isIOS) return;
+  // iOS starts no processes; Windows relies on rapp-service ACLs (§13.2).
+  if (Platform.pathSeparator == '\\' || Platform.isIOS) return;
   final r = Process.runSync('chmod', [mode, path]);
   if (r.exitCode != 0) throw FileSystemException('chmod $mode failed: ${r.stderr}'.trim(), path);
 }

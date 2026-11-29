@@ -32,6 +32,20 @@ String linuxSpeechLanguage(List<Locale> locales, {String? languageList}) {
   return first == 'c' || first == 'posix' ? 'en' : first;
 }
 
+/// Default location of the Whisper model cache (spec §10.5).
+String defaultSpeechModelPath(Map<String, String> env, String os) {
+  if (os == 'windows') {
+    final base = (env['LOCALAPPDATA']?.isNotEmpty ?? false)
+        ? env['LOCALAPPDATA']!
+        : ((env['USERPROFILE']?.isNotEmpty ?? false) ? '${env['USERPROFILE']!}\\AppData\\Local' : '.');
+    return '$base\\rapp\\speech\\ggml-base.bin';
+  }
+  final cache = (env['XDG_CACHE_HOME']?.isNotEmpty ?? false)
+      ? env['XDG_CACHE_HOME']!
+      : '${env['HOME']}/.cache';
+  return '$cache/rapp/speech/ggml-base.bin';
+}
+
 /// A verified model in the user's cache, separate from the git-backed rApp data directory.
 class LinuxSpeechModel {
   LinuxSpeechModel({
@@ -40,11 +54,7 @@ class LinuxSpeechModel {
     this.bytes = linuxSpeechModelBytes,
     this.digest = linuxSpeechModelSha256,
     HttpClient Function()? client,
-  }) : file =
-           file ??
-           File(
-             '${Platform.environment['XDG_CACHE_HOME'] ?? '${Platform.environment['HOME']}/.cache'}/rapp/speech/ggml-base.bin',
-           ),
+  }) : file = file ?? File(defaultSpeechModelPath(Platform.environment, Platform.operatingSystem)),
        source =
            source ??
            Uri.parse(
@@ -164,7 +174,12 @@ class LinuxSpeechChannel extends MethodChannel
     this.finishWait = finalResultWait,
   }) : executable =
            executable ??
-           '${binDir(Platform.environment, Platform.resolvedExecutable)}/rapp-speech',
+           findBinary(
+             'rapp-speech',
+             binDir(Platform.environment, Platform.resolvedExecutable),
+             Platform.operatingSystem,
+           ) ??
+           '${binDir(Platform.environment, Platform.resolvedExecutable)}${Platform.pathSeparator}rapp-speech${Platform.operatingSystem == 'windows' ? '.exe' : ''}',
        model = model ?? LinuxSpeechModel(),
        language =
            language ??

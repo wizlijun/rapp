@@ -51,7 +51,7 @@ Future<void> main(List<String> args) async {
   } catch (e) {
     stderr.writeln('rapp: 数据目录 $root: $e');
   }
-  final data = DataDir(root);
+  final data = DataDir(root, os: os);
   final textSize = await systemTextSize();
   // The token follows the current root: `state.data` once the window exists, `data` before.
   MainState? mainState;
@@ -101,8 +101,10 @@ Future<void> main(List<String> args) async {
   var doubleClick = const Duration(milliseconds: 500);
   if (Platform.isMacOS || Platform.isLinux) {
     try {
+      final sessionExe = findBinary('rapp-session', bin, os) ??
+          '$bin${Platform.pathSeparator}rapp-session${os == 'windows' ? '.exe' : ''}';
       final SessionPort p = Platform.isLinux
-          ? LinuxSessionPort('$bin/rapp-session') : ChannelSessionPort();
+          ? LinuxSessionPort(sessionExe) : ChannelSessionPort();
       doubleClick = Duration(milliseconds: await p.init());
       port = p;
     } catch (e) {

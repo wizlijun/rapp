@@ -125,5 +125,76 @@ void main() {
       // The .exe suffix follows the target OS; the separator follows the host.
       expect(findBinary('rapp-hub', d.path, 'windows'), '${d.path}${Platform.pathSeparator}rapp-hub.exe');
     });
+
+    test('find_binary_adds_exe_on_windows', () {
+      final looked = <String>[];
+      final found = findBinary(
+        'rapp-hub',
+        r'C:\x y',
+        'windows',
+        exists: (p) {
+          looked.add(p);
+          return true;
+        },
+      );
+      expect(looked, [r'C:\x y\rapp-hub.exe']);
+      expect(found, r'C:\x y\rapp-hub.exe');
+    });
+  });
+
+  test('paths_join_with_the_os_separator', () {
+    final winEnv = {
+      'USERPROFILE': r'C:\Users\张 三',
+      'APPDATA': r'C:\Users\张 三\AppData\Roaming',
+      'LOCALAPPDATA': r'C:\Users\张 三\AppData\Local',
+    };
+    final winPaths = [
+      platformConfigDir(winEnv, 'windows'),
+      legacyDir(winEnv, 'windows'),
+      pointerFile(winEnv, 'windows'),
+      defaultDataRoot(winEnv, 'windows'),
+      logDir(winEnv, 'windows'),
+      logDir({...winEnv, 'RAPP_HOME': r'C:\Users\张 三\rapp'}, 'windows'),
+    ];
+    for (final p in winPaths) {
+      expect(p, isNot(contains('/')), reason: p);
+      expect(p, contains(r'\'), reason: p);
+    }
+    const winData = DataDir(r'C:\Users\张 三\rapp', os: 'windows');
+    for (final p in [
+      winData.localDir,
+      winData.sharedDir,
+      winData.stateRulesDir,
+      winData.deviceDir('123456789'),
+      winData.draftsDir,
+      winData.devicesDir,
+      winData.inputsDir('123456789'),
+      winData.filesDir,
+      winData.clipboardDir,
+      winData.filesClipboardDir,
+    ]) {
+      expect(p, isNot(contains('/')), reason: p);
+      expect(p, contains(r'\'), reason: p);
+    }
+
+    // macOS and Linux strings match existing output byte for byte.
+    expect(platformConfigDir({'HOME': '/Users/u'}, 'macos'), '/Users/u/Library/Application Support/rapp');
+    expect(pointerFile({'HOME': '/Users/u'}, 'macos'), '/Users/u/Library/Application Support/rapp/data-root');
+    expect(defaultDataRoot({'HOME': '/Users/u'}, 'macos'), '/Users/u/rapp');
+    expect(logDir({'HOME': '/Users/u'}, 'macos'), '/Users/u/Library/Logs/rapp');
+    expect(logDir({'RAPP_HOME': '/h', 'HOME': '/Users/u'}, 'macos'), '/h/local/logs');
+
+    expect(platformConfigDir({'HOME': '/home/u'}, 'linux'), '/home/u/.config/rapp');
+    expect(pointerFile({'HOME': '/home/u'}, 'linux'), '/home/u/.config/rapp/data-root');
+    expect(defaultDataRoot({'HOME': '/home/u'}, 'linux'), '/home/u/rapp');
+    expect(logDir({'HOME': '/home/u'}, 'linux'), '/home/u/.local/state/rapp');
+    expect(logDir({'RAPP_HOME': '/h', 'HOME': '/home/u'}, 'linux'), '/h/local/logs');
+  });
+
+  test('home_fallback_on_windows', () {
+    final env = {'USERPROFILE': r'C:\Users\u'};
+    expect(logDir(env, 'windows'), r'C:\Users\u\AppData\Local\rapp\logs');
+    expect(defaultDataRoot(env, 'windows'), r'C:\Users\u\rapp');
+    expect(platformConfigDir(env, 'windows'), r'C:\Users\u\rapp');
   });
 }

@@ -35,7 +35,7 @@ void main() {
     final from = '${tmp.path}/from';
     prepareDataDir(from, '${tmp.path}/none');
     File('$from/local/service.json').writeAsStringSync('{}');
-    Process.runSync('chmod', ['600', '$from/local/service.json']);
+    if (!Platform.isWindows) Process.runSync('chmod', ['600', '$from/local/service.json']);
     Directory('$from/.git').createSync();
     File('$from/.git/HEAD').writeAsStringSync('ref');
     File('$from/files/transfers/a.bin').writeAsStringSync('a');
@@ -49,12 +49,46 @@ void main() {
       expect(File('$to/.git/HEAD').existsSync(), isTrue);
       expect(File('$to/files/transfers/a.bin').existsSync(), isTrue);
       expect(File('$to/README.md').existsSync(), isTrue);
-      expect(File('$to/local/service.json').statSync().mode & 0x1ff, 384);
+      if (!Platform.isWindows) expect(File('$to/local/service.json').statSync().mode & 0x1ff, 384);
       expect(File('$from/local/service.json').existsSync(), isTrue);
       expect(File('$from/.git/HEAD').existsSync(), isTrue);
       expect(File(pointer).readAsStringSync(), '$to\n');
     }
-  }, skip: Platform.isWindows ? 'C 段做完时打开' : null);
+  });
+
+  test('copy_tree_copies_without_cp', () async {
+    final from = '${tmp.path}/src tree';
+    final to = '${tmp.path}/dst tree';
+    Directory('$from/nested/deep').createSync(recursive: true);
+    Directory('$from/empty_dir').createSync(recursive: true);
+    final nonAscii = File('$from/nested/中文 文件.txt')..writeAsStringSync('hello 世界');
+    final zero = File('$from/nested/deep/empty.bin')..writeAsBytesSync(const []);
+    final mtime = DateTime.utc(2025, 6, 15, 12, 34, 56);
+    nonAscii.setLastModifiedSync(mtime);
+    zero.setLastModifiedSync(mtime);
+    if (!Platform.isWindows) {
+      Link('$from/link_to_file').createSync('nested/中文 文件.txt');
+    }
+
+    await copyTree(from, to);
+
+    expect(Directory('$to/empty_dir').existsSync(), isTrue);
+    final copiedNonAscii = File('$to/nested/中文 文件.txt');
+    expect(copiedNonAscii.existsSync(), isTrue);
+    expect(copiedNonAscii.readAsStringSync(), 'hello 世界');
+    expect((copiedNonAscii.lastModifiedSync().difference(mtime).inSeconds).abs(), lessThanOrEqualTo(1));
+
+    final copiedZero = File('$to/nested/deep/empty.bin');
+    expect(copiedZero.existsSync(), isTrue);
+    expect(copiedZero.lengthSync(), 0);
+    expect((copiedZero.lastModifiedSync().difference(mtime).inSeconds).abs(), lessThanOrEqualTo(1));
+
+    if (!Platform.isWindows) {
+      final copiedLink = Link('$to/link_to_file');
+      expect(FileSystemEntity.typeSync(copiedLink.path, followLinks: false), FileSystemEntityType.link);
+      expect(copiedLink.targetSync(), 'nested/中文 文件.txt');
+    }
+  });
 
   test('adopt: a folder with rApp\'s README is used as is', () async {
     final from = '${tmp.path}/from';
