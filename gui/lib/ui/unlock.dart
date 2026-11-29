@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
-import 'tokens.dart' show shortWindowDialogInset;
+import 'tokens.dart' show shortWindowDialogActions, shortWindowDialogInset;
 
 class UnlockCredential {
   const UnlockCredential(this.password, {required this.auto});
@@ -199,6 +199,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
     // Short windows with the keyboard up: the content scrolls rather than overflowing.
     scrollable: true,
     insetPadding: shortWindowDialogInset(context),
+    actionsPadding: shortWindowDialogActions(context),
     content: SizedBox(
       width: 360,
       child: Column(

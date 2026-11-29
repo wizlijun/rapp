@@ -20,9 +20,9 @@ import '../fakes.dart';
 import 'main_window_test.dart' show FakeFullscreen;
 
 /// 600 wide is the narrowest a window can show the Pad form (the top bar never gets under it there).
-/// The Pad form inside a landscape phone window (390 to 430 tall), as the manual 「平板」 button shows it (spec §5.4).
+/// The Pad form inside a landscape phone window (360 to 430 tall), as the manual 「平板」 button shows it (spec §5.4).
 void main() {
-  const sizes = [Size(600, 390), Size(844, 390), Size(852, 393), Size(915, 412), Size(932, 430), Size(797, 411)];
+  const sizes = [Size(640, 360), Size(780, 360), Size(600, 390), Size(844, 390), Size(852, 393), Size(915, 412), Size(932, 430), Size(797, 411)];
 
   for (final theme in themeOrder) {
     for (final size in sizes) {

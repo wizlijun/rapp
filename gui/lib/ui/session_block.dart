@@ -126,6 +126,7 @@ class _LabelDialogState extends State<LabelDialog> {
       title: const Text('改标题和备注'),
       scrollable: true,
       insetPadding: shortWindowDialogInset(context),
+      actionsPadding: shortWindowDialogActions(context),
       content: SizedBox(
         width: 360,
         child: Column(

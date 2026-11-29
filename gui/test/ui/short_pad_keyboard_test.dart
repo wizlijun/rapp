@@ -22,7 +22,7 @@ import 'main_window_test.dart' show FakeFullscreen;
 /// The Pad form in a landscape phone window with the soft keyboard up (spec §5.4): menus and dialogs with a text
 /// field keep to what the keyboard leaves, and scroll if they need more.
 void main() {
-  const sizes = [Size(844, 390), Size(915, 412), Size(932, 430), Size(797, 411)];
+  const sizes = [Size(640, 360), Size(780, 360), Size(844, 390), Size(915, 412), Size(932, 430), Size(797, 411)];
   // A landscape IME on the emulator takes about 260 dp of a 412 dp window; 200 is a slimmer keyboard.
   const keyboards = [200.0, 260.0];
 
