@@ -163,17 +163,15 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
         }
       }
     } else if (_hadFocus) {
-      // A menu or sheet pushed over us takes the focus with its route; that is not the keyboard going away. A frame
-      // later, when the route is in place; the loss of a same-route focus is still the end.
-      final route = ModalRoute.of(context);
-      if (route != null && !route.isCurrent) {
-        _covered = true;
-        return;
-      }
+      // A menu or sheet (a popup route) pushed over us takes the focus with its route; that is not the keyboard going
+      // away. A frame later, when the route holds the focus. A full page, or a loss on our own route, is the end
+      // (the session left the stage, spec §4.1).
       SchedulerBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _focus.hasFocus || _covered) return;
-        final r = ModalRoute.of(context);
-        if (r != null && !r.isCurrent) {
+        final fc = FocusManager.instance.primaryFocus?.context;
+        final above = fc != null && fc.mounted ? ModalRoute.of(fc) : null;
+        final mine = ModalRoute.of(context);
+        if (above is PopupRoute && mine != null && !mine.isCurrent) {
           _covered = true;
         } else {
           _end();

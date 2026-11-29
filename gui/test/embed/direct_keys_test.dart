@@ -310,6 +310,23 @@ void main() {
     expect(keyCodes(), [0]);
   });
 
+  testWidgets('a full page above the catcher ends direct and nothing typed reaches the remote', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: Scaffold(body: DirectKeys(state: s, session: app, port: port, keyboard: 300)),
+    ));
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('settings page')))));
+    await tester.pumpAndSettle();
+    expect(find.text('settings page'), findsOneWidget);
+    expect(app.composer.direct, isFalse);
+    tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '${directSentinel}a', selection: TextSelection.collapsed(offset: 2)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(keyCodes(), isEmpty);
+  });
+
   testWidgets('a popup menu route does not end direct either', (tester) async {
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(
