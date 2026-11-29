@@ -3,6 +3,7 @@
 
 pub mod backoff;
 pub mod ctl;
+pub mod favours;
 pub mod layout;
 pub mod proto;
 pub mod sessions;

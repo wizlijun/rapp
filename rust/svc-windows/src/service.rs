@@ -265,6 +265,7 @@ impl ServiceRuntime {
     }
 
     fn stop_all_aux(&self) {
+        crate::favours::stop_all_helpers();
         let mut st = self.state.lock().unwrap();
         for (_, job) in st.helpers.drain() {
             let _ = job.terminate(0);
@@ -456,8 +457,14 @@ impl ServiceRuntime {
                 hub().signal();
                 Response::ok()
             }
-            Request::Helper { .. }
-            | Request::SpawnHost { .. }
+            Request::Helper { pipe } => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let Some(owner) = owner else {
+                    return Response::err("no owner");
+                };
+                crate::favours::helper(peer, &owner, &pipe)
+            }
+            Request::SpawnHost { .. }
             | Request::Sas
             | Request::Reattach
             | Request::FetchUpdate { .. }

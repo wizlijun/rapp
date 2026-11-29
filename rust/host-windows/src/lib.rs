@@ -8,6 +8,7 @@ pub mod appid;
 pub mod classify;
 pub mod cliptypes;
 pub mod compose;
+pub mod helper;
 pub mod ids;
 pub mod keymap;
 pub mod launchplan;

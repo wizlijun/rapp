@@ -53,6 +53,8 @@ fn portable_src_has_no_windows_or_unsafe() {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let src_dir = crate_dir.join("src");
     let win_dir = src_dir.join("win");
+    let helper_dir = src_dir.join("helper");
+    let helper_proto = helper_dir.join("proto.rs");
 
     let mut files = Vec::new();
     collect_rs(&src_dir, &mut files);
@@ -60,7 +62,9 @@ fn portable_src_has_no_windows_or_unsafe() {
 
     let forbidden = ["cfg(windows)", "windows::", "unsafe"];
     for file in files {
-        if file.starts_with(&win_dir) {
+        // `src/win/*` and Windows-only `src/helper/{mod,client,server}.rs` may use Win32/unsafe;
+        // `src/helper/proto.rs` and every other crate-root module must stay strictly portable.
+        if file.starts_with(&win_dir) || (file.starts_with(&helper_dir) && file != helper_proto) {
             continue;
         }
         let body = fs::read_to_string(&file).expect("read source file");

@@ -14,8 +14,16 @@ path = "src/lib.rs"
 name = "rapp-host-windows"
 path = "src/main.rs"
 
+[features]
+# Enables test-only non-SYSTEM helper mode for ordinary-user integration tests (never enabled in release).
+helper-test = []
+
 [dependencies]
 rapp-host-core = { workspace = true }
+rapp-net = { workspace = true }
+rapp-svc-windows = { path = "../svc-windows" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 png = "0.17"
 
 [target.'cfg(windows)'.dependencies]
@@ -37,13 +45,16 @@ windows = { version = "0.61.3", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
+    "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
@@ -62,3 +73,6 @@ windows = { version = "0.61.3", features = [
     "Win32_UI_TextServices",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

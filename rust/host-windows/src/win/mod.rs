@@ -23,6 +23,8 @@ pub mod ocr;
 #[cfg(windows)]
 pub mod platform;
 #[cfg(windows)]
+pub mod svc;
+#[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
 pub mod wgc;
