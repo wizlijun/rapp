@@ -6,18 +6,14 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The version of the hook files; bump it whenever one of them changes, so installed copies are written again.
 pub const HOOK_V: u32 = 3;
-// Windows: no hook files before phase E.
 #[cfg(unix)]
 const ZSHENV: &str = include_str!("hook/zshenv");
 #[cfg(unix)]
 const RAPP_ZSH: &str = include_str!("hook/rapp.zsh");
-#[cfg(unix)]
 const RAPP_BASH: &str = include_str!("hook/rapp.bash");
 #[cfg(unix)]
 const RAPP_FISH: &str = include_str!("hook/rapp.fish");
@@ -54,6 +50,42 @@ pub fn install(term_dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Writes `rapp.bash` under `<term_dir>\shell\` (private ACL) unless that version is there already.
+#[cfg(windows)]
+pub fn install(term_dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = term_dir.join("shell");
+    std::fs::create_dir_all(&dir)?;
+    rapp_net::private::dir(&dir)?;
+    let v = HOOK_V.to_string();
+    let current = std::fs::read_to_string(dir.join(".v")).is_ok_and(|s| s.trim() == v);
+    if current && dir.join("rapp.bash").is_file() {
+        return Ok(dir);
+    }
+    for (rel, body) in [("rapp.bash", RAPP_BASH), (".v", v.as_str())] {
+        let path = dir.join(rel);
+        let tmp = dir.join(format!("{rel}.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, body)?;
+        rapp_net::private::file(&tmp)?;
+        if let Err(e) = super::local::imp::move_replace(&tmp, &path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
+    Ok(dir)
+}
+
+/// Inline PowerShell / pwsh prompt hook (one line, no double quotes): wraps the existing `prompt` function,
+/// emits OSC 7502 with the UTF-8 base64 current directory plus OSC 133;A before calling the original, prints
+/// nothing else, and defines one function and one variable prefixed `__rapp`.
+pub fn powershell_hook() -> String {
+    "$global:__rapp_orig=(Get-Command prompt -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock;function global:__rapp_emit{try{$p=$PWD.ProviderPath;if($p){[Console]::Write([char]27+']7502;state;cwd='+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p))+[char]7+[char]27+']133;A'+[char]7)}}catch{}};function global:prompt{__rapp_emit;if($global:__rapp_orig){&$global:__rapp_orig}else{'PS '+$PWD.ProviderPath+'> '}}".to_string()
+}
+
+fn is_git_bash(program: &str) -> bool {
+    let lower = program.to_ascii_lowercase();
+    lower.contains("\\git\\") || lower.contains("/git/")
+}
+
 /// What a restored terminal activates once its shell is up (from the snapshot).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Restore {
@@ -87,7 +119,8 @@ pub fn launch(command: &[String], hook_dir: &Path, env_zdotdir: Option<&str>, re
     };
     let at = |f: &str| hook_dir.join(f).to_string_lossy().into_owned();
     let mut set: Vec<(String, String)> = Vec::new();
-    let args: Vec<String> = match Path::new(program).file_name()?.to_str()? {
+    let base = program.rsplit(['/', '\\']).next()?;
+    let args: Vec<String> = match base {
         "zsh" => {
             set.push(("ZDOTDIR".into(), at("zsh")));
             if let Some(z) = env_zdotdir {
@@ -108,6 +141,15 @@ pub fn launch(command: &[String], hook_dir: &Path, env_zdotdir: Option<&str>, re
             let mut a = if login { vec!["-l".to_string()] } else { vec![] };
             a.extend(["-C".to_string(), format!("source '{quoted}'")]);
             a
+        }
+        b if !login && (b.eq_ignore_ascii_case("powershell.exe") || b.eq_ignore_ascii_case("pwsh.exe")) => {
+            vec!["-NoLogo".into(), "-NoExit".into(), "-Command".into(), powershell_hook()]
+        }
+        b if b.eq_ignore_ascii_case("bash.exe") && is_git_bash(program) => {
+            if login {
+                set.push(("RAPP_BASH_LOGIN".into(), "1".into()));
+            }
+            vec!["--init-file".into(), at("rapp.bash").replace('\\', "/"), "-i".into()]
         }
         _ => return None,
     };
@@ -372,5 +414,31 @@ mod tests {
         let mut s = ShellState { pending: Some("claude -c".into()), ..Default::default() };
         s.apply(Report::Run("ls".into()));
         assert_eq!((s.pending, s.running.as_deref()), (None, Some("ls")));
+    }
+
+    #[test]
+    fn powershell_hook_is_one_line_and_quotes_safely() {
+        let hook = powershell_hook();
+        assert!(!hook.contains('\n') && !hook.contains('\r'), "hook must be one line");
+        assert!(!hook.contains('"'), "hook must contain no unescaped double quotes");
+        for ps in [
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+        ] {
+            let l = launch(&v(&[ps]), Path::new("/h"), None, None).unwrap();
+            assert_eq!(l.args, v(&["-NoLogo", "-NoExit", "-Command", &hook]));
+        }
+        assert_eq!(launch(&v(&[r"C:\Windows\System32\cmd.exe"]), Path::new("/h"), None, None), None);
+        assert_eq!(launch(&v(&[r"C:\Windows\System32\bash.exe"]), Path::new("/h"), None, None), None);
+        let gb = launch(&v(&[r"C:\Program Files\Git\bin\bash.exe", "-l"]), Path::new("/h"), None, None).unwrap();
+        assert_eq!(gb.args, v(&["--init-file", "/h/rapp.bash", "-i"]));
+        assert!(gb.set.contains(&pair("RAPP_BASH_LOGIN", "1")));
+        // A directory with a single quote, a space, and Chinese survives the base64 encode/decode in parse_report.
+        let tricky = r"C:\Users\it's 中文\my project";
+        let payload = format!("state;cwd={}", STANDARD.encode(tricky.as_bytes()));
+        assert_eq!(
+            parse_report(payload.as_bytes()),
+            Some(Report::State { cwd: Some(tricky.into()), venv: None, conda: None, conda_name: None, norun: false })
+        );
     }
 }
