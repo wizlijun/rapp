@@ -212,8 +212,8 @@ fn read_client(socket: &mut TcpStream, expected: u8) -> Vec<u8> {
     }
 }
 
-#[test]
-fn real_worker_smart_stream_keeps_focus_events_frames_and_clear_then_rejects_unknown() {
+/// A real rapp-session worker connected to a fake host: hello read, stdout packets on the channel.
+fn connected_worker() -> (Worker, TcpStream, Receiver<Vec<u8>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     // Reuse the same regression against the assembled/installed release worker.
@@ -269,6 +269,12 @@ fn real_worker_smart_stream_keeps_focus_events_frames_and_clear_then_rejects_unk
             }
         }
     });
+    (worker, socket, output)
+}
+
+#[test]
+fn real_worker_smart_stream_keeps_focus_events_frames_and_clear_then_rejects_unknown() {
+    let (mut worker, mut socket, output) = connected_worker();
     // Mirror selecting the UI's smart preset before A starts sending focus masks.
     writeln!(
         worker.0.stdin.as_mut().unwrap(),
@@ -348,6 +354,26 @@ fn real_worker_smart_stream_keeps_focus_events_frames_and_clear_then_rejects_unk
                 .as_str()
                 .unwrap()
                 .contains("unexpected host message type 200"));
+            break;
+        }
+    }
+}
+
+#[test]
+fn host_error_reaches_the_ui_with_the_host_says_prefix() {
+    // The app reads 「这个窗口在 X 上打开了」/「拿回来」 and 「远端关闭了 app」 off `host says: …` (lifecycle.dart),
+    // the prefix the iOS session layer puts on A's error; the Rust worker (Android, Linux) has to match.
+    let (_worker, mut socket, output) = connected_worker();
+    socket.write_all(&wire(3, &text("taken over by Mac"))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let packet = next_output(&output, deadline);
+        if packet[0] != 0 {
+            continue;
+        }
+        let event: Value = serde_json::from_slice(&packet[1..]).unwrap();
+        if event["event"] == "disconnected" {
+            assert_eq!(event["reason"], "host says: taken over by Mac");
             break;
         }
     }
