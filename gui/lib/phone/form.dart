@@ -32,7 +32,10 @@ class FormChoice extends ChangeNotifier {
   /// The Pad form is shown because [padWanted] made it so (set by [FormSwitch]).
   bool get showsPhoneButton => _showsPhoneButton;
 
-  void wantPad() => _setWanted(true);
+  /// Only where 「平板」 is offered ([canWantPad]); elsewhere the wish would wait and swap on a later rotation.
+  void wantPad() {
+    if (_canWantPad) _setWanted(true);
+  }
   void wantPhone() => _setWanted(false);
 
   void _setWanted(bool v) {

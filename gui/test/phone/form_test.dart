@@ -470,6 +470,26 @@ void main() {
       expect(c.canWantPad, isFalse);
     });
 
+    // Only a wide phone window offers 「平板」: a call anywhere else must not leave a wish that a later rotation
+    // turns into a Pad on its own.
+    testWidgets('wantPad does nothing while canWantPad is false', (tester) async {
+      final c = FormChoice();
+      size(tester, 390, 844);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      expect(c.canWantPad, isFalse);
+      c.wantPad();
+      await swap(tester);
+      expect(c.padWanted, isFalse);
+      expect(find.byKey(phoneKey), findsOneWidget);
+      size(tester, 844, 390);
+      await tester.pump();
+      await tester.pump(settle * 2);
+      await tester.pump();
+      expect(find.byKey(phoneKey), findsOneWidget);
+      expect(c.padWanted, isFalse);
+    });
+
     testWidgets('wantPad swaps at once', (tester) async {
       final c = FormChoice();
       size(tester, 844, 390);
