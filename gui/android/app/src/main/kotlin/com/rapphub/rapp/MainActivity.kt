@@ -1,6 +1,7 @@
 package com.rapphub.rapp
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 
@@ -23,6 +24,12 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         host.attach(this)
         speech.attach(this)
+    }
+
+    // The manifest lists keyboard|keyboardHidden in configChanges, so a keyboard coming or going lands here.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        host.configChanged(newConfig)
     }
 
     override fun onPause() {

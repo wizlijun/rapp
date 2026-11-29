@@ -70,6 +70,16 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> openUrl(String url) => _channel.invokeMethod<void>('openUrl', {'url': url});
 
+  /// Whether a hardware keyboard is attached now.
+  @override
+  Future<bool> hardwareKeyboardAttached() async {
+    try {
+      return await _channel.invokeMethod<bool>('hardwareKeyboard') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   /// Android only; nothing to do here.
   @override
   Future<void> moveToBack() async {}
