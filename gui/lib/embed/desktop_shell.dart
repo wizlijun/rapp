@@ -31,7 +31,8 @@ abstract class DesktopShell {
   Map<String, String> workerEnvironment(String locale);
   String join(String a, String b);
 
-  static DesktopShell forCaps(PlatformCaps caps) => LinuxDesktopShell();
+  static DesktopShell forCaps(PlatformCaps caps) =>
+      caps.desktopChannel == 'rapp/windows' ? WindowsDesktopShell() : LinuxDesktopShell();
 }
 
 Future<int> _stopProcessGracefully(Process p, Duration grace) async {
@@ -112,4 +113,68 @@ class LinuxDesktopShell implements DesktopShell {
 
   @override
   String join(String a, String b) => a.endsWith('/') ? '$a$b' : '$a/$b';
+}
+
+class WindowsDesktopShell implements DesktopShell {
+  WindowsDesktopShell({MethodChannel? channel}) : _channel = channel ?? const MethodChannel('rapp/windows');
+
+  final MethodChannel _channel;
+
+  @override
+  MethodChannel get channel => _channel;
+
+  @override
+  Future<LinuxCopy?> readClipboard() async {
+    try {
+      return LinuxCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard_read'));
+    } on MissingPluginException {
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      return text == null ? null : LinuxCopy('text', text: text, uti: 'public.utf8-plain-text');
+    }
+  }
+
+  @override
+  Future<bool> writeClipboard(LinuxCopy copy) async {
+    if (copy.kind == 'files') {
+      for (final path in copy.files) {
+        if (!await File(path).exists()) return false;
+      }
+    }
+    try {
+      return await _channel.invokeMethod<bool>('clipboard_write', copy.toMap()) ?? false;
+    } on MissingPluginException {
+      if (copy.kind == 'text') {
+        await Clipboard.setData(ClipboardData(text: copy.text!));
+        return true;
+      }
+      return false;
+    }
+  }
+
+  @override
+  Future<List<String>> chooseFiles() async =>
+      List<String>.from(await _channel.invokeMethod<List<Object?>>('choose_files') ?? []);
+
+  @override
+  Future<void> hideWindow() => _channel.invokeMethod<void>('hide_window');
+
+  @override
+  Future<void> closeWindow() => _channel.invokeMethod<void>('close_window');
+
+  @override
+  Future<bool> reveal(String path) => openWithSystem(path, OpenKind.folder);
+
+  @override
+  Future<int> stopWorker(Process p, {Duration grace = const Duration(seconds: 2)}) =>
+      _stopProcessGracefully(p, grace);
+
+  @override
+  Future<int> stopSessionWorker(SessionWorker worker, {Duration grace = const Duration(seconds: 2)}) =>
+      _stopWorkerGracefully(worker, grace);
+
+  @override
+  Map<String, String> workerEnvironment(String locale) => const {};
+
+  @override
+  String join(String a, String b) => (a.endsWith('\\') || a.endsWith('/')) ? '$a$b' : '$a\\$b';
 }
