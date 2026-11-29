@@ -70,9 +70,10 @@ class MobileFullscreen implements FullscreenControl {
 /// Duo's inner screen is wider than this both ways up (iPad spec §7.1, F4).
 const foldedShortSide = 600.0;
 
-/// iOS and Android: showing the phone form (a folded Duo, a phone, a manual phone) leaves fullscreen and showing the pad form comes back. What is wanted unfolded is 启动时全屏 at
-/// first, then whatever the fullscreen button last set; folded, the status bar always shows. Forms shown and
-/// button presses are taken one at a time, in the order they came.
+/// iOS and Android: fullscreen follows the form on screen.
+/// - The phone form (a folded Duo, a phone, a manual 「手机」) leaves fullscreen: the status bar always shows.
+/// - The pad form comes back to what is wanted: 启动时全屏 at first, then whatever the fullscreen button last set.
+/// Forms shown and button presses are taken one at a time, in the order they came.
 class FoldFullscreen implements FullscreenControl {
   FoldFullscreen(this._inner);
 
@@ -92,7 +93,8 @@ class FoldFullscreen implements FullscreenControl {
         if (want && !_folded!) await _inner.setFullScreen(true);
       });
 
-  /// The form now on screen (the phone form is the folded state, the pad form the unfolded one). Same as before: nothing.
+  /// The form now on screen: the phone form counts as folded, the pad form as unfolded.
+  /// The same form as last time changes nothing.
   Future<void> formShown(UiForm form) => _then(() async {
         final folded = form == UiForm.phone;
         if (folded == _folded) return;
