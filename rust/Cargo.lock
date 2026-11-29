@@ -1912,6 +1912,7 @@ name = "rapp-svc-windows"
 version = "0.15.74"
 dependencies = [
  "rapp-net",
+ "rapp-update",
  "serde",
  "serde_json",
  "tempfile",

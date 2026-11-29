@@ -38,6 +38,43 @@ pub struct Status {
     pub restarts: u32,
     pub prelogin: bool,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_url: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+pub struct Update {
+    pub version: String,
+    pub phase: Phase,
+    pub progress: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub needs_confirm: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Fetching,
+    Ready,
+    Switching,
+    Failed,
+}
+
+impl Phase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Phase::Fetching => "fetching",
+            Phase::Ready => "ready",
+            Phase::Switching => "switching",
+            Phase::Failed => "failed",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
@@ -160,6 +197,9 @@ mod tests {
             restarts: 2,
             prelogin: false,
             version: "0.15.74".into(),
+            update: None,
+            previous: None,
+            update_url: None,
         };
         let st_resp = Response::status(st.clone());
         let st_val: serde_json::Value = serde_json::to_value(&st_resp).unwrap();
@@ -191,5 +231,57 @@ mod tests {
     fn unknown_op_is_an_error_not_a_panic() {
         let err = serde_json::from_str::<Request>(r#"{"op":"totally-unknown"}"#);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn apply_update_json_without_confirm_still_parses() {
+        let parsed: Request =
+            serde_json::from_str(r#"{"op":"apply-update","version":"0.16.3"}"#).unwrap();
+        assert_eq!(
+            parsed,
+            Request::ApplyUpdate {
+                version: "0.16.3".into(),
+                confirm: false
+            }
+        );
+    }
+
+    #[test]
+    fn status_carries_update_progress() {
+        let st = Status {
+            mode: Mode::System,
+            owner: Some("S-1-5-21-100".into()),
+            running: true,
+            pid: Some(99),
+            restarts: 0,
+            prelogin: false,
+            version: "0.15.74".into(),
+            update: Some(Update {
+                version: "0.16.0".into(),
+                phase: Phase::Fetching,
+                progress: 42,
+                error: None,
+                needs_confirm: false,
+            }),
+            previous: Some("0.15.73".into()),
+            update_url: Some("https://mirror.example/latest.json".into()),
+        };
+        let resp = Response::status(st.clone());
+        let json = serde_json::to_string(&resp).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(val["update"]["phase"], "fetching");
+        assert_eq!(val["update"]["progress"], 42);
+        assert_eq!(val["previous"], "0.15.73");
+        assert_eq!(val["update_url"], "https://mirror.example/latest.json");
+        assert_eq!(serde_json::from_str::<Response>(&json).unwrap(), resp);
+
+        // Older status answers without update/previous/update_url still parse cleanly.
+        let legacy = r#"{"ok":true,"mode":"user","owner":null,"running":true,"pid":1,"restarts":0,"prelogin":false,"version":"0.15.74"}"#;
+        let parsed: Response = serde_json::from_str(legacy).unwrap();
+        assert!(parsed.ok);
+        let s = parsed.status.unwrap();
+        assert_eq!(s.update, None);
+        assert_eq!(s.previous, None);
+        assert_eq!(s.update_url, None);
     }
 }

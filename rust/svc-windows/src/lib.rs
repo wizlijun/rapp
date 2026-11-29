@@ -9,6 +9,8 @@ pub mod layout;
 pub mod proto;
 pub mod sessions;
 pub mod settings;
+pub mod switch;
+pub mod update;
 
 #[cfg(windows)]
 pub mod client;

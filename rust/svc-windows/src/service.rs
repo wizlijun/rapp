@@ -56,6 +56,15 @@ pub fn system_log_dir() -> PathBuf {
     base.join("rapp").join("logs")
 }
 
+/// System-wide update cache directory (`%ProgramData%\rapp\update`, spec §12.3).
+pub fn system_update_cache_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    base.join("rapp").join("update")
+}
+
 /// Prelogin `LOCALAPPDATA` directory (`%ProgramData%\rapp\prelogin`).
 pub fn prelogin_local_appdata() -> PathBuf {
     let base = std::env::var_os("ProgramData")
@@ -201,6 +210,7 @@ struct ServiceRuntime {
     store: Arc<dyn Store>,
     log: Log,
     version: String,
+    updater: Arc<crate::update::UpdateShared>,
     reopener: Mutex<Option<ReopenHandle>>,
     state: Mutex<Inner>,
 }
@@ -209,11 +219,26 @@ impl ServiceRuntime {
     fn new(exe: PathBuf, store: Arc<dyn Store>, log: Log) -> Self {
         let settings = store.load();
         let pipe_access = pipe_access_for(&settings, now_unix());
+        let (layout, own_version) = crate::switch::Layout::of_exe(&exe).unwrap_or_else(|| {
+            let install = install_dir_of(&exe).unwrap_or_else(|| exe.parent().unwrap_or(Path::new(".")).to_path_buf());
+            (crate::switch::Layout::new(install), env!("CARGO_PKG_VERSION").to_string())
+        });
+        let cache_dir = system_update_cache_dir();
+        let updater = Arc::new(crate::update::UpdateShared::new(
+            Mode::System,
+            layout,
+            own_version.clone(),
+            cache_dir,
+            settings.update_url.clone(),
+            Arc::new(rapp_update::SystemRunner),
+            crate::update::default_signer(),
+        ));
         Self {
             exe,
             store,
             log,
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: own_version,
+            updater,
             reopener: Mutex::new(None),
             state: Mutex::new(Inner {
                 settings,
@@ -234,6 +259,7 @@ impl ServiceRuntime {
         let st = self.state.lock().unwrap();
         let prelogin =
             st.child.is_some() && matches!(st.running_want, Some(Want::Prelogin { .. }));
+        let sw = crate::switch::read_switch_state(&self.updater.layout.switch_file());
         Status {
             mode: Mode::System,
             owner: st.settings.owner.clone(),
@@ -242,6 +268,9 @@ impl ServiceRuntime {
             restarts: st.restarts,
             prelogin,
             version: self.version.clone(),
+            update: self.updater.snapshot(),
+            previous: sw.previous,
+            update_url: self.updater.update_url.clone(),
         }
     }
 
@@ -507,8 +536,12 @@ impl ServiceRuntime {
                 };
                 crate::favours::spawn_host(peer, prelogin_pid, occupied, &args)
             }
-            Request::FetchUpdate { .. }
-            | Request::ApplyUpdate { .. }
+            Request::FetchUpdate { version } => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                crate::update::fetch(ok, &self.updater, &version)
+            }
+            Request::ApplyUpdate { .. }
             | Request::Rollback => Response::err("not supported"),
         }
     }

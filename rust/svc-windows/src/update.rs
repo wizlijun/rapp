@@ -1,0 +1,626 @@
+//! Upgrade fetching, signer verification, and state tracking in `rapp-svc` (spec §12.3, Plan G Task 4).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use rapp_update::winpkg::{self, COMPLETE_MARK};
+use rapp_update::{canonical_version, download, fetch_manifest_for, part_path, Runner, WINDOWS_PLATFORM, WINDOWS_URL};
+
+use crate::proto::{Mode, Phase, Response, Update};
+use crate::switch::{self, Layout};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignerDecision {
+    Go,
+    NeedConfirm,
+    Refuse,
+}
+
+/// Decides whether an unpacked upgrade may proceed based on Authenticode signers:
+/// - unsigned -> unsigned: `Go`
+/// - unsigned -> signed: `Go`
+/// - same signer: `Go`
+/// - signer changed or signature removed: `Refuse` when automatic, `NeedConfirm` when manual.
+pub fn signer_decision(
+    current: Option<&str>,
+    new: Option<&str>,
+    automatic: bool,
+) -> SignerDecision {
+    match (current, new) {
+        (None, None) | (None, Some(_)) => SignerDecision::Go,
+        (Some(a), Some(b)) if a == b => SignerDecision::Go,
+        _ => {
+            if automatic {
+                SignerDecision::Refuse
+            } else {
+                SignerDecision::NeedConfirm
+            }
+        }
+    }
+}
+
+pub type SignerFn = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+
+#[derive(Default)]
+struct UpdateInner {
+    fetching: bool,
+    current: Option<Update>,
+}
+
+/// Shared update-fetch state owned by `rapp-svc` (`service` and `user`).
+pub struct UpdateShared {
+    pub mode: Mode,
+    pub layout: Layout,
+    pub own_version: String,
+    pub cache_dir: PathBuf,
+    /// Manifest URL override from registry (`HKLM\Software\rapp\UpdateUrl` in system mode,
+    /// `HKCU\Software\rapp\UpdateUrl` in user mode). Never read from `service.json`.
+    pub update_url: Option<String>,
+    pub runner: Arc<dyn Runner>,
+    pub signer: SignerFn,
+    inner: Mutex<UpdateInner>,
+}
+
+impl UpdateShared {
+    pub fn new(
+        mode: Mode,
+        layout: Layout,
+        own_version: String,
+        cache_dir: PathBuf,
+        update_url: Option<String>,
+        runner: Arc<dyn Runner>,
+        signer: SignerFn,
+    ) -> Self {
+        Self {
+            mode,
+            layout,
+            own_version,
+            cache_dir,
+            update_url: update_url.filter(|s| !s.is_empty()),
+            runner,
+            signer,
+            inner: Mutex::new(UpdateInner::default()),
+        }
+    }
+
+    pub fn effective_url(&self) -> &str {
+        self.update_url.as_deref().unwrap_or(WINDOWS_URL)
+    }
+
+    pub fn snapshot(&self) -> Option<Update> {
+        self.inner.lock().unwrap().current.clone()
+    }
+
+    pub fn set_update(&self, u: Option<Update>) {
+        self.inner.lock().unwrap().current = u;
+    }
+
+    pub fn is_fetching(&self) -> bool {
+        self.inner.lock().unwrap().fetching
+    }
+
+    pub fn needs_confirm_for(&self, version: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .current
+            .as_ref()
+            .is_some_and(|u| u.version == version && u.needs_confirm)
+    }
+}
+
+/// Starts fetching `version` in a background thread (one at a time).
+pub fn fetch(peer_ok: bool, st: &Arc<UpdateShared>, version: &str) -> Response {
+    fetch_impl(peer_ok, st, version, false)
+}
+
+/// Synchronous or background fetch entry point (`automatic = true` for before-login upgrades).
+pub fn fetch_impl(
+    peer_ok: bool,
+    st: &Arc<UpdateShared>,
+    version: &str,
+    automatic: bool,
+) -> Response {
+    if !peer_ok {
+        return Response::err("access denied");
+    }
+    if !switch::version_ok(version) {
+        return Response::err("invalid version");
+    }
+    let version = version.to_string();
+
+    {
+        let mut g = st.inner.lock().unwrap();
+        if g.fetching {
+            return Response::err("busy");
+        }
+        let target_dir = st.layout.version_dir(&version);
+        if target_dir.join(COMPLETE_MARK).is_file() {
+            let own_exe = st.layout.version_dir(&st.own_version).join("rapp-svc.exe");
+            let new_exe = target_dir.join("rapp-svc.exe");
+            let cur_sig = (st.signer)(&own_exe);
+            let new_sig = (st.signer)(&new_exe);
+            match signer_decision(cur_sig.as_deref(), new_sig.as_deref(), automatic) {
+                SignerDecision::Refuse => {
+                    g.current = Some(Update {
+                        version,
+                        phase: Phase::Failed,
+                        progress: 0,
+                        error: Some("签名不匹配".into()),
+                        needs_confirm: false,
+                    });
+                    return Response::err("signature mismatch");
+                }
+                dec => {
+                    g.current = Some(Update {
+                        version,
+                        phase: Phase::Ready,
+                        progress: 100,
+                        error: None,
+                        needs_confirm: dec == SignerDecision::NeedConfirm,
+                    });
+                    return Response::ok();
+                }
+            }
+        }
+        g.fetching = true;
+        g.current = Some(Update {
+            version: version.clone(),
+            phase: Phase::Fetching,
+            progress: 0,
+            error: None,
+            needs_confirm: false,
+        });
+    }
+
+    let shared = st.clone();
+    thread::spawn(move || {
+        let _ = run_fetch(&shared, &version, automatic);
+    });
+    Response::ok()
+}
+
+/// Runs the fetch pipeline synchronously (also called by the prelogin auto-update timer).
+pub fn run_fetch(st: &Arc<UpdateShared>, version: &str, automatic: bool) -> Result<PathBuf, String> {
+    struct FinishGuard<'a>(&'a UpdateShared);
+    impl Drop for FinishGuard<'_> {
+        fn drop(&mut self) {
+            self.0.inner.lock().unwrap().fetching = false;
+        }
+    }
+    let _guard = FinishGuard(st);
+
+    let set_fail = |msg: &str| -> String {
+        let mut g = st.inner.lock().unwrap();
+        g.current = Some(Update {
+            version: version.to_string(),
+            phase: Phase::Failed,
+            progress: 0,
+            error: Some(msg.to_string()),
+            needs_confirm: false,
+        });
+        msg.to_string()
+    };
+
+    let url = st.effective_url();
+    let manifest = match fetch_manifest_for(&*st.runner, url, &st.cache_dir, WINDOWS_PLATFORM) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err(set_fail("清单里没有 Windows 版本")),
+        Err(e) => return Err(set_fail(&e)),
+    };
+
+    let manifest_ver = canonical_version(&manifest.version).unwrap_or_else(|| manifest.version.clone());
+    let req_ver = canonical_version(version).unwrap_or_else(|| version.to_string());
+    if manifest_ver != req_ver {
+        return Err(set_fail("not the current version"));
+    }
+
+    if !winpkg::address_allowed(&manifest.asset.url, st.update_url.as_deref()) {
+        return Err(set_fail("package address not allowed"));
+    }
+
+    // Track download progress by polling `.part` file size once every 200 ms.
+    let done = Arc::new(AtomicBool::new(false));
+    let done_p = done.clone();
+    let st_p = st.clone();
+    let part = part_path(&st.cache_dir, version);
+    let total = manifest.asset.size.max(1);
+    let ver_p = version.to_string();
+    let prog_thread = thread::spawn(move || {
+        while !done_p.load(Ordering::Relaxed) {
+            let have = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            let pct = (have.saturating_mul(100) / total).min(99) as u8;
+            {
+                let mut g = st_p.inner.lock().unwrap();
+                if let Some(ref mut u) = g.current {
+                    if u.version == ver_p && u.phase == Phase::Fetching {
+                        u.progress = pct;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    });
+
+    let dl_res = download(&*st.runner, &st.cache_dir, &manifest);
+    done.store(true, Ordering::Relaxed);
+    let _ = prog_thread.join();
+
+    let (zip, _) = match dl_res {
+        Ok(pair) => pair,
+        Err(f) => return Err(set_fail(&f.reason)),
+    };
+
+    let unpacked = match winpkg::unpack(&*st.runner, &zip, &st.layout.install, version) {
+        Ok(dir) => dir,
+        Err(f) => return Err(set_fail(&f.reason)),
+    };
+    let _ = std::fs::remove_file(&zip);
+
+    #[cfg(windows)]
+    if st.mode == Mode::System {
+        if let Err(e) = crate::guard::align(&st.layout.install) {
+            let _ = std::fs::remove_dir_all(&unpacked);
+            return Err(set_fail(&format!("align acl: {e}")));
+        }
+    }
+
+    let own_exe = st.layout.version_dir(&st.own_version).join("rapp-svc.exe");
+    let new_exe = unpacked.join("rapp-svc.exe");
+    let cur_sig = (st.signer)(&own_exe);
+    let new_sig = (st.signer)(&new_exe);
+    match signer_decision(cur_sig.as_deref(), new_sig.as_deref(), automatic) {
+        SignerDecision::Refuse => {
+            let _ = std::fs::remove_dir_all(&unpacked);
+            Err(set_fail("签名不匹配"))
+        }
+        dec => {
+            let mut g = st.inner.lock().unwrap();
+            g.current = Some(Update {
+                version: version.to_string(),
+                phase: Phase::Ready,
+                progress: 100,
+                error: None,
+                needs_confirm: dec == SignerDecision::NeedConfirm,
+            });
+            Ok(unpacked)
+        }
+    }
+}
+
+/// Returns the default Authenticode leaf certificate subject for `path`, or `None` when unsigned
+/// or verification fails.
+#[cfg(windows)]
+pub fn default_signer() -> SignerFn {
+    Arc::new(|p: &Path| win_signer::file_signer(p))
+}
+
+#[cfg(not(windows))]
+pub fn default_signer() -> SignerFn {
+    Arc::new(|_p: &Path| None)
+}
+
+#[cfg(windows)]
+mod win_signer {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Security::Cryptography::{
+        CertCloseStore, CertFreeCertificateContext, CertGetNameStringW, CryptMsgClose,
+        CryptMsgGetParam, CryptQueryObject, CERT_FIND_SUBJECT_CERT, CERT_INFO,
+        CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+        CERT_QUERY_FORMAT_FLAG_BINARY, CERT_QUERY_OBJECT_FILE, CMSG_SIGNER_INFO,
+        CMSG_SIGNER_INFO_PARAM, CertFindCertificateInStore, X509_ASN_ENCODING,
+        PKCS_7_ASN_ENCODING,
+    };
+    use windows_sys::Win32::Security::WinTrust::{
+        WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0,
+        WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+        WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+    };
+
+    pub fn file_signer(path: &Path) -> Option<String> {
+        if !path.is_file() {
+            return None;
+        }
+        let path_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut file_info = WINTRUST_FILE_INFO {
+            cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+            pcwszFilePath: path_w.as_ptr(),
+            hFile: std::ptr::null_mut(),
+            pgKnownSubject: std::ptr::null_mut(),
+        };
+        let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
+        data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+        data.dwUIChoice = WTD_UI_NONE;
+        data.fdwRevocationChecks = WTD_REVOKE_NONE;
+        data.dwUnionChoice = WTD_CHOICE_FILE;
+        data.Anonymous = WINTRUST_DATA_0 { pFile: &mut file_info };
+        data.dwStateAction = WTD_STATEACTION_VERIFY;
+
+        let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        // SAFETY: verifies Authenticode signature of `path_w` silently.
+        let status = unsafe {
+            WinVerifyTrust(
+                -1isize as _,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast(),
+            )
+        };
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        unsafe {
+            WinVerifyTrust(
+                -1isize as _,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast(),
+            );
+        }
+        if status != 0 {
+            return None;
+        }
+
+        // Extract the leaf signer certificate's display subject via CryptQueryObject.
+        let mut encoding = 0u32;
+        let mut content_type = 0u32;
+        let mut format_type = 0u32;
+        let mut store: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut msg: *mut std::ffi::c_void = std::ptr::null_mut();
+        let ok = unsafe {
+            CryptQueryObject(
+                CERT_QUERY_OBJECT_FILE,
+                path_w.as_ptr().cast(),
+                CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+                CERT_QUERY_FORMAT_FLAG_BINARY,
+                0,
+                &mut encoding,
+                &mut content_type,
+                &mut format_type,
+                &mut store,
+                &mut msg,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || store.is_null() || msg.is_null() {
+            unsafe {
+                if !msg.is_null() {
+                    CryptMsgClose(msg);
+                }
+                if !store.is_null() {
+                    CertCloseStore(store, 0);
+                }
+            }
+            return None;
+        }
+
+        unsafe {
+            let mut size = 0u32;
+            let got = CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, std::ptr::null_mut(), &mut size);
+            let res = if got != 0 && size > 0 {
+                let mut buf = vec![0u8; size as usize];
+                if CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, buf.as_mut_ptr().cast(), &mut size) != 0 {
+                    let signer = &*(buf.as_ptr() as *const CMSG_SIGNER_INFO);
+                    let mut cert_info: CERT_INFO = std::mem::zeroed();
+                    cert_info.Issuer = signer.Issuer;
+                    cert_info.SerialNumber = signer.SerialNumber;
+                    let cert = CertFindCertificateInStore(
+                        store,
+                        X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
+                        0,
+                        CERT_FIND_SUBJECT_CERT,
+                        (&cert_info as *const CERT_INFO).cast(),
+                        std::ptr::null(),
+                    );
+                    if !cert.is_null() {
+                        let mut name_buf = [0u16; 256];
+                        let n = CertGetNameStringW(
+                            cert,
+                            CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                            0,
+                            std::ptr::null_mut(),
+                            name_buf.as_mut_ptr(),
+                            name_buf.len() as u32,
+                        );
+                        CertFreeCertificateContext(cert);
+                        if n > 1 {
+                            Some(String::from_utf16_lossy(&name_buf[..(n as usize - 1)]))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            CryptMsgClose(msg);
+            CertCloseStore(store, 0);
+            res
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rapp_update::fake::{arg_after, FakeRunner};
+    use rapp_update::runner::{curl, tar, Out, DF};
+    use rapp_update::sha256_file;
+
+    const DF_PLENTY: &str =
+        "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000 50 900000 1% /\n";
+
+    fn hex_in(dir: &Path, b: &[u8]) -> String {
+        let p = dir.join(".hash-probe");
+        std::fs::write(&p, b).unwrap();
+        let h = sha256_file(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        h
+    }
+
+    fn populate_good(dir: &Path, version: &str) {
+        let mut sums = String::new();
+        for name in winpkg::REQUIRED {
+            let content = if name == "VERSION" {
+                format!("{version}\n")
+            } else {
+                format!("bin-{name}-{version}")
+            };
+            let p = dir.join(name);
+            std::fs::write(&p, content).unwrap();
+            let h = sha256_file(&p).unwrap();
+            sums.push_str(&format!("{h}  {name}\n"));
+        }
+        std::fs::write(dir.join("FILES.sha256"), sums).unwrap();
+    }
+
+    fn wait_done(st: &UpdateShared) -> Update {
+        for _ in 0..200 {
+            if !st.is_fetching() {
+                if let Some(u) = st.snapshot() {
+                    return u;
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("fetch did not finish in time");
+    }
+
+    #[test]
+    fn signer_decision_table() {
+        assert_eq!(signer_decision(None, None, true), SignerDecision::Go);
+        assert_eq!(signer_decision(None, None, false), SignerDecision::Go);
+        assert_eq!(signer_decision(None, Some("rApp Inc"), true), SignerDecision::Go);
+        assert_eq!(signer_decision(None, Some("rApp Inc"), false), SignerDecision::Go);
+        assert_eq!(signer_decision(Some("rApp Inc"), Some("rApp Inc"), true), SignerDecision::Go);
+        assert_eq!(signer_decision(Some("rApp Inc"), Some("rApp Inc"), false), SignerDecision::Go);
+        assert_eq!(signer_decision(Some("rApp Inc"), Some("Evil Co"), true), SignerDecision::Refuse);
+        assert_eq!(signer_decision(Some("rApp Inc"), Some("Evil Co"), false), SignerDecision::NeedConfirm);
+        assert_eq!(signer_decision(Some("rApp Inc"), None, true), SignerDecision::Refuse);
+        assert_eq!(signer_decision(Some("rApp Inc"), None, false), SignerDecision::NeedConfirm);
+    }
+
+    #[test]
+    fn fetch_refuses_a_version_that_is_not_the_manifests() {
+        let d = tempfile::tempdir().unwrap();
+        let body = b"fake-zip".to_vec();
+        let sha = hex_in(d.path(), &body);
+        let manifest = format!(
+            r#"{{"version":"0.16.4","assets":{{"windows-x64":{{"url":"https://github.com/wizlijun/rapp/releases/download/v0.16.4/rapp-0.16.4-windows-x64.zip","sha256":"{sha}","size":{}}}}}}}"#,
+            body.len()
+        );
+        let r = FakeRunner::new().on(&curl(), move |a| {
+            std::fs::write(arg_after(a, "-o").unwrap(), &manifest).unwrap();
+            Out::ok("")
+        });
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            Layout::new(d.path().join("install")),
+            "0.16.0".into(),
+            d.path().join("cache"),
+            None,
+            Arc::new(r),
+            Arc::new(|_| None),
+        ));
+        assert!(fetch(true, &st, "0.16.3").ok);
+        let u = wait_done(&st);
+        assert_eq!(u.phase, Phase::Failed);
+        assert_eq!(u.error.as_deref(), Some("not the current version"));
+    }
+
+    #[test]
+    fn fetch_refuses_a_foreign_package_address() {
+        let d = tempfile::tempdir().unwrap();
+        let body = b"fake-zip".to_vec();
+        let sha = hex_in(d.path(), &body);
+        let manifest = format!(
+            r#"{{"version":"0.16.3","assets":{{"windows-x64":{{"url":"https://evil.example/rapp-0.16.3-windows-x64.zip","sha256":"{sha}","size":{}}}}}}}"#,
+            body.len()
+        );
+        let r = FakeRunner::new().on(&curl(), move |a| {
+            std::fs::write(arg_after(a, "-o").unwrap(), &manifest).unwrap();
+            Out::ok("")
+        });
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            Layout::new(d.path().join("install")),
+            "0.16.0".into(),
+            d.path().join("cache"),
+            None,
+            Arc::new(r),
+            Arc::new(|_| None),
+        ));
+        assert!(fetch(true, &st, "0.16.3").ok);
+        let u = wait_done(&st);
+        assert_eq!(u.phase, Phase::Failed);
+        assert_eq!(u.error.as_deref(), Some("package address not allowed"));
+    }
+
+    #[test]
+    fn fetch_is_one_at_a_time() {
+        let d = tempfile::tempdir().unwrap();
+        let body = b"fake-zip-payload".to_vec();
+        let sha = hex_in(d.path(), &body);
+        let manifest = format!(
+            r#"{{"version":"0.16.3","assets":{{"windows-x64":{{"url":"https://github.com/wizlijun/rapp/releases/download/v0.16.3/rapp-0.16.3-windows-x64.zip","sha256":"{sha}","size":{}}}}}}}"#,
+            body.len()
+        );
+        let body_c = body.clone();
+        let r = FakeRunner::new()
+            .on(DF, |_| Out::ok(DF_PLENTY))
+            .on(&curl(), move |a| {
+                let out = arg_after(a, "-o").unwrap();
+                if out.ends_with("latest.json.tmp") {
+                    std::fs::write(out, &manifest).unwrap();
+                } else {
+                    thread::sleep(Duration::from_millis(120));
+                    std::fs::write(out, &body_c).unwrap();
+                }
+                Out::ok("")
+            })
+            .on(&tar(), |a| {
+                let dir = Path::new(arg_after(a, "-C").unwrap());
+                populate_good(dir, "0.16.3");
+                Out::ok("")
+            });
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            Layout::new(d.path().join("install")),
+            "0.16.0".into(),
+            d.path().join("cache"),
+            None,
+            Arc::new(r),
+            Arc::new(|_| None),
+        ));
+        assert!(fetch(true, &st, "0.16.3").ok);
+        let second = fetch(true, &st, "0.16.3");
+        assert!(!second.ok);
+        assert_eq!(second.error.as_deref(), Some("busy"));
+
+        let u = wait_done(&st);
+        assert_eq!(u.phase, Phase::Ready);
+        assert_eq!(u.progress, 100);
+        assert!(d.path().join("install").join("app-0.16.3").join(COMPLETE_MARK).is_file());
+    }
+
+    #[test]
+    fn fetch_rejects_bad_version_and_unauthorized_peer() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            Layout::new(d.path().join("install")),
+            "0.16.0".into(),
+            d.path().join("cache"),
+            None,
+            Arc::new(FakeRunner::new()),
+            Arc::new(|_| None),
+        ));
+        assert_eq!(fetch(false, &st, "0.16.3").error.as_deref(), Some("access denied"));
+        assert_eq!(fetch(true, &st, r"1.0.0\..\x").error.as_deref(), Some("invalid version"));
+    }
+}

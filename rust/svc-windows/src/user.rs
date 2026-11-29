@@ -64,6 +64,7 @@ struct Inner {
 
 struct Shared {
     cfg: UserConfig,
+    updater: Arc<crate::update::UpdateShared>,
     state: Mutex<Inner>,
     wake: Condvar,
     shutdown: AtomicBool,
@@ -72,6 +73,7 @@ struct Shared {
 impl Shared {
     fn status(&self) -> Status {
         let st = self.state.lock().unwrap();
+        let sw = crate::switch::read_switch_state(&self.updater.layout.switch_file());
         Status {
             mode: Mode::User,
             owner: Some(self.cfg.user_sid.clone()),
@@ -80,6 +82,9 @@ impl Shared {
             restarts: st.restarts,
             prelogin: false,
             version: self.cfg.version.clone(),
+            update: self.updater.snapshot(),
+            previous: sw.previous,
+            update_url: self.updater.update_url.clone(),
         }
     }
 
@@ -156,6 +161,9 @@ impl Shared {
                     Err(e) => Response::err(&e),
                 }
             }
+            Request::FetchUpdate { version } => {
+                crate::update::fetch(true, &self.updater, &version)
+            }
             _ => Response::err("not supported"),
         }
     }
@@ -171,8 +179,43 @@ pub struct UserSupervisor {
 impl UserSupervisor {
     pub fn start(cfg: UserConfig) -> io::Result<Self> {
         let pipe = PipeInstance::create(&cfg.pipe_name, &cfg.user_sid)?;
+        let exe_guess = cfg
+            .service_exe
+            .parent()
+            .map(|d| d.join("rapp-svc.exe"))
+            .unwrap_or_else(|| PathBuf::from("rapp-svc.exe"));
+        let (layout, own_ver) = crate::switch::Layout::of_exe(&exe_guess).unwrap_or_else(|| {
+            let install = cfg
+                .service_exe
+                .parent()
+                .and_then(|d| d.parent())
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .to_path_buf();
+            (crate::switch::Layout::new(install), cfg.version.clone())
+        });
+        let cache_dir = {
+            let base = std::env::var_os("LOCALAPPDATA")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("USERPROFILE")
+                        .map(|u| PathBuf::from(u).join("AppData").join("Local"))
+                })
+                .unwrap_or_else(std::env::temp_dir);
+            base.join("rapp").join("update")
+        };
+        let updater = Arc::new(crate::update::UpdateShared::new(
+            Mode::User,
+            layout,
+            own_ver,
+            cache_dir,
+            crate::settings::read_user_update_url(),
+            Arc::new(rapp_update::SystemRunner),
+            crate::update::default_signer(),
+        ));
         let shared = Arc::new(Shared {
             cfg,
+            updater,
             state: Mutex::new(Inner {
                 desired_running: true,
                 child: None,
