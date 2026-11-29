@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform_caps.dart';
 import '../term/term_session_port.dart';
 import '../ui/main_state.dart';
 import '../ui/terms_entry.dart' show terminalApps;
@@ -177,13 +178,13 @@ final _modifierKeys = <LogicalKeyboardKey>{
 };
 
 /// The desktop's "used the keyboard" (pc-key-bar spec §3): a key going down that is not a modifier, with ⌘ / Super not
-/// held (⌘Tab and the app's shortcuts leave the bar as it is), nor Ctrl on Linux, whose app shortcuts are Ctrl ones.
+/// held (⌘Tab and the app's shortcuts leave the bar as it is), nor Ctrl on platforms whose app shortcuts are Ctrl ones.
 /// A repeat or a release is not one.
 bool collapsesKeyBar(KeyEvent e) =>
     e is KeyDownEvent &&
     !_modifierKeys.contains(e.logicalKey) &&
     !HardwareKeyboard.instance.isMetaPressed &&
-    !(defaultTargetPlatform == TargetPlatform.linux && HardwareKeyboard.instance.isControlPressed);
+    !(caps.ctrlIsAppModifier && HardwareKeyboard.instance.isControlPressed);
 
 /// Folds the 快捷区 of [session]'s kind: a key was typed into the picture. Not with 打字后自动收起 off, not when it is
 /// folded already, and not while a ⌃ ⌥ ⌘ ⇧ on the bar is lit: folding would hide a modifier A may still hold down; the

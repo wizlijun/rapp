@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../data_relocate.dart';
 import '../paths.dart';
+import '../platform_caps.dart';
 import '../system_open.dart';
 import 'section_card.dart';
 import '../ui/controls.dart';
@@ -159,7 +160,7 @@ class _DataSectionState extends State<DataSection> {
     final r = widget.relocate;
     if (r == null) return const [];
     if ((r.env['RAPP_HOME'] ?? '').isNotEmpty) return const [Text('位置由环境变量 RAPP_HOME 决定')];
-    if (r.os == 'windows') return const [];
+    if (!PlatformCaps.forOs(r.os).relocateData) return const [];
     return [
       RappButton.secondary(label: '更改位置…', onPressed: () => _move(toDefault: false)),
       if (widget.data.root != defaultDataRoot(r.env, r.os))
