@@ -33,6 +33,12 @@ pub fn sibling(exe: &Path, name: &str) -> PathBuf {
     PathBuf::from(filename)
 }
 
+/// `<install>\app-<version>\rapp-svc.exe` inside the install root; never resolves through PATH.
+pub fn install_svc_exe(install: &Path, version: &str) -> PathBuf {
+    let ver_dir = crate::install::join_win(install, &format!("app-{version}"));
+    crate::install::join_win(&ver_dir, "rapp-svc.exe")
+}
+
 /// Pipe name for the local control channel.
 /// User mode: `\\.\pipe\rapp-svc.user.<sid>`; system mode: `\\.\pipe\rapp-svc`.
 pub fn pipe_name(mode: Mode, user_sid: &str) -> String {

@@ -260,6 +260,15 @@ impl ServiceRuntime {
         let prelogin =
             st.child.is_some() && matches!(st.running_want, Some(Want::Prelogin { .. }));
         let sw = crate::switch::read_switch_state(&self.updater.layout.switch_file());
+        let update = self.updater.snapshot().or_else(|| {
+            sw.failed.last().map(|v| crate::proto::Update {
+                version: v.clone(),
+                phase: crate::proto::Phase::Failed,
+                progress: 0,
+                error: Some("新版本没能启动，已回到上一版".into()),
+                needs_confirm: false,
+            })
+        });
         Status {
             mode: Mode::System,
             owner: st.settings.owner.clone(),
@@ -268,7 +277,7 @@ impl ServiceRuntime {
             restarts: st.restarts,
             prelogin,
             version: self.version.clone(),
-            update: self.updater.snapshot(),
+            update,
             previous: sw.previous,
             update_url: self.updater.update_url.clone(),
         }
@@ -541,8 +550,16 @@ impl ServiceRuntime {
                 let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
                 crate::update::fetch(ok, &self.updater, &version)
             }
-            Request::ApplyUpdate { .. }
-            | Request::Rollback => Response::err("not supported"),
+            Request::ApplyUpdate { version, confirm } => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                crate::update::apply(ok, &self.updater, &version, confirm)
+            }
+            Request::Rollback => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                crate::update::rollback(ok, &self.updater)
+            }
         }
     }
 
@@ -673,6 +690,19 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
                     json!({"dir": dir.to_string_lossy(), "error": e.to_string()}),
                 );
             }
+        }
+    }
+
+    // Spec §12.3: align `current`, `bin\rapp.exe`, shortcut, firewall, uninstall version, and leftovers.
+    if let Some((layout, own_ver)) = crate::switch::Layout::of_exe(&exe) {
+        let mut sys = crate::system::WinSystem;
+        let changed = crate::switch::align(&mut sys, &layout, Mode::System, &own_ver);
+        if !changed.is_empty() {
+            log.event(
+                Lvl::Info,
+                "svc_aligned",
+                json!({"version": own_ver, "changed": changed}),
+            );
         }
     }
 

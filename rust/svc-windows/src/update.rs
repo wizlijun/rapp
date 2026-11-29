@@ -291,6 +291,173 @@ pub fn run_fetch(st: &Arc<UpdateShared>, version: &str, automatic: bool) -> Resu
     }
 }
 
+/// Spawns `<install>\app-<target>\rapp-svc.exe take-over ...` detached outside any job object.
+#[cfg(windows)]
+pub fn spawn_take_over(
+    layout: &Layout,
+    target_version: &str,
+    from_version: &str,
+    mode: Mode,
+    wait_pid: u32,
+) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, DETACHED_PROCESS,
+    };
+
+    if !switch::version_ok(target_version) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid target version",
+        ));
+    }
+    let exe = crate::layout::install_svc_exe(&layout.install, target_version);
+    let mode_arg = match mode {
+        Mode::System => "system",
+        Mode::User => "user",
+    };
+    let args = [
+        "take-over".to_string(),
+        "--from".to_string(),
+        from_version.to_string(),
+        "--mode".to_string(),
+        mode_arg.to_string(),
+        "--wait-pid".to_string(),
+        wait_pid.to_string(),
+    ];
+    let try_spawn = |breakaway: bool| -> std::io::Result<()> {
+        let mut flags = CREATE_NO_WINDOW | DETACHED_PROCESS;
+        if breakaway {
+            flags |= CREATE_BREAKAWAY_FROM_JOB;
+        }
+        let mut cmd = rapp_net::proc::command(&exe);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags);
+        if let Some(dir) = exe.parent() {
+            cmd.current_dir(dir);
+        }
+        cmd.spawn().map(|_| ())
+    };
+    match try_spawn(true) {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => try_spawn(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Validates and starts switching to `version` via `launcher(target_version)`.
+pub fn apply_with(
+    peer_ok: bool,
+    st: &Arc<UpdateShared>,
+    version: &str,
+    confirm: bool,
+    launcher: &dyn Fn(&str) -> std::io::Result<()>,
+) -> Response {
+    if !peer_ok {
+        return Response::err("access denied");
+    }
+    if !switch::version_ok(version) {
+        return Response::err("invalid version");
+    }
+    if !st.layout.version_dir(version).join(COMPLETE_MARK).is_file() {
+        return Response::err("version not ready");
+    }
+    if st.needs_confirm_for(version) && !confirm {
+        return Response::err("needs confirm");
+    }
+    {
+        let mut g = st.inner.lock().unwrap();
+        if g.fetching {
+            return Response::err("busy");
+        }
+        g.current = Some(Update {
+            version: version.to_string(),
+            phase: Phase::Switching,
+            progress: 100,
+            error: None,
+            needs_confirm: false,
+        });
+    }
+    match launcher(version) {
+        Ok(()) => Response::ok(),
+        Err(e) => {
+            let mut g = st.inner.lock().unwrap();
+            g.current = Some(Update {
+                version: version.to_string(),
+                phase: Phase::Failed,
+                progress: 0,
+                error: Some(format!("start take-over: {e}")),
+                needs_confirm: false,
+            });
+            Response::err(&format!("start take-over: {e}"))
+        }
+    }
+}
+
+/// Validates and starts rolling back to `switch.json`'s `previous` version via `launcher(prev)`.
+pub fn rollback_with(
+    peer_ok: bool,
+    st: &Arc<UpdateShared>,
+    launcher: &dyn Fn(&str) -> std::io::Result<()>,
+) -> Response {
+    if !peer_ok {
+        return Response::err("access denied");
+    }
+    let sw = switch::read_switch_state(&st.layout.switch_file());
+    let Some(prev) = sw.previous else {
+        return Response::err("no previous version");
+    };
+    if !switch::version_ok(&prev) || !st.layout.version_dir(&prev).join(COMPLETE_MARK).is_file() {
+        return Response::err("no previous version");
+    }
+    {
+        let mut g = st.inner.lock().unwrap();
+        if g.fetching {
+            return Response::err("busy");
+        }
+        g.current = Some(Update {
+            version: prev.clone(),
+            phase: Phase::Switching,
+            progress: 100,
+            error: None,
+            needs_confirm: false,
+        });
+    }
+    match launcher(&prev) {
+        Ok(()) => Response::ok(),
+        Err(e) => {
+            let mut g = st.inner.lock().unwrap();
+            g.current = Some(Update {
+                version: prev,
+                phase: Phase::Failed,
+                progress: 0,
+                error: Some(format!("start take-over: {e}")),
+                needs_confirm: false,
+            });
+            Response::err(&format!("start take-over: {e}"))
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn apply(peer_ok: bool, st: &Arc<UpdateShared>, version: &str, confirm: bool) -> Response {
+    apply_with(peer_ok, st, version, confirm, &|target| {
+        spawn_take_over(&st.layout, target, &st.own_version, st.mode, std::process::id())
+    })
+}
+
+#[cfg(windows)]
+pub fn rollback(peer_ok: bool, st: &Arc<UpdateShared>) -> Response {
+    rollback_with(peer_ok, st, &|target| {
+        spawn_take_over(&st.layout, target, &st.own_version, st.mode, std::process::id())
+    })
+}
+
 /// Returns the default Authenticode leaf certificate subject for `path`, or `None` when unsigned
 /// or verification fails.
 #[cfg(windows)]
@@ -622,5 +789,35 @@ mod tests {
         ));
         assert_eq!(fetch(false, &st, "0.16.3").error.as_deref(), Some("access denied"));
         assert_eq!(fetch(true, &st, r"1.0.0\..\x").error.as_deref(), Some("invalid version"));
+    }
+
+    #[test]
+    fn rollback_without_previous_is_an_error() {
+        let d = tempfile::tempdir().unwrap();
+        let st = Arc::new(UpdateShared::new(
+            Mode::User,
+            Layout::new(d.path().join("install")),
+            "0.16.0".into(),
+            d.path().join("cache"),
+            None,
+            Arc::new(FakeRunner::new()),
+            Arc::new(|_| None),
+        ));
+        let resp = rollback_with(true, &st, &|_| Ok(()));
+        assert!(!resp.ok);
+        assert_eq!(resp.error.as_deref(), Some("no previous version"));
+
+        // Even if switch.json names a previous version, missing COMPLETE_MARK is still refused.
+        switch::write_switch_state(
+            &st.layout.switch_file(),
+            &switch::SwitchState {
+                previous: Some("0.15.9".into()),
+                failed: Vec::new(),
+            },
+        )
+        .unwrap();
+        let resp2 = rollback_with(true, &st, &|_| Ok(()));
+        assert!(!resp2.ok);
+        assert_eq!(resp2.error.as_deref(), Some("no previous version"));
     }
 }

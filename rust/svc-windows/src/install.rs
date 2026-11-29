@@ -186,6 +186,10 @@ pub trait System {
         false
     }
 
+    fn shortcut_matches(&self, all_users: bool, _target: &Path, _icon: &Path) -> bool {
+        self.shortcut_exists(all_users)
+    }
+
     fn dir_exists(&self, dir: &Path) -> bool {
         dir.is_dir()
     }
@@ -970,6 +974,15 @@ pub(crate) mod fake {
 
         fn shortcut_exists(&self, all_users: bool) -> bool {
             self.shortcuts.contains_key(&all_users)
+        }
+
+        fn shortcut_matches(&self, all_users: bool, target: &Path, icon: &Path) -> bool {
+            self.shortcuts
+                .get(&all_users)
+                .is_some_and(|(t, i)| {
+                    same_dir(&t.to_string_lossy(), &target.to_string_lossy())
+                        && same_dir(&i.to_string_lossy(), &icon.to_string_lossy())
+                })
         }
 
         fn dir_exists(&self, dir: &Path) -> bool {

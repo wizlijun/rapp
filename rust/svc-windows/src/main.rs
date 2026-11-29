@@ -221,6 +221,191 @@ fn uninstall_cmd(args: &[String]) -> i32 {
 }
 
 #[cfg(windows)]
+fn take_over_cmd(args: &[String]) -> i32 {
+    use rapp_net::log::{Log, Lvl};
+    use rapp_svc_windows::client;
+    use rapp_svc_windows::install::{RegValue, System, SETTINGS_KEY};
+    use rapp_svc_windows::layout;
+    use rapp_svc_windows::proto::{Mode, Request};
+    use rapp_svc_windows::switch::{self, Layout, Outcome};
+    use rapp_svc_windows::system::WinSystem;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    let mut is_install = false;
+    let mut from_arg: Option<String> = None;
+    let mut mode_arg: Option<Mode> = None;
+    let mut wait_pid: Option<u32> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--install" => {
+                is_install = true;
+                i += 1;
+            }
+            "--from" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("usage: rapp-svc take-over [--install] [--from <v>] [--mode system|user] [--wait-pid <pid>]");
+                    return 2;
+                };
+                from_arg = Some(v.clone());
+                i += 2;
+            }
+            "--mode" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("usage: rapp-svc take-over [--install] [--from <v>] [--mode system|user] [--wait-pid <pid>]");
+                    return 2;
+                };
+                mode_arg = match v.as_str() {
+                    "system" => Some(Mode::System),
+                    "user" => Some(Mode::User),
+                    _ => return 2,
+                };
+                i += 2;
+            }
+            "--wait-pid" => {
+                let Some(v) = args.get(i + 1) else {
+                    return 2;
+                };
+                wait_pid = v.parse::<u32>().ok();
+                i += 2;
+            }
+            other => {
+                eprintln!("rapp-svc take-over: unknown argument '{other}'");
+                return 2;
+            }
+        }
+    }
+
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("rapp-svc take-over: current_exe: {e}");
+            return 1;
+        }
+    };
+    let Some((layout, to_version)) = Layout::of_exe(&exe) else {
+        eprintln!("rapp-svc take-over: must run from <install>\\app-<version>\\rapp-svc.exe");
+        return 1;
+    };
+
+    let mut sys = WinSystem;
+    let mode = mode_arg.unwrap_or_else(|| {
+        if sys.service().is_some()
+            || sys.reg_get(SETTINGS_KEY, "Mode") == Some(RegValue::Sz("system".into()))
+        {
+            Mode::System
+        } else {
+            Mode::User
+        }
+    });
+
+    let log_dir = match mode {
+        Mode::System => rapp_svc_windows::service::system_log_dir(),
+        Mode::User => rapp_net::log::log_dir(),
+    };
+    let log = Log::file(&log_dir, "svc.log");
+
+    let mut from = from_arg;
+    if is_install && from.is_none() {
+        if let Some(cur) = switch::start_entry_version(&sys, mode) {
+            if cur != to_version {
+                from = Some(cur);
+            }
+        }
+    }
+
+    // In user mode `--install`, stop any already-running user supervisor cleanly even if
+    // `--wait-pid` was not passed (e.g. upgrading via setup.exe over a running install).
+    let sid = rapp_net::win::current_user_sid().unwrap_or_default();
+    let pipe = layout::pipe_name(mode, &sid);
+    if is_install && mode == Mode::User && wait_pid.is_none() {
+        if let Some(old_pid) = client::server_pid(&pipe) {
+            if old_pid != std::process::id() {
+                let _ = client::request(&pipe, &Request::Stop, Duration::from_secs(3));
+                wait_pid = Some(old_pid);
+                if from.is_none() {
+                    // StopOld should still run so the old user supervisor releases its mutex.
+                    let _ = sys.stop_pid(old_pid, Duration::from_secs(5));
+                }
+            }
+        }
+    }
+    if is_install && mode == Mode::System && from.is_none() {
+        // If the service is already running (e.g. same-version reinstall), stop it before StartNew.
+        if sys.service().is_some_and(|s| s.running) {
+            let _ = sys.service_stop(Duration::from_secs(20));
+        }
+    }
+
+    let to_for_check = to_version.clone();
+    let pipe_for_check = pipe.clone();
+    let healthy = move |timeout: Duration| -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(resp) = client::request(&pipe_for_check, &Request::Status, Duration::from_secs(2))
+            {
+                if resp.ok {
+                    if let Some(st) = resp.status {
+                        if st.version == to_for_check
+                            && (st.running
+                                || (is_install && mode == Mode::System && st.owner.is_none()))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        false
+    };
+
+    log.event(
+        Lvl::Info,
+        "svc_take_over_start",
+        json!({"from": from, "to": to_version, "mode": mode, "install": is_install}),
+    );
+
+    let outcome = switch::take_over_with_pid(
+        &mut sys,
+        &layout,
+        mode,
+        from.as_deref(),
+        &to_version,
+        wait_pid,
+        &healthy,
+    );
+    match outcome {
+        Outcome::Switched => {
+            log.event(Lvl::Info, "svc_take_over_ok", json!({"to": to_version}));
+            log.flush();
+            0
+        }
+        Outcome::WentBack { why } => {
+            log.event(
+                Lvl::Warn,
+                "svc_take_over_went_back",
+                json!({"to": to_version, "from": from, "why": why}),
+            );
+            log.flush();
+            eprintln!("rapp-svc take-over: went back: {why}");
+            1
+        }
+        Outcome::Stuck { why } => {
+            log.event(
+                Lvl::Error,
+                "svc_take_over_stuck",
+                json!({"to": to_version, "from": from, "why": why}),
+            );
+            log.flush();
+            eprintln!("rapp-svc take-over: stuck: {why}");
+            1
+        }
+    }
+}
+
+#[cfg(windows)]
 fn main() {
     rapp_net::win::console_utf8();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -231,10 +416,7 @@ fn main() {
         Some("claim-owner") => rapp_svc_windows::ctl::run(&["claim-owner".to_string()]),
         Some("install") => install_cmd(&args[1..]),
         Some("uninstall") => uninstall_cmd(&args[1..]),
-        Some("take-over") => {
-            eprintln!("rapp-svc: take-over not wired yet");
-            1
-        }
+        Some("take-over") => take_over_cmd(&args[1..]),
         _ => {
             eprintln!("usage: rapp-svc <user|ctl|service|install|uninstall|claim-owner|take-over>");
             2

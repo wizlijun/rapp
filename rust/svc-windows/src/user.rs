@@ -67,6 +67,7 @@ struct Shared {
     updater: Arc<crate::update::UpdateShared>,
     state: Mutex<Inner>,
     wake: Condvar,
+    exit_requested: AtomicBool,
     shutdown: AtomicBool,
 }
 
@@ -74,6 +75,15 @@ impl Shared {
     fn status(&self) -> Status {
         let st = self.state.lock().unwrap();
         let sw = crate::switch::read_switch_state(&self.updater.layout.switch_file());
+        let update = self.updater.snapshot().or_else(|| {
+            sw.failed.last().map(|v| crate::proto::Update {
+                version: v.clone(),
+                phase: crate::proto::Phase::Failed,
+                progress: 0,
+                error: Some("新版本没能启动，已回到上一版".into()),
+                needs_confirm: false,
+            })
+        });
         Status {
             mode: Mode::User,
             owner: Some(self.cfg.user_sid.clone()),
@@ -82,7 +92,7 @@ impl Shared {
             restarts: st.restarts,
             prelogin: false,
             version: self.cfg.version.clone(),
-            update: self.updater.snapshot(),
+            update,
             previous: sw.previous,
             update_url: self.updater.update_url.clone(),
         }
@@ -164,6 +174,23 @@ impl Shared {
             Request::FetchUpdate { version } => {
                 crate::update::fetch(true, &self.updater, &version)
             }
+            Request::ApplyUpdate { version, confirm } => {
+                let resp = crate::update::apply(true, &self.updater, &version, confirm);
+                if resp.ok {
+                    // User mode: take-over waits for us to stop our instance and exit.
+                    self.exit_requested.store(true, Ordering::SeqCst);
+                    self.wake.notify_all();
+                }
+                resp
+            }
+            Request::Rollback => {
+                let resp = crate::update::rollback(true, &self.updater);
+                if resp.ok {
+                    self.exit_requested.store(true, Ordering::SeqCst);
+                    self.wake.notify_all();
+                }
+                resp
+            }
             _ => Response::err("not supported"),
         }
     }
@@ -225,6 +252,7 @@ impl UserSupervisor {
                 stopping: false,
             }),
             wake: Condvar::new(),
+            exit_requested: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
         });
 
@@ -278,7 +306,7 @@ impl Drop for UserSupervisor {
 }
 
 fn supervisor_loop(shared: &Shared) {
-    while !shared.shutdown.load(Ordering::SeqCst) {
+    while !shared.shutdown.load(Ordering::SeqCst) && !shared.exit_requested.load(Ordering::SeqCst) {
         let mut st = shared.state.lock().unwrap();
         if st.stopping {
             break;
@@ -376,17 +404,32 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    // Align `current`, `bin\rapp.exe`, shortcut, uninstall version, and leftovers at start.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some((layout, own_ver)) = crate::switch::Layout::of_exe(&exe) {
+            let mut sys = crate::system::WinSystem;
+            let changed = crate::switch::align(&mut sys, &layout, Mode::User, &own_ver);
+            if !changed.is_empty() {
+                cfg.log.event(
+                    Lvl::Info,
+                    "svc_aligned",
+                    json!({"version": own_ver, "changed": changed}),
+                );
+            }
+        }
+    }
     cfg.log.event(Lvl::Info, "svc_user_start", json!({"pipe": cfg.pipe_name}));
-    let sup = match UserSupervisor::start(cfg) {
+    let mut sup = match UserSupervisor::start(cfg) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("rapp-svc: failed to start: {e}");
             return 1;
         }
     };
-    // Run until terminated (Wait on the supervisor thread).
-    let _ = sup.sup_thread.as_ref();
-    loop {
-        thread::sleep(Duration::from_secs(3600));
+    // Wait until shutdown is triggered (e.g. ApplyUpdate / Rollback) and exit cleanly.
+    if let Some(t) = sup.sup_thread.take() {
+        let _ = t.join();
     }
+    sup.shutdown();
+    0
 }
