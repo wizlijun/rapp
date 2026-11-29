@@ -4819,6 +4819,25 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).
+  bool get noDevicesYet => caps.hubInProcess && (hub?.hostsKnown ?? false) && hub!.hosts.isEmpty;
+
+  /// 添加设备 was tapped somewhere else (the 还没有设备 card): the device list opens with its add form.
+  bool get addDeviceAsked => _addDeviceAsked;
+  bool _addDeviceAsked = false;
+
+  void askAddDevice() {
+    _addDeviceAsked = true;
+    notifyListeners();
+  }
+
+  /// Read once by the device list that opens the form; no notify, so it may be read while building.
+  bool takeAddDeviceAsk() {
+    final a = _addDeviceAsked;
+    _addDeviceAsked = false;
+    return a;
+  }
+
   /// The path of [id]'s link: the hub's latest word, else what the last probe said.
   String? pathOf(String id) => hub?.hostPaths[id] ?? probes[id]?.apps?.path;
 

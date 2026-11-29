@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart';
 import '../paths.dart';
 import '../platform_caps.dart';
-import '../ui/access_setup.dart';
 import '../ui/main_state.dart';
 import '../ui/stage.dart' show UnlockAsks;
 import 'assistant_page.dart';
@@ -70,16 +69,12 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
   void _onAccess() {
     final a = _s.hub?.lastAccess;
     if (a == null || a == _access || !mounted) return;
-    setState(() => _access = a);
+    final was = _access;
+    _access = a;
     _s.setRelaySet(a.hasKey);
+    // A key set just now (本机's 设置接入, the 还没有设备 card): the device list is asked again.
+    if (was != null && !was.hasKey && a.hasKey) _s.refreshDevices();
   }
-
-  void _onAccessDone(HubAccess a) {
-    _onAccess();
-    _s.refreshDevices();
-  }
-
-  bool get _needsAccess => caps.hubInProcess && _access?.hasKey == false;
 
   Widget _page(Widget child) => Scaffold(resizeToAvoidBottomInset: false, body: child);
 
@@ -109,11 +104,6 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
   }
 
   Widget _build(BuildContext context) {
-    if (_needsAccess && _s.hub != null) {
-      return Scaffold(
-        body: SafeArea(child: AccessSetup(key: const Key('access-setup'), hub: _s.hub!, onDone: _onAccessDone)),
-      );
-    }
     return ListenableBuilder(
       listenable: widget.nav,
       builder: (context, _) => switch (widget.nav.now) {

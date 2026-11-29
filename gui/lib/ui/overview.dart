@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart';
 import '../service_client.dart';
+import 'access_setup.dart' show openAccessPage;
 import 'inbound.dart';
+import 'lan_start.dart';
 import 'lamp.dart';
 import 'device_os.dart';
 import 'load_row.dart';
@@ -66,6 +68,27 @@ class Overview extends StatelessWidget {
           // (iPad spec §7.2). With room to spare the project/resource row still sits at the bottom.
           CustomScrollView(key: const Key('overview'), slivers: [
             SliverToBoxAdapter(child: _CountsRow(state: state, counts: counts)),
+            if (state.noDevicesYet)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: LanStart(
+                        onAdd: () {
+                          state.askAddDevice();
+                          state.showPanel(PanelTab.devices);
+                        },
+                        onAccess: state.relaySet || state.hub == null
+                            ? null
+                            : () => openAccessPage(context, state.hub!),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (projectsFirst) SliverToBoxAdapter(child: _ThirdLayer(state: state)),
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: _gap),

@@ -24,7 +24,6 @@ import '../platform_caps.dart';
 import '../service_client.dart';
 import '../service_control.dart';
 import '../update.dart';
-import 'access_setup.dart';
 import 'backdrop.dart';
 import 'devices_tab.dart';
 import 'fullscreen.dart';
@@ -156,18 +155,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
   void _onAccess() {
     final a = state.hub?.lastAccess;
     if (a == null || a == _access || !mounted) return;
-    setState(() => _access = a);
+    final was = _access;
+    _access = a;
     state.setRelaySet(a.hasKey);
+    // A key set just now (本机's 设置接入, the 还没有设备 card): the device list is asked again.
+    if (was != null && !was.hasKey && a.hasKey) state.refreshDevices();
   }
-
-  /// 接入 worked: the overview comes back and the device list is asked again.
-  void _onAccessDone(HubAccess a) {
-    _onAccess();
-    state.refreshDevices();
-  }
-
-  /// The in-process hub has no key yet: the access setup stands where the overview was.
-  bool get _needsAccess => caps.hubInProcess && _access?.hasKey == false;
 
   @override
   void dispose() {
@@ -403,9 +396,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                       final open = state.panel != null;
                       return Stack(children: [
                         Positioned.fill(
-                          child: _needsAccess && state.hub != null
-                              ? AccessSetup(key: const Key('access-setup'), hub: state.hub!, onDone: _onAccessDone)
-                              : state.logs
+                          child: state.logs
                                   ? _logScreen()
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)

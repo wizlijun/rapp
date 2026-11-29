@@ -1931,3 +1931,17 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不抢先递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.74](https://github.com/wizlijun/rapp/releases/tag/v0.15.74) GitHub Release（保留原有 macOS `.pkg`、`.zip`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 macOS `0.15.67`–`0.15.74`（快捷区平台 UI 字体与粗线手绘回车/方向键图标、`Ctrl` 文案、三字最小常用语宽度；总览本机列「终端」卡片与 `term_watch`/`term_open`/`term_front`；hub 256 KiB 余力长回复不断连接；`rapp emit` 与 `RAPP_TERM`；手机 V1b/V1c 与终端 `reply` 能力；`speech-wx` 21 crate 工作区编译；以及 Hyprland 上经 `systemd-inhibit --what=idle:sleep` 保持唤醒的「不锁屏」卡片与折叠竖条标记）：在 `scripts/linux/rapp` 补齐 `emit` 子命令转发至 `rapp-cli`（同步扩充 `scripts/test-linux-launcher.py`），在 `gui/test/ui/overview_test.dart` 补充 Linux 桌面端本机列 `LocalTerms`（不可点击行）+ `NoLockCard`（无 Mac 合盖提示、折叠竖条 `column-local-no-lock` 标记）回归用例，并更新 `scripts/test-linux-bundle.py` 端到端校验 `reply: True` 能力、`rapp emit done/clear --json`、`term_front` 与 `set_no_lock` IPC；全工作区 21 个 crate `clippy -- -D warnings`、核心 Rust 集成测试与 Flutter 4,455 项测试全部通过。
 - [x] `v0.15.74`（源码 `607200c9`）双格式包逐字节对比（42 文件 / 15 个 ELF）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含解锁状态下 Hyprland 实时桌面 QUIC 抓屏）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.74` 全部 6 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-28-linux-01574-parity.md`。
+
+## 首次打开不强制填接入点和 key（2026-11-29，规格 `docs/superpowers/specs/2026-11-29-rapp-lan-first-launch-design.md`）
+
+- [x] 去掉 iPhone / iPad / 安卓启动时的接入页；没有设备时全景和手机首页显示「还没有设备」卡片；设置→本机「设置接入 / 修改接入」。
+
+### 实机检查
+
+- [ ] 1. 新装（或清掉数据）的 iPhone：打开直接到首页，看到「还没有设备」，不出现接入页。
+- [ ] 2. 同一 Wi-Fi 下点「添加设备」，填 Mac 的 ID@IP 和密码：能连上，卡片消失，设备出现在「设备」里。
+- [ ] 3. iPad、安卓平板同 1–2（平板是全景 + 侧栏「设备」打开添加表单）。
+- [ ] 4. 卡片上「设置接入点和 key」：填好后回到原处，「跨网络」那一行消失；远端设备出现在列表里。
+- [ ] 5. 设置→本机：没 key 时按钮叫「设置接入」，填过后叫「修改接入」。
+- [ ] 6. 已经填过 key 的老用户升级后：什么都不变，不出现卡片（有设备时）。
+- [ ] 7. 打开瞬间不闪卡片（设备列表还没回来时）。
