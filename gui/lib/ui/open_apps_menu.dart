@@ -96,6 +96,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
   final _bundle = TextEditingController();
   final _scroll = ScrollController();
   final _rowKeys = <String, GlobalKey>{};
+  final _bodyKey = GlobalKey();
 
   /// The app Return opens. Kept by id, so a list that grows under it (the probe answering) keeps the pick;
   /// null or gone = the first row.
@@ -305,7 +306,10 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                         ),
                       ],
                     );
-                    return tight ? SingleChildScrollView(controller: _scroll, child: body) : body;
+                    // The same key in both shapes, so going tight (the keyboard coming up) keeps the fields and
+                    // their focus instead of building them anew.
+                    final kept = KeyedSubtree(key: _bodyKey, child: body);
+                    return tight ? SingleChildScrollView(controller: _scroll, child: kept) : kept;
                   },
                 );
               },

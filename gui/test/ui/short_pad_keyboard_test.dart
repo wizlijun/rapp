@@ -105,11 +105,31 @@ void main() {
           });
           await tester.pump();
           expect(find.byKey(const Key('open-apps-menu')), findsOneWidget);
+          // The user taps a field first, then the keyboard comes up: the field keeps its focus while the menu
+          // goes tight, and the typing lands in it.
+          bool focused(String key) => tester
+              .widget<EditableText>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(EditableText)))
+              .focusNode
+              .hasFocus;
+          String typed(String key) => tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
+          await tester.showKeyboard(find.byKey(const Key('open-apps-filter')));
+          await tester.pump();
           await keyboardUp();
           clean('open-apps menu, keyboard up');
-          await tester.enterText(find.byKey(const Key('open-apps-filter')), 'sa');
+          expect(focused('open-apps-filter'), isTrue, reason: 'filter still focused after keyboard up');
+          tester.testTextInput.enterText('sa');
           await tester.pump(const Duration(milliseconds: 100));
           clean('open-apps menu, typed');
+          expect(typed('open-apps-filter'), 'sa');
+          tester.view.resetViewInsets();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.showKeyboard(find.byKey(const Key('open-apps-bundle')));
+          await tester.pump();
+          await keyboardUp();
+          expect(focused('open-apps-bundle'), isTrue, reason: 'bundle field still focused after keyboard up');
+          tester.testTextInput.enterText('com.x.Mail');
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(typed('open-apps-bundle'), 'com.x.Mail');
           // Every part of the menu can be reached: the bundle field and 设备详情 scroll into view.
           await tester.ensureVisible(find.byKey(const Key('open-apps-details')));
           await tester.pump();
