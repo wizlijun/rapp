@@ -89,20 +89,27 @@ Future<UnlockRequest?> showUnlockDialog(
   BuildContext context, {
   required UnlockStore store,
   required String device,
+  bool windows = false,
 }) => showDialog<UnlockRequest>(
   context: context,
   // Named, with its device: the phone form switch closes the old form's dialogs and asks this one again.
   routeSettings: RouteSettings(name: unlockDialogRoute, arguments: device),
-  builder: (_) => UnlockDialog(store: store, device: device),
+  builder: (_) => UnlockDialog(store: store, device: device, windows: windows),
 );
 
 /// The route name of [showUnlockDialog]; its arguments are the device id.
 const unlockDialogRoute = 'unlock';
 
 class UnlockDialog extends StatefulWidget {
-  const UnlockDialog({super.key, required this.store, required this.device});
+  const UnlockDialog({
+    super.key,
+    required this.store,
+    required this.device,
+    this.windows = false,
+  });
   final UnlockStore store;
   final String device;
+  final bool windows;
 
   @override
   State<UnlockDialog> createState() => _UnlockDialogState();
@@ -211,7 +218,10 @@ class _UnlockDialogState extends State<UnlockDialog> {
             // Any edit makes the text the user's own; a click on the untouched one selects it again.
             onChanged: (_) => _savedText = false,
             onTap: _selectSaved,
-            decoration: InputDecoration(labelText: '系统密码', errorText: _error),
+            decoration: InputDecoration(
+              labelText: widget.windows ? '密码或 PIN' : '系统密码',
+              errorText: _error,
+            ),
             onSubmitted: (_) => _submit(),
           ),
           if (widget.store.supported) ...[

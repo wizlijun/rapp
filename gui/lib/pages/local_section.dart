@@ -525,12 +525,26 @@ class _LocalSectionState extends State<LocalSection> {
                   ),
                 ]),
               ),
-            if (_platform == TargetPlatform.macOS || _platform == TargetPlatform.linux) _autoLockRow(st),
+            if (_platform == TargetPlatform.macOS ||
+                _platform == TargetPlatform.linux ||
+                (_platform == TargetPlatform.windows && st.resident == 'system'))
+              _autoLockRow(st),
             if (_platform == TargetPlatform.linux && st.capabilities?['desktop'] == true)
               _row('桌面', st.desktopError ?? (st.screenRecording && st.accessibility ? '可供其他设备连接' : '未检测到可共享的桌面')),
             if (_platform == TargetPlatform.linux)
               LinuxFirewallSection(port: st.port, localAddresses: localFirewallAddresses(st.lanIds), check: widget.firewallCheck),
-            if (_platform != TargetPlatform.macOS && _platform != TargetPlatform.linux)
+            if (_platform == TargetPlatform.windows) ...[
+              _row('常驻', st.resident == 'system' ? '带系统服务' : '只为我'),
+              _row(
+                '显示器',
+                st.desktopError != null
+                    ? windowsReasonText(st.desktopError!)
+                    : (st.screenRecording ? '已连接显示器' : '未检测到显示器'),
+              ),
+            ],
+            if (_platform != TargetPlatform.macOS &&
+                _platform != TargetPlatform.linux &&
+                _platform != TargetPlatform.windows)
               _row('权限',
                   '屏幕录制 ${st.screenRecording ? '✓' : '✗'}   辅助功能 ${st.accessibility ? '✓' : '✗'}'),
             _row('会话', '${st.sessions.length} 个被访问中'),

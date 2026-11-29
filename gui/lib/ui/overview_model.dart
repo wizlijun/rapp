@@ -32,6 +32,7 @@ class DeviceColumn {
     required this.entries,
     required this.os,
     this.version,
+    this.prelogin = false,
   });
 
   /// null = this Mac.
@@ -49,6 +50,9 @@ class DeviceColumn {
 
   /// What system the device is, marked beside its lamp.
   final DeviceOs os;
+
+  /// True when a Windows system-service host is at the pre-login screen (desktop only).
+  final bool prelogin;
 
   bool get offline => lamp == Lamp.offline;
 }
@@ -91,6 +95,7 @@ List<DeviceColumn> deviceColumns({
       version: p?.apps?.version,
       // A fresh app list first; a downgraded host that no longer says keeps what the hub saved.
       os: parseOs(p?.apps?.os ?? h.os),
+      prelogin: p?.apps?.prelogin == true,
     ));
   }
   for (final e in entries) {
