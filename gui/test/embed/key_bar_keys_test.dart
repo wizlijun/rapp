@@ -119,6 +119,9 @@ void main() {
     expect(usKeyOf(' '), (code: 49, shift: false));
     expect(usKeyOf('?'), (code: 44, shift: true));
     expect(usKeyOf('é'), isNull);
+    expect(usKeyOf(''), isNull);
+    expect(usKeyOf('ab'), isNull);
+    expect(usKeyOf('a '), isNull);
     for (var c = 0x20; c <= 0x7e; c++) {
       expect(usKeyOf(String.fromCharCode(c)), isNotNull, reason: 'char $c');
     }

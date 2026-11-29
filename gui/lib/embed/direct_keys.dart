@@ -57,6 +57,7 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
   TextEditingValue _value = directRest;
   bool _hadFocus = false;
   bool _seenKeyboard = false;
+  bool _covered = false; // a route above ours has the focus: not a loss
   Timer? _dip;
 
   // ⌫ and ⏎ sent this frame from a key event (or Android's newline action): an edit of the same press that follows
@@ -67,7 +68,6 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
   @override
   void initState() {
     super.initState();
-    _seenKeyboard = widget.keyboard > 0;
     _focus.addListener(_onFocus);
     keyboardAttached.addListener(_onAttached);
     widget.state.addListener(_onState);
@@ -89,19 +89,33 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
   }
 
   @override
-  void didUpdateWidget(DirectKeys old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.state, widget.state)) {
-      old.state.removeListener(_onState);
-      widget.state.addListener(_onState);
-    }
-    if (widget.keyboard > 0) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The raw inset, not the lift (inset less padding), which can be 0 while the keyboard is up.
+    _inset = MediaQuery.maybeViewInsetsOf(context)?.bottom ?? 0;
+    _syncKeyboard();
+  }
+
+  double _inset = 0;
+
+  void _syncKeyboard() {
+    if (widget.keyboard > 0 || _inset > 0) {
       _seenKeyboard = true;
       _dip?.cancel();
       _dip = null;
     } else if (_seenKeyboard && _dip == null) {
       _dip = Timer(directDipGrace, _end);
     }
+  }
+
+  @override
+  void didUpdateWidget(DirectKeys old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.state, widget.state)) {
+      old.state.removeListener(_onState);
+      widget.state.addListener(_onState);
+    }
+    _syncKeyboard();
   }
 
   @override
@@ -136,8 +150,36 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
   void _onFocus() {
     if (_focus.hasFocus) {
       _hadFocus = true;
+      if (_covered) {
+        // The route above is gone: the keyboard goes back to us (a field up there may have taken the connection).
+        _covered = false;
+        if (_conn?.attached != true) {
+          _conn = TextInput.attach(this, _config)
+            ..show()
+            ..setEditingState(directRest);
+          _value = directRest;
+        } else {
+          _conn!.show();
+        }
+      }
     } else if (_hadFocus) {
-      _end();
+      // A menu or sheet pushed over us takes the focus with its route; that is not the keyboard going away. A frame
+      // later, when the route is in place; the loss of a same-route focus is still the end.
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) {
+        _covered = true;
+        return;
+      }
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _focus.hasFocus || _covered) return;
+        final r = ModalRoute.of(context);
+        if (r != null && !r.isCurrent) {
+          _covered = true;
+        } else {
+          _end();
+        }
+      });
+      SchedulerBinding.instance.ensureVisualUpdate();
     }
   }
 
@@ -173,14 +215,16 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     final s = directStrokeOfKey(e);
-    if (s == null) return KeyEventResult.ignored;
+    // Never bubbled: the default Shortcuts would move the focus (an arrow, Tab) and that ends 直打.
+    if (s == null) return KeyEventResult.skipRemainingHandlers;
     _send(s);
     if (s is DirectBack) {
       _backs++;
-    } else {
+      _clearAfterFrame();
+    } else if (s is DirectEnter) {
       _enters++;
+      _clearAfterFrame();
     }
-    _clearAfterFrame();
     // Taken: Android then does not hand the key to the input connection as an edit as well.
     return KeyEventResult.handled;
   }
@@ -198,7 +242,10 @@ class _DirectKeysState extends State<DirectKeys> with TextInputClient, WidgetsBi
       _value = value; // composing (pinyin): sent once it is committed
       return;
     }
-    if (value == directRest) return;
+    if (value == directRest) {
+      _value = directRest;
+      return;
+    }
     for (final s in directStrokesOf(value)) {
       if (s is DirectBack && _backs > 0) {
         _backs--;

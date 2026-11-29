@@ -297,7 +297,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
                   ),
                 );
           final stack = widget.stack(context, bottom, c.biggest, upright);
-          final direct = ios && s.composerAllowed && s.composer.direct && !s.composer.open;
+          final direct = ios && s.composerAllowed && s.composer.direct;
           return ClipRect(
             child: Stack(
               // iOS: the stack over the block (it stands above it); the desktop's corner row under the block.

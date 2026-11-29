@@ -1,5 +1,6 @@
 // The 直打 catcher (direct keyboard, Task 4): a hidden text input client that holds the soft keyboard after 收起 and
 // sends what it types; it ends 直打 when the keyboard goes, a hardware keyboard comes, or it goes away.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -245,6 +246,97 @@ void main() {
     expect(phases, [SchedulerPhase.postFrameCallbacks], reason: 'never during the unmount');
     expect(app.composer.direct, isFalse);
     expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
+  testWidgets('a key with no stroke never ends direct', (tester) async {
+    await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(children: [
+          const Focus(child: SizedBox()),
+          DirectKeys(state: s, session: app, port: port, keyboard: 300),
+        ])));
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+    await tester.pump();
+    expect(app.composer.direct, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('arrows, Tab and Esc go out as keys and keep direct', (tester) async {
+    await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(children: [
+          const Focus(child: SizedBox()),
+          DirectKeys(state: s, session: app, port: port, keyboard: 300),
+        ])));
+    for (final k in [
+      LogicalKeyboardKey.arrowLeft,
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.tab,
+      LogicalKeyboardKey.escape,
+    ]) {
+      await tester.sendKeyEvent(k);
+    }
+    await tester.pump();
+    expect(keyCodes(), [123, 126, 124, 125, 48, 53]);
+    expect(app.composer.direct, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
+  testWidgets('a route pushed above the catcher does not end direct; popping brings the keyboard back', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: Scaffold(body: DirectKeys(state: s, session: app, port: port, keyboard: 300)),
+    ));
+    expect(app.composer.direct, isTrue);
+    unawaited(showModalBottomSheet<void>(
+        context: nav.currentContext!, builder: (_) => const SizedBox(height: 100, child: Text('sheet'))));
+    await tester.pumpAndSettle();
+    expect(find.text('sheet'), findsOneWidget);
+    expect(app.composer.direct, isTrue);
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('sheet'), findsNothing);
+    expect(app.composer.direct, isTrue);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'direct keys');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '${directSentinel}a', selection: TextSelection.collapsed(offset: 2)));
+    await tester.pump();
+    expect(keyCodes(), [0]);
+  });
+
+  testWidgets('a popup menu route does not end direct either', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: Scaffold(body: DirectKeys(state: s, session: app, port: port, keyboard: 300)),
+    ));
+    unawaited(showMenu<void>(
+        context: nav.currentContext!,
+        position: const RelativeRect.fromLTRB(0, 0, 0, 0),
+        items: [const PopupMenuItem<void>(child: Text('item'))]));
+    await tester.pumpAndSettle();
+    expect(app.composer.direct, isTrue);
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(app.composer.direct, isTrue);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'direct keys');
+  });
+
+  testWidgets('the keyboard inset alone arms the dip timer when the lift is 0', (tester) async {
+    Widget h(double inset, double lift) => MediaQuery(
+        data: MediaQueryData(viewInsets: EdgeInsets.only(bottom: inset)),
+        child: Directionality(
+            textDirection: TextDirection.ltr, child: DirectKeys(state: s, session: app, port: port, keyboard: lift)));
+    await tester.pumpWidget(h(300, 0));
+    await tester.pumpWidget(h(0, 0));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(app.composer.direct, isFalse);
   });
 
   testWidgets('hint once per launch', (tester) async {

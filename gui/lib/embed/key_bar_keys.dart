@@ -92,6 +92,7 @@ const _usPunct = <String, (int, String)>{
 
 /// The macOS key code and shift state that type [ch] on a US layout; null for anything else.
 ({int code, bool shift})? usKeyOf(String ch) {
+  if (ch.length != 1) return null;
   if (ch == ' ') return (code: 49, shift: false);
   final lower = macLetterCodes[ch];
   if (lower != null) return (code: lower, shift: false);

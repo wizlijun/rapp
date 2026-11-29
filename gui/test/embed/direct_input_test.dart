@@ -21,6 +21,23 @@ void main() {
   test('sentinel deleted is one back', () {
     expect(directStrokesOf(const TextEditingValue(text: '', selection: TextSelection.collapsed(offset: 0))), [const DirectBack()]);
   });
+  test('a zero-width space inserted before the sentinel is never sent', () {
+    final out = directStrokesOf(const TextEditingValue(text: '你${s}b', selection: TextSelection.collapsed(offset: 3)));
+    for (final st in out) {
+      if (st is DirectText) expect(st.text.contains(s), isFalse);
+      if (st is DirectChar) expect(st.ch, isNot(s));
+    }
+    expect(out, contains(const DirectText('你')));
+  });
+  test('arrows, Tab and Esc are key strokes', () {
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.arrowLeft)), const DirectKey('left'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.arrowUp, repeat: true)), const DirectKey('up'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.arrowRight)), const DirectKey('right'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.arrowDown)), const DirectKey('down'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.tab)), const DirectKey('tab'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.escape)), const DirectKey('esc'));
+    expect(directStrokeOfKey(_ev(true, LogicalKeyboardKey.pageUp)), isNull);
+  });
   test('newline is enter', () {
     expect(directStrokesOf(const TextEditingValue(text: '$s\n', selection: TextSelection.collapsed(offset: 2))), [const DirectEnter()]);
   });

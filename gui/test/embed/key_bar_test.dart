@@ -1030,7 +1030,7 @@ void main() {
     }
 
     iosTest('a soft key while direct does not fold the quick area', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       s.setQuickHidden(term: false, hidden: false);
       s.setQuickAutoHide(true);
       await tester.pumpWidget(bar(app));

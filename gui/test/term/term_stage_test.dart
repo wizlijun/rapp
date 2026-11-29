@@ -519,6 +519,19 @@ void main() {
     expect(t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0, 0);
   });
 
+  testWidgets('unzoomed, a hidden hardware cursor (a TUI drawing its own) still slides the grid above the keyboard', (t) async {
+    final rows = [for (var i = 0; i < 24; i++) 'row $i'];
+    model.apply(TermScreen(
+        pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: false, alt: false, full: true, more: false,
+        lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])]));
+    await show(t);
+    final top0 = t.getTopLeft(find.byKey(const Key('term-grid'))).dy;
+    await show(t, keyboard: 300);
+    final ch = painter(t).metrics.cellH;
+    final top = t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0;
+    expect(top + 24 * ch, lessThanOrEqualTo(480 - 300 + 1e-6));
+  });
+
   testWidgets('with the cursor on the last row, paging back keeps the grid and the rows seen above the keyboard', (t) async {
     model.apply(TermScreen(
         pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: true, alt: false, full: true, more: false,

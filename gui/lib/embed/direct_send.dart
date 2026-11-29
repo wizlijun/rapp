@@ -24,8 +24,7 @@ void sendDirect(MainState state, RemoteSession session, SessionPort port, Direct
 
   switch (stroke) {
     case DirectChar(:final ch):
-      // Only one key's worth: usKeyOf does not guard an empty or longer string.
-      final k = ch.length == 1 ? usKeyOf(ch) : null;
+      final k = usKeyOf(ch);
       if (k == null) {
         port.composerSend(sid, [
           {'text': ch},
@@ -37,6 +36,9 @@ void sendDirect(MainState state, RemoteSession session, SessionPort port, Direct
       key(51, on);
     case DirectEnter():
       key(36, on);
+    case DirectKey(:final id):
+      final code = barKeys[id]?.code;
+      if (code != null) key(code, on | barKeys[id]!.mods);
     case DirectText(:final text):
       port.composerSend(sid, [
         {'text': text},

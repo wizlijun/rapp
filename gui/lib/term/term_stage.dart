@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 
 import '../embed/direct_input.dart';
 import '../embed/key_bar.dart' show sendLatchedLetter, termWire;
+import '../embed/key_bar_keys.dart' show barKeys;
 import '../embed/modifier_latch.dart';
 import '../embed/panel_place.dart';
 import '../embed/remote_session.dart';
@@ -913,6 +914,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       DirectText(:final text) => TermText(text),
       DirectBack() => TermKeys(['Backspace']),
       DirectEnter() => TermKeys(['Enter']),
+      DirectKey(:final id) => TermKeys([barKeys[id]!.wire!]),
     };
     _sendInput(input);
   }
@@ -1060,7 +1062,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       // Unzoomed the grid fills the stage, so the soft keyboard covers its last rows: slide it up until the cursor
       // row is above the keyboard (the zoomed view pans there by itself). Not counting the history offset: the
       // shift stays within what the grid has below the keyboard, so scrolled-back rows never push it off.
-      if (shown && widget.keyboard > 0 && zoom?.zoomed != true && m.cursor && m.cy >= 0 && m.cy < m.rows) {
+      if (shown && widget.keyboard > 0 && zoom?.zoomed != true && m.cy >= 0 && m.cy < m.rows) {
         final under = (m.cy + 1) * _drawn.cellH - (h - widget.keyboard);
         if (under > 0) _zfit = _zfit.shift(Offset(0, -math.min(under, _fit.height)));
       }

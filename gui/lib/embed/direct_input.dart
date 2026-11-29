@@ -38,6 +38,19 @@ final class DirectEnter extends DirectStroke {
   String toString() => 'DirectEnter()';
 }
 
+/// A key with no text: an arrow, Tab or Esc, named by its id in `barKeys` (key_bar_keys.dart), which the app port and
+/// the terminal each send in their own way.
+final class DirectKey extends DirectStroke {
+  const DirectKey(this.id);
+  final String id;
+  @override
+  bool operator ==(Object other) => other is DirectKey && other.id == id;
+  @override
+  int get hashCode => Object.hash('key', id);
+  @override
+  String toString() => 'DirectKey($id)';
+}
+
 /// A run of other chars (CJK, emoji, accents): sent as text.
 final class DirectText extends DirectStroke {
   const DirectText(this.text);
@@ -80,7 +93,8 @@ List<DirectStroke> directStrokesOf(TextEditingValue now) {
     } else if (r >= 0x20 && r <= 0x7e) {
       flush();
       out.add(DirectChar(String.fromCharCode(r)));
-    } else {
+    } else if (r != 0x200b) {
+      // The sentinel, if text went in before it: never typed.
       run.writeCharCode(r);
     }
   }
@@ -88,11 +102,17 @@ List<DirectStroke> directStrokesOf(TextEditingValue now) {
   return out;
 }
 
-/// Backspace and Enter from a hardware or soft-keyboard key event; the rest arrives as text edits.
+/// Backspace, Enter, arrows, Tab and Esc from a hardware or soft-keyboard key event; the rest arrives as text edits.
 DirectStroke? directStrokeOfKey(KeyEvent e) {
   if (e is! KeyDownEvent && e is! KeyRepeatEvent) return null;
   final k = e.logicalKey;
   if (k == LogicalKeyboardKey.backspace) return const DirectBack();
   if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) return const DirectEnter();
+  if (k == LogicalKeyboardKey.arrowLeft) return const DirectKey('left');
+  if (k == LogicalKeyboardKey.arrowUp) return const DirectKey('up');
+  if (k == LogicalKeyboardKey.arrowRight) return const DirectKey('right');
+  if (k == LogicalKeyboardKey.arrowDown) return const DirectKey('down');
+  if (k == LogicalKeyboardKey.tab) return const DirectKey('tab');
+  if (k == LogicalKeyboardKey.escape) return const DirectKey('esc');
   return null;
 }
