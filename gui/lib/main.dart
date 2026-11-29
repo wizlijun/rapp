@@ -41,6 +41,27 @@ import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
 import 'ui/controls.dart';
 
+/// Builds the platform's embedded session port and terminal port for [platformCaps].
+({SessionPort? port, TermSessionPort? termPort}) buildSessionPorts({
+  required PlatformCaps platformCaps,
+  required String bin,
+  required String os,
+}) {
+  if (platformCaps.workerSessions) {
+    final shell = DesktopShell.forCaps(platformCaps);
+    final sessionExe = findBinary('rapp-session', bin, os) ??
+        shell.join(bin, os == 'windows' ? 'rapp-session.exe' : 'rapp-session');
+    return (
+      port: LinuxSessionPort(sessionExe, desktop: shell),
+      termPort: TermSessionPort(),
+    );
+  }
+  if (platformCaps.hasService) {
+    return (port: ChannelSessionPort(), termPort: TermSessionPort());
+  }
+  return (port: null, termPort: null);
+}
+
 Future<void> main(List<String> args) async {
   if (Platform.isIOS) return mainIos();
   WidgetsFlutterBinding.ensureInitialized();
@@ -99,14 +120,12 @@ Future<void> main(List<String> args) async {
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
+  final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os);
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
-  if (Platform.isMacOS || Platform.isLinux) {
+  if (built.port != null) {
     try {
-      final sessionExe = findBinary('rapp-session', bin, os) ??
-          '$bin${Platform.pathSeparator}rapp-session${os == 'windows' ? '.exe' : ''}';
-      final SessionPort p = Platform.isLinux
-          ? LinuxSessionPort(sessionExe) : ChannelSessionPort();
+      final p = built.port!;
       doubleClick = Duration(milliseconds: await p.init());
       port = p;
     } catch (e) {
@@ -134,8 +153,7 @@ Future<void> main(List<String> args) async {
       quick: quick,
       quickSync: quickSync,
       port: port,
-      // Terminals only beside embedded app sessions (Windows has neither yet).
-      termPort: port == null ? null : TermSessionPort(),
+      termPort: port == null ? null : (built.termPort ?? TermSessionPort()),
       doubleClick: doubleClick,
       profiles: AppProfileStore.load(data.sharedDir, builtin),
       stateRules: await StateRulesLibrary.load(data, builtinRules),
@@ -266,7 +284,7 @@ class _Shell with WindowListener, TrayListener {
       _dock = DockChannel(onClick: _menuClick, onQuitRequested: _dockQuit);
     }
     try {
-      await trayManager.setIcon('assets/tray_icon.png', isTemplate: true);
+      await trayManager.setIcon(caps.trayIcon, isTemplate: caps.trayIcon.endsWith('.png'));
       // tray_manager does not implement setToolTip on Linux.
       if (!Platform.isLinux) await trayManager.setToolTip('rApp');
       _trayReady = true;

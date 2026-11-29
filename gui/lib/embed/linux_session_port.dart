@@ -19,6 +19,7 @@ import 'linux_transfer.dart';
 import 'linux_clipboard.dart';
 import 'desktop_shell.dart';
 import '../paths.dart';
+import '../platform_caps.dart';
 import 'session_worker.dart';
 
 export 'session_worker.dart' show sessionPackets;
@@ -361,21 +362,38 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
     final s = _sessions[sid];
     if (s == null || s.closed || s.disconnected) return false;
     final keyboard = HardwareKeyboard.instance;
-    // Super belongs to the Linux desktop. Ctrl maps to the remote Mac's Command.
+    // Super / Win belongs to the local desktop.
     if (keyboard.isMetaPressed) return false;
     // Ctrl+Enter is rApp's (the writing panel), whatever the remote Command would have done.
-    if ((event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+    if (caps.ctrlIsAppModifier &&
+        (event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
         keyboard.isControlPressed &&
         !keyboard.isShiftPressed &&
         !keyboard.isAltPressed) {
       return false;
     }
-    // type-to-compose: a plain letter goes into the draft, not to A (its repeats and release too).
+    // type-to-compose: a plain letter (or AltGr-composed character) goes into the draft, not to A.
     if (_swallowed.contains(event.physicalKey)) {
       if (event is KeyUpEvent) _swallowed.remove(event.physicalKey);
       return true;
     }
     final ch = event.character;
+    // AltGr on Windows/Linux is reported as altGraph (often alongside Ctrl+Alt). Never send it as
+    // a raw Command+Option shortcut; let printable characters go through the composer path instead.
+    if (event.logicalKey == LogicalKeyboardKey.altGraph) return false;
+    if (keyboard.logicalKeysPressed.contains(LogicalKeyboardKey.altGraph)) {
+      if (_compose &&
+          !s.secure &&
+          event is KeyDownEvent &&
+          ch != null &&
+          _printable.hasMatch(ch)) {
+        _composing = true;
+        _swallowed.add(event.physicalKey);
+        _emit(ComposerInsertEvent(sid, PasteResult(text: ch), letter: true));
+        return true;
+      }
+      return false;
+    }
     // Never in a password field on A (v13 secure_focus): the keys go straight there.
     if (_compose &&
         !s.secure &&
@@ -404,9 +422,10 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
       s.held.remove(code);
       s.strokeLatch.remove(code);
     }
+    final ctrlMod = caps.ctrlIsAppModifier ? (1 << 20) : (1 << 18);
     final mods =
         (keyboard.isShiftPressed ? 1 << 17 : 0) |
-        (keyboard.isControlPressed ? 1 << 20 : 0) |
+        (keyboard.isControlPressed ? ctrlMod : 0) |
         (keyboard.isAltPressed ? 1 << 19 : 0) | latched;
     if (down) _englishFirst(s, code, mods);
     s.send({'cmd': 'key', 'keyCode': code, 'modifiers': mods, 'down': down});
