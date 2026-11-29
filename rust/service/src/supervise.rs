@@ -29,11 +29,13 @@ pub struct Args {
     pub resident: Option<Resident>,
     /// Pre-login desktop-only instance (Windows system service mode, phase F).
     pub prelogin: bool,
+    /// Pre-login console is currently occupied by another user (`--occupied`, phase F).
+    pub occupied: bool,
 }
 
 const USAGE_UNIX: &str = "usage: rapp-service   (data root: $RAPP_HOME, data-root pointer or ~/rapp)";
 const USAGE_WINDOWS: &str =
-    r"usage: rapp-service [--supervised] [--resident <system|user>] [--prelogin]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)";
+    r"usage: rapp-service [--supervised] [--resident <system|user>] [--prelogin] [--occupied]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)";
 
 /// The arguments after the program name. `windows` is `cfg!(windows)` at the call site. Off
 /// Windows any argument is a usage error, as before. `Err` is the usage line.
@@ -53,6 +55,10 @@ pub fn parse_args(args: &[String], windows: bool) -> Result<Args, String> {
                 parsed.prelogin = true;
                 i += 1;
             }
+            "--occupied" if !parsed.occupied => {
+                parsed.occupied = true;
+                i += 1;
+            }
             "--resident" if parsed.resident.is_none() => {
                 let Some(val) = args.get(i + 1).map(String::as_str) else {
                     return Err(USAGE_WINDOWS.into());
@@ -66,6 +72,9 @@ pub fn parse_args(args: &[String], windows: bool) -> Result<Args, String> {
             }
             _ => return Err(USAGE_WINDOWS.into()),
         }
+    }
+    if parsed.occupied && !parsed.prelogin {
+        return Err(USAGE_WINDOWS.into());
     }
     Ok(parsed)
 }
@@ -127,16 +136,21 @@ mod tests {
         assert_eq!(parse_args(&s(&[]), true).unwrap(), Args::default());
         assert_eq!(
             parse_args(&s(&["--supervised"]), true).unwrap(),
-            Args { supervised: true, resident: None, prelogin: false }
+            Args { supervised: true, resident: None, prelogin: false, occupied: false }
         );
         assert_eq!(
             parse_args(&s(&["--supervised", "--resident", "user"]), true).unwrap(),
-            Args { supervised: true, resident: Some(Resident::User), prelogin: false }
+            Args { supervised: true, resident: Some(Resident::User), prelogin: false, occupied: false }
         );
         assert_eq!(
             parse_args(&s(&["--supervised", "--resident", "system", "--prelogin"]), true).unwrap(),
-            Args { supervised: true, resident: Some(Resident::System), prelogin: true }
+            Args { supervised: true, resident: Some(Resident::System), prelogin: true, occupied: false }
         );
+        assert_eq!(
+            parse_args(&s(&["--supervised", "--resident", "system", "--prelogin", "--occupied"]), true).unwrap(),
+            Args { supervised: true, resident: Some(Resident::System), prelogin: true, occupied: true }
+        );
+        assert!(parse_args(&s(&["--occupied"]), true).is_err());
         assert!(parse_args(&s(&["--resident"]), true).is_err());
         assert!(parse_args(&s(&["--resident", "other"]), true).is_err());
         assert!(parse_args(&s(&["--supervised", "--supervised"]), true).is_err());

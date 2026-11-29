@@ -132,6 +132,10 @@ pub struct State {
     pub resident: Option<crate::supervise::Resident>,
     /// Pre-login desktop-only mode (`--prelogin`).
     pub prelogin: bool,
+    /// Full pre-login policy (`occupied` flag) when running in `--prelogin` mode.
+    pub prelogin_mode: Option<crate::prelogin::Prelogin>,
+    /// Spawner used by `--prelogin` to launch console `rapp-host` workers via `spawn-host`.
+    pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
 }
 
 impl State {

@@ -239,6 +239,23 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             reply_and_finish(&mut s, r).await
         }
         Ok(Op::WatchLoad) if state.load.is_some() => crate::load::serve::follow(state, &mut s).await,
+        Ok(Op::Open { app, side }) if state.prelogin_mode.is_some() => {
+            let pre = state.prelogin_mode.unwrap();
+            if let Err(why) = pre.allows_app(&app) {
+                let r = err(why);
+                log_request(state, &peer, open_fields(&app, side), &r);
+                return reply_and_finish(&mut s, r).await;
+            }
+            open(state, s, &app, side, peer).await
+        }
+        Ok(_) if state.prelogin_mode.is_some() => {
+            let why = if state.prelogin_mode.unwrap().occupied {
+                crate::prelogin::REASON_OCCUPIED
+            } else {
+                "not available before login"
+            };
+            reply_and_finish(&mut s, err(why)).await
+        }
         Ok(
             op @ (Op::ListTerms
             | Op::WatchTerms

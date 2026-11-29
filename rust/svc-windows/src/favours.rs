@@ -95,35 +95,103 @@ pub fn check_reattach(
     Ok(console.id)
 }
 
+/// Pure decision for `Request::SpawnHost` (Plan F Task 7, Review Focus 1 & 3).
+pub fn check_spawn_host(
+    peer: &PeerFacts,
+    prelogin_pid: Option<u32>,
+    occupied: bool,
+    args: &[String],
+    live_count: usize,
+) -> Result<(), &'static str> {
+    if !peer.is_system || prelogin_pid != Some(peer.pid) {
+        return Err("access denied");
+    }
+    if occupied {
+        return Err("other user");
+    }
+    if args.is_empty()
+        || args
+            .first()
+            .is_some_and(|a| a.eq_ignore_ascii_case("secure-helper"))
+    {
+        return Err("forbidden args");
+    }
+    if live_count >= 4 {
+        return Err("too many prelogin hosts");
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod win_impl {
     use super::*;
     use std::collections::HashMap;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, OwnedHandle};
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DuplicateHandle, FreeLibrary, DUPLICATE_SAME_ACCESS, HANDLE, WAIT_OBJECT_0,
+    };
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH,
     };
     use windows_sys::Win32::System::RemoteDesktop::{
-        WTSConnectSessionW, WTSDisconnectSession, WTSFreeMemory, WTSQuerySessionInformationW,
-        WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE, WTS_SESSIONSTATE_LOCK,
+        WTSConnectSessionW, WTSDisconnectSession, WTSFreeMemory, WTSGetActiveConsoleSessionId,
+        WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE,
+        WTS_SESSIONSTATE_LOCK,
     };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, WaitForSingleObject, PROCESS_DUP_HANDLE,
+    };
 
     use crate::elevate::{self, Stdio};
     use crate::layout;
     use crate::peer::Peer;
-    use crate::proto::Response;
+    use crate::proto::{Response, Spawned};
     use crate::supervise::JobObject;
 
+    struct SpawnedEntry {
+        pid: u32,
+        job: JobObject,
+        process: OwnedHandle,
+    }
+
     static HELPERS: OnceLock<Mutex<HashMap<u32, JobObject>>> = OnceLock::new();
+    static SPAWNED_HOSTS: OnceLock<Mutex<Vec<SpawnedEntry>>> = OnceLock::new();
 
     fn helper_jobs() -> &'static Mutex<HashMap<u32, JobObject>> {
         HELPERS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn spawned_hosts() -> &'static Mutex<Vec<SpawnedEntry>> {
+        SPAWNED_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
+    }
+
+    fn reap_dead_hosts(list: &mut Vec<SpawnedEntry>) {
+        list.retain(|entry| {
+            let h = entry.process.as_raw_handle() as HANDLE;
+            // SAFETY: non-blocking check whether the spawned process handle has signaled.
+            unsafe { WaitForSingleObject(h, 0) != WAIT_OBJECT_0 }
+        });
+    }
+
+    /// Terminates every active prelogin `rapp-host` job (called on prelogin exit or service stop).
+    pub fn stop_all_spawned_hosts() {
+        let mut list = spawned_hosts().lock().unwrap();
+        for entry in list.drain(..) {
+            let _ = entry.job.terminate(0);
+        }
+    }
+
+    /// True if `pid` is a currently live prelogin `rapp-host` started by `spawn_host`.
+    pub fn is_spawned_host_pid(pid: u32) -> bool {
+        let mut list = spawned_hosts().lock().unwrap();
+        reap_dead_hosts(&mut list);
+        list.iter().any(|e| e.pid == pid)
     }
 
     fn peer_facts(peer: &Peer) -> PeerFacts {
@@ -320,7 +388,127 @@ mod win_impl {
         }
         Response::err("lock failed")
     }
+
+    fn dup_into(src: HANDLE, target_proc: HANDLE) -> Result<u64, std::io::Error> {
+        let mut dup: HANDLE = std::ptr::null_mut();
+        // SAFETY: duplicates `src` into `target_proc` with identical access rights.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                src,
+                target_proc,
+                &mut dup,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(dup as u64)
+        }
+    }
+
+    /// Starts `rapp-host.exe <args>` as SYSTEM in the active console session for the prelogin
+    /// `rapp-service` instance, duplicating process + stdio pipe handles into `peer.pid` (max 4 live).
+    pub fn spawn_host(
+        peer: &Peer,
+        prelogin_pid: Option<u32>,
+        occupied: bool,
+        args: &[String],
+    ) -> Response {
+        let live_count = {
+            let mut list = spawned_hosts().lock().unwrap();
+            reap_dead_hosts(&mut list);
+            list.len()
+        };
+        let facts = peer_facts(peer);
+        if let Err(why) = check_spawn_host(&facts, prelogin_pid, occupied, args, live_count) {
+            return Response::err(why);
+        }
+
+        let cur_exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => return Response::err(&format!("current_exe: {e}")),
+        };
+        let host_exe = layout::sibling(&cur_exe, "rapp-host");
+        let console_session = unsafe { WTSGetActiveConsoleSessionId() };
+        if console_session == 0xFFFF_FFFF {
+            return Response::err("no console session");
+        }
+
+        let job = match JobObject::new() {
+            Ok(j) => j,
+            Err(e) => return Response::err(&format!("job object: {e}")),
+        };
+        let started = match elevate::start_as_system_in_job(
+            console_session,
+            &host_exe,
+            args,
+            &[],
+            Stdio::All,
+            Some(&job),
+        ) {
+            Ok(s) => s,
+            Err(e) => return Response::err(&format!("spawn host: {e}")),
+        };
+
+        // Duplicate process + stdio handles into the requesting prelogin `rapp-service` process.
+        let req_proc = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, peer.pid) };
+        if req_proc.is_null() {
+            let _ = job.terminate(1);
+            return Response::err("open requester process failed");
+        }
+        let dup_res = (|| -> Result<Spawned, std::io::Error> {
+            let proc_h = dup_into(started.process.as_raw_handle() as HANDLE, req_proc)?;
+            let stdin_h = dup_into(
+                started.stdin.as_ref().expect("stdin pipe").as_raw_handle() as HANDLE,
+                req_proc,
+            )?;
+            let stdout_h = dup_into(
+                started.stdout.as_ref().expect("stdout pipe").as_raw_handle() as HANDLE,
+                req_proc,
+            )?;
+            let stderr_h = dup_into(
+                started.stderr.as_ref().expect("stderr pipe").as_raw_handle() as HANDLE,
+                req_proc,
+            )?;
+            Ok(Spawned {
+                pid: started.pid,
+                process: proc_h,
+                stdin: stdin_h,
+                stdout: stdout_h,
+                stderr: stderr_h,
+            })
+        })();
+        unsafe {
+            CloseHandle(req_proc);
+        }
+
+        match dup_res {
+            Ok(spawned) => {
+                spawned_hosts().lock().unwrap().push(SpawnedEntry {
+                    pid: started.pid,
+                    job,
+                    process: started.process,
+                });
+                // Drop parent's own stdio ends so only the requester owns them.
+                drop(started.stdin);
+                drop(started.stdout);
+                drop(started.stderr);
+                Response { ok: true, spawned: Some(spawned), ..Default::default() }
+            }
+            Err(e) => {
+                let _ = job.terminate(1);
+                Response::err(&format!("duplicate handles: {e}"))
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use win_impl::{helper, reattach, sas, sas_with_prelogin, stop_all_helpers};
+pub use win_impl::{
+    helper, is_spawned_host_pid, reattach, sas, sas_with_prelogin, spawn_host, stop_all_helpers,
+    stop_all_spawned_hosts,
+};

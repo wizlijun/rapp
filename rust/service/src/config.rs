@@ -78,6 +78,19 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Reads `service.json` strictly read-only without ever writing or generating files.
+    /// Used by the Windows `--prelogin` instance (spec §7.6).
+    pub fn load_readonly(home: &Path) -> Result<Config> {
+        let path = home.join("service.json");
+        let mut cfg: Config = rapp_net::config::read_json(&path)?.unwrap_or_default();
+        cfg.relay = cfg.relay.take().filter(|s| !s.is_empty());
+        cfg.key = cfg.key.take().filter(|s| !s.is_empty());
+        if cfg.key.as_deref().is_some_and(|k| k.parse::<rapp_wire::Key>().is_err()) {
+            (cfg.relay, cfg.key) = (None, None);
+        }
+        Ok(cfg)
+    }
+
     pub fn save(&self, home: &Path) -> Result<()> {
         rapp_net::config::write_json(&home.join("service.json"), self)
     }

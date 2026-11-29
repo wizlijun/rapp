@@ -1,7 +1,9 @@
 //! Portable tests for `favours.rs` (Plan F Task 3 Step 1, Review Focus 2)
 //! plus `#[ignore]` SYSTEM test placeholders (Step 2).
 
-use rapp_svc_windows::favours::{check_reattach, check_sas, helper_pipe_ok, PeerFacts};
+use rapp_svc_windows::favours::{
+    check_reattach, check_sas, check_spawn_host, helper_pipe_ok, PeerFacts,
+};
 use rapp_svc_windows::sessions::SessionFact;
 
 const OWNER: &str = "S-1-5-21-100-200-300-1001";
@@ -103,6 +105,38 @@ fn reattach_table() {
         sess(4, Some(OTHER), true, false, true),
     ];
     assert_eq!(check_reattach(&owner_disc, OWNER, &rdp_other_and_free_console), Ok(1));
+}
+
+#[test]
+fn spawn_host_table() {
+    let serve_args = vec!["serve".to_string(), "--app".to_string(), "desktop:".to_string()];
+    let pre = peer(SYSTEM, 0, 777, true);
+
+    // Owner (non-SYSTEM) asking spawn-host -> refused (Review Focus 1).
+    let owner_peer = peer(OWNER, 2, 777, false);
+    assert_eq!(check_spawn_host(&owner_peer, Some(777), false, &serve_args, 0), Err("access denied"));
+
+    // SYSTEM process that is NOT the prelogin instance -> refused.
+    let other_sys = peer(SYSTEM, 0, 888, true);
+    assert_eq!(check_spawn_host(&other_sys, Some(777), false, &serve_args, 0), Err("access denied"));
+    assert_eq!(check_spawn_host(&pre, None, false, &serve_args, 0), Err("access denied"));
+
+    // Occupied console -> refused with "other user" (Review Focus 3).
+    assert_eq!(check_spawn_host(&pre, Some(777), true, &serve_args, 0), Err("other user"));
+
+    // `secure-helper` or empty args -> forbidden.
+    assert_eq!(
+        check_spawn_host(&pre, Some(777), false, &["secure-helper".into()], 0),
+        Err("forbidden args")
+    );
+    assert_eq!(check_spawn_host(&pre, Some(777), false, &[], 0), Err("forbidden args"));
+
+    // Cap at 4 live hosts.
+    assert_eq!(check_spawn_host(&pre, Some(777), false, &serve_args, 3), Ok(()));
+    assert_eq!(
+        check_spawn_host(&pre, Some(777), false, &serve_args, 4),
+        Err("too many prelogin hosts")
+    );
 }
 
 #[test]

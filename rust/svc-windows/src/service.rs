@@ -266,6 +266,7 @@ impl ServiceRuntime {
 
     fn stop_all_aux(&self) {
         crate::favours::stop_all_helpers();
+        crate::favours::stop_all_spawned_hosts();
         let mut st = self.state.lock().unwrap();
         for (_, job) in st.helpers.drain() {
             let _ = job.terminate(0);
@@ -477,9 +478,14 @@ impl ServiceRuntime {
                 let Some(owner) = owner else {
                     return Response::err("no owner");
                 };
+                let effective_pre_pid = if crate::favours::is_spawned_host_pid(peer.pid) {
+                    Some(peer.pid)
+                } else {
+                    prelogin_pid
+                };
                 let sess = sessions::read();
                 let policy = settings::read_sas_policy();
-                crate::favours::sas_with_prelogin(peer, &owner, prelogin_pid, &sess, policy)
+                crate::favours::sas_with_prelogin(peer, &owner, effective_pre_pid, &sess, policy)
             }
             Request::Reattach => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
@@ -489,8 +495,19 @@ impl ServiceRuntime {
                 let sess = sessions::read();
                 crate::favours::reattach(peer, &owner, &sess)
             }
-            Request::SpawnHost { .. }
-            | Request::FetchUpdate { .. }
+            Request::SpawnHost { args } => {
+                let (prelogin_pid, occupied) = {
+                    let st = self.state.lock().unwrap();
+                    match st.running_want {
+                        Some(Want::Prelogin { occupied }) => {
+                            (st.child.as_ref().map(SupervisedProcess::pid), occupied)
+                        }
+                        _ => (None, false),
+                    }
+                };
+                crate::favours::spawn_host(peer, prelogin_pid, occupied, &args)
+            }
+            Request::FetchUpdate { .. }
             | Request::ApplyUpdate { .. }
             | Request::Rollback => Response::err("not supported"),
         }
@@ -560,6 +577,7 @@ impl ServiceRuntime {
         if need_stop {
             self.stop_child();
             // Clear prelogin spawned hosts whenever prelogin ends or transitions.
+            crate::favours::stop_all_spawned_hosts();
             let mut st = self.state.lock().unwrap();
             for job in st.spawned_hosts.drain(..) {
                 let _ = job.terminate(0);
