@@ -192,6 +192,21 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('reading view switches to 看原样 when the panel folds into 直打', (tester) async {
+    await boot(tester);
+    expect(find.byType(TermStage), findsNothing);
+    final rs = s.currentRemote!;
+    rs.composer.open = true;
+    await tester.pump();
+    rs.composer.fold(softKeyboard: true);
+    await tester.pump();
+    await tester.pump();
+    expect(rs.composer.direct, isTrue);
+    expect(back, findsOneWidget, reason: 'the toggle now offers going back');
+    expect(find.byType(TermStage), findsOneWidget, reason: 'the stage is on show');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('看原样 toggles to the stage', (tester) async {
     await boot(tester);
     expect(views(), isNotEmpty);

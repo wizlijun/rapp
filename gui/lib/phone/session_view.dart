@@ -52,6 +52,8 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   /// 「看原样」 is on: the terminal stage instead of the reading view, for this session.
   bool _raw = false;
   String? _rawKey;
+  /// Seen in the last build: the composer was in 直打 (the edge into it shows the stage, once).
+  bool _wasDirect = false;
   double _drag = 0;
 
   MainState get _s => widget.state;
@@ -65,7 +67,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       resizeToAvoidBottomInset: false, // the keyboard covers, it never squeezes (F12)
       backgroundColor: t.bg,
       body: ListenableBuilder(
-        listenable: Listenable.merge([_s, _nav]),
+        listenable: Listenable.merge([_s, _nav, _s.currentRemote?.composer]),
         builder: (context, _) {
           final key = _s.currentKey;
           if (_rawKey != key) {
@@ -73,6 +75,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
             _raw = false;
           }
           final model = _termModel();
+          // 直打 types into the terminal: show it, not the reading view (which has nothing to type into).
+          final direct = _s.currentRemote?.composer.direct ?? false;
+          if (direct && !_wasDirect && model != null) _raw = true;
+          _wasDirect = direct;
           return PhonePage(
             onBack: _nav.home,
             keepHomeBar: true,

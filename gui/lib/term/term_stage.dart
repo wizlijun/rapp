@@ -476,8 +476,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _focusIfWanted() {
     if (widget.state.termFocusSid != widget.session.sid) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.state.termFocusSid == widget.session.sid) _focus.requestFocus();
+      if (mounted && widget.state.termFocusSid == widget.session.sid) _takeFocus();
     });
+  }
+
+  /// Not while 直打 holds the soft keyboard on its catcher: a tap here must not take the focus off it.
+  void _takeFocus() {
+    if (!widget.session.composer.direct) _focus.requestFocus();
   }
 
   // ---- size (Z1) ----
@@ -638,7 +643,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   void _onDown(PointerDownEvent e) {
     if (_gateOn) _gateFeed(VoiceGateInput.pointer);
-    _focus.requestFocus();
+    _takeFocus();
     widget.state.blurPicture();
     _stopFling();
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
@@ -763,7 +768,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   /// T7: a second finger takes the keys.
   @override
-  void twoDown(Offset centre) => _focus.requestFocus();
+  void twoDown(Offset centre) => _takeFocus();
 
   @override
   void pan(Offset delta) {
@@ -1052,6 +1057,12 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _fit = shown ? Rect.fromLTWH(0, 0, m.cols * _drawn.cellW, m.rows * _drawn.cellH) : Rect.zero;
       final zoom = _zoom;
       _zfit = zoom == null || !shown ? _fit : zoom.zfit(_fit, _stage, keyboard: widget.keyboard);
+      // Unzoomed the grid fills the stage, so the soft keyboard covers its last rows: slide it up until the cursor
+      // row is above the keyboard (direct typing; the zoomed view pans there by itself).
+      if (shown && widget.keyboard > 0 && zoom?.zoomed != true && m.cursor && m.cy >= 0 && m.cy < m.rows) {
+        final under = (m.cy + 1 + m.offset) * _drawn.cellH - (h - widget.keyboard);
+        if (under > 0) _zfit = _zfit.shift(Offset(0, -math.min(under, _fit.height)));
+      }
       final z = shown ? zoom?.z ?? 1.0 : 1.0;
       // The same object while neither changes: the painter repaints on a new one.
       if (!identical(_zoomedFrom, _drawn) || _zoomedZ != z) {
