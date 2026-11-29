@@ -146,3 +146,135 @@ fn requests_carry_no_identity() {
         check_no_identity_keys(&val, name);
     }
 }
+
+#[test]
+fn inno_script_changes_no_system_setting() {
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = crate_dir
+        .parent()
+        .and_then(Path::parent)
+        .expect("repo root");
+    let iss = repo_root.join("installer").join("windows").join("rapp.iss");
+    let body = fs::read_to_string(&iss).expect("read installer/windows/rapp.iss");
+    let lower = body.to_ascii_lowercase();
+
+    for section in ["[registry]", "[icons]", "[ini]"] {
+        assert!(
+            !lower.contains(section),
+            "rapp.iss boundary violation (§18.1 #6): forbidden section {section}"
+        );
+    }
+    for word in ["sc.exe", "netsh", "reg add", "setx", "regwrite"] {
+        assert!(
+            !lower.contains(word),
+            "rapp.iss boundary violation (§18.1 #6): forbidden token `{word}`"
+        );
+    }
+}
+
+#[test]
+fn only_system32_tools_are_run() {
+    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let rust_root = crate_dir.parent().expect("rust/ root");
+
+    // 1. Verify System32 helpers use GetSystemDirectoryW (never PATH / env vars).
+    let update_runner = fs::read_to_string(rust_root.join("update").join("src").join("runner.rs"))
+        .expect("read rust/update/src/runner.rs");
+    assert!(update_runner.contains("GetSystemDirectoryW"));
+    assert!(update_runner.contains("curl.exe"));
+    assert!(update_runner.contains("tar.exe"));
+
+    let svc_system = fs::read_to_string(crate_dir.join("src").join("system.rs"))
+        .expect("read rust/svc-windows/src/system.rs");
+    assert!(svc_system.contains("GetSystemDirectoryW"));
+    assert!(svc_system.contains("netsh.exe"));
+
+    // 2. Scan non-test source of `rust/svc-windows/src` and `rust/update/src` for any direct
+    //    `Command::new` or `rapp_net::proc::command` invocation.
+    let allowed_args = [
+        "rapp_net::proc::command(&netsh)",
+        "rapp_net::proc::command(exe)",
+        "rapp_net::proc::command(&exe)",
+        "rapp_net::proc::command(prog)",
+    ];
+    let forbidden_bare = [
+        "Command::new(\"curl",
+        "Command::new(\"tar",
+        "Command::new(\"netsh",
+        "Command::new(\"sc",
+        "Command::new(\"cmd",
+        "Command::new(\"powershell",
+        "command(\"curl",
+        "command(\"tar",
+        "command(\"netsh",
+        "command(\"sc",
+        "command(\"cmd",
+        "command(\"powershell",
+    ];
+
+    for dir in [crate_dir.join("src"), rust_root.join("update").join("src")] {
+        let mut files = Vec::new();
+        collect_rs(&dir, &mut files);
+        for file in files {
+            let full = fs::read_to_string(&file).expect("read .rs");
+            // Only scan non-test production code (before `#[cfg(test)]`).
+            let prod = full.split("#[cfg(test)]").next().unwrap_or(&full);
+            for pat in forbidden_bare {
+                assert!(
+                    !prod.contains(pat),
+                    "forbidden bare process invocation `{pat}` in {}",
+                    file.display()
+                );
+            }
+            for (lineno, line) in prod.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                assert!(
+                    !trimmed.contains("Command::new("),
+                    "use rapp_net::proc::command with full path instead of Command::new in {}:{}",
+                    file.display(),
+                    lineno + 1
+                );
+                if trimmed.contains("rapp_net::proc::command(") {
+                    assert!(
+                        allowed_args.iter().any(|ok| trimmed.contains(ok)),
+                        "unexpected process launch `{trimmed}` in {}:{}",
+                        file.display(),
+                        lineno + 1
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn update_requests_carry_only_a_version() {
+    let cases = vec![
+        Request::FetchUpdate {
+            version: "0.16.3".into(),
+        },
+        Request::ApplyUpdate {
+            version: "0.16.3".into(),
+            confirm: false,
+        },
+        Request::ApplyUpdate {
+            version: "0.16.3".into(),
+            confirm: true,
+        },
+        Request::Rollback,
+    ];
+    let allowed = ["op", "version", "confirm"];
+    for req in cases {
+        let val = serde_json::to_value(&req).expect("serialize update Request");
+        let obj = val.as_object().expect("Request serializes as JSON object");
+        for k in obj.keys() {
+            assert!(
+                allowed.contains(&k.as_str()),
+                "update request {req:?} serialized unexpected key `{k}`"
+            );
+        }
+    }
+}
