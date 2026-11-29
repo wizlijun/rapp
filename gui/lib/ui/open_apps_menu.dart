@@ -23,6 +23,9 @@ const _edge = 8.0;
 /// The filter, a row or two and the foot.
 const _minHeight = 200.0;
 
+/// Under this the whole menu scrolls as one piece instead of only its rows.
+const _tightHeight = 260.0;
+
 bool get _touch => touchPlatform(defaultTargetPlatform);
 
 /// Rows are 32 with a pointer; on touch 44, so the star and the row are not easy to mix up.
@@ -93,6 +96,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
   final _bundle = TextEditingController();
   final _scroll = ScrollController();
   final _rowKeys = <String, GlobalKey>{};
+  final _bodyKey = GlobalKey();
 
   /// The app Return opens. Kept by id, so a list that grows under it (the probe answering) keeps the pick;
   /// null or gone = the first row.
@@ -215,89 +219,98 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                     apps?.capabilities?['graphical'] != false && apps?.capabilities?['applications'] != false;
                 final notes = _notes(p, groups, shown);
                 var i = 0;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      key: const Key('open-apps-filter'),
-                      controller: _filter,
-                      // On iOS focusing would raise the on-screen keyboard over the menu.
-                      autofocus: !_touch,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: '输入筛选…',
-                        prefixIcon: Icon(Icons.search, size: 16),
-                        prefixIconConstraints: BoxConstraints(minWidth: 28),
-                      ),
-                      onChanged: (_) => setState(() => _pickApp = null),
-                      onSubmitted: (_) => _openPicked(),
-                    ),
-                    const SizedBox(height: 4),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        controller: _scroll,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final n in notes)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                child: Text(n, style: small),
-                              ),
-                            for (final g in shown) ...[
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(8, 6, 8, 3),
-                                child: Text(
-                                  g.title,
-                                  style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize),
-                                ),
-                              ),
-                              for (final a in g.apps) _row(context, a, i++),
-                            ],
-                          ],
+                // Short of room (a landscape phone with the keyboard up): the filter, the rows and the foot scroll
+                // as one, so the bundle field and 设备详情 stay reachable.
+                return LayoutBuilder(
+                  builder: (context, box) {
+                    final tight = box.maxHeight < _tightHeight;
+                    final list = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final n in notes)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            child: Text(n, style: small),
+                          ),
+                        for (final g in shown) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 6, 8, 3),
+                            child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
+                          ),
+                          for (final a in g.apps) _row(context, a, i++),
+                        ],
+                      ],
+                    );
+                    final body = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          key: const Key('open-apps-filter'),
+                          controller: _filter,
+                          // On iOS focusing would raise the on-screen keyboard over the menu.
+                          autofocus: !_touch,
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: '输入筛选…',
+                            prefixIcon: Icon(Icons.search, size: 16),
+                            prefixIconConstraints: BoxConstraints(minWidth: 28),
+                          ),
+                          onChanged: (_) => setState(() => _pickApp = null),
+                          onSubmitted: (_) => _openPicked(),
                         ),
-                      ),
-                    ),
-                    Divider(height: 12, color: t.line),
-                    if (applications)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                key: const Key('open-apps-bundle'),
-                                controller: _bundle,
-                                style: small?.copyWith(color: t.text),
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                  hintText: '其他 app 的包名（例：com.apple.TextEdit）',
+                        const SizedBox(height: 4),
+                        if (tight)
+                          list
+                        else
+                          Flexible(
+                            child: SingleChildScrollView(controller: _scroll, child: list),
+                          ),
+                        Divider(height: 12, color: t.line),
+                        if (applications)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    key: const Key('open-apps-bundle'),
+                                    controller: _bundle,
+                                    style: small?.copyWith(color: t.text),
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      hintText: '其他 app 的包名（例：com.apple.TextEdit）',
+                                    ),
+                                    onSubmitted: (_) => _openBundle(),
+                                  ),
                                 ),
-                                onSubmitted: (_) => _openBundle(),
-                              ),
+                                const SizedBox(width: 6),
+                                TextButton(
+                                  key: const Key('open-apps-bundle-open'),
+                                  onPressed: _canOpen ? _openBundle : null,
+                                  child: const Text('打开'),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            TextButton(
-                              key: const Key('open-apps-bundle-open'),
-                              onPressed: _canOpen ? _openBundle : null,
-                              child: const Text('打开'),
-                            ),
-                          ],
+                          ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            key: const Key('open-apps-details'),
+                            onPressed: () {
+                              _close();
+                              state.showDevice(id);
+                            },
+                            child: Text('设备详情 ›', style: TextStyle(color: t.on)),
+                          ),
                         ),
-                      ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        key: const Key('open-apps-details'),
-                        onPressed: () {
-                          _close();
-                          state.showDevice(id);
-                        },
-                        child: Text('设备详情 ›', style: TextStyle(color: t.on)),
-                      ),
-                    ),
-                  ],
+                      ],
+                    );
+                    // The same key in both shapes, so going tight (the keyboard coming up) keeps the fields and
+                    // their focus instead of building them anew.
+                    final kept = KeyedSubtree(key: _bodyKey, child: body);
+                    return tight ? SingleChildScrollView(controller: _scroll, child: kept) : kept;
+                  },
                 );
               },
             ),

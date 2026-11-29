@@ -10,6 +10,7 @@ import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
 import 'enter_when_open.dart';
+import 'form_button.dart';
 import 'home_model.dart';
 import 'phone_nav.dart';
 import 'phone_voice.dart';
@@ -181,15 +182,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: () => showPhoneSheet(context, _nav),
-          child: Container(
-            height: phoneTap,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('rapp ▾', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        Row(children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => showPhoneSheet(context, _nav),
+              child: Container(
+                height: phoneTap,
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text('rapp ▾', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+              ),
+            ),
           ),
-        ),
+          PadFormButton(choice: _nav.form),
+        ]),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),

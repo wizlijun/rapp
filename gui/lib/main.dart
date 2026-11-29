@@ -169,7 +169,9 @@ Future<void> main(List<String> args) async {
   reportWindows();
 
   // Built once: a MainWindow per build would make a WindowManagerFullscreen (a windowManager listener) per unfold.
+  final phoneNav = phoneFormWanted(env) ? PhoneNav(state) : null;
   final mainWindow = MainWindow(
+    formChoice: phoneNav?.form,
     state: state,
     monitor: monitor,
     control: control,
@@ -193,7 +195,7 @@ Future<void> main(List<String> args) async {
     state: state,
     // Off by default; RAPP_PHONE_FORM=1 puts the form switch in MaterialApp.home (R25), under the root Navigator.
     home: phoneFormWanted(env)
-        ? phoneFormSwitch(state: state, nav: PhoneNav(state), data: state.data, pad: (_) => mainWindow)
+        ? phoneFormSwitch(state: state, nav: phoneNav!, data: state.data, pad: (_) => mainWindow)
         : mainWindow,
   ));
 }

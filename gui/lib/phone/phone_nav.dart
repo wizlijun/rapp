@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../android_update.dart';
 import '../ui/main_state.dart';
 import 'assistant_store.dart';
+import 'form.dart' show FormChoice;
 import 'replies.dart';
 
 enum PhoneView { home, session, devices, settings, assistant }
@@ -25,6 +26,9 @@ class PhoneNav extends ChangeNotifier {
   PhoneNav(this.state, {ReplySender? send, this.update}) : _send = send; // ignore: prefer_initializing_formals
   final ReplySender? _send;
   final MainState state;
+
+  /// The manual phone/pad choice; it outlives a form switch.
+  final FormChoice form = FormChoice();
 
   /// Android's in-app updater: 设置 shows its 版本与升级 and the 「设置」 row of the sheet its dot. Null elsewhere.
   final AndroidUpdate? update;

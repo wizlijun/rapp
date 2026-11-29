@@ -151,21 +151,21 @@ Future<void> mainMobile({
   } catch (e) {
     log('全屏: $e');
   }
-  WidgetsBinding.instance.addObserver(_WindowSize(() => unawaited(fullscreen.windowSize(_windowSize()))));
   // The updater lives as long as the app. Not waited for: its first check can take the 10 s connect timeout.
   final androidUpdate = update?.call(data, paths, log);
   if (androidUpdate != null) {
     unawaited(androidUpdate.start().catchError((Object e) => log('更新: $e')));
     AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
   }
-  Widget mainWindow() => MainWindow(state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
+  final nav = PhoneNav(state, update: androidUpdate);
+  Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
   runApp(_MobileApp(
     state: state,
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
     home: phoneFormSwitch(
-        state: state, nav: PhoneNav(state, update: androidUpdate), data: data, onBack: onBack, pad: (_) => mainWindow()),
+        state: state, nav: nav, data: data, onBack: onBack, onForm: (f) => unawaited(fullscreen.formShown(f)), pad: (_) => mainWindow()),
   ));
 }
 
@@ -173,16 +173,6 @@ Future<void> mainMobile({
 Size _windowSize() {
   final v = WidgetsBinding.instance.platformDispatcher.views.first;
   return v.physicalSize / v.devicePixelRatio;
-}
-
-/// Calls [changed] when the window changes size: folding and unfolding the Duo, rotation, Split View.
-class _WindowSize with WidgetsBindingObserver {
-  _WindowSize(this.changed);
-
-  final VoidCallback changed;
-
-  @override
-  void didChangeMetrics() => changed();
 }
 
 /// China-region devices ask 无线数据 on the first request; until it is allowed nothing gets out. Shows

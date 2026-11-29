@@ -126,6 +126,7 @@ Widget phoneFormSwitch({
   required DataDir data,
   Duration settle = phoneFormSettle,
   Future<void> Function()? onBack, // Android: the back key's last step, as the Pad's MainWindow.onBack
+  void Function(UiForm form)? onForm, // the form now shown (fullscreen follows it)
 }) {
   // One build per fold: `waiting` and `isWaiting` read the same model; onFold drops it.
   HomeModel? memo;
@@ -133,6 +134,9 @@ Widget phoneFormSwitch({
   return FormSwitch(
     state: state,
     settle: settle,
+    choice: nav.form,
+    here: () => nav.now == PhoneView.session ? state.currentKey : null,
+    onForm: onForm,
     pad: pad,
     phone: (_) => PhoneShell(state: state, nav: nav, data: data, onBack: onBack),
     onFold: (landing) {

@@ -11,6 +11,7 @@ import '../embed/stream_menu.dart';
 import '../embed/traffic_label.dart';
 import '../term/end_term_dialog.dart';
 import '../pages/app_profile_page.dart';
+import '../phone/form.dart' show FormChoice;
 import 'lamp.dart';
 import 'lifecycle.dart';
 import 'main_state.dart';
@@ -31,6 +32,7 @@ class TopBar extends StatelessWidget {
     required this.state,
     required this.fullscreen,
     required this.onToggleFullscreen,
+    this.formChoice,
   });
 
   final MainState state;
@@ -39,6 +41,9 @@ class TopBar extends StatelessWidget {
   /// Null where there is nothing to make fullscreen: no button then.
   final VoidCallback? onToggleFullscreen;
 
+  /// The 手机界面 button shows while this says the Pad is there by request. Null: never.
+  final FormChoice? formChoice;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -46,7 +51,7 @@ class TopBar extends StatelessWidget {
       builder: (context, box) {
         final wide = box.maxWidth >= 480;
         return ListenableBuilder(
-          listenable: state,
+          listenable: Listenable.merge([state, formChoice]),
           builder: (context, _) {
             final cur = state.current;
             final rs = state.currentRemote;
@@ -67,7 +72,8 @@ class TopBar extends StatelessWidget {
             // all three parts.
             final toggleFullscreen = onToggleFullscreen;
             final fullscreenButton = toggleFullscreen != null;
-            final baseIcons = (fullscreenButton ? 4 : 3) + (state.hub != null ? 1 : 0);
+            final phoneButton = formChoice?.showsPhoneButton == true;
+            final baseIcons = (fullscreenButton ? 4 : 3) + (state.hub != null ? 1 : 0) + (phoneButton ? 1 : 0);
             final trafficW = embedded ? TrafficLabel.width : 0.0;
             // The project menu leads the session group while there are projects to switch
             // between and the bare row has room for its icon; it names the project further down.
@@ -238,6 +244,8 @@ class TopBar extends StatelessWidget {
                     _menu(context, cur, split ? {MenuPart.stream} : allMenuParts, Corner.stream),
                     if (split) _menu(context, cur, {MenuPart.session}, Corner.session),
                   ],
+                  if (phoneButton)
+                    _icon('phone-form-button', Icons.smartphone_outlined, '手机界面', formChoice!.wantPhone),
                   if (fullscreenButton)
                     _icon(
                       'fullscreen-button',

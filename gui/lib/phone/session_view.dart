@@ -28,6 +28,7 @@ import '../term/term_model.dart';
 import 'card_kit.dart';
 import 'home_model.dart';
 import 'home_screen.dart' show phoneHomeModel;
+import 'form_button.dart';
 import 'phone_nav.dart';
 import 'phone_voice.dart';
 import 'reading_view.dart';
@@ -86,7 +87,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
               return PhonePage(
                 onBack: _nav.home,
                 keepHomeBar: true,
-                trailing: model == null ? null : _rawToggle(t),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  PadFormButton(choice: _nav.form),
+                  if (model != null) _rawToggle(t),
+                ]),
                 child: _body(context, t, model),
               );
             },

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
+import 'package:rapp/phone/form.dart';
 import 'package:rapp/ui/fullscreen.dart';
 
 class _Fake implements FullscreenControl {
@@ -26,6 +27,9 @@ class _Fake implements FullscreenControl {
 
 const inner = Size(744, 1000), innerSide = Size(1000, 744), outer = Size(390, 844), outerSide = Size(844, 390);
 
+/// What the form switch shows at a window size: the phone below the folded short side.
+Future<void> shown(FoldFullscreen fs, Size s) => fs.formShown(s.shortestSide < foldedShortSide ? UiForm.phone : UiForm.pad);
+
 void main() {
   late _Fake fake;
   late FoldFullscreen fs;
@@ -42,68 +46,93 @@ void main() {
   test('folded at start: not fullscreen, and unfolding turns it on', () async {
     await fs.start(want: true, size: outer);
     expect(fake.sets, isEmpty);
-    await fs.windowSize(inner);
+    await shown(fs, inner);
     expect(fake.on, isTrue);
   });
 
   test('without 启动时全屏 nothing turns it on', () async {
     await fs.start(want: false, size: outer);
-    await fs.windowSize(inner);
+    await shown(fs, inner);
     expect(fake.sets, isEmpty);
   });
 
   test('folding leaves fullscreen, unfolding comes back; rotating either screen changes nothing', () async {
     await fs.start(want: true, size: inner);
-    await fs.windowSize(innerSide);
+    await shown(fs, innerSide);
     expect(fake.sets, [true]);
-    await fs.windowSize(outer);
+    await shown(fs, outer);
     expect(fake.on, isFalse);
-    await fs.windowSize(outerSide);
+    await shown(fs, outerSide);
     expect(fake.sets, [true, false], reason: 'the outer screen held sideways is still folded');
-    await fs.windowSize(inner);
+    await shown(fs, inner);
     expect(fake.on, isTrue);
     expect(fake.sets, [true, false, true]);
   });
 
   test('not fullscreen when folded: unfolding leaves it off', () async {
     await fs.start(want: false, size: inner);
-    await fs.windowSize(outer);
-    await fs.windowSize(inner);
+    await shown(fs, outer);
+    await shown(fs, inner);
     expect(fake.sets, isEmpty);
   });
 
   test('turned off by hand: unfolding later keeps it off', () async {
     await fs.start(want: true, size: inner);
     await fs.setFullScreen(false);
-    await fs.windowSize(outer);
-    await fs.windowSize(inner);
+    await shown(fs, outer);
+    await shown(fs, inner);
     expect(fake.on, isFalse);
   });
 
   test('turned on by hand while folded stays on; folding again leaves it, unfolding brings it back', () async {
     await fs.start(want: false, size: outer);
     await fs.setFullScreen(true);
-    await fs.windowSize(inner);
+    await shown(fs, inner);
     expect(fake.on, isTrue);
-    await fs.windowSize(outer);
+    await shown(fs, outer);
     expect(fake.on, isFalse);
-    await fs.windowSize(inner);
+    await shown(fs, inner);
     expect(fake.on, isTrue);
   });
 
   test('a fold and unfold reported back to back end the way the last size says', () async {
     await fs.start(want: true, size: inner);
-    unawaited(fs.windowSize(outer));
-    await fs.windowSize(inner);
+    unawaited(shown(fs, outer));
+    await shown(fs, inner);
     expect(fake.on, isTrue);
     expect(fake.sets, [true, false, true]);
+  });
+
+  test('a manual pad on a short window goes fullscreen when wanted', () async {
+    await fs.start(want: true, size: outerSide);
+    expect(fake.sets, isEmpty);
+    await fs.formShown(UiForm.pad);
+    expect(fake.sets, [true]);
+    await fs.formShown(UiForm.phone);
+    expect(fake.sets, [true, false]);
+  });
+
+  test('the button inside a manual pad, then back to phone', () async {
+    await fs.start(want: false, size: outerSide);
+    await fs.formShown(UiForm.pad);
+    await fs.setFullScreen(true);
+    await fs.formShown(UiForm.phone);
+    expect(fake.on, isFalse);
+    await fs.formShown(UiForm.pad);
+    expect(fake.on, isTrue);
+  });
+
+  test('the same form shown again does nothing', () async {
+    await fs.start(want: true, size: inner);
+    await fs.formShown(UiForm.pad);
+    expect(fake.sets, [true]);
   });
 
   test('changes and isFullScreen are the wrapped control\'s', () async {
     final seen = <bool>[];
     final sub = fs.changes.listen(seen.add);
     await fs.start(want: true, size: inner);
-    await fs.windowSize(outer);
+    await shown(fs, outer);
     await Future<void>.delayed(Duration.zero);
     expect(seen, [true, false]);
     expect(await fs.isFullScreen(), isFalse);
@@ -144,9 +173,9 @@ void main() {
     expect(calls, [
       ['fullscreen', {'on': true}],
     ]);
-    await fs.windowSize(const Size(500, 1600)); // split screen: short side under 600
+    await shown(fs, const Size(500, 1600)); // split screen: short side under 600
     expect(calls.last, ['fullscreen', {'on': false}]);
-    await fs.windowSize(const Size(2560, 1600));
+    await shown(fs, const Size(2560, 1600));
     expect(calls.last, ['fullscreen', {'on': true}]);
     expect(calls, hasLength(3));
   });
