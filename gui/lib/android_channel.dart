@@ -50,8 +50,9 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   @override
   Future<void> keepAwake(bool on) => _channel.invokeMethod<void>('keepAwake', {'on': on});
 
+  /// A session on stage: the Activity keeps a band of each side edge from the system back gesture.
   @override
-  Future<void> sessionActive(bool on) async {}
+  Future<void> sessionActive(bool on) => _channel.invokeMethod<void>('sessionActive', {'on': on});
 
   @override
   Future<void> fullscreen(bool on) => _channel.invokeMethod<void>('fullscreen', {'on': on});
