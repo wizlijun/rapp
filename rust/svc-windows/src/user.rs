@@ -291,7 +291,22 @@ fn supervisor_loop(shared: &Shared) {
 
 fn pipe_loop(shared: &Shared, pipe: PipeInstance) {
     while !shared.shutdown.load(Ordering::SeqCst) {
-        if let Err(e) = pipe.accept_and_serve(|req| shared.handle_request(req)) {
+        if let Err(e) = pipe.accept_and_serve(|peer, req| {
+            let op = req.op_name();
+            let resp = shared.handle_request(req);
+            shared.cfg.log.event(
+                Lvl::Info,
+                "svc_pipe_req",
+                json!({
+                    "sid": peer.sid,
+                    "session": peer.session,
+                    "op": op,
+                    "ok": resp.ok,
+                    "error": resp.error,
+                }),
+            );
+            resp
+        }) {
             if shared.shutdown.load(Ordering::SeqCst) {
                 break;
             }

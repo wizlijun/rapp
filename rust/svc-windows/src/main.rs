@@ -8,7 +8,8 @@ fn main() {
     let code = match args.first().map(String::as_str) {
         Some("user") => rapp_svc_windows::user::run(),
         Some("ctl") => rapp_svc_windows::ctl::run(&args[1..]),
-        Some("service") | Some("install") | Some("uninstall") | Some("claim-owner") => {
+        Some("claim-owner") => rapp_svc_windows::ctl::run(&["claim-owner".to_string()]),
+        Some("service") | Some("install") | Some("uninstall") => {
             eprintln!("rapp-svc: not supported in this phase");
             1
         }

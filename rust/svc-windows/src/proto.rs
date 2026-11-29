@@ -40,7 +40,7 @@ pub struct Status {
     pub version: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     System,
@@ -68,6 +68,26 @@ pub struct Spawned {
     pub stdin: u64,
     pub stdout: u64,
     pub stderr: u64,
+}
+
+impl Request {
+    /// Short operation name for single-line audit logs (spec §13.3).
+    pub fn op_name(&self) -> &'static str {
+        match self {
+            Request::Status => "status",
+            Request::Start => "start",
+            Request::Stop => "stop",
+            Request::Restart => "restart",
+            Request::ClaimOwner => "claim-owner",
+            Request::Helper { .. } => "helper",
+            Request::SpawnHost { .. } => "spawn-host",
+            Request::Sas => "sas",
+            Request::Reattach => "reattach",
+            Request::FetchUpdate { .. } => "fetch-update",
+            Request::ApplyUpdate { .. } => "apply-update",
+            Request::Rollback => "rollback",
+        }
+    }
 }
 
 impl Response {

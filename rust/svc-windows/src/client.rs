@@ -17,6 +17,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
+    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::System::Threading::{
@@ -121,10 +122,18 @@ fn verify_server(handle: HANDLE, pipe: &str) -> Result<(), ClientError> {
     }
     let server_sid = process_user_sid(pid).map_err(|_| ClientError::NotTrusted)?;
     if pipe == r"\\.\pipe\rapp-svc" {
-        if server_sid == SYSTEM_SID {
-            return Ok(());
+        if server_sid != SYSTEM_SID {
+            return Err(ClientError::NotTrusted);
         }
-        return Err(ClientError::NotTrusted);
+        let img = crate::peer::process_image(pid).map_err(|_| ClientError::NotTrusted)?;
+        let is_svc = img
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("rapp-svc.exe"));
+        if !is_svc {
+            return Err(ClientError::NotTrusted);
+        }
+        return Ok(());
     }
     let my_sid = rapp_net::win::current_user_sid().map_err(ClientError::Io)?;
     if server_sid == my_sid || server_sid == SYSTEM_SID {
@@ -146,7 +155,7 @@ fn open_pipe(pipe: &str, timeout: Duration) -> Result<OwnedHandle, ClientError> 
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 std::ptr::null_mut(),
             )
         };
