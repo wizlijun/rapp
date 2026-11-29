@@ -8,6 +8,8 @@ use rapp_host_core::desktop::{desktop_title, DesktopDisplay};
 use rapp_host_core::geometry::Rect;
 use rapp_host_core::platform::{LockOps, OpenError, Parts, Permissions, Platform, Target};
 use rapp_svc_windows::peer::SYSTEM_SID;
+use rapp_svc_windows::proto::Request;
+use windows::Win32::System::Shutdown::LockWorkStation;
 
 use crate::helper::client::HelperSlot;
 use crate::win::apps::{
@@ -97,7 +99,23 @@ impl Platform for WindowsPlatform {
 
     fn open(&self, target: &Target) -> Result<Parts, OpenError> {
         if let Some(err) = check_permissions().error {
-            return Err(err);
+            if err == OpenError::SessionDisconnected && svc::resident() == Resident::System {
+                match svc::ask(&Request::Reattach) {
+                    Ok(resp) if resp.ok => {
+                        // Plan F Task 6: call LockWorkStation BEFORE anything else after reattach.
+                        let _ = unsafe { LockWorkStation() };
+                        if let Some(err2) = check_permissions().error {
+                            return Err(err2);
+                        }
+                    }
+                    Ok(resp) if resp.error.as_deref() == Some("other user") => {
+                        return Err(OpenError::OtherUser);
+                    }
+                    _ => return Err(OpenError::SessionDisconnected),
+                }
+            } else {
+                return Err(err);
+            }
         }
         let text = WinOcrReader::try_new()
             .map(|r| Box::new(r) as Box<dyn rapp_host_core::state::detectors::TextReader>);

@@ -265,6 +265,11 @@ void main() {
       }
     });
 
+    test('inputBlockedHint maps sas sentinel to fixed Ctrl+Alt+Del refusal text', () {
+      expect(inputBlockedHint('sas'), '这台电脑现在收不到 Ctrl+Alt+Del');
+      expect(inputBlockedHint('elevated'), elevatedBlockedHint);
+    });
+
     test('locked banner for resident == user has no unlock action and exact wording', () async {
       final userWin = await makeSession(os: 'windows', app: 'desktop:', resident: 'user');
       addTearDown(() {

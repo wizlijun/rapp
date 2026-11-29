@@ -18,7 +18,9 @@ use crate::helper::proto::ToHelper;
 use crate::keymap::{is_secure_attention, mods_for, scan_for, Scan};
 use crate::scrollmap::ScrollAcc;
 use crate::win::displays::{enumerate_monitors, point_to_physical, virtual_screen_pixels};
+use crate::win::svc::{self, Resident};
 use crate::win::windows::{hwnd_pid, is_pid_elevated, top_level_hwnd_at};
+use rapp_svc_windows::proto::Request;
 
 const SCAN_LCTRL: Scan = Scan::normal(0x1D);
 const SCAN_LALT: Scan = Scan::normal(0x38);
@@ -35,6 +37,7 @@ pub struct WinInputOps {
     held_alt: bool,
     held_shift: bool,
     local_fallback_count: usize,
+    sas_blocked: bool,
 }
 
 impl Default for WinInputOps {
@@ -57,6 +60,7 @@ impl WinInputOps {
             held_alt: false,
             held_shift: false,
             local_fallback_count: 0,
+            sas_blocked: false,
         }
     }
 
@@ -285,7 +289,16 @@ impl InputOps for WinInputOps {
     fn key(&mut self, key_code: u16, modifiers: u64, down: bool) {
         if is_secure_attention(key_code, modifiers) {
             if down {
-                eprintln!("rapp-host: secure attention sequence ignored in user mode");
+                if self.helper.is_some() || svc::resident() == Resident::System {
+                    match svc::ask(&Request::Sas) {
+                        Ok(resp) if resp.ok => {}
+                        _ => {
+                            self.sas_blocked = true;
+                        }
+                    }
+                } else {
+                    self.sas_blocked = true;
+                }
             }
             return;
         }
@@ -458,6 +471,9 @@ impl InputOps for WinInputOps {
     }
 
     fn blocked_by(&mut self, at: Point) -> Option<String> {
+        if std::mem::take(&mut self.sas_blocked) {
+            return Some("sas".to_string());
+        }
         if let Some(ref slot) = self.helper {
             if slot.is_connected() || slot.get_or_connect().is_some() {
                 // With a live helper in system mode, elevated windows are operable.

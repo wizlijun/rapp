@@ -464,9 +464,32 @@ impl ServiceRuntime {
                 };
                 crate::favours::helper(peer, &owner, &pipe)
             }
+            Request::Sas => {
+                let (owner, prelogin_pid) = {
+                    let st = self.state.lock().unwrap();
+                    let pre_pid = if matches!(st.running_want, Some(Want::Prelogin { .. })) {
+                        st.child.as_ref().map(SupervisedProcess::pid)
+                    } else {
+                        None
+                    };
+                    (st.settings.owner.clone(), pre_pid)
+                };
+                let Some(owner) = owner else {
+                    return Response::err("no owner");
+                };
+                let sess = sessions::read();
+                let policy = settings::read_sas_policy();
+                crate::favours::sas_with_prelogin(peer, &owner, prelogin_pid, &sess, policy)
+            }
+            Request::Reattach => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                let Some(owner) = owner else {
+                    return Response::err("no owner");
+                };
+                let sess = sessions::read();
+                crate::favours::reattach(peer, &owner, &sess)
+            }
             Request::SpawnHost { .. }
-            | Request::Sas
-            | Request::Reattach
             | Request::FetchUpdate { .. }
             | Request::ApplyUpdate { .. }
             | Request::Rollback => Response::err("not supported"),
