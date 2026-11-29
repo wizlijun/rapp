@@ -31,6 +31,7 @@ mod state;
 pub mod supervise;
 mod term;
 mod update;
+pub mod update_win;
 mod workers;
 
 use anyhow::{Context, Result};
@@ -51,6 +52,54 @@ pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use rapp_update::{Runner, SystemRunner};
 pub use supervise::Resident;
+pub use update::Procs;
+
+/// Bridge between `rapp-service`'s updater and `rapp-svc` on Windows (Plan G Task 6).
+pub trait Switcher: Send + Sync {
+    fn status(&self) -> Option<SvcUpdate>;
+    fn fetch(&self, version: &str) -> Result<(), String>;
+    fn apply(&self, version: &str, confirm: bool) -> Result<(), String>;
+    fn rollback(&self) -> Result<(), String>;
+
+    fn idle(&self) -> Option<Duration> {
+        #[cfg(windows)]
+        {
+            update_win::idle()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    fn procs(&self, install: &std::path::Path) -> Option<Procs> {
+        #[cfg(windows)]
+        {
+            update_win::procs_for(install)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = install;
+            None
+        }
+    }
+
+    fn reopen_gui(&self, version_dir: &std::path::Path) {
+        #[cfg(windows)]
+        update_win::reopen_gui(version_dir);
+        #[cfg(not(windows))]
+        let _ = version_dir;
+    }
+}
+
+/// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SvcUpdate {
+    pub update: Option<(String, &'static str, u8, Option<String>, bool)>,
+    pub previous: Option<String>,
+    pub update_url: Option<String>,
+    pub version: String,
+}
 
 pub const WORKER_IDLE: Duration = Duration::from_secs(60);
 /// The local ports given to other devices' shares in the real service: the first one, and how many.
@@ -102,11 +151,11 @@ pub struct Opts {
 }
 
 /// Where the running app is and the updater's timings (online-update plan Task 4).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct UpdateOpts {
-    /// The `.app` this service runs from; it is what gets replaced.
+    /// The `.app` this service runs from (macOS) or `app-<version>` dir (Windows).
     pub bundle: PathBuf,
-    /// Started by launchd (parent pid 1): only then does an exit come back as the new version.
+    /// Started by launchd (macOS) or `rapp-svc` (Windows): only then does an upgrade restart cleanly.
     pub launchd: bool,
     pub cache_dir: PathBuf,
     pub first_check: Duration,
@@ -124,6 +173,19 @@ pub struct UpdateOpts {
     /// After an auto install found rApp still open once the GUI was asked to quit, the next try
     /// waits this long, so the GUI does not quit and come back every `idle_poll`.
     pub auto_backoff: Duration,
+    /// Windows supervisor bridge (`None` on macOS/Linux: keeps existing behavior untouched).
+    pub switcher: Option<Arc<dyn Switcher>>,
+}
+
+impl std::fmt::Debug for UpdateOpts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateOpts")
+            .field("bundle", &self.bundle)
+            .field("launchd", &self.launchd)
+            .field("cache_dir", &self.cache_dir)
+            .field("has_switcher", &self.switcher.is_some())
+            .finish()
+    }
 }
 
 impl UpdateOpts {
@@ -142,12 +204,13 @@ impl UpdateOpts {
             install_level: Some(PathBuf::from(rapp_update::INSTALL_LEVEL_FILE)),
             quiet: Duration::from_secs(600),
             auto_backoff: Duration::from_secs(30 * 60),
+            switcher: None,
         }
     }
 
     /// Windows: `version_dir` is the `app-<version>` directory this service runs from; `supervised`
     /// (started by `rapp-svc`) plays launchd's part; `system_mode` puts the cache under
-    /// `%ProgramData%` (spec §5.1, §12.3). Not used before phase G.
+    /// `%ProgramData%` (spec §5.1, §12.3).
     #[cfg(windows)]
     pub fn windows(version_dir: PathBuf, supervised: bool, system_mode: bool) -> Self {
         UpdateOpts {
@@ -162,6 +225,7 @@ impl UpdateOpts {
             install_level: None,
             quiet: Duration::from_secs(600),
             auto_backoff: Duration::from_secs(30 * 60),
+            switcher: Some(Arc::new(update_win::PipeSwitcher::new(system_mode))),
         }
     }
 }

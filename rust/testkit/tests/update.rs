@@ -9,7 +9,7 @@ use rapp_net::line::{read_json, write_json};
 use rapp_net::quic::bi;
 use rapp_service::{Runner, Service, UpdateOpts};
 use rapp_update::fake::{arg_after, FakeRunner};
-use rapp_update::runner::{Out, CODESIGN, CURL, DF, DITTO, IOREG, OPEN, PLUTIL, PS};
+use rapp_update::runner::{Out, CODESIGN, DF, DITTO, IOREG, OPEN, PLUTIL, PS};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -173,6 +173,7 @@ impl Env {
             install_level: self.install_level.clone(),
             quiet: self.quiet,
             auto_backoff: self.auto_backoff,
+            switcher: None,
         };
         let runner: Arc<dyn Runner> = self.runner.clone();
         self.svc = Some(start_service_with(&self.home, self.bins.path(), runner, Some(opts)).await);
@@ -305,7 +306,7 @@ fn fake(
             let dr = if Path::new(a.last().unwrap()).starts_with(&cache_c) { new_dr.as_str() } else { DR };
             Out { code: 0, stdout: String::new(), stderr: format!("Executable=/x\ndesignated => {dr}\n") }
         })
-        .on(CURL, move |a| {
+        .on(&rapp_update::runner::curl(), move |a| {
             if curl_code != 0 {
                 return Out::fail(curl_code, "");
             }
@@ -824,7 +825,7 @@ async fn bad_update_url_never_reaches_curl() {
     assert_eq!(u["error"], "更新地址不对", "{u}");
     assert_eq!(e.call(json!({"cmd":"update_check"})).await["ok"], true);
     tokio::time::sleep(POLL * 3).await;
-    assert!(e.calls_of(CURL).is_empty(), "{:?}", e.calls_of(CURL));
+    assert!(e.calls_of(&rapp_update::runner::curl()).is_empty(), "{:?}", e.calls_of(&rapp_update::runner::curl()));
     assert!(!e.home.join("update.json").exists());
 }
 

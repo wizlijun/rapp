@@ -85,9 +85,9 @@
 | `password` | 字符串 | 随机 | 连这台 A 用的口令（明文存放，GUI 要显示，规格 D8） | GUI（IPC `set_password`） | **机密** |
 | `port` | 整数 | 22028（UDP） | 1–65535 | 手改 | |
 | `ipc_port` | 整数 | 22029（TCP，只听 127.0.0.1） | 1–65535；改了 GUI 要能找到它 | 手改 | |
-| `update_url` | 字符串 | 内置的 `latest.json` 地址 | 只收 `https://` | 手改 | |
+| `update_url` | 字符串 | 内置的 `latest.json` 地址 | 只收 `https://`；**Windows 上不读此字段**（改读注册表覆盖值：系统服务方式 `HKLM\Software\rapp\UpdateUrl`，仅 SYSTEM 和管理员可写；用户方式 `HKCU\Software\rapp\UpdateUrl`） | 手改（macOS/Linux）；Windows 改注册表 | |
 | `auto_lock` | 布尔 | `true` | 远程 App / 桌面全部关闭 10 秒后自动锁定 A | 仅本机 GUI（IPC `set_auto_lock`；B 不能改） | |
-| `auto_update` | 布尔 | `true` | 没人用时自己装新版 | GUI（IPC `set_update`） | |
+| `auto_update` | 布尔 | `true` | 没人用时自己装新版；Windows 系统服务方式下也管**登录前自动升级**（`rapp-svc` 登录前只读这一个布尔值，文件上限 64 KiB，读不到按 `true`） | GUI（IPC `set_update`） | |
 | `check_updates` | 布尔 | `true` | 定时检查更新 | GUI（IPC `set_update`） | |
 | `forward_log` | 字符串 | 合并 | 端口分享的访问记录怎么写（`rust/service/src/config.rs:41-43`）：`each` 每条转发连接各记一行 `forward_open` 和 `forward`；其他值（默认 `summary`）按「来访设备 + 端口」合并，第一条立刻记，其余每 10 分钟一行 `forward_sum`。事件见可观测性规格 §4.1 | 手改 | |
 
@@ -279,7 +279,9 @@ agent 规则：可以改，但要先关 GUI（GUI 退出时不回写这个文件
 | `$ROOT/local/project_positions.json` | B | 每个项目上次停在哪个会话、什么时候离开的：`{"version":1,"projects":{"<id>":{"last":"<会话键>","left_at":"<UTC 时间>"}}}`。不同步；已删项目的条目在启动和搬数据目录时丢掉（`gui/lib/ui/project_positions.dart`） | |
 | `$ROOT/local/pin-hint-shown` | B | 「钉住会进 git 历史」的提示已经显示过的标记，没有内容（`gui/lib/ui/pin_files.dart:10`）。删掉它，下次钉住时会再提示 | |
 | `~/Library/Caches/rapp/update` | A（macOS） | 升级包下载缓存 | |
-| `%LOCALAPPDATA%\rapp\update`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\update`）；装成系统服务时 `%ProgramData%\rapp\update`（没有 `ProgramData` 时 `C:\ProgramData\rapp\update`） | A（Windows） | 升级包下载缓存（`rust/service/src/supervise.rs` 的 `update_cache_dir_from`）。G 段之前 Windows 不自己升级，这个目录还不会出现 | |
+| `%LOCALAPPDATA%\rapp\update`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\update`）；装成系统服务时 `%ProgramData%\rapp\update`（没有 `ProgramData` 时 `C:\ProgramData\rapp\update`） | A（Windows） | 升级包下载缓存与登录前检查缓存 `prelogin-update.json`（`rust/service/src/supervise.rs` 的 `update_cache_dir_from`、`rust/svc-windows/src/update.rs`）。卸载时删除 | |
+| `<安装目录>\current`、`<安装目录>\switch.json` | A（Windows） | 当前版本目录名（一行 `app-<版本>`）与切换状态（`previous`、`failed`，仅 `rapp-svc` 原子写，`rust/svc-windows/src/switch.rs`）。安装参数 `/MODE=system\|user`、`/OWNER=<账户>`（静默装系统服务时必填） | |
+| `HKLM\Software\rapp`（系统方式）/`HKCU\Software\rapp`（用户方式） | A（Windows） | 系统方式：`Mode`、`Owner`（SID）、`ClaimUntil`、`SasPolicyBefore`、`UpdateUrl`（仅 SYSTEM 和管理员可写）；用户方式：`UpdateUrl`（可选覆盖清单地址）。卸载时删除 | |
 | `$ROOT/local/permission-guide-shown` | A | 授权引导已经显示过的标记，没有内容（`gui/lib/pages/permissions_panel.dart:140`）。删掉它，下次启动会再引导一次 | |
 | 日志 `service.log`、`hub.log`、`launchd.log` | A、B | 目录：`RAPP_LOG_DIR`，否则设了 `RAPP_HOME` 时 `$RAPP_HOME/local/logs`，否则 macOS `~/Library/Logs/rapp`、Linux `$XDG_STATE_HOME/rapp`、Windows `%LOCALAPPDATA%\rapp\logs`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\logs`，两个都没有时当前目录下的 `rapp\logs`；Windows 上日志目录只给本人、SYSTEM 和管理员）（`rust/net/src/log.rs` 的 `log_dir_from`）。日志不跟着指针搬，不进 git。内容规则见可观测性规格：不记口令、token、剪贴板和打字内容 | |
 

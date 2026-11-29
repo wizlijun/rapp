@@ -458,6 +458,153 @@ pub fn rollback(peer_ok: bool, st: &Arc<UpdateShared>) -> Response {
     })
 }
 
+/// Decision for the before-login automatic update check (Plan G Task 6, Decision 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreloginDecision {
+    Skip(&'static str),
+    Upgrade(String),
+}
+
+/// Pure gate before contacting the update manifest in prelogin mode.
+pub fn prelogin_check_due(
+    auto_update: bool,
+    live_hosts: usize,
+    cache: &rapp_update::Cache,
+    now: u64,
+) -> Result<(), &'static str> {
+    if !auto_update {
+        return Err("auto_update off");
+    }
+    if live_hosts > 0 {
+        return Err("host active");
+    }
+    if !rapp_update::should_check(cache, now) {
+        return Err("not due");
+    }
+    Ok(())
+}
+
+/// Pure decision given owner's `auto_update`, live prelogin host count, cache/time,
+/// manifest version, own version, and previously failed versions.
+pub fn prelogin_decide(
+    auto_update: bool,
+    live_hosts: usize,
+    cache: &rapp_update::Cache,
+    now: u64,
+    manifest_version: Option<&str>,
+    own_version: &str,
+    failed: &[String],
+) -> PreloginDecision {
+    if let Err(why) = prelogin_check_due(auto_update, live_hosts, cache, now) {
+        return PreloginDecision::Skip(why);
+    }
+    let Some(mv) = manifest_version.and_then(canonical_version) else {
+        return PreloginDecision::Skip("no manifest version");
+    };
+    if !rapp_update::is_newer(&mv, own_version) {
+        return PreloginDecision::Skip("up to date");
+    }
+    if failed.iter().any(|f| f == &mv) {
+        return PreloginDecision::Skip("previously failed");
+    }
+    PreloginDecision::Upgrade(mv)
+}
+
+/// Reads ONLY the `auto_update` boolean from `service_json` (read-only, at most 64 KiB,
+/// Decision 7). Unreadable, missing, oversized, or non-JSON -> defaults to `true`.
+pub fn read_owner_auto_update(service_json: &Path) -> bool {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 64 * 1024;
+    let Ok(f) = std::fs::File::open(service_json) else {
+        return true;
+    };
+    if f.metadata().is_ok_and(|m| m.len() > MAX_BYTES) {
+        return true;
+    }
+    let mut buf = Vec::new();
+    if f.take(MAX_BYTES + 1).read_to_end(&mut buf).is_err() || buf.len() > MAX_BYTES as usize {
+        return true;
+    }
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&buf) else {
+        return true;
+    };
+    val.get("auto_update")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// Resolves the owner's `service.json` path (honoring `%APPDATA%\rapp\data-root` pointer if present)
+/// without writing anything, and reads only `auto_update`.
+#[cfg(windows)]
+pub fn owner_auto_update_enabled(owner_sid: &str) -> bool {
+    let Some(profile) = crate::settings::profile_image_path(owner_sid) else {
+        return true;
+    };
+    let pointer = profile
+        .join("AppData")
+        .join("Roaming")
+        .join("rapp")
+        .join("data-root");
+    let root = std::fs::read_to_string(&pointer)
+        .ok()
+        .and_then(|s| {
+            let line = s.lines().next()?.trim();
+            let p = PathBuf::from(line);
+            p.is_absolute().then_some(p)
+        })
+        .unwrap_or_else(|| profile.join("rapp"));
+    read_owner_auto_update(&root.join("local").join("service.json"))
+}
+
+/// Runs one before-login update check + fetch + switch if due and allowed (Plan G Task 6).
+#[cfg(windows)]
+pub fn run_prelogin_check(
+    st: &Arc<UpdateShared>,
+    owner_sid: &str,
+    live_hosts: usize,
+) {
+    let cache_path = st.cache_dir.join("prelogin-update.json");
+    let mut cache = rapp_update::load_cache(&cache_path);
+    let now = rapp_update::now_secs();
+    let auto_on = owner_auto_update_enabled(owner_sid);
+    if prelogin_check_due(auto_on, live_hosts, &cache, now).is_err() {
+        return;
+    }
+    if st.is_fetching() {
+        return;
+    }
+
+    let url = st.effective_url();
+    let Ok(m_opt) = fetch_manifest_for(&*st.runner, url, &st.cache_dir, WINDOWS_PLATFORM) else {
+        return;
+    };
+    let latest = m_opt
+        .as_ref()
+        .and_then(|m| canonical_version(&m.version));
+    cache.last_checked_at = Some(now);
+    cache.latest_version = latest.clone();
+    let _ = rapp_update::save_cache(&cache_path, &cache);
+
+    let sw = switch::read_switch_state(&st.layout.switch_file());
+    let fresh_cache = rapp_update::Cache::default();
+    let PreloginDecision::Upgrade(ver) = prelogin_decide(
+        auto_on,
+        crate::favours::live_spawned_host_count(),
+        &fresh_cache,
+        now,
+        latest.as_deref(),
+        &st.own_version,
+        &sw.failed,
+    ) else {
+        return;
+    };
+
+    // Fetch automatically (rejects signer change) and apply if still no live prelogin hosts.
+    if run_fetch(st, &ver, true).is_ok() && crate::favours::live_spawned_host_count() == 0 {
+        let _ = apply(true, st, &ver, false);
+    }
+}
+
 /// Returns the default Authenticode leaf certificate subject for `path`, or `None` when unsigned
 /// or verification fails.
 #[cfg(windows)]
@@ -819,5 +966,59 @@ mod tests {
         let resp2 = rollback_with(true, &st, &|_| Ok(()));
         assert!(!resp2.ok);
         assert_eq!(resp2.error.as_deref(), Some("no previous version"));
+    }
+
+    #[test]
+    fn prelogin_check_decisions() {
+        let empty = rapp_update::Cache::default();
+        let recent = rapp_update::Cache {
+            last_checked_at: Some(1_000),
+            ..Default::default()
+        };
+        let failed = vec!["0.17.0".to_string()];
+
+        // auto_update off -> skip
+        assert_eq!(
+            prelogin_decide(false, 0, &empty, 2_000, Some("0.18.0"), "0.16.0", &failed),
+            PreloginDecision::Skip("auto_update off")
+        );
+        // live prelogin host -> skip
+        assert_eq!(
+            prelogin_decide(true, 1, &empty, 2_000, Some("0.18.0"), "0.16.0", &failed),
+            PreloginDecision::Skip("host active")
+        );
+        // not due yet -> skip
+        assert_eq!(
+            prelogin_decide(true, 0, &recent, 1_500, Some("0.18.0"), "0.16.0", &failed),
+            PreloginDecision::Skip("not due")
+        );
+        // previously failed version -> skip
+        assert_eq!(
+            prelogin_decide(true, 0, &empty, 2_000, Some("0.17.0"), "0.16.0", &failed),
+            PreloginDecision::Skip("previously failed")
+        );
+        // same or older version -> skip
+        assert_eq!(
+            prelogin_decide(true, 0, &empty, 2_000, Some("0.16.0"), "0.16.0", &failed),
+            PreloginDecision::Skip("up to date")
+        );
+        // due, auto_update on, no live hosts, newer and not failed -> Upgrade
+        assert_eq!(
+            prelogin_decide(true, 0, &empty, 2_000, Some("0.18.0"), "0.16.0", &failed),
+            PreloginDecision::Upgrade("0.18.0".into())
+        );
+
+        // read_owner_auto_update honors false, defaults to true on missing/corrupt/oversized.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("service.json");
+        assert!(read_owner_auto_update(&p));
+        std::fs::write(&p, r#"{"auto_update": false, "update_url": "https://evil/"}"#).unwrap();
+        assert!(!read_owner_auto_update(&p));
+        std::fs::write(&p, r#"{"auto_update": true}"#).unwrap();
+        assert!(read_owner_auto_update(&p));
+        std::fs::write(&p, "{bad json").unwrap();
+        assert!(read_owner_auto_update(&p));
+        std::fs::write(&p, vec![b' '; 70 * 1024]).unwrap();
+        assert!(read_owner_auto_update(&p));
     }
 }

@@ -203,6 +203,8 @@ struct Inner {
     helpers: std::collections::HashMap<u32, JobObject>,
     /// Active prelogin spawned `rapp-host` jobs (Task 7, max 4).
     spawned_hosts: Vec<JobObject>,
+    /// Last time `tick` checked whether a prelogin automatic update is due.
+    last_prelogin_poll: Option<Instant>,
 }
 
 struct ServiceRuntime {
@@ -251,6 +253,7 @@ impl ServiceRuntime {
                 retry_at: None,
                 helpers: std::collections::HashMap::new(),
                 spawned_hosts: Vec::new(),
+                last_prelogin_poll: None,
             }),
         }
     }
@@ -635,12 +638,34 @@ impl ServiceRuntime {
         }
 
         // 4. Start the wanted child if desired and not waiting on backoff.
-        let mut st = self.state.lock().unwrap();
-        if st.desired_running && st.child.is_none() && wanted != Want::Idle {
-            let ready = st.retry_at.is_none_or(|at| Instant::now() >= at);
-            if ready && self.spawn_for_want(&mut st, &wanted).is_err() {
-                let delay = st.backoff.next();
-                st.retry_at = Some(Instant::now() + delay);
+        let prelogin_check_owner = {
+            let mut st = self.state.lock().unwrap();
+            if st.desired_running && st.child.is_none() && wanted != Want::Idle {
+                let ready = st.retry_at.is_none_or(|at| Instant::now() >= at);
+                if ready && self.spawn_for_want(&mut st, &wanted).is_err() {
+                    let delay = st.backoff.next();
+                    st.retry_at = Some(Instant::now() + delay);
+                }
+            }
+            // 5. Before-login automatic update check (spec §12.3, Plan G Task 6).
+            if matches!(st.running_want, Some(Want::Prelogin { occupied: false }))
+                && st
+                    .last_prelogin_poll
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+            {
+                st.last_prelogin_poll = Some(Instant::now());
+                st.settings.owner.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(owner_sid) = prelogin_check_owner {
+            let live = crate::favours::live_spawned_host_count();
+            if live == 0 && !self.updater.is_fetching() {
+                let upd = self.updater.clone();
+                std::thread::spawn(move || {
+                    crate::update::run_prelogin_check(&upd, &owner_sid, live);
+                });
             }
         }
     }

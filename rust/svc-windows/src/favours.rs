@@ -194,6 +194,13 @@ mod win_impl {
         list.iter().any(|e| e.pid == pid)
     }
 
+    /// Number of currently live prelogin `rapp-host` processes started by `spawn_host`.
+    pub fn live_spawned_host_count() -> usize {
+        let mut list = spawned_hosts().lock().unwrap();
+        reap_dead_hosts(&mut list);
+        list.len()
+    }
+
     fn peer_facts(peer: &Peer) -> PeerFacts {
         PeerFacts {
             sid: peer.sid.clone(),
@@ -509,6 +516,6 @@ mod win_impl {
 
 #[cfg(windows)]
 pub use win_impl::{
-    helper, is_spawned_host_pid, reattach, sas, sas_with_prelogin, spawn_host, stop_all_helpers,
-    stop_all_spawned_hosts,
+    helper, is_spawned_host_pid, live_spawned_host_count, reattach, sas, sas_with_prelogin,
+    spawn_host, stop_all_helpers, stop_all_spawned_hosts,
 };
