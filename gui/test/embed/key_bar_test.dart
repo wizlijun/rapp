@@ -1029,6 +1029,25 @@ void main() {
     });
     }
 
+    iosTest('a soft key while direct does not fold the quick area', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      s.setQuickHidden(term: false, hidden: false);
+      s.setQuickAutoHide(true);
+      await tester.pumpWidget(bar(app));
+      s.pictureFocused = app.sid;
+      app.composer.open = true;
+      app.composer.fold(softKeyboard: true);
+      expect(app.composer.direct, isTrue);
+      // Android's soft ⌫ and ⏎ come as key events too: the catcher's, not a hardware key into the picture.
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(quickHidden(s, app), isFalse);
+      app.composer.endDirect();
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(quickHidden(s, app), isTrue, reason: 'off direct a key into the picture folds as before');
+    });
+
     test('typedIntoPicture: a text terminal by its stage\'s Focus, an app by pictureFocused; never the editor\'s', () {
       const a = KeyDownEvent(
           physicalKey: PhysicalKeyboardKey.keyA, logicalKey: LogicalKeyboardKey.keyA, character: 'a', timeStamp: Duration.zero);

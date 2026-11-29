@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_voice.dart';
 import 'package:rapp/embed/app_profile.dart' show InputPoint, ResolvedProfile, defaultComposerAt;
 import 'package:rapp/embed/composer_panel.dart';
+import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/flutter_editor.dart';
 import 'package:rapp/embed/input_dock.dart';
 import 'package:rapp/embed/key_bar.dart';
@@ -412,6 +413,68 @@ void main() {
     expect(bar, findsNothing);
     expect(handle, findsNothing);
     expect(bottomOf(tester, toggle), restStackBottom(300));
+  });
+
+  group('直打', () {
+    final catcher = find.byType(DirectKeys);
+
+    touchTest('folding to direct keeps focus off releaseFocus', (tester) async {
+      keyboard(tester, 300);
+      await openOn(tester, app);
+      final tick = app.composer.releaseTick;
+      app.composer.fold(softKeyboard: true);
+      await tester.pump();
+      expect(app.composer.releaseTick, tick);
+      expect(catcher, findsOneWidget, reason: 'mounted in the frame the panel lets go');
+      expect(tester.testTextInput.setClientArgs!['inputType'], containsPair('name', 'TextInputType.visiblePassword'));
+      await settle(tester);
+      expect(app.composer.direct, isTrue);
+      expect(catcher, findsOneWidget);
+      expect(tester.testTextInput.isVisible, isTrue);
+    });
+
+    touchTest('collapse still releases', (tester) async {
+      keyboard(tester, 300);
+      await openOn(tester, app);
+      final tick = app.composer.releaseTick;
+      app.composer.collapse();
+      await settle(tester);
+      expect(app.composer.releaseTick, tick + 1);
+      expect(catcher, findsNothing);
+    });
+
+    touchTest('stack stands above the keyboard while direct', (tester) async {
+      keyboard(tester, 300);
+      await openOn(tester, app);
+      app.composer.fold(softKeyboard: true);
+      await settle(tester);
+      expect(app.composer.direct, isTrue);
+      expect(tester.getRect(toggle).bottom, lessThan(stage.height - 300));
+      expect(bottomOf(tester, toggle), restStackBottom(300));
+    });
+
+    touchTest('a session switch ends direct; the new session starts at 关', (tester) async {
+      keyboard(tester, 300);
+      await openOn(tester, app);
+      app.composer.fold(softKeyboard: true);
+      await settle(tester);
+      await tester.pumpWidget(layer(tapp));
+      expect(tester.takeException(), isNull);
+      expect(app.composer.direct, isFalse);
+      expect(tapp.composer.direct, isFalse);
+      expect(catcher, findsNothing);
+    });
+
+    touchTest('ending direct takes the catcher down', (tester) async {
+      keyboard(tester, 300);
+      await openOn(tester, app);
+      app.composer.fold(softKeyboard: true);
+      await settle(tester);
+      app.composer.endDirect();
+      await tester.pump();
+      expect(catcher, findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
   });
 
   iosTest('keyboard rising 0→300 over frames: the block bottom is max(anchor, keyboard + 8) every frame',

@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../embed/composer_panel.dart' show composerToggle;
 import '../embed/picture.dart';
 import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
@@ -266,8 +267,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     final barId = 'bar\n$key';
     final replies = _nav.replies;
     final open = rs.composer.open;
-    final onType = rs.composerAllowed ? (open ? rs.composer.collapse : () => rs.composer.open = true) : null;
-    Widget bar(VoiceHold? h) => PhoneReplyBar(hold: h, onType: onType, open: open && rs.composerAllowed);
+    // 收起 folds to 直打 with the soft keyboard up, as on the Pad's stack (direct keyboard spec §4.3).
+    final toggle = composerToggle(context, rs.composer, off: '打字输入');
+    Widget bar(VoiceHold? h) => PhoneReplyBar(
+        hold: h, onType: rs.composerAllowed ? toggle.onPressed : null, label: toggle.label, icon: toggle.icon);
     final Widget barWidget;
     if (target != null && _s.voice != null) {
       barWidget = PhoneVoice(

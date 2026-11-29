@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../keyboard_attached.dart';
 import '../term/term_session_port.dart';
 import 'input_metrics.dart';
 import '../ui/controls.dart';
@@ -656,18 +657,8 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
       QuickToggle(state: state, session: session, look: QuickToggleLook.corner),
       const SizedBox(width: 8),
     ],
-    // 输入 and 收起 are one button, always in its corner: it folds the text area only.
-    if (button)
-      RappButton.secondary(
-        key: const Key('composer-open'),
-        label: open ? '收起' : '输入',
-        semanticLabel: open ? '收起' : '输入',
-        icon: open ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined,
-        onPicture: true,
-        seeThrough: true,
-        active: open,
-        onPressed: open ? session.composer.collapse : () => session.composer.open = true,
-      ),
+    // 输入, 收起 and 收键盘 are one button, always in its corner: it folds the text area only.
+    if (button) _cornerToggle(composerToggle(context, session.composer)),
   ];
   // On the Mac the voice button is the row's right end; the rest fades while it holds, and it blurs the
   // picture itself (a refused press must not).
@@ -718,7 +709,7 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
         voice: hold != null && button ? voiceButton(hold) : null,
         hidden: hold?.active ?? false,
         upright: upright,
-        input: button ? _openToggle(session) : null,
+        input: button ? _openToggle(composerToggle(context, session.composer)) : null,
         // The 快捷区 toggle stands above 输入 (收起 while open), the text area open or not (bar-cmd addendum).
         quick: button ? QuickToggle(state: state, session: session, look: QuickToggleLook.stage) : null,
         restore: zoomed
@@ -855,18 +846,43 @@ class _TidyPlace extends SingleChildLayoutDelegate {
   bool shouldRelayout(_TidyPlace old) => true;
 }
 
-/// 输入 and 收起 are one key: the keyboard to open the panel, the hiding keyboard to put it away.
-Widget _openToggle(RemoteSession session) {
-  final open = session.composer.open;
-  return RappButton.stage(
-    key: const Key('composer-open'),
-    label: open ? '收起' : '输入',
-    icon: open ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined,
-    size: stageButtonSize,
-    active: open,
-    onPressed: open ? session.composer.collapse : () => session.composer.open = true,
-  );
+typedef ComposerToggle = ({String label, IconData icon, bool active, VoidCallback onPressed});
+
+/// 输入, 收起 and 收键盘 are one key (direct keyboard spec §4.3): open, 收起 folds the panel and, with the soft
+/// keyboard on screen, keeps it typing to the remote (直打); there, 收键盘 puts it away. [off] is the closed label
+/// (the phone bar's 「打字输入」).
+ComposerToggle composerToggle(BuildContext context, ComposerModel c, {String off = '输入'}) {
+  if (c.open) {
+    return (
+      label: '收起',
+      icon: Icons.keyboard_hide_outlined,
+      active: true,
+      onPressed: () => c.fold(softKeyboard: softKeyboardUp(context)),
+    );
+  }
+  if (c.direct) return (label: '收键盘', icon: Icons.keyboard_hide_outlined, active: true, onPressed: c.endDirect);
+  return (label: off, icon: Icons.keyboard_outlined, active: false, onPressed: () => c.open = true);
 }
+
+Widget _cornerToggle(ComposerToggle t) => RappButton.secondary(
+      key: const Key('composer-open'),
+      label: t.label,
+      semanticLabel: t.label,
+      icon: t.icon,
+      onPicture: true,
+      seeThrough: true,
+      active: t.active,
+      onPressed: t.onPressed,
+    );
+
+Widget _openToggle(ComposerToggle t) => RappButton.stage(
+      key: const Key('composer-open'),
+      label: t.label,
+      icon: t.icon,
+      size: stageButtonSize,
+      active: t.active,
+      onPressed: t.onPressed,
+    );
 
 /// The stage's input dock plus, on iOS, hold to talk: owns the session's [VoiceHold] there (none without
 /// `state.voice`, nor off iOS, where the corner row has its own) and lays [VoiceOverlay] over the whole stage.
