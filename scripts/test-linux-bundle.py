@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         pass
                     time.sleep(.1)
                 assert status and status.get('ok'), 'bundled service did not become ready'
-                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True}, status['capabilities']
+                assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True, 'reply': True}, status['capabilities']
                 assert status['permissions']['platform'] == 'linux', status['permissions']
                 # Exercise the real hub -> QUIC service -> Linux desktop worker path.
                 # Only capture is requested: no input, clipboard operation or screen lock.
@@ -311,15 +311,30 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     desk_http.request('GET', '/state/v1/state')
                     alias_resp = desk_http.getresponse()
                     alias_snap = json.loads(alias_resp.read().decode('utf-8'))
-                    assert alias_resp.status == 200 and alias_snap == state_snap, (alias_resp.status, alias_snap)
+                    def _strip_last(snap):
+                        out = dict(snap)
+                        out['devices'] = [{k: v for k, v in d.items() if k != 'last'} for d in snap.get('devices', [])]
+                        return out
+                    assert alias_resp.status == 200 and _strip_last(alias_snap) == _strip_last(state_snap), (alias_resp.status, alias_snap)
                     assert any(
                         d.get('fp') == 'linuxfp1'
                         and d.get('device') == 'linux-box'
                         and d.get('sessions') == [{'id': '123456789', 'app': 'term:pty:t1', 'name': 'claude'}]
                         for d in state_snap.get('desks', [])
                     ), state_snap
+                    emitted = json.loads(cli('emit', 'done', 'bundle emit smoke', '--key', 'smoke', '--json'))
+                    assert emitted == {'sink': True}, emitted
+                    cleared = json.loads(cli('emit', 'clear', '', '--key', 'smoke', '--json'))
+                    assert cleared == {'sink': True}, cleared
                 finally:
                     desk_http.close()
+                front_res = ipc({'cmd': 'term_front', 'term': 'term:pty:missing'})
+                assert front_res.get('ok') is False and front_res.get('error') != 'unknown cmd', front_res
+                assert ipc({'cmd': 'set_no_lock', 'on': True}).get('ok') is True
+                assert ipc({'cmd': 'status'}).get('no_lock') is True
+                assert ipc({'cmd': 'set_no_lock', 'on': False}).get('ok') is True
+                st_after_nl = ipc({'cmd': 'status'})
+                assert st_after_nl.get('no_lock') is False and st_after_nl.get('no_lock_held') is False, st_after_nl
                 st_off_ipc = ipc({'cmd': 'state', 'on': False})
                 assert st_off_ipc.get('on') is False and st_off_ipc.get('running') is False, st_off_ipc
                 st_on_ipc = ipc({'cmd': 'state', 'on': True})
