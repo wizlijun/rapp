@@ -327,6 +327,27 @@ void main() {
     expect(keyCodes(), isEmpty);
   });
 
+  testWidgets('a sheet popped and a full page pushed in one step ends direct', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: Scaffold(body: DirectKeys(state: s, session: app, port: port, keyboard: 300)),
+    ));
+    unawaited(showModalBottomSheet<void>(
+        context: nav.currentContext!, builder: (_) => const SizedBox(height: 100, child: Text('sheet'))));
+    await tester.pumpAndSettle();
+    expect(app.composer.direct, isTrue);
+    nav.currentState!.pop();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('settings page')))));
+    await tester.pumpAndSettle();
+    expect(find.text('settings page'), findsOneWidget);
+    expect(app.composer.direct, isFalse);
+    tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: '${directSentinel}a', selection: TextSelection.collapsed(offset: 2)));
+    await tester.pump();
+    expect(keyCodes(), isEmpty);
+  });
+
   testWidgets('a popup menu route does not end direct either', (tester) async {
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(
