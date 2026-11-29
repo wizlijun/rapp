@@ -411,6 +411,44 @@ async fn list_apps_reports_and_stores_permissions() {
 }
 
 #[tokio::test]
+async fn resident_appears_only_with_the_argument() {
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    service_json(home.path());
+    set_perms(bins.path(), &perms(true, true));
+    let svc = rapp_service::Service::start(rapp_service::Opts {
+        home: home.path().to_path_buf(),
+        bin_dir: Some(bins.path().to_path_buf()),
+        gui: None,
+        lock_grace: Duration::from_secs(1),
+        worker_idle: Duration::from_secs(60),
+        log_dir: home.path().join("logs"),
+        runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
+        update: None,
+        data: None,
+        advertise_lan: None,
+        forward_sum_every: Duration::from_secs(600),
+        forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
+        channels: true,
+        pacing: true,
+        map_ports: TEST_PORTS,
+        own_ports: true,
+        load: Some(common::fake_load()),
+        resident: Some(rapp_service::Resident::User),
+        prelogin: false,
+    })
+    .await
+    .unwrap();
+    let ep = b_endpoint();
+    let (conn, _) = direct(&ep, a_addr(&svc), json!({"op":"auth","password":PASSWORD})).await;
+    let r = req(&conn, json!({"op":"list_apps"})).await;
+    assert_eq!(r["resident"], "user");
+    assert!(r.get("prelogin").is_none());
+    let st = ipc_once(&svc, home.path(), json!({"cmd":"status"})).await;
+    assert_eq!(st["resident"], "user");
+    assert!(st.get("prelogin").is_none());
+}
+
+#[tokio::test]
 async fn open_without_permission_says_so_and_rechecks() {
     let a = service().await;
     set_perms(a.bins.path(), &perms(false, false));
@@ -820,6 +858,8 @@ async fn service_with_a_data_dir_commits_its_device_json() {
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        resident: None,
+        prelogin: false,
     })
     .await
     .unwrap();

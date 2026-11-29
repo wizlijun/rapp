@@ -48,6 +48,7 @@ use tokio::task::JoinHandle;
 pub use data::{DataOpts, SyncStatus};
 pub use load::LoadOpts;
 pub use rapp_update::{Runner, SystemRunner};
+pub use supervise::Resident;
 
 pub const WORKER_IDLE: Duration = Duration::from_secs(60);
 /// The local ports given to other devices' shares in the real service: the first one, and how many.
@@ -92,6 +93,10 @@ pub struct Opts {
     pub own_ports: bool,
     /// None: no load sampling (`LoadOpts::system()` in the real service).
     pub load: Option<LoadOpts>,
+    /// Windows resident mode (`--resident <system|user>`); None on macOS/Linux and manual runs.
+    pub resident: Option<Resident>,
+    /// Windows pre-login desktop-only instance (`--prelogin`, phase F).
+    pub prelogin: bool,
 }
 
 /// Where the running app is and the updater's timings (online-update plan Task 4).
@@ -251,6 +256,8 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
+            resident: opts.resident,
+            prelogin: opts.prelogin,
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");

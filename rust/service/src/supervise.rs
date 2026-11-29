@@ -5,27 +5,69 @@
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
 
+/// How the Windows service is installed / supervised (`--resident <system|user>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resident {
+    System,
+    User,
+}
+
+impl Resident {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Resident::System => "system",
+            Resident::User => "user",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Args {
     /// Started by `rapp-svc`: stdin is the supervisor's pipe, and its end means stop.
     pub supervised: bool,
+    /// Windows resident mode (`--resident system|user`); omitted on macOS/Linux and manual runs.
+    pub resident: Option<Resident>,
+    /// Pre-login desktop-only instance (Windows system service mode, phase F).
+    pub prelogin: bool,
 }
 
 const USAGE_UNIX: &str = "usage: rapp-service   (data root: $RAPP_HOME, data-root pointer or ~/rapp)";
 const USAGE_WINDOWS: &str =
-    r"usage: rapp-service [--supervised]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)";
+    r"usage: rapp-service [--supervised] [--resident <system|user>] [--prelogin]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)";
 
 /// The arguments after the program name. `windows` is `cfg!(windows)` at the call site. Off
 /// Windows any argument is a usage error, as before. `Err` is the usage line.
 pub fn parse_args(args: &[String], windows: bool) -> Result<Args, String> {
     if !windows {
-        return if args.is_empty() { Ok(Args { supervised: false }) } else { Err(USAGE_UNIX.into()) };
+        return if args.is_empty() { Ok(Args::default()) } else { Err(USAGE_UNIX.into()) };
     }
-    match args {
-        [] => Ok(Args { supervised: false }),
-        [a] if a == "--supervised" => Ok(Args { supervised: true }),
-        _ => Err(USAGE_WINDOWS.into()),
+    let mut parsed = Args::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--supervised" if !parsed.supervised => {
+                parsed.supervised = true;
+                i += 1;
+            }
+            "--prelogin" if !parsed.prelogin => {
+                parsed.prelogin = true;
+                i += 1;
+            }
+            "--resident" if parsed.resident.is_none() => {
+                let Some(val) = args.get(i + 1).map(String::as_str) else {
+                    return Err(USAGE_WINDOWS.into());
+                };
+                parsed.resident = match val {
+                    "system" => Some(Resident::System),
+                    "user" => Some(Resident::User),
+                    _ => return Err(USAGE_WINDOWS.into()),
+                };
+                i += 2;
+            }
+            _ => return Err(USAGE_WINDOWS.into()),
+        }
     }
+    Ok(parsed)
 }
 
 /// Resolves when `r` reaches end of input or fails. Bytes read are thrown away.
@@ -39,7 +81,7 @@ pub async fn closed<R: tokio::io::AsyncRead + Unpin>(mut r: R) {
     }
 }
 
-/// The single-instance name. `prelogin` is always false in this phase (phase F passes true).
+/// The single-instance name. `prelogin` is false for user sessions, true for the pre-login instance.
 pub fn mutex_name(session: u32, prelogin: bool) -> String {
     let mut name = format!(r"Local\com.rapp.service.{session}");
     if prelogin {
@@ -73,19 +115,35 @@ mod tests {
     #[test]
     fn arguments() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert!(!parse_args(&s(&[]), false).unwrap().supervised);
+        assert_eq!(parse_args(&s(&[]), false).unwrap(), Args::default());
         assert!(parse_args(&s(&["--supervised"]), false).is_err()); // macOS, Linux: unchanged
+        assert!(parse_args(&s(&["--resident", "user"]), false).is_err());
+        assert!(parse_args(&s(&["--prelogin"]), false).is_err());
         assert_eq!(
             parse_args(&s(&["x"]), false).unwrap_err(),
             "usage: rapp-service   (data root: $RAPP_HOME, data-root pointer or ~/rapp)"
         );
-        assert!(!parse_args(&s(&[]), true).unwrap().supervised);
-        assert!(parse_args(&s(&["--supervised"]), true).unwrap().supervised);
-        assert!(parse_args(&s(&["--prelogin"]), true).is_err()); // phase F
+
+        assert_eq!(parse_args(&s(&[]), true).unwrap(), Args::default());
+        assert_eq!(
+            parse_args(&s(&["--supervised"]), true).unwrap(),
+            Args { supervised: true, resident: None, prelogin: false }
+        );
+        assert_eq!(
+            parse_args(&s(&["--supervised", "--resident", "user"]), true).unwrap(),
+            Args { supervised: true, resident: Some(Resident::User), prelogin: false }
+        );
+        assert_eq!(
+            parse_args(&s(&["--supervised", "--resident", "system", "--prelogin"]), true).unwrap(),
+            Args { supervised: true, resident: Some(Resident::System), prelogin: true }
+        );
+        assert!(parse_args(&s(&["--resident"]), true).is_err());
+        assert!(parse_args(&s(&["--resident", "other"]), true).is_err());
         assert!(parse_args(&s(&["--supervised", "--supervised"]), true).is_err());
+        assert!(parse_args(&s(&["--prelogin", "--prelogin"]), true).is_err());
         assert_eq!(
             parse_args(&s(&["x"]), true).unwrap_err(),
-            r"usage: rapp-service [--supervised]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)"
+            USAGE_WINDOWS
         );
     }
 
@@ -117,9 +175,10 @@ mod tests {
         assert_eq!(update_cache_dir_from(&env(all()), true), update(p));
         let no_program_data = vec![("LOCALAPPDATA", l.to_path_buf()), ("USERPROFILE", u.to_path_buf())];
         assert_eq!(update_cache_dir_from(&env(no_program_data), true), update(Path::new(r"C:\ProgramData")));
-
         assert_eq!(update_cache_dir_from(&env(all()), false), update(l));
-        let no_local = vec![("ProgramData", p.to_path_buf()), ("USERPROFILE", u.to_path_buf())];
-        assert_eq!(update_cache_dir_from(&env(no_local), false), update(&u.join("AppData").join("Local")));
+        let no_local = vec![("USERPROFILE", u.to_path_buf())];
+        assert_eq!(update_cache_dir_from(&env(no_local), false), u.join("AppData").join("Local").join("rapp").join("update"));
+        let empty: Vec<(&'static str, PathBuf)> = vec![];
+        assert_eq!(update_cache_dir_from(&env(empty), false), update(&std::env::temp_dir()));
     }
 }

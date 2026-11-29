@@ -396,7 +396,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `rapp-relay`（旧 relay，迁移结束后删除） | `--key`（必填，机密）、`--listen`（默认 `0.0.0.0:22026`）、`--db`（默认 `relay.json`）、`--debug`、`--version` | systemd 单元（§5.2） |
 | `rapp-relay2`（新 relay） | `--data <目录>`（默认 `/data`）；子命令见 §5.1 | Docker / 运维 |
 | `rapp-state` | `--port <端口>`、`--data <目录>`（不给就只放内存）、`--keep-days <天>`、`--keep-events <条>`；由 `rapp-service` 按 §2.12 拉起 | rapp-service |
-| `rapp-service`、`rapp-hub` | 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。例外：Windows 上的 `rapp-service` 收一个 `--supervised`，表示由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读（`rust/service/src/supervise.rs`） | launchd / GUI；Windows 上 `rapp-svc` |
+| `rapp-service`、`rapp-hub` | 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。例外：Windows 上的 `rapp-service` 收 `--supervised`（由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读）、`--resident <system\|user>`（声明常驻方式；仅在传入时于对端 `list_apps` 回复和本机 IPC `status` 中附加 `"resident"` 字段，且 `resident != system` 时自动锁屏视为关）与 `--prelogin`（登录前桌面专用实例：固定能力为 `graphical`/`desktop` 开、`applications`/`terminal`/`ports` 关，并附加 `"prelogin": true`）（`rust/service/src/supervise.rs`、`rust/service/src/workers.rs`、`rust/service/src/peer.rs`、`rust/service/src/state.rs`） | launchd / GUI；Windows 上 `rapp-svc` |
 | `rapp-host` | `serve --app <标识> --token-env <变量> --port <端口>（默认 47800，0=随机）--bind <地址> --json`；`list-apps`；`check [--prompt]`；`version [--json]` | rapp-service（`Sources/RappCore/WorkerCLI.swift:97`） |
 | `rapp-client`（Swift、GTK） | `[connect] rapp://… [--token-env <变量>] [--json]`；`version [--json]` | rapp-hub |
 | `rapp-session` | 不收参数，从标准输入读 JSON 命令 | GUI |
