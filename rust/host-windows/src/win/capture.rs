@@ -1,6 +1,7 @@
 //! `Capture` trait implementations: `DesktopCapture` (Task 5) and `AppCapture` (Task 6).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rapp_host_core::platform::{Capture, Frame};
@@ -9,6 +10,7 @@ use windows::Win32::Foundation::HWND;
 
 use crate::classify::kind;
 use crate::compose::{compose, Layer};
+use crate::helper::client::HelperSlot;
 use crate::scale::downscale;
 use crate::win::d3d::{Device, Pixels};
 use crate::win::dda::{Lost, ScreenSource};
@@ -17,10 +19,21 @@ use crate::win::lock;
 use crate::win::wgc::WindowSession;
 use crate::win::windows::{enumerate_windows, WindowEntry};
 
-/// Whole-monitor capture backed by DXGI Desktop Duplication with automatic display-change rebuild.
+type LocalFrameFn = Box<dyn FnMut() -> Option<Pixels> + Send>;
+
+enum LocalDesktopSource {
+    Dda(Option<ScreenSource>),
+    Stub { scale: f32, next: LocalFrameFn },
+}
+
+/// Whole-monitor capture backed by DXGI Desktop Duplication with automatic display-change rebuild,
+/// plus automatic fallback to `secure-helper` frames when on a secure desktop in system mode.
 pub struct DesktopCapture {
     display_id: u32,
-    source: Option<ScreenSource>,
+    local: LocalDesktopSource,
+    helper: Option<Arc<HelperSlot>>,
+    helper_capturing: bool,
+    helper_seq: u64,
     last_region: Option<CanvasRect>,
     last_density: f32,
     last_pixels: Option<Pixels>,
@@ -28,18 +41,50 @@ pub struct DesktopCapture {
 
 impl DesktopCapture {
     pub fn open(display_id: u32) -> Result<Self, String> {
+        Self::open_with_helper(display_id, None)
+    }
+
+    pub fn open_with_helper(
+        display_id: u32,
+        helper: Option<Arc<HelperSlot>>,
+    ) -> Result<Self, String> {
         let source = ScreenSource::open(display_id)?;
         Ok(Self {
             display_id,
-            source: Some(source),
+            local: LocalDesktopSource::Dda(Some(source)),
+            helper,
+            helper_capturing: false,
+            helper_seq: 0,
             last_region: None,
             last_density: 0.0,
             last_pixels: None,
         })
     }
 
+    /// Test constructor pairing a deterministic local frame producer with a real/fake `HelperSlot`.
+    pub fn with_stub_and_helper(
+        display_id: u32,
+        scale: f32,
+        next: LocalFrameFn,
+        helper: Arc<HelperSlot>,
+    ) -> Self {
+        Self {
+            display_id,
+            local: LocalDesktopSource::Stub { scale, next },
+            helper: Some(helper),
+            helper_capturing: false,
+            helper_seq: 0,
+            last_region: None,
+            last_density: 0.0,
+            last_pixels: None,
+        }
+    }
+
     fn rebuild(&mut self) -> Result<(), String> {
-        self.source = None;
+        let LocalDesktopSource::Dda(ref mut slot) = self.local else {
+            return Ok(());
+        };
+        *slot = None;
         let mut last_err = String::from("monitor unavailable");
         // Plan D Task 5: reopen up to 1 s, 5 tries.
         for attempt in 0..5 {
@@ -48,7 +93,7 @@ impl DesktopCapture {
             }
             match ScreenSource::open(self.display_id) {
                 Ok(src) => {
-                    self.source = Some(src);
+                    *slot = Some(src);
                     return Ok(());
                 }
                 Err(e) => {
@@ -57,6 +102,39 @@ impl DesktopCapture {
             }
         }
         Err(format!("capture stopped: {last_err}"))
+    }
+
+    fn monitor_scale(&self) -> Result<f32, String> {
+        match &self.local {
+            LocalDesktopSource::Stub { scale, .. } => Ok(*scale),
+            LocalDesktopSource::Dda(_) => find_monitor(Some(self.display_id))
+                .map(|m| m.scale)
+                .ok_or_else(|| "capture stopped: display disconnected".to_string()),
+        }
+    }
+
+    fn wants_helper_frames(&self) -> bool {
+        let Some(ref slot) = self.helper else {
+            return false;
+        };
+        if slot.is_connected() {
+            // When connected, the helper is authoritative for `Desktop { name != Default }`.
+            slot.is_secure_desktop()
+        } else {
+            lock::is_locked() || lock::is_secure_desktop_not_locked()
+        }
+    }
+}
+
+impl Drop for DesktopCapture {
+    fn drop(&mut self) {
+        if self.helper_capturing {
+            if let Some(ref slot) = self.helper {
+                if let Some(c) = slot.get() {
+                    let _ = c.set_capture(self.display_id, false);
+                }
+            }
+        }
     }
 }
 
@@ -67,41 +145,102 @@ impl Capture for DesktopCapture {
         density: f32,
         wait: Duration,
     ) -> Result<Option<Frame>, String> {
-        // On lock screen or UAC secure desktop in user mode, keep showing the last frame.
-        if lock::is_locked() || lock::is_secure_desktop_not_locked() {
-            return Ok(None);
-        }
-        if self.source.is_none() {
-            self.rebuild()?;
-        }
-
         let params_changed = self.last_region != Some(region)
             || (self.last_density - density).abs() > f32::EPSILON;
 
-        let fresh = loop {
-            let Some(src) = self.source.as_mut() else {
-                self.rebuild()?;
-                continue;
+        // System mode on a secure desktop (lock screen, UAC, CAD): switch to helper frames.
+        if self.wants_helper_frames() {
+            let slot = self.helper.as_ref().unwrap();
+            let Some(client) = slot.get_or_connect() else {
+                return Ok(None);
             };
-            match src.next(wait) {
-                Ok(Some(px)) => {
-                    self.last_pixels = Some(px.clone());
-                    break true;
+            if !self.helper_capturing {
+                if client.set_capture(self.display_id, true).is_ok() {
+                    self.helper_capturing = true;
+                } else {
+                    return Ok(None);
                 }
-                Ok(None) => break false,
-                Err(Lost::Rebuild) => {
+            }
+            let fresh = match client.wait_frame(self.display_id, self.helper_seq, wait) {
+                Ok(Some((seq, px))) => {
+                    self.helper_seq = seq;
+                    self.last_pixels = Some(px);
+                    true
+                }
+                Ok(None) => false,
+                Err(_) => {
+                    self.helper_capturing = false;
+                    return Ok(None);
+                }
+            };
+            if !fresh && !params_changed {
+                return Ok(None);
+            }
+            let Some(full) = self.last_pixels.as_ref() else {
+                return Ok(None);
+            };
+            let scale = self.monitor_scale()?;
+            self.last_region = Some(region);
+            self.last_density = density;
+            return crop_and_scale(full, region, scale, density).map(Some);
+        }
+
+        // Back on Default desktop: stop helper capture if it was running.
+        if self.helper_capturing {
+            if let Some(ref slot) = self.helper {
+                if let Some(c) = slot.get() {
+                    let _ = c.set_capture(self.display_id, false);
+                }
+            }
+            self.helper_capturing = false;
+        }
+
+        // User mode on lock screen or UAC secure desktop: freeze on last frame.
+        if self.helper.is_none() && (lock::is_locked() || lock::is_secure_desktop_not_locked()) {
+            return Ok(None);
+        }
+
+        let fresh = match &mut self.local {
+            LocalDesktopSource::Stub { next, .. } => {
+                if let Some(px) = next() {
+                    self.last_pixels = Some(px);
+                    true
+                } else {
+                    false
+                }
+            }
+            LocalDesktopSource::Dda(_) => {
+                if matches!(self.local, LocalDesktopSource::Dda(None)) {
                     self.rebuild()?;
-                    // Try once more after rebuild so recovery delivers promptly.
-                    if let Some(src2) = self.source.as_mut() {
-                        if let Ok(Some(px)) = src2.next(Duration::from_millis(50)) {
+                }
+                loop {
+                    let LocalDesktopSource::Dda(ref mut slot) = self.local else {
+                        unreachable!()
+                    };
+                    let Some(src) = slot.as_mut() else {
+                        self.rebuild()?;
+                        continue;
+                    };
+                    match src.next(wait) {
+                        Ok(Some(px)) => {
                             self.last_pixels = Some(px.clone());
                             break true;
                         }
+                        Ok(None) => break false,
+                        Err(Lost::Rebuild) => {
+                            self.rebuild()?;
+                            if let LocalDesktopSource::Dda(Some(ref mut src2)) = self.local {
+                                if let Ok(Some(px)) = src2.next(Duration::from_millis(50)) {
+                                    self.last_pixels = Some(px.clone());
+                                    break true;
+                                }
+                            }
+                            break false;
+                        }
+                        Err(Lost::Gone(reason)) => {
+                            return Err(format!("capture stopped: {reason}"));
+                        }
                     }
-                    break false;
-                }
-                Err(Lost::Gone(reason)) => {
-                    return Err(format!("capture stopped: {reason}"));
                 }
             }
         };
@@ -112,13 +251,12 @@ impl Capture for DesktopCapture {
         let Some(full) = self.last_pixels.as_ref() else {
             return Ok(None);
         };
-        let mon = find_monitor(Some(self.display_id))
-            .ok_or_else(|| "capture stopped: display disconnected".to_string())?;
+        let scale = self.monitor_scale()?;
 
         self.last_region = Some(region);
         self.last_density = density;
 
-        crop_and_scale(full, region, mon.scale, density).map(Some)
+        crop_and_scale(full, region, scale, density).map(Some)
     }
 }
 
@@ -167,6 +305,7 @@ fn crop_and_scale(
 /// Per-window WGC capture composited back-to-front onto one canvas, with on-demand DDA popup crops (Task 6).
 pub struct AppCapture {
     app_id: String,
+    helper: Option<Arc<HelperSlot>>,
     device: Option<(u32, Device)>,
     sessions: HashMap<u32, WindowSession>,
     screen_source: Option<(u32, ScreenSource)>,
@@ -178,8 +317,13 @@ pub struct AppCapture {
 
 impl AppCapture {
     pub fn new(app_id: String) -> Self {
+        Self::with_helper(app_id, None)
+    }
+
+    pub fn with_helper(app_id: String, helper: Option<Arc<HelperSlot>>) -> Self {
         Self {
             app_id,
+            helper,
             device: None,
             sessions: HashMap::new(),
             screen_source: None,
@@ -224,7 +368,8 @@ impl Capture for AppCapture {
         density: f32,
         wait: Duration,
     ) -> Result<Option<Frame>, String> {
-        if lock::is_locked() || lock::is_secure_desktop_not_locked() {
+        let helper_secure = self.helper.as_ref().is_some_and(|s| s.is_secure_desktop());
+        if lock::is_locked() || lock::is_secure_desktop_not_locked() || helper_secure {
             return Ok(None);
         }
         let monitors = enumerate_monitors();

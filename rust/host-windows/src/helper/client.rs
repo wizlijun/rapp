@@ -686,3 +686,73 @@ impl Drop for HelperClient {
         self.close();
     }
 }
+
+type HelperConnector = Arc<dyn Fn() -> io::Result<Arc<HelperClient>> + Send + Sync>;
+
+/// Shared, lazily-reconnected handle to the session's `HelperClient`.
+///
+/// Production system mode uses `HelperSlot::system()`, while tests inject a deterministic
+/// connector via `HelperSlot::with_connector(...)`.
+pub struct HelperSlot {
+    inner: Mutex<Option<Arc<HelperClient>>>,
+    connect: HelperConnector,
+}
+
+impl HelperSlot {
+    /// Production system-mode slot that asks `rapp-svc` to start `secure-helper`.
+    pub fn system() -> Self {
+        Self {
+            inner: Mutex::new(None),
+            connect: Arc::new(HelperClient::connect_system),
+        }
+    }
+
+    /// Custom slot with an explicit connector (for tests with fake or test-mode helpers).
+    pub fn with_connector<F>(f: F) -> Self
+    where
+        F: Fn() -> io::Result<Arc<HelperClient>> + Send + Sync + 'static,
+    {
+        Self { inner: Mutex::new(None), connect: Arc::new(f) }
+    }
+
+    /// Pre-populated slot backed by an already-connected `HelperClient` that never reconnects.
+    pub fn fixed(client: Arc<HelperClient>) -> Self {
+        Self {
+            inner: Mutex::new(Some(client)),
+            connect: Arc::new(|| Err(io::Error::new(io::ErrorKind::NotConnected, "helper unavailable"))),
+        }
+    }
+
+    /// Returns the currently connected helper if alive (never attempts to reconnect).
+    pub fn get(&self) -> Option<Arc<HelperClient>> {
+        let mut guard = self.inner.lock().unwrap();
+        if let Some(ref c) = *guard {
+            if c.is_alive() {
+                return Some(c.clone());
+            }
+            *guard = None;
+        }
+        None
+    }
+
+    /// Returns the current live helper, or tries the connector once if none is connected.
+    pub fn get_or_connect(&self) -> Option<Arc<HelperClient>> {
+        if let Some(c) = self.get() {
+            return Some(c);
+        }
+        let fresh = (self.connect)().ok()?;
+        let mut guard = self.inner.lock().unwrap();
+        *guard = Some(fresh.clone());
+        Some(fresh)
+    }
+
+    /// True if a live helper is currently connected.
+    pub fn is_connected(&self) -> bool {
+        self.get().is_some()
+    }
+
+    /// True if a live helper is connected and reports a non-Default input desktop.
+    pub fn is_secure_desktop(&self) -> bool {
+        self.get().is_some_and(|c| c.is_secure_desktop())
+    }
+}

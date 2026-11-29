@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rapp_host_core::geometry::{Point, Rect, Size};
@@ -41,6 +41,8 @@ use crate::classify::{
     eligible, explorer_window_counts, is_system_surface, kind, WindowFacts, WS_CAPTION,
     WS_SYSMENU, WS_THICKFRAME,
 };
+use crate::helper::client::HelperSlot;
+use crate::helper::proto::{ToHelper, WindowOp};
 use crate::ids::window_id;
 use crate::win::displays::{
     enumerate_monitors, monitor_for_pixel_rect, pixel_rect_to_points, point_to_physical,
@@ -662,6 +664,8 @@ pub fn close_window(hwnd: HWND) -> bool {
 /// `WindowOps` implementation for a Windows session (app or desktop).
 pub struct WinWindowOps {
     target_app: Option<String>,
+    helper: Option<Arc<HelperSlot>>,
+    locked_override: Option<bool>,
     started: Instant,
     appeared: HashMap<u32, f64>,
     last_fg_app: Option<String>,
@@ -669,12 +673,54 @@ pub struct WinWindowOps {
 
 impl WinWindowOps {
     pub fn new(target_app: Option<String>) -> Self {
+        Self::with_helper(target_app, None)
+    }
+
+    pub fn with_helper(target_app: Option<String>, helper: Option<Arc<HelperSlot>>) -> Self {
         Self {
             target_app,
+            helper,
+            locked_override: None,
             started: Instant::now(),
             appeared: HashMap::new(),
             last_fg_app: None,
         }
+    }
+
+    /// Test hook to force session lock state independent of the physical test machine.
+    pub fn set_locked_override(&mut self, locked: Option<bool>) {
+        self.locked_override = locked;
+    }
+
+    fn helper_window_op(&self, hwnd: HWND, op: WindowOp) -> bool {
+        let Some(ref slot) = self.helper else {
+            return false;
+        };
+        let msg = ToHelper::Window { hwnd: hwnd.0 as u64, op };
+        if let Some(c) = slot.get() {
+            if c.send(&msg).is_ok() {
+                return true;
+            }
+        }
+        if let Some(c) = slot.get_or_connect() {
+            if c.send(&msg).is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn secure_not_locked(&self) -> bool {
+        let locked = self.locked_override.unwrap_or_else(lock::is_locked);
+        if locked {
+            return false;
+        }
+        if let Some(ref slot) = self.helper {
+            if slot.is_connected() {
+                return slot.is_secure_desktop();
+            }
+        }
+        !lock::input_desktop_is_default()
     }
 }
 
@@ -709,7 +755,7 @@ impl WindowOps for WinWindowOps {
     }
 
     fn screen(&mut self) -> Vec<ScreenWindow> {
-        if lock::is_secure_desktop_not_locked() {
+        if self.secure_not_locked() {
             let monitors = enumerate_monitors();
             let frame = monitors
                 .iter()
@@ -738,12 +784,18 @@ impl WindowOps for WinWindowOps {
 
     fn raise(&mut self, id: u32) {
         if let Some(hwnd) = find_hwnd_by_id(id, self.target_app.as_deref()) {
+            if is_pid_elevated(hwnd_pid(hwnd)) && self.helper_window_op(hwnd, WindowOp::Raise) {
+                return;
+            }
             let _ = bring_to_front(hwnd);
         }
     }
 
     fn close(&mut self, id: u32) {
         if let Some(hwnd) = find_hwnd_by_id(id, self.target_app.as_deref()) {
+            if is_pid_elevated(hwnd_pid(hwnd)) && self.helper_window_op(hwnd, WindowOp::Close) {
+                return;
+            }
             let _ = close_window(hwnd);
         }
     }
@@ -752,11 +804,30 @@ impl WindowOps for WinWindowOps {
         let Some(hwnd) = find_hwnd_by_id(id, self.target_app.as_deref()) else {
             return false;
         };
+        if is_pid_elevated(hwnd_pid(hwnd))
+            && self.helper_window_op(
+                hwnd,
+                WindowOp::Move { x: origin.x.round() as i32, y: origin.y.round() as i32 },
+            )
+        {
+            return true;
+        }
         move_window_to(hwnd, origin)
     }
 
     fn resize(&mut self, id: u32, size: Size) {
         if let Some(hwnd) = find_hwnd_by_id(id, self.target_app.as_deref()) {
+            if is_pid_elevated(hwnd_pid(hwnd))
+                && self.helper_window_op(
+                    hwnd,
+                    WindowOp::Resize {
+                        w: size.width.round() as i32,
+                        h: size.height.round() as i32,
+                    },
+                )
+            {
+                return;
+            }
             let _ = resize_window(hwnd, size);
         }
     }

@@ -1,12 +1,15 @@
 //! `WindowsPlatform` implementing `rapp_host_core::platform::Platform` (Tasks 3–10).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use rapp_host_core::cli::SharedApp;
 use rapp_host_core::desktop::{desktop_title, DesktopDisplay};
 use rapp_host_core::geometry::Rect;
 use rapp_host_core::platform::{LockOps, OpenError, Parts, Permissions, Platform, Target};
+use rapp_svc_windows::peer::SYSTEM_SID;
 
+use crate::helper::client::HelperSlot;
 use crate::win::apps::{
     ensure_app_running, list_applications, AppTargetOps, DesktopTargetOps,
 };
@@ -19,15 +22,29 @@ use crate::win::ime::WinInputSourceOps;
 use crate::win::input::WinInputOps;
 use crate::win::lock::WinLockOps;
 use crate::win::ocr::WinOcrReader;
+use crate::win::svc::{self, Resident};
 use crate::win::uia::WinControlOps;
 use crate::win::windows::{enumerate_windows, WinWindowOps};
 
-/// User-mode Windows platform implementation for `host-core`.
-pub struct WindowsPlatform;
+fn running_as_system() -> bool {
+    rapp_net::win::current_user_sid().is_ok_and(|s| s == SYSTEM_SID)
+}
+
+/// Windows platform implementation for `host-core` (user mode, system mode, and prelogin SYSTEM).
+pub struct WindowsPlatform {
+    helper: Option<Arc<HelperSlot>>,
+}
 
 impl WindowsPlatform {
     pub fn new() -> Self {
-        Self
+        // When supervised by the system service as the owner user, route privileged operations
+        // through `secure-helper`. A prelogin worker already runs as SYSTEM directly (spec §7.6).
+        let helper = if svc::resident() == Resident::System && !running_as_system() {
+            Some(Arc::new(HelperSlot::system()))
+        } else {
+            None
+        };
+        Self { helper }
     }
 }
 
@@ -66,7 +83,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn lock(&self) -> Box<dyn LockOps> {
-        Box::new(WinLockOps::new())
+        Box::new(WinLockOps::with_helper(self.helper.clone()))
     }
 
     fn locked_app_windows(&self, app: &str) -> Option<Vec<Rect>> {
@@ -98,17 +115,18 @@ impl Platform for WindowsPlatform {
                     .position(|m| m.id == mon.id)
                     .map_or(1, |i| i as i64 + 1);
                 let title = desktop_title(&computer_name(), index);
-                let capture = DesktopCapture::open(mon.id).map_err(OpenError::Other)?;
+                let capture = DesktopCapture::open_with_helper(mon.id, self.helper.clone())
+                    .map_err(OpenError::Other)?;
                 Ok(Parts {
                     target: Box::new(DesktopTargetOps::new(mon.id, title, mon.to_display_info())),
-                    windows: Box::new(WinWindowOps::new(None)),
+                    windows: Box::new(WinWindowOps::with_helper(None, self.helper.clone())),
                     capture: Box::new(capture),
-                    input: Box::new(WinInputOps::new()),
+                    input: Box::new(WinInputOps::with_helper(self.helper.clone())),
                     input_source: Box::new(WinInputSourceOps::new()),
                     clipboard: Box::new(WinClipboardOps::new()),
-                    controls: Box::new(WinControlOps::new(None)),
+                    controls: Box::new(WinControlOps::with_helper(None, self.helper.clone())),
                     text,
-                    lock: Box::new(WinLockOps::new()),
+                    lock: Box::new(WinLockOps::with_helper(self.helper.clone())),
                 })
             }
             Target::App(app_id) => {
@@ -116,14 +134,20 @@ impl Platform for WindowsPlatform {
                 let target_ops = AppTargetOps::new(app_id.clone());
                 Ok(Parts {
                     target: Box::new(target_ops),
-                    windows: Box::new(WinWindowOps::new(Some(app_id.clone()))),
-                    capture: Box::new(AppCapture::new(app_id.clone())),
-                    input: Box::new(WinInputOps::new()),
+                    windows: Box::new(WinWindowOps::with_helper(
+                        Some(app_id.clone()),
+                        self.helper.clone(),
+                    )),
+                    capture: Box::new(AppCapture::with_helper(app_id.clone(), self.helper.clone())),
+                    input: Box::new(WinInputOps::with_helper(self.helper.clone())),
                     input_source: Box::new(WinInputSourceOps::new()),
                     clipboard: Box::new(WinClipboardOps::new()),
-                    controls: Box::new(WinControlOps::new(Some(app_id.clone()))),
+                    controls: Box::new(WinControlOps::with_helper(
+                        Some(app_id.clone()),
+                        self.helper.clone(),
+                    )),
                     text,
-                    lock: Box::new(WinLockOps::new()),
+                    lock: Box::new(WinLockOps::with_helper(self.helper.clone())),
                 })
             }
         }

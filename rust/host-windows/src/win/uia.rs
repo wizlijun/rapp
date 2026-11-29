@@ -4,6 +4,7 @@
 //! Never reads element names, values, or text content.
 
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rapp_host_core::clock::Clock;
@@ -22,6 +23,7 @@ use windows::Win32::UI::Accessibility::{
 
 use crate::appid::{is_never_close, same_app};
 use crate::classify::{explorer_window_counts, is_system_surface};
+use crate::helper::client::HelperSlot;
 use crate::ids::window_id;
 use crate::roles::role;
 use crate::win::displays::{enumerate_monitors, pixel_rect_to_points, point_to_physical, PixelRect};
@@ -181,17 +183,28 @@ fn read_focus_chain(
 /// `ControlOps` backed by the dedicated UI Automation thread.
 pub struct WinControlOps {
     target_app: Option<String>,
+    helper: Option<Arc<HelperSlot>>,
+    locked_override: Option<bool>,
     tx: Sender<UiaReq>,
     last_focus_sig: Option<u64>,
 }
 
 impl WinControlOps {
     pub fn new(target_app: Option<String>) -> Self {
+        Self::with_helper(target_app, None)
+    }
+
+    pub fn with_helper(target_app: Option<String>, helper: Option<Arc<HelperSlot>>) -> Self {
         let (tx, rx) = channel();
         let _ = std::thread::Builder::new()
             .name("rapp-host uia".into())
             .spawn(move || uia_worker(rx));
-        Self { target_app, tx, last_focus_sig: None }
+        Self { target_app, helper, locked_override: None, tx, last_focus_sig: None }
+    }
+
+    /// Test hook to force session lock state independent of the physical test machine.
+    pub fn set_locked_override(&mut self, locked: Option<bool>) {
+        self.locked_override = locked;
     }
 }
 
@@ -259,7 +272,17 @@ impl ControlOps for WinControlOps {
     }
 
     fn cover_at(&mut self, at: Point) -> Option<(i32, String, bool)> {
-        if lock::is_secure_desktop_not_locked() {
+        let locked = self.locked_override.unwrap_or_else(lock::is_locked);
+        let secure = if let Some(ref slot) = self.helper {
+            if slot.is_connected() {
+                slot.is_secure_desktop()
+            } else {
+                !lock::input_desktop_is_default()
+            }
+        } else {
+            !lock::input_desktop_is_default()
+        };
+        if !locked && secure {
             return Some((UAC_COVER_PID, UAC_COVER_BUNDLE.to_string(), false));
         }
         let hwnd = top_level_hwnd_at(at)?;
