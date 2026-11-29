@@ -159,35 +159,41 @@ void main() {
   });
 
   group('windows', () {
-    const exe = r'C:\rapp\rapp-service.exe';
+    const exe = r'C:\rapp\app-0.1.0\rapp-service.exe';
+    const svcExe = r'C:\rapp\app-0.1.0\rapp-svc.exe';
     List<ShellCommand> cmd(ServiceAction a) =>
         serviceCommands(a, os: 'windows', uid: 0, home: r'C:\Users\u', serviceExe: exe);
 
-    test('start registers Run key and launches detached', () {
-      final c = cmd(ServiceAction.start);
-      expect(c.first.exe, 'reg');
-      expect(c.first.args, [
-        'add',
-        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
-        '/v',
-        'rapp-service',
-        '/t',
-        'REG_SZ',
-        '/d',
-        '"$exe"',
-        '/f',
-      ]);
-      expect(c.last.exe, exe);
-      expect(c.last.detached, isTrue);
+    test('windows_service_commands_use_rapp_svc_ctl', () {
+      for (final a in ServiceAction.values) {
+        final c = cmd(a);
+        expect(c.single.exe, svcExe);
+        expect(c.single.args, ['ctl', a.name]);
+        expect(c.single.detached, isFalse);
+      }
     });
-    test('stop uses taskkill', () {
-      expect(cmd(ServiceAction.stop).single.toString(), 'taskkill /IM rapp-service.exe /F');
-    });
-    test('restart is stop then launch', () {
-      final c = cmd(ServiceAction.restart);
-      expect(c.first.exe, 'taskkill');
-      expect(c.last.exe, exe);
-      expect(c.last.detached, isTrue);
+
+    test('start launches rapp-svc user detached and retries once when ctl exits 2', () async {
+      final calls = <String>[];
+      final detached = <String>[];
+      var attempt = 0;
+      final ctrl = ServiceController(
+        serviceExe: exe,
+        env: const {'USERPROFILE': r'C:\Users\u'},
+        os: 'windows',
+        supervisorStartDelay: Duration.zero,
+        runProcess: (e, a) async {
+          calls.add('$e ${a.join(' ')}');
+          attempt++;
+          return ProcessResult(0, attempt == 1 ? 2 : 0, '', '');
+        },
+        startDetached: (e, a) async {
+          detached.add('$e ${a.join(' ')}');
+        },
+      );
+      expect(await ctrl.run(ServiceAction.start), isNull);
+      expect(calls, ['$svcExe ctl start', '$svcExe ctl start']);
+      expect(detached, ['$svcExe user']);
     });
   });
 
