@@ -166,9 +166,9 @@ begin
   Heading.Width := ModePage.SurfaceWidth;
   Heading.AutoSize := True;
   if SelectedMode = 'system' then
-    Heading.Caption := '当前方式：带系统服务（推荐） — 安装目录固定为 ' + ExpandConstant('{app}')
+    Heading.Caption := '当前方式：带系统服务（推荐） — 安装目录固定为 ' + ExpandConstant('{autopf}\rapp')
   else
-    Heading.Caption := '当前方式：只为我安装 — 安装目录固定为 ' + ExpandConstant('{app}');
+    Heading.Caption := '当前方式：只为我安装 — 安装目录固定为 ' + ExpandConstant('{autopf}\rapp');
 
   Memo := TNewMemo.Create(ModePage);
   Memo.Parent := ModePage.Surface;
