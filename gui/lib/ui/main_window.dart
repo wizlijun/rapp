@@ -30,6 +30,7 @@ import 'fullscreen.dart';
 import 'lamp.dart';
 import 'log_model.dart';
 import 'log_screen.dart';
+import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
 import 'overview.dart';
 import 'side_panel.dart';
@@ -75,6 +76,7 @@ class MainWindow extends StatefulWidget {
     this.debugPanel,
     this.onBack,
     this.androidUpdate,
+    this.formChoice,
   });
 
   final MainState state;
@@ -99,6 +101,9 @@ class MainWindow extends StatefulWidget {
 
   /// Android's in-app updater: 全局设置 shows its 版本与升级 and 本机 its dot. Null elsewhere.
   final AndroidUpdate? androidUpdate;
+
+  /// The manual phone/pad choice (spec §5): the 手机界面 button shows while it says so. Null: no such button.
+  final FormChoice? formChoice;
 
   @override
   State<MainWindow> createState() => _MainWindowState();
@@ -384,6 +389,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                   state: state,
                   fullscreen: _full,
                   onToggleFullscreen: widget.fullscreen is NoFullscreen ? null : _toggleFull,
+                  formChoice: widget.formChoice,
                 )),
               ),
               Padding(padding: sides, child: _Blur(state: state, child: _NarrowHint(state: state))),
