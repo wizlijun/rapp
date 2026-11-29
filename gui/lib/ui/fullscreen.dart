@@ -5,6 +5,7 @@ import 'dart:ui' show Size;
 import 'package:window_manager/window_manager.dart';
 
 import '../mobile_channel.dart';
+import '../phone/form.dart' show UiForm;
 
 abstract class FullscreenControl {
   Future<bool> isFullScreen();
@@ -69,8 +70,8 @@ class MobileFullscreen implements FullscreenControl {
 /// Duo's inner screen is wider than this both ways up (iPad spec §7.1, F4).
 const foldedShortSide = 600.0;
 
-/// iOS: folding the Duo leaves fullscreen and unfolding it comes back. What is wanted unfolded is 启动时全屏 at
-/// first, then whatever the fullscreen button last set; folded, the status bar always shows. Window sizes and
+/// iOS and Android: showing the phone form (a folded Duo, a phone, a manual phone) leaves fullscreen and showing the pad form comes back. What is wanted unfolded is 启动时全屏 at
+/// first, then whatever the fullscreen button last set; folded, the status bar always shows. Forms shown and
 /// button presses are taken one at a time, in the order they came.
 class FoldFullscreen implements FullscreenControl {
   FoldFullscreen(this._inner);
@@ -91,9 +92,9 @@ class FoldFullscreen implements FullscreenControl {
         if (want && !_folded!) await _inner.setFullScreen(true);
       });
 
-  /// The window changed size (fold, unfold, rotation, Split View).
-  Future<void> windowSize(Size size) => _then(() async {
-        final folded = _isFolded(size);
+  /// The form now on screen (the phone form is the folded state, the pad form the unfolded one). Same as before: nothing.
+  Future<void> formShown(UiForm form) => _then(() async {
+        final folded = form == UiForm.phone;
         if (folded == _folded) return;
         _folded = folded;
         if (folded) {

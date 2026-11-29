@@ -23,6 +23,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/main_window.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/fullscreen.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
@@ -69,7 +70,8 @@ void main() {
       List<Map<String, Object?>> rows = const [],
       Size at = const Size(1194, 834),
       Future<void> Function()? onBack,
-      AndroidUpdate? update}) async {
+      AndroidUpdate? update,
+      FoldFullscreen? fullscreen}) async {
     size(tester, at.width, at.height);
     addTearDown(tester.view.reset);
     t = FakeTransport();
@@ -99,7 +101,8 @@ void main() {
         nav: nav,
         data: DataDir(tmp.path),
         onBack: onBack,
-        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: FakeFullscreen(), onBack: onBack, formChoice: nav.form),
+        onForm: fullscreen == null ? null : (f) => unawaited(fullscreen.formShown(f)),
+        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: fullscreen ?? FakeFullscreen(), onBack: onBack, formChoice: nav.form),
       ),
     ));
     await tester.pump();
@@ -584,6 +587,24 @@ void main() {
         s.dispose();
       }
       nav = PhoneNav(s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), unlockStore: UnlockStore(supported: false, memory: false), termPort: FakeTermSessionPort()));
+    });
+
+    testWidgets('fullscreen follows the manual pad', (tester) async {
+      final fake = FakeFullscreen();
+      final fs = FoldFullscreen(fake);
+      await fs.start(want: true, size: wide);
+      expect(fake.on, isFalse);
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide, fullscreen: fs);
+      await tapAndSettle(tester, padBtn);
+      expect(fake.on, isTrue);
+      await tapAndSettle(tester, phoneBtn);
+      expect(fake.on, isFalse);
+      await tapAndSettle(tester, padBtn);
+      expect(fake.on, isTrue);
+      await resize(tester, const Size(390, 844)); // natural phone again: the pad goes away
+      expect(fake.on, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('drafts survive a manual swap', (tester) async {
