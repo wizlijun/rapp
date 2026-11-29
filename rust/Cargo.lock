@@ -1770,6 +1770,11 @@ version = "0.15.74"
 dependencies = [
  "png",
  "rapp-host-core",
+ "rapp-net",
+ "rapp-svc-windows",
+ "serde",
+ "serde_json",
+ "tempfile",
  "windows",
 ]
 
@@ -1869,6 +1874,7 @@ dependencies = [
  "rapp-conn",
  "rapp-net",
  "rapp-ports",
+ "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
  "rapp-wire",
@@ -1877,6 +1883,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
