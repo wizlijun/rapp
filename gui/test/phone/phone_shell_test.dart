@@ -17,6 +17,7 @@ import 'package:rapp/phone/settings_page.dart';
 import 'package:rapp/phone/sheet.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/access_setup.dart';
+import 'package:rapp/ui/add_device_form.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/unlock.dart';
@@ -309,11 +310,21 @@ void main() {
     });
     tearDown(() => caps = was);
 
-    testWidgets('new user sees access setup', (tester) async {
+    testWidgets('new user lands on home with 还没有设备, and 设置接入点和 key opens the access page', (tester) async {
       await boot(tester, at: const Size(844, 390));
       t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      t.emit({'event': 'hosts', 'hosts': []});
       await tester.runAsync(flush);
       await tester.pump();
+      expect(find.byType(AccessSetup), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byKey(const Key('lan-start')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('lan-start-access')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('lan-start-access')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('设置接入'), findsOneWidget);
       expect(find.byType(AccessSetup), findsOneWidget);
       // The inner column, not the outer Center: one column, at most 480 wide, even on a wide phone (landscape).
       final fields = find.byType(TextField);
@@ -322,6 +333,35 @@ void main() {
       expect(tester.getSize(fields.at(0)).width, lessThanOrEqualTo(480));
       expect(tester.getSize(find.descendant(of: find.byType(AccessSetup), matching: find.byType(ConstrainedBox)).first).width, lessThanOrEqualTo(480));
       expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('添加设备 on 还没有设备 opens the device list with its form', (tester) async {
+      await boot(tester, at: phoneSize);
+      t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      t.emit({'event': 'hosts', 'hosts': []});
+      await tester.runAsync(flush);
+      await tester.pump();
+      // The card stands in for home's empty device list: one 添加设备, not two.
+      expect(find.text('我的设备'), findsNothing);
+      await tester.tap(find.byKey(const Key('lan-start-add')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(nav.now, PhoneView.devices);
+      expect(find.byType(AddDeviceForm), findsOneWidget);
+      expect(find.text('对方的 ID@IP'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a device already added: no 还没有设备 card', (tester) async {
+      await boot(tester, at: phoneSize);
+      t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(find.byKey(const Key('lan-start')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
     });
 
     // The hub answered `access` before the shell came up: the shell takes it on its first frame, and the relay

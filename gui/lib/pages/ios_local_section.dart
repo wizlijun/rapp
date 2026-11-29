@@ -96,12 +96,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
     widget.onPrefs();
   }
 
-  Future<void> _editAccess() => Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (ctx) => Scaffold(
-          appBar: AppBar(title: const Text('修改接入')),
-          body: AccessSetup(hub: widget.hub, onDone: (_) => Navigator.of(ctx).pop()),
-        ),
-      ));
+  Future<void> _editAccess() => openAccessPage(context, widget.hub);
 
   Widget _row(String label, Widget value, {Widget? trailing}) => ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
@@ -158,7 +153,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
         alignment: Alignment.centerLeft,
         child: RappButton.secondary(
           key: const Key('edit-access'),
-          label: '修改接入',
+          label: widget.hub.lastAccess?.hasKey == true ? '修改接入' : '设置接入',
           onPressed: _editAccess,
         ),
       ),

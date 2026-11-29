@@ -19,9 +19,12 @@ import 'phone_nav.dart';
 import 'widgets.dart';
 
 class DeviceList extends StatefulWidget {
-  const DeviceList({super.key, required this.state, required this.nav});
+  const DeviceList({super.key, required this.state, required this.nav, this.takesAsks = true});
   final MainState state;
   final PhoneNav nav;
+
+  /// Opens its add form on [MainState.askAddDevice]; the copy on home leaves that to the 设备 page.
+  final bool takesAsks;
 
   @override
   State<DeviceList> createState() => _DeviceListState();
@@ -30,6 +33,20 @@ class DeviceList extends StatefulWidget {
 class _DeviceListState extends State<DeviceList> {
   bool _adding = false;
   late EnterWhenOpen _enter = EnterWhenOpen(widget.state, widget.nav);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.takesAsks) {
+      _adding = widget.state.takeAddDeviceAsk();
+      widget.state.addListener(_onAsk);
+    }
+  }
+
+  /// 添加设备 on the 还没有设备 card while this list is already up.
+  void _onAsk() {
+    if (widget.takesAsks && widget.state.addDeviceAsked && mounted) setState(() => _adding = widget.state.takeAddDeviceAsk());
+  }
 
   @override
   void didUpdateWidget(DeviceList old) {
@@ -42,6 +59,7 @@ class _DeviceListState extends State<DeviceList> {
 
   @override
   void dispose() {
+    widget.state.removeListener(_onAsk);
     _enter.dispose();
     super.dispose();
   }

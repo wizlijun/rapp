@@ -73,13 +73,21 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   void initState() {
     super.initState();
+    _adding = state.takeAddDeviceAsk();
+    state.addListener(_onAsk);
     // After the first frame: probing notifies listeners, which must not
     // happen while the tree is being built.
     WidgetsBinding.instance.addPostFrameCallback((_) => state.refreshDevices());
   }
 
+  /// 添加设备 on the 还没有设备 card while this tab is already up.
+  void _onAsk() {
+    if (state.addDeviceAsked && mounted) setState(() => _adding = state.takeAddDeviceAsk());
+  }
+
   @override
   void dispose() {
+    state.removeListener(_onAsk);
     _bundle.dispose();
     super.dispose();
   }

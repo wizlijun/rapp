@@ -1,4 +1,5 @@
-// 接入引导 (iOS, spec §6): where the overview stands until a relay and key are set; also 本机's 修改接入.
+// 接入 (iOS/Android): the relay and key, set from 本机 (设置接入/修改接入) or the 还没有设备 card. Not a gate: the
+// app starts on the overview and works on the LAN without them.
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
@@ -116,6 +117,23 @@ class _AccessSetupState extends State<AccessSetup> {
         ),
     ]);
   }
+}
+
+/// 设置接入 / 修改接入 as a page of its own (本机, the 还没有设备 card); it closes once the hub saved both.
+Future<void> openAccessPage(BuildContext context, HubClient hub, {VoidCallback? onDone}) {
+  final title = hub.lastAccess?.hasKey == true ? '修改接入' : '设置接入';
+  return Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (ctx) => Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: AccessSetup(
+        hub: hub,
+        onDone: (_) {
+          Navigator.of(ctx).pop();
+          onDone?.call();
+        },
+      ),
+    ),
+  ));
 }
 
 /// Before the hub starts (iOS): the system says this app has no network yet (the 无线数据 prompt). 设置 opens

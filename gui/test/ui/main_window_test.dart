@@ -233,14 +233,18 @@ void main() {
   group('iOS: the hub in process, no service', () {
     late PlatformCaps was;
     var hasKey = false;
+    var noHosts = false;
 
     setUp(() {
       was = caps;
       caps = PlatformCaps.forOs('ios');
       hasKey = false;
+      noHosts = false;
       final base = t.onSend!;
       t.onSend = (cmd) {
         switch (cmd['cmd']) {
+          case 'hosts' when noHosts:
+            t.emit({'event': 'hosts', 'req': cmd['req'], 'hosts': []});
           case 'access':
             t.emit({'event': 'access', 'relay': hasKey ? 'r:1' : null, 'has_key': hasKey, 'name': 'iPad', 'req': cmd['req']});
           case 'set_access':
@@ -265,19 +269,52 @@ void main() {
       await settle(tester);
     }
 
-    testWidgets('no key: AccessSetup stands where the overview was, until 接入 works', (tester) async {
+    testWidgets('no key: the overview at once, and no access setup in its way', (tester) async {
       await pumpIos(tester);
-      expect(find.byType(AccessSetup), findsOneWidget);
-      expect(find.byType(Overview), findsNothing);
+      expect(find.byType(AccessSetup), findsNothing);
+      expect(find.byType(Overview), findsOneWidget);
       expect(s.relaySet, isFalse);
+      // A device is there (the fake hub lists one): no 还没有设备 card.
+      expect(find.byKey(const Key('lan-start')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('no key, no devices: 还没有设备 leads to the add form or to 设置接入', (tester) async {
+      noHosts = true;
+      // MainState asked for the list when it was made (one device); the hub now says there are none.
+      t.emit({'event': 'hosts', 'hosts': []});
+      await pumpIos(tester);
+      expect(find.byKey(const Key('lan-start')), findsOneWidget);
+      expect(find.text('还没有设备'), findsOneWidget);
+      expect(find.text('在电脑 rApp 的「本机」里能看到 ID、局域网地址和密码'), findsOneWidget);
+      // 添加设备: the devices panel with its add form already open, asking for ID@IP (no key).
+      await tester.tap(find.byKey(const Key('lan-start-add')));
+      await settle(tester);
+      expect(s.panel, PanelTab.devices);
+      expect(find.byKey(const Key('add-device-box')), findsOneWidget);
+      expect(find.text('对方的 ID@IP'), findsOneWidget);
+      s.closePanel();
+      await settle(tester);
+      // 设置接入点和 key: the access page; 接入 brings the overview back with the relay set.
+      await tester.tap(find.byKey(const Key('lan-start-access')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(AccessSetup), findsOneWidget);
+      expect(find.text('设置接入'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('access-relay')), 'r:1');
       await tester.enterText(find.byKey(const Key('access-key')), 'k');
       await tester.pump();
       await tester.tap(find.byKey(const Key('access-go')));
       await settle(tester);
+      await tester.pump(const Duration(seconds: 1));
       expect(find.byType(AccessSetup), findsNothing);
-      expect(find.byType(Overview), findsOneWidget);
       expect(s.relaySet, isTrue);
+      // Still no devices, but the relay line is gone: the key is set.
+      expect(find.byKey(const Key('lan-start')), findsOneWidget);
+      expect(find.byKey(const Key('lan-start-access')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('a key: the overview, relaySet from has_key, and the slim 本机 without ports', (tester) async {
