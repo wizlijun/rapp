@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'paths.dart';
+import 'system_open.dart';
 
 enum ServiceAction { start, stop, restart }
 
@@ -119,11 +120,8 @@ String ensurePrivateDir(String path) {
   return path;
 }
 
-ShellCommand openFolderCommand(String dir, String os) => switch (os) {
-  'macos' => ShellCommand('open', [dir]),
-  'windows' => ShellCommand('explorer', [dir]),
-  _ => ShellCommand('xdg-open', [dir]),
-};
+ShellCommand openFolderCommand(String dir, String os) =>
+    systemOpenCommand(dir, OpenKind.folder, os) ?? ShellCommand('xdg-open', [dir]);
 
 /// LaunchAgent that keeps [serviceExe] running for the logged-in user; with [logPath],
 /// launchd sends the service's stdout and stderr there.

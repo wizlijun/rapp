@@ -18,6 +18,7 @@ import 'voice_key_gate.dart';
 import 'linux_transfer.dart';
 import 'linux_clipboard.dart';
 import '../paths.dart';
+import '../system_open.dart';
 import 'session_worker.dart';
 
 export 'session_worker.dart' show sessionPackets;
@@ -484,14 +485,7 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
       if (path is! String) return false;
       final file = File(path);
       if (!await file.exists()) return false;
-      try {
-        return (await Process.run('xdg-open', [
-              file.absolute.parent.path,
-            ])).exitCode ==
-            0;
-      } on ProcessException {
-        return false;
-      }
+      return openWithSystem(file.absolute.parent.path, OpenKind.folder);
     }
     if (method == 'set_voice_hotkey') {
       final hotkey = VoiceHotkey.fromJson(args['hotkey']);

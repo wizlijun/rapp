@@ -192,9 +192,9 @@ void main() {
   });
 
   group('openFolderCommand', () {
-    test('open on macOS, explorer on Windows, xdg-open elsewhere', () {
+    test('open on macOS, explorer.exe on Windows, xdg-open elsewhere', () {
       expect('${openFolderCommand('/l', 'macos')}', 'open /l');
-      expect('${openFolderCommand(r'C:\l', 'windows')}', r'explorer C:\l');
+      expect('${openFolderCommand(r'C:\l', 'windows')}', r'explorer.exe C:\l');
       expect('${openFolderCommand('/l', 'linux')}', 'xdg-open /l');
     });
   });
