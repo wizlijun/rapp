@@ -20,6 +20,7 @@ mod own;
 mod pace;
 mod peer;
 mod pipe;
+pub mod prelogin;
 mod probe;
 mod relay_link;
 mod share_cmds;
@@ -47,6 +48,7 @@ use tokio::task::JoinHandle;
 
 pub use data::{DataOpts, SyncStatus};
 pub use load::LoadOpts;
+pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use rapp_update::{Runner, SystemRunner};
 pub use supervise::Resident;
 
@@ -175,6 +177,28 @@ pub struct Service {
 
 impl Service {
     pub async fn start(opts: Opts) -> Result<Service> {
+        let pre = opts.prelogin.then_some(Prelogin { occupied: false });
+        Self::start_inner(opts, pre, None).await
+    }
+
+    /// Starts `rapp-service` in Windows `--prelogin` mode (strictly read-only on `opts.home`,
+    /// no IPC/sync/autolock/outbox/term/ports/updates, workers via `spawn-host`).
+    pub async fn start_prelogin(
+        opts: Opts,
+        prelogin: Prelogin,
+        spawner: Option<SharedHostSpawner>,
+    ) -> Result<Service> {
+        Self::start_inner(opts, Some(prelogin), spawner).await
+    }
+
+    async fn start_inner(
+        opts: Opts,
+        prelogin_mode: Option<Prelogin>,
+        prelogin_spawner: Option<SharedHostSpawner>,
+    ) -> Result<Service> {
+        if let Some(pre) = prelogin_mode {
+            return Self::start_prelogin_inner(opts, pre, prelogin_spawner).await;
+        }
         let launchd = opts.log_dir.join("launchd.log");
         empty_if_over(&launchd, LAUNCHD_LOG_MAX);
         make_private(&launchd);
@@ -257,7 +281,9 @@ impl Service {
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
             resident: opts.resident,
-            prelogin: opts.prelogin,
+            prelogin: false,
+            prelogin_mode: None,
+            prelogin_spawner: None,
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -304,6 +330,110 @@ impl Service {
             tasks.push(tokio::spawn(load::task::run(state.clone(), load)));
         }
         Ok(Service { port, ipc_port, state, tasks, stopped: Default::default() })
+    }
+
+    /// Read-only `--prelogin` startup path (spec §7.6, Plan F Task 7):
+    /// writes NOTHING into `opts.home`, starts no IPC / sync / autolock / outbox / ports / updates,
+    /// ignores `opts.bin_dir` and `opts.gui`, and serves desktop sessions via `spawn-host`.
+    async fn start_prelogin_inner(
+        opts: Opts,
+        pre: Prelogin,
+        spawner: Option<SharedHostSpawner>,
+    ) -> Result<Service> {
+        let log = Log::file(&opts.log_dir, LOG_FILE);
+        let raw_cfg = Config::load_readonly(&opts.home)?;
+        let cfg = prelogin::allowed_config(&raw_cfg);
+        let port = cfg.port.unwrap_or(DEFAULT_PORT);
+        let identity = Arc::new(Identity::load_readonly(&opts.home, "device")?);
+        let paired = rapp_conn::Paired::load(&opts.home).unwrap_or_else(|e| {
+            log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
+            rapp_conn::Paired::empty(&opts.home)
+        });
+        let (shares, _) = shares::Shares::load(&opts.home);
+        let (labels, _) = labels::Labels::load(&opts.home);
+        let (maps, _) = maps::Maps::load(&opts.home, opts.map_ports.0, opts.map_ports.1);
+        let (sinks, _) = sink::Sinks::load(&opts.home);
+
+        let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
+        let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into())
+            .with_context(|| format!("bind udp port {port}"))?;
+        let port = endpoint.local_addr()?.port();
+        let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
+        let name = cfg.name.clone();
+
+        #[cfg(windows)]
+        let effective_spawner = spawner.or_else(|| Some(Arc::new(prelogin::SvcHostSpawner)));
+        #[cfg(not(windows))]
+        let effective_spawner = spawner;
+
+        let state = State {
+            home: opts.home,
+            // Prelogin ignores `RAPP_BIN_DIR` and config paths (Plan F Task 7).
+            bin_dir: None,
+            gui: None,
+            endpoint: endpoint.clone(),
+            port,
+            cfg: Mutex::new(cfg),
+            sessions: Mutex::default(),
+            permissions: Mutex::new(serde_json::Value::Null),
+            perms_lost: Mutex::new(false),
+            workers: workers::Workers::new(opts.worker_idle),
+            changed: tokio::sync::watch::channel(0).0,
+            no_lock: no_lock::NoLock::default(),
+            cm: Mutex::new(None),
+            log: log.clone(),
+            log_dir: opts.log_dir,
+            runner: opts.runner,
+            update: Mutex::default(),
+            update_opts: None,
+            restart: tokio::sync::watch::channel(false).0,
+            identity: identity.clone(),
+            paired,
+            relay: Mutex::new(("off", None)),
+            relay_settings: tokio::sync::watch::channel(0).0,
+            forward_log: forward_log::ForwardLog::new(log.clone()),
+            shares,
+            labels,
+            maps,
+            numbers: numbers::Numbers::new(),
+            sinks,
+            outbox: outbox::Outbox::new(),
+            companions: companion::Companions::new(),
+            own: own::Own::new(false),
+            probed: probe::Probed::default(),
+            forwards: forward::Forwards::new(),
+            forward_priority: opts.forward_priority,
+            channels: opts.channels,
+            pacer: pace::Pacer::new(opts.pacing),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
+            activity: Default::default(),
+            load: None,
+            resident: opts.resident.or(Some(Resident::System)),
+            prelogin: true,
+            prelogin_mode: Some(pre),
+            prelogin_spawner: effective_spawner,
+        };
+        let id = state.cfg.lock().unwrap().id.clone();
+        let version = env!("CARGO_PKG_VERSION");
+        state.log.event(
+            Lvl::Info,
+            "service_start",
+            json!({"version": version, "id": id, "port": port, "prelogin": true, "occupied": pre.occupied}),
+        );
+        let checked = if pre.occupied {
+            Prelogin::occupied_permissions()
+        } else {
+            workers::check(&state, false)
+                .await
+                .unwrap_or_else(|| json!({"screen_recording": false, "accessibility": true, "platform": "windows", "applications": false}))
+        };
+        state.set_permissions(checked);
+        let state = Arc::new(state);
+        let tasks = vec![
+            tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
+            relay_link::spawn(state.clone(), opts.advertise_lan),
+        ];
+        Ok(Service { port, ipc_port: 0, state, tasks, stopped: Default::default() })
     }
 
     /// Resolves once a new version has been put in place and this service should exit.

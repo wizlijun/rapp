@@ -176,6 +176,7 @@ const childLockText = '远程电脑已锁屏；请在主窗口输入系统密码
 const userModeLockText = '这台电脑没装系统服务，要在本机解锁';
 const preloginCardText = '未登录，只能打开桌面';
 const elevatedBlockedHint = '这个窗口以管理员身份运行，这台电脑没装系统服务，不能远程操作';
+const sasBlockedHint = '这台电脑现在收不到 Ctrl+Alt+Del';
 const ctrlAltDelKeyCode = 0x75;
 const ctrlAltDelModifiers = 0x40000 | 0x80000;
 
@@ -5965,9 +5966,10 @@ class _Waiting {
 const blockedHintFor = Duration(seconds: 1);
 
 /// 「远端正在被 X 操作」 (same words as the host's notice); an unnamed device is 「另一台设备」.
-/// On Windows user-mode hosts, `elevated` is a reserved sentinel for an admin target window (spec §6.6).
+/// On Windows hosts, `elevated` (spec §6.6) and `sas` (spec §7.5) are reserved sentinels.
 String inputBlockedHint(String by) {
   if (by == 'elevated') return elevatedBlockedHint;
+  if (by == 'sas') return sasBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
 }
 

@@ -27,9 +27,9 @@ fn bind(name: &[u8]) -> io::Result<Option<UnixListener>> {
 
 /// One owner per logon session: the mutex dies with the process, even when it is killed.
 #[cfg(windows)]
-pub fn acquire() -> io::Result<Option<rapp_net::win::NamedMutex>> {
+pub fn acquire(prelogin: bool) -> io::Result<Option<rapp_net::win::NamedMutex>> {
     use rapp_service::supervise::mutex_name;
-    rapp_net::win::NamedMutex::acquire(&mutex_name(rapp_net::win::session_id(), false))
+    rapp_net::win::NamedMutex::acquire(&mutex_name(rapp_net::win::session_id(), prelogin))
 }
 
 #[cfg(test)]

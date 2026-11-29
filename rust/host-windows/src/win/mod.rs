@@ -23,6 +23,8 @@ pub mod ocr;
 #[cfg(windows)]
 pub mod platform;
 #[cfg(windows)]
+pub mod svc;
+#[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
 pub mod wgc;
@@ -51,6 +53,13 @@ pub fn run_main() -> i32 {
     let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("secure-helper") {
+        let code = crate::helper::server::run_secure_helper(&args[1..]);
+        if com_ok {
+            unsafe { CoUninitialize() };
+        }
+        return code;
+    }
     let env = |k: &str| std::env::var(k).ok();
     let platform = Arc::new(platform::WindowsPlatform::new());
     let io = WorkerIo {

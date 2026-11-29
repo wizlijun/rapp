@@ -2,24 +2,75 @@
 
 use std::ffi::c_void;
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rapp_host_core::platform::LockOps;
+use rapp_svc_windows::proto::Request;
+use windows::core::PCWSTR;
 use windows::Win32::System::Power::{
     SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    KEY_WOW64_64KEY, REG_DWORD, REG_VALUE_TYPE,
 };
 use windows::Win32::System::RemoteDesktop::{
     WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
     WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
 };
+use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
     DESKTOP_CONTROL_FLAGS, UOI_NAME,
 };
-use windows::Win32::System::Shutdown::LockWorkStation;
 
-use crate::win::displays::utf16_slice_to_string;
+use crate::helper::client::HelperSlot;
+use crate::helper::proto::ToHelper;
+use crate::win::displays::{find_monitor, utf16_slice_to_string};
+use crate::win::svc;
 
 const DESKTOP_READOBJECTS: u32 = 0x0001;
+const MAC_RETURN_KEY: u16 = 0x24;
+
+/// True on Windows Server / hardened machines where Ctrl+Alt+Del is required on the lock screen
+/// (`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\DisableCAD == 0`).
+pub fn cad_required_on_lock() -> bool {
+    let sub: Vec<u16> = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let val: Vec<u16> = "DisableCAD".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut hkey = HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(sub.as_ptr()),
+            Some(0),
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut hkey,
+        )
+        .is_err()
+    } {
+        return false;
+    }
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut data: u32 = 1;
+    let mut size: u32 = 4;
+    let ok = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(val.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some((&mut data as *mut u32).cast::<u8>()),
+            Some(&mut size),
+        )
+        .is_ok()
+    };
+    let _ = unsafe { RegCloseKey(hkey) };
+    ok && kind == REG_DWORD && data == 0
+}
 
 /// Queries `WTSSessionInfoEx` to check whether our session is currently locked (`WTS_SESSIONSTATE_LOCK`).
 pub fn is_locked() -> bool {
@@ -129,14 +180,21 @@ impl Drop for AwakeHold {
     }
 }
 
-/// User-mode `LockOps` implementation (Task 10).
+/// `LockOps` implementation: user mode (`helper: None`) cannot unlock; system mode unlocks
+/// through `secure-helper` without logging or replaying passwords on pipe failure.
 pub struct WinLockOps {
+    helper: Option<Arc<HelperSlot>>,
+    pipe_broke_mid_unlock: bool,
     awake: Option<AwakeHold>,
 }
 
 impl WinLockOps {
     pub fn new() -> Self {
-        Self { awake: None }
+        Self::with_helper(None)
+    }
+
+    pub fn with_helper(helper: Option<Arc<HelperSlot>>) -> Self {
+        Self { helper, pipe_broke_mid_unlock: false, awake: None }
     }
 }
 
@@ -148,6 +206,10 @@ impl Default for WinLockOps {
 
 impl LockOps for WinLockOps {
     fn locked(&mut self) -> bool {
+        if self.pipe_broke_mid_unlock {
+            // Review Focus 4: report "still locked" when the helper died mid-unlock.
+            return true;
+        }
         is_locked()
     }
 
@@ -159,15 +221,78 @@ impl LockOps for WinLockOps {
     }
 
     fn can_unlock(&self) -> bool {
-        // User mode has no secure-desktop helper (phase F adds system mode).
-        false
+        let Some(ref slot) = self.helper else {
+            return false;
+        };
+        slot.is_connected() || slot.get_or_connect().is_some()
     }
 
-    fn wake(&mut self) {}
+    fn wake(&mut self) {
+        self.pipe_broke_mid_unlock = false;
+        let Some(ref slot) = self.helper else {
+            return;
+        };
+        let Some(client) = slot.get_or_connect() else {
+            self.pipe_broke_mid_unlock = true;
+            return;
+        };
+        if cad_required_on_lock() {
+            let disp = find_monitor(None).map_or(1, |m| m.id);
+            let before_seq = client.latest_seq(disp);
+            let _ = svc::ask(&Request::Sas);
+            // Wait up to 3 s for the lock screen frame to advance after SAS.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline && client.is_alive() {
+                if client.latest_seq(disp) > before_seq {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if client.send(&ToHelper::Wake).is_err() {
+            self.pipe_broke_mid_unlock = true;
+        }
+    }
 
-    fn type_units(&mut self, _units: &[u16]) {}
+    fn type_units(&mut self, units: &[u16]) {
+        if units.is_empty() || self.pipe_broke_mid_unlock {
+            return;
+        }
+        let Some(ref slot) = self.helper else {
+            return;
+        };
+        // Never reconnect or retry mid-unlock: use only the currently connected helper.
+        let Some(client) = slot.get() else {
+            self.pipe_broke_mid_unlock = true;
+            return;
+        };
+        let mut msg = ToHelper::Text { units: units.to_vec() };
+        let res = client.send(&msg);
+        if let ToHelper::Text { ref mut units } = msg {
+            units.fill(0);
+        }
+        if res.is_err() {
+            self.pipe_broke_mid_unlock = true;
+        }
+    }
 
-    fn press_return(&mut self) {}
+    fn press_return(&mut self) {
+        if self.pipe_broke_mid_unlock {
+            return;
+        }
+        let Some(ref slot) = self.helper else {
+            return;
+        };
+        let Some(client) = slot.get() else {
+            self.pipe_broke_mid_unlock = true;
+            return;
+        };
+        let down = client.send(&ToHelper::Key { code: MAC_RETURN_KEY, down: true, flags: 0 });
+        let up = client.send(&ToHelper::Key { code: MAC_RETURN_KEY, down: false, flags: 0 });
+        if down.is_err() || up.is_err() {
+            self.pipe_broke_mid_unlock = true;
+        }
+    }
 
     fn stay_awake(&mut self, on: bool) -> Option<String> {
         if on {

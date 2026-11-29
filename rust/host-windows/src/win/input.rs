@@ -1,5 +1,7 @@
 //! Win32 input injection (`SendInput`), surrogate-safe Unicode delivery, modifier tracking, and UIPI pre-check (Task 7, Probe H5).
 
+use std::sync::Arc;
+
 use rapp_host_core::geometry::Point;
 use rapp_host_core::platform::InputOps;
 use rapp_host_core::protocol::{MouseButton, MouseKind};
@@ -11,10 +13,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, VIRTUAL_KEY, VK_RETURN, VK_TAB,
 };
 
+use crate::helper::client::HelperSlot;
+use crate::helper::proto::ToHelper;
 use crate::keymap::{is_secure_attention, mods_for, scan_for, Scan};
 use crate::scrollmap::ScrollAcc;
 use crate::win::displays::{enumerate_monitors, point_to_physical, virtual_screen_pixels};
+use crate::win::svc::{self, Resident};
 use crate::win::windows::{hwnd_pid, is_pid_elevated, top_level_hwnd_at};
+use rapp_svc_windows::proto::Request;
 
 const SCAN_LCTRL: Scan = Scan::normal(0x1D);
 const SCAN_LALT: Scan = Scan::normal(0x38);
@@ -22,13 +28,16 @@ const SCAN_LSHIFT: Scan = Scan::normal(0x2A);
 const SCAN_V: Scan = Scan::normal(0x2F);
 const BATCH_MAX: usize = 64;
 
-/// User-mode `InputOps` backed by `SendInput`.
+/// `InputOps` backed by `SendInput` locally, or routed through `secure-helper` in system mode.
 pub struct WinInputOps {
+    helper: Option<Arc<HelperSlot>>,
     scroll: ScrollAcc,
     pending_high_surrogate: Option<u16>,
     held_ctrl: bool,
     held_alt: bool,
     held_shift: bool,
+    local_fallback_count: usize,
+    sas_blocked: bool,
 }
 
 impl Default for WinInputOps {
@@ -39,12 +48,59 @@ impl Default for WinInputOps {
 
 impl WinInputOps {
     pub fn new() -> Self {
+        Self::with_helper(None)
+    }
+
+    pub fn with_helper(helper: Option<Arc<HelperSlot>>) -> Self {
         Self {
+            helper,
             scroll: ScrollAcc::new(),
             pending_high_surrogate: None,
             held_ctrl: false,
             held_alt: false,
             held_shift: false,
+            local_fallback_count: 0,
+            sas_blocked: false,
+        }
+    }
+
+    /// Number of input operations delivered via the local `SendInput` path (for fallback tests).
+    pub fn local_fallback_count(&self) -> usize {
+        self.local_fallback_count
+    }
+
+    /// Sends `msg` via the system-mode helper, reconnecting at most once if disconnected.
+    fn try_helper(&self, msg: &ToHelper) -> bool {
+        let Some(ref slot) = self.helper else {
+            return false;
+        };
+        if let Some(c) = slot.get() {
+            if c.send(msg).is_ok() {
+                return true;
+            }
+        }
+        // Helper unavailable -> ask once more; if still unavailable, caller falls back locally.
+        if let Some(c) = slot.get_or_connect() {
+            if c.send(msg).is_ok() {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn mouse_kind_u8(kind: MouseKind) -> u8 {
+        match kind {
+            MouseKind::Move => 0,
+            MouseKind::Down => 1,
+            MouseKind::Up => 2,
+            MouseKind::Drag => 3,
+        }
+    }
+
+    fn mouse_button_u8(button: MouseButton) -> u8 {
+        match button {
+            MouseButton::Left => 0,
+            MouseButton::Right => 1,
         }
     }
 
@@ -158,7 +214,20 @@ impl WinInputOps {
 }
 
 impl InputOps for WinInputOps {
-    fn mouse(&mut self, kind: MouseKind, button: MouseButton, at: Point, _click_count: u8) {
+    fn mouse(&mut self, kind: MouseKind, button: MouseButton, at: Point, click_count: u8) {
+        if self.helper.is_some()
+            && self.try_helper(&ToHelper::Mouse {
+                kind: Self::mouse_kind_u8(kind),
+                x: at.x,
+                y: at.y,
+                button: Self::mouse_button_u8(button),
+                flags: 0,
+                clicks: click_count,
+            })
+        {
+            return;
+        }
+        self.local_fallback_count += 1;
         let (nx, ny) = Self::normalized_coords(at);
         let base = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
         match kind {
@@ -192,7 +261,19 @@ impl InputOps for WinInputOps {
         }
     }
 
-    fn scroll(&mut self, _at: Point, dx: f32, dy: f32) {
+    fn scroll(&mut self, at: Point, dx: f32, dy: f32) {
+        if self.helper.is_some()
+            && self.try_helper(&ToHelper::Scroll {
+                x: at.x,
+                y: at.y,
+                dx: f64::from(dx),
+                dy: f64::from(dy),
+                flags: 0,
+            })
+        {
+            return;
+        }
+        self.local_fallback_count += 1;
         let (hx, vy) = self.scroll.push(dx, dy);
         let mut batch = Vec::with_capacity(2);
         if vy != 0 {
@@ -208,10 +289,25 @@ impl InputOps for WinInputOps {
     fn key(&mut self, key_code: u16, modifiers: u64, down: bool) {
         if is_secure_attention(key_code, modifiers) {
             if down {
-                eprintln!("rapp-host: secure attention sequence ignored in user mode");
+                if self.helper.is_some() || svc::resident() == Resident::System {
+                    match svc::ask(&Request::Sas) {
+                        Ok(resp) if resp.ok => {}
+                        _ => {
+                            self.sas_blocked = true;
+                        }
+                    }
+                } else {
+                    self.sas_blocked = true;
+                }
             }
             return;
         }
+        if self.helper.is_some()
+            && self.try_helper(&ToHelper::Key { code: key_code, down, flags: modifiers })
+        {
+            return;
+        }
+        self.local_fallback_count += 1;
         let Some(scan) = scan_for(key_code) else {
             return;
         };
@@ -233,6 +329,15 @@ impl InputOps for WinInputOps {
         if units.is_empty() {
             return;
         }
+        if self.helper.is_some() {
+            let mut copy = units.to_vec();
+            let sent = self.try_helper(&ToHelper::Text { units: copy.clone() });
+            copy.fill(0);
+            if sent {
+                return;
+            }
+        }
+        self.local_fallback_count += 1;
         let mut combined = Vec::with_capacity(units.len() + 1);
         if let Some(hi) = self.pending_high_surrogate.take() {
             if units.first().is_some_and(|&u| (0xDC00..=0xDFFF).contains(&u)) {
@@ -310,6 +415,15 @@ impl InputOps for WinInputOps {
     }
 
     fn paste_key(&mut self) {
+        if self.helper.is_some()
+            && self.try_helper(&ToHelper::Key { code: 0x3B, down: true, flags: 0 })
+            && self.try_helper(&ToHelper::Key { code: 0x09, down: true, flags: 0x0004_0000 })
+            && self.try_helper(&ToHelper::Key { code: 0x09, down: false, flags: 0x0004_0000 })
+            && self.try_helper(&ToHelper::Key { code: 0x3B, down: false, flags: 0 })
+        {
+            return;
+        }
+        self.local_fallback_count += 1;
         let ev = [
             Self::scan_input(SCAN_LCTRL, true),
             Self::scan_input(SCAN_V, true),
@@ -321,6 +435,13 @@ impl InputOps for WinInputOps {
 
     fn release(&mut self, keys: &[u16], buttons: &[MouseButton]) {
         self.pending_high_surrogate = None;
+        if self.helper.is_some() {
+            let btns: Vec<u8> = buttons.iter().copied().map(Self::mouse_button_u8).collect();
+            if self.try_helper(&ToHelper::Release { keys: keys.to_vec(), buttons: btns }) {
+                return;
+            }
+        }
+        self.local_fallback_count += 1;
         let mut batch = Vec::new();
         for &code in keys {
             if let Some(scan) = scan_for(code) {
@@ -350,6 +471,15 @@ impl InputOps for WinInputOps {
     }
 
     fn blocked_by(&mut self, at: Point) -> Option<String> {
+        if std::mem::take(&mut self.sas_blocked) {
+            return Some("sas".to_string());
+        }
+        if let Some(ref slot) = self.helper {
+            if slot.is_connected() || slot.get_or_connect().is_some() {
+                // With a live helper in system mode, elevated windows are operable.
+                return None;
+            }
+        }
         let hwnd = top_level_hwnd_at(at)?;
         let pid = hwnd_pid(hwnd);
         if is_pid_elevated(pid) {

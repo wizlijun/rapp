@@ -1945,4 +1945,57 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] **Task 7–10 交互与锁屏/UAC**：1000 字中英+emoji 连发 20 轮、抢前台 50/50、滚轮「滚一屏对一屏」校准 `PIXELS_PER_NOTCH`、提权窗口弹出 `elevated` 提示、UAC 框冻结画面并弹出 `consent.exe` 提示、`rapp-host lock --json` 实锁与本机解锁后 1 s 恢复。
 - [ ] **Linux `applications` 既有发现（记给 Linux 会话，按规格 §6.1 本次未改）**：`rust/service/src/workers.rs` 中 `linux` 分支在非 Linux 构建时丢弃 `applications` 字段，保持原样未改动。
 
+## Windows 版 F 段（系统服务）
+
+分支 `feat/windows-service`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-f-system-service.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §7、§5.2、§5.3（边界 3）、§6.6、§6.9、§8.1、§13.2–13.3、§18.2、§18.4。
+
+### 已完成（便携单测 + 普通用户 Windows 集成测试 + 边界检查全部通过）
+
+- [x] Task 1（机主、设置与对端身份）：`rust/svc-windows/src/{settings.rs, peer.rs, pipe.rs, client.rs, user.rs, ctl.rs, main.rs}` — `HKLM\Software\rapp` 64 位视图注册表存取与 `MemoryStore`、`valid_sid`、`may_claim` 10 分钟认领窗口、`Peer` 从命名管道句柄取 SID/会话/PID/镜像、`Access::{OwnerAndSystem, SystemAndInteractive, SystemOnly, User}`、`FILE_FLAG_FIRST_PIPE_INSTANCE`、`PIPE_REJECT_REMOTE_CLIENTS`、`claim-owner` 认领后原子重开管道收紧 ACL。
+- [x] Task 2（SCM 系统服务与会话跟随）：`rust/svc-windows/src/{sessions.rs, elevate.rs, guard.rs, service.rs, supervise.rs}` 与 `scripts/test-windows-system.ps1` — 纯函数 `want` / `other_user_at_console`、唯一跨会话拉起模块 `elevate.rs`（严格校验同版本目录 `{rapp-host, rapp-service, rapp-svc}.exe`）、`guard::align` 启动时检查修复安装目录权限、`StartServiceCtrlDispatcherW` / `SESSIONCHANGE` / `STOP` / `SHUTDOWN` 主循环与 20 秒停止收尾。
+- [x] Task 3（安全桌面帮手请求）：`rust/svc-windows/src/favours.rs`、`rust/host-windows/src/win/svc.rs`、`rust/host-windows/src/helper/client.rs` — `helper_pipe_ok` 严格校验 `\\.\pipe\rapp-helper.<session>.<pid>.<32 lowercase hex>`，worker 先建管道再请求并校验对端为 SYSTEM 且镜像为同目录 `rapp-host.exe`。
+- [x] Task 4（`rapp-host secure-helper`）：`rust/host-windows/src/helper/{proto.rs, server.rs, client.rs}` — `[kind u8][len u32 LE][json <= 64 KiB]` 线协议（`ToHelper::Text` `Debug` 仅印 `<len>`）、基于探针 S1 的 `CreateFileMappingW` 共享内存 + `DuplicateHandle(FILE_MAP_READ)` 只读视图 + 脏矩形拷贝与 `Ack` 背压流控、`OpenInputDesktop` / `SetThreadDesktop` 跟随安全桌面、直接复用本地 `win::{dda, input, windows}`（普通用户启动直接退出 2）。
+- [x] Task 5（系统服务方式 worker）：`rust/host-windows/src/win/{capture.rs, input.rs, windows.rs, uia.rs, lock.rs, platform.rs}` — 系统方式下输入经帮手（失败重试一次再回退本地）、管理员窗口四项操作经帮手、整桌面遇非 `Default` 桌面自动切帮手帧、单应用冻结并按 5 s 节流报 `covered / consent.exe`、远程解锁经帮手发送并立即清零密码缓冲、解锁中途管道断开不重放不记日志且回报已锁屏。
+- [x] Task 6（Ctrl+Alt+Del 与断开会话接回）：`favours.rs` 的 `check_sas` / `sas`（按完整路径加载 `%SystemRoot%\System32\sas.dll` 调 `SendSAS(FALSE)`）与 `check_reattach` / `reattach`（`other_user_at_console` 时严拒返 `"other user"`，`WTSConnectSessionW` 后 2 s 轮询 `WTSSessionInfoEx` 验证已锁屏，未锁则 `WTSDisconnectSession` 返 `"lock failed"`）；worker 遇 `SessionDisconnected` 先 `reattach` 后立即调 `LockWorkStation`；SAS 失败映射 `inputBlocked { by: "sas" }`，共用 Dart 文案 `这台电脑现在收不到 Ctrl+Alt+Del` 及单测通过。
+- [x] Task 7（登录前实例与 `spawn-host`）：`favours.rs` 的 `check_spawn_host` / `spawn_host`（仅接受 SYSTEM 且 `peer.pid == prelogin_pid`、`!occupied`、`args[0] != "secure-helper"`、并发上限 4、`DuplicateHandle` 进程与 stdio 句柄）；`rust/service/src/prelogin.rs` 与 `service` 只读 `--prelogin [--occupied]` 模式（`allowed_config` 穷举字段过滤、零写入机主数据根、关 IPC/同步/自动锁屏/outbox/终端/端口/自检升级、忽略 `RAPP_BIN_DIR` 与配置路径、`--occupied` 零帧拒连并返 `"other user"`）。
+- [x] Task 8（边界测试与 §18.2 审计）：`rust/svc-windows/tests/boundary.rs` 自动化守住三条边界规则（`only_elevate_rs_starts_processes_across_sessions`、`helper_server_has_no_file_network_or_process_calls`、`requests_carry_no_identity`）。
+
+### 代码量记录（§18.2 #10）
+
+- `rust/svc-windows/src/*.rs`：**4,350 行**（17 个源文件；无 HTTP 依赖，无额外服务框架 crate，仅复用工作区已有 `windows-sys`、`serde`、`serde_json`、`rapp-net`）。
+
+### §18.2 系统权限审计表（11 行）
+
+| # | 审计条目 | 结论 | 代码位置与验证 |
+|---|---|---|---|
+| 1 | SYSTEM 身份代码仅三处：`rapp-svc`、`rapp-host secure-helper`、登录前 `rapp-service --prelogin` 及其 `rapp-host` | holds | 全部 SYSTEM 启动仅在 `rust/svc-windows/src/service.rs:321`（`--prelogin`）、`rust/svc-windows/src/favours.rs:251`（`secure-helper`）、`rust/svc-windows/src/favours.rs:444`（`spawn_host`）；机主会话以普通用户令牌启动于 `rust/svc-windows/src/service.rs:290` |
+| 2 | `rapp-svc` 启动的程序仅来自自身版本目录、完整路径、不查 PATH | holds | `rust/svc-windows/src/elevate.rs:147-166`（`validate_sibling_exe` 仅允许同目录 `rapp-host.exe` / `rapp-service.exe` / `rapp-svc.exe`，禁止 `..`）；`start_as_user_in_job`（`:494`）与 `start_as_system_in_job`（`:561`）入口强制调用；单测 `start_refuses_a_path_outside_the_version_directory` |
+| 3 | 身份与登录会话只从管道对端取，不从消息取 | holds | `rust/svc-windows/src/peer.rs:186`（`peer_of`）；`rust/svc-windows/src/pipe.rs:260` 注入 `&Peer`；自动化测试 `requests_carry_no_identity`（`rust/svc-windows/tests/boundary.rs`）穷举所有 `Request` 变体确认无 `sid`/`user`/`session`/`path`/`exe` 键 |
+| 4 | 管道只许该连的人连 | holds | `rust/svc-windows/src/pipe.rs:43-64`（`Access` 显式保护 DACL + `FILE_FLAG_FIRST_PIPE_INSTANCE` + `PIPE_REJECT_REMOTE_CLIENTS`）；单测 `user_pipe_dacl_has_exactly_user_and_system`、`first_instance_flag_refuses_a_second_server`、`remote_clients_are_rejected_by_flag`；SYSTEM 跨用户测试 `another_user_cannot_connect`（`#[ignore]`，由 `scripts/test-windows-system.ps1` 运行） |
+| 5 | `spawn-host` 只接受 SYSTEM 登录前实例 | holds | `rust/svc-windows/src/favours.rs:99-121`（`check_spawn_host` 校验 `peer.is_system && prelogin_pid == Some(peer.pid)`）；单测 `spawn_host_table` |
+| 6 | 安装目录仅管理员和 SYSTEM 可写 | holds | `rust/svc-windows/src/guard.rs:159`（`align` 检查并修复属主与保护 DACL）；`rust/svc-windows/src/service.rs:627` 每次启动调用并记日志；单测 `guard_detects_user_writable_temp_directory_as_unaligned` 与 `guard_repairs_a_loosened_install_directory`（`#[ignore]`） |
+| 7 | 登录前实例不写机主数据根，不执行/加载数据根指到的程序 | holds | `rust/service/src/prelogin.rs:75`（`allowed_config` 穷举字段过滤）、`rust/service/src/lib.rs:338`（`start_prelogin_inner` 仅调 `Config::load_readonly` / `Identity::load_readonly`）；单测 `allowed_config_drops_everything_runnable`、`prelogin_writes_nothing`、`prelogin_ignores_bin_dir_and_config_paths` |
+| 8 | 系统方式下升级地址不能被机主程序改掉 | holds | `rust/svc-windows/src/settings.rs:95,444,514`（`UpdateUrl` 存于 `HKLM\Software\rapp`，仅 SYSTEM 与 Administrators 可写）；`allowed_config` 丢弃数据根 `service.json` 的 `update_url`（具体下载前缀校验随 G 段在线升级落地） |
+| 9 | 帮手只做采屏、发输入、四项窗口操作，无文件/网络/进程调用，普通用户退出 2 | holds | `rust/host-windows/src/helper/server.rs:416,732`；自动化测试 `helper_server_has_no_file_network_or_process_calls`（`rust/svc-windows/tests/boundary.rs`）与 `secure_helper_run_by_an_ordinary_user_exits_2`（`rust/host-windows/tests/helper_pipe.rs`） |
+| 10 | `rapp-svc` 代码量小 | holds | `rust/svc-windows/src/*.rs` 共 4,350 行，零新增第三方 crate |
+| 11 | §7.7 五条安全代价写入安装界面与 README | open（归 G / H 段） | 安装向导页与 README Windows 章节在 G / H 段补齐 |
+
+### 规格 §15.3 / §15.5 系统服务专属项验收状态
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 远程解锁（密码/PIN 经帮手内存传输，不落盘不记日志） | pass（代码与假帮手单测）；待提权实机 | `helper_dying_mid_unlock_reports_locked_and_logs_no_text` 通过；Win11 / Server 2022 10× 实机解锁待提权环境运行 |
+| 自动锁屏（`resident == system`） | pass（代码与单测） | `autolock::allowed(true, Some(Resident::System))` 为真，用户方式关闭 |
+| 锁屏、UAC 安全桌面画面与点击 | pass（代码与假帮手单测）；待提权实机 | `desktop_target_switches_to_helper_frames_and_back`、`app_target_freezes_and_reports_once_per_5_s` 全绿；实机 S1 回归待提权机器 |
+| 管理员身份窗口（输入与移动/缩放/关闭） | pass（代码与单测）；待提权实机 | 系统方式经帮手发送且 `blocked_by` 不再报 `elevated` |
+| Ctrl+Alt+Del（`SendSAS` 与拒绝文案） | pass（代码与单测）；待提权实机 | `sas_table` 全绿，`inputBlocked { by: "sas" }` → `这台电脑现在收不到 Ctrl+Alt+Del`（Flutter 单测通过） |
+| 远程桌面断开后接回控制台（`reattach`）与别人占用保护 | pass（代码与单测）；待提权+双账户实机 | `reattach_table` 全绿；`other_user_at_console` 严拒不踢人，接回后 2 s 验证锁屏 |
+| 开机无人登录前远程登录与自动接力 | pass（代码与单测）；待提权冷启动实机 | `want_table`、`spawn_host_table`、5 条 `prelogin` 集成测试全绿；冷启动/自动登录/网络盘数据根待提权实机验收 |
+
+### 需在具备管理员权限的测试机/VM 上执行的项（当前机器 W11-L 为标准非管理员账户）
+
+- [ ] 以管理员身份在测试机/VM 上运行 `scripts/test-windows-system.ps1` 验证全部 `#[ignore]` SYSTEM 集成测试（`another_user_cannot_connect`、`guard_repairs_a_loosened_install_directory`、`helper_request_from_another_program_of_the_owner_is_refused`、`lock_screen_frame_is_not_black`）。
+- [ ] 从 Mac 控制端完成 Tasks 5–7 人工实机验收（Win11 与 Server 2022 解锁 10×、错密码、UAC 整桌面点击与单应用遮挡提示、管理员 PowerShell 窗口四项操作、RDP 断开接回、他人在控制台零帧 `other user`、冷启动登录前接力），并按 §18.4 #3 扫描 `%ProgramData%\rapp\logs\` 与 `%LOCALAPPDATA%\rapp\logs\` 确认无测试密码和输入文本。
+
+
 

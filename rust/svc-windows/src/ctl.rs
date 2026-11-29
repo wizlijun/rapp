@@ -52,10 +52,16 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     let timeout = Duration::from_secs(10);
-    // Try system pipe first (for Phase F), fall back to per-user pipe.
-    let res = match client::request(&pipe_name(Mode::System, &sid), &req, timeout) {
-        Err(ClientError::NotListening) => client::request(&pipe_name(Mode::User, &sid), &req, timeout),
-        other => other,
+    // `claim-owner` targets only the system service pipe; other ops try system first, then user.
+    let res = if matches!(req, Request::ClaimOwner) {
+        client::request(&pipe_name(Mode::System, &sid), &req, timeout)
+    } else {
+        match client::request(&pipe_name(Mode::System, &sid), &req, timeout) {
+            Err(ClientError::NotListening) => {
+                client::request(&pipe_name(Mode::User, &sid), &req, timeout)
+            }
+            other => other,
+        }
     };
     match res {
         Ok(resp) => {
