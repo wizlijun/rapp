@@ -1901,3 +1901,48 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 ### 已知限制（传统控制台窗口 `conhost`）
 - 传统 `conhost` 窗口对部分高级终端特性（如真彩/复杂下划线、部分鼠标扩展、OSC 52 剪贴板及 `ESC[8;r;ct` 主动改窗大小）支持有限；无 Windows Terminal 环境下（如 Server 2022）终端会话读写、缩放跟随与清理功能正常，视觉体验以 Windows Terminal 为准。
 
+## Windows 版 D 段（被控端，用户方式）
+
+分支 `feat/windows-host`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-d-host-user.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §5.3、§6、§7.4（用户方式）、§8.1、§10.6、§15.3。
+
+### 已完成（自动化测试与边界检查全部通过）
+
+- [x] Tasks 1–2（跨平台纯 Rust 模块与单测）：`rust/host-windows/src/{keymap,ids,appid,classify,launchplan,compose,scale,scrollmap,cliptypes,roles}.rs`，31 条便携单测全绿（无 `cfg(windows)` / `windows::` / `unsafe`）。
+- [x] Tasks 3–10（Windows `Platform` 后端，`rust/host-windows/src/win/`）：
+  - `main.rs` + `win/mod.rs`：Per-Monitor-V2 DPI 感知（`SetProcessDpiAwarenessContext`）、COM MTA 初始化、`host_core::run`；非 Windows 输出 `rapp-host: 只支持 Windows` 退出 2。
+  - `win/displays.rs` & `win/platform.rs`：多显示器去镜像枚举、主屏置前、FNV-1a 32 显示器 id、四种不可用原因（`no display` / `session disconnected` / `not interactive`，`other user` 留给 F 段）。
+  - `win/windows.rs` & `win/apps.rs`：窗口前到后枚举（`DWMWA_EXTENDED_FRAME_BOUNDS`、去系统表面、UWP `ApplicationFrameHost.exe` 子 `CoreWindow` 反查、资源管理器仅 `CabinetWClass`）、版本资源 `FileDescription`/版本号、`App Paths` → 开始菜单 `.lnk` → `PATH` 查找、带 `CREATE_BREAKAWAY_FROM_JOB`（遇 `ERROR_ACCESS_DENIED` 重试）脱离作业启动外部 app。
+  - `win/d3d.rs`、`win/dda.rs`、`win/wgc.rs`、`win/capture.rs`：D3D11 硬件适配器优先 + WARP 兜底、8-bit BGRA 桌面复制（含屏幕旋转回正与 1 s 内 5 次自动重建）、逐窗口 Windows.Graphics.Capture（关光标、关黄边框、按需开/2 s 自动关 DDA 菜单与提示裁切、后到前合成 + 面积平均缩放）。
+  - `win/input.rs` & `win/ime.rs`：`SendInput` 绝对虚拟桌面坐标、物理扫描码、修饰键同步、UTF-16 跨 20 码元分片代理对缓冲、`PROCESS_QUERY_LIMITED_INFORMATION` + `TokenIntegrityLevel`/`TokenElevation` 管理员窗口预检（用户方式报 `inputBlocked` `by = "elevated"`）、英文布局切换与 `IMC_SETOPENSTATUS` 兜底（绝不安装新布局）。
+  - `win/clipboard.rs`：5×20 ms 打开重试、`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory == 0` / `CanUploadToCloudClipboard == 0` 隐私屏蔽、文本/PNG/DIB↔PNG/`CF_HDROP`/HTML Format/RTF 读写与快照恢复（绝不打印剪贴板内容）。
+  - `win/uia.rs`、`win/ocr.rs`、`win/lock.rs`：独立 COM MTA 线程 UI Automation 焦点链（遵守 `QueryDeadline`、最多 40 层、只读矩形/类型/密码属性）、`Windows.Media.Ocr`（`zh-Hans` + `en` 缺一即 `Parts.text = None`）、`WTSSessionInfoEx` 锁屏检测、`OpenInputDesktop` 非 `Default` 安全桌面冻结画面与 `consent.exe` 遮挡回报、`LockWorkStation`、`SetThreadExecutionState` 保持唤醒。
+  - 实机 `rapp-host-windows.exe version --json` / `check --json` / `list-apps --json` 均返回合法 JSON 且退出 0。
+- [x] Task 11（`rapp-service`、`rapp-hub`、`rapp-svc-windows` 与配置参考）：Windows 权限保留 `applications` / `error`、能力报 `desktop: true` 与 `applications`；新增 `--resident <system|user>` 与 `--prelogin`（仅传入时在 `list_apps` 和本地 `status` 输出，macOS/Linux 零新增键；`prelogin` 固定能力；Windows 用户方式下 `autolock` 视为关）；`hub` `apps_event` 转发 `resident` / `prelogin`；`svc-windows` `service_args` 传 `--resident` 与 `--prelogin`；同步更新 `docs/superpowers/specs/2026-11-13-rapp-config-reference.md`。
+- [x] Task 12（共用 Dart 文案与测试）：`gui/lib/permissions.dart`（四种 Windows 原因文案、未知原文直出、`missingPermissions` 对 Windows 返回空）、`gui/lib/access_log.dart`、`gui/lib/ui/{main_state,stage,unlock,window_menu,devices_tab,overview_model,overview}.dart`、`gui/lib/pages/local_section.dart`（Windows 本机页显示常驻方式与显示器状态、用户方式隐藏自动锁屏开关、桌面菜单 Windows 专属「发送 Ctrl+Alt+Del」、解锁框「密码或 PIN」、用户方式锁屏无解锁框、`consent.exe` 遮挡引导、登录前卡片文案）；`flutter analyze` 0 问题，新增 `gui/test/windows_host_wordings_test.dart` 及回归套件全绿。
+- [x] Task 13（打包与边界测试）：`scripts/stage-windows.ps1` 纳入 `rapp-host-windows` 打包为 `rapp-host.exe` 并自检 `rapp-host.exe version --json`；`rust/host-windows/tests/boundary.rs` 守住全部三条边界规则（§5.3）。
+
+### 规格 §15.3 验收矩阵（用户方式，跳过“只有系统服务方式有”的行）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| `version` / `check` / `list-apps` / `serve` 命令行与 JSON 事件 | pass | 实机 CLI 已核对；`host-core` 统一输出协议 v16 事件 |
+| 权限检查（四种“出不了画面”的原因） | pass（代码与单测） | 正常交互桌面 `screen_recording: true`；无显示器与断开 RDP 待专项机器复核 |
+| 整桌面与单应用采集（DDA + 逐窗口 WGC + 合成缩放 + 无光标 + 无黄边） | pass（代码与单测） | 边界与编译单测全绿；待交互桌面 + Mac 实机目视与 4K 30fps CPU 实测 |
+| 鼠标、滚轮、按键、Unicode 文本输入与代理对跨片、结束松键 | pass（代码与单测） | `PIXELS_PER_NOTCH = 48.0` 起始值待交互桌面连 Mac 校准 |
+| 保持英文输入法与输入法切换 | pass（代码与单测） | 微软拼音/搜狗/微信输入法待交互桌面实测 |
+| 点穿保护（`covered`）、关掉遮挡（`dismissCover`）、`appOpened` | pass（代码与单测） | `NEVER_CLOSE` 与 `consent.exe` UAC 遮挡均已覆盖单测 |
+| 焦点面板（UIA）、密码框提示（`secureFocus`）、状态规则、OCR | pass（代码与单测） | 40 层/超时/只读隐私边界已测；真实编辑框与密码框待交互桌面手测 |
+| 剪贴板同步（文字、图片、文件、HTML、RTF）与粘贴、传输 | pass（实机单测） | 本机实测文字/HTML 往返与快照还原通过；另进程占用超时与多格式待 Mac 互连复核 |
+| 锁屏状态、手动 `lock`、会话保持唤醒 | pass（单测） | `stay_awake` 实机通过；用户方式不弹解锁框、隐藏自动锁屏开关 |
+| 管理员身份窗口（用户方式） | pass（代码与单测） | 预检 `TokenIntegrityLevel`/`TokenElevation`，返回 `inputBlocked` `by = "elevated"`，画面照出 |
+| UAC 安全桌面（用户方式） | pass（代码与单测） | 冻结最后一帧，回报 `covered`（`consent.exe` / `系统确认（UAC）`） |
+| 菜单栏镜像 / 远程解锁 / 自动锁屏 / 登录前 / Ctrl+Alt+Del 实发 | 有限制 | 菜单栏非目标；其余四项仅系统服务方式支持（归 F 段） |
+
+### 需人工在交互桌面（`WinSta0\Default`）与 Mac 互连复核的实机项
+
+- [ ] **Task 4 应用与窗口分类校准**：在交互桌面运行 Chrome、VS Code、Notepad、资源管理器、计算器（Store 应用）、Office，核对 `list-apps` 名称与各窗口 `WindowKind` 分类，校准结果回填此节。
+- [ ] **Task 5–6 采集与恢复**：真实 Mac 连 Windows 整桌面与多窗口应用（1/3/10 窗），检查被遮挡窗口完整绘出、无鼠标指针、无黄边框、菜单/下拉框 100 ms 内出现、切换分辨率 1 s 内自动恢复、4K 30fps CPU < 40% 单核。
+- [ ] **Task 7–10 交互与锁屏/UAC**：1000 字中英+emoji 连发 20 轮、抢前台 50/50、滚轮「滚一屏对一屏」校准 `PIXELS_PER_NOTCH`、提权窗口弹出 `elevated` 提示、UAC 框冻结画面并弹出 `consent.exe` 提示、`rapp-host lock --json` 实锁与本机解锁后 1 s 恢复。
+- [ ] **Linux `applications` 既有发现（记给 Linux 会话，按规格 §6.1 本次未改）**：`rust/service/src/workers.rs` 中 `linux` 分支在非 Linux 构建时丢弃 `applications` 字段，保持原样未改动。
+
+
