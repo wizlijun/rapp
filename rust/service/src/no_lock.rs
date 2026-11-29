@@ -355,10 +355,27 @@ mod tests {
 
     type Made = std::future::Ready<Option<Result<tokio::process::Command, String>>>;
 
+    #[cfg(unix)]
     fn sh(script: &'static str) -> impl Fn() -> Made {
         move || {
             let mut c = tokio::process::Command::new("sh");
             c.args(["-c", script]);
+            std::future::ready(Some(Ok(c)))
+        }
+    }
+
+    #[cfg(windows)]
+    fn sh(script: &'static str) -> impl Fn() -> Made {
+        move || {
+            let cmd = match script {
+                "cat >/dev/null" => "more",
+                "echo boom >&2; exit 3" => "echo boom>&2 & exit /b 3",
+                "sleep 0.05; exit 1" => "ping -n 1 127.0.0.1 >nul & exit /b 1",
+                "exit 2" => "exit /b 2",
+                other => other,
+            };
+            let mut c = rapp_net::proc::tokio_command("cmd.exe");
+            c.args(["/C", cmd]);
             std::future::ready(Some(Ok(c)))
         }
     }
