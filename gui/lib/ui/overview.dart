@@ -438,6 +438,11 @@ class _Column extends StatelessWidget {
                 ),
               ),
             ]),
+            if (col.prelogin)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(preloginCardText, style: small?.copyWith(color: t.muted)),
+              ),
             LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
             NoLockCard(
               id: id ?? 'local',

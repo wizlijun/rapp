@@ -50,9 +50,9 @@ $programs = @(
     @{ Package = 'rapp-client-core'; Built = 'rapp-session.exe';  Staged = 'rapp-session.exe' },
     @{ Package = 'rapp-cli';         Built = 'rapp-cli.exe';      Staged = 'rapp-cli.exe' },
     @{ Package = 'rapp-term';        Built = 'rapp-term.exe';     Staged = 'rapp-term.exe' },
-    @{ Package = 'rapp-svc-windows'; Built = 'rapp-svc.exe';      Staged = 'rapp-svc.exe' }
+    @{ Package = 'rapp-svc-windows';  Built = 'rapp-svc.exe';          Staged = 'rapp-svc.exe' },
+    @{ Package = 'rapp-host-windows'; Built = 'rapp-host-windows.exe'; Staged = 'rapp-host.exe' }
     # Not staged yet:
-    # @{ Package = 'rapp-host-windows'; Built = 'rapp-host-windows.exe'; Staged = 'rapp-host.exe' }  # phase D
     # @{ Package = 'rapp-speech-linux'; Built = 'rapp-speech.exe';       Staged = 'rapp-speech.exe' }  # phase H
 )
 
@@ -149,6 +149,10 @@ if ($LASTEXITCODE -ne 0 -or $said -ne "rapp $version") { $bad += "rapp-cli.exe -
 $termSaid = (& (Join-Path $appDir 'rapp-term.exe') version --json | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or ($termSaid -notmatch "`"version`":`"$([regex]::Escape($version))`"")) {
     $bad += "rapp-term.exe version --json said '$termSaid', expected version $version"
+}
+$hostSaid = (& (Join-Path $appDir 'rapp-host.exe') version --json | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or ($hostSaid -notmatch "`"version`":`"$([regex]::Escape($version))`"") -or ($hostSaid -notmatch "`"platform`":`"windows`"")) {
+    $bad += "rapp-host.exe version --json said '$hostSaid', expected version $version and platform windows"
 }
 $current = [System.IO.File]::ReadAllText((Join-Path $Out 'current'))
 if ($current -ne $appName) { $bad += "current holds '$current', expected '$appName'" }

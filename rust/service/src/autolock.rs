@@ -14,8 +14,16 @@ pub fn counted(app: &str, side: bool) -> bool {
     !side && !app.starts_with("term:")
 }
 
-/// Auto-lock is on and 不锁屏 is off.
+/// On Windows, auto-lock is only active when installed as a system service (spec §6.9).
+pub(crate) fn allowed(windows: bool, resident: Option<crate::supervise::Resident>) -> bool {
+    !windows || resident == Some(crate::supervise::Resident::System)
+}
+
+/// Auto-lock is on and 不锁屏 is off (and permitted by resident mode on Windows).
 fn armed(state: &State) -> bool {
+    if !allowed(cfg!(windows), state.resident) {
+        return false;
+    }
     let cfg = state.cfg.lock().unwrap();
     cfg.auto_lock() && !cfg.no_lock()
 }
@@ -66,5 +74,15 @@ mod tests {
         }
         assert!(!counted("term:abc", false));
         assert!(!counted("com.apple.TextEdit", true));
+    }
+
+    #[test]
+    fn autolock_is_off_in_user_mode_on_windows() {
+        use crate::supervise::Resident;
+        assert!(!allowed(true, None));
+        assert!(!allowed(true, Some(Resident::User)));
+        assert!(allowed(true, Some(Resident::System)));
+        assert!(allowed(false, None));
+        assert!(allowed(false, Some(Resident::User)));
     }
 }

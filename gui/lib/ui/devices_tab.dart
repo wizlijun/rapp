@@ -303,10 +303,15 @@ class _DevicesTabState extends State<DevicesTab> {
           padding: const EdgeInsets.only(top: 6),
           child: Text(remoteHint(name, missing), style: TextStyle(color: t.accent)),
         ),
-      if (apps?.permissions?['platform'] == 'linux' && apps?.permissions?['error'] is String)
+      if (hostPermissionError(apps?.permissions) case final permErr?)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text(apps!.permissions!['error'] as String, style: TextStyle(color: t.accent)),
+          child: Text(permErr, style: TextStyle(color: t.accent)),
+        ),
+      if (apps?.prelogin == true)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(preloginCardText, style: TextStyle(color: t.muted)),
         ),
       const SizedBox(height: 8),
       if (apps != null && apps.apps.isEmpty)

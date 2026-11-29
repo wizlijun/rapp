@@ -59,6 +59,8 @@ async fn main() {
         map_ports: rapp_service::MAP_PORTS,
         own_ports: true,
         load: Some(LoadOpts::system()),
+        resident: args.resident,
+        prelogin: args.prelogin,
         #[cfg(unix)]
         update: std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system),
         // phase G turns this on (spec §12.3)

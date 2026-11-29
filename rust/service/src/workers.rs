@@ -94,9 +94,27 @@ fn reply_capable(terminal: bool) -> bool {
 /// Installed capabilities, independent of whether a particular session is enabled.
 /// Linux can serve terminals and ports without a graphical host worker.
 pub fn capabilities(state: &State) -> Value {
+    capabilities_from(
+        host_bin(state).is_ok(),
+        rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
+        &state.permissions.lock().unwrap(),
+        state.prelogin,
+    )
+}
+
+fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
+    if prelogin {
+        return json!({
+            "graphical": true,
+            "desktop": true,
+            "applications": false,
+            "terminal": false,
+            "ports": false,
+        });
+    }
     let mut caps = json!({
-        "graphical": host_bin(state).is_ok(),
-        "terminal": rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
+        "graphical": graphical,
+        "terminal": terminal,
         "ports": true,
     });
     // Only where it works: a missing bit means no.
@@ -105,9 +123,13 @@ pub fn capabilities(state: &State) -> Value {
     }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
-    if state.permissions.lock().unwrap()["platform"] == "linux" {
+    #[allow(clippy::if_same_then_else)]
+    if perms["platform"] == "linux" {
         caps["desktop"] = json!(true);
-        caps["applications"] = json!(state.permissions.lock().unwrap()["applications"] == true);
+        caps["applications"] = json!(perms["applications"] == true);
+    } else if perms["platform"] == "windows" {
+        caps["desktop"] = json!(true);
+        caps["applications"] = json!(perms["applications"] == true);
     }
     caps
 }
@@ -170,6 +192,14 @@ fn permissions(v: &Value) -> Value {
             p["applications"] = json!(apps);
         }
         if let Some(error) = v["error"].as_str() { p["error"] = json!(error); }
+    } else if v["platform"] == "windows" {
+        p["platform"] = json!("windows");
+        if let Some(apps) = v["applications"].as_bool() {
+            p["applications"] = json!(apps);
+        }
+        if let Some(error) = v["error"].as_str() {
+            p["error"] = json!(error);
+        }
     }
     p
 }
@@ -472,5 +502,84 @@ mod os_tests {
         assert_eq!(yes["applications"], json!(true));
         let no = permissions(&json!({"screen_recording": true, "accessibility": true, "platform": "linux", "applications": false}));
         assert_eq!(no["applications"], json!(false));
+    }
+
+    #[test]
+    fn windows_permissions_keep_applications() {
+        use super::permissions;
+        use serde_json::json;
+        let ok = permissions(&json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": true,
+        }));
+        assert_eq!(ok, json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": true,
+        }));
+        let err = permissions(&json!({
+            "screen_recording": false,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": false,
+            "error": "no display",
+        }));
+        assert_eq!(err, json!({
+            "screen_recording": false,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": false,
+            "error": "no display",
+        }));
+    }
+
+    #[test]
+    fn windows_capabilities_report_desktop_and_applications() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let perms = json!({"platform": "windows", "applications": true});
+        let caps = capabilities_from(true, true, &perms, false);
+        assert_eq!(caps["graphical"], json!(true));
+        assert_eq!(caps["desktop"], json!(true));
+        assert_eq!(caps["applications"], json!(true));
+        assert_eq!(caps["terminal"], json!(true));
+        assert_eq!(caps["ports"], json!(true));
+    }
+
+    #[test]
+    fn linux_arm_is_unchanged() {
+        use super::{capabilities_from, permissions};
+        use serde_json::json;
+        let p = permissions(&json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "linux",
+            "applications": true,
+            "error": "no display",
+        }));
+        assert_eq!(p["platform"], json!("linux"));
+        assert_eq!(p["error"], json!("no display"));
+        assert_eq!(p.get("applications").is_some(), cfg!(target_os = "linux"));
+        let caps = capabilities_from(true, false, &p, false);
+        assert_eq!(caps["desktop"], json!(true));
+        assert_eq!(caps["applications"], json!(cfg!(target_os = "linux")));
+    }
+
+    #[test]
+    fn prelogin_capabilities_are_fixed() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let perms = json!({"platform": "windows", "applications": true});
+        let caps = capabilities_from(true, true, &perms, true);
+        assert_eq!(caps, json!({
+            "graphical": true,
+            "desktop": true,
+            "applications": false,
+            "terminal": false,
+            "ports": false,
+        }));
     }
 }

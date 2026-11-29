@@ -43,9 +43,21 @@ pub fn pipe_name(mode: Mode, user_sid: &str) -> String {
 }
 
 /// Arguments passed when supervising `rapp-service.exe`.
-/// Phase D adds `--resident <system|user>` and Phase F adds `--prelogin` here in one place.
-pub fn service_args(_mode: Mode, _prelogin: bool) -> Vec<String> {
-    vec!["--supervised".to_string()]
+/// Passes `--supervised`, `--resident <system|user>`, and `--prelogin` when `prelogin` is true.
+pub fn service_args(mode: Mode, prelogin: bool) -> Vec<String> {
+    let resident = match mode {
+        Mode::User => "user",
+        Mode::System => "system",
+    };
+    let mut args = vec![
+        "--supervised".to_string(),
+        "--resident".to_string(),
+        resident.to_string(),
+    ];
+    if prelogin {
+        args.push("--prelogin".to_string());
+    }
+    args
 }
 
 #[cfg(test)]
@@ -67,7 +79,12 @@ mod tests {
     }
 
     #[test]
-    fn service_args_is_supervised() {
-        assert_eq!(service_args(Mode::User, false), vec!["--supervised"]);
+    fn service_args_include_resident_and_prelogin() {
+        assert_eq!(service_args(Mode::User, false), vec!["--supervised", "--resident", "user"]);
+        assert_eq!(service_args(Mode::System, false), vec!["--supervised", "--resident", "system"]);
+        assert_eq!(
+            service_args(Mode::System, true),
+            vec!["--supervised", "--resident", "system", "--prelogin"]
+        );
     }
 }

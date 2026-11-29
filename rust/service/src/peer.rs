@@ -182,10 +182,22 @@ pub async fn serve_request(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Resul
 
 /// The `list_apps` reply: the apps, A's missing permissions (newer macOS hosts only), what this
 /// device can serve, what system it is and its rApp version (both shown on its column in B's overview).
-fn list_apps_reply(apps: Value, perms: Option<Value>, caps: Value) -> Value {
+fn list_apps_reply(
+    apps: Value,
+    perms: Option<Value>,
+    caps: Value,
+    resident: Option<crate::supervise::Resident>,
+    prelogin: bool,
+) -> Value {
     let mut r = json!({"apps": apps, "capabilities": caps, "os": workers::os_name(), "version": env!("CARGO_PKG_VERSION")});
     if let Some(perms) = perms {
         r["permissions"] = perms;
+    }
+    if let Some(resident) = resident {
+        r["resident"] = json!(resident.as_str());
+    }
+    if prelogin {
+        r["prelogin"] = json!(true);
     }
     ok(r)
 }
@@ -197,7 +209,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
     match serde_json::from_value(v) {
         Ok(Op::ListApps) => {
             let r = match workers::list_apps(state).await {
-                Ok((apps, perms)) => list_apps_reply(apps, perms, workers::capabilities(state)),
+                Ok((apps, perms)) => list_apps_reply(apps, perms, workers::capabilities(state), state.resident, state.prelogin),
                 Err(e) => err(&e.to_string()),
             };
             log_request(state, &peer, json!({"op": "list_apps"}), &r);
@@ -384,13 +396,18 @@ mod list_apps_tests {
 
     #[test]
     fn list_apps_reply_carries_version() {
-        let r = list_apps_reply(json!([]), None, json!({"graphical": true}));
+        let r = list_apps_reply(json!([]), None, json!({"graphical": true}), None, false);
         assert_eq!(r["version"], env!("CARGO_PKG_VERSION"));
         assert!(r.get("permissions").is_none());
+        assert!(r.get("resident").is_none());
+        assert!(r.get("prelogin").is_none());
         assert_eq!(r["capabilities"]["graphical"], true);
         assert_eq!(r["os"], crate::workers::os_name());
-        let r = list_apps_reply(json!([]), Some(json!({"accessibility": true})), json!({}));
+        let r = list_apps_reply(json!([]), Some(json!({"accessibility": true})), json!({}), None, false);
         assert_eq!(r["permissions"]["accessibility"], true);
         assert_eq!(r["version"], env!("CARGO_PKG_VERSION"));
+        let r = list_apps_reply(json!([]), None, json!({}), Some(crate::supervise::Resident::User), true);
+        assert_eq!(r["resident"], "user");
+        assert_eq!(r["prelogin"], true);
     }
 }

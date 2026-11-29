@@ -165,11 +165,19 @@ class HostNotice {
 /// How long a host notice stays unless acted on or closed.
 const hostNoticeFor = Duration(seconds: 15);
 
-String coveredText(String name) => 'A 上「$name」的弹窗挡住了点击';
+String coveredText(String name, {String? bundle}) {
+  final base = 'A 上「$name」的弹窗挡住了点击';
+  return bundle == 'consent.exe' ? '$base，请打开桌面会话处理' : base;
+}
 String openedText(String name) => 'A 上打开了「$name」';
 
 const desktopLockText = '远程电脑已锁屏；输入系统密码解锁';
 const childLockText = '远程电脑已锁屏；请在主窗口输入系统密码解锁';
+const userModeLockText = '这台电脑没装系统服务，要在本机解锁';
+const preloginCardText = '未登录，只能打开桌面';
+const elevatedBlockedHint = '这个窗口以管理员身份运行，这台电脑没装系统服务，不能远程操作';
+const ctrlAltDelKeyCode = 0x75;
+const ctrlAltDelModifiers = 0x40000 | 0x80000;
 
 /// A load whose last line came longer ago than this is left out, as if there were none (device-load §7: no stale
 /// numbers). Timed by this GUI's clock when the line arrived, never by the snapshot's `at` (the device's clock).
@@ -2441,7 +2449,7 @@ class MainState extends ChangeNotifier {
     }
     if (e is CoveredEvent) {
       final name = e.name.isEmpty ? e.bundle : e.name;
-      _notify(r, HostNotice.covered(coveredText(name), coverId: e.id, dismissable: e.dismissable,
+      _notify(r, HostNotice.covered(coveredText(name, bundle: e.bundle), coverId: e.id, dismissable: e.dismissable,
           desktop: !isDesktopApp(r.app)));
       notifyListeners();
       return;
@@ -2477,6 +2485,7 @@ class MainState extends ChangeNotifier {
       }
       if (!e.locked) _autoUnconfirmed.remove(r.id);
       if (_unlockSeen.add(e.sid) && _countsForUnlock(r.app) && e.locked &&
+          deviceResident(r.id) != 'user' &&
           !_manualLock.contains(r.id) && !_unlockBusy.containsKey(r.id)) {
         final start = _starts[e.sid];
         if (start != null) unawaited(_autoUnlock(r, start, _lockEpoch[e.sid]!));
@@ -4661,10 +4670,36 @@ class MainState extends ChangeNotifier {
         d.main ? '桌面' : '桌面 · 屏幕 ${i + 1}', quiet: true));
   }
 
+  DeviceOs deviceOs(String id) {
+    final fromApps = probes[id]?.apps?.os;
+    if (fromApps != null) return parseOs(fromApps);
+    final fromHost = hub?.hosts.where((h) => h.id == id).firstOrNull?.os;
+    return parseOs(fromHost);
+  }
+
+  String? deviceResident(String id) => probes[id]?.apps?.resident;
+
+  bool devicePrelogin(String id) => probes[id]?.apps?.prelogin == true;
+
+  /// Windows desktop sessions offer 「发送 Ctrl+Alt+Del」 in the top bar's session menu (spec §7.5).
+  bool get canSendCtrlAltDel {
+    final r = currentRecord;
+    return r != null && r.phase == Phase.live && !r.ending && isDesktopApp(r.app) && deviceOs(r.id) == DeviceOs.windows;
+  }
+
+  /// Sends ⌃ + ⌥ + Forward Delete (`0x75`) to the active Windows desktop session.
+  void sendCtrlAltDel() {
+    if (!canSendCtrlAltDel) return;
+    final sid = currentRecord?.sid;
+    if (sid == null || port == null) return;
+    port!.key(sid, ctrlAltDelKeyCode, ctrlAltDelModifiers);
+  }
+
   LockBanner? get lockBanner {
     final r = currentRecord;
     // Terminals never report lock state, so every session that gets here can take the password.
     if (r == null || r.phase != Phase.live || r.ending || remote[r.sid]?.screenLocked != true) return null;
+    if (deviceResident(r.id) == 'user') return const LockBanner(userModeLockText, '');
     return const LockBanner(desktopLockText, '输入系统密码');
   }
 
@@ -5930,7 +5965,11 @@ class _Waiting {
 const blockedHintFor = Duration(seconds: 1);
 
 /// 「远端正在被 X 操作」 (same words as the host's notice); an unnamed device is 「另一台设备」.
-String inputBlockedHint(String by) => by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
+/// On Windows user-mode hosts, `elevated` is a reserved sentinel for an admin target window (spec §6.6).
+String inputBlockedHint(String by) {
+  if (by == 'elevated') return elevatedBlockedHint;
+  return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
+}
 
 /// One start of a hub session in this launch; equal only to itself.
 class _Start {
