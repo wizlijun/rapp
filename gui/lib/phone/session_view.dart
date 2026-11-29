@@ -67,23 +67,29 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       resizeToAvoidBottomInset: false, // the keyboard covers, it never squeezes (F12)
       backgroundColor: t.bg,
       body: ListenableBuilder(
-        listenable: Listenable.merge([_s, _nav, _s.currentRemote?.composer]),
+        listenable: Listenable.merge([_s, _nav]),
         builder: (context, _) {
           final key = _s.currentKey;
           if (_rawKey != key) {
             _rawKey = key;
             _raw = false;
           }
-          final model = _termModel();
-          // 直打 types into the terminal: show it, not the reading view (which has nothing to type into).
-          final direct = _s.currentRemote?.composer.direct ?? false;
-          if (direct && !_wasDirect && model != null) _raw = true;
-          _wasDirect = direct;
-          return PhonePage(
-            onBack: _nav.home,
-            keepHomeBar: true,
-            trailing: model == null ? null : _rawToggle(t),
-            child: _body(context, t, model),
+          // Subscribed here, in the builder, so it follows the session when it is replaced (a reconnect).
+          return ListenableBuilder(
+            listenable: Listenable.merge([_s.currentRemote?.composer]),
+            builder: (context, _) {
+              final model = _termModel();
+              // 直打 types into the terminal: show it, not the reading view (which has nothing to type into).
+              final direct = _s.currentRemote?.composer.direct ?? false;
+              if (direct && !_wasDirect && model != null) _raw = true;
+              _wasDirect = direct;
+              return PhonePage(
+                onBack: _nav.home,
+                keepHomeBar: true,
+                trailing: model == null ? null : _rawToggle(t),
+                child: _body(context, t, model),
+              );
+            },
           );
         },
       ),

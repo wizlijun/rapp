@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
+import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/panel_place.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
-import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -517,6 +517,24 @@ void main() {
         lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])]));
     await t.pump();
     expect(t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0, 0);
+  });
+
+  testWidgets('with the cursor on the last row, paging back keeps the grid and the rows seen above the keyboard', (t) async {
+    model.apply(TermScreen(
+        pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: true, alt: false, full: true, more: false,
+        hist: 200, limit: 2000, lines: [for (var i = 0; i < 24; i++) (i, 'row $i')]));
+    await show(t, keyboard: 300);
+    final ch = painter(t).metrics.cellH;
+    final seen = ((480 - 300) / ch).floor();
+    expect(session.termPage!(true), isTrue);
+    final o1 = model.offset;
+    expect(o1, seen - 1, reason: 'a page is the rows above the keyboard, less one');
+    await t.pump();
+    expect(session.termPage!(true), isTrue);
+    expect(model.offset, o1 * 2, reason: 'still growing: the grid did not slide off');
+    await t.pump();
+    final top = t.getTopLeft(find.byKey(const Key('term-grid'))).dy - t.getTopLeft(find.byType(TermStage)).dy;
+    expect(top + 24 * ch, greaterThanOrEqualTo(480 - 300 - 1e-6), reason: 'the grid still reaches the keyboard edge');
   });
 
   testWidgets('termPage pages only the rows seen above the floating input block', (t) async {
