@@ -4,7 +4,7 @@ import 'dart:ui' show Size;
 
 import 'package:window_manager/window_manager.dart';
 
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 
 abstract class FullscreenControl {
   Future<bool> isFullScreen();
@@ -40,13 +40,13 @@ class WindowManagerFullscreen with WindowListener implements FullscreenControl {
   Future<void> setFullScreen(bool on) => windowManager.setFullScreen(on);
 }
 
-/// iOS: the app is always the whole screen; fullscreen hides the status bar, lets the home indicator fade, and
+/// iOS and Android: the app is always the whole screen; fullscreen hides the status bar, lets the home indicator fade, and
 /// MainWindow lets the stage run under them (the `fullscreen` method, RappViewController). The state lives here:
 /// nothing on iOS changes it behind the app's back.
-class IosFullscreen implements FullscreenControl {
-  IosFullscreen([IosChannel? channel]) : _channel = channel ?? iosChannel;
+class MobileFullscreen implements FullscreenControl {
+  MobileFullscreen([MobileChannel? channel]) : _channel = channel ?? mobileChannel;
 
-  final IosChannel _channel;
+  final MobileChannel _channel;
   final _changes = StreamController<bool>.broadcast();
   bool _on = false;
 

@@ -121,4 +121,77 @@ manifest_ok() {
 check "manifest is valid json with escaped notes" manifest_ok
 check "control chars are escaped" eq "$(json_escape $'a\001b')" 'a\u0001b'
 
+A64=$(printf 'a%.0s' $(seq 64)); B64=$(printf 'b%.0s' $(seq 64))
+manifest_android() {
+    local f=$T/a.json
+    write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z https://x/rapp-0.5.0-android-arm64.apk "$B64" 456
+    plutil -convert xml1 -o /dev/null "$f" &&
+        [ "$(plutil -extract assets.macos-arm64.size raw -o - "$f")" = 123 ] &&
+        [ "$(plutil -extract assets.android-arm64.url raw -o - "$f")" = https://x/rapp-0.5.0-android-arm64.apk ] &&
+        [ "$(plutil -extract assets.android-arm64.sha256 raw -o - "$f")" = "$B64" ] &&
+        [ "$(plutil -extract assets.android-arm64.size raw -o - "$f")" = 456 ]
+}
+check "manifest carries android-arm64 when given" manifest_android
+manifest_no_android() {
+    local f=$T/n.json
+    write_manifest "$f" 0.5.0 https://x/r.zip "$A64" 123 "" 2026-11-20T08:00:00Z
+    cmp -s "$f" - <<EXPECT
+{
+  "version": "0.5.0",
+  "published_at": "2026-11-20T08:00:00Z",
+  "notes": "",
+  "assets": {
+    "macos-arm64": {
+      "url": "https://x/r.zip",
+      "sha256": "$A64",
+      "size": 123
+    }
+  }
+}
+EXPECT
+}
+check "manifest without apk args is byte-for-byte what it was" manifest_no_android
+mkdir -p "$T/apk"; printf x >"$T/apk/rapp-0.5.0-android-arm64.apk"; : >"$T/apk/rapp-0.5.1-android-arm64.apk"
+printf x >"$T/apk/app-release.apk"
+check "apk name and content ok" apk_asset_check "$T/apk/rapp-0.5.0-android-arm64.apk" 0.5.0
+check "apk of another version refused" not apk_asset_check "$T/apk/rapp-0.5.0-android-arm64.apk" 0.5.1
+check "empty apk refused" not apk_asset_check "$T/apk/rapp-0.5.1-android-arm64.apk" 0.5.1
+check "apk of another name refused" not apk_asset_check "$T/apk/app-release.apk" 0.5.0
+BADGE="package: name='com.rapphub.rapp' versionCode='127' versionName='0.15.71' platformBuildVersionName='16' compileSdkVersion='36'"
+check "badging matches pubspec" apk_badging_check "$BADGE" 0.15.71 127
+check "badging versionName mismatch refused" not apk_badging_check "$BADGE" 0.0.1 127
+check "badging versionCode mismatch refused" not apk_badging_check "$BADGE" 0.15.71 9001
+apk_copied_before_wipe() {
+    local copy badge wipe
+    copy=$(/usr/bin/grep -n 'APK_STASH' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    badge=$(/usr/bin/grep -n 'apk_badging_check' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    wipe=$(/usr/bin/grep -n 'rm -rf "\$DIST"' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    [ -n "$copy" ] && [ -n "$badge" ] && [ -n "$wipe" ] && [ "$copy" -lt "$wipe" ] && [ "$badge" -lt "$wipe" ]
+}
+check "package-macos stashes and checks the apk before wiping dist" apk_copied_before_wipe
+apk_checks_guarded() {
+    awk '
+        /^[[:space:]]*if / { d++; if (!g && /APK_ARG|APK_STASH/) g = d }
+        /APK_STASH/ && !g { print "unguarded APK_STASH, line " NR > "/dev/stderr"; bad = 1 }
+        /^[[:space:]]*fi([[:space:];]|$)/ { if (g == d) g = 0; d-- }
+        END { exit bad }
+    ' scripts/package-macos.sh
+}
+check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
+check "package-macos stops when aapt2 is missing" /usr/bin/grep -q '\[ -x "\$AAPT2" \].*找不到 aapt2' scripts/package-macos.sh
+aapt2_checked_before_use() {
+    local chk use
+    chk=$(/usr/bin/grep -n '找不到 aapt2' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    use=$(/usr/bin/grep -n 'dump badging' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    [ -n "$chk" ] && [ -n "$use" ] && [ "$chk" -lt "$use" ]
+}
+check "aapt2 is checked before it runs" aapt2_checked_before_use
+apk_restore_wired() {
+    /usr/bin/grep -q 'trap apk_restore EXIT' scripts/package-macos.sh &&
+        [ "$(/usr/bin/grep -n 'trap apk_restore EXIT' scripts/package-macos.sh | head -1 | cut -d: -f1)" -lt "$(/usr/bin/grep -n 'rm -rf "\$DIST"' scripts/package-macos.sh | head -1 | cut -d: -f1)" ]
+}
+check "a failed run after the wipe puts the stashed apk back (trap set before the wipe)" apk_restore_wired
+check "publish line prints APK_OUT" /usr/bin/grep -q 'publish: .*\$APK_OUT' scripts/package-macos.sh
+check "APK_OUT names the android apk" /usr/bin/grep -q 'APK_OUT=.*android-arm64\.apk' scripts/package-macos.sh
+
 echo "ALL OK"

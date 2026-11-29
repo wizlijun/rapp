@@ -1008,9 +1008,11 @@ void main() {
       }
     });
 
-    testWidgets('Linux: Ctrl-held keys (the app shortcuts) do not fold', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    for (final p in [TargetPlatform.linux, TargetPlatform.android]) {
+    testWidgets('${p.name}: Ctrl-held keys (the app shortcuts) do not fold', (tester) async {
+      debugDefaultTargetPlatformOverride = p;
       try {
+        s.setQuickAutoHide(true);
         await tester.pumpWidget(bar(tapp));
         s.pictureFocused = tapp.sid;
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -1025,6 +1027,7 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
+    }
 
     test('typedIntoPicture: a text terminal by its stage\'s Focus, an app by pictureFocused; never the editor\'s', () {
       const a = KeyDownEvent(

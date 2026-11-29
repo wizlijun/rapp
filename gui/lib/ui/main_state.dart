@@ -7,7 +7,7 @@ import 'dart:ui' show Offset, Size;
 
 import '../paths.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard;
+import 'package:flutter/services.dart' show Clipboard, PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
 import '../embed/local_ime.dart';
@@ -63,6 +63,8 @@ import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
 import 'terms_entry.dart';
+import '../mobile_channel.dart';
+import '../platform_caps.dart';
 import 'tokens.dart';
 import 'unlock.dart';
 import 'waits.dart';
@@ -1007,7 +1009,7 @@ class MainState extends ChangeNotifier {
   final ServiceMonitor? monitor;
 
   /// This machine's device id while its service gives a load; null on iOS.
-  String? get localLoadId => defaultTargetPlatform == TargetPlatform.iOS ? null : monitor?.status?.id;
+  String? get localLoadId => !caps.hasService ? null : monitor?.status?.id;
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
@@ -1016,7 +1018,7 @@ class MainState extends ChangeNotifier {
   DeviceLoad? columnLoad(String? id, {ServiceMonitor? local, bool offline = false}) {
     final l = id != null
         ? (offline ? null : hub?.loads[id])
-        : (defaultTargetPlatform == TargetPlatform.iOS ? null : (local ?? monitor)?.load);
+        : (!caps.hasService ? null : (local ?? monitor)?.load);
     return l == null || _now().difference(_loadArrived(l)) > loadStaleAfter ? null : l;
   }
 
@@ -1292,6 +1294,15 @@ class MainState extends ChangeNotifier {
     final r = _records[key];
     final rs = r == null ? null : _stageRemote(r);
     return rs?.tabs.tabs.length ?? 0;
+  }
+
+  /// The writing panel of the session on the stage is open (the back key closes it before it leaves the stage).
+  bool get composerOpen => !overview && !logs && (currentRemote?.composer.open ?? false);
+
+  /// Closes the stage session's writing panel; the text stays. Does nothing when it is already closed.
+  void closeComposer() {
+    if (!composerOpen) return;
+    currentRemote?.composer.collapse();
   }
 
   /// Ctrl+Enter: the panel opens with the caret; from the picture the caret comes back to the
@@ -3523,15 +3534,20 @@ class MainState extends ChangeNotifier {
   /// after a loss): the hub starts over on a new socket.
   void netChanged() => hub?.netChanged();
 
-  /// The system is short of memory (iOS): frozen sessions off the stage let go of their pictures.
+  /// The system is short of memory (iOS, Android): frozen sessions off the stage let go of their pictures.
   /// The one on the stage keeps its last frame (spec §9.1).
   void memoryWarning() {
     final cur = currentRecord;
+    var n = 0;
     for (final r in _records.values) {
       if (!r.frozen || r == cur || r.phase != Phase.disconnected) continue;
       final sid = r.sid;
-      if (sid != null) portOf(sid)?.dropTextures(sid);
+      if (sid != null) {
+        portOf(sid)?.dropTextures(sid);
+        n++;
+      }
     }
+    _log('memory warning: $n off-stage session${n == 1 ? '' : 's'} let go of ${n == 1 ? 'its picture' : 'their pictures'}');
   }
 
   // ---- moving to a new route (UX spec §3) ----
@@ -4516,7 +4532,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     if (failed) {
-      hint = '无法读取钥匙串；请手动输入系统密码';
+      hint = '无法读取$secretStoreName；请手动输入系统密码';
       notifyListeners();
     }
     if (r.key == currentKey) _unlockAsks.add(r.id);
@@ -4567,7 +4583,7 @@ class MainState extends ChangeNotifier {
         }
       } catch (_) {
         if (_disposed) return;
-        hint = remember ? '密码已发送，但未能保存到钥匙串' : '密码已发送，但未能从钥匙串删除原密码';
+        hint = remember ? '密码已发送，但未能保存到$secretStoreName' : '密码已发送，但未能从$secretStoreName删除原密码';
       }
     }
     notifyListeners();
@@ -4932,7 +4948,7 @@ class MainState extends ChangeNotifier {
   }
 
   /// 打字后自动收起: the pref, or on everywhere but iOS when unset.
-  bool get quickAutoHide => prefs.quickAutoHide ?? defaultTargetPlatform != TargetPlatform.iOS;
+  bool get quickAutoHide => prefs.quickAutoHide ?? !touchPlatform(defaultTargetPlatform);
 
   void setQuickAutoHide(bool v) {
     prefs.quickAutoHide = v;
@@ -5049,6 +5065,11 @@ class MainState extends ChangeNotifier {
     prefs.voiceLanguageHintShown = true;
     _save();
   }
+
+  /// A touch [VoiceHold]'s first-use language hint: only where the engine brings its own
+  /// ([VoiceInput.languageHint], Android); null elsewhere, so iOS's touch buttons stay without one.
+  bool Function()? get touchLanguageHintDue =>
+      voice?.languageHint == null ? null : () => !prefs.voiceLanguageHintShown;
 
   /// The LLM gateway (全局设置 → LLM 接入点), `local/llm.json`; reread by [relocate].
   LlmEndpoint llm;
@@ -5844,6 +5865,32 @@ class MainState extends ChangeNotifier {
     if (_disposed || ok) return;
     hint = '文件不在了：${t.name}';
     notifyListeners();
+  }
+
+  Future<void> openTransfer(TransferRow t) =>
+      _fileAction(t, () => mobileChannel.openFile(t.path!), 'openFile');
+
+  Future<void> shareTransfer(TransferRow t) =>
+      _fileAction(t, () => mobileChannel.share(t.path!), 'share');
+
+  Future<void> _fileAction(TransferRow t, Future<void> Function() run, String what) async {
+    final path = t.path;
+    if (path == null || path.isEmpty || !File(path).existsSync()) {
+      hint = '文件不在了：${t.name}';
+      notifyListeners();
+      return;
+    }
+    try {
+      await run();
+    } on PlatformException catch (e) {
+      if (_disposed) return;
+      if (e.code == 'no_app') {
+        hint = '没有能打开它的应用';
+        notifyListeners();
+      } else {
+        _log('$what failed: ${e.code} ${e.message}');
+      }
+    }
   }
 
   @override

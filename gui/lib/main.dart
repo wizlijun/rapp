@@ -9,7 +9,9 @@ import 'package:window_manager/window_manager.dart';
 import 'cm_page.dart';
 import 'embed/session_port.dart';
 import 'embed/state_rules.dart';
-import 'embed/linux_session_port.dart';
+import 'embed/worker_session_port.dart';
+import 'embed/session_link.dart';
+import 'embed/linux_session_host.dart';
 import 'hub_client.dart';
 import 'update.dart';
 import 'pages/local_section.dart';
@@ -32,6 +34,7 @@ import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart';
+import 'main_android.dart';
 import 'main_ios.dart';
 import 'phone/form.dart' show phoneFormWanted;
 import 'phone/phone_nav.dart';
@@ -41,6 +44,7 @@ import 'ui/controls.dart';
 
 Future<void> main(List<String> args) async {
   if (Platform.isIOS) return mainIos();
+  if (Platform.isAndroid) return mainAndroid();
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
   final env = Platform.environment;
@@ -102,7 +106,7 @@ Future<void> main(List<String> args) async {
   if (Platform.isMacOS || Platform.isLinux) {
     try {
       final SessionPort p = Platform.isLinux
-          ? LinuxSessionPort('$bin/rapp-session') : ChannelSessionPort();
+          ? WorkerSessionPort(ProcessSessionLinks('$bin/rapp-session'), LinuxSessionHost()) : ChannelSessionPort();
       doubleClick = Duration(milliseconds: await p.init());
       port = p;
     } catch (e) {

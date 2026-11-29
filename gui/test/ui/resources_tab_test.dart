@@ -3,7 +3,11 @@ import 'dart:io';
 // ignore: depend_on_referenced_packages
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/history/history_list.dart';
@@ -255,5 +259,72 @@ void main() {
     for (final e in find.byType(InkWell).evaluate()) {
       expect(tester.getSize(find.byWidget(e.widget)).height, greaterThanOrEqualTo(48));
     }
+  });
+
+  /// android caps and an AndroidChannel on 'test/android' that records calls; [reply] answers them.
+  List<List<Object?>> androidRows(WidgetTester tester, {Object? Function(MethodCall c)? reply}) {
+    final savedCaps = caps, savedChannel = mobileChannel;
+    const ch = MethodChannel('test/android');
+    final got = <List<Object?>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
+      got.add([c.method, c.arguments]);
+      return reply?.call(c);
+    });
+    caps = PlatformCaps.forOs('android');
+    mobileChannel = AndroidChannel(ch);
+    addTearDown(() {
+      caps = savedCaps;
+      mobileChannel = savedChannel;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+    });
+    return got;
+  }
+
+  testWidgets('a received file has 打开 and 分享 where caps has file actions', (tester) async {
+    final got = androidRows(tester);
+    await boot(tester);
+    final f = File('${tmp.path}/a.log')..writeAsStringSync('x');
+    port.emit(TransferProgressEvent(1, 3, true, 'a.log', 20, 20, TransferState.done, f.path, null));
+    await show(tester);
+    await settle(tester);
+    expect(find.byKey(const Key('reveal-1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('open-1')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('share-1')));
+    await settle(tester);
+    expect(got, [
+      ['openFile', {'path': f.path}],
+      ['share', {'path': f.path}],
+    ]);
+  });
+
+  testWidgets('打开 says when no app opens it; both say when the file is gone', (tester) async {
+    final got = androidRows(tester, reply: (c) => c.method == 'openFile' ? throw PlatformException(code: 'no_app') : null);
+    await boot(tester);
+    final f = File('${tmp.path}/a.log')..writeAsStringSync('x');
+    port.emit(TransferProgressEvent(1, 3, true, 'a.log', 20, 20, TransferState.done, f.path, null));
+    await show(tester);
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('open-1')));
+    await settle(tester);
+    expect(s.hint, '没有能打开它的应用');
+    f.deleteSync();
+    await tester.tap(find.byKey(const Key('share-1')));
+    await settle(tester);
+    expect(s.hint, '文件不在了：a.log');
+    expect(got.map((c) => c[0]), ['openFile'], reason: 'share never ran for a missing file');
+  });
+
+  testWidgets('desktop rows have 显示位置 only', (tester) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('macos');
+    addTearDown(() => caps = saved);
+    await boot(tester);
+    port.emit(const TransferProgressEvent(1, 3, true, 'a.log', 20, 20, TransferState.done, '/tmp/rapp-x/a.log', null));
+    await show(tester);
+    await settle(tester);
+    expect(find.byKey(const Key('reveal-1')), findsOneWidget);
+    expect(find.byKey(const Key('open-1')), findsNothing);
+    expect(find.byKey(const Key('share-1')), findsNothing);
   });
 }

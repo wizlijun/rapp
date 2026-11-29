@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_voice.dart';
 import 'package:rapp/embed/app_profile.dart' show InputPoint, ResolvedProfile, defaultComposerAt;
 import 'package:rapp/embed/composer_panel.dart';
 import 'package:rapp/embed/flutter_editor.dart';
@@ -17,6 +18,7 @@ import 'package:rapp/embed/panel_place.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/stage_buttons.dart';
+import 'package:rapp/embed/voice_button.dart' show voiceLanguageHint;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/controls.dart';
@@ -83,6 +85,11 @@ void main() {
       });
 
   void iosTest(String name, Future<void> Function(WidgetTester) body) => dockTest(TargetPlatform.iOS, name, body);
+  // Android is a touch platform like iOS: the same layout, so the same test.
+  void touchTest(String name, Future<void> Function(WidgetTester) body) {
+    iosTest(name, body);
+    dockTest(TargetPlatform.android, name, body);
+  }
 
   SessionPort portOf(RemoteSession rs) => rs == tsess ? term : port;
 
@@ -131,7 +138,7 @@ void main() {
   double topOf(WidgetTester tester, Finder f) => stage.height - tester.getRect(f).top;
   double barH(RemoteSession rs) => keyBarHeightOf(s, rs);
   // The default anchor's height off the stage's bottom on this platform.
-  double anchor() => defaultTargetPlatform == TargetPlatform.iOS
+  double anchor() => touchPlatform(defaultTargetPlatform)
       ? defaultComposerAt.dy
       : desktopComposerAt(controlHeightFor(defaultTargetPlatform)).dy;
   Rect block(RemoteSession rs) => panelPlaceOf(rs).value!;
@@ -199,7 +206,7 @@ void main() {
         isFalse);
   });
 
-  iosTest('iPhone landscape: the closed stack lies in a row above the 快捷区 and covers no key', (tester) async {
+  touchTest('iPhone landscape: the closed stack lies in a row above the 快捷区 and covers no key', (tester) async {
     stage = const Size(844, 340);
     tester.view.physicalSize = stage;
     s.dispose();
@@ -219,7 +226,12 @@ void main() {
     expect(toggle, findsOneWidget);
     expect(bar, findsOneWidget);
     final keys = tester.getRect(bar);
-    for (final b in [toggle, find.byKey(const Key('composer-open')), find.byKey(const Key('voice-hold'))]) {
+    for (final b in [
+      toggle,
+      find.byKey(const Key('composer-open')),
+      // 语音 is iOS's alone for now; the rest of the stack is the same on both.
+      if (defaultTargetPlatform == TargetPlatform.iOS) find.byKey(const Key('voice-hold')),
+    ]) {
       final r = tester.getRect(b);
       expect(r.bottom <= keys.top, isTrue, reason: '$b at $r over the key bar at $keys');
       expect(r.top >= 0, isTrue);
@@ -457,6 +469,31 @@ void main() {
       expect(bar.evaluate().length, bars);
       expect(bottomOf(tester, voice), at);
       await tester.pump(const Duration(seconds: 2));
+    }
+  });
+
+  // The touch hold on a session's stage: the first-use language hint where the engine brings its own (Android),
+  // none for the system engine (iOS).
+  touchTest('a first voice send shows the engine\'s own language hint once', (tester) async {
+    for (final own in [androidVoiceLanguageHint, null]) {
+      s.dispose();
+      final v = FakeVoice()
+        ..languageHint = own
+        ..stopResult = '你好';
+      s = stateWith(voice: v);
+      await tester.pumpWidget(layer(app));
+      await settle(tester);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(const Key('voice-hold'))));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      await g.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(androidVoiceLanguageHint), own == null ? findsNothing : findsOneWidget, reason: '$own');
+      expect(find.text(voiceLanguageHint), findsNothing);
+      expect(s.prefs.voiceLanguageHintShown, own != null);
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpWidget(const SizedBox());
     }
   });
 

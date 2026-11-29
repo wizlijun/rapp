@@ -32,13 +32,16 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last: HashMap<String, bool> = HashMap::new();
     let mut wake = hub.net.wake.subscribe();
+    let mut pause = hub.pause_watch();
     loop {
-        // The network changed (`Hub::rebind`): a round now, and the next one `every` after it.
+        // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
+        // `every` after it.
         tokio::select! {
             _ = tick.tick() => {}
             _ = wake.changed() => tick.reset(),
+            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => tick.reset(),
         }
-        if hub.presence_paused.load(std::sync::atomic::Ordering::Relaxed) {
+        if hub.paused() {
             continue;
         }
         let hosts = hub.hosts.all();
@@ -46,11 +49,19 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
         crate::labels::stop_gone(&hub, &hosts);
         load::stop_gone(&hub, &hosts).await;
         for host in hosts {
+            // Paused in the middle of the round: the rest wait for the round the resume starts, and the
+            // host being probed is not reported (its probe was given up, which says nothing about it).
+            if hub.quiet() {
+                break;
+            }
             // A host a session waits for is asked by its watch, on its own cadence.
             if hub.probe_halt.lock().unwrap().contains(&host.id) || hub.watches.has(&host.id) {
                 continue;
             }
             let r = QUIET.scope(true, hub.probe(&host)).await;
+            if hub.quiet() || r.as_ref().is_err_and(crate::pause::is_background) {
+                break;
+            }
             if hub.hosts.get(&host.id).is_none() {
                 last.remove(&host.id);
                 continue; // removed while the probe was in flight

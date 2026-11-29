@@ -2,13 +2,18 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/android_update.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/pages/android_update_section.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/phone_shell.dart';
 import 'package:rapp/phone/session_view.dart';
+import 'package:rapp/phone/settings_page.dart';
 import 'package:rapp/phone/sheet.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/access_setup.dart';
@@ -58,7 +63,12 @@ void main() {
   }
 
   /// A pad (MainWindow) with the terminals [open] opened, [rows] listed; returns after the first frame.
-  Future<void> boot(WidgetTester tester, {List<String> open = const [], List<Map<String, Object?>> rows = const [], Size at = const Size(1194, 834)}) async {
+  Future<void> boot(WidgetTester tester,
+      {List<String> open = const [],
+      List<Map<String, Object?>> rows = const [],
+      Size at = const Size(1194, 834),
+      Future<void> Function()? onBack,
+      AndroidUpdate? update}) async {
     size(tester, at.width, at.height);
     addTearDown(tester.view.reset);
     t = FakeTransport();
@@ -71,7 +81,7 @@ void main() {
     };
     await tester.runAsync(flush);
     s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port = FakeSessionPort(), unlockStore: UnlockStore(supported: false, memory: false), termPort: FakeTermSessionPort());
-    nav = PhoneNav(s);
+    nav = PhoneNav(s, update: update);
     t.emit({'event': 'terms', 'id': 'm1', 'path': 'lan', 'terms': rows, 'hosts': []});
     await tester.runAsync(() async {
       for (final k in open) {
@@ -87,7 +97,8 @@ void main() {
         state: s,
         nav: nav,
         data: DataDir(tmp.path),
-        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: FakeFullscreen()),
+        onBack: onBack,
+        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: FakeFullscreen(), onBack: onBack),
       ),
     ));
     await tester.pump();
@@ -337,6 +348,91 @@ void main() {
       await tester.pump();
       expect(s.relaySet, isTrue);
       expect(find.byType(AccessSetup), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('Android back key on the phone', () {
+    testWidgets('a page goes home, home goes to the back; the app is never popped', (tester) async {
+      var system = 0;
+      await boot(tester, rows: [term('y', 'blocked')], onBack: () async => system++);
+      await resize(tester, phoneSize);
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 1);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('in a session the writing panel closes first, then home', (tester) async {
+      var system = 0;
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], onBack: () async => system++);
+      await resize(tester, phoneSize);
+      expect(nav.now, PhoneView.session);
+      s.currentRemote!.composer.open = true;
+      await tester.pump();
+      expect(s.composerOpen, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(s.composerOpen, isFalse);
+      expect(nav.now, PhoneView.session);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 0);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('Android updater on the phone', () {
+    late AndroidUpdate update;
+    setUp(() {
+      update = AndroidUpdate(
+        channel: AndroidChannel(const MethodChannel('test/phone-android-update')),
+        cacheDir: '${tmp.path}/cache',
+        stateFile: '${tmp.path}/android-update.json',
+      );
+    });
+    tearDown(() => update.dispose());
+
+    testWidgets('设置 has 版本与升级 and its sheet row a dot while a new version waits', (tester) async {
+      const rel = AndroidRelease(version: '0.0.2', url: 'https://x/a.apk', sha256: '', size: 12345678);
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.available, current: '0.0.1', latest: rel));
+      await boot(tester, rows: [term('y', 'blocked')], update: update);
+      await resize(tester, phoneSize);
+      unawaited(showPhoneSheet(tester.element(find.byType(HomeScreen)), nav));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('update-dot')), findsOneWidget);
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.upToDate, current: '0.0.1'));
+      await tester.pump();
+      expect(find.byKey(const Key('update-dot')), findsNothing);
+      Navigator.of(tester.element(find.text('设置'))).pop();
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AndroidUpdateSection), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('iOS shape (no updater): no section, no dot', (tester) async {
+      await boot(tester, rows: [term('y', 'blocked')]);
+      await resize(tester, phoneSize);
+      unawaited(showPhoneSheet(tester.element(find.byType(HomeScreen)), nav));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('update-dot')), findsNothing);
+      Navigator.of(tester.element(find.text('设置'))).pop();
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AndroidUpdateSection), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
   });

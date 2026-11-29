@@ -202,7 +202,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     _reduced = MediaQuery.disableAnimationsOf(context);
-    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final ios = touchPlatform(defaultTargetPlatform);
     final defaultAt = ios ? defaultComposerAt : desktopComposerAt(controlHeightOf(context));
     return LayoutBuilder(
       builder: (context, c) => ListenableBuilder(

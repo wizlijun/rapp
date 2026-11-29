@@ -6,7 +6,7 @@ import 'dart:isolate';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../paths.dart';
 import '../ui/access_setup.dart';
 import '../ui/controls.dart';
@@ -72,7 +72,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
     dirBytesOffThread(widget.data.filesDir).then((n) {
       if (mounted) setState(() => _bytes = n);
     });
-    (widget.version ?? iosChannel.version)().then((v) {
+    (widget.version ?? mobileChannel.version)().then((v) {
       if (mounted) setState(() => _version = v);
     }, onError: (_) {});
   }

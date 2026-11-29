@@ -139,6 +139,9 @@ pub(crate) async fn run(hub: Arc<Hub>) {
     let mut addrs = local_addrs();
     loop {
         tick.tick().await;
+        if hub.quiet() {
+            continue;
+        }
         let now = local_addrs();
         if now != addrs {
             addrs = now;
@@ -176,6 +179,8 @@ async fn try_one(hub: &Hub, id: &str) {
             }
         }
         Ok(None) => hub.schedule.lock().unwrap().tried(id, Instant::now()),
+        // Given up for the pause, not tried: the resume tries it.
+        Err(e) if crate::pause::is_background(&e) => {}
         Err(e) => {
             hub.log.msg(Lvl::Debug, format_args!("{id}: no LAN: {e:#}"));
             hub.schedule.lock().unwrap().tried(id, Instant::now());

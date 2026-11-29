@@ -89,6 +89,8 @@ class _PhoneVoiceState extends State<PhoneVoice> {
       onPress: () => _s.tidyIfAny(k)?.interrupt(),
       prefetch: (t) =>
           t == null ? _s.tidyIfAny(k)?.prefetch(null) : _s.tidyOf(k).prefetch(t),
+      languageHintDue: _s.touchLanguageHintDue,
+      languageHintShown: _s.voiceLanguageHintDone,
     );
     _portal.show();
   }

@@ -12,6 +12,8 @@
 # Sub-programs get fixed identifiers (com.rapp.service/hub/term/cli/host/client) so the
 # designated requirement stays stable. An ad-hoc result (cdhash requirement)
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
+# Optional argument: the APK from `build-android.sh release`. It is checked first
+# (name, versionName, versionCode against pubspec), then shipped in dist/ and latest.json.
 # RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
 # files are never packaged.
 set -euo pipefail
@@ -37,7 +39,30 @@ read -r KIND SIGN_ID < <(pick_identity "$(security find-identity -v -p basic)" "
 SIGN_PKG=${RAPP_SIGN_PKG-$(identity "Developer ID Installer")}
 NOTARY=${RAPP_NOTARY_PROFILE:-rapp-notary}
 echo "== signing: app $KIND; pkg ${SIGN_PKG:-unsigned}"
+VERSION=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' gui/pubspec.yaml)
+APK_ARG=${1:-}
+if [ -n "$APK_ARG" ]; then
+    [ -f "$APK_ARG" ] || { echo "没有这个 APK：$APK_ARG" >&2; exit 1; }
+    APK_STASH=$(mktemp -d)/$(basename "$APK_ARG")
+    cp "$APK_ARG" "$APK_STASH"
+    # dist/ is wiped below, which takes the original APK with it. If the script fails after that, put the
+    # stashed copy back (it is moved into place on success, so a good run leaves nothing to restore).
+    apk_restore() {
+        local rc=$?
+        if [ "$rc" -ne 0 ] && [ -n "${APK_WIPED-}" ] && [ -f "$APK_STASH" ]; then
+            mkdir -p "$DIST" && cp "$APK_STASH" "$DIST/$(basename "$APK_STASH")" &&
+                echo "打包失败，APK 已放回 $DIST/$(basename "$APK_STASH")" >&2
+        fi
+    }
+    trap apk_restore EXIT
+    CODE=$(sed -n 's/^version: [0-9.]*+\([0-9]*\).*/\1/p' gui/pubspec.yaml)
+    AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}
+    [ -x "$AAPT2" ] || { echo "找不到 aapt2：$AAPT2" >&2; exit 1; }
+    apk_asset_check "$APK_STASH" "$VERSION" || exit 1
+    apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
+fi
 rm -rf "$DIST" && mkdir -p "$DIST"
+APK_WIPED=1
 
 echo "== swift (rapp-host, rapp-client)"
 swift build -c release
@@ -85,7 +110,6 @@ if is_cdhash_dr "$DR" && [ "${RAPP_ALLOW_ADHOC-}" != 1 ]; then
 fi
 
 echo "== pkg (installs to /Applications, starts the LaunchAgent, opens the GUI)"
-VERSION=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' gui/pubspec.yaml)
 # Not relocatable: otherwise Installer "upgrades" any other rapp.app it finds
 # (e.g. gui/build/...) instead of writing /Applications/rapp.app.
 # pkgbuild on macOS 27 prints "write: Permission denied" x4 on stderr; harmless.
@@ -109,11 +133,22 @@ echo "== release outputs (zip, latest.json)"
 ZIP=$DIST/rapp-$VERSION-macos-arm64.zip
 ditto -c -k --keepParent "$APP" "$ZIP"
 RELEASE_BASE=${RAPP_RELEASE_BASE:-https://github.com/wizlijun/rapp/releases/download/v$VERSION}
-write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
-    "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-    "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+APK_OUT='(no android apk)'
+if [ -n "${APK_STASH-}" ]; then
+    APK=$DIST/rapp-$VERSION-android-arm64.apk
+    mv "$APK_STASH" "$APK"
+    write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+        "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+        "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
+    APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
+else
+    write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+        "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+fi
 plutil -convert xml1 -o /dev/null "$DIST/latest.json"
-echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\"  (or gh release create v$VERSION … if the release does not exist yet)"
+echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
 
 ln -s /Applications "$DIST/stage/Applications"
 hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DIST/rapp.dmg"

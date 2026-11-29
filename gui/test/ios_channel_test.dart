@@ -1,12 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ios_channel.dart';
+import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/ui/fullscreen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('IosFullscreen: the channel first, then the state and a change; and back', () async {
+  test('MobileFullscreen: the channel first, then the state and a change; and back', () async {
     const channel = MethodChannel('test/ios');
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
@@ -15,7 +16,7 @@ void main() {
     });
     addTearDown(
         () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-    final fs = IosFullscreen(IosChannel(channel));
+    final fs = MobileFullscreen(IosChannel(channel));
     final seen = <bool>[];
     final sub = fs.changes.listen(seen.add);
     addTearDown(sub.cancel);
@@ -37,10 +38,10 @@ void main() {
   });
 
   test('only "not connected" blocks the boot; a timeout or an HTTP error lets the hub try', () {
-    expect(const IosNet(ok: true, status: 200).blocked, isFalse);
-    expect(const IosNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1009 "offline"').blocked, isTrue);
-    expect(const IosNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1001 "timed out"').blocked, isFalse);
-    expect(const IosNet(ok: false, status: 503).blocked, isFalse);
+    expect(const MobileNet(ok: true, status: 200).blocked, isFalse);
+    expect(const MobileNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1009 "offline"').blocked, isTrue);
+    expect(const MobileNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1001 "timed out"').blocked, isFalse);
+    expect(const MobileNet(ok: false, status: 503).blocked, isFalse);
   });
 
   test('the data root is Application Support/rapp', () {

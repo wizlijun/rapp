@@ -138,7 +138,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
       onFocus: _focused,
       onArrow: _arrow,
       onZoom: widget.state.zoomKey,
-      onLetter: (l) => defaultTargetPlatform == TargetPlatform.iOS && sendLatchedLetter(widget.state, _s, widget.port, l),
+      onLetter: (l) => touchPlatform(defaultTargetPlatform) && sendLatchedLetter(widget.state, _s, widget.port, l),
     );
     _attached = _m.attach(_ed);
     final saved = _m.caret;
@@ -565,7 +565,7 @@ List<Widget> composerLayer(
     Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack}) {
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
-  final ios = defaultTargetPlatform == TargetPlatform.iOS;
+  final ios = touchPlatform(defaultTargetPlatform);
   return [
     Positioned.fill(
       child: _InputStage(
@@ -774,7 +774,7 @@ class _TidyLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final tidy = state.tidyOf(session.sid);
     final control = controlHeightOf(context);
-    final ios = defaultTargetPlatform == TargetPlatform.iOS;
+    final ios = touchPlatform(defaultTargetPlatform);
     return ListenableBuilder(
       listenable: Listenable.merge([both, session.zooms, panelPlaceOf(session), tidy, state.stageSide]),
       builder: (context, _) => LayoutBuilder(
@@ -889,7 +889,7 @@ class _InputStageState extends State<_InputStage> {
   void initState() {
     super.initState();
     final voice = widget.state.voice;
-    if (voice != null && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (voice != null && touchPlatform(defaultTargetPlatform)) {
       _hold = VoiceHold(
         voice: voice,
         // The widget, not the first one: a rebuild may bring a new port for the same session.
@@ -912,6 +912,8 @@ class _InputStageState extends State<_InputStage> {
         prefetch: (t) => t == null
             ? widget.state.tidyIfAny(widget.session.sid)?.prefetch(null)
             : widget.state.tidyOf(widget.session.sid).prefetch(t),
+        languageHintDue: widget.state.touchLanguageHintDue,
+        languageHintShown: widget.state.voiceLanguageHintDone,
       );
     }
   }

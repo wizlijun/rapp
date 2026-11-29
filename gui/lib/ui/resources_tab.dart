@@ -1,7 +1,7 @@
 // 资源 tab of the side panel (S6 K13): every session's clipboard entries on top, this launch's
 // file transfers below (running, then ended). Global lists live here and in the stream menu's
 // corner, never on the stage.
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../embed/composer_plus.dart';
@@ -9,6 +9,7 @@ import '../embed/session_port.dart';
 import '../history/history_list.dart';
 import 'controls.dart';
 import 'lamp.dart';
+import '../platform_caps.dart';
 import 'main_state.dart';
 import 'resources_state.dart';
 import 'tokens.dart';
@@ -64,7 +65,7 @@ class ResourcesTab extends StatelessWidget {
                     session: key,
                     host: key?.split('/').first,
                     onPut: remote == null ? null : (text) => putIntoComposer(remote, text),
-                    onAddPhrase: defaultTargetPlatform == TargetPlatform.iOS ? state.addPhrase : null,
+                    onAddPhrase: touchPlatform(defaultTargetPlatform) ? state.addPhrase : null,
                   ),
                 ],
               ),
@@ -314,10 +315,27 @@ class _EndedRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: Align(
                 alignment: Alignment.centerRight,
-                child: RappButton.secondary(
-                  key: Key('reveal-${x.seq}'),
-                  label: '显示位置',
-                  onPressed: () => state.reveal(x),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    if (caps.fileActions) ...[
+                      RappButton.secondary(
+                        key: Key('open-${x.seq}'),
+                        label: '打开',
+                        onPressed: () => state.openTransfer(x),
+                      ),
+                      RappButton.secondary(
+                        key: Key('share-${x.seq}'),
+                        label: '分享',
+                        onPressed: () => state.shareTransfer(x),
+                      ),
+                    ],
+                    RappButton.secondary(
+                      key: Key('reveal-${x.seq}'),
+                      label: '显示位置',
+                      onPressed: () => state.reveal(x),
+                    ),
+                  ],
                 ),
               ),
             ),

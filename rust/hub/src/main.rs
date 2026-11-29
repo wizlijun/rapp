@@ -30,6 +30,7 @@ async fn main() {
         log_dir: Some(rapp_net::log::log_dir()),
         // The service on this machine listens on them, for the whole system.
         map_ports: None,
+        quiet_paused: false,
     };
     if let Err(e) = rapp_hub::run(opts, tokio::io::stdin(), tokio::io::stdout()).await {
         log.msg(Lvl::Error, format_args!("{e:#}"));

@@ -10,6 +10,7 @@ import 'controls.dart';
 import 'lamp.dart';
 import 'log_model.dart';
 import 'tab_chip.dart';
+import '../platform_caps.dart';
 import 'tokens.dart';
 
 const _cardWords = {LogKind.unreachable: '连不上', LogKind.refused: '被拒绝', LogKind.fault: '服务出错'};
@@ -42,6 +43,7 @@ class LogScreen extends StatefulWidget {
     required this.onBack,
     this.openFolder,
     this.logDir,
+    this.top,
   });
 
   /// The caller owns it: it calls [LogModel.open] and disposes it.
@@ -54,6 +56,9 @@ class LogScreen extends StatefulWidget {
   /// 打开文件夹 (本机 only), the same as the 访问记录 button.
   final Future<void> Function(String dir)? openFolder;
   final String? logDir;
+
+  /// Shown above the header (Android: the 调试 panel); null elsewhere.
+  final Widget? top;
 
   @override
   State<LogScreen> createState() => _LogScreenState();
@@ -140,7 +145,7 @@ class _LogScreenState extends State<LogScreen> {
     return null;
   }
 
-  bool get _ios => Theme.of(context).platform == TargetPlatform.iOS;
+  bool get _touch => touchPlatform(Theme.of(context).platform);
 
   @override
   Widget build(BuildContext context) {
@@ -149,6 +154,7 @@ class _LogScreenState extends State<LogScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.top != null) widget.top!,
         Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: _header(t)),
         if (around != null) ...[
           _aroundBar(t, around),
@@ -302,7 +308,7 @@ class _LogScreenState extends State<LogScreen> {
 
   Widget _filters(RappTokens t) {
     // iPad 本机 has only hub.log: nothing to choose between.
-    final showSrc = !(_ios && m.device == null);
+    final showSrc = !(!caps.hasService && m.device == null);
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
@@ -468,7 +474,7 @@ class _LogScreenState extends State<LogScreen> {
         key: Key('log-row-${e.at}'),
         onTap: () => setState(() => open ? _open.remove(e.at) : _open.add(e.at)),
         child: Container(
-          constraints: BoxConstraints(minHeight: _ios ? 48 : 0),
+          constraints: BoxConstraints(minHeight: _touch ? 48 : 0),
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
           decoration: lit ? BoxDecoration(color: t.tint, borderRadius: BorderRadius.circular(t.r)) : null,
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -78,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(es.prefs.quickHiddenTerm, isFalse);
     expect(lit(tester), isTrue);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('an app session flips quickHiddenApp only', (tester) async {
     big(tester);

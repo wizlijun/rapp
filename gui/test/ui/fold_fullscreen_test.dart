@@ -1,8 +1,9 @@
 // FoldFullscreen: the Duo folded (a window whose short side is under 600) leaves fullscreen, unfolded brings it back.
 import 'dart:async';
-import 'dart:ui' show Size;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
 import 'package:rapp/ui/fullscreen.dart';
 
 class _Fake implements FullscreenControl {
@@ -107,5 +108,46 @@ void main() {
     expect(seen, [true, false]);
     expect(await fs.isFullScreen(), isFalse);
     await sub.cancel();
+  });
+
+  test('MobileFullscreen sends fullscreen over rapp/android', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('test/android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    final fs = MobileFullscreen(AndroidChannel(channel));
+    await fs.setFullScreen(true);
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      ['fullscreen', {'on': true}],
+    ]);
+    expect(await fs.isFullScreen(), isTrue);
+  });
+
+  test('MobileFullscreen leaves and comes back with the window', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('rapp/android');
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <List<Object?>>[]; // lists, not records: a record holding a Map never compares equal
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add([c.method, c.arguments]);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+
+    final fs = FoldFullscreen(MobileFullscreen(AndroidChannel(channel)));
+    await fs.start(want: true, size: const Size(2560, 1600));
+    expect(calls, [
+      ['fullscreen', {'on': true}],
+    ]);
+    await fs.windowSize(const Size(500, 1600)); // split screen: short side under 600
+    expect(calls.last, ['fullscreen', {'on': false}]);
+    await fs.windowSize(const Size(2560, 1600));
+    expect(calls.last, ['fullscreen', {'on': true}]);
+    expect(calls, hasLength(3));
   });
 }

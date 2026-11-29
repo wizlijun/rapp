@@ -299,6 +299,14 @@ mod tests {
     }
 
     #[test]
+    fn manifest_with_android_item_still_reads_macos() {
+        let extra = format!(r#"}},"android-arm64":{{"url":"https://x/rapp-0.5.0-android-arm64.apk","sha256":"{SHA}","size":7"#);
+        let m = parse_manifest(manifest(&extra).as_bytes()).unwrap().unwrap();
+        assert_eq!(m.asset.size, 31457280);
+        assert!(m.asset.url.ends_with("macos-arm64.zip"));
+    }
+
+    #[test]
     fn manifest_missing_fields_is_err() {
         let ok = manifest("");
         let cases = [

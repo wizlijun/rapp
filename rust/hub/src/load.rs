@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// host id → its watch.
 #[derive(Default)]
-pub(crate) struct Watches(Mutex<HashMap<String, Watch>>);
+pub(crate) struct Watches(pub(crate) Mutex<HashMap<String, Watch>>);
 
 /// `{"cmd":"load","id":..,"top"?:bool}`: the device's load once (no history).
 pub(crate) async fn command(hub: &Arc<Hub>, v: &Value) -> Result<Value> {
@@ -53,6 +53,26 @@ pub(crate) async fn stop_watch(hub: &Hub, id: &str) {
         if let Watch::Running(task) = w {
             task.abort();
         }
+        gone(hub, vec![id.to_string()]).await;
+    }
+}
+
+/// Stops every watch at once (the hub goes quiet); the hosts they were for, for `gone`.
+pub(crate) fn take_all(hub: &Hub) -> Vec<String> {
+    let all: Vec<(String, Watch)> = hub.load.0.lock().unwrap().drain().collect();
+    all.into_iter()
+        .map(|(id, w)| {
+            if let Watch::Running(task) = w {
+                task.abort();
+            }
+            id
+        })
+        .collect()
+}
+
+/// Tells the GUI the watches of `ids` are gone.
+pub(crate) async fn gone(hub: &Hub, ids: Vec<String>) {
+    for id in ids {
         hub.emit(json!({"event":"load","id":id,"gone":true}), &None).await;
     }
 }

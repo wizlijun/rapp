@@ -1,8 +1,9 @@
-/// The settings page: theme, this device, 中心服务 (V1b Task 7).
+/// The settings page: theme, this device, 中心服务 (V1b Task 7); on Android also 版本与升级.
 library;
 
 import 'package:flutter/material.dart';
 
+import '../pages/android_update_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/state_section.dart';
 import '../ui/main_state.dart';
@@ -60,6 +61,8 @@ class SettingsPage extends StatelessWidget {
                     if (hub != null)
                       IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data),
                     if (state.stateSync != null) StateSection(sync: state.stateSync!),
+                    // Android: the Pad shows it in 全局设置 (spec §13.2); the phone has no 全局设置, so here.
+                    if (nav.update != null) AndroidUpdateSection(update: nav.update!),
                   ],
                 ),
               ),

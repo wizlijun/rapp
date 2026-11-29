@@ -22,7 +22,7 @@ class AccessLogSection extends StatefulWidget {
 
   /// Null while the service has not said where its log is.
   final String? logDir;
-  final Future<void> Function(String dir) openFolder;
+  final Future<void> Function(String dir)? openFolder;
 
   /// Fires when the rows may have changed (the service's `changed` events).
   final Listenable? reload;
@@ -88,10 +88,11 @@ class _AccessLogSectionState extends State<AccessLogSection> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           if (widget.onMore != null)
             RappButton.secondary(key: const Key('access-log-more'), label: '更多', onPressed: widget.onMore),
-          RappButton.secondary(
-            label: '打开日志文件夹',
-            onPressed: dir == null ? null : () => widget.openFolder(dir),
-          ),
+          if (widget.openFolder case final open?)
+            RappButton.secondary(
+              label: '打开日志文件夹',
+              onPressed: dir == null ? null : () => open(dir),
+            ),
         ]),
       ],
     );

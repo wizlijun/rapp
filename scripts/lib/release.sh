@@ -26,9 +26,18 @@ json_escape() {
     printf '%s' "$out"
 }
 
-# write_manifest <out> <version> <url> <sha256> <size> <notes> <published_at>
+# write_manifest <out> <version> <url> <sha256> <size> <notes> <published_at> [<apk_url> <apk_sha256> <apk_size>]
+# The three apk arguments come together or not at all.
 write_manifest() {
     local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 at=$7
+    local apk_url=${8-} apk_sha=${9-} apk_size=${10-} apk_item=""
+    if [ -n "$apk_url$apk_sha$apk_size" ]; then
+        if [ -z "$apk_url" ] || [ -z "$apk_sha" ] || [ -z "$apk_size" ]; then
+            echo "write_manifest: apk 的地址、哈希、大小要一起给" >&2
+            return 1
+        fi
+        apk_item=$',\n    "android-arm64": {\n      "url": "'"$(json_escape "$apk_url")"$'",\n      "sha256": "'"$(json_escape "$apk_sha")"$'",\n      "size": '"$apk_size"$'\n    }'
+    fi
     cat >"$out" <<JSON
 {
   "version": "$(json_escape "$version")",
@@ -39,8 +48,41 @@ write_manifest() {
       "url": "$(json_escape "$url")",
       "sha256": "$(json_escape "$sha")",
       "size": $size
-    }
+    }$apk_item
   }
 }
 JSON
+}
+
+# apk_asset_check <apk> <version>: the file exists, is not empty, and is named
+# rapp-<version>-android-arm64.apk.
+apk_asset_check() {
+    local apk=$1 version=$2
+    if [ ! -f "$apk" ]; then
+        echo "没有这个 APK：$apk" >&2
+        return 1
+    fi
+    if [ ! -s "$apk" ]; then
+        echo "APK 是空文件：$apk" >&2
+        return 1
+    fi
+    if [ "$(basename "$apk")" != "rapp-$version-android-arm64.apk" ]; then
+        echo "APK 文件名要是 rapp-$version-android-arm64.apk，现在是 $(basename "$apk")" >&2
+        return 1
+    fi
+}
+
+# apk_badging_check <first line of aapt2 dump badging> <version> <code>
+apk_badging_check() {
+    local line=$1 version=$2 code=$3 name vcode
+    name=$(printf '%s' "$line" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+    vcode=$(printf '%s' "$line" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+    if [ "$name" != "$version" ]; then
+        echo "APK 的 versionName 是 '$name'，pubspec 是 '$version'" >&2
+        return 1
+    fi
+    if [ "$vcode" != "$code" ]; then
+        echo "APK 的 versionCode 是 '$vcode'，pubspec 是 '$code'" >&2
+        return 1
+    fi
 }

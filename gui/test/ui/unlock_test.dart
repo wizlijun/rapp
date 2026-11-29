@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:rapp/embed/session_port.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/stage.dart';
 import 'desktop_test.dart' show DesktopEnv;
@@ -39,6 +40,21 @@ class MemoryUnlockStore extends UnlockStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('rapp/unlock');
+  test('by capability: Linux keeps it in memory; macOS, iOS and android use the system store; Windows has none', () {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    for (final (os, supported, memory) in [
+      ('android', true, false),
+      ('linux', true, true),
+      ('macos', true, false),
+      ('ios', true, false),
+      ('windows', false, false),
+    ]) {
+      caps = PlatformCaps.forOs(os);
+      final s = UnlockStore();
+      expect((s.supported, s.memory), (supported, memory), reason: os);
+    }
+  });
   test(
     'Keychain bridge round trips, forgets, and never invokes storage on other platforms',
     () async {
@@ -453,6 +469,50 @@ void main() {
       expect(result!.auto, false);
     },
   );
+
+  test('android reads and saves over rapp/unlock, not memory', () async {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    caps = PlatformCaps.forOs('android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    final s = UnlockStore();
+    expect([s.supported, s.memory], [true, false]);
+    await s.save('d1', 'pw', auto: true);
+    expect(await s.read('d1'), isNull);
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      ['save', {'device': 'd1', 'password': 'pw', 'auto': true}],
+      ['read', {'device': 'd1'}],
+    ]);
+  });
+
+  Future<void> readFails(WidgetTester tester, String os) async {
+    final saved = caps;
+    addTearDown(() => caps = saved);
+    caps = PlatformCaps.forOs(os);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel, (c) async => throw PlatformException(code: 'keystore', message: '无法访问系统密钥库'));
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(wrap(UnlockDialog(store: UnlockStore(), device: 'A')));
+    await tester.pump();
+  }
+
+  testWidgets('android words say 系统密钥库', (tester) async {
+    await readFails(tester, 'android');
+    expect(find.text('无法读取系统密钥库；可以手动输入密码'), findsOneWidget);
+    expect(find.text('记住密码'), findsOneWidget);
+    expect(find.text('本次运行期间记住密码'), findsNothing);
+  });
+
+  testWidgets('ios words still say 钥匙串', (tester) async {
+    await readFails(tester, 'ios');
+    expect(find.text('无法读取钥匙串；可以手动输入密码'), findsOneWidget);
+  });
 
   test('memory store round trips without the channel', () async {
     final calls = <MethodCall>[];

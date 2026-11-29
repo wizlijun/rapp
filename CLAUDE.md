@@ -49,7 +49,8 @@ changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`lates
    - 打 tag、`git push`、建 GitHub release；
    - 改 `website/releases.json`、部署网站、给 iPhone 装包。
 4. 合并后可以删掉自己的 worktree 和分支。如果合并的东西暂时不能发，在 main 上留言写进 `tasks/todo.md`，或者别合并。
-5. Windows 相关：改了 `cfg(windows)` 里的代码，要在 Windows 机器上过了 Windows 的门禁（`scripts/check-windows.ps1`）再合并；给协议加被控端行为时，`host-core` 和它的样本在同一个提交里改；改了 `Sources/rapp-host/` 里被 `host-core` 对照表引用的文件，同一个提交里看 `host-core` 要不要跟着改，并更新对照表里的摘要。
+5. 改了 `gui/android/` 或 `rust/android-ffi/` 的分支，合并前本机跑一次 `scripts/build-android.sh debug`。
+6. Windows 相关：改了 `cfg(windows)` 里的代码，要在 Windows 机器上过了 Windows 的门禁（`scripts/check-windows.ps1`）再合并；给协议加被控端行为时，`host-core` 和它的样本在同一个提交里改；改了 `Sources/rapp-host/` 里被 `host-core` 对照表引用的文件，同一个提交里看 `host-core` 要不要跟着改，并更新对照表里的摘要。
 
 ### 发版 session
 
@@ -57,15 +58,17 @@ changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`lates
   - `release: x.y.z`
   - `docs(website): snapshot …`
   - 发版时合并 origin/main 产生的 `merge:` 提交
-- 只改文档（`*.md`、`docs/`、`tasks/`）不发版，攒到下一次代码改动。只影响 Linux 的改动（`cfg(target_os = "linux")` 等）也不发 macOS 版。
-- 只影响 Windows 的改动（`rust/host-windows/`、`rust/svc-windows/`、`gui/windows/`、`scripts/` 里 Windows 的脚本、`cfg(windows)` 里的代码）也不发 macOS 版，但要过门禁并立刻推到 `origin/main`，Windows 机器等着用。只改文档的合并同样立刻推。改到共用代码（`rust/host-core/`、`rapp-service` 这些 crate 里不带 `cfg(windows)` 的部分、共用的 Dart）照常算 macOS 的改动。
+- 只改文档（`*.md`、`docs/`、`tasks/`）不发版，攒到下一次代码改动。只影响 Linux 的改动（`cfg(target_os = "linux")` 等）也不发 macOS 版，也就不出 APK。
+- 只影响 Windows 的改动（`rust/host-windows/`、`rust/svc-windows/`、`gui/windows/`、`scripts/` 里 Windows 的脚本、`cfg(windows)` 里的代码）也不发 macOS 版（也就不出 APK），但要过门禁并立刻推到 `origin/main`，Windows 机器等着用。只改文档的合并同样立刻推。改到共用代码（`rust/host-core/`、`rapp-service` 这些 crate 里不带 `cfg(windows)` 的部分、共用的 Dart）照常算 macOS 的改动。
+- 只影响安卓的改动（`gui/android/`、`rust/android-ffi/`、`scripts/build-android.sh`）也照常发一个完整的补丁版本，macOS 包照打。只有一份清单、一条流程，代价是 macOS 用户收到一次内容没变的更新。
+- 发版密钥是 `~/.rapp/android-release.jks` 和 `~/.rapp/android-release.properties`，只在发版的这台 Mac 上。不进仓库，不打印，不 `cat`。丢了以后的版本就装不上去，用户只能卸载重装，所以要另存一份在别处。
 - **版本号协调**：另一台机器的 Linux 也往 `origin/main` 推送，也会占用补丁号。选版本号之前先 `git fetch origin`、合并 origin/main，取 `max(本地 tag, 远端 tag, pubspec)` + 1。pubspec 的 build 号（`+N`）每次加 1。
 - gate 和打包都在专用的 detached worktree `.worktrees/release` 里做，先切到要发的那个提交。不要在主 checkout 里做：别的 session 随时会往里合并，测试跑到一半代码就变了。
 - 发版步骤：
   1. 在合并后的 main 上跑完整门禁：swift、`cargo test --workspace --no-fail-fast`、clippy `-D warnings`、`flutter analyze` + `flutter test`。真失败就停下来报告用户。负载导致的偶发失败先单独重跑，并在 release 提交里注明。
   2. 提交 `release: x.y.z`（改 pubspec / Cargo.toml / Cargo.lock），打 tag。
-  3. 用 `scripts/package-macos.sh` 打 macOS Apple 芯片包（zip + pkg + latest.json）。
-  4. 建 draft release，上传资源（走 en0 绕开代理），核对 digest，再 undraft `--latest`。
+  3. 先 `scripts/build-android.sh release`，出 `dist/rapp-<版本>-android-arm64.apk`，它会打印 sha256 和大小。编不过、或者没有密钥，就是门禁失败：停下来报告用户。再 `scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 的 latest.json）。它一开始就核对 APK 的文件名、版本名和构建号是不是和 pubspec 一致，对不上就停下、不打包（测试包、上一版的包都过不去）；对上了，先把 APK 拷到一边，再清空 `dist/`。
+  4. 建 draft release，上传资源（zip、pkg、APK、latest.json；走 en0 绕开代理），核对 digest（APK 的值和 `plutil -extract assets.android-arm64.sha256 raw -o - dist/latest.json` 对一遍），再 undraft `--latest`。
   5. 更新 `website/releases.json`，部署网站：`node website/build.mjs && npx --yes wrangler@4.135.0 deploy --config website/wrangler.jsonc`。
   6. 推送：先 fetch，先推 main，再推 tag。
   7. iOS：iPhone Duo 能连上时，用 `scripts/build-ios.sh device --install <udid>` 装上同版本。连不上就记下来，等它能连上再装。

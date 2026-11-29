@@ -16,6 +16,7 @@ import 'package:rapp/quick/quick_prefs.dart';
 import 'package:rapp/ui/app_profile_store.dart';
 import 'package:rapp/embed/stream_choice.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/history/draft_store.dart';
 import 'package:rapp/history/input_recorder.dart';
 import 'package:rapp/hub_client.dart';
@@ -35,6 +36,12 @@ import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
+
+/// flutter_test's default target is Android, a touch platform; tests that mean the desktop pin one.
+void pinDesktop() {
+  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
 
 void main() {
   late FakeTransport t;
@@ -73,6 +80,20 @@ void main() {
     s.setQuickAutoHide(true);
     expect(s.quickAutoHide, isTrue);
     expect(s.prefs.quickAutoHide, isTrue);
+  });
+
+  test('quickAutoHide: null pref is off for android, as for iOS; on for Linux and Windows', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final (p, on) in [
+      (TargetPlatform.android, false),
+      (TargetPlatform.iOS, false),
+      (TargetPlatform.linux, true),
+      (TargetPlatform.windows, true),
+      (TargetPlatform.macOS, true),
+    ]) {
+      debugDefaultTargetPlatformOverride = p;
+      expect(s.quickAutoHide, on, reason: '$p');
+    }
   });
 
   test('setQuickHidden keeps the two kinds apart and saves', () {
@@ -1127,6 +1148,7 @@ void main() {
     });
 
     test('afterSend return sends key 36 after a full round only', () {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final sid = chrome.length;
       env((a, t, port, st, hints) {
         final rs = st.currentRemote!;
@@ -2910,6 +2932,7 @@ void main() {
       });
 
       test('memory warning drops the pictures of frozen sessions only, not the one on the stage', () {
+        final logs = <String>[];
         env((a, t, port, st, hints) {
           port.emit(WindowsEvent(1, [rw(3)]));
           port.emit(WindowsEvent(2, [rw(4)]));
@@ -2920,7 +2943,8 @@ void main() {
           a.flushMicrotasks();
           st.memoryWarning();
           expect([for (final c in port.calls) if (c.$1 == 'drop_textures') c.$2['sid']], [1]);
-        }, sessions: 3);
+          expect(logs, contains('memory warning: 1 off-stage session let go of its picture'));
+        }, sessions: 3, log: logs.add);
       });
 
       test('stageLive: a live session on the stage, not 全景, not in the background (§9.5)', () {
@@ -3189,6 +3213,7 @@ void main() {
     });
 
     test('native sends enter the shared queue exactly once and retry its failed remainder', () {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       env((a, t, port, st, hints) {
         port.emit(WindowsEvent(1, [rw(7)]));
         port.emit(const DetachedEvent(1, true));
@@ -5001,6 +5026,7 @@ void main() {
     }
 
     test('a send to a session is recorded with what MainState knows of it', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, port) = await start();
       st.workspace.projects.add(Project('p1', 'rapp', [Member(AppRef('111', 'com.a', 'A'))]));
       port.emit(WindowsEvent(sid, [win(3)]));
@@ -5021,6 +5047,7 @@ void main() {
     });
 
     test('a written record is in its session\'s recall at once (R2)', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, _) = await start();
       final rs = st.currentRemote!;
       expect(st.recallOf(rs), isEmpty);
@@ -5034,6 +5061,7 @@ void main() {
     });
 
     test('with the record off, up still brings back what this run sent (R2)', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, _) = await start(prefs: UiPrefs(inputHistory: false));
       final rs = st.currentRemote!;
       rs.composer.setDraft('只在内存');
@@ -5112,6 +5140,7 @@ void main() {
     });
 
     test('a row still in flight at the swap follows to the new session, pending once', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, port) = await start();
       port.emit(WindowsEvent(sid, [win(3)]));
       final old = st.currentRemote!;
@@ -5211,6 +5240,7 @@ void main() {
     });
 
     test('the overall switch and the app switch keep sends out of the record', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       for (final off in ['inputHistory', 'recordInput']) {
         final (st, port) = await start(
             prefs: UiPrefs(inputHistory: off != 'inputHistory'),
@@ -6633,8 +6663,28 @@ void main() {
       m.push();
       final n = st.needs.single;
       expect((n.kind, n.target, n.device, n.text), (NeedKind.resource, 'me\nmem', 'me', 'MacBook 内存只剩 8%'));
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      // iOS has no service: the local device has no rows (the capability, not the target platform, says so).
+      final saved = caps;
+      addTearDown(() => caps = saved);
+      caps = PlatformCaps.forOs('ios');
       expect(st.needs, isEmpty);
+    });
+
+    test('android caps: this machine has no service, so no local load id and no local column load', () async {
+      final saved = caps;
+      addTearDown(() => caps = saved);
+      final m = _PushMonitor();
+      addTearDown(m.dispose);
+      final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), monitor: m);
+      addTearDown(st.dispose);
+      m.status = const ServiceStatus(id: 'me', name: 'Tab');
+      final first = Map<String, dynamic>.from(loadEv('me', [('mem', 'warn', '内存只剩 8%')]))..remove('event');
+      m.load = DeviceLoad.fromJson(first);
+      caps = PlatformCaps.forOs('macos');
+      expect(st.localLoadId, 'me', reason: 'desktop with a monitor');
+      caps = PlatformCaps.forOs('android');
+      expect(st.localLoadId, isNull);
+      expect(st.columnLoad(null), isNull);
     });
   });
 }

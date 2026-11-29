@@ -442,7 +442,7 @@ class _AppProfilePageState extends State<AppProfilePage> {
             onChanged: (v) => _set(() => d.typeToCompose = v),
           ),
           // 常用语 live on the iOS key bar; the field stays harmless in the file elsewhere.
-          if (defaultTargetPlatform == TargetPlatform.iOS)
+          if (touchPlatform(defaultTargetPlatform))
             RappSwitchRow(
               switchKey: const Key('phrases-profile-switch'),
               label: '常用语条',

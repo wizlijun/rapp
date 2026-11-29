@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same artwork as the iOS app icon (full-bleed square). The launcher masks
+     the inner 72dp of the 108dp layers, so the artwork is inset by 18dp
+     (16.67%) to fill exactly that viewport; the background colour only shows
+     in the outer 18dp during launcher motion effects. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground>
+        <inset
+            android:drawable="@drawable/ic_launcher_foreground"
+            android:inset="16.67%" />
+    </foreground>
+</adaptive-icon>

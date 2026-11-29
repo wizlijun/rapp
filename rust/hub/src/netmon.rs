@@ -102,8 +102,21 @@ pub(crate) async fn run(hub: Arc<Hub>) {
     let mut tick = interval(TICK);
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut m = Monitor::new(local_addrs());
+    let mut hushed = false;
     loop {
         tick.tick().await;
+        // A quiet pause (`pause`): no probe and no dial; the relay is dialed anew when it ends.
+        if hub.quiet() {
+            if !hushed {
+                m.hush();
+                hushed = true;
+            }
+            continue;
+        }
+        if hushed {
+            m = Monitor::new(local_addrs());
+            hushed = false;
+        }
         m.step(&hub, Instant::now()).await;
     }
 }
@@ -130,6 +143,14 @@ struct Monitor {
 }
 
 impl Monitor {
+    /// Drops the dial in flight and the connection measured.
+    fn hush(&mut self) {
+        if let Some((dial, _, _)) = self.dialing.take() {
+            dial.abort();
+        }
+        self.conn = None;
+    }
+
     fn new(addrs: Vec<Ipv4Addr>) -> Monitor {
         let now = Instant::now();
         Monitor {

@@ -6,7 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../data_relocate.dart';
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../paths.dart';
 import 'section_card.dart';
@@ -49,9 +49,9 @@ Map<String, dynamic>? readSyncStatus(DataDir d) {
   }
 }
 
-/// Opens [path] in the platform file manager (iOS: the share sheet).
+/// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
-  if (caps.systemOpen) return iosChannel.share(path);
+  if (caps.systemOpen) return mobileChannel.share(path);
   final r = await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [path]);
   if (r.exitCode != 0) throw const FileSystemException('无法打开文件夹');
 }
@@ -187,7 +187,8 @@ class _DataSectionState extends State<DataSection> {
           spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
-          children: [RappButton.secondary(label: '打开数据目录', onPressed: _open), ..._moveButtons()],
+          children: [if (caps.opensFolders && caps.sharesDataRoot) RappButton.secondary(label: '打开数据目录', onPressed: _open),
+            ..._moveButtons()],
         ),
       ]);
 }

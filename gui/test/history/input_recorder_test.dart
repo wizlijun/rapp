@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,6 +18,9 @@ import '../fakes.dart';
 const title = 'agent — zsh';
 
 void main() {
+  // flutter_test's default target is Android, a touch platform; these tests mean the desktop unless they say iOS.
+  setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.linux);
+  tearDown(() => debugDefaultTargetPlatformOverride = null);
   late Directory tmp;
   late DataDir data;
   late List<String> logs;

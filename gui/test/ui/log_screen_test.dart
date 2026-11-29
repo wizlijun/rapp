@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/log_model.dart';
 import 'package:rapp/ui/log_screen.dart';
@@ -350,6 +351,68 @@ void main() {
     await end(t, m);
   });
 
+  testWidgets('a poll the hub refuses as in the background skips its tick: no error, polling on', (t) async {
+    final m = await show(t);
+    final n = f.calls.length;
+    final shown = m.rows.map((e) => e.at).toList();
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(f.calls.length, n + 2);
+    expect(m.error, isNull);
+    expect(m.rows.map((e) => e.at), shown);
+    // Back in the foreground: the next tick brings what is new.
+    f.reply = (id, q) async => page([ev('g', {'ev': 'service_start'})], newer: 'g');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(f.calls.length, n + 3);
+    expect(f.last.after, 'u1');
+    expect(m.rows.first.at, 'g');
+    await end(t, m);
+  });
+
+  testWidgets('a first page refused in the background is asked for again by the next tick', (t) async {
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    final m = await show(t);
+    expect(m.error, isNull);
+    f.reply = (id, q) async => first(events: [route]);
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.rows.map((e) => e.at), ['u1']);
+    expect(m.error, isNull);
+    await end(t, m);
+  });
+
+  testWidgets('a quiet first page refused in the background keeps polling with no error', (t) async {
+    f.reply = (id, q) async => first(events: const []);
+    final m = await show(t);
+    f.reply = (id, q) async => throw HubException('offline: in the background');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.error, isNull);
+    f.reply = (id, q) async => first(events: [route]);
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.rows.map((e) => e.at), ['u1']);
+    await end(t, m);
+  });
+
+  testWidgets('a quiet first page that fails for another reason shows it and stops', (t) async {
+    f.reply = (id, q) async => first(events: const []);
+    final m = await show(t);
+    f.reply = (id, q) async => throw HubException('boom');
+    await t.pump(const Duration(seconds: 5));
+    await t.pump();
+    expect(m.error, contains('boom'));
+    final n = f.calls.length;
+    await t.pump(const Duration(seconds: 30));
+    await t.pump();
+    expect(f.calls.length, n, reason: 'halted until ⟳');
+    await end(t, m);
+  });
+
   testWidgets('a failing gap re-ask makes one request a tick, then stops; a filter change starts again', (t) async {
     final m = await show(t);
     final n = f.calls.length;
@@ -647,7 +710,7 @@ void main() {
     expect(m.rows, hasLength(40));
     expect(offset(t), at);
     await end(t, m);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('old device message', (t) async {
     f.reply = (id, q) async {
@@ -717,6 +780,9 @@ void main() {
 
   testWidgets('ipad has no source toggles when only hub rows exist', (t) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
     try {
       f.reply = (id, q) async => first(events: [route]);
       final m = await show(t);
@@ -724,6 +790,24 @@ void main() {
       expect(find.byKey(const Key('log-src-service')), findsNothing);
       expect(find.byKey(const Key('log-src-hub')), findsNothing);
       expect(f.last.src, isNull);
+      await end(t, m);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('android: no source toggles without a service, and rows are 48 tall like the ipad', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final saved = caps;
+    caps = PlatformCaps.forOs('android');
+    addTearDown(() => caps = saved);
+    try {
+      f.reply = (id, q) async => first(events: [route]);
+      final m = await show(t);
+      expect(find.byKey(const Key('log-row-u1')), findsOneWidget);
+      expect(find.byKey(const Key('log-src-service')), findsNothing);
+      expect(find.byKey(const Key('log-src-hub')), findsNothing);
+      expect(t.getSize(find.byKey(const Key('log-back'))).height, greaterThanOrEqualTo(48));
       await end(t, m);
     } finally {
       debugDefaultTargetPlatformOverride = null;

@@ -9,8 +9,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// [noResponse]: the recogniser gave no sign in 3 s (Android; it is then recorded as dead).
 /// [cancelled]: a stop or cancel came while starting (or native was overtaken); nothing to show.
-enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled }
+enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled, noResponse }
 
 enum VoicePhase { idle, starting, listening, finishing }
 
@@ -23,6 +24,15 @@ class VoiceTiming {
 
   /// Native `stop` to the `final`.
   final int? finalMs;
+}
+
+/// rapp/speech `available`: an error, no implementation or a null all count as not available.
+Future<bool> voiceAvailable([MethodChannel? channel]) async {
+  try {
+    return await (channel ?? const MethodChannel('rapp/speech')).invokeMethod<bool>('available') == true;
+  } catch (_) {
+    return false;
+  }
 }
 
 class VoiceInput extends ChangeNotifier {
@@ -43,6 +53,10 @@ class VoiceInput extends ChangeNotifier {
   /// The native engine's name and its hints for a `denied` / `unavailable` start, from [loadEngine]; null
   /// until it answered (or where there is no `engine` method, as on Linux).
   String? engineName, deniedText, unavailableText;
+
+  /// The one-time language hint in place of the system-language one, shown without 「去设置」: set where the
+  /// recognition language is fixed rather than the system's (Android: Chinese, spec §11). Null: the default.
+  String? languageHint;
 
   /// Native `log` {line}: a line for the app's log.
   void Function(String line)? onLog;
@@ -127,6 +141,7 @@ class VoiceInput extends ChangeNotifier {
         'denied' => VoiceStart.denied,
         'preparing' => VoiceStart.preparing,
         'cancelled' => VoiceStart.cancelled,
+        'noresponse' => VoiceStart.noResponse,
         _ => VoiceStart.unavailable,
       };
     } on PlatformException {

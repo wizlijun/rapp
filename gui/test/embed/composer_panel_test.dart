@@ -219,7 +219,7 @@ void main() {
       await tester.pump();
       final host = rect(tester, 'host');
       final p = rect(tester, 'composer-panel');
-      expect(p.size, const Size(720, 56 + 2)); // one line as tall as ＋/发送 and their 8s, inside a 1 px border
+      expect(p.size, Size(720, controlHeightFor(defaultTargetPlatform) + 8 + 2)); // one line as tall as ＋/发送 and their 8s, inside a 1 px border
       expect(p.center.dx - host.left, 500);
       // Safari's 快捷区 is folded by default, so the panel is the whole block: its bottom on the anchor, a control's
       // height and 20 over the stage's bottom.
@@ -230,7 +230,7 @@ void main() {
       expect(style.fontSize, 15);
       expect(style.height, 22 / 15);
       expect(style.shadows, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('the box is 30% see-through in every theme: the float fill at 0.7 of its alpha', (tester) async {
       big(tester);
@@ -388,7 +388,7 @@ void main() {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
         addTearDown(() => lastHardwareKey = null);
         try {
-          if (hard) lastHardwareKey = DateTime.now();
+          lastHardwareKey = hard ? DateTime.now() : null; // earlier tests may have left a key stamp
           big(tester);
           rs.setProfile(const ResolvedProfile(afterSend: AfterSend.none));
           await tester.pumpWidget(layer());
@@ -1303,7 +1303,7 @@ void main() {
       rs.zoomOf(7).restore();
       await restored(tester);
       expect(find.byKey(const Key('zoom-reset')), findsNothing);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('zoom-reset restores and sends unlimited once', (tester) async {
       await tester.pumpWidget(layerFor(zport));
@@ -1628,7 +1628,7 @@ void main() {
       expect(g.height, greaterThanOrEqualTo(20));
       expect(g.bottom, p.top);
       expect(g.center.dx, 400);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('the grip bar shows with the mouse over the panel, while dragging, and after a touch', (tester) async {
       await showPicture(tester);
@@ -1692,7 +1692,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(panelRect(tester).center.dx, 380);
       await tester.pump(kDoubleTapTimeout);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('double-tap on the grip goes back to the default', (tester) async {
       es.profiles.setComposerAt('Safari', 'Safari', const InputPoint(0.5, 100));
@@ -1708,7 +1708,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - bar());
       expect(panelRect(tester).center.dx, 400);
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a drag keeps the text and the caret', (tester) async {
       await showPicture(tester);
@@ -1719,7 +1719,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(text(tester), 'keep');
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('no dead zone past the edge', (tester) async {
       await showPicture(tester);
@@ -1728,7 +1728,7 @@ void main() {
       await dragGrip(tester, const [Offset(2000, 0), Offset(-50, 0)]);
       expect(panelRect(tester).center.dx, 382);
       expect(panelRect(tester).bottom, home() - bar());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a touch held still on the grip, then moved, still drags (no long-press tooltip)', (tester) async {
       await showPicture(tester);
@@ -1744,7 +1744,7 @@ void main() {
       await tester.pump(kDoubleTapTimeout);
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(find.text('拖动；双击回到底部居中'), findsNothing);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     Offset blank(WidgetTester tester) {
       // Under 发送, in its 8 to the border: on the panel, off the text.
@@ -1768,7 +1768,7 @@ void main() {
         expect(panelRect(tester).bottom, home() - 200 - bar());
         expect(panelRect(tester).center.dx, 380);
         expect(es.profiles.resolve('Safari').composerAt, InputPoint.at(Offset(380, home() - 200 - bar()), const Size(800, 600)));
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
     for (final kind in const [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -1788,7 +1788,7 @@ void main() {
         expect(panelRect(tester).bottom, home() - bar());
         expect(es.profiles.resolve('Safari').composerAt, isNull);
         expect(text(tester), 'some text to select');
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
     testWidgets('the picture holds the keys until the panel takes the caret, and gets them back on collapse', (tester) async {
@@ -1827,7 +1827,7 @@ void main() {
       expect(panelRect(tester).center.dx, 380);
       expect(text(tester), 'keep');
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a two-finger trackpad scroll over the grip does not move the panel', (tester) async {
       await showPicture(tester);
@@ -1847,7 +1847,7 @@ void main() {
       await tester.pump(kDoubleTapTimeout);
       expect(panelRect(tester).bottom, home() - bar());
       expect(saves, 0);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('each app has its own place', (tester) async {
       es.profiles.setComposerAt('Safari', 'Safari', const InputPoint(0.25, 100));
@@ -1865,7 +1865,7 @@ void main() {
       await openPanel(tester);
       expect(panelRect(tester).bottom, home() - bar());
       expect(panelRect(tester).center.dx, 400);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a session switch mid-drag saves for neither app', (tester) async {
       await showPicture(tester);
@@ -1892,7 +1892,7 @@ void main() {
       expect(es.profiles.resolve('Notes').composerAt, isNull);
       expect(es.profiles.resolve('Safari').composerAt, isNull);
       expect(panelRect(tester).bottom, home() - bar());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a drag that ends where it started writes nothing', (tester) async {
       await showPicture(tester);
@@ -1903,7 +1903,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - bar());
       expect(saves, 0);
       expect(es.profiles.mine, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a smaller stage clamps the panel without rewriting its place; it comes back', (tester) async {
       const at = InputPoint(0.5, 500);
@@ -2444,6 +2444,23 @@ void main() {
     });
 
     platformTest(TargetPlatform.iOS, 'tidy card stands 12 above the stack, which stands above the block', (tester) async {
+      await show(tester, quick: true);
+      await tidy(tester);
+      // Folded, the stack is 语音, 输入 and the 快捷区 toggle on top.
+      expect(tester.getRect(toggle).bottom, block().top - 8);
+      final top = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
+      expect(cardRect(tester).bottom, top.top - 12);
+      // Open, the 快捷区 toggle stays on top of 收起 (bar-cmd addendum).
+      s.composer.open = true;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(toggle).bottom, block().top - 8);
+      final q = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
+      expect(q.bottom, tester.getRect(toggle).top - 12);
+      expect(cardRect(tester).bottom, q.top - 12);
+    });
+
+    // Android stacks the block as iOS does (touchPlatform).
+    platformTest(TargetPlatform.android, 'tidy card stands 12 above the stack, which stands above the block', (tester) async {
       await show(tester, quick: true);
       await tidy(tester);
       // Folded, the stack is 语音, 输入 and the 快捷区 toggle on top.
