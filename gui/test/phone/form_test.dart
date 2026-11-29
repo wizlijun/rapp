@@ -58,6 +58,9 @@ void main() {
     int Function()? waiting,
     bool Function(String)? isWaiting,
     MainState? state,
+    FormChoice? choice,
+    String? Function()? here,
+    void Function(UiForm)? onForm,
   }) =>
       MaterialApp(
         home: Scaffold(
@@ -70,6 +73,9 @@ void main() {
             entered: entered,
             waiting: waiting,
             isWaiting: isWaiting,
+            choice: choice,
+            here: here,
+            onForm: onForm,
           ),
         ),
       );
@@ -430,5 +436,185 @@ void main() {
     expect(find.byKey(padKey), findsOneWidget);
     expect(e.st.overview, isFalse);
     expect(e.st.currentKey, other);
+  });
+
+  group('manual pad', () {
+    Future<void> swap(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump();
+    }
+
+    test('targetForm', () {
+      expect(targetForm(const Size(844, 390), padWanted: false), UiForm.phone);
+      expect(targetForm(const Size(844, 390), padWanted: true), UiForm.pad);
+      expect(targetForm(const Size(390, 844), padWanted: true), UiForm.phone);
+      expect(targetForm(const Size(599, 800), padWanted: true), UiForm.phone);
+      expect(targetForm(const Size(1194, 834), padWanted: false), UiForm.pad);
+    });
+
+    testWidgets('canWantPad only on a wide phone window', (tester) async {
+      final c = FormChoice();
+      size(tester, 390, 844);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      expect(c.canWantPad, isFalse);
+      size(tester, 844, 390);
+      await tester.pump();
+      await tester.pump();
+      expect(c.canWantPad, isTrue);
+      size(tester, 1194, 834);
+      await tester.pump();
+      await tester.pump(settle * 2);
+      await tester.pump();
+      expect(find.byKey(padKey), findsOneWidget);
+      expect(c.canWantPad, isFalse);
+    });
+
+    testWidgets('wantPad swaps at once', (tester) async {
+      final c = FormChoice();
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      expect(find.byKey(padKey), findsOneWidget);
+      expect(c.showsPhoneButton, isTrue);
+      expect(c.canWantPad, isFalse);
+    });
+
+    testWidgets('wantPhone swaps back with the fold landing', (tester) async {
+      final c = FormChoice();
+      final folds = <({PhoneScreen screen, String? cameFrom})>[];
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c, onFold: folds.add));
+      await tester.pump();
+      final before = folds.length;
+      c.wantPad();
+      await swap(tester);
+      c.wantPhone();
+      await swap(tester);
+      expect(find.byKey(phoneKey), findsOneWidget);
+      expect(folds.length, before + 1);
+      expect(c.padWanted, isFalse);
+    });
+
+    testWidgets('manual unfold lands where the phone is', (tester) async {
+      final e = await graphic(tester);
+      final st = e.st;
+      final x = st.currentKey!;
+      String? here;
+      String? entered;
+      final c = FormChoice();
+      /// Taps to the Pad, reports where it landed, and taps back.
+      Future<({bool overview, String? key})> go() async {
+        c.wantPad();
+        await swap(tester);
+        expect(find.byKey(padKey), findsOneWidget);
+        final landed = (overview: st.overview, key: st.currentKey);
+        c.wantPhone();
+        await swap(tester);
+        expect(find.byKey(phoneKey), findsOneWidget);
+        return landed;
+      }
+
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(state: st, choice: c, here: () => here, entered: () => entered));
+      await tester.pump();
+      expect((await go()).overview, isTrue);
+      here = x;
+      final inSession = await go();
+      expect(inSession.overview, isFalse);
+      expect(inSession.key, x);
+      here = null;
+      entered = x; // F8 would land in x; a tap does not look at it
+      expect((await go()).overview, isTrue);
+    });
+
+    testWidgets('portrait clears a manual pad', (tester) async {
+      final c = FormChoice();
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      size(tester, 390, 844);
+      await tester.pump();
+      expect(c.padWanted, isFalse);
+      await tester.pump(settle * 2);
+      await tester.pump();
+      expect(find.byKey(phoneKey), findsOneWidget);
+      size(tester, 844, 390);
+      await tester.pump();
+      await tester.pump(settle * 2);
+      expect(find.byKey(phoneKey), findsOneWidget);
+    });
+
+    testWidgets('fold change clears a manual pad', (tester) async {
+      final c = FormChoice();
+      size(tester, 797, 411);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      size(tester, 673, 841);
+      await tester.pump();
+      await tester.pump();
+      expect(c.padWanted, isFalse);
+      expect(find.byKey(padKey), findsOneWidget);
+      expect(c.showsPhoneButton, isFalse);
+      size(tester, 411, 797);
+      await tester.pump();
+      await tester.pump(settle * 2);
+      await tester.pump();
+      expect(find.byKey(phoneKey), findsOneWidget);
+    });
+
+    testWidgets('manual pad survives pause and resume', (tester) async {
+      final c = FormChoice();
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(settle * 2);
+      expect(find.byKey(padKey), findsOneWidget);
+      expect(c.padWanted, isTrue);
+    });
+
+    testWidgets('tap during a pending settle swaps once', (tester) async {
+      final c = FormChoice();
+      final forms = <UiForm>[];
+      final folds = <({PhoneScreen screen, String? cameFrom})>[];
+      size(tester, 390, 844);
+      await tester.pumpWidget(host(choice: c, onForm: forms.add, onFold: folds.add));
+      await tester.pump();
+      final f0 = folds.length;
+      size(tester, 1194, 834);
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      expect(find.byKey(padKey), findsOneWidget);
+      await tester.pump(settle * 2);
+      expect(find.byKey(padKey), findsOneWidget);
+      expect(forms, [UiForm.phone, UiForm.pad]);
+      expect(folds.length, f0);
+    });
+
+    testWidgets('onForm reports the first form and each swap', (tester) async {
+      final c = FormChoice();
+      final forms = <UiForm>[];
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c, onForm: forms.add));
+      await tester.pump();
+      expect(forms, [UiForm.phone]);
+      c.wantPad();
+      await swap(tester);
+      expect(forms, [UiForm.phone, UiForm.pad]);
+      c.wantPhone();
+      await swap(tester);
+      expect(forms, [UiForm.phone, UiForm.pad, UiForm.phone]);
+    });
   });
 }
