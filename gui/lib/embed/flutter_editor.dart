@@ -488,8 +488,12 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     if (!_composing) return SynchronousFuture(_takeNow());
     // Android keyboards keep the word being typed composing (underlined for suggestions) until a space or a
     // pick: that never ends on its own, so the send takes it as typed. The text is cleared below, and the
-    // keyboard restarts on the new value, dropping its composition.
-    if (_takeComposing && _controller.rimePreedit.isEmpty) return SynchronousFuture(_takeNow());
+    // keyboard restarts on the new value, dropping its composition. Ending the composition first runs the
+    // edits queued behind it (a 常用语 tap, an attachment mark) right here, in order, so they go with the send.
+    if (_takeComposing && _controller.rimePreedit.isEmpty) {
+      _controller.value = _controller.value.copyWith(composing: TextRange.empty);
+      return SynchronousFuture(_takeNow());
+    }
     // Dart writes only after the commit: the take waits in line behind earlier edits.
     final done = Completer<String>();
     _takers.add(done);

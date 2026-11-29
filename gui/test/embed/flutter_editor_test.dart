@@ -503,6 +503,26 @@ void main() {
     }
   });
 
+  // 常用语 taps and attachment marks insert while Gboard is composing: the insert waits in line. A send takes
+  // the composition and everything queued behind it, in order, and leaves the box empty.
+  testWidgets('Android: take after a pending insert takes both', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      ed.dispose();
+      ed = FlutterEditor()..handlers = log.handlers; // built as on Android
+      await composeNi(tester);
+      ed.insert('X');
+      String? got;
+      ed.take().then((s) => got = s);
+      await tester.pump();
+      expect(got, 'niX');
+      expect(await ed.read(), '');
+      expect(ed.isEmpty, isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('one line is 48 high; many lines stop at maxHeight and scroll', (tester) async {
     await tester.pumpWidget(_host(ed));
     expect(tester.getSize(find.byKey(const Key('composer-field'))).height, 48);
