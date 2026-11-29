@@ -1997,5 +1997,56 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 以管理员身份在测试机/VM 上运行 `scripts/test-windows-system.ps1` 验证全部 `#[ignore]` SYSTEM 集成测试（`another_user_cannot_connect`、`guard_repairs_a_loosened_install_directory`、`helper_request_from_another_program_of_the_owner_is_refused`、`lock_screen_frame_is_not_black`）。
 - [ ] 从 Mac 控制端完成 Tasks 5–7 人工实机验收（Win11 与 Server 2022 解锁 10×、错密码、UAC 整桌面点击与单应用遮挡提示、管理员 PowerShell 窗口四项操作、RDP 断开接回、他人在控制台零帧 `other user`、冷启动登录前接力），并按 §18.4 #3 扫描 `%ProgramData%\rapp\logs\` 与 `%LOCALAPPDATA%\rapp\logs\` 确认无测试密码和输入文本。
 
+## Windows 版 G 段（安装和升级）
+
+分支 `feat/windows-install`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-g-install-upgrade.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §5.1、§7.7、§12、§13.1–13.4、§14.3（第 4–5 步）、§15.7、§18.2 #8、§18.5。
+
+### 钉死的外部工具与随包组件版本
+
+| 组件 | 版本 | SHA-256 | 许可证 / 来源 |
+|---|---|---|---|
+| Inno Setup | `6.4.3` | `f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b`（`innosetup-6.4.3.exe`） | Inno Setup License；`scripts/fetch-innosetup.ps1` 便携解压（`/PORTABLE=1`，无管理员/无注册表写入） |
+| ConPTY | `1.25.261109001` | `conpty.dll`: `e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492`；`OpenConsole.exe`: `b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775` | MIT（`LICENSE.ConPTY.txt` 随包分发） |
+
+### 已完成（Task 1–7：自动化测试、边界测试、本地发包与自检全部通过）
+
+- [x] Task 1（`rapp-update` 平台键与 Windows 升级包校验）：`rust/update/src/{lib.rs,runner.rs,fetch.rs,winpkg.rs}`、`rust/update/examples/check_manifest.rs`、`scripts/lib/release.sh`、`scripts/package-macos.sh` — `MACOS_PLATFORM` / `WINDOWS_PLATFORM` / `WINDOWS_URL` / `parse_manifest_for`、Windows 下 `GetSystemDirectoryW` 定位 `<System32>\{curl,tar}.exe` 与 `GetDiskFreeSpaceExW`、`winpkg::{package_name,site_of,address_allowed,REQUIRED,unpack}`（11 项当前文件，注释标注 H 段补入 `rapp-speech.exe`），`write_manifest` 兼容 `macos-arm64` 逐字节不变。
+- [x] Task 2（`rapp-svc install` / `uninstall`）：`rust/svc-windows/src/{install.rs,system.rs,shortcut.rs,main.rs,settings.rs}`、`scripts/export-windows-state.ps1` — 规格 §12.2 全部项目经 `System` trait 实现幂等 `apply` / `undo` / `check`、无损保留 `REG_EXPAND_SZ` 与末尾 `;` 的 `PATH` 读写 + `WM_SETTINGCHANGE`、SCM 服务与失败重启策略、`%SystemRoot%\System32\netsh.exe` 防火墙规则、`SoftwareSASGeneration` 保存/精确还原、仅 `shortcut.rs` 使用 `windows =0.61.3`（`Win32_Foundation`、`Win32_System_Com`、`Win32_UI_Shell`）写开始菜单 `.lnk`、`--list-terminals` / `--end-terminals`（默认退出 3 不动系统）。
+- [x] Task 3（Inno Setup 安装脚本）：`installer/windows/rapp.iss`、`scripts/fetch-innosetup.ps1` — 仅解压 `app-<version>\` 与写 `.complete`，前置检查 Build ≥ 20348 / `explorer.exe` / x64 / 静默系统方式缺 `/OWNER` 退出码 2，模式页列出 §7.7 全部五条安全代价，卸载前列运行中终端并提示保留数据位置，零 `[Registry]` / `[Icons]` / `[INI]` 与零系统配置调用。
+- [x] Task 4（`rapp-svc` `fetch-update`）：`rust/svc-windows/src/{proto.rs,switch.rs,update.rs,service.rs,user.rs}` — `Status` 新增可选 `update` / `previous` / `update_url`，严格 `version_ok`、`address_allowed`、单任务后台下载与进度上报、系统方式 `guard::align`、`WinVerifyTrust` + `CryptQueryObject` 签名者校验与 `signer_decision`。
+- [x] Task 5（切换、`take-over`、`align` 与回退）：`rust/svc-windows/src/{switch.rs,update.rs,service.rs,user.rs,main.rs,client.rs,layout.rs}` — `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 原子写 `current` / `switch.json`，占用中的 `bin\rapp.exe` 改名 `.old-<n>` 挪开，30 s 健康检查失败自动 `undo_plan` 回退并记入 `failed`，`align` 启动对齐 + `interrupted_at_every_step` 断电前缀测试全过。
+- [x] Task 6（`rapp-service` Windows 升级通道与登录前自动升级）：`rust/service/src/{lib.rs,main.rs,update.rs,update_win.rs}`、`rust/svc-windows/src/{favours.rs,update.rs,service.rs}`、`rust/testkit/tests/update_win.rs`、`docs/superpowers/specs/2026-11-13-rapp-config-reference.md` — `Switcher` / `PipeSwitcher`、`GetLastInputInfo`、`read_procs_win`、Windows 下忽略 `service.json` `update_url`、登录前定时检查（只读机主 `service.json` 的 `auto_update` 布尔值，上限 64 KiB），44 条既有 macOS 更新测试全部绿灯。
+- [x] Task 7（打包、自检与边界测试）：`scripts/{package-windows.ps1,test-windows-package.ps1,test-windows-install.ps1,check-windows.ps1}`、`rust/svc-windows/tests/boundary.rs` 新增 3 条边界测试（6/6 全过）；本机实打 `0.15.74` 发行包至 `E:\git\rapp\.build\windows-dist` 并通过 10/10 项自检（静态 `/MT` 零 VC++ 动态依赖，System32 `tar.exe` 打包/解包与 `FILES.sha256`、`SHA256SUMS`、`latest.json`、`BUILD-INFO.json` 全过）。
+
+### 规格 §15.7 验收矩阵（安装、升级、数据）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 安装包（一个 `setup.exe`，两种方式） | pass（构建与脚本）；待洁净 VM 实装 | `rapp-0.15.74-windows-x64-setup.exe`（21.3 MB）由 Inno Setup 6.4.3 编出；`test-windows-install.ps1` 待 VM 跑 |
+| 命令行 `rapp`（`bin\rapp.exe` 进 PATH） | pass（单测与打包）；待 VM 实装 | `path_table` 覆盖 `REG_EXPAND_SZ`、引号、大小写、末尾 `;` 逐字节往返 |
+| 在线升级：自动、手动、回退、有会话时等一等 | pass（代码与集成测试）；待 VM 实测 | `update_win.rs` 6 条集成测试 + `switch.rs` 全套测试全过 |
+| `rapp update` 转给 `rapp-svc` | pass（代码与集成测试） | `PipeSwitcher` 走命名管道 `FetchUpdate` / `ApplyUpdate` / `Rollback` |
+| 升级不结束文本终端 | pass（代码与单测） | `read_procs_win` 放行 `rapp-term.exe`；终端脱离 `rapp-svc` 作业（探针 T5/S4） |
+| 卸载按 §12.2 逐项还原并保留数据 | pass（`FakeSystem` 单测）；待 VM 导出比对 | `install_then_uninstall_leaves_fake_system_equal`、`uninstall_refuses_with_terminals_unless_told` 全过 |
+| 代码签名（证书到位前跳过） | pass | `RAPP_SIGN_THUMBPRINT` 未设时跳过并记 `signed: false`，欢迎页提示「未签名」 |
+| 包自检纳入 Windows 门禁第 4 步 | pass | `scripts/check-windows.ps1 -Build` 调用 `package-windows.ps1` + `test-windows-package.ps1` |
+
+### 审计核对（§18.5 与 §18.2 #8）
+
+| 条目 | 结论 | 文件与行号 / 说明 |
+|---|---|---|
+| §18.2 #8：系统方式下升级地址不能被机主程序改掉 | **holds** | `rust/svc-windows/src/settings.rs:536,605`（`HKLM\Software\rapp\UpdateUrl` 保护 DACL 仅 SYSTEM/Admins 可写）；`rust/svc-windows/src/update.rs:90,221`（强制 `winpkg::address_allowed` 前缀/同源校验）；`rust/service/src/update.rs:430`（有 `Switcher` 时不读 `service.json` 的 `update_url`）；测试 `config_update_url_is_ignored_with_a_switcher`、`fetch_refuses_a_foreign_package_address` |
+| §18.2 #11：§7.7 五条安全代价写入安装界面（README 留 H 段） | **holds（安装界面）** | `installer/windows/rapp.iss:179-186` 完整列出 §7.7 五条安全代价（README 留 H 段首发） |
+| §18.5 #1：安装改动与 §12.2 表一致，不多不少 | **holds（代码与 `FakeSystem`；待 VM 导出核对）** | `rust/svc-windows/src/install.rs:64-87` 与 `installer/windows/rapp.iss`（边界测试 `inno_script_changes_no_system_setting` 证明 `.iss` 零系统设置改动）；VM 前后导出比对脚本：`scripts/export-windows-state.ps1`、`scripts/test-windows-install.ps1` |
+| §18.5 #2：卸载还原全部系统设置并保留数据 | **holds（代码与 `FakeSystem`；待 VM 导出核对）** | `rust/svc-windows/src/install.rs:365-431`（`undo` 逆序还原含 `SoftwareSASGeneration` 与 `PATH` 类型，不动数据根/`%APPDATA%\rapp`/日志/凭据管理器）；单测 `install_then_uninstall_leaves_fake_system_equal`、`sas_policy_restores_absence_and_value` |
+| §18.5 #3–#4：发版不抢 Latest / 不撞版本号 | **N/A（归 H 段首发）** | 本阶段不打 tag、不推送、不上传 Release；仅输出至 `.build\windows-dist\` |
+| §18.5 #5–#6（包自检、依赖钉死与许可证） | **holds** | `scripts/test-windows-package.ps1` 10/10 项全过（含版本号、协议号 v16、`FILES.sha256`、`SHA256SUMS`、`latest.json`、`LICENSE.ConPTY.txt`、零 `.pdb`/`.ilk`/`.exp`/`.lib`）；`rust/Cargo.lock` 与 `gui/pubspec.lock` 锁定依赖；新增依赖 `windows =0.61.3`（MIT/Apache-2.0，仅 `shortcut.rs`）与内部 crate `rapp-update` |
+
+### 需在洁净 VM 快照上运行的验收项（切勿在日常工作机上执行）
+
+- [ ] 在 Windows 11 与 Windows Server 2022 洁净 VM 快照上以管理员与普通用户分别运行 `scripts/test-windows-install.ps1 -ConfirmVM`，确认系统/用户双方式安装、升级、回退、坏版本 30 s 自动回退、终端存活及卸载前后 `export-windows-state.ps1` 差异为空。
+- [ ] 在 VM 上实测交互安装（标准用户提权用另一管理员账户密码安装，核对 `claim-owner` 记下的机主为发起安装的标准用户）、登录前无人登录冷启动自动升级、以及 Build < 20348 拒绝提示。
+
+
 
 

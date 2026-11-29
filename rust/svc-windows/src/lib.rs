@@ -4,10 +4,13 @@
 pub mod backoff;
 pub mod ctl;
 pub mod favours;
+pub mod install;
 pub mod layout;
 pub mod proto;
 pub mod sessions;
 pub mod settings;
+pub mod switch;
+pub mod update;
 
 #[cfg(windows)]
 pub mod client;
@@ -22,6 +25,10 @@ pub mod pipe;
 #[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
+pub mod shortcut;
+#[cfg(windows)]
 pub mod supervise;
+#[cfg(windows)]
+pub mod system;
 #[cfg(windows)]
 pub mod user;

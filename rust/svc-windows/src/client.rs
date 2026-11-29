@@ -238,3 +238,16 @@ pub fn request(pipe: &str, req: &Request, timeout: Duration) -> Result<Response,
 pub(crate) fn wake_pipe(pipe: &str) {
     let _ = open_pipe(pipe, Duration::from_millis(200));
 }
+
+/// Returns the PID of the process currently listening on `pipe`, if trusted and reachable.
+pub fn server_pid(pipe: &str) -> Option<u32> {
+    let handle = open_pipe(pipe, Duration::from_millis(500)).ok()?;
+    verify_server(handle.0, pipe).ok()?;
+    let mut pid = 0u32;
+    // SAFETY: `handle.0` is an open client pipe handle and `pid` is a valid out pointer.
+    if unsafe { GetNamedPipeServerProcessId(handle.0, &mut pid) } != 0 && pid != 0 {
+        Some(pid)
+    } else {
+        None
+    }
+}

@@ -77,9 +77,21 @@ async fn main() {
         prelogin: args.prelogin,
         #[cfg(unix)]
         update: std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system),
-        // phase G turns this on (spec §12.3)
         #[cfg(windows)]
-        update: None::<UpdateOpts>,
+        update: if args.prelogin {
+            None
+        } else {
+            std::env::current_exe().ok().and_then(|e| {
+                let dir = e.parent()?;
+                let name = dir.file_name()?.to_str()?;
+                if name.starts_with("app-") {
+                    let system_mode = args.resident == Some(rapp_service::Resident::System);
+                    Some(UpdateOpts::windows(dir.to_path_buf(), args.supervised, system_mode))
+                } else {
+                    None
+                }
+            })
+        },
     };
     let start_res = if args.prelogin {
         Service::start_prelogin(opts, rapp_service::Prelogin { occupied: args.occupied }, None).await

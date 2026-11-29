@@ -101,13 +101,16 @@ mod win_reg {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HLOCAL, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
     };
-    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows_sys::Win32::Security::{
+        LookupAccountNameW, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SID_NAME_USE,
+    };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_64KEY,
-        KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE,
+        KEY_WOW64_64KEY, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_QWORD, REG_SZ,
     };
 
     const SUBKEY: &str = r"Software\rapp";
@@ -416,6 +419,95 @@ mod win_reg {
         Some(std::path::PathBuf::from(raw))
     }
 
+    /// Reads `UpdateUrl` override from `HKCU\Software\rapp` (user mode, Plan G Decision 4).
+    pub fn read_user_update_url() -> Option<String> {
+        let sub = wide(SUBKEY);
+        let mut hkey: HKEY = std::ptr::null_mut();
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                0,
+                KEY_READ | KEY_WOW64_64KEY,
+                &mut hkey,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        let _guard = OwnedKey(hkey);
+        read_sz(hkey, "UpdateUrl").filter(|s| !s.is_empty())
+    }
+
+    /// Resolves a Windows account name (`DOMAIN\user`, `.\user`, `user`, or an already-valid SID)
+    /// into its canonical SID string via `LookupAccountNameW`.
+    pub fn lookup_account_sid(account: &str) -> io::Result<String> {
+        let trimmed = account.trim();
+        if trimmed.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty account"));
+        }
+        if valid_sid(trimmed) {
+            return Ok(trimmed.to_string());
+        }
+        let w = wide(trimmed);
+        let mut sid_len = 0u32;
+        let mut dom_len = 0u32;
+        let mut use_kind: SID_NAME_USE = 0;
+        // SAFETY: first call queries required buffer lengths.
+        unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                w.as_ptr(),
+                std::ptr::null_mut(),
+                &mut sid_len,
+                std::ptr::null_mut(),
+                &mut dom_len,
+                &mut use_kind,
+            );
+        }
+        if sid_len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut sid_buf = vec![0u8; sid_len as usize];
+        let mut dom_buf = vec![0u16; dom_len.max(1) as usize];
+        // SAFETY: buffers match the sizes returned by the probe call.
+        let ok = unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                w.as_ptr(),
+                sid_buf.as_mut_ptr().cast(),
+                &mut sid_len,
+                dom_buf.as_mut_ptr(),
+                &mut dom_len,
+                &mut use_kind,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut ptr: *mut u16 = std::ptr::null_mut();
+        // SAFETY: `sid_buf` holds a valid SID populated by `LookupAccountNameW`.
+        if unsafe { ConvertSidToStringSidW(sid_buf.as_mut_ptr() as PSID, &mut ptr) } == 0
+            || ptr.is_null()
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let s = unsafe {
+            let mut n = 0usize;
+            while *ptr.add(n) != 0 {
+                n += 1;
+            }
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, n));
+            LocalFree(ptr as HLOCAL);
+            out
+        };
+        if valid_sid(&s) {
+            Ok(s)
+        } else {
+            Err(io::Error::new(io::ErrorKind::InvalidData, "resolved SID is invalid"))
+        }
+    }
+
     impl Store for Registry {
         fn load(&self) -> Settings {
             let sub = wide(SUBKEY);
@@ -520,4 +612,4 @@ mod win_reg {
 }
 
 #[cfg(windows)]
-pub use win_reg::{profile_image_path, read_sas_policy};
+pub use win_reg::{lookup_account_sid, profile_image_path, read_sas_policy, read_user_update_url};

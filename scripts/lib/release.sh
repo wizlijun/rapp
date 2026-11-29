@@ -26,16 +26,23 @@ json_escape() {
     printf '%s' "$out"
 }
 
-# write_manifest <out> <version> <url> <sha256> <size> <notes> <published_at>
+# write_manifest <out> <version> <url> <sha256> <size> <notes> [<platform>] <published_at>
 write_manifest() {
-    local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 at=$7
+    local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 platform at
+    if [ "$#" -ge 8 ]; then
+        platform=$7
+        at=$8
+    else
+        platform="macos-arm64"
+        at=$7
+    fi
     cat >"$out" <<JSON
 {
   "version": "$(json_escape "$version")",
   "published_at": "$(json_escape "$at")",
   "notes": "$(json_escape "$notes")",
   "assets": {
-    "macos-arm64": {
+    "$(json_escape "$platform")": {
       "url": "$(json_escape "$url")",
       "sha256": "$(json_escape "$sha")",
       "size": $size
