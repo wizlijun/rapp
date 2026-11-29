@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../embed/composer_panel.dart' show composerToggle;
 import '../embed/picture.dart';
 import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
@@ -51,6 +52,8 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   /// 「看原样」 is on: the terminal stage instead of the reading view, for this session.
   bool _raw = false;
   String? _rawKey;
+  /// Seen in the last build: the composer was in 直打 (the edge into it shows the stage, once).
+  bool _wasDirect = false;
   double _drag = 0;
 
   MainState get _s => widget.state;
@@ -71,12 +74,22 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
             _rawKey = key;
             _raw = false;
           }
-          final model = _termModel();
-          return PhonePage(
-            onBack: _nav.home,
-            keepHomeBar: true,
-            trailing: model == null ? null : _rawToggle(t),
-            child: _body(context, t, model),
+          // Subscribed here, in the builder, so it follows the session when it is replaced (a reconnect).
+          return ListenableBuilder(
+            listenable: Listenable.merge([_s.currentRemote?.composer]),
+            builder: (context, _) {
+              final model = _termModel();
+              // 直打 types into the terminal: show it, not the reading view (which has nothing to type into).
+              final direct = _s.currentRemote?.composer.direct ?? false;
+              if (direct && !_wasDirect && model != null) _raw = true;
+              _wasDirect = direct;
+              return PhonePage(
+                onBack: _nav.home,
+                keepHomeBar: true,
+                trailing: model == null ? null : _rawToggle(t),
+                child: _body(context, t, model),
+              );
+            },
           );
         },
       ),
@@ -266,8 +279,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     final barId = 'bar\n$key';
     final replies = _nav.replies;
     final open = rs.composer.open;
-    final onType = rs.composerAllowed ? (open ? rs.composer.collapse : () => rs.composer.open = true) : null;
-    Widget bar(VoiceHold? h) => PhoneReplyBar(hold: h, onType: onType, open: open && rs.composerAllowed);
+    // 收起 folds to 直打 with the soft keyboard up, as on the Pad's stack (direct keyboard spec §4.3).
+    final toggle = composerToggle(context, rs.composer, off: '打字输入');
+    Widget bar(VoiceHold? h) => PhoneReplyBar(
+        hold: h, onType: rs.composerAllowed ? toggle.onPressed : null, label: toggle.label, icon: toggle.icon);
     final Widget barWidget;
     if (target != null && _s.voice != null) {
       barWidget = PhoneVoice(

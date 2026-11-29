@@ -22,6 +22,13 @@ void main() {
     expect((await ch.paths()).dataRoot, '/data/f/rapp');
   });
 
+  test('hardwareKeyboardAttached: the answer, or false without a plugin', () async {
+    m.setMockMethodCallHandler(channel, null);
+    expect(await ch.hardwareKeyboardAttached(), isFalse);
+    m.setMockMethodCallHandler(channel, (c) async => c.method == 'hardwareKeyboard' ? true : null);
+    expect(await ch.hardwareKeyboardAttached(), isTrue);
+  });
+
   test('net is always ok and never asks the platform', () async {
     expect((await ch.net()).ok, isTrue);
     expect(calls, isEmpty);

@@ -10,20 +10,22 @@ import 'widgets.dart';
 
 const replyBarVoiceLabel = '按住说话，回一句';
 
-/// [hold] is null without a recogniser (V6): then only the square shows. [open] turns the square into 「收起」.
+/// [hold] is null without a recogniser (V6): then only the square shows. [label] and [icon] are the square's
+/// (`composerToggle`'s: 「打字输入」, 「收起」 while open, 「收键盘」 in 直打).
 class PhoneReplyBar extends StatelessWidget {
-  const PhoneReplyBar({super.key, required this.hold, this.onType, this.open = false});
+  const PhoneReplyBar(
+      {super.key, required this.hold, this.onType, this.label = '打字输入', this.icon = Icons.keyboard_outlined});
   final VoiceHold? hold;
 
   /// Null hides the square (the session takes no typed input).
   final VoidCallback? onType;
-  final bool open;
+  final String label;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final h = hold;
-    final label = open ? '收起' : '打字输入';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -49,7 +51,7 @@ class PhoneReplyBar extends StatelessWidget {
                 height: phonePrimaryTap,
                 alignment: Alignment.center,
                 decoration: t.raiseBox(),
-                child: Icon(open ? Icons.keyboard_hide_outlined : Icons.keyboard_outlined, color: t.text),
+                child: Icon(icon, color: t.text),
               ),
             ),
           ),

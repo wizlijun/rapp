@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/focus_gray.dart';
 import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/remote_session.dart';
@@ -15,6 +17,17 @@ import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
+
+/// Records [focusPicture], which a state with no live session ignores.
+class _RecState extends MainState {
+  _RecState({required super.hub, required super.data, required super.prefs, super.port});
+  final focused = <Object>[];
+  @override
+  void focusPicture(Object sid) {
+    focused.add(sid);
+    super.focusPicture(sid);
+  }
+}
 
 void main() {
   test('lumaFilter is the 77/150/29 luma on all three rows', () {
@@ -99,6 +112,32 @@ void main() {
     }
 
     void focusEvent(int window, List<Rect> rects) => rs.apply(FocusRegionEvent(1, window, rects));
+
+    testWidgets('a tap while direct keeps the catcher focused', (tester) async {
+      rs.composer.open = true;
+      rs.composer.fold(softKeyboard: true);
+      final rec = _RecState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort());
+      addTearDown(rec.dispose);
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 800,
+        height: 600,
+        child: Stack(children: [
+          Picture(state: rec, session: rs, window: win()),
+          DirectKeys(state: rec, session: rs, port: FakeSessionPort(), keyboard: 300),
+        ]),
+      )));
+      await tester.pump();
+      expect(rs.composer.direct, isTrue);
+      final catcher = Focus.of(tester.element(find.descendant(of: find.byType(DirectKeys), matching: find.byType(SizedBox))));
+      expect(catcher.hasFocus, isTrue);
+      final g = await tester.startGesture(const Offset(300, 300), kind: PointerDeviceKind.mouse);
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      expect(rec.focused, [rs.sid], reason: 'the remote still gets the focus');
+      expect(catcher.hasFocus, isTrue);
+      expect(rs.composer.direct, isTrue);
+    });
 
     final gray = find.byKey(const Key('focus-gray'));
 

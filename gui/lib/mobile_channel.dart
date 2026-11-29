@@ -78,7 +78,11 @@ abstract class MobileChannel {
   Stream<void> get systemUiEnded;
   Future<T> withSystemUi<T>(Future<T> Function() f, {Duration hold = Duration.zero});
 
-  /// `pathChanged` (all platforms), `memoryWarning` (iOS, and Android on TRIM_MEMORY_BACKGROUND and worse).
+  /// Whether a hardware keyboard is attached now. A platform without the answer: false.
+  Future<bool> hardwareKeyboardAttached();
+
+  /// `pathChanged` (all platforms), `memoryWarning` (iOS, and Android on TRIM_MEMORY_BACKGROUND and worse),
+  /// `keyboardChanged` (a hardware keyboard attached or detached).
   Stream<String> get events;
 }
 

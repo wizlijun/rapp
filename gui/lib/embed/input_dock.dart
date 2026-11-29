@@ -7,11 +7,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../keyboard_attached.dart';
 import '../term/term_session_port.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'app_profile.dart' show InputPoint, defaultComposerAt;
 import 'composer_float.dart' show FloatingComposer, composerNoDrag;
+import 'direct_keys.dart';
 import 'key_bar.dart';
 import 'panel_place.dart';
 import 'remote_session.dart';
@@ -171,8 +173,9 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
     } else {
       final slope = o >= 1 ? 1 / math.max(math.min(v, _fadeFrom), 1e-6) : (v > 0 ? o / v : 1.0);
       _fadeLine(0, 0, slope);
-      // The soft keyboard goes down under the panel, which stays until it has gone.
-      c.releaseFocus();
+      // The soft keyboard goes down under the panel, which stays until it has gone; in 直打 the catcher mounted in
+      // this same notification takes it instead, so it stays up.
+      if (!c.direct) c.releaseFocus();
       _reduced ? _shown.value = 0 : _shown.animateBack(0, curve: _curve);
     }
   }
@@ -237,7 +240,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
                     keyboard: k,
                     place: panelPlaceOf(s),
                     onPlace: (p) => st.placeComposer(s, p),
-                    onPullClose: ios && _open ? s.composer.collapse : null,
+                    onPullClose: ios && _open ? () => s.composer.fold(softKeyboard: softKeyboardUp(context)) : null,
                     grip: textMounted || quickMounted,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -294,12 +297,24 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
                   ),
                 );
           final stack = widget.stack(context, bottom, c.biggest, upright);
+          final direct = ios && s.composerAllowed && s.composer.direct;
           return ClipRect(
             child: Stack(
               // iOS: the stack over the block (it stands above it); the desktop's corner row under the block.
-              children: ios
-                  ? [Positioned.fill(child: block), Positioned.fill(child: stack)]
-                  : [Positioned.fill(child: stack), Positioned.fill(child: block)],
+              children: [
+                ...ios
+                    ? [Positioned.fill(child: block), Positioned.fill(child: stack)]
+                    : [Positioned.fill(child: stack), Positioned.fill(child: block)],
+                // 直打: per session, so a switch unmounts the old one's catcher (ending it) and starts the new at 关.
+                // Positioned: a bare zero-size child would shrink the Stack to it.
+                if (direct)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    child: DirectKeys(
+                        key: ValueKey(('direct', s.sid)), state: st, session: s, port: widget.port, keyboard: k),
+                  ),
+              ],
             ),
           );
         },
