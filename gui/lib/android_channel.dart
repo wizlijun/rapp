@@ -101,6 +101,16 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
     () async => List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []),
   );
 
+  /// Whether a hardware keyboard is attached now.
+  @override
+  Future<bool> hardwareKeyboardAttached() async {
+    try {
+      return await _channel.invokeMethod<bool>('hardwareKeyboard') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   @override
   Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
 

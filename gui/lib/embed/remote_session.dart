@@ -8,6 +8,7 @@ import 'app_profile.dart';
 import '../hub_client.dart' show TermPs;
 import 'app_state.dart';
 import 'composer_model.dart';
+import 'direct_input.dart' show DirectStroke;
 import 'geometry.dart' show contentSize;
 import 'modifier_latch.dart';
 import 'resize_policy.dart';
@@ -75,6 +76,9 @@ class RemoteSession extends ChangeNotifier {
   /// A terminal stage hears that the key bar sent the program input: back to the latest, as a hardware key does
   /// (H3). Null while no stage is mounted.
   void Function()? termSent;
+
+  /// A terminal stage takes a direct-typing stroke (soft keyboard, 直打) as a hardware key. Null while no stage is mounted.
+  void Function(DirectStroke stroke)? termDirect;
 
   /// A terminal's key bar modifiers (⌃ ⌘, sticky); the app's live in [MainState.appLatch].
   final keyLatch = ModifierLatch();

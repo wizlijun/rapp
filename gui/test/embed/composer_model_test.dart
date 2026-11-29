@@ -1236,4 +1236,62 @@ void main() {
       expect(fresh.failed.single.voice?.ai, ai);
     });
   });
+
+  group('直打 (direct keyboard)', () {
+    test('fold with a soft keyboard goes direct', () {
+      final c = ComposerModel()..open = true;
+      c.fold(softKeyboard: true);
+      expect(c.open, isFalse);
+      expect(c.direct, isTrue);
+      c.dispose();
+    });
+
+    test('fold without one is collapse', () {
+      final c = ComposerModel()..open = true;
+      c.fold(softKeyboard: false);
+      expect(c.open, isFalse);
+      expect(c.direct, isFalse);
+      // Closed already: a fold never goes direct.
+      c.fold(softKeyboard: true);
+      expect(c.direct, isFalse);
+      c.dispose();
+    });
+
+    test('collapse never goes direct', () {
+      final c = ComposerModel()..open = true;
+      c.collapse();
+      expect(c.direct, isFalse);
+      // A collapse while direct (send-and-collapse, Android back, a closed session) ends it too.
+      c.open = true;
+      c.fold(softKeyboard: true);
+      var n = 0;
+      c.addListener(() => n++);
+      c.collapse();
+      expect(c.direct, isFalse);
+      expect(n, 1);
+      c.dispose();
+    });
+
+    test('opening clears direct', () {
+      final c = ComposerModel()..open = true;
+      c.fold(softKeyboard: true);
+      c.open = true;
+      expect(c.direct, isFalse);
+      expect(c.open, isTrue);
+      c.dispose();
+    });
+
+    test('endDirect', () {
+      final c = ComposerModel()..open = true;
+      c.fold(softKeyboard: true);
+      var n = 0;
+      c.addListener(() => n++);
+      c.endDirect();
+      expect(c.direct, isFalse);
+      expect(n, 1);
+      c.endDirect();
+      expect(n, 1, reason: 'not direct: no notify');
+      c.dispose();
+    });
+  });
 }

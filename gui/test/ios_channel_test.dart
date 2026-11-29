@@ -37,6 +37,15 @@ void main() {
     expect(await fs.isFullScreen(), isFalse);
   });
 
+  test('hardwareKeyboardAttached: the answer, or false without a plugin', () async {
+    const channel = MethodChannel('test/ios-kb');
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => m.setMockMethodCallHandler(channel, null));
+    expect(await IosChannel(channel).hardwareKeyboardAttached(), isFalse);
+    m.setMockMethodCallHandler(channel, (c) async => c.method == 'hardwareKeyboard' ? true : null);
+    expect(await IosChannel(channel).hardwareKeyboardAttached(), isTrue);
+  });
+
   test('only "not connected" blocks the boot; a timeout or an HTTP error lets the hub try', () {
     expect(const MobileNet(ok: true, status: 200).blocked, isFalse);
     expect(const MobileNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1009 "offline"').blocked, isTrue);

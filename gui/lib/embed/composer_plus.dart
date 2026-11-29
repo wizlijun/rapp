@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../history/history_list.dart';
+import '../keyboard_attached.dart';
 import '../history/input_history.dart';
 import '../pages/phrases_page.dart';
 import '../term/term_session_port.dart' show termNoAttach;
@@ -349,7 +350,8 @@ class _ComposerPlusState extends State<ComposerPlus> {
                       key: const Key('composer-plus-collapse'),
                       onTap: () {
                         _close();
-                        widget.session.composer.collapse();
+                        // The user's 收起: with the soft keyboard up it stays, typing to the remote (直打).
+                        widget.session.composer.fold(softKeyboard: softKeyboardUp(context));
                       },
                       borderRadius: BorderRadius.circular(t.r),
                       child: SizedBox(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/direct_input.dart';
 import 'package:rapp/embed/key_bar.dart';
 import 'package:rapp/embed/modifier_latch.dart';
 import 'package:rapp/embed/session_port.dart';
@@ -132,6 +133,68 @@ void main() {
     expect(rs.keyLatch.flags, 0);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
     expect(term.calls.where((c) => c.$1 == 'type').length, 1, reason: 'the latch was used up: the next r is plain');
+  });
+
+  // direct keyboard Task 3: strokes from the soft keyboard take the stage's own input path.
+  testWidgets('termDirect types text', (tester) async {
+    await openTerm(tester);
+    term.calls.clear();
+    s.currentRemote!.termDirect!(const DirectChar('l'));
+    expect(callsOf('type'), [
+      {'sid': 1, 'text': 'l'},
+    ]);
+  });
+
+  testWidgets('termDirect back and enter', (tester) async {
+    await openTerm(tester);
+    term.calls.clear();
+    s.currentRemote!.termDirect!(const DirectBack());
+    s.currentRemote!.termDirect!(const DirectEnter());
+    expect(keys(), [
+      ['Backspace'],
+      ['Enter'],
+    ]);
+  });
+
+  testWidgets('termDirect with ctrl latched', (tester) async {
+    await openTerm(tester);
+    final rs = s.currentRemote!;
+    rs.keyLatch.tap(latchCtrl);
+    term.calls.clear();
+    rs.termDirect!(const DirectChar('c'));
+    expect(keys(), [
+      ['Ctrl-C'],
+    ]);
+    expect(rs.keyLatch.flags, 0);
+  });
+
+  testWidgets('termDirect with cmd latched runs the shortcut and types nothing', (tester) async {
+    await openTerm(tester);
+    final rs = s.currentRemote!;
+    rs.keyLatch.tap(latchCmd);
+    term.calls.clear();
+    var waited = 0;
+    s.waits.addListener(() => waited++);
+    rs.termDirect!(const DirectChar('t'));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 9)); // the failure words' own timer
+    expect(callsOf('type'), isEmpty);
+    expect(keys(), isEmpty);
+    expect(rs.keyLatch.flags, 0);
+    expect(waited, greaterThan(0), reason: 'a new terminal was asked for (the wait card was shown)');
+  });
+
+  testWidgets('termDirect on an exited pane takes nothing', (tester) async {
+    await openTerm(tester);
+    final panes = [tp(3, 'claude', title: 'build-box', active: true, dead: true), tp(4, '', title: 'sh')];
+    term.paneLists[1] = panes;
+    term.play(windowsOf(1, panes));
+    await settle(tester);
+    term.calls.clear();
+    s.currentRemote!.termDirect!(const DirectChar('x'));
+    s.currentRemote!.termDirect!(const DirectEnter());
+    expect(term.calls.where((c) => c.$1 == 'type' || c.$1 == 'keys'), isEmpty);
   });
 
   testWidgets('term_stage: an arrow with keyLatch alt goes as Alt-Left', (tester) async {

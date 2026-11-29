@@ -45,10 +45,12 @@ bool quickHidden(MainState state, RemoteSession session) =>
 /// picture (a terminal app's too) has them as [MainState.pictureFocused]; a text terminal's stage by its own Focus
 /// ([RemoteSession.termTakesKey]), since [MainState.focusPicture] leaves pictureFocused alone for a terminal. A key
 /// that belongs to a voice hold — any key during a mouse hold on 语音, and on a terminal the hotkey's own down and
-/// every key while its hold runs — is the hold's, and the quick area stays as it was (spec §5.6).
+/// every key while its hold runs — is the hold's, and the quick area stays as it was (spec §5.6). In 直打 the keys
+/// are the soft keyboard's (Android sends its ⌫ and ⏎ as key events), not a hardware keyboard's.
 bool typedIntoPicture(MainState state, RemoteSession session, KeyEvent e) =>
     (state.pictureFocused == session.sid || (session.termTakesKey?.call(e) ?? false)) &&
     !session.composer.editorFocused &&
+    !session.composer.direct &&
     state.voiceMouseHold != session.sid;
 
 /// Whether the 常用语条 tops the bar (phrases spec §2, quick-row spec §5.1): 显示常用语条 on, and a text terminal or an

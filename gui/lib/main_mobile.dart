@@ -17,6 +17,7 @@ import 'embed/state_rules.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
 import 'paths.dart';
+import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
 import 'term/term_session_port.dart';
 import 'ui/access_setup.dart';
@@ -52,6 +53,7 @@ Future<void> mainMobile({
   AndroidUpdate Function(DataDir data, MobilePaths paths, void Function(String) log)? update, // Android only: 全局设置 › 版本与升级
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
+  watchKeyboardAttached(channel); // 直打 only when the keyboard on screen is the soft one
   watchHardwareKeys(); // a hardware keyboard's Return sends from the writing panel (spec §8.4)
   final MobilePaths paths;
   try {

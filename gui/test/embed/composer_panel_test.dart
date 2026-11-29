@@ -24,6 +24,7 @@ import 'package:rapp/history/history_list.dart';
 import 'package:rapp/embed/voice_ring.dart' show VoicePick;
 import 'package:rapp/embed/voice_tidy_card.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/keyboard_attached.dart';
 import 'package:rapp/llm_api.dart';
 import 'package:rapp/pages/phrases_page.dart';
 import 'package:rapp/ui/controls.dart';
@@ -2478,6 +2479,97 @@ void main() {
       final q = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
       expect(q.bottom, tester.getRect(toggle).top - 12);
       expect(cardRect(tester).bottom, q.top - 12);
+    });
+  });
+
+  group('收起 then 收键盘 (直打)', () {
+    late RemoteSession rs;
+    final toggle = find.byKey(const Key('composer-open'));
+    String label(WidgetTester tester) => tester.widget<RappButton>(toggle).label;
+    IconData? icon(WidgetTester tester) => tester.widget<RappButton>(toggle).icon;
+    bool active(WidgetTester tester) => tester.widget<RappButton>(toggle).active;
+
+    setUp(() {
+      rs = RemoteSession(1, 'Safari');
+      keyboardAttached.value = false;
+    });
+    tearDown(() {
+      keyboardAttached.value = false;
+      rs.dispose();
+    });
+
+    // As the app's scaffolds: the keyboard's inset reaches the stage (a default Scaffold takes it off its body).
+    Widget layer() => MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: SizedBox(
+                width: 1000,
+                height: 700,
+                child: Stack(
+                    children: composerLayer(state: es, session: rs, port: port, keyboard: 300, editor: FlutterEditor.new)))));
+
+    Future<void> softKeyboard(WidgetTester tester) async {
+      // Room for the ＋ menu under the 700 tall stage.
+      tester.view.physicalSize = const Size(1000, 1200);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(layer());
+      rs.composer.open = true;
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(label(tester), '收起');
+      expect(active(tester), isTrue);
+    }
+
+    testWidgets('button reads 收起 then 收键盘 then 输入', (tester) async {
+      await softKeyboard(tester);
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isTrue);
+      expect(rs.composer.open, isFalse);
+      expect(label(tester), '收键盘');
+      expect(icon(tester), Icons.keyboard_hide_outlined);
+      expect(active(tester), isTrue, reason: 'it stays lit while the keyboard types to the remote');
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isFalse);
+      expect(label(tester), '输入');
+      expect(icon(tester), Icons.keyboard_outlined);
+      expect(active(tester), isFalse);
+      expect(tester.testTextInput.isVisible, isFalse, reason: 'the keyboard goes down');
+    });
+
+    testWidgets('with a hardware keyboard one tap is enough', (tester) async {
+      await softKeyboard(tester);
+      keyboardAttached.value = true;
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isFalse);
+      expect(label(tester), '输入');
+    });
+
+    testWidgets('the ＋ menu\'s 收起 folds to direct too', (tester) async {
+      await softKeyboard(tester);
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('composer-plus-collapse')));
+      await tester.pump();
+      expect(rs.composer.direct, isTrue);
+    });
+
+    testWidgets('composerToggle: the phone bar\'s off word', (tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      }));
+      expect(composerToggle(ctx, rs.composer, off: '打字输入').label, '打字输入');
+      expect(composerToggle(ctx, rs.composer).label, '输入');
     });
   });
 }

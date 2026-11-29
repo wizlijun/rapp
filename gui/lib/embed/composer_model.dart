@@ -286,6 +286,8 @@ class ComposerModel extends ChangeNotifier {
     if (_open == v) return;
     _open = v;
     if (v) {
+      // Opened (the button after 收键盘, or the code: a clip's 「插入」): the editor takes the keyboard back.
+      _direct = false;
       _letterOpenAt = byLetter ? _clock() : null;
       _toCheck = null;
       _closeCopy = null; // open again before the fold ended: the editor is written in again
@@ -597,8 +599,33 @@ class ComposerModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Closes the panel; the text stays (W6).
-  void collapse() => open = false;
+  /// Closes the panel; the text stays (W6). Never 直打: send-and-collapse, Android's back, a closed session and
+  /// noComposer all put the keyboard away, and one already in 直打 ends it.
+  void collapse() {
+    if (!_open) return endDirect();
+    _direct = false;
+    open = false;
+  }
+
+  /// 直打 (direct keyboard spec §4.1): the panel is folded but the soft keyboard stayed, held by the dock's catcher,
+  /// and what it types goes to the remote.
+  bool _direct = false;
+  bool get direct => _direct;
+
+  /// The user's own 收起 (the stack's, the corner's, the ＋ menu's, a pull down, the phone bar's): open with the
+  /// [softKeyboard] on screen, the panel folds and the keyboard stays ([direct]); else a [collapse].
+  void fold({required bool softKeyboard}) {
+    if (!_open || !softKeyboard) return collapse();
+    _direct = true;
+    open = false;
+  }
+
+  /// 收键盘, or the keyboard went away by itself: out of 直打.
+  void endDirect() {
+    if (!_direct) return;
+    _direct = false;
+    if (!_disposed) notifyListeners();
+  }
 
 
   // ── ↑/↓ through what was sent (R2) ──────────────────────────────────────────────────────────────

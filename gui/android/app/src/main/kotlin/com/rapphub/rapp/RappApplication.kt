@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -53,7 +54,7 @@ class RappApplication : Application() {
 
             override fun onLowMemory() = host.memoryWarning()
 
-            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+            override fun onConfigurationChanged(newConfig: Configuration) {}
         })
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         FlutterEngineCache.getInstance().put(ENGINE, engine)
@@ -83,8 +84,10 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var activity: Activity? = null
     private var keepAwake = false
     private var fullscreen = false
+    private var keyboardAttached = false
 
     init {
+        keyboardAttached = attachedOf(app.resources.configuration)
         channel.setMethodCallHandler(::handle)
         watchNetwork()
     }
@@ -111,6 +114,17 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         channel.invokeMethod("installResult", mapOf("status" to status, "message" to message))
     }
 
+    /** From MainActivity.onConfigurationChanged: tells Dart when a hardware keyboard comes or goes. */
+    fun configChanged(c: Configuration) {
+        val now = attachedOf(c)
+        if (now == keyboardAttached) return
+        keyboardAttached = now
+        channel.invokeMethod("keyboardChanged", null)
+    }
+
+    private fun attachedOf(c: Configuration) =
+        c.keyboard == Configuration.KEYBOARD_QWERTY && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+
     /** The system is short of memory: Dart lets off-stage sessions drop their pictures. Called on the main thread. */
     fun memoryWarning() {
         channel.invokeMethod("memoryWarning", null)
@@ -125,6 +139,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
             }
             // NameNotFoundException is a checked exception the channel does not catch; a crash for a label is too much.
             "version" -> result.success(try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (_: Exception) { "" })
+            "hardwareKeyboard" -> result.success(attachedOf(app.resources.configuration))
             "openSettings" -> {
                 start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
                 result.success(null)
