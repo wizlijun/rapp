@@ -449,3 +449,8 @@ ThemeData themeDataFor(RappTheme theme, {double textSize = fallbackTextSize, Tar
     extensions: [t],
   );
 }
+
+/// A dialog's inset: Material's default, with less above and below in a short window (a landscape phone,
+/// the keyboard up) so the dialog keeps its room for the content.
+EdgeInsets shortWindowDialogInset(BuildContext context) =>
+    EdgeInsets.symmetric(horizontal: 40, vertical: MediaQuery.sizeOf(context).height < 600 ? 4 : 24);

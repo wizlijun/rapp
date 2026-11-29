@@ -124,6 +124,8 @@ class _LabelDialogState extends State<LabelDialog> {
     final t = RappTokens.of(context);
     return AlertDialog(
       title: const Text('改标题和备注'),
+      scrollable: true,
+      insetPadding: shortWindowDialogInset(context),
       content: SizedBox(
         width: 360,
         child: Column(
