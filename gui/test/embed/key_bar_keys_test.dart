@@ -110,4 +110,17 @@ void main() {
       expect(k.mods, 0, reason: id);
     }
   });
+
+  test('usKeyOf: US layout key codes and shift', () {
+    expect(usKeyOf('a'), (code: 0, shift: false));
+    expect(usKeyOf('A'), (code: 0, shift: true));
+    expect(usKeyOf('1'), (code: 18, shift: false));
+    expect(usKeyOf('!'), (code: 18, shift: true));
+    expect(usKeyOf(' '), (code: 49, shift: false));
+    expect(usKeyOf('?'), (code: 44, shift: true));
+    expect(usKeyOf('é'), isNull);
+    for (var c = 0x20; c <= 0x7e; c++) {
+      expect(usKeyOf(String.fromCharCode(c)), isNotNull, reason: 'char $c');
+    }
+  });
 }

@@ -80,3 +80,30 @@ int keyBarTail(List<String> ids) {
   }
   return n;
 }
+
+const _usDigits = '1234567890';
+const _usDigitCodes = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29];
+const _usShiftedDigits = '!@#\$%^&*()';
+// Unshifted punctuation and its shifted twin share a code.
+const _usPunct = <String, (int, String)>{
+  '-': (27, '_'), '=': (24, '+'), '[': (33, '{'), ']': (30, '}'), '\\': (42, '|'),
+  ';': (41, ':'), "'": (39, '"'), ',': (43, '<'), '.': (47, '>'), '/': (44, '?'), '`': (50, '~'),
+};
+
+/// The macOS key code and shift state that type [ch] on a US layout; null for anything else.
+({int code, bool shift})? usKeyOf(String ch) {
+  if (ch == ' ') return (code: 49, shift: false);
+  final lower = macLetterCodes[ch];
+  if (lower != null) return (code: lower, shift: false);
+  final upper = macLetterCodes[ch.toLowerCase()];
+  if (upper != null && ch.toLowerCase() != ch && ch.toUpperCase() == ch) return (code: upper, shift: true);
+  var i = _usDigits.indexOf(ch);
+  if (i >= 0) return (code: _usDigitCodes[i], shift: false);
+  i = _usShiftedDigits.indexOf(ch);
+  if (i >= 0) return (code: _usDigitCodes[i], shift: true);
+  for (final e in _usPunct.entries) {
+    if (e.key == ch) return (code: e.value.$1, shift: false);
+    if (e.value.$2 == ch) return (code: e.value.$1, shift: true);
+  }
+  return null;
+}
