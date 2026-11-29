@@ -13,6 +13,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../embed/direct_input.dart';
 import '../embed/key_bar.dart' show sendLatchedLetter, termWire;
 import '../embed/modifier_latch.dart';
 import '../embed/panel_place.dart';
@@ -226,6 +227,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termCommand = _command;
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
+    widget.session.termDirect = _direct;
     _focus.addListener(_onFocus);
     HardwareKeyboard.instance.addHandler(_onKeys);
     _focusSeen = widget.state.termFocusTick;
@@ -258,6 +260,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termPage = _page;
       if (old.session.termSent == _sentInput) old.session.termSent = null;
       widget.session.termSent = _sentInput;
+      if (old.session.termDirect == _direct) old.session.termDirect = null;
+      widget.session.termDirect = _direct;
       _focusIfWanted();
       // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
       _gateTimer?.cancel();
@@ -285,6 +289,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termCommand == _command) widget.session.termCommand = null;
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
+    if (widget.session.termDirect == _direct) widget.session.termDirect = null;
     widget.state.removeListener(_onState);
     HardwareKeyboard.instance.removeHandler(_onKeys);
     _voiceEnds?.cancel();
@@ -851,6 +856,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (input case TermAction(action: final a) when a == TermShortcut.newTerm || a == TermShortcut.closeTerm) {
       return e is KeyRepeatEvent ? _repeatOf(a) : _termShortcut(a);
     }
+    return _sendInput(input, repeat: e is KeyRepeatEvent);
+  }
+
+  /// [input] to the pane, with the key bar's sticky modifiers: what a hardware key and a direct stroke share.
+  KeyEventResult _sendInput(TermInput? input, {bool repeat = false}) {
     // An exited pane (T4) takes nothing: nothing is sent or kept, and the window's own keys
     // (Esc, Ctrl+[ / ], Ctrl+O, F11) are the window's again.
     if (!_canInput || widget.frozen) return KeyEventResult.ignored;
@@ -859,7 +869,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final latch = widget.session.keyLatch;
     if (latch.flags & (latchCtrl | latchOpt | latchCmd) != 0 && input != null) {
       // A held letter under ⌘ is one shortcut (as hardware ⌘T): its repeats do nothing.
-      if (e is KeyRepeatEvent && latch.flags & latchCmd != 0 && input is TermText) return KeyEventResult.handled;
+      if (repeat && latch.flags & latchCmd != 0 && input is TermText) return KeyEventResult.handled;
       if (input case TermText(:final text) when RegExp(r'^[a-zA-Z]$').hasMatch(text)) {
         if (sendLatchedLetter(widget.state, widget.session, widget.port, text)) {
           _sentInput();
@@ -889,6 +899,17 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
     // A key the live terminal would take is never the window's.
     return KeyEventResult.handled;
+  }
+
+  /// A direct-typing stroke from the soft keyboard: the same path as a hardware key (latch, exited pane, frozen).
+  void _direct(DirectStroke stroke) {
+    final input = switch (stroke) {
+      DirectChar(:final ch) => TermText(ch),
+      DirectText(:final text) => TermText(text),
+      DirectBack() => TermKeys(['Backspace']),
+      DirectEnter() => TermKeys(['Enter']),
+    };
+    _sendInput(input);
   }
 
   /// A repeat of a held ⌘T / ⌘W: taken (never typed), but only where the press itself was ours.
