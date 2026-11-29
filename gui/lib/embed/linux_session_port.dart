@@ -17,8 +17,8 @@ import 'modifier_latch.dart';
 import 'voice_key_gate.dart';
 import 'linux_transfer.dart';
 import 'linux_clipboard.dart';
+import 'desktop_shell.dart';
 import '../paths.dart';
-import '../system_open.dart';
 import 'session_worker.dart';
 
 export 'session_worker.dart' show sessionPackets;
@@ -38,19 +38,32 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
   LinuxSessionPort(
     this.executable, {
     Future<void> Function()? framePresented,
-    LinuxDesktop? desktop,
+    DesktopShell? desktop,
+    Future<SessionWorker> Function(String executable)? startWorker,
+    this.stopGrace = const Duration(seconds: 2),
     String Function()? downloads,
-  }) : desktop = desktop ?? LinuxDesktop(),
+  }) : desktop = desktop ?? LinuxDesktopShell(),
+       _customStartWorker = startWorker != null,
+       _startWorker = startWorker ?? SessionWorker.start,
        downloads =
            downloads ??
            (() =>
                Platform.environment['RAPP_DOWNLOADS'] ??
-               '${dataRoot(Platform.environment, Platform.operatingSystem)}/files/transfers'),
+               (desktop ?? LinuxDesktopShell()).join(
+                 (desktop ?? LinuxDesktopShell()).join(
+                   dataRoot(Platform.environment, Platform.operatingSystem),
+                   'files',
+                 ),
+                 'transfers',
+               )),
        _framePresented =
            framePresented ?? (() => SchedulerBinding.instance.endOfFrame);
   final Future<void> Function() _framePresented;
   final String executable;
-  final LinuxDesktop desktop;
+  final DesktopShell desktop;
+  final bool _customStartWorker;
+  final Future<SessionWorker> Function(String executable) _startWorker;
+  final Duration stopGrace;
   final String Function() downloads;
   final _events = StreamController<SessionEvent>.broadcast();
   final _sessions = <Object, _Session>{};
@@ -120,13 +133,18 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
 
   @override
   Future<int> init() async {
-    if (!await File(executable).exists()) {
+    if (!_customStartWorker && !await File(executable).exists()) {
       throw StateError('rapp-session not found: $executable');
     }
-    try {
-      _native = await desktop.channel.invokeMethod<bool>('init') ?? false;
-      desktop.channel.setMethodCallHandler(_nativeEvent);
-    } on MissingPluginException {
+    final ch = desktop.channel;
+    if (ch != null) {
+      try {
+        _native = await ch.invokeMethod<bool>('init') ?? false;
+      } on MissingPluginException {
+        _native = false;
+      }
+      ch.setMethodCallHandler(_nativeEvent);
+    } else {
       _native = false;
     }
     WidgetsBinding.instance.addObserver(this);
@@ -167,16 +185,16 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
   }
 
   void _nativeCall(String method, Map<String, Object?> args) {
+    final ch = desktop.channel;
+    if (ch == null) return;
     unawaited(
-      desktop.channel
-          .invokeMethod<void>(method, args)
-          .catchError((Object _) {}),
+      ch.invokeMethod<void>(method, args).catchError((Object _) {}),
     );
   }
 
   Future<Object?> _nativeEvent(MethodCall call) async {
     final args = Map<String, Object?>.from(call.arguments as Map? ?? {});
-    final sid = args['sid'] ?? _dropSid;
+    final sid = args['sid'] ?? _dropSid ?? _focused;
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
     args['sid'] = sid;
@@ -216,11 +234,12 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
     } else if (call.method == 'drop_files' ||
         call.method == 'composer_paste' ||
         call.method == 'composer_attach') {
+      final dropped = args['files'] ?? args['paths'];
       final result = call.method == 'drop_files'
           ? await s.insert(
               LinuxCopy(
                 'files',
-                files: List<String>.from(args['files'] as List),
+                files: List<String>.from(dropped as List? ?? const []),
               ),
             )
           : await invoke(call.method, args) as Map<String, Object?>?;
@@ -485,7 +504,7 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
       if (path is! String) return false;
       final file = File(path);
       if (!await file.exists()) return false;
-      return openWithSystem(file.absolute.parent.path, OpenKind.folder);
+      return desktop.reveal(file.absolute.parent.path);
     }
     if (method == 'set_voice_hotkey') {
       final hotkey = VoiceHotkey.fromJson(args['hotkey']);
@@ -525,7 +544,7 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
       _starting.add(sid);
       late final SessionWorker process;
       try {
-        process = await SessionWorker.start(executable);
+        process = await _startWorker(executable);
       } catch (_) {
         _cancelledStarts.remove(sid);
         rethrow;
@@ -548,6 +567,7 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
         args['token'] as String,
         downloads,
         desktop,
+        stopGrace: stopGrace,
       );
       s.stream = {
         'mode': args['mode'],
@@ -594,15 +614,15 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
     }
     switch (method) {
       case 'detach':
-        if (!_native || s.detached) return null;
+        if (!_native || s.detached || desktop.channel == null) return null;
         try {
-          await desktop.channel.invokeMethod<void>('detach', {
+          await desktop.channel!.invokeMethod<void>('detach', {
             'sid': sid,
             'text': args['text'],
             'blocks': args['blocks'],
           });
           if (_disposed || s.closed || !identical(_sessions[sid], s)) {
-            await desktop.channel.invokeMethod<void>('attach', {'sid': sid, 'discard': true});
+            await desktop.channel!.invokeMethod<void>('attach', {'sid': sid, 'discard': true});
             return null;
           }
           if (s.disconnected) throw StateError('连接已断开');
@@ -623,12 +643,12 @@ class LinuxSessionPort extends SessionPort with WidgetsBindingObserver {
           _emit(WindowVisibleEvent(s.sid, s.windowVisible));
         } catch (_) {
           s.restoreStage();
-          await desktop.channel.invokeMethod<void>('attach', {'sid': sid, 'discard': true}).catchError((Object _) {});
+          await desktop.channel!.invokeMethod<void>('attach', {'sid': sid, 'discard': true}).catchError((Object _) {});
           rethrow;
         }
       case 'attach':
-        if (!s.detached) return null;
-        await desktop.channel.invokeMethod<void>('attach', {'sid': sid});
+        if (!s.detached || desktop.channel == null) return null;
+        await desktop.channel!.invokeMethod<void>('attach', {'sid': sid});
         s.restoreStage();
         _emit(DetachedEvent(s.sid, false, current: s.selected));
       case 'raise_detached':
@@ -828,8 +848,9 @@ class _Session {
     this.port,
     this.token,
     String Function() downloads,
-    this.desktop,
-  ) {
+    this.desktop, {
+    this.stopGrace = const Duration(seconds: 2),
+  }) {
     transfers = LinuxTransfers(
       port,
       token,
@@ -865,7 +886,8 @@ class _Session {
     );
   }
   late final LinuxTransfers transfers;
-  final LinuxDesktop desktop;
+  final DesktopShell desktop;
+  final Duration stopGrace;
   bool detached = false;
   bool windowVisible = true;
   Map<String, Object?> composerOptions = {};
@@ -874,9 +896,9 @@ class _Session {
   bool focusWanted = false;
   FocusRegionEvent? focusRegion;
   void nativeFocus() {
-    if (!detached) return;
+    if (!detached || desktop.channel == null) return;
     final f = focusWanted ? focusRegion : null;
-    unawaited(desktop.channel.invokeMethod<void>('focus', {
+    unawaited(desktop.channel!.invokeMethod<void>('focus', {
       'sid': sid, 'window': f?.window ?? 0,
       'rects': [for (final r in f?.rects ?? <ui.Rect>[]) [r.left, r.top, r.width, r.height]],
     }).catchError((Object _) {}));
@@ -887,9 +909,9 @@ class _Session {
     'fps': 15,
   };
   void nativeClips() {
-    if (detached) {
+    if (detached && desktop.channel != null) {
       unawaited(
-        desktop.channel
+        desktop.channel!
             .invokeMethod<void>('clips', {
               'sid': sid,
               'clips': [
@@ -910,13 +932,13 @@ class _Session {
   List<dynamic> nativeWindowTable = [];
   List<dynamic> nativeMenuTable = [];
   Future<void> nativeWindows() async {
-    if (detached && !closed) {
-      await desktop.channel.invokeMethod<void>('windows', {
+    if (detached && !closed && desktop.channel != null) {
+      await desktop.channel!.invokeMethod<void>('windows', {
         'sid': sid,
         'windows': [for (final w in nativeWindowTable) if (!hidden.contains(w['id'])) w],
       });
       if (closed) return;
-      await desktop.channel.invokeMethod<void>('menus', {
+      await desktop.channel!.invokeMethod<void>('menus', {
         'sid': sid,
         'items': nativeMenuTable,
       });
@@ -924,8 +946,8 @@ class _Session {
   }
 
   Future<void> nativeFrame() async {
-    if (detached && !closed && lastNativeFrame != null) {
-      await desktop.channel.invokeMethod<void>('frame', {
+    if (detached && !closed && lastNativeFrame != null && desktop.channel != null) {
+      await desktop.channel!.invokeMethod<void>('frame', {
         'sid': sid,
         'bytes': lastNativeFrame,
       });
@@ -1078,7 +1100,7 @@ class _Session {
             item: item,
             kind: copy.kind,
             uti: copy.uti,
-            name: copy.files.isEmpty ? '' : copy.files.single.split('/').last,
+            name: copy.files.isEmpty ? '' : copy.files.single.split(RegExp(r'[\\/]')).last,
             bytes: bytes,
             file: copy.files.firstOrNull,
           );
@@ -1197,7 +1219,7 @@ class _Session {
       blocks[n] = value;
       final label = switch (value.kind) {
         'text' => '[贴入文字 #$n +${'\n'.allMatches(value.text!).length + 1} 行]',
-        'files' => '[文件 ${value.files.single.split('/').last}]',
+        'files' => '[文件 ${value.files.single.split(RegExp(r'[\\/]')).last}]',
         'image' => '[图片 #$n]',
         _ => '[数据 #$n ${value.uti}]',
       };
@@ -1280,8 +1302,8 @@ class _Session {
             );
           } else {
             if (method == 'menu') nativeMenuTable = m['items'] as List;
-            if (detached && method == 'menu') {
-              await desktop.channel.invokeMethod<void>('menus', {
+            if (detached && method == 'menu' && desktop.channel != null) {
+              await desktop.channel!.invokeMethod<void>('menus', {
                 'sid': sid,
                 'items': m['items'],
               });
@@ -1447,13 +1469,7 @@ class _Session {
     _restorePending = false;
     _closed.complete();
     wakeRenderer();
-    unawaited(process.closeInput().catchError((Object _) {}));
-    // EOF wakes the worker even if the host stopped producing frames.
-    final timer = Timer(
-      const Duration(seconds: 2),
-      () => process.kill(ProcessSignal.sigkill),
-    );
-    unawaited(process.exitCode.then((_) => timer.cancel()));
+    unawaited(desktop.stopSessionWorker(process, grace: stopGrace).catchError((Object _) => -1));
   }
 
   void close(String reason) {
@@ -1465,9 +1481,9 @@ class _Session {
     }
     _pictures.clear();
     lastNativeFrame = null;
-    if (detached) {
+    if (detached && desktop.channel != null) {
       unawaited(
-        desktop.channel
+        desktop.channel!
             .invokeMethod<void>('attach', {'sid': sid, 'discard': true})
             .catchError((Object _) {}),
       );

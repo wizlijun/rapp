@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/services.dart';
+import 'dart:typed_data';
 import 'linux_transfer.dart';
 
 class LinuxCopy {
@@ -54,41 +54,6 @@ class LinuxCopy {
   }
 }
 
-class LinuxDesktop {
-  LinuxDesktop({this.channel = const MethodChannel('rapp/linux')});
-  final MethodChannel channel;
-  Future<LinuxCopy?> readClipboard() async {
-    try {
-      return LinuxCopy.fromMap(
-        await channel.invokeMethod<Object?>('clipboard_read'),
-      );
-    } on MissingPluginException {
-      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      return text == null
-          ? null
-          : LinuxCopy('text', text: text, uti: 'public.utf8-plain-text');
-    }
-  }
-
-  Future<bool> writeClipboard(LinuxCopy copy) async {
-    if (copy.kind == 'text') {
-      await Clipboard.setData(ClipboardData(text: copy.text!));
-      return true;
-    }
-    if (copy.kind == 'files') {
-      for (final path in copy.files) {
-        if (!await File(path).exists()) return false;
-      }
-    }
-    return await channel.invokeMethod<bool>('clipboard_write', copy.toMap()) ??
-        false;
-  }
-
-  Future<List<String>> chooseFiles() async => List<String>.from(
-    await channel.invokeMethod<List<Object?>>('choose_files') ?? [],
-  );
-}
-
 Future<String> saveLinuxCopy(
   LinuxCopy copy,
   String textDir,
@@ -130,7 +95,7 @@ Future<String> saveLinuxCopy(
           }
           await File(
             path,
-          ).copy(await unusedTransferPath(tmp, path.split('/').last));
+          ).copy(await unusedTransferPath(tmp, path.split(RegExp(r'[\\/]')).last));
         }
       default:
         throw StateError('不支持这一项');
@@ -163,7 +128,7 @@ Future<LinuxCopy?> loadLinuxCopy(String path) async {
     }
     final files = <String>[];
     await for (final e in Directory(path).list(followLinks: false)) {
-      if (e is File && !e.path.split('/').last.startsWith('.')) {
+      if (e is File && !e.path.split(RegExp(r'[\\/]')).last.startsWith('.')) {
         files.add(e.path);
       }
     }

@@ -7,10 +7,12 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'cm_page.dart';
+import 'embed/desktop_shell.dart';
 import 'embed/session_port.dart';
 import 'embed/state_rules.dart';
 import 'embed/linux_session_port.dart';
 import 'hub_client.dart';
+import 'platform_caps.dart';
 import 'update.dart';
 import 'pages/local_section.dart';
 import 'data_dir.dart';
@@ -63,8 +65,8 @@ Future<void> main(List<String> args) async {
     // Linux retains this window for reuse while the main GUI is alive. Closing
     // it must not tear down an engine's GL context in the shared process.
     void closeCm() {
-      if (Platform.isLinux) {
-        const MethodChannel('rapp/linux').invokeMethod<void>('close_window');
+      if (caps.desktopChannel != null) {
+        DesktopShell.forCaps(caps).closeWindow();
       } else {
         exit(0);
       }
@@ -346,10 +348,8 @@ class _Shell with WindowListener, TrayListener {
 
   @override
   void onWindowClose() {
-    if (Platform.isLinux) {
-      // Flutter can deliver platform calls while GTK waits for a resized frame.
-      // Let the native GTK loop finish that draw before unmapping the window.
-      const MethodChannel('rapp/linux').invokeMethod<void>('hide_window');
+    if (caps.desktopChannel != null) {
+      DesktopShell.forCaps(caps).hideWindow();
     } else {
       windowManager.hide();
     }
