@@ -106,6 +106,9 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
   Timer? _timer;
   late FormChoice _choice = widget.choice ?? FormChoice();
   bool _quiet = false;
+
+  /// The last window size seen while resumed; the manual pad is judged against it, never a transitional size (R2).
+  Size? _resumedSize;
   PadSpot _spot = const PadSpot(overview: false, key: null);
 
   /// A window size reported while the app is not resumed can be a transitional one (R2): never acted on.
@@ -148,7 +151,7 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
       _quiet = true;
       _choice._setShown(
         canWantPad: phone && _size!.width >= foldedShortSide,
-        showsPhoneButton: !phone && _choice.padWanted,
+        showsPhoneButton: !phone && _choice.padWanted && formOf(_size!) == UiForm.phone,
       );
       _quiet = false;
       if (report) widget.onForm?.call(_form!);
@@ -169,7 +172,7 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
     final size = MediaQuery.sizeOf(context);
     if (_form == null) {
       // The first frame takes the form at once.
-      _size = size;
+      _size = _resumedSize = size;
       _form = targetForm(size, padWanted: _choice.padWanted);
       _publish(report: true);
       // Its side effects wait for the frame to end: listeners of MainState rebuild above this widget (F13).
@@ -181,17 +184,8 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
       return;
     }
     if (size == _size) return;
-    final old = _size!;
     _size = size;
-    // The manual pad ends when the automatic rule changes its mind or the window turns narrow (settled as usual).
-    if (_choice.padWanted && (formOf(size) != formOf(old) || size.width < foldedShortSide)) {
-      _choice._padWanted = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _quiet = true;
-        if (mounted) _choice._notify();
-        _quiet = false;
-      });
-    }
+    if (_resumed) _clearManual();
     _publish();
     _judge();
   }
@@ -199,9 +193,26 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
+      _clearManual();
+      _publish();
       _judge();
     } else {
       _timer?.cancel();
+    }
+  }
+
+  /// The manual pad ends when the automatic rule changes its mind or the window turns narrow (settled as usual).
+  void _clearManual() {
+    final old = _resumedSize, size = _size;
+    _resumedSize = size;
+    if (old == null || size == null || !_choice.padWanted) return;
+    if (formOf(size) != formOf(old) || size.width < foldedShortSide) {
+      _choice._padWanted = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _quiet = true;
+        if (mounted) _choice._notify();
+        _quiet = false;
+      });
     }
   }
 
@@ -220,6 +231,13 @@ class _FormSwitchState extends State<FormSwitch> with WidgetsBindingObserver {
   }
 
   void _swapTo(UiForm target, {bool manual = false}) {
+    // On a window the automatic rule makes a Pad, the manual state has nothing to say (no dead 「手机」 button).
+    if (target == UiForm.pad && formOf(_size!) == UiForm.pad && _choice.padWanted) {
+      _choice._padWanted = false;
+      _quiet = true;
+      _choice._notify();
+      _quiet = false;
+    }
     if (target == UiForm.phone) {
       _fold(closeMenus: true);
     } else {

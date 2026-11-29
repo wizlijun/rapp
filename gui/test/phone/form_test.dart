@@ -583,6 +583,25 @@ void main() {
       expect(c.padWanted, isTrue);
     });
 
+    testWidgets('sizes while paused do not clear a manual pad', (tester) async {
+      final c = FormChoice();
+      size(tester, 844, 390);
+      await tester.pumpWidget(host(choice: c));
+      await tester.pump();
+      c.wantPad();
+      await swap(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      size(tester, 390, 844);
+      await tester.pump();
+      size(tester, 844, 390);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(settle * 2);
+      await tester.pump();
+      expect(c.padWanted, isTrue);
+      expect(find.byKey(padKey), findsOneWidget);
+    });
+
     testWidgets('tap during a pending settle swaps once', (tester) async {
       final c = FormChoice();
       final forms = <UiForm>[];
@@ -596,8 +615,11 @@ void main() {
       c.wantPad();
       await swap(tester);
       expect(find.byKey(padKey), findsOneWidget);
+      expect(c.showsPhoneButton, isFalse);
       await tester.pump(settle * 2);
       expect(find.byKey(padKey), findsOneWidget);
+      expect(c.padWanted, isFalse);
+      expect(c.showsPhoneButton, isFalse);
       expect(forms, [UiForm.phone, UiForm.pad]);
       expect(folds.length, f0);
     });
