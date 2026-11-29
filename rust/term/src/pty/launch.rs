@@ -2,11 +2,17 @@
 //! so stopping rapp-service does not kill the terminal or its pty holder.
 
 use anyhow::{bail, Context};
+#[cfg(unix)]
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::io::{ErrorKind, Read};
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -27,16 +33,20 @@ pub enum Launched {
     CutOff,
 }
 pub const NO_DESKTOP: &str = "no graphical desktop session is available";
+#[cfg(unix)]
 const LINUX_APPS: &[&str] = &["ghostty", "kitty", "alacritty", "foot", "wezterm", "gnome-terminal", "konsole", "xterm"];
+#[cfg(unix)]
 const DESKTOP_ENV: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "PATH"];
 
 /// `s` in single quotes for `sh`.
+#[cfg(unix)]
 pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// The content of a `.command` file that runs `bin run` in `dir` for `ticket`, with `shell` as a login shell.
 /// With `cwd`, the shell starts in that directory; with `restore`, `run` restores the saved terminal of that key.
+#[cfg(unix)]
 pub fn command_file(
     bin: &Path,
     dir: &Path,
@@ -53,10 +63,12 @@ pub fn command_file(
     )
 }
 
+#[cfg(unix)]
 fn executable(name: &str) -> Option<PathBuf> {
     executable_in(name, &std::env::var_os("PATH").unwrap_or_default())
 }
 
+#[cfg(unix)]
 fn executable_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     std::env::split_paths(path)
         .map(|p| p.join(name))
@@ -76,6 +88,7 @@ fn executable_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
 /// manager's current session environment, without importing arbitrary variables.
 /// Also used when the service opens its connection manager after a later login.
 /// This can wait for the user manager; call it off the async I/O runtime.
+#[cfg(unix)]
 pub fn desktop_env() -> BTreeMap<String, String> {
     let mut env: BTreeMap<_, _> = DESKTOP_ENV.iter()
         .filter_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()).map(|v| ((*k).to_string(), v)))
@@ -101,13 +114,16 @@ pub fn desktop_env() -> BTreeMap<String, String> {
 
 /// An unavailable user bus must not hang terminal lists or watches. Read stdout
 /// without blocking so descendants holding stdout open cannot outlive the deadline.
+#[cfg(unix)]
 #[derive(Debug, PartialEq)]
 pub(crate) enum CommandFailure { Failed, TimedOut }
 
+#[cfg(unix)]
 fn bounded_output(cmd: &mut Command, limit: Duration) -> Option<Vec<u8>> {
     bounded_command(cmd, limit).ok()
 }
 
+#[cfg(unix)]
 pub(crate) fn bounded_command(cmd: &mut Command, limit: Duration) -> Result<Vec<u8>, CommandFailure> {
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|_| CommandFailure::Failed)?;
@@ -150,32 +166,49 @@ pub(crate) fn bounded_command(cmd: &mut Command, limit: Duration) -> Result<Vec<
     result
 }
 
+#[cfg(unix)]
 fn has_desktop(env: &BTreeMap<String, String>) -> bool {
     ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| env.get(*k).is_some_and(|v| !v.is_empty()))
 }
 
 /// Known IDs are a platform allowlist, never an executable supplied by a peer.
 pub fn known(app: &str) -> bool {
+    #[cfg(windows)]
+    {
+        ["Windows Terminal", "控制台窗口"].contains(&app)
+    }
+    #[cfg(unix)]
     if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm"].contains(&app) }
 }
 
 /// The terminal programs this machine can open a window with right now.
 pub fn launchers() -> Vec<String> {
-    if cfg!(target_os = "linux") {
-        let env = desktop_env();
-        let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
-        if !has_desktop(&env) || executable("systemd-run").is_none() { return Vec::new(); }
-        return LINUX_APPS.iter().filter(|a| executable_in(a, path).is_some()).map(|a| (*a).into()).collect();
+    #[cfg(windows)]
+    {
+        match super::launch_win::host_here() {
+            super::launch_win::Host::WindowsTerminal(_) => vec!["Windows Terminal".into()],
+            super::launch_win::Host::Console => vec!["控制台窗口".into()],
+        }
     }
-    if !cfg!(target_os = "macos") { return Vec::new(); }
-    let mut v = vec!["Terminal".to_string()];
-    let iterm = Command::new("open").args(["-Ra", "iTerm"])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
-    v
+    #[cfg(unix)]
+    {
+        if cfg!(target_os = "linux") {
+            let env = desktop_env();
+            let path = std::ffi::OsStr::new(env.get("PATH").map(String::as_str).unwrap_or(""));
+            if !has_desktop(&env) || executable("systemd-run").is_none() { return Vec::new(); }
+            return LINUX_APPS.iter().filter(|a| executable_in(a, path).is_some()).map(|a| (*a).into()).collect();
+        }
+        if !cfg!(target_os = "macos") { return Vec::new(); }
+        let mut v = vec!["Terminal".to_string()];
+        let iterm = Command::new("open").args(["-Ra", "iTerm"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
+        v
+    }
 }
 
 /// Keep every path as a separate argument. The launcher never runs a peer's shell expression.
+#[cfg(unix)]
 fn terminal_args(app: &str, file: &Path) -> anyhow::Result<Vec<OsString>> {
     let prefix: &[&str] = match app {
         "ghostty" | "alacritty" | "xterm" => &["-e"],
@@ -191,6 +224,7 @@ fn terminal_args(app: &str, file: &Path) -> anyhow::Result<Vec<OsString>> {
     Ok(args)
 }
 
+#[cfg(unix)]
 fn linux_command(app: &str, file: &Path, env: &BTreeMap<String, String>) -> anyhow::Result<Command> {
     if !has_desktop(env) { bail!(NO_DESKTOP); }
     let args = terminal_args(app, file)?;
@@ -208,6 +242,7 @@ fn linux_command(app: &str, file: &Path, env: &BTreeMap<String, String>) -> anyh
 /// process (a terminal rapp opened), press ⌘T there, and run `file` in the tab
 /// that appears. Terminal reports each native tab as a window of its own, so the new tab is the window whose id was
 /// not there before ⌘T. Answers `tab` once `file` runs; anything else means it did not run.
+#[cfg(unix)]
 const TERMINAL_TAB: &str = r#"on run argv
 	set f to item 1 of argv
 	set marker to item 2 of argv
@@ -275,6 +310,7 @@ end run
 
 /// Bring the Terminal tab on the tty in item 1 to the front: its window un-minimized and first, the tab selected,
 /// Terminal active. Answers `front` when it found the tab; anything else means there is no such tab.
+#[cfg(unix)]
 const TERMINAL_FRONT: &str = r#"on run argv
 	set wanted to item 1 of argv
 	if not (application "Terminal" is running) then return "none"
@@ -325,6 +361,7 @@ impl FrontRefused {
 
 /// Bring the Terminal tab on `tty` to the front. A test launcher is run as `<launch_with> --front <tty>`: it
 /// succeeding means found.
+#[cfg(unix)]
 pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
     let limit = Duration::from_secs(10);
     if let Some(p) = launch_with {
@@ -350,9 +387,24 @@ pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> 
     }
 }
 
+#[cfg(windows)]
+pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
+    if let Some(p) = launch_with {
+        let mut c = Command::new(p);
+        c.arg("--front").arg(tty).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        return match c.status() {
+            Ok(s) if s.success() => Ok(()),
+            _ => Err(FrontRefused::NotFound),
+        };
+    }
+    Err(FrontRefused::Unsupported)
+}
+
 /// The process name a window rapp opened holds: `rapp-term run`.
+#[cfg(unix)]
 const HOLDER: &str = "rapp-term";
 
+#[cfg(unix)]
 #[derive(Debug, PartialEq)]
 enum TabOutcome {
     /// `file` runs in a new tab.
@@ -363,6 +415,7 @@ enum TabOutcome {
     Unsure,
 }
 
+#[cfg(unix)]
 fn tab_outcome(r: Result<Vec<u8>, CommandFailure>) -> TabOutcome {
     match r {
         Ok(out) if String::from_utf8_lossy(&out).trim() == "tab" => TabOutcome::Opened,
@@ -371,6 +424,7 @@ fn tab_outcome(r: Result<Vec<u8>, CommandFailure>) -> TabOutcome {
     }
 }
 
+#[cfg(unix)]
 fn terminal_tab(file: &Path, source_tty: Option<&str>) -> TabOutcome {
     let mut c = Command::new("osascript");
     c.arg("-e").arg(TERMINAL_TAB).arg(file).arg(HOLDER).arg(source_tty.unwrap_or(""));
@@ -379,6 +433,7 @@ fn terminal_tab(file: &Path, source_tty: Option<&str>) -> TabOutcome {
 
 /// Open `file`; a test launcher is synchronous and has no platform dependencies, and is given `source_tty` as a
 /// third argument. With `source_tty`, the new tab goes beside the tab on that tty.
+#[cfg(unix)]
 pub fn open(app: &str, file: &Path, launch_with: Option<&Path>, source_tty: Option<&str>) -> anyhow::Result<Launched> {
     // A new terminal goes in a tab beside the ones rapp already opened; the first one gets a window.
     // Unsure leaves the holder's own start-up wait to tell whether it started.
@@ -420,7 +475,64 @@ pub fn open(app: &str, file: &Path, launch_with: Option<&Path>, source_tty: Opti
     Ok(Launched::Yes)
 }
 
-#[cfg(test)]
+/// Spawns `bin` with `run_args` in a detached classic console window (`CREATE_NEW_CONSOLE | CREATE_BREAKAWAY_FROM_JOB`).
+#[cfg(windows)]
+pub fn spawn_console(bin: &Path, run_args: &[String], cwd: Option<&Path>, title: &str) -> anyhow::Result<()> {
+    let cmd = super::launch_win::command_line(&super::launch_win::Host::Console, bin, run_args, title);
+    super::launch_win::spawn_detached(&cmd, cwd, true).context("cannot open console window")?;
+    Ok(())
+}
+
+/// Opens a Windows terminal window running `bin` with `run_args` detached from the service job.
+/// Returns `Ok(true)` if `wt.exe` was spawned (so `serve` can fall back to a console window if `wt.exe` stalls
+/// without starting `run`, per probe T5), or `Ok(false)` when a console window or test launcher was used directly.
+#[cfg(windows)]
+pub fn open_win(
+    app: &str,
+    bin: &Path,
+    run_args: &[String],
+    cwd: Option<&Path>,
+    title: &str,
+    launch_with: Option<&Path>,
+) -> anyhow::Result<bool> {
+    if let Some(p) = launch_with {
+        let mut child = Command::new(p)
+            .arg(app)
+            .args(run_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("cannot start the program that opens the window")?;
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().context("cannot wait for launcher")? {
+                if !status.success() {
+                    bail!("the program that opens the window failed");
+                }
+                return Ok(false);
+            }
+            if Instant::now() >= end {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!(START_TIMEOUT);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if app == "Windows Terminal" {
+        if let super::launch_win::Host::WindowsTerminal(wt) = super::launch_win::host_here() {
+            let cmd = super::launch_win::command_line(&super::launch_win::Host::WindowsTerminal(wt), bin, run_args, title);
+            if super::launch_win::spawn_detached(&cmd, cwd, false).is_ok() {
+                return Ok(true);
+            }
+        }
+    }
+    spawn_console(bin, run_args, cwd, title)?;
+    Ok(false)
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

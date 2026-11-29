@@ -165,6 +165,46 @@ pub fn here() -> Vec<Shell> {
     )
 }
 
+/// The shells installed on this Windows machine now: `cmd` default first, then PowerShell, pwsh, Git Bash, Git sh;
+/// never `System32\bash.exe`.
+#[cfg(windows)]
+pub fn installed() -> Vec<Shell> {
+    here()
+}
+
+/// The shells on this Windows machine now.
+#[cfg(windows)]
+pub fn here() -> Vec<Shell> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let is_exec = |p: &str| std::path::Path::new(p).is_file();
+    let subdirs = |d: &str| {
+        let Ok(rd) = std::fs::read_dir(d) else {
+            return Vec::new();
+        };
+        let mut v: Vec<String> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    find(
+        Os::Windows,
+        &Env {
+            etc_shells: "",
+            path: &path,
+            login: None,
+            system_root: Some(&sys_root),
+            program_files: Some(&pf),
+            is_exec: &is_exec,
+            subdirs: &subdirs,
+        },
+    )
+}
+
 /// `pw_shell` of the user this process runs as; `$SHELL` is often missing under launchd.
 #[cfg(unix)]
 fn login_shell() -> Option<String> {

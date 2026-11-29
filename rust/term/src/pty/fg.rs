@@ -17,10 +17,17 @@ pub struct Fg {
     pub pgrp: Option<i32>,
 }
 
-/// The file name of `argv0`, without a leading `-` (login shells are `-zsh`).
+/// The file name of `argv0`, without a leading `-` (login shells are `-zsh`) and without a trailing `.exe`
+/// (case-insensitive) so Windows titles read `claude`, not `claude.exe`.
 pub fn prog_name(argv0: &str) -> String {
-    let base = argv0.rsplit('/').next().unwrap_or(argv0);
-    base.trim_start_matches('-').to_string()
+    let base = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
+    let base = base.trim_start_matches('-');
+    let base = if base.len() > 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &base[..base.len() - 4]
+    } else {
+        base
+    };
+    base.to_string()
 }
 
 impl Fg {
@@ -130,7 +137,144 @@ fn proc_name(pid: i32) -> Option<String> {
     Some(s.trim_end().to_string()).filter(|s| !s.is_empty())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn proc_name(pid: i32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FALSE};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid as u32) };
+    if !h.is_null() {
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) };
+        unsafe { CloseHandle(h) };
+        if ok != 0 && len > 0 {
+            let s = String::from_utf16_lossy(&buf[..len as usize]);
+            let name = prog_name(&s);
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    snapshot_proc_name(pid as u32).map(|s| prog_name(&s)).filter(|n| !n.is_empty())
+}
+
+#[cfg(windows)]
+fn snapshot_proc_name(target: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return None;
+    }
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut found = None;
+    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            if entry.th32ProcessID == target {
+                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                found = Some(String::from_utf16_lossy(&entry.szExeFile[..len]));
+                break;
+            }
+            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    unsafe { CloseHandle(snap) };
+    found
+}
+
+/// The foreground process for `shell_pid` on Windows: the newest (by creation time) descendant of `shell_pid`
+/// excluding console host helpers (`conhost.exe`, `OpenConsole.exe`), or `shell_pid` itself when none exist.
+#[cfg(windows)]
+pub fn foreground(shell_pid: u32) -> Option<i32> {
+    use std::collections::{HashMap, VecDeque};
+    use windows_sys::Win32::Foundation::{CloseHandle, FALSE, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    if shell_pid == 0 {
+        return None;
+    }
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return Some(shell_pid as i32);
+    }
+    let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+        loop {
+            let pid = entry.th32ProcessID;
+            let ppid = entry.th32ParentProcessID;
+            if pid != 0 && pid != ppid {
+                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                children.entry(ppid).or_default().push((pid, name));
+            }
+            if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                break;
+            }
+        }
+    }
+    unsafe { CloseHandle(snap) };
+
+    let mut queue = VecDeque::new();
+    queue.push_back(shell_pid);
+    let mut best: Option<(u64, u32)> = None;
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(shell_pid);
+
+    while let Some(parent) = queue.pop_front() {
+        let Some(kids) = children.get(&parent) else { continue };
+        for (pid, name) in kids {
+            if !visited.insert(*pid) {
+                continue;
+            }
+            if name.eq_ignore_ascii_case("conhost.exe") || name.eq_ignore_ascii_case("OpenConsole.exe") {
+                continue;
+            }
+            queue.push_back(*pid);
+            let created = process_creation_time(*pid);
+            if best.is_none_or(|(bt, bp)| created > bt || (created == bt && *pid > bp)) {
+                best = Some((created, *pid));
+            }
+        }
+    }
+
+    fn process_creation_time(pid: u32) -> u64 {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+        if h.is_null() {
+            return 0;
+        }
+        let (mut c, mut e, mut k, mut u) = (
+            FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 },
+            FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 },
+            FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 },
+            FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 },
+        );
+        let ok = unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) };
+        unsafe { CloseHandle(h) };
+        if ok != 0 {
+            ((c.dwHighDateTime as u64) << 32) | (c.dwLowDateTime as u64)
+        } else {
+            0
+        }
+    }
+
+    Some(best.map_or(shell_pid, |(_, pid)| pid) as i32)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn proc_name(_pid: i32) -> Option<String> {
     None
 }
@@ -263,6 +407,14 @@ mod tests {
 
     #[test]
     fn prog_name_strips_dash_and_path() {
+        assert_eq!(prog_name("-zsh"), "zsh");
+        assert_eq!(prog_name("/usr/local/bin/claude"), "claude");
+    }
+
+    #[test]
+    fn prog_name_strips_exe() {
+        assert_eq!(prog_name(r"C:\x\Claude.EXE"), "Claude");
+        assert_eq!(prog_name(r"C:\Windows\System32\cmd.exe"), "cmd");
         assert_eq!(prog_name("-zsh"), "zsh");
         assert_eq!(prog_name("/usr/local/bin/claude"), "claude");
     }

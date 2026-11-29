@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
@@ -184,26 +185,42 @@ pub fn path(term_dir: &Path, key: &str) -> PathBuf {
     dir(term_dir).join(format!("{key}.json"))
 }
 
-/// Writes the snapshot to a 0600 temporary file in `saved/` and renames it over `saved/<key>.json`.
+/// Writes the snapshot to a 0600 (or private ACL on Windows) temporary file in `saved/` and renames it over `saved/<key>.json`.
 pub fn write(term_dir: &Path, s: &Snapshot) -> std::io::Result<()> {
     if !key_ok(&s.key) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad key"));
     }
     let d = dir(term_dir);
     std::fs::create_dir_all(&d)?;
-    if !std::fs::symlink_metadata(&d)?.file_type().is_dir() {
+    let meta = std::fs::symlink_metadata(&d)?;
+    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "saved/ is not a real directory"));
     }
+    #[cfg(unix)]
     std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(windows)]
+    rapp_net::private::dir(&d)?;
     let tmp = d.join(format!(".{}.{}.tmp", s.key, std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let res = (|| {
         let mut s = s.clone();
         s.prog = s.prog.map(|p| p.chars().filter(|c| !c.is_control()).collect());
+        #[cfg(unix)]
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        #[cfg(windows)]
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(&serde_json::to_vec(&s).map_err(std::io::Error::other)?)?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path(term_dir, &s.key))
+        drop(f);
+        #[cfg(unix)]
+        {
+            std::fs::rename(&tmp, path(term_dir, &s.key))
+        }
+        #[cfg(windows)]
+        {
+            rapp_net::private::file(&tmp)?;
+            super::local::imp::move_replace(&tmp, &path(term_dir, &s.key))
+        }
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -277,6 +294,7 @@ pub fn remove(term_dir: &Path, key: &str) {
 }
 
 /// Whether a process with this pid exists (one of another user's counts).
+#[cfg(unix)]
 pub fn pid_alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: signal 0 only checks that the process exists.
@@ -284,14 +302,34 @@ pub fn pid_alive(pid: u32) -> bool {
     ok || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+/// Whether a process with this pid exists on Windows.
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FALSE, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return false;
+    }
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    if h.is_null() {
+        return std::io::Error::last_os_error().raw_os_error().map(|c| c as u32) == Some(ERROR_ACCESS_DENIED);
+    }
+    let mut code = 0u32;
+    let ok = unsafe { GetExitCodeProcess(h, &mut code) } != 0;
+    unsafe { CloseHandle(h) };
+    ok && code == STILL_ACTIVE as u32
+}
+
 /// Whether the holder that wrote `s` looks alive still, though no scan heard from it (it was too busy to answer):
-/// its pid is alive, its socket is there and the snapshot is from this boot (`boot`, None when not known), so the
+/// its pid is alive, its endpoint file is there and the snapshot is from this boot (`boot`, None when not known), so the
 /// pid is not one reused since. Such a key is not pruned, offered or restored.
 pub fn held(term_dir: &Path, s: &Snapshot, boot: Option<u64>) -> bool {
     let Some(pid) = s.pid else { return false };
     boot.is_none_or(|b| s.saved >= b)
         && pid_alive(pid)
-        && crate::pty::local::socket_path(term_dir, pid).is_ok_and(|p| p.exists())
+        && crate::pty::local::endpoint_path(term_dir, pid).is_ok_and(|p| p.exists())
 }
 
 /// The snapshots of terminals that are not alive, oldest `started` first. Prunes as it goes: files older than 30 days
@@ -351,10 +389,17 @@ pub fn boot_time() -> Option<u64> {
     (r == 0 && tv.tv_sec > 0).then_some(tv.tv_sec as u64)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn boot_time() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/stat").ok()?;
     s.lines().find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+}
+
+#[cfg(windows)]
+pub fn boot_time() -> Option<u64> {
+    let up_secs = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(now.saturating_sub(up_secs))
 }
 
 #[cfg(test)]
@@ -367,6 +412,7 @@ mod tests {
     fn k(n: u64) -> String {
         format!("{n:016x}")
     }
+    #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -444,11 +490,14 @@ mod tests {
     fn snapshot_hardening() {
         let d = tempfile::tempdir().unwrap();
         // a symlinked saved/ is refused
-        let real = d.path().join("elsewhere");
-        std::fs::create_dir(&real).unwrap();
-        std::os::unix::fs::symlink(&real, d.path().join("saved")).unwrap();
-        assert!(write(d.path(), &snap(&k(1), 1, 2)).is_err());
-        std::fs::remove_file(d.path().join("saved")).unwrap();
+        #[cfg(unix)]
+        {
+            let real = d.path().join("elsewhere");
+            std::fs::create_dir(&real).unwrap();
+            std::os::unix::fs::symlink(&real, d.path().join("saved")).unwrap();
+            assert!(write(d.path(), &snap(&k(1), 1, 2)).is_err());
+            std::fs::remove_file(d.path().join("saved")).unwrap();
+        }
         // control chars leave prog; an oversized file is junk
         let s = Snapshot { prog: Some("a\x1bb".into()), ..snap(&k(1), 1, 2) };
         write(d.path(), &s).unwrap();
@@ -484,8 +533,17 @@ mod tests {
         let bytes = std::fs::read(path(d.path(), &s.key)).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert!(!text.contains("s3cr3tvalue") && !text.contains("sk-"));
-        assert_eq!(mode(&path(d.path(), &s.key)), 0o600);
-        assert_eq!(mode(&d.path().join("saved")), 0o700);
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&path(d.path(), &s.key)), 0o600);
+            assert_eq!(mode(&d.path().join("saved")), 0o700);
+        }
+        #[cfg(windows)]
+        {
+            let want = rapp_net::private::private_acl().unwrap();
+            assert_eq!(rapp_net::private::acl(&path(d.path(), &s.key)).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&d.path().join("saved")).unwrap(), want);
+        }
     }
 
     #[test]
@@ -514,6 +572,7 @@ mod tests {
         assert_eq!(read(d.path(), "../x"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unreadable_snapshot_survives() {
         if unsafe { libc::geteuid() } == 0 {
@@ -546,6 +605,7 @@ mod tests {
         assert_eq!(load(d.path(), &k(3)), Loaded::Bad, "another key's snapshot");
     }
 
+    #[cfg(unix)]
     #[test]
     fn restore_never_starts_fresh_over_an_unreadable_file() {
         if unsafe { libc::geteuid() } == 0 {
@@ -566,12 +626,14 @@ mod tests {
     }
 
     /// A holder of this process's pid with its socket bound under `term`, so `held` sees it alive.
+    #[cfg(unix)]
     fn holder_socket(term: &Path) -> std::os::unix::net::UnixListener {
         let sock = crate::pty::local::socket_path(term, std::process::id()).unwrap();
         std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
         std::os::unix::net::UnixListener::bind(sock).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn held_needs_a_live_pid_its_socket_and_a_save_since_boot() {
         let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
@@ -589,6 +651,7 @@ mod tests {
         assert!(!held(d.path(), &Snapshot { pid: Some(dead), ..s.clone() }, Some(50)), "a dead pid");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_held_key_is_neither_pruned_nor_offered() {
         let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();

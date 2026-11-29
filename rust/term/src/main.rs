@@ -1,13 +1,13 @@
-//! The `rapp-term` command. Unix: `unix_main`. Windows: not yet (phase E), every call says so.
+//! The `rapp-term` command. Unix: `unix_main`. Windows: `win_main`.
 
 #[cfg(unix)]
 mod unix_main;
-#[cfg(not(unix))]
-mod stub_main;
+#[cfg(windows)]
+mod win_main;
 
 fn main() {
     #[cfg(unix)]
     unix_main::main();
-    #[cfg(not(unix))]
-    stub_main::main();
+    #[cfg(windows)]
+    win_main::main();
 }

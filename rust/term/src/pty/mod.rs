@@ -1,14 +1,14 @@
+#[cfg(windows)]
+pub mod conpty;
 pub mod consent;
+pub mod console;
 pub mod fg;
 pub mod fit;
 pub mod grid;
-#[cfg(unix)]
 pub mod holder;
-#[cfg(unix)]
 pub mod launch;
+pub mod launch_win;
 pub mod local;
-// Windows: snapshots need unix permissions, `kill` and the holder's socket; back in phase E.
-#[cfg(unix)]
 pub mod saved;
 pub mod ps;
 pub mod reply;
