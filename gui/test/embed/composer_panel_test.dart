@@ -543,7 +543,11 @@ void main() {
     });
 
     testWidgets('重试 is off while a send waits for the input method to commit (I1)', (tester) async {
-      await tester.pumpWidget(wrap(panel()));
+      // A composition that ends with the pick (desktop, iOS pinyin); Android takes it as typed (flutter_editor_test).
+      await tester.pumpWidget(wrap(SizedBox(
+          width: 720,
+          child: ComposerPanel(
+              state: es, session: rs, port: port, maxHeight: 300, editor: () => FlutterEditor(takeComposing: false)))));
       await tester.pump();
       await tester.enterText(fieldFinder, 'x');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);

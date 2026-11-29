@@ -14,9 +14,11 @@ import 'composer_editor.dart';
 import 'linux_candidates.dart';
 
 class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
-  /// [rime] defaults to the built-in input method on iOS and to none elsewhere.
-  FlutterEditor({RimeLink? rime})
-    : _rime = rime ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS ? RappRime.instance : null) {
+  /// [rime] defaults to the built-in input method on iOS and to none elsewhere. [takeComposing] (default: on
+  /// Android) makes a send take a system input method's composition as typed instead of waiting for it to end.
+  FlutterEditor({RimeLink? rime, bool? takeComposing})
+    : _rime = rime ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS ? RappRime.instance : null),
+      _takeComposing = takeComposing ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     _controller.addListener(_controllerChanged);
     _focus.addListener(_focusChanged);
     final r = _rime;
@@ -38,6 +40,9 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
   String _seen = '';
   bool _disposed = false;
   bool _handoff = false;
+
+  /// See the constructor: a send takes a system composition as typed (Android).
+  final bool _takeComposing;
 
   /// What one undo after [replaceAll] gives back, while the text is still the one it put in ([_undoAfter]).
   TextEditingValue? _undoBefore;
@@ -481,6 +486,10 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
   @override
   Future<String> take() {
     if (!_composing) return SynchronousFuture(_takeNow());
+    // Android keyboards keep the word being typed composing (underlined for suggestions) until a space or a
+    // pick: that never ends on its own, so the send takes it as typed. The text is cleared below, and the
+    // keyboard restarts on the new value, dropping its composition.
+    if (_takeComposing && _controller.rimePreedit.isEmpty) return SynchronousFuture(_takeNow());
     // Dart writes only after the commit: the take waits in line behind earlier edits.
     final done = Completer<String>();
     _takers.add(done);
