@@ -27,8 +27,11 @@ import '../history/input_recorder.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/state_sync.dart';
+import '../quick/key_layout.dart';
+import '../quick/quick_prefs.dart';
+import '../quick/quick_sync.dart';
 import '../load_model.dart';
-import '../service_client.dart' show ServiceMonitor;
+import '../service_client.dart' show ServiceException, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
 import '../permissions.dart';
 import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
@@ -182,6 +185,10 @@ const loadSnoozeFor = Duration(hours: 1);
 /// A screen was plugged into A while its desktop is open: it is not opened by itself.
 const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过去';
 
+/// Where a spoken sentence goes for a key that is not an embedded session (the phone card's reply path): returns a
+/// hint to show, or null when it went.
+typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
+
 class MainState extends ChangeNotifier {
   MainState({
     required this.hub,
@@ -203,7 +210,10 @@ class MainState extends ChangeNotifier {
     LocalIme? localIme,
     this.monitor,
     this.stateSync,
-  })  : localOs = localOs ?? localDeviceOs(),
+    QuickPrefs? quick,
+    this.quickSync,
+  })  : quick = quick ?? QuickPrefs.migrate(prefs.phrases),
+        localOs = localOs ?? localDeviceOs(),
         _builtinStateRules = builtinStateRules,
         stateRules = stateRules ?? StateRulesLibrary.parse(builtinStateRules, const {}),
         resources = ResourcesState(clock: clock),
@@ -226,9 +236,17 @@ class MainState extends ChangeNotifier {
     _writtenSub = recorder.written.listen(history.add);
     recorder.onSent = history.remember;
     this.voice?.hotwords = voiceHotwords;
+    this.voice?.onLog = _log;
+    // Our own channel (tests bring theirs): which engine native was built with, and a head start on its model.
+    if (voice == null) unawaited(this.voice?.loadEngine(localDir: data.localDir));
     _refreshHotwords();
     _loadRules();
     resources.addListener(notifyListeners);
+    this.quick.addListener(notifyListeners);
+    this.quick.dirOf = () => data.prefsDir();
+    this.quick.onSaveError = (e) => hint = '快捷区设置没有保存：${_fsReason(e)}';
+    final saveError = this.quick.lastSaveError; // a write at load, before the line above
+    if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
     if (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.linux) port?.setVoiceHotkey(prefs.voiceHotkey);
@@ -383,6 +401,13 @@ class MainState extends ChangeNotifier {
   /// The data root; mutable so a relocation can swap it.
   DataDir data;
   final UiPrefs prefs;
+
+  /// The 快捷区 docs (常用语和命令, 布局, 星标, 次数): quick.json, the strip's source since quick-row. gui.json's
+  /// `phrases` stays as it was for older versions and is no longer changed.
+  final QuickPrefs quick;
+
+  /// Keeps [quick] in step with the center service; null in tests and where there is none.
+  final QuickSync? quickSync;
   final SessionPort? port;
   final UnlockStore unlockStore;
   final Set<Object> _unlockSeen = {};
@@ -453,6 +478,24 @@ class MainState extends ChangeNotifier {
   /// Embedded sessions by hub sid.
   final Map<Object, RemoteSession> remote = {};
 
+  /// Voice keys that go somewhere other than a session's composer (a phone card's reply). A key in here has its
+  /// own [VoiceSend] (and [voiceEdits] for the tidy's 编辑) and its own tidy, with no session behind it. Empty on
+  /// the Pad and the Mac: every path is then the session's.
+  final Map<Object, VoiceSend> voiceSends = {};
+  final Map<Object, void Function(String text, VoiceAi? ai)> voiceEdits = {};
+
+  /// Voice keys whose words never go to the AI tidy (the phone's assistant keeps notes as they were said).
+  final Set<Object> voiceNoTidy = {};
+
+  /// Takes [key] out of [voiceSends] and [voiceEdits] and ends its tidy. With [only], nothing happens unless that is
+  /// still the send installed under [key] (a page that took the key over keeps it).
+  void removeVoiceSend(Object key, {VoiceSend? only}) {
+    if (only != null && !identical(voiceSends[key], only)) return;
+    voiceSends.remove(key);
+    voiceEdits.remove(key);
+    if (!remote.containsKey(key)) _endTidy(key);
+  }
+
   // 长语音先让 AI 整理: one per session, keyed by sid like [remote]; a reconnect's swap moves it ([_dropOld]).
   final Map<Object, VoiceTidy> _tidies = {};
 
@@ -464,7 +507,7 @@ class MainState extends ChangeNotifier {
     final t = _tidies[sid];
     if (t != null) return t;
     final made = _makeTidy(sid);
-    if (!_disposed && remote.containsKey(sid)) _tidies[sid] = made;
+    if (!_disposed && (remote.containsKey(sid) || voiceSends.containsKey(sid))) _tidies[sid] = made;
     return made;
   }
 
@@ -497,7 +540,13 @@ class MainState extends ChangeNotifier {
         revealMax: tidyRevealMax,
         endpoint: () => llm,
         api: llmApi,
-        allowed: (s) => prefs.voiceAiTidy && llm.configured && !(remote[s]?.secureFocus ?? true),
+        // A session's key keeps its secure-field check even when a phone page sends for it (the reply bar); a key
+        // with no session behind it (a card, the assistant) has none.
+        allowed: (s) =>
+            prefs.voiceAiTidy &&
+            llm.configured &&
+            !voiceNoTidy.contains(s) &&
+            (remote.containsKey(s) ? !remote[s]!.secureFocus : voiceSends.containsKey(s)),
         think: () => prefs.voiceAiThink,
         mode: (s) {
           for (final r in _records.values) {
@@ -524,6 +573,8 @@ class MainState extends ChangeNotifier {
         // The rules as they are now, not as they were when the tidy was made (spec D9).
         fromVocabulary: (heard, observed) => voiceRules.fromVocabulary(heard, observed),
         send: (s, text, voice) {
+          final vs = voiceSends[s];
+          if (vs != null) return vs(text, voice);
           final rs = remote[s], p = portOf(s);
           if (rs == null || p == null) {
             if (rs != null) {
@@ -542,6 +593,11 @@ class MainState extends ChangeNotifier {
           return hint;
         },
         edit: (s, text, ai) {
+          final ve = voiceEdits[s];
+          if (ve != null) {
+            ve(text, ai);
+            return;
+          }
           final c = remote[s]?.composer;
           if (c == null) return;
           // The AI's text over the original: one ⌘Z gives the original back (§8.2) — the fixed words, as 还原
@@ -704,7 +760,7 @@ class MainState extends ChangeNotifier {
 
   static const hintHistoryMax = 50;
 
-  /// The rapp-state service this app follows; null when it is not wired in.
+  /// The center service this app follows; null when it is not wired in.
   final StateSync? stateSync;
 
   /// Whether the queue and the needs follow the service: connected, or reconnecting (a refresh) with the last
@@ -724,16 +780,19 @@ class MainState extends ChangeNotifier {
     final sync = stateSync!;
     if (sync.status == StateStatus.unreachable && sync.outage > _outageSeen) {
       _outageSeen = sync.outage;
-      _queue(HintRecord('状态服务连不上，先用本机的', _now()));
+      _queue(HintRecord('中心服务连不上，先用本机的', _now()));
     }
     _markPushedRows(sync);
     notifyListeners();
   }
 
+  /// Whether the center service feeds the queue and the needs (the phone home reads it to pick its rows).
+  bool get needsFromService => _fromService;
+
   /// The text terminal on show, or null: a GUI app session, no session, or a window nobody can see.
   SessionEntry? get _shownTerm {
     final r = current;
-    if (r == null || r.standby != null || !isTermApp(r.app) || !_mainVisible || backgrounded) return null;
+    if ((phoneForm && !phoneInSession) || r == null || r.standby != null || !isTermApp(r.app) || !_mainVisible || backgrounded) return null;
     return r;
   }
 
@@ -1150,17 +1209,57 @@ class MainState extends ChangeNotifier {
     super.notifyListeners();
   }
 
+  // ---- phone form ----
+  bool _phoneForm = false;
+  bool _phoneInSession = false;
+
+  /// The window is in the phone form (short side under the fold): A's window is never resized meanwhile.
+  bool get phoneForm => _phoneForm;
+
+  /// In the phone form and inside a session (not on the home): only then is a picture or terminal on show.
+  bool get phoneInSession => _phoneInSession;
+
+  void setPhone({required bool form, bool inSession = false}) {
+    if (form == _phoneForm && inSession == _phoneInSession) return;
+    final entering = form && !_phoneForm;
+    final leaving = !form && _phoneForm;
+    _phoneForm = form;
+    _phoneInSession = inSession;
+    if (entering) {
+      // A judgement still waiting would resize A from a Pad stage that is gone.
+      for (final rs in remote.values) {
+        rs.policy.cancel();
+      }
+      panel = null;
+      corner = null;
+      overview = false;
+      logs = false;
+    }
+    if (leaving) {
+      // A size taken in the phone form was never sent: the Pad's next stage size is judged afresh (F11).
+      for (final rs in remote.values) {
+        rs.policy.forget();
+      }
+    }
+    _applyFps();
+    notifyListeners();
+  }
+
   // ---- overview ----
   /// The stage shows the overview wall instead of the current session's picture.
   bool overview = false;
 
-  /// The overview's 本机 column, folded when there is no local service (iPad/Duo), has been opened.
-  /// Kept for this run only, so leaving 全景 for an app and coming back does not fold it again.
-  bool localColumnOpen = false;
+  /// The user's open/fold of the overview's 本机 column this run; null until they touch it. Kept for this run only,
+  /// so leaving 全景 for an app and coming back keeps what they chose.
+  bool? localColumnPick;
+
+  /// Whether 本机 shows open: the user's pick, else open while someone is connected in ([inbound]) or a text
+  /// terminal opened through rapp runs here ([terms]); both always false on iPad/Duo, which have no local service.
+  bool localColumnOpen({required bool inbound, bool terms = false}) => localColumnPick ?? (inbound || terms);
 
   void openLocalColumn(bool open) {
-    if (localColumnOpen == open) return;
-    localColumnOpen = open;
+    if (localColumnPick == open) return;
+    localColumnPick = open;
     notifyListeners();
   }
 
@@ -1454,7 +1553,7 @@ class MainState extends ChangeNotifier {
     if (p == null) return;
     _sentFps.removeWhere((sid, _) => !remote.containsKey(sid));
     // In overview no picture is on stage: every session runs at its off-stage rate (C4).
-    final onStage = overview || logs || !_mainVisible ? null : currentRecord;
+    final onStage = overview || logs || !_mainVisible || (phoneForm && !phoneInSession) ? null : currentRecord;
     for (final rs in remote.values) {
       final last = _sentFps[rs.sid];
       if (last == null) continue; // not started yet: its start carries the rate
@@ -3136,7 +3235,7 @@ class MainState extends ChangeNotifier {
     _unlockSeen.remove(s.sid);
     _lockEpoch.remove(s.sid);
     final rs = RemoteSession(s.sid, r.appName, onResize: (w, a, b) {
-          if (_liveSid(s.sid)) portOf(s.sid)!.resize(s.sid, w, a, b);
+          if (_liveSid(s.sid) && !phoneForm) portOf(s.sid)!.resize(s.sid, w, a, b);
         },
         onSelect: (w) {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectWindow(s.sid, w);
@@ -3263,6 +3362,20 @@ class MainState extends ChangeNotifier {
       windowId: w,
       windowTitle: w == null ? null : rs!.windows.where((x) => x.id == w).firstOrNull?.title,
       projects: [for (final p in projectsOf(r.key)) p.name],
+    );
+  }
+
+  /// The input record's session of terminal [row] on [device], for a reply sent without a view.
+  SessionMeta replyMeta(String device, TermRow row) {
+    final key = '$device/${row.id}';
+    return SessionMeta(
+      key: key,
+      hostId: device,
+      hostName: deviceName(device),
+      appId: row.id,
+      appName: row.shown,
+      run: '',
+      projects: [for (final p in projectsOf(key)) p.name],
     );
   }
 
@@ -3735,7 +3848,12 @@ class MainState extends ChangeNotifier {
   static bool isConsentAsk(String message) => message.contains('whether rApp may control Terminal');
 
   /// Whether the failed terminal open [e] is macOS asking on the host (the wait card keeps that up longer).
-  static bool consentError(Object e) => e is HubException && isConsentAsk(e.message);
+  /// [e] is from this machine's service when the open or front ran here.
+  static bool consentError(Object e) => switch (e) {
+        HubException(:final message) => isConsentAsk(message),
+        ServiceException(:final message) => message == termFrontConsent || isConsentAsk(message),
+        _ => false,
+      };
 
   /// The slow things being waited for, which the wait card over the stage shows.
   final Waits waits = Waits();
@@ -3779,6 +3897,80 @@ class MainState extends ChangeNotifier {
         TimeoutException() => '新建终端没有回应，请稍后再试',
         _ => '$e',
       };
+
+  // ---- this machine's text terminals (the 本机 column's 终端 card) ----
+
+  /// The local consent prompt is on this screen: the words say what to click, not where.
+  static const localConsentWords = 'macOS 弹出了授权框「“rApp”想要控制“终端”」：点「允许」（可能连着两个），点完再试一次';
+
+  /// What the hint says when a 新建 or a front of this machine's terminal failed with [e].
+  static String localTermWords(Object e) => switch (e) {
+        ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
+        ServiceException(:final message) when message == termFrontDenied =>
+          '没有控制「终端」的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」',
+        ServiceException() when consentError(e) => localConsentWords,
+        // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
+        ServiceException(:final message) when message.contains('allow rApp to control Terminal') =>
+          '「终端」没有回应：看看是否弹出了授权框「“rApp”想要控制“终端”」，点「允许」后再新建',
+        ServiceException(:final message) => message,
+        _ => newTermWords(e),
+      };
+
+  /// This machine's text terminals in [l] (rows of other hosts left out); none while there is no list.
+  static List<TermRow> localTermRows(TermList? l) => [
+        for (final r in l?.terms ?? const <TermRow>[])
+          if (r.host == null) r,
+      ];
+
+  /// A local terminal's lamp: its program's state only, never unread (typing in the Terminal app does not mark it
+  /// seen, so a shell with output would stay lit).
+  static Lamp localTermLamp(TermRow r) {
+    if (r.dead) return Lamp.disconnected;
+    final ps = r.ps;
+    if (ps == null) return Lamp.active;
+    final l = programLamp(ps);
+    return l == Lamp.disconnected ? Lamp.idle : l;
+  }
+
+  var _newingLocal = false;
+
+  /// A 新建 on the 本机 card is waiting for its terminal: another tap does nothing.
+  bool get newLocalTermBusy => _newingLocal;
+
+  /// 新建 on the 本机 card: a text terminal in this machine's terminal app, from the last directory. No in-app view
+  /// opens; the card lists it when the watch sends it.
+  Future<void> newLocalTerm() async {
+    final m = monitor;
+    if (m == null || _newingLocal) return;
+    final launchers = m.localTerms?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
+    if (launchers.isEmpty) return say('这台设备没有可用的终端窗口');
+    final app = prefs.termAppFor(localTermsPref, launchers);
+    _newingLocal = true;
+    notifyListeners();
+    try {
+      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last'),
+          detail: '本机', words: localTermWords, asks: consentError);
+    } catch (e) {
+      if (!_disposed) hint = localTermWords(e);
+    } finally {
+      _newingLocal = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// The key of this machine's terminal app in [UiPrefs.termApp].
+  static const localTermsPref = 'local';
+
+  /// A tap on a row of the 本机 card: that terminal's window comes to the front; a failure is the hint.
+  Future<void> frontLocalTerm(String term) async {
+    final m = monitor;
+    if (m == null) return;
+    try {
+      await m.termFront(term);
+    } catch (e) {
+      if (!_disposed) say(localTermWords(e));
+    }
+  }
 
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
   /// refusal is thrown with the hub's words. [from]: the terminal it opens beside (its directory, shell and window).
@@ -4330,6 +4522,14 @@ class MainState extends ChangeNotifier {
     if (r.key == currentKey) _unlockAsks.add(r.id);
   }
 
+  /// A password dialog for [device] was closed under the user (the phone form switch closes the old form's
+  /// dialogs): ask again while its session is still locked and no password is in flight.
+  void askUnlockAgain(String device) {
+    if (_disposed || _unlockBusy.containsKey(device)) return;
+    final r = _unlockTarget(device);
+    if (r != null && remote[r.sid]?.screenLocked == true) _unlockAsks.add(device);
+  }
+
   /// The session to type the password through: the current one when it is this device's, else any locked one.
   SessionRecord? _unlockTarget(String device) {
     bool usable(SessionRecord x) =>
@@ -4608,6 +4808,15 @@ class MainState extends ChangeNotifier {
 
   bool forcedRelay(String id) => hub?.hosts.any((h) => h.id == id && h.forcedRelay) ?? false;
 
+  /// Turns 「不锁屏」 on or off: this machine when [id] is null, else that device. A refusal or failure is thrown.
+  Future<void> setNoLock(String? id, bool on) async {
+    if (id == null) {
+      await monitor!.setNoLock(on);
+    } else {
+      await hub!.noLock(id, on: on);
+    }
+  }
+
   /// Forces [id] onto the relay, or back to automatic. A failure goes to the hint.
   Future<void> setRoute(String id, bool forced) async {
     if (!hubUsable) return;
@@ -4748,18 +4957,26 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
-  /// The whole strip list (commands and phrases) replaced; saved.
-  void setStripItems(List<StripItem> v) {
-    prefs.phrases = List.of(v);
-    _save();
-  }
+  /// The whole strip list (commands and phrases) replaced; saved in quick.json.
+  void setStripItems(List<StripItem> v) => quick.setPhrases(List.of(v));
 
   /// 加到常用语: [text] at the end unless a phrase already has it. False when it was there (or blank).
   bool addPhrase(String text) {
-    if (text.trim().isEmpty || prefs.phrases.whereType<Phrase>().any((p) => p.text == text)) return false;
-    setStripItems([...prefs.phrases, Phrase(text)]);
+    if (text.trim().isEmpty || quick.phrases.whereType<Phrase>().any((p) => p.text == text)) return false;
+    setStripItems([...quick.phrases, Phrase(text)]);
     return true;
   }
+
+  void setKeyLayout(KeyLayout l) => quick.setLayout(l);
+
+  /// [ref] (`p:<id>`) starred at the end, or unstarred.
+  void toggleStar(String ref) => quick.toggleStar(ref);
+
+  /// [ref] first among the stars.
+  void starFirst(String ref) => quick.starFirst(ref);
+
+  /// One more use of [ref] today (the first row's order).
+  void recordUse(String ref) => quick.recordUse(ref);
 
   /// 「跟着我的窗口」: the host's terminal window follows this console on or off; saved.
   void setTermFit(bool v) {
@@ -5648,9 +5865,11 @@ class MainState extends ChangeNotifier {
     appLatch.dispose();
     resources.removeListener(notifyListeners);
     resources.dispose();
+    quick.removeListener(notifyListeners);
     hub?.removeListener(_onHub);
     monitor?.removeListener(_onMonitor);
     stateSync?.removeListener(_onStateSync);
+    quickSync?.dispose();
     profiles.removeListener(_onProfiles);
     _portSub?.cancel();
     _termSub?.cancel();

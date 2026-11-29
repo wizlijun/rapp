@@ -13,10 +13,11 @@ rapp update [--yes] [--timeout 秒] [--json]      立即升级到最新版
 rapp update check [--timeout 秒] [--json]       只检查（并下载），不装
 rapp update status [--json]                     看升级状态
 rapp update rollback [--timeout 秒] [--json]    回到上一版
-rapp state                                      看状态服务
-rapp state on|off                               在这台上开、关状态服务
+rapp center                                     看中心服务
+rapp center on|off                              在这台上开、关中心服务
 rapp load [设备…] [--top] [--json]   各设备的余力、各项数值、警告；不写设备名就列出全部，含本机
-rapp load pick [--json]              推荐一台设备，并说明原因";
+rapp load pick [--json]              推荐一台设备，并说明原因
+rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json]   把一句话告诉中心服务";
 
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -28,10 +29,13 @@ pub enum Cmd {
     /// `rapp term restore`: no picks = all; `list` and `forget` stand alone.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
     Update { what: Upd, yes: bool, timeout: Option<u64>, json: bool },
-    /// `rapp state [on|off]`: None shows, Some turns the state service on or off.
-    State { on: Option<bool> },
+    /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
+    /// service on or off.
+    Center { on: Option<bool> },
     Load { devices: Vec<String>, top: bool, json: bool },
     LoadPick { json: bool },
+    /// `rapp emit <level> <text> [--key k] [--json]`: the program tells the center service.
+    Emit { level: String, text: String, key: Option<String>, json: bool },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -75,17 +79,38 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             Some((c, _)) => Err(format!("不认识的命令：term {c}")),
         },
         "update" => update(rest),
-        "state" => match rest {
-            [] => Ok(Cmd::State { on: None }),
+        name @ ("center" | "state") => match rest {
+            [] => Ok(Cmd::Center { on: None }),
             [w, rest @ ..] if w == "on" || w == "off" => match rest {
-                [] => Ok(Cmd::State { on: Some(w == "on") }),
+                [] => Ok(Cmd::Center { on: Some(w == "on") }),
                 [extra, ..] => Err(format!("多写了：{extra}")),
             },
-            [w, ..] => Err(format!("不认识的命令：state {w}")),
+            [w, ..] => Err(format!("不认识的命令：{name} {w}")),
         },
         "load" => load(rest),
+        "emit" => emit(rest),
         other => Err(format!("不认识的命令：{other}")),
     }
+}
+
+fn emit(args: &[String]) -> Result<Cmd, String> {
+    let (mut json, mut key, mut words) = (false, None, Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--key" => key = Some(it.next().ok_or("--key 后面要写键")?.clone()),
+            flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
+            _ => words.push(a.clone()),
+        }
+    }
+    let mut w = words.into_iter();
+    let level = w.next().ok_or("要写级别和文字")?;
+    let text = w.next().ok_or("要写文字")?;
+    if let Some(extra) = w.next() {
+        return Err(format!("多写了：{extra}"));
+    }
+    Ok(Cmd::Emit { level, text, key, json })
 }
 
 fn load(args: &[String]) -> Result<Cmd, String> {
@@ -206,12 +231,28 @@ mod tests {
     }
 
     #[test]
-    fn state_commands() {
-        assert_eq!(p("state"), Ok(Cmd::State { on: None }));
-        assert_eq!(p("state on"), Ok(Cmd::State { on: Some(true) }));
-        assert_eq!(p("state off"), Ok(Cmd::State { on: Some(false) }));
+    fn center_commands() {
+        assert_eq!(p("center"), Ok(Cmd::Center { on: None }));
+        assert_eq!(p("center on"), Ok(Cmd::Center { on: Some(true) }));
+        assert_eq!(p("state off"), Ok(Cmd::Center { on: Some(false) })); // the old name
+        assert_eq!(p("center x"), Err("不认识的命令：center x".into()));
+        assert_eq!(p("state x"), Err("不认识的命令：state x".into()));
         assert_eq!(p("state up"), Err("不认识的命令：state up".into()));
         assert_eq!(p("state on x"), Err("多写了：x".into()));
+    }
+
+    #[test]
+    fn emit_parses() {
+        let a = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            a(&["emit", "ask", "要你看一下", "--key", "k1", "--json"]),
+            Ok(Cmd::Emit { level: "ask".into(), text: "要你看一下".into(), key: Some("k1".into()), json: true })
+        );
+        assert_eq!(a(&["emit", "info", "x"]), Ok(Cmd::Emit { level: "info".into(), text: "x".into(), key: None, json: false }));
+        assert!(a(&["emit", "ask"]).is_err());
+        assert!(a(&["emit"]).is_err());
+        assert!(a(&["emit", "ask", "x", "y"]).is_err());
+        assert!(a(&["emit", "ask", "x", "--key"]).is_err());
     }
 
     #[test]

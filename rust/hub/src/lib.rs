@@ -448,11 +448,12 @@ impl Hub {
                 return Ok(None);
             }
             Some("load") => load::command(self, v).await?,
-            Some(c @ ("terms" | "open_term" | "rename_term" | "end_term" | "restore_terms" | "forget_terms")) => {
+            Some(c @ ("terms" | "open_term" | "rename_term" | "end_term" | "reply_term" | "restore_terms" | "forget_terms")) => {
                 terms::command(self, c, v).await?
             }
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
             Some("set_service") => services::command(self, v).await?,
+            Some("no_lock") => services::no_lock(self, v).await?,
             _ => bail!("unknown cmd"),
         }))
     }

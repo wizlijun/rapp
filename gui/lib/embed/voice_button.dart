@@ -71,6 +71,9 @@ String? sendVoice({
 }) {
   final t = text.trim();
   if (t.isEmpty) return voiceBlank;
+  // A key with its own destination (a phone card's reply path) takes the words as they are.
+  final own = state.voiceSends[session.sid];
+  if (own != null) return own(t, voice);
   final c = session.composer;
   String keep(String hint) {
     unawaited(c.keep(t));
@@ -94,11 +97,16 @@ String? sendVoice({
 
 /// How long each hint stays once it shows (plan Global Constraints; the preparing and unavailable ones as long
 /// as a put-back).
-Duration _life(String hint) => switch (hint) {
+/// An engine's own hints ([VoiceInput.deniedText] / [VoiceInput.unavailableText]) stay like the denied one and
+/// like a language hint, unless they are the system engine's, which keep their times.
+Duration _life(String hint, VoiceInput voice) => switch (hint) {
   voiceBlank => const Duration(milliseconds: 1500),
   voiceDenied => const Duration(seconds: 4),
   voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
   linuxVoicePreparing || linuxVoiceUnavailable => const Duration(seconds: 4),
+  voiceUnavailable => const Duration(seconds: 2),
+  _ when hint == voice.deniedText => const Duration(seconds: 4),
+  _ when hint == voice.unavailableText => const Duration(seconds: 6),
   _ => const Duration(seconds: 2),
 };
 
@@ -233,7 +241,7 @@ class VoiceHold extends ChangeNotifier {
     _showing = v;
     // A hint set during the release starts its time now, as the stack fades back in with it.
     final h = hint;
-    if (!active && h != null && _hintTimer == null) _hintTimer = Timer(_life(h) + _stackFadeIn, _clearHint);
+    if (!active && h != null && _hintTimer == null) _hintTimer = Timer(_life(h, voice) + _stackFadeIn, _clearHint);
     notifyListeners();
   }
 
@@ -280,7 +288,7 @@ class VoiceHold extends ChangeNotifier {
         _end(null);
       case VoiceStart.denied:
         _pressed = false;
-        _setHint(voiceDenied, settings: VoiceSettings.privacy);
+        _setHint(voice.deniedText ?? voiceDenied, settings: VoiceSettings.privacy);
         _end(null);
       case VoiceStart.preparing:
         _pressed = false;
@@ -288,7 +296,7 @@ class VoiceHold extends ChangeNotifier {
         _end(null);
       case VoiceStart.unavailable:
         _pressed = false;
-        _setHint(_linux ? linuxVoiceUnavailable : voiceUnavailable);
+        _setHint(voice.unavailableText ?? (_linux ? linuxVoiceUnavailable : voiceUnavailable));
         _end(null);
     }
   }
@@ -468,7 +476,7 @@ class VoiceHold extends ChangeNotifier {
     if (h == null && hint == null) return;
     hint = h;
     this.settings = h != null ? settings : VoiceSettings.none;
-    if (h != null && !active) _hintTimer = Timer(_life(h), _clearHint);
+    if (h != null && !active) _hintTimer = Timer(_life(h, voice), _clearHint);
     notifyListeners();
   }
 
@@ -492,7 +500,25 @@ class VoiceHold extends ChangeNotifier {
 }
 
 /// The square voice button ([stageButtonSize]) at the bottom of the stage stack. It feeds [hold] and fades out while the disc grows from it.
-Widget voiceButton(VoiceHold hold) => Builder(
+Widget voiceButton(VoiceHold hold) => voiceHoldArea(
+  hold,
+  child: ValueListenableBuilder<double>(
+    valueListenable: hold.buttonOpacity,
+    builder: (context, o, child) => Opacity(opacity: o, child: child),
+    child: RappButton.stage(
+      key: const Key('voice-hold'),
+      label: '语音',
+      icon: Icons.mic_none,
+      size: stageButtonSize,
+      // A no-op keeps the enabled look; the Listener above does the work.
+      onPressed: () {},
+    ),
+  ),
+);
+
+/// The pointer handling of a voice button, around [child]: a press starts [hold], a slide moves its pick, a release
+/// or a cancel ends it. Points are taken in the stage's coordinates; the button's own centre is the thumb.
+Widget voiceHoldArea(VoiceHold hold, {required Widget child}) => Builder(
   builder: (context) {
     RenderBox? stage() => hold.stageKey.currentContext?.findRenderObject() as RenderBox?;
     return Listener(
@@ -519,18 +545,7 @@ Widget voiceButton(VoiceHold hold) => Builder(
         hold._pointer = null;
         hold.cancel();
       },
-      child: ValueListenableBuilder<double>(
-        valueListenable: hold.buttonOpacity,
-        builder: (context, o, child) => Opacity(opacity: o, child: child),
-        child: RappButton.stage(
-          key: const Key('voice-hold'),
-          label: '语音',
-          icon: Icons.mic_none,
-          size: stageButtonSize,
-          // A no-op keeps the enabled look; the Listener above does the work.
-          onPressed: () {},
-        ),
-      ),
+      child: child,
     );
   },
 );

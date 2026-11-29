@@ -1,6 +1,6 @@
 // The writing panel (spec §3, W1–W16): a 720-wide box at the bottom of the stage, one line to
 // start, growing upward to half the stage. From the top: the outgoing items, the hint line,
-// the box with [＋] [快捷区] [editor] [发送]. The editor owns the text; the model copies it out
+// the box with [＋] [editor] [发送]. The editor owns the text; the model copies it out
 // at send, session switch, 1 s idle and collapse (spec §5). The draft is the session's (R18).
 import 'dart:async';
 import 'dart:math' as math;
@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../term/term_session_port.dart';
+import 'input_metrics.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/prefs.dart' show StageSide;
@@ -46,8 +47,9 @@ const _border = 2.0;
 /// ＋ and 发送's margin to the box (they are 40 square): one line is 40 + 2 × 8 = 56 inside the border.
 const _edge = 8.0;
 
-/// The editor's extra room above and below, so its one line (48) fills those 56.
-const _pad = (40 + 2 * _edge - _line) / 2;
+/// The editor's extra room above and below, so its one line (48) fills the button plus its margins
+/// (for a button of [button] points; today's 40 gives 4, the phone's 56 gives 12)
+double _padFor(double button) => (button + 2 * _edge - _line) / 2;
 
 /// The text's least width in the box when the zoom makes the keys big (a phone at the top zoom step).
 const _minText = 120.0;
@@ -55,9 +57,8 @@ const _minText = 120.0;
 /// The box row's width that does not scale: the border and the text's 8 on either side.
 const _fixed = _border + 2 * 8;
 
-/// The box row's key width per unit of zoom: ＋, the toggle and 发送 (40 each), the 4 between ＋ and the toggle, and
-/// [_edge] on both sides of each group.
-const _keysPerScale = 3 * 40 + 4 + 4 * _edge;
+/// The box row's key width per unit of zoom: ＋ and 发送 (40 each), and [_edge] on both sides of each.
+double _keysPerScaleFor(double button) => 2 * button + 4 * _edge;
 
 /// The panel's boxes let the picture behind show through: the float fill 30% transparent.
 const composerFillOpacity = 0.7;
@@ -140,6 +141,16 @@ class _ComposerPanelState extends State<ComposerPanel> {
       onLetter: (l) => defaultTargetPlatform == TargetPlatform.iOS && sendLatchedLetter(widget.state, _s, widget.port, l),
     );
     _attached = _m.attach(_ed);
+    final saved = _m.caret;
+    _m.caret = null; // once: taken or dropped
+    final ed = _ed;
+    if (saved != null && ed is SelectionEditor) {
+      // After the draft is in the editor (setText puts the caret at the end); only for the same text.
+      _attached.then((_) {
+        final e = ed as SelectionEditor;
+        if (mounted && saved.sel.isValid && e.text == saved.text) e.selection = saved.sel;
+      });
+    }
     _focusSeen = _m.focusTick;
     _releaseSeen = _m.releaseTick;
     _m.addListener(_modelChanged);
@@ -165,6 +176,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
     // Collapse, a session switch, the stage going away: the editor's text goes into the draft
     // first, then the editor is let go.
     final ed = _ed;
+    // Only the shell-switch unmount keeps the caret: a collapse closes the panel first, and reopening puts it at the end.
+    if (_m.open && ed is SelectionEditor) {
+      final se = ed as SelectionEditor;
+      _m.caret = (text: se.text, sel: se.selection);
+    }
     _m.detach(ed).whenComplete(ed.dispose);
     super.dispose();
   }
@@ -397,7 +413,9 @@ class _ComposerPanelState extends State<ComposerPanel> {
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(_k)),
           child: Builder(builder: (context) {
           final t = RappTokens.of(context);
-          final k = _k, line = _line * k, pad = _pad * k;
+          final m = InputMetrics.of(context);
+          final k = _k, line = _line * k, pad = _padFor(m.panelButton) * k;
+          final unit = m.panelButton / 40; // the buttons' size against today's 40
           final style = EditorStyle(
             text: TextStyle(
               fontSize: t.textSize * k, height: 22 / 15, fontFamily: t.font,
@@ -433,7 +451,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
               LayoutBuilder(builder: (context, c) {
               // The keys zoom with the text, but give way on a narrow panel so the text keeps [_minText] wide
               // (never under their default 40); the text itself keeps the zoom.
-              final kk = math.min(k, math.max(1.0, (c.maxWidth - _fixed - _minText) / _keysPerScale));
+              final kk = math.min(k, math.max(1.0, (c.maxWidth - _fixed - _minText) / _keysPerScaleFor(m.panelButton)));
               final edge = _edge * kk;
               return Container(
                 key: const Key('composer-box'),
@@ -442,35 +460,28 @@ class _ComposerPanelState extends State<ComposerPanel> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // ＋ and the 快捷区 toggle on the left, 发送 on the right: 40 square, [_edge] to the border on
-                    // every side (one line), 4 between the two on the left, all times the keys' zoom; all sit at the bottom as the text
-                    // grows.
+                    // ＋ on the left, 发送 on the right: 40 square, [_edge] to the border on every side (one line),
+                    // times the keys' zoom; both sit at the bottom as the text grows. The 快捷区 toggle is not here:
+                    // it stays beside 收起 (bar-cmd addendum).
                     Padding(
                       padding: EdgeInsets.all(edge),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ComposerPlus(
-                            state: widget.state,
-                            session: _s,
-                            port: widget.port,
-                            onAttach: _attach,
-                            history: widget.state.history,
-                            historyKey: widget.state.historyKeyOf(_s),
-                            onAddPhrase: widget.state.addPhrase,
-                            onPress: () => widget.state.holdForPanel(_s),
-                            onReturnAfter: _s.appId.isEmpty
-                                ? null
-                                : (on) => widget.state.setAfterSend(_s, on ? AfterSend.pressReturn : AfterSend.none),
-                            terminal: _terminal,
-                            blocked: _blocked,
-                            scale: kk,
-                            zoom: widget.state.composerZoom.value,
-                            onZoom: widget.state.setComposerZoom,
-                          ),
-                          SizedBox(width: 4 * kk),
-                          QuickToggle(state: widget.state, session: _s, look: QuickToggleLook.box, scale: kk),
-                        ],
+                      child: ComposerPlus(
+                        state: widget.state,
+                        session: _s,
+                        port: widget.port,
+                        onAttach: _attach,
+                        history: widget.state.history,
+                        historyKey: widget.state.historyKeyOf(_s),
+                        onAddPhrase: widget.state.addPhrase,
+                        onPress: () => widget.state.holdForPanel(_s),
+                        onReturnAfter: _s.appId.isEmpty
+                            ? null
+                            : (on) => widget.state.setAfterSend(_s, on ? AfterSend.pressReturn : AfterSend.none),
+                        terminal: _terminal,
+                        blocked: _blocked,
+                        scale: kk * unit,
+                        zoom: widget.state.composerZoom.value,
+                        onZoom: widget.state.setComposerZoom,
                       ),
                     ),
                     Expanded(
@@ -519,7 +530,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                             label: '发送',
                             semanticLabel: '发送',
                             icon: Icons.arrow_upward,
-                            size: 40 * kk,
+                            size: 40 * kk * unit,
                             onPressed: _m.sending || _blocked ? null : _submit,
                           ),
                         ],
@@ -550,7 +561,8 @@ List<Widget> composerLayer(
     required RemoteSession session,
     required SessionPort port,
     double keyboard = 0,
-    ComposerEditor Function()? editor}) {
+    ComposerEditor Function()? editor,
+    Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack}) {
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
   final ios = defaultTargetPlatform == TargetPlatform.iOS;
@@ -580,7 +592,9 @@ List<Widget> composerLayer(
             port: port,
             maxHeight: maxHeight,
           ),
-          stack: (context, bottom, stage, upright) => ios
+          stack: (context, bottom, stage, upright) => phoneStack != null
+              ? phoneStack(context, hold, bottom)
+              : ios
               ? _iosStack(context, state, session, port, hold, bottom, stage, upright)
               : _cornerRow(context, state, session, port, keyboard, rowRight, stage),
         ),
@@ -637,8 +651,8 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
       ),
       if (button) const SizedBox(width: 8),
     ],
-    // With the text area folded the 快捷区 toggle stands left of 输入 (quick-toggle spec §6); open, it is in the box.
-    if (button && !open) ...[
+    // The 快捷区 toggle stands left of 输入 (收起 while open), the text area open or not (bar-cmd addendum).
+    if (button) ...[
       QuickToggle(state: state, session: session, look: QuickToggleLook.corner),
       const SizedBox(width: 8),
     ],
@@ -678,8 +692,8 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
   );
 }
 
-/// iOS's stage stack, its bottom [bottom] up off the [stage]'s bottom: 语音 and 输入 (收起 while the panel is open)
-/// one element either way, so the toggle's icon turns over; closed, 还原 and the upload strip too. [upright] as
+/// iOS's stage stack, its bottom [bottom] up off the [stage]'s bottom: 语音, 输入 (收起 while the panel is open: one
+/// element either way, so its icon turns over) and the 快捷区 toggle; closed, 还原 and the upload strip too. [upright] as
 /// [stackUprightOf] has it: a portrait stage, or a column with no room above the block.
 Widget _iosStack(BuildContext context, MainState state, RemoteSession session, SessionPort port, VoiceHold? hold,
     double bottom, Size stage, bool upright) {
@@ -690,7 +704,7 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
   // A disallowed panel hides 输入, so the strip shows here.
   if (transfer == null && !button && !zoomed) return const SizedBox.shrink();
   final t = RappTokens.of(context);
-  // An open panel keeps only 语音 and 收起 (user 2026-11-18: 「输入版打开的时候不要隐藏这个语音输入」).
+  // An open panel keeps 语音 (user 2026-11-18: 「输入版打开的时候不要隐藏这个语音输入」), the 快捷区 toggle and 收起.
   final hint = hold == null || hold.hint == null || (open && hold.active)
       ? null
       : voiceHint(hold, maxWidth: open ? stage.width - 2 * stageButtonsIn - stageButtonSize - 12 : null);
@@ -705,8 +719,8 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
         hidden: hold?.active ?? false,
         upright: upright,
         input: button ? _openToggle(session) : null,
-        // Folded, the 快捷区 toggle stands above 输入 (quick-toggle spec §6); open, it is in the box.
-        quick: button && !open ? QuickToggle(state: state, session: session, look: QuickToggleLook.stage) : null,
+        // The 快捷区 toggle stands above 输入 (收起 while open), the text area open or not (bar-cmd addendum).
+        quick: button ? QuickToggle(state: state, session: session, look: QuickToggleLook.stage) : null,
         restore: zoomed
             ? RappButton.stage(
                 key: const Key('zoom-reset'),
@@ -811,10 +825,8 @@ class _TidyLayer extends StatelessWidget {
         stage: stage,
         block: panelPlaceOf(session).value,
         keyboard: keyboard,
-        columnHeight: stackColumnHeight(open: _open, buttons: buttons, voice: voice));
-    final h = _open
-        ? openStackHeight(upright, voice)
-        : closedStackHeight(buttons: buttons, upright: upright);
+        columnHeight: stackHeightOf(buttons: buttons, upright: false));
+    final h = stackHeightOf(buttons: buttons, upright: upright);
     final bottom =
         stackBottomOf(stage: stage, block: panelPlaceOf(session).value, keyboard: keyboard, stackHeight: h) + h + 12;
     return Offset(x, stage.height - bottom - card.height);

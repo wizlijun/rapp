@@ -37,7 +37,17 @@ void main() {
     port = FakeSessionPort();
   });
 
-  tearDown(() => tmp.deleteSync(recursive: true));
+  tearDown(() async {
+    for (var i = 0; i < 10; i++) {
+      try {
+        tmp.deleteSync(recursive: true);
+        return;
+      } on PathAccessException {
+        if (i == 9) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+  });
 
   InputRecorder recorder() => InputRecorder(
       data: () => data, enabled: () => enabled, recordsApp: (a) => !appsOff.contains(a), log: logs.add);
@@ -197,12 +207,12 @@ void main() {
       BlockChip(3, 'a.pdf', kind: 'file', bytes: 5, name: 'a.pdf'),
     ]);
     a.composer.done(4, null);
-    await until(() => lines().length == 1);
+    await until(() => lines().length == 1 && written.length == 1);
     await send(a, '第二段');
     a.composer.done(1, null);
     await send(b, '第三段');
     b.composer.done(1, null);
-    await until(() => lines().length == 3);
+    await until(() => lines().length == 3 && written.length == 3);
     final l = lines();
     expect(l.length, 3);
     expect(written.length, 3);
@@ -933,6 +943,34 @@ void main() {
       final r = await sendOne((a) => unawaited(send(a, '打的字')));
       expect(r['source'], 'typed');
       expect(r.containsKey('ai'), isFalse);
+    });
+  });
+
+  group('replied', () {
+    List<Map<String, Object?>> files() => [
+          for (final f in Directory(data.inputsDir('dev1')).existsSync() ? Directory(data.inputsDir('dev1')).listSync(recursive: true).whereType<File>() : <File>[])
+            ...f.readAsLinesSync().where((l) => l.trim().isNotEmpty).map((l) => jsonDecode(l) as Map<String, Object?>)
+        ];
+
+    test('app switch off writes no record but the up list still hears it', () async {
+      final r = InputRecorder(data: () => data, enabled: () => true, recordsApp: (a) => false, log: logs.add);
+      final got = <String>[];
+      r.onSent = (k, t, at) => got.add(t);
+      await r.replied(meta('h1', 'com.a'), '好的', DateTime(2026, 11, 28));
+      expect(files(), isEmpty);
+      expect(got, ['好的']);
+    });
+
+    test('history off still fires onSent, on writes one record', () async {
+      final got = <String>[];
+      enabled = false;
+      final r = recorder()..onSent = (k, t, at) => got.add(t);
+      await r.replied(meta('h1', 'com.a'), '一', DateTime(2026, 11, 28));
+      expect(files(), isEmpty);
+      enabled = true;
+      await r.replied(meta('h1', 'com.a'), '二', DateTime(2026, 11, 28));
+      expect(files().map((x) => x['text']), ['二']);
+      expect(got, ['一', '二']);
     });
   });
 }

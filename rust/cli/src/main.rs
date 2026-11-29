@@ -3,6 +3,7 @@
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
 mod args;
+mod emit;
 // Called on Windows only; its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gui;
@@ -79,7 +80,7 @@ async fn main() {
         Ok(c) => c,
         Err(line) => {
             // An agent asking for JSON gets its usage error as JSON too.
-            if matches!(argv.first().map(String::as_str), Some("update" | "load")) && argv.iter().any(|a| a == "--json") {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit")) && argv.iter().any(|a| a == "--json") {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -133,7 +134,7 @@ async fn main() {
             }
             print!("{}", say::hosts(&r));
         }
-        Cmd::State { on } => {
+        Cmd::Center { on } => {
             let mut c = json!({"cmd":"state"});
             if let Some(on) = on {
                 c["on"] = json!(on);
@@ -145,16 +146,17 @@ async fn main() {
             match on {
                 Some(true) if r["running"] != true => {
                     let e = r["error"].as_str().unwrap_or("");
-                    fail(&format!("没有成功：{}", if e.is_empty() { "状态服务没有起来" } else { e }));
+                    fail(&format!("没有成功：{}", if e.is_empty() { "中心服务没有起来" } else { e }));
                 }
-                Some(true) => println!("已打开状态服务"),
-                Some(false) => println!("已关掉状态服务"),
+                Some(true) => println!("已打开中心服务"),
+                Some(false) => println!("已关掉中心服务"),
                 None => {}
             }
             print!("{}", say::state(&r));
         }
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
+        Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
     }

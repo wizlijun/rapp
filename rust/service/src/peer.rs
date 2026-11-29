@@ -234,7 +234,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::RenameTerm { .. }
             | Op::RestoreTerms { .. }
             | Op::ForgetTerms { .. }
-            | Op::EndTerm { .. }),
+            | Op::EndTerm { .. }
+            | Op::ReplyTerm { .. }),
         ) => crate::term::request(state, &mut s, &peer, op).await,
         Ok(op @ (Op::WatchLabels | Op::SetLabel { .. } | Op::ResetLabel { .. })) => {
             crate::labels::request(state, &mut s, &peer, op).await
@@ -246,6 +247,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(Op::Forward { port }) => crate::forward::serve_forward(state, s, port, peer).await,
         Ok(op @ Op::StateSink { .. }) => crate::sink::serve(state, s, op, peer).await,
         Ok(op @ Op::SetService { .. }) => crate::companion::serve(state, s, op, peer).await,
+        Ok(op @ Op::NoLock { .. }) => crate::no_lock::serve(state, s, op, peer).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

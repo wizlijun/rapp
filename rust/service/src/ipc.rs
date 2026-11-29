@@ -58,7 +58,8 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
     let mut piped: Option<Pipe> = None;
     // Set by `watch_load`: from then on the connection carries the load stream.
     let mut watching = false;
-    while piped.is_none() && !watching {
+    let mut watching_terms = false;
+    while piped.is_none() && !watching && !watching_terms {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -105,12 +106,31 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
                     "unshare" => crate::share_cmds::unshare(state, &cmd).await,
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
+                    "emit" => emit_reply(&state.outbox, &cmd),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
                     // `serve::follow` writes the first line itself.
                     "watch_load" => {
                         watching = true;
                         continue;
+                    }
+                    // `term::follow_local` writes every line itself.
+                    "term_watch" => {
+                        watching_terms = true;
+                        continue;
+                    }
+                    "term_open" => {
+                        let mut req = json!({"op": "open", "app": cmd["app"].as_str().unwrap_or("")});
+                        for k in ["shell", "from"] {
+                            if let Some(v) = cmd[k].as_str() {
+                                req[k] = json!(v);
+                            }
+                        }
+                        crate::term::local(state, &req, Duration::from_secs(30)).await
+                    }
+                    "term_front" => {
+                        let req = json!({"op": "front", "term": cmd["term"].as_str().unwrap_or("")});
+                        crate::term::local(state, &req, Duration::from_secs(15)).await
                     }
                     "term_saved" => crate::term::local(state, &json!({"op": "saved"}), Duration::from_secs(30)).await,
                     "term_restore" => {
@@ -138,6 +158,10 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
                 write_json(&mut w, &json!({"event":"changed"})).await?;
             }
         }
+    }
+    if watching_terms {
+        let mut near = tokio::io::join(lines.into_inner(), w);
+        return crate::term::follow_local(state, &mut near).await;
     }
     if watching {
         let mut near = tokio::io::join(lines.into_inner(), w);
@@ -182,6 +206,13 @@ fn handle(state: &State, cmd: &Value) -> Value {
             Some(on) => update(state, |c| c.auto_lock = Some(on)),
             None => err("on required"),
         },
+        "set_no_lock" => match cmd["on"].as_bool() {
+            Some(on) => match crate::no_lock::set(state, on, json!({"by": "local"})) {
+                Ok(()) => ok(json!({})),
+                Err(e) => err(&e),
+            },
+            None => err("on required"),
+        },
         _ => err("unknown cmd"),
     }
 }
@@ -202,7 +233,8 @@ fn by(cmd: &Value) -> update::By {
 
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
-        Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed") => true,
+        Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
+            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed") => true,
         Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load")),
         _ => false,
     };
@@ -367,4 +399,37 @@ async fn reached(state: &Arc<State>, id: &str, name: &str, mut shares: Value) ->
 async fn pipe(state: &State, cmd: &Value) -> Result<(Pipe, &'static str), String> {
     let port = crate::sharing::port_of(&cmd["port"]).ok_or("bad port")?;
     crate::pipe::open(state, cmd["to"].as_str().unwrap_or(""), port).await.map_err(|e| e.as_str().to_string())
+}
+
+/// IPC `emit`: queue one event for the central service. The text goes nowhere else (no log).
+fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
+    let level = cmd["level"].as_str().unwrap_or("");
+    if !matches!(level, "done" | "ask" | "info" | "clear") {
+        return err("bad level");
+    }
+    let Some(text) = cmd["text"].as_str() else { return err("text") };
+    let mut body = json!({"t": "emit", "src": "emit", "level": level, "text": text});
+    for k in ["key", "session"] {
+        if let Some(v) = cmd[k].as_str().filter(|v| !v.is_empty()) {
+            body[k] = json!(v);
+        }
+    }
+    ok(json!({"sink": outbox.emit(body)}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outbox::Outbox;
+
+    #[test]
+    fn emit_rejects_bad_level() {
+        let o = Outbox::new();
+        let r = emit_reply(&o, &json!({"cmd":"emit","level":"loud","text":"x"}));
+        assert_eq!(r, json!({"ok":false,"error":"bad level"}));
+        let r = emit_reply(&o, &json!({"cmd":"emit","level":"info","text":"x"}));
+        assert_eq!(r, json!({"ok":true,"sink":false}));
+        let r = emit_reply(&o, &json!({"cmd":"emit","level":"info"}));
+        assert_eq!(r, json!({"ok":false,"error":"text"}));
+    }
 }
