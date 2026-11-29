@@ -1876,11 +1876,13 @@ dependencies = [
  "base64",
  "libc",
  "portable-pty",
+ "rand 0.9.5",
  "rapp-net",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
