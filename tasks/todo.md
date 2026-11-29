@@ -1850,3 +1850,23 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - autolock 同一次唤醒里会话结束+关开关的合并窗口。
 - MainState.setNoLock 在 monitor/hub 为 null 时抛原生 TypeError、hub 无 reply 时消息是 "null"。
 - 卡片快速反转闪一下、15 秒计时从成功起算。
+
+## Windows 版 E 段（文本终端）
+
+分支 `feat/windows-term`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-e-terminal.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §9、§8.1、§13.2、§15.5。
+
+### 已完成（自动化测试全部通过）
+- [x] Task 1：本机通道切到回环 TCP（`127.0.0.1:0` + 原子 `pty\<pid>.port`、`rapp_net::private` 私有 ACL、独占共享锁 `name_lock`）；`tests/win_local.rs` 7 项全过（含令牌校验、坏/过期 `.port` 清理、复用端口陌生服务不误删、200 次并发原子写读）。
+- [x] Task 2 & 3：随包 ConPTY（`Microsoft.Windows.Console.ConPTY` `1.25.261109001`，`scripts/fetch-conpty.ps1` 校验 `.nupkg` / `conpty.dll` / `OpenConsole.exe` 三处 SHA-256）；直接 `LoadLibraryExW` 同目录 `conpty.dll`（`dwFlags = 0` 消除 1 秒启动延迟，`STARTF_USESTDHANDLES` + `INVALID_HANDLE_VALUE` 避免泄漏父进程管道；缺 DLL 退出 1 并报 `conpty.dll not found beside rapp-term.exe`）；`WinConsole` 透传外层控制台（VT 输入/输出 + CP 65001 退出还原、100 ms 尺寸轮询、`SetConsoleCtrlHandler` 关窗/注销/关机退出 129、`end` 请求退出 0、`WriteFile` 原字节透传非法与分包 4 字节 UTF-8）；`tests/win_run.rs` 11 项全过。
+- [x] Task 4：`fg.rs`（`prog_name` 去 `.exe`、`CreateToolhelp32Snapshot` + `GetProcessTimes` 最新子进程识别）、`shell.rs`（PowerShell / pwsh 单行内联 `-NoLogo -NoExit -Command` 钩子、Git Bash 复用 `rapp.bash`、cmd 无钩子）、`saved.rs`（`rapp_net::private`、`GetTickCount64` 启动时间、`OpenProcess` 存活校验）；`tests/win_fg.rs` 4 项全过。
+- [x] Task 5：`launch_win.rs`（`Host::{WindowsTerminal, Console}`、`quote_arg`、`command_line`、`CreateProcessW` 带 `CREATE_BREAKAWAY_FROM_JOB` 及 `ERROR_ACCESS_DENIED` 重试）、`launch.rs` + `serve.rs`（`wt.exe` 2.5 s 未响应自动回退 `CREATE_NEW_CONSOLE`、`shells::installed()` 默认 `cmd` 且永不列 `System32\bash.exe`）、`win_main.rs` 替换 `stub_main.rs` 并删除 `tests/unsupported.rs`；`tests/win_serve.rs` 4 项全过（含 `opened_terminal_is_outside_the_job` 模拟服务作业关闭后终端存活并继续响应 `status`）。
+- [x] Task 6：`scripts/stage-windows.ps1` 调用 `fetch-conpty.ps1` 并打包校验 `rapp-term.exe`、`conpty.dll`、`OpenConsole.exe` 及 SHA-256。
+
+### 实机手测与跨平台验收（交互桌面 / Mac 互连 / Server 2022 待补）
+- [ ] Task 3 交互桌面手测（Windows Terminal 标签页 + 传统 `conhost` 窗口）：Claude Code（打字、中文、粘贴、鼠标、改大小）、vim（方向键、`:q`）、`cmd` 行编辑与历史、PowerShell PSReadLine、各自 Ctrl+C、跑 `ping -t` 时点 ✕ 关窗（2 秒内从列表消失且无残留 `ping.exe`）、开着终端注销。
+- [ ] Task 5 交互桌面与服务手测：Mac 控制端新建终端（已有 Windows Terminal 窗口时开新标签页、无窗口时拉起、无 Windows Terminal 的 Server 2022 退回控制台窗口）；同时开三个终端后分别 `rapp-svc ctl restart`、杀掉 `rapp-svc`、模拟升级，三个终端均保持可列可连；⌘T 同目录新建；结束终端后 Windows Terminal 标签页自动关闭。
+- [ ] 规格 §15.5 文本终端双向矩阵：Mac 控制端连 Windows 被控端、Windows 控制端连 Mac 被控端逐项核对，并验证 Mac 上 `cargo test -p rapp-term` 测试数只增不减。
+
+### 已知限制（传统控制台窗口 `conhost`）
+- 传统 `conhost` 窗口对部分高级终端特性（如真彩/复杂下划线、部分鼠标扩展、OSC 52 剪贴板及 `ESC[8;r;ct` 主动改窗大小）支持有限；无 Windows Terminal 环境下（如 Server 2022）终端会话读写、缩放跟随与清理功能正常，视觉体验以 Windows Terminal 为准。
+

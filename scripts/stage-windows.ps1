@@ -48,12 +48,17 @@ $programs = @(
     @{ Package = 'rapp-service';     Built = 'rapp-service.exe';  Staged = 'rapp-service.exe' },
     @{ Package = 'rapp-hub';         Built = 'rapp-hub.exe';      Staged = 'rapp-hub.exe' },
     @{ Package = 'rapp-client-core'; Built = 'rapp-session.exe';  Staged = 'rapp-session.exe' },
-    @{ Package = 'rapp-cli';         Built = 'rapp-cli.exe';      Staged = 'rapp-cli.exe' }
+    @{ Package = 'rapp-cli';         Built = 'rapp-cli.exe';      Staged = 'rapp-cli.exe' },
+    @{ Package = 'rapp-term';        Built = 'rapp-term.exe';     Staged = 'rapp-term.exe' }
     # Not staged yet:
     # @{ Package = 'rapp-svc-windows';  Built = 'rapp-svc.exe';          Staged = 'rapp-svc.exe' }   # phase C
     # @{ Package = 'rapp-host-windows'; Built = 'rapp-host-windows.exe'; Staged = 'rapp-host.exe' }  # phase D
-    # @{ Package = 'rapp-term';         Built = 'rapp-term.exe';         Staged = 'rapp-term.exe' }  # phase E, plus the ConPTY files
     # @{ Package = 'rapp-speech-linux'; Built = 'rapp-speech.exe';       Staged = 'rapp-speech.exe' }  # phase H
+)
+
+$conptyHashes = @(
+    @{ Name = 'conpty.dll';      Sha256 = 'e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492' },
+    @{ Name = 'OpenConsole.exe'; Sha256 = 'b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775' }
 )
 
 $version = Get-WorkspaceVersion
@@ -76,6 +81,10 @@ try {
 }
 $targetDir = (ConvertFrom-Json $metadata).target_directory
 $builtDir = Join-Path $targetDir $buildProfile
+$conptyDir = Join-Path $targetDir 'conpty'
+
+# Fetch and verify the pinned ConPTY runtime (conpty.dll + OpenConsole.exe).
+Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'fetch-conpty.ps1'), '-Out', $conptyDir) $repo
 
 # Lay out. The version directory is rebuilt from scratch so nothing stale stays in it.
 $appDir = Join-Path $Out $appName
@@ -99,6 +108,15 @@ foreach ($p in $programs) {
     if (-not (Test-Path -LiteralPath $from)) { throw "cargo did not leave $from" }
     Copy-Item -LiteralPath $from -Destination (Join-Path $appDir $p.Staged) -Force
 }
+foreach ($c in $conptyHashes) {
+    $from = Join-Path $conptyDir $c.Name
+    if (-not (Test-Path -LiteralPath $from)) { throw "fetch-conpty did not leave $from" }
+    Copy-Item -LiteralPath $from -Destination (Join-Path $appDir $c.Name) -Force
+}
+$conptyLicense = Join-Path $conptyDir 'LICENSE.ConPTY.txt'
+if (Test-Path -LiteralPath $conptyLicense) {
+    Copy-Item -LiteralPath $conptyLicense -Destination (Join-Path $appDir 'LICENSE.ConPTY.txt') -Force
+}
 Copy-Item -LiteralPath (Join-Path $appDir 'rapp-cli.exe') -Destination (Join-Path $binDir 'rapp.exe') -Force
 
 # One line, no BOM, no trailing newline: readers take the whole file as the directory name.
@@ -112,8 +130,23 @@ foreach ($name in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $appDir $name))) { $bad += "missing $appName\$name" }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $binDir 'rapp.exe'))) { $bad += 'missing bin\rapp.exe' }
+foreach ($c in $conptyHashes) {
+    $staged = Join-Path $appDir $c.Name
+    if (-not (Test-Path -LiteralPath $staged)) {
+        $bad += "missing $appName\$($c.Name)"
+    } else {
+        $got = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($got -ne $c.Sha256) {
+            $bad += "SHA-256 mismatch for $appName\$($c.Name): got $got, expected $($c.Sha256)"
+        }
+    }
+}
 $said = (& (Join-Path $appDir 'rapp-cli.exe') --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $said -ne "rapp $version") { $bad += "rapp-cli.exe --version said '$said', expected 'rapp $version'" }
+$termSaid = (& (Join-Path $appDir 'rapp-term.exe') version --json | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or ($termSaid -notmatch "`"version`":`"$([regex]::Escape($version))`"")) {
+    $bad += "rapp-term.exe version --json said '$termSaid', expected version $version"
+}
 $current = [System.IO.File]::ReadAllText((Join-Path $Out 'current'))
 if ($current -ne $appName) { $bad += "current holds '$current', expected '$appName'" }
 
