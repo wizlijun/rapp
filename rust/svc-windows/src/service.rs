@@ -1,0 +1,656 @@
+//! `rapp-svc service`: the Windows SCM system service (SYSTEM) that follows login sessions,
+//! supervises `rapp-service` (as owner or prelogin), checks install-dir ACLs, and serves
+//! privileged favours over `\\.\pipe\rapp-svc` (Plan F Task 2).
+
+use std::ffi::OsStr;
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use rapp_net::log::{Log, Lvl};
+use serde_json::json;
+use windows_sys::Win32::Foundation::{ERROR_CALL_NOT_IMPLEMENTED, NO_ERROR};
+use windows_sys::Win32::System::Services::{
+    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
+    SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STATUS,
+    SERVICE_STATUS_HANDLE, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW,
+    SERVICE_WIN32_OWN_PROCESS,
+};
+
+use crate::backoff::Backoff;
+use crate::elevate::{self, Stdio};
+use crate::guard;
+use crate::layout::{self, pipe_name, service_args, sibling};
+use crate::peer::Peer;
+use crate::pipe::{serve, Access, ReopenHandle};
+use crate::proto::{Mode, Request, Response, Status};
+use crate::sessions::{self, Want};
+use crate::settings::{self, may_claim, Registry, Settings, Store};
+use crate::supervise::{JobObject, SupervisedProcess};
+
+pub const SERVICE_NAME: &str = "rapp";
+const STOP_GRACE: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+fn wide_null(s: &OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// System-wide log directory (`%ProgramData%\rapp\logs`, spec §13.1).
+pub fn system_log_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    base.join("rapp").join("logs")
+}
+
+/// Prelogin `LOCALAPPDATA` directory (`%ProgramData%\rapp\prelogin`).
+pub fn prelogin_local_appdata() -> PathBuf {
+    let base = std::env::var_os("ProgramData")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    base.join("rapp").join("prelogin")
+}
+
+/// Builds the controlled environment for `rapp-service --prelogin` (Plan F Task 7).
+/// Returns `None` if the owner's user profile is missing (owner has never logged in).
+pub fn prelogin_env(owner_sid: &str) -> Option<Vec<(String, String)>> {
+    let profile = settings::profile_image_path(owner_sid)?;
+    if !profile.is_dir() {
+        return None;
+    }
+    let appdata = profile.join("AppData").join("Roaming");
+    let local_appdata = prelogin_local_appdata();
+    let log_dir = system_log_dir();
+    Some(vec![
+        ("USERPROFILE".into(), profile.to_string_lossy().into_owned()),
+        ("APPDATA".into(), appdata.to_string_lossy().into_owned()),
+        ("LOCALAPPDATA".into(), local_appdata.to_string_lossy().into_owned()),
+        ("RAPP_LOG_DIR".into(), log_dir.to_string_lossy().into_owned()),
+    ])
+}
+
+/// Computes the initial pipe `Access` from persisted `Settings` and current time.
+pub fn pipe_access_for(s: &Settings, now: u64) -> Access {
+    if let Some(ref owner) = s.owner {
+        Access::OwnerAndSystem(owner.clone())
+    } else if s.claim_until.is_some_and(|u| u > 0 && now <= u) {
+        Access::SystemAndInteractive
+    } else {
+        Access::SystemOnly
+    }
+}
+
+struct WakeHub {
+    status_handle: Mutex<usize>,
+    stop: AtomicBool,
+    lock: Mutex<u64>,
+    cv: Condvar,
+}
+
+impl WakeHub {
+    fn new() -> Self {
+        Self {
+            status_handle: Mutex::new(0),
+            stop: AtomicBool::new(false),
+            lock: Mutex::new(0),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn signal(&self) {
+        let mut seq = self.lock.lock().unwrap();
+        *seq = seq.wrapping_add(1);
+        self.cv.notify_all();
+    }
+
+    fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+
+    fn wait_timeout(&self, dur: Duration) {
+        let guard = self.lock.lock().unwrap();
+        let _ = self.cv.wait_timeout(guard, dur);
+    }
+}
+
+static HUB: OnceLock<Arc<WakeHub>> = OnceLock::new();
+
+fn hub() -> &'static Arc<WakeHub> {
+    HUB.get_or_init(|| Arc::new(WakeHub::new()))
+}
+
+fn report_status(state: u32, wait_hint_ms: u32, exit_code: u32) {
+    let raw = *hub().status_handle.lock().unwrap();
+    if raw == 0 {
+        return;
+    }
+    let handle = raw as SERVICE_STATUS_HANDLE;
+    let controls = if state == SERVICE_RUNNING {
+        SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE
+    } else {
+        0
+    };
+    let status = SERVICE_STATUS {
+        dwServiceType: SERVICE_WIN32_OWN_PROCESS,
+        dwCurrentState: state,
+        dwControlsAccepted: controls,
+        dwWin32ExitCode: exit_code,
+        dwServiceSpecificExitCode: 0,
+        dwCheckPoint: 0,
+        dwWaitHint: wait_hint_ms,
+    };
+    // SAFETY: `handle` came from `RegisterServiceCtrlHandlerExW`.
+    unsafe {
+        SetServiceStatus(handle, &status);
+    }
+}
+
+unsafe extern "system" fn ctrl_handler(
+    control: u32,
+    _event_type: u32,
+    _event_data: *mut std::ffi::c_void,
+    _context: *mut std::ffi::c_void,
+) -> u32 {
+    match control {
+        SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
+            report_status(SERVICE_STOP_PENDING, 20_000, NO_ERROR);
+            hub().request_stop();
+            NO_ERROR
+        }
+        SERVICE_CONTROL_SESSIONCHANGE => {
+            hub().signal();
+            NO_ERROR
+        }
+        SERVICE_CONTROL_INTERROGATE => NO_ERROR,
+        _ => ERROR_CALL_NOT_IMPLEMENTED,
+    }
+}
+
+struct Inner {
+    settings: Settings,
+    pipe_access: Access,
+    desired_running: bool,
+    running_want: Option<Want>,
+    child: Option<SupervisedProcess>,
+    restarts: u32,
+    backoff: Backoff,
+    retry_at: Option<Instant>,
+    /// Active helper job per login session (Task 3).
+    helpers: std::collections::HashMap<u32, JobObject>,
+    /// Active prelogin spawned `rapp-host` jobs (Task 7, max 4).
+    spawned_hosts: Vec<JobObject>,
+}
+
+struct ServiceRuntime {
+    exe: PathBuf,
+    store: Arc<dyn Store>,
+    log: Log,
+    version: String,
+    reopener: Mutex<Option<ReopenHandle>>,
+    state: Mutex<Inner>,
+}
+
+impl ServiceRuntime {
+    fn new(exe: PathBuf, store: Arc<dyn Store>, log: Log) -> Self {
+        let settings = store.load();
+        let pipe_access = pipe_access_for(&settings, now_unix());
+        Self {
+            exe,
+            store,
+            log,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            reopener: Mutex::new(None),
+            state: Mutex::new(Inner {
+                settings,
+                pipe_access,
+                desired_running: true,
+                running_want: None,
+                child: None,
+                restarts: 0,
+                backoff: Backoff::new(),
+                retry_at: None,
+                helpers: std::collections::HashMap::new(),
+                spawned_hosts: Vec::new(),
+            }),
+        }
+    }
+
+    fn status(&self) -> Status {
+        let st = self.state.lock().unwrap();
+        let prelogin =
+            st.child.is_some() && matches!(st.running_want, Some(Want::Prelogin { .. }));
+        Status {
+            mode: Mode::System,
+            owner: st.settings.owner.clone(),
+            running: st.child.is_some(),
+            pid: st.child.as_ref().map(SupervisedProcess::pid),
+            restarts: st.restarts,
+            prelogin,
+            version: self.version.clone(),
+        }
+    }
+
+    fn peer_is_owner_or_system(peer: &Peer, owner: Option<&str>) -> bool {
+        peer.is_system
+            || owner.is_some_and(|o| peer.sid.eq_ignore_ascii_case(o))
+    }
+
+    fn stop_child(&self) {
+        let mut child = {
+            let mut st = self.state.lock().unwrap();
+            st.retry_at = None;
+            st.running_want = None;
+            st.child.take()
+        };
+        if let Some(ref mut c) = child {
+            let pid = c.pid();
+            let _ = c.stop(STOP_GRACE);
+            self.log.event(Lvl::Info, "svc_child_stopped", json!({"pid": pid}));
+        }
+    }
+
+    fn stop_all_aux(&self) {
+        let mut st = self.state.lock().unwrap();
+        for (_, job) in st.helpers.drain() {
+            let _ = job.terminate(0);
+        }
+        for job in st.spawned_hosts.drain(..) {
+            let _ = job.terminate(0);
+        }
+    }
+
+    fn spawn_for_want(&self, st: &mut Inner, want: &Want) -> Result<(), String> {
+        if st.child.is_some() {
+            return Ok(());
+        }
+        let service_exe = sibling(&self.exe, "rapp-service");
+        let job = JobObject::new().map_err(|e| format!("job object: {e}"))?;
+        match want {
+            Want::Idle => Ok(()),
+            Want::Owner { session } => {
+                let Some(ref owner) = st.settings.owner else {
+                    return Err("no owner".into());
+                };
+                let args = service_args(Mode::System, false);
+                match elevate::start_as_user_in_job(
+                    *session,
+                    owner,
+                    &service_exe,
+                    &args,
+                    Stdio::StdinOnly,
+                    Some(&job),
+                ) {
+                    Ok(started) => {
+                        let pid = started.pid;
+                        st.child = Some(SupervisedProcess::from_started(job, started));
+                        st.running_want = Some(want.clone());
+                        st.retry_at = None;
+                        self.log.event(
+                            Lvl::Info,
+                            "svc_child_started",
+                            json!({"pid": pid, "kind": "owner", "session": session}),
+                        );
+                        Ok(())
+                    }
+                    Err(e) => {
+                        self.log.event(
+                            Lvl::Warn,
+                            "svc_child_start_failed",
+                            json!({"kind": "owner", "session": session, "error": e.to_string()}),
+                        );
+                        Err(format!("start owner service: {e}"))
+                    }
+                }
+            }
+            Want::Prelogin { occupied } => {
+                let Some(ref owner) = st.settings.owner else {
+                    return Err("no owner".into());
+                };
+                let Some(env) = prelogin_env(owner) else {
+                    self.log.event(
+                        Lvl::Info,
+                        "svc_prelogin_skipped",
+                        json!({"reason": "owner profile missing"}),
+                    );
+                    return Err("owner profile missing".into());
+                };
+                let mut args = service_args(Mode::System, true);
+                if *occupied {
+                    args.push("--occupied".into());
+                }
+                match elevate::start_as_system_in_job(
+                    0,
+                    &service_exe,
+                    &args,
+                    &env,
+                    Stdio::StdinOnly,
+                    Some(&job),
+                ) {
+                    Ok(started) => {
+                        let pid = started.pid;
+                        st.child = Some(SupervisedProcess::from_started(job, started));
+                        st.running_want = Some(want.clone());
+                        st.retry_at = None;
+                        self.log.event(
+                            Lvl::Info,
+                            "svc_child_started",
+                            json!({"pid": pid, "kind": "prelogin", "occupied": occupied}),
+                        );
+                        Ok(())
+                    }
+                    Err(e) => {
+                        self.log.event(
+                            Lvl::Warn,
+                            "svc_child_start_failed",
+                            json!({"kind": "prelogin", "error": e.to_string()}),
+                        );
+                        Err(format!("start prelogin service: {e}"))
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_request(&self, peer: &Peer, req: Request) -> Response {
+        let op = req.op_name();
+        let resp = self.dispatch(peer, req);
+        self.log.event(
+            Lvl::Info,
+            "svc_pipe_req",
+            json!({
+                "sid": peer.sid,
+                "session": peer.session,
+                "op": op,
+                "ok": resp.ok,
+                "error": resp.error,
+            }),
+        );
+        resp
+    }
+
+    fn dispatch(&self, peer: &Peer, req: Request) -> Response {
+        match req {
+            Request::ClaimOwner => {
+                let mut st = self.state.lock().unwrap();
+                if let Err(why) = may_claim(&st.settings, now_unix(), peer.interactive) {
+                    return Response::err(why);
+                }
+                st.settings.owner = Some(peer.sid.clone());
+                st.settings.claim_until = None;
+                if let Err(e) = self.store.save(&st.settings) {
+                    return Response::err(&format!("save settings: {e}"));
+                }
+                let next_access = Access::OwnerAndSystem(peer.sid.clone());
+                st.pipe_access = next_access.clone();
+                if let Some(reopener) = self.reopener.lock().unwrap().as_ref() {
+                    reopener.schedule(next_access);
+                }
+                hub().signal();
+                Response::ok()
+            }
+            Request::Status => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                    return Response::err("access denied");
+                }
+                Response::status(self.status())
+            }
+            Request::Start => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                    return Response::err("access denied");
+                }
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.desired_running = true;
+                    st.retry_at = None;
+                }
+                hub().signal();
+                Response::ok()
+            }
+            Request::Stop => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                    return Response::err("access denied");
+                }
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.desired_running = false;
+                    st.retry_at = None;
+                }
+                self.stop_child();
+                hub().signal();
+                Response::ok()
+            }
+            Request::Restart => {
+                let owner = self.state.lock().unwrap().settings.owner.clone();
+                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                    return Response::err("access denied");
+                }
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.desired_running = false;
+                    st.retry_at = None;
+                }
+                self.stop_child();
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.desired_running = true;
+                    st.backoff = Backoff::new();
+                }
+                hub().signal();
+                Response::ok()
+            }
+            Request::Helper { .. }
+            | Request::SpawnHost { .. }
+            | Request::Sas
+            | Request::Reattach
+            | Request::FetchUpdate { .. }
+            | Request::ApplyUpdate { .. }
+            | Request::Rollback => Response::err("not supported"),
+        }
+    }
+
+    fn tick(&self) {
+        // 1. Tighten pipe ACL if the claim window expired with no owner.
+        {
+            let mut st = self.state.lock().unwrap();
+            let desired_access = pipe_access_for(&st.settings, now_unix());
+            if desired_access != st.pipe_access {
+                st.pipe_access = desired_access.clone();
+                if let Some(reopener) = self.reopener.lock().unwrap().as_ref() {
+                    reopener.reopen_now(desired_access);
+                }
+            }
+        }
+
+        // 2. Check if the currently running child has exited.
+        let mut exited: Option<(u32, Duration)> = None;
+        {
+            let st = self.state.lock().unwrap();
+            if let Some(ref child) = st.child {
+                match child.try_wait() {
+                    Ok(Some(code)) => exited = Some((code, child.uptime())),
+                    Ok(None) => {}
+                    Err(e) => {
+                        self.log.event(Lvl::Warn, "svc_wait_error", json!({"error": e.to_string()}));
+                        exited = Some((1, child.uptime()));
+                    }
+                }
+            }
+        }
+        if let Some((code, uptime)) = exited {
+            let mut st = self.state.lock().unwrap();
+            st.child = None;
+            st.running_want = None;
+            self.log.event(
+                Lvl::Info,
+                "svc_child_exited",
+                json!({"code": code, "uptime_ms": uptime.as_millis() as u64}),
+            );
+            if st.desired_running {
+                st.backoff.ran_for(uptime);
+                st.restarts = st.restarts.saturating_add(1);
+                if code == 0 {
+                    st.retry_at = Some(Instant::now());
+                } else {
+                    let delay = st.backoff.next();
+                    st.retry_at = Some(Instant::now() + delay);
+                }
+            }
+        }
+
+        // 3. Read live login sessions and reconcile against `want()`.
+        let owner = self.state.lock().unwrap().settings.owner.clone();
+        let wanted = sessions::want(owner.as_deref(), &sessions::read());
+
+        let need_stop = {
+            let st = self.state.lock().unwrap();
+            if !st.desired_running {
+                st.child.is_some()
+            } else {
+                st.child.is_some() && st.running_want.as_ref() != Some(&wanted)
+            }
+        };
+        if need_stop {
+            self.stop_child();
+            // Clear prelogin spawned hosts whenever prelogin ends or transitions.
+            let mut st = self.state.lock().unwrap();
+            for job in st.spawned_hosts.drain(..) {
+                let _ = job.terminate(0);
+            }
+        }
+
+        // 4. Start the wanted child if desired and not waiting on backoff.
+        let mut st = self.state.lock().unwrap();
+        if st.desired_running && st.child.is_none() && wanted != Want::Idle {
+            let ready = st.retry_at.is_none_or(|at| Instant::now() >= at);
+            if ready && self.spawn_for_want(&mut st, &wanted).is_err() {
+                let delay = st.backoff.next();
+                st.retry_at = Some(Instant::now() + delay);
+            }
+        }
+    }
+}
+
+fn install_dir_of(exe: &Path) -> Option<PathBuf> {
+    layout::version_dir_of(exe)?.parent().map(Path::to_path_buf)
+}
+
+unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
+    let name_w = wide_null(OsStr::new(SERVICE_NAME));
+    // SAFETY: registers our SCM control handler for `SERVICE_NAME`.
+    let handle = unsafe {
+        RegisterServiceCtrlHandlerExW(name_w.as_ptr(), Some(ctrl_handler), std::ptr::null_mut())
+    };
+    if handle.is_null() {
+        return;
+    }
+    *hub().status_handle.lock().unwrap() = handle as usize;
+    report_status(SERVICE_START_PENDING, 10_000, NO_ERROR);
+
+    let log = Log::file(&system_log_dir(), "svc.log");
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            log.event(Lvl::Error, "svc_init_failed", json!({"error": e.to_string()}));
+            report_status(SERVICE_STOPPED, 0, 1);
+            return;
+        }
+    };
+
+    // Spec §5.1 & §18.2 #6: check and repair install-directory ACLs at every start.
+    if let Some(dir) = install_dir_of(&exe) {
+        match guard::align(&dir) {
+            Ok(true) => {
+                log.event(
+                    Lvl::Warn,
+                    "svc_guard_repaired",
+                    json!({"dir": dir.to_string_lossy()}),
+                );
+            }
+            Ok(false) => {}
+            Err(e) => {
+                log.event(
+                    Lvl::Warn,
+                    "svc_guard_error",
+                    json!({"dir": dir.to_string_lossy(), "error": e.to_string()}),
+                );
+            }
+        }
+    }
+
+    let rt = Arc::new(ServiceRuntime::new(exe, Arc::new(Registry), log.clone()));
+    let initial_access = rt.state.lock().unwrap().pipe_access.clone();
+    let pipe_path = pipe_name(Mode::System, "");
+
+    let rt_pipe = rt.clone();
+    let server = match serve(&pipe_path, initial_access, move |peer, req| {
+        rt_pipe.handle_request(peer, req)
+    }) {
+        Ok(s) => s,
+        Err(e) => {
+            log.event(Lvl::Error, "svc_pipe_bind_failed", json!({"error": e.to_string()}));
+            report_status(SERVICE_STOPPED, 0, 1);
+            return;
+        }
+    };
+    *rt.reopener.lock().unwrap() = Some(server.reopener());
+
+    log.event(Lvl::Info, "svc_system_start", json!({"pipe": pipe_path}));
+    report_status(SERVICE_RUNNING, 0, NO_ERROR);
+
+    while !hub().stop.load(Ordering::SeqCst) {
+        rt.tick();
+        if hub().stop.load(Ordering::SeqCst) {
+            break;
+        }
+        hub().wait_timeout(POLL_INTERVAL);
+    }
+
+    report_status(SERVICE_STOP_PENDING, 20_000, NO_ERROR);
+    server.shutdown();
+    rt.stop_child();
+    rt.stop_all_aux();
+    log.event(Lvl::Info, "svc_system_stop", json!({}));
+    log.flush();
+    report_status(SERVICE_STOPPED, 0, NO_ERROR);
+}
+
+/// Entry point for `rapp-svc service` invoked by Windows Service Control Manager.
+pub fn run() -> i32 {
+    let mut name_w = wide_null(OsStr::new(SERVICE_NAME));
+    let table = [
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: name_w.as_mut_ptr(),
+            lpServiceProc: Some(service_main),
+        },
+        SERVICE_TABLE_ENTRYW {
+            lpServiceName: std::ptr::null_mut(),
+            lpServiceProc: None,
+        },
+    ];
+    // SAFETY: `table` is properly null-terminated and lives for the entire dispatcher call.
+    let ok = unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) };
+    if ok == 0 {
+        let err = io::Error::last_os_error();
+        eprintln!("rapp-svc service: StartServiceCtrlDispatcherW failed: {err}");
+        return 1;
+    }
+    0
+}

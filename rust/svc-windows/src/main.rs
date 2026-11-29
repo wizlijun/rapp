@@ -6,10 +6,11 @@ fn main() {
     rapp_net::win::console_utf8();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
+        Some("service") => rapp_svc_windows::service::run(),
         Some("user") => rapp_svc_windows::user::run(),
         Some("ctl") => rapp_svc_windows::ctl::run(&args[1..]),
         Some("claim-owner") => rapp_svc_windows::ctl::run(&["claim-owner".to_string()]),
-        Some("service") | Some("install") | Some("uninstall") => {
+        Some("install") | Some("uninstall") => {
             eprintln!("rapp-svc: not supported in this phase");
             1
         }

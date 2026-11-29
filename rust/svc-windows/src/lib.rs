@@ -5,14 +5,21 @@ pub mod backoff;
 pub mod ctl;
 pub mod layout;
 pub mod proto;
+pub mod sessions;
 pub mod settings;
 
 #[cfg(windows)]
 pub mod client;
 #[cfg(windows)]
+pub mod elevate;
+#[cfg(windows)]
+pub mod guard;
+#[cfg(windows)]
 pub mod peer;
 #[cfg(windows)]
 pub mod pipe;
+#[cfg(windows)]
+pub mod service;
 #[cfg(windows)]
 pub mod supervise;
 #[cfg(windows)]
