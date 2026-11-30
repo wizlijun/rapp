@@ -86,14 +86,19 @@ void main() {
   SessionCard cardOf(WidgetTester tester, String id) => tester.widget<SessionCard>(
       find.descendant(of: find.byKey(Key('layout-$id')), matching: find.byType(SessionCard)));
 
-  testArea('no layouts shows only 新建布局', (tester) async {
+  testArea('no layouts: 新建布局 sits where the cards go, under 布局', (tester) async {
     await four(tester);
     await openList(tester);
     expect(find.byKey(const Key('layout-new')), findsOneWidget);
     expect(find.text('新建布局 ▾'), findsOneWidget);
     expect(find.byType(LayoutCard), findsNothing);
     expect(find.byKey(const Key('layout-off')), findsNothing);
-    expect(find.text('布局'), findsNothing);
+    // A card-wide dashed tile under the group title, not a small button on its own.
+    final title = tester.getRect(find.text('布局'));
+    final tile = tester.getRect(find.byKey(const Key('layout-new')));
+    expect(tile.top, greaterThanOrEqualTo(title.bottom));
+    expect(tile.width, 240);
+    expect(tile.height, lessThanOrEqualTo(48));
     // The sessions are still listed under it.
     expect(find.byKey(const ValueKey('switch-111/Mail')), findsOneWidget);
     expect(tester.getRect(find.byKey(const Key('layout-new'))).bottom,
@@ -131,6 +136,36 @@ void main() {
     expect(cell(3).top, greaterThan(cell(1).bottom));
     expect(cell(4).left, greaterThan(cell(3).right));
     expect(find.byKey(const Key('layout-off')), findsOneWidget);
+  });
+
+  testArea('with layouts, 新建布局 and 不用布局 sit right-aligned on the 布局 title row', (tester) async {
+    await four(tester);
+    final id = s.newLayout(LayoutPreset.leftRight);
+    await tester.pump();
+    await openList(tester);
+    final title = tester.getRect(find.text('布局'));
+    final add = tester.getRect(find.byKey(const Key('layout-new')));
+    final off = tester.getRect(find.byKey(const Key('layout-off')));
+    final area = tester.getRect(find.byKey(const Key('layout-area')));
+    final card = tester.getRect(find.byKey(Key('layout-$id')));
+    // One line: both actions beside the title, above the cards, 不用布局 at the right edge.
+    for (final k in ['layout-new', 'layout-off']) {
+      final label = tester.getRect(find.descendant(of: find.byKey(Key(k)), matching: find.byType(Text)));
+      expect(label.center.dy, closeTo(title.center.dy, 1));
+    }
+    for (final r in [add, off]) {
+      expect(r.bottom, lessThanOrEqualTo(card.top));
+      expect(r.height, lessThan(48));
+    }
+    expect(add.left, greaterThan(title.right));
+    expect(off.left, greaterThanOrEqualTo(add.right));
+    expect(off.right, closeTo(area.right, 1));
+    // Nothing under the cards: the area ends with them.
+    expect(area.bottom, closeTo(card.bottom, 1));
+    // 新建布局 still opens the presets.
+    await tester.tap(find.byKey(const Key('layout-new')));
+    await tester.pumpAndSettle();
+    expect(find.text('田字'), findsOneWidget);
   });
 
   testArea('the second line names the devices in cell order, … after two', (tester) async {

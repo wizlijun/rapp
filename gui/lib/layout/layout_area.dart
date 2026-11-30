@@ -1,6 +1,6 @@
-// The layout area at the top of the session dropdown (design §6.10, D4): a card per layout in the panes order
-// (wrapping when narrow), then 「新建布局 ▾」 with the five presets and, while a layout is loaded, 「不用布局」. With
-// no layout only the small 「新建布局 ▾」 shows. Every pick changes the stage, so the dropdown closes. With a mouse a
+// The layout area at the top of the session dropdown (design §6.10, D4): the 「布局」 title with 「新建布局 ▾」 (the
+// five presets) and, while a layout is loaded, 「不用布局」 right-aligned on its line, then a card per layout in the
+// panes order (wrapping when narrow). With no layout a dashed 「新建布局 ▾」 tile stands where the cards go. Every pick changes the stage, so the dropdown closes. With a mouse a
 // card dragged onto another takes its place in the order. Not with a finger yet: its long-press is the card's menu
 // and its plain drag scrolls the list.
 import 'dart:math' as math;
@@ -55,31 +55,28 @@ class LayoutArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layouts = state.layoutsInOrder;
-    final actions = Wrap(spacing: 8, runSpacing: 6, children: [
-      Builder(
-        builder: (context) => RappButton.secondary(
-          key: const Key('layout-new'),
-          label: '新建布局 ▾',
-          size: 32,
-          onPressed: () => _new(context),
-        ),
-      ),
-      if (state.loadedLayout != null)
-        RappButton.secondary(key: const Key('layout-off'), label: '不用布局', size: 32, onPressed: _off),
-    ]);
-    if (layouts.isEmpty) {
-      return Padding(
-          key: const Key('layout-area'),
-          padding: const EdgeInsets.only(top: 6),
-          child: Align(alignment: Alignment.centerLeft, child: actions));
-    }
+    final newButton = Builder(
+      builder: (context) => _TitleAction(key: const Key('layout-new'), label: '新建布局 ▾', onTap: () => _new(context)),
+    );
     return Column(
       key: const Key('layout-area'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SessionGroupTitle('布局'),
+        // The actions ride on the title's own line, right-aligned, so they cost no height (user 2026-11-30).
+        Row(children: [
+          const Expanded(child: SessionGroupTitle('布局')),
+          if (layouts.isNotEmpty) newButton,
+          if (state.loadedLayout != null)
+            _TitleAction(key: const Key('layout-off'), label: '不用布局', onTap: _off),
+        ]),
         LayoutBuilder(builder: (context, c) {
           final w = math.min(_cardWidth, c.maxWidth);
+          if (layouts.isEmpty) {
+            // No layout yet: 新建布局 stands where the first card will be.
+            return Builder(
+              builder: (context) => _NewTile(key: const Key('layout-new'), width: w, onTap: () => _new(context)),
+            );
+          }
           return Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (i, l) in layouts.indexed)
               _Movable(
@@ -92,9 +89,66 @@ class LayoutArea extends StatelessWidget {
               ),
           ]);
         }),
-        const SizedBox(height: 6),
-        actions,
       ],
+    );
+  }
+}
+
+/// A small text action on the group title's line: as tall as the title, the theme's corner on hover and press.
+class _TitleAction extends StatelessWidget {
+  const _TitleAction({super.key, required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(t.r),
+        child: Padding(
+          // The title sits 10 down and 6 up: 4 more on top puts the label on the title's own line.
+          padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+          child: Text(label, maxLines: 1, style: TextStyle(color: t.accent)),
+        ),
+      ),
+    );
+  }
+}
+
+/// With no layout yet, 「＋ 新建布局 ▾」 in a dashed tile a card wide, where the first card will stand.
+class _NewTile extends StatelessWidget {
+  const _NewTile({super.key, required this.width, required this.onTap});
+  final double width;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Semantics(
+      button: true,
+      label: '新建布局',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: width,
+        height: 44,
+        child: CustomPaint(
+          foregroundPainter: DashedOutline(t.line, t.r),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(t.r),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.add, size: 18, color: t.muted),
+              const SizedBox(width: 6),
+              Text('新建布局 ▾', style: TextStyle(color: t.muted)),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../embed/stream_menu.dart';
 import '../embed/traffic_label.dart';
+import '../layout/peek_menu.dart';
 import '../term/end_term_dialog.dart';
 import '../pages/app_profile_page.dart';
 import '../phone/form.dart' show FormChoice;
@@ -311,6 +312,9 @@ class TopBar extends StatelessWidget {
       onAddToProject: (id) => state.addMember(id, MainState.appRefOf(cur)),
       canSaveProject: state.canSaveOpenAsProject,
       onSaveProject: state.saveOpenAsProject,
+      peekCells: peekCells(state, cur.key),
+      onPlaceInCell: (n) => placePeek(state, cur.key, n),
+      onBackToLayout: state.endPeek,
     );
   }
 

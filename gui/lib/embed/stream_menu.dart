@@ -66,6 +66,9 @@ class StreamMenuAnchor extends StatefulWidget {
     this.onAddToProject,
     this.canSaveProject = false,
     this.onSaveProject,
+    this.peekCells,
+    this.onPlaceInCell,
+    this.onBackToLayout,
   });
 
   /// The link to the relay (`HubClient.net`): splits a relayed session's round trip, and its words
@@ -148,6 +151,12 @@ class StreamMenuAnchor extends StatefulWidget {
   final bool canSaveProject;
   final void Function(String name)? onSaveProject;
 
+  /// A peek's 布局 group (design §6.5), atop any menu with the session part: the loaded layout's cells as (n, label) for
+  /// 「放进格子」, and 「回到布局」. Null [peekCells] leaves the group out (not a peek).
+  final List<(int, String)>? peekCells;
+  final void Function(int n)? onPlaceInCell;
+  final VoidCallback? onBackToLayout;
+
   @override
   State<StreamMenuAnchor> createState() => _StreamMenuAnchorState();
 }
@@ -195,6 +204,9 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
         onAddToProject: widget.onAddToProject,
         canSaveProject: widget.canSaveProject,
         onSaveProject: widget.onSaveProject,
+        peekCells: widget.peekCells,
+        onPlaceInCell: widget.onPlaceInCell,
+        onBackToLayout: widget.onBackToLayout,
       ),
       child: kind != 'stream'
           ? MenuCornerButton(
@@ -319,6 +331,9 @@ class StreamMenu extends StatefulWidget {
     this.onAddToProject,
     this.canSaveProject = false,
     this.onSaveProject,
+    this.peekCells,
+    this.onPlaceInCell,
+    this.onBackToLayout,
   });
 
   final NetStatus? net;
@@ -360,6 +375,12 @@ class StreamMenu extends StatefulWidget {
   final bool canSaveProject;
   final void Function(String name)? onSaveProject;
 
+  /// A peek's 布局 group (design §6.5), atop any menu with the session part: the loaded layout's cells as (n, label) for
+  /// 「放进格子」, and 「回到布局」. Null [peekCells] leaves the group out (not a peek).
+  final List<(int, String)>? peekCells;
+  final void Function(int n)? onPlaceInCell;
+  final VoidCallback? onBackToLayout;
+
   @override
   State<StreamMenu> createState() => _StreamMenuState();
 }
@@ -368,6 +389,7 @@ class _StreamMenuState extends State<StreamMenu> {
   final _expanded = <String>{};
   bool _adding = false;
   bool _naming = false;
+  bool _placing = false;
   final _name = TextEditingController();
 
   @override
@@ -418,6 +440,8 @@ class _StreamMenuState extends State<StreamMenu> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // A peek's way back goes first, above even the stream part: it is what the menu is opened for then.
+              if (parts.contains(MenuPart.session)) ..._layoutGroup(t),
               if (parts.contains(MenuPart.stream)) ...[
                 ..._statusRows(reduced),
                 if (!reduced && term) ...[
@@ -477,6 +501,30 @@ class _StreamMenuState extends State<StreamMenu> {
       if (net != null)
         for (final (i, line) in netTooltip(net, path: widget.path).split('\n').indexed)
           _Item(line, key: Key('menu-net-$i'), enabled: false),
+    ];
+  }
+
+  /// 布局, while the session is a peek: 「放进格子」 opens the cells in place, 「回到布局」 ends the peek. Kept
+  /// on a dead link too: both only move the session within the layout.
+  List<Widget> _layoutGroup(RappTokens t) {
+    final cells = widget.peekCells;
+    if (cells == null) return const [];
+    return [
+      _head(t, '布局'),
+      _Item(
+        '放进格子',
+        key: const Key('peek-place'),
+        enabled: widget.onPlaceInCell != null,
+        trailing: Icon(_placing ? Icons.expand_less : Icons.chevron_right, size: 18, color: t.muted),
+        onTap: () => setState(() => _placing = !_placing),
+      ),
+      if (_placing)
+        for (final (n, label) in cells)
+          _Item(label, key: Key('peek-cell-$n'), indent: 24, onTap: () => _then(() => widget.onPlaceInCell!(n))),
+      _Item('回到布局',
+          key: const Key('peek-back'),
+          enabled: widget.onBackToLayout != null,
+          onTap: () => _then(widget.onBackToLayout!)),
     ];
   }
 
