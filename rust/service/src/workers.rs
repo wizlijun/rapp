@@ -97,9 +97,9 @@ fn host_bin(state: &State) -> Result<PathBuf> {
     rapp_net::bins::find("rapp-host", state.bin_dir.as_deref()).ok_or_else(|| anyhow!("rapp-host not found"))
 }
 
-/// Whether replies without a view work here: `rapp-term` is there and replying is unix-only so far.
+/// Whether replies without a view work here: `rapp-term` is there on macOS, Linux, or Windows.
 fn reply_capable(terminal: bool) -> bool {
-    terminal && cfg!(unix)
+    terminal && cfg!(any(unix, windows))
 }
 
 /// Installed capabilities, independent of whether a particular session is enabled.
@@ -602,7 +602,7 @@ mod reply_cap_tests {
 
     #[test]
     fn capabilities_has_reply_when_terminal() {
-        assert_eq!(reply_capable(true), cfg!(unix));
+        assert_eq!(reply_capable(true), cfg!(any(unix, windows)));
         assert!(!reply_capable(false));
     }
 }

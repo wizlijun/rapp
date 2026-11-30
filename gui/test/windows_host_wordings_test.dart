@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/access_log.dart';
 import 'package:rapp/embed/session_port.dart';
+import 'package:rapp/embed/voice_hotkey.dart';
+import 'package:rapp/embed/voice_key_gate.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/linux_firewall.dart';
+import 'package:rapp/load_model.dart';
 import 'package:rapp/pages/local_section.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/permissions.dart';
@@ -13,6 +16,7 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/no_lock_card.dart';
 import 'package:rapp/ui/overview_model.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/unlock.dart';
@@ -326,6 +330,109 @@ void main() {
       expect(find.text('只为我'), findsOneWidget);
       expect(find.text('这台电脑没有接显示器，画面出不来；文本终端和端口共享不受影响'), findsOneWidget);
       expect(find.byKey(const Key('auto-lock-switch')), findsNothing);
+    });
+
+    testWidgets('auto-lock wording says 这台电脑 on Windows system mode and keeps 这台 Mac on macOS',
+        (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('win_autolock_wording');
+      Directory('${tmp.path}/local').createSync();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final svc = FakeService('tok')
+        ..extraStatus = {'resident': 'system'}
+        ..perms = {
+          'screen_recording': true,
+          'accessibility': true,
+          'platform': 'windows',
+          'applications': true,
+        };
+      late ServiceMonitor mon;
+      await tester.runAsync(() async {
+        await svc.start();
+        mon = ServiceMonitor(readToken: () async => 'tok', port: svc.port, retry: const Duration(milliseconds: 50));
+        mon.start();
+        await until(() => mon.status != null);
+      });
+      addTearDown(() async {
+        mon.dispose();
+        await tester.runAsync(svc.stop);
+      });
+
+      await tester.pumpWidget(wrap(SingleChildScrollView(
+        child: LocalSection(
+          platform: TargetPlatform.windows,
+          monitor: mon,
+          control: null,
+          data: DataDir(tmp.path),
+          firewallCheck: ({required port, required localAddresses, bool authorize = false}) async =>
+              const FirewallReport(),
+        ),
+      )));
+      await tester.pump();
+      expect(find.text('带系统服务'), findsOneWidget);
+      expect(find.text('锁屏后，B 打开 app 时需要输入这台电脑的登录密码。'), findsOneWidget);
+      expect(find.textContaining('Mac'), findsNothing);
+
+      await tester.pumpWidget(wrap(SingleChildScrollView(
+        child: LocalSection(
+          platform: TargetPlatform.macOS,
+          monitor: mon,
+          control: null,
+          data: DataDir(tmp.path),
+          firewallCheck: ({required port, required localAddresses, bool authorize = false}) async =>
+              const FirewallReport(),
+        ),
+      )));
+      await tester.pump();
+      expect(find.text('锁屏后，B 打开 app 时需要输入这台 Mac 的登录密码。'), findsOneWidget);
+    });
+  });
+
+  group('Plan H Task 4 wording parity (Windows vs macOS)', () {
+    test('voiceHotkeyLabel uses Alt/Ctrl/Win on Windows and keeps macOS/Linux byte-identical', () {
+      const rightOpt = VoiceHotkey.holdModifier(61);
+      const combo = VoiceHotkey.holdCombo(49, (1 << 18) | (1 << 19));
+      const cmdCombo = VoiceHotkey.holdCombo(0, 1 << 20);
+      expect(voiceHotkeyLabel(rightOpt), '长按 右 ⌥');
+      expect(voiceHotkeyLabel(rightOpt, linux: true), '长按 右 Alt');
+      expect(voiceHotkeyLabel(rightOpt, windows: true), '长按 右 Alt');
+      expect(voiceHotkeyLabel(combo), '按住 ⌃⌥Space');
+      expect(voiceHotkeyLabel(combo, windows: true), '按住 Ctrl+Alt+Space');
+      expect(voiceHotkeyLabel(cmdCombo, linux: true), '按住 Super+A');
+      expect(voiceHotkeyLabel(cmdCombo, windows: true), '按住 Win+A');
+    });
+
+    testWidgets('NoLockCard omits macOS lid line for Windows peers and keeps it for macOS peers', (tester) async {
+      final load = DeviceLoad.fromJson({
+        'at': 1764100000,
+        'headroom': 50,
+        'tightest': 'cpu',
+        'term': true,
+        'no_lock': true,
+        'no_lock_held': true,
+      });
+
+      await tester.pumpWidget(wrap(NoLockCard(
+        id: 'win1',
+        load: load,
+        mac: false,
+        onSet: (_) async {},
+        say: (_) {},
+      )));
+      await tester.pump();
+      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
+      expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
+
+      await tester.pumpWidget(wrap(NoLockCard(
+        id: 'mac1',
+        load: load,
+        mac: true,
+        onSet: (_) async {},
+        say: (_) {},
+      )));
+      await tester.pump();
+      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
+      expect(find.text('合上笔记本盖子仍会睡眠'), findsOneWidget);
     });
   });
 }

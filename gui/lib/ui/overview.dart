@@ -488,7 +488,9 @@ class _Column extends StatelessWidget {
               child: LocalTerms(
                 rows: MainState.localTermRows(monitor!.localTerms),
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
-                onFront: defaultTargetPlatform == TargetPlatform.macOS ? state.frontLocalTerm : null,
+                onFront: (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
+                    ? state.frontLocalTerm
+                    : null,
               ),
             ),
           if (col.entries.isEmpty) Text('没有打开的 app', style: TextStyle(color: t.muted)),

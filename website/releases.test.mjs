@@ -31,6 +31,25 @@ test('finds the latest package independently for every platform', () => {
   assert.equal(result.android, null);
 });
 
+test('finds the Windows setup exe independently while macOS keeps its own newest release', () => {
+  const result = selectDownloads([
+    release('v2.0.0', '2026-03-02T00:00:00Z', ['rapp-2.0.0.pkg', 'latest.json']),
+    release('v1.5.0', '2026-02-01T00:00:00Z', ['rapp-1.5.0-windows-x64-setup.exe', 'rapp-1.5.0-windows-x64.zip']),
+    release('v1.0.0', '2026-01-01T00:00:00Z', ['rapp-1.0.0-windows-x64-setup.exe']),
+  ]);
+  assert.equal(result.macos.version, 'v2.0.0');
+  assert.equal(result.macos.name, 'rapp-2.0.0.pkg');
+  assert.equal(result.windows.version, 'v1.5.0');
+  assert.equal(result.windows.name, 'rapp-1.5.0-windows-x64-setup.exe');
+});
+
+test('other Windows asset names are not the Windows installer download', () => {
+  const result = selectDownloads([
+    release('v2.0.0', '2026-03-02T00:00:00Z', ['rapp-2.0.0-windows-x64.zip', 'rapp-2.0.0-windows-arm64-setup.exe', 'setup.exe']),
+  ]);
+  assert.equal(result.windows, null);
+});
+
 test('finds the Android apk as its own row, newest first', () => {
   const result = selectDownloads([
     release('v2.0.0', '2026-03-02T00:00:00Z', ['rapp-2.0.0.pkg', 'rapp-2.0.0-android-arm64.apk', 'latest.json']),

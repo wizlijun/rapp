@@ -17,7 +17,7 @@ class LocalTerms extends StatelessWidget {
   /// Null while a 新建 waits: the button is disabled.
   final VoidCallback? onNew;
 
-  /// Brings a row's window to the front; null where that cannot be done (not macOS): the rows are not buttons.
+  /// Brings a row's window to the front; null where that cannot be done (e.g. Linux): the rows are not buttons.
   final void Function(String term)? onFront;
 
   @override

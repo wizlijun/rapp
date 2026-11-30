@@ -1,18 +1,30 @@
-//! Start-menu `.lnk` shortcut creation and removal (spec §12.2, Plan G Decision 2).
+//! Start-menu `.lnk` shortcut creation and removal (spec §12.2, Plan G Decision 2, Plan H Task 3).
 //!
 //! This is the ONLY file in `rust/svc-windows` that uses the `windows` crate
-//! (`Win32_Foundation`, `Win32_System_Com`, `Win32_UI_Shell` for `IShellLinkW` + `IPersistFile`).
+//! (`Win32_Foundation`, `Win32_System_Com`, `Win32_UI_Shell`, `Win32_UI_Shell_PropertiesSystem`
+//! for `IShellLinkW` + `IPropertyStore` + `IPersistFile`).
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use windows::core::{Interface, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR};
+use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
+    COINIT_APARTMENTTHREADED, STGM,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+/// Taskbar AppUserModel.ID shared with `rapp-gui.exe` (`main.cpp` `SetCurrentProcessExplicitAppUserModelID`).
+pub const APP_USER_MODEL_ID: &str = "com.rapp.gui";
+
+/// `PKEY_AppUserModel_ID` = `{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5`.
+const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x9F4C_2855_9F79_4B39_A8D0_E1D4_2DE1_D5F3),
+    pid: 5,
+};
 
 /// Returns the Start Menu `.lnk` path for all-users (system mode) or current-user (user mode).
 pub fn shortcut_path(all_users: bool) -> PathBuf {
@@ -90,6 +102,16 @@ pub fn create_at(lnk_path: &Path, target: &Path, icon: &Path) -> io::Result<()> 
         if !workdir_h.is_empty() {
             let _ = link.SetWorkingDirectory(PCWSTR(workdir_h.as_ptr()));
         }
+        let store: IPropertyStore = link
+            .cast()
+            .map_err(|e| io::Error::other(format!("QueryInterface(IPropertyStore): {e}")))?;
+        let prop = PROPVARIANT::from(APP_USER_MODEL_ID);
+        store
+            .SetValue(&PKEY_APP_USER_MODEL_ID, &prop)
+            .map_err(|e| io::Error::other(format!("IPropertyStore::SetValue(AppUserModel.ID): {e}")))?;
+        store
+            .Commit()
+            .map_err(|e| io::Error::other(format!("IPropertyStore::Commit: {e}")))?;
         let persist: IPersistFile = link
             .cast()
             .map_err(|e| io::Error::other(format!("QueryInterface(IPersistFile): {e}")))?;
@@ -98,6 +120,48 @@ pub fn create_at(lnk_path: &Path, target: &Path, icon: &Path) -> io::Result<()> 
             .map_err(|e| io::Error::other(format!("IPersistFile::Save: {e}")))?;
     }
     Ok(())
+}
+
+/// Reads `System.AppUserModel.ID` from an existing `.lnk` file.
+pub fn read_app_id(lnk_path: &Path) -> io::Result<Option<String>> {
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let need_uninit = hr == S_OK || hr == S_FALSE;
+    if hr != S_OK && hr != S_FALSE && hr != RPC_E_CHANGED_MODE {
+        return Err(io::Error::other(format!("CoInitializeEx failed: {hr:?}")));
+    }
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+    let _guard = ComGuard(need_uninit);
+
+    let lnk_h = HSTRING::from(lnk_path.as_os_str());
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| io::Error::other(format!("CoCreateInstance(ShellLink): {e}")))?;
+        let persist: IPersistFile = link
+            .cast()
+            .map_err(|e| io::Error::other(format!("QueryInterface(IPersistFile): {e}")))?;
+        persist
+            .Load(PCWSTR(lnk_h.as_ptr()), STGM(0))
+            .map_err(|e| io::Error::other(format!("IPersistFile::Load: {e}")))?;
+        let store: IPropertyStore = link
+            .cast()
+            .map_err(|e| io::Error::other(format!("QueryInterface(IPropertyStore): {e}")))?;
+        let prop = store
+            .GetValue(&PKEY_APP_USER_MODEL_ID)
+            .map_err(|e| io::Error::other(format!("IPropertyStore::GetValue(AppUserModel.ID): {e}")))?;
+        if prop.is_empty() {
+            return Ok(None);
+        }
+        let s = prop.to_string();
+        Ok((!s.is_empty()).then_some(s))
+    }
 }
 
 pub fn set(all_users: bool, target: &Path, icon: &Path) -> io::Result<()> {
@@ -130,6 +194,7 @@ mod tests {
         create_at(&lnk, &target, &icon).unwrap();
         assert!(lnk.is_file());
         assert!(std::fs::metadata(&lnk).unwrap().len() > 64);
+        assert_eq!(read_app_id(&lnk).unwrap().as_deref(), Some(APP_USER_MODEL_ID));
         std::fs::remove_file(&lnk).unwrap();
         assert!(!lnk.exists());
     }

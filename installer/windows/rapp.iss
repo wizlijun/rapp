@@ -224,7 +224,7 @@ begin
   TmpOut := ExpandConstant('{tmp}\rapp-svc-out.txt');
   DeleteFile(TmpOut);
   CmdLine := '/C ""' + Exe + '" ' + Params + ' > "' + TmpOut + '" 2>&1"';
-  Result := Exec(ExpandConstant('{cmd}'), CmdLine, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := Exec(ExpandConstant('{cmd}'), CmdLine, ExtractFileDir(Exe), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if LoadStringFromFile(TmpOut, AnsiOut) then
     OutputText := String(AnsiOut);
   DeleteFile(TmpOut);

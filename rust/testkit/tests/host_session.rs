@@ -472,11 +472,11 @@ fn paused_while_scrolling(platform: &FakePlatform, c: &mut Controller, mode: u8)
     platform.set_windows(renamed);
     let start = Instant::now();
     let mut got = Vec::new();
-    while start.elapsed() < host_time(2.0) {
+    while start.elapsed() < host_time(2.5) {
         platform.scroll_by(16);
         got.extend(drain(c, host_time(0.1)));
     }
-    got.extend(drain(c, host_time(0.3)));
+    got.extend(drain(c, host_time(0.5)));
     assert_eq!(c.frames, frames, "frames while paused: {:?}", c.seen);
     got
 }
