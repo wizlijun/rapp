@@ -8,6 +8,8 @@ mod companion;
 pub mod config;
 mod conns;
 mod data;
+#[cfg(target_os = "macos")]
+pub mod daemon_link;
 mod forward;
 pub mod forward_log;
 mod ipc;
@@ -145,9 +147,10 @@ pub struct Opts {
     pub own_ports: bool,
     /// None: no load sampling (`LoadOpts::system()` in the real service).
     pub load: Option<LoadOpts>,
-    /// Windows resident mode (`--resident <system|user>`); None on macOS/Linux and manual runs.
+    /// Resident mode (`--resident <system|user>`): Windows and macOS system mode; None on Linux,
+    /// the macOS user mode and manual runs.
     pub resident: Option<Resident>,
-    /// Windows pre-login desktop-only instance (`--prelogin`, phase F).
+    /// Pre-login desktop-only instance (`--prelogin`: Windows phase F, macOS `rapp-daemon`).
     pub prelogin: bool,
 }
 
@@ -246,8 +249,9 @@ impl Service {
         Self::start_inner(opts, pre, None).await
     }
 
-    /// Starts `rapp-service` in Windows `--prelogin` mode (strictly read-only on `opts.home`,
-    /// no IPC/sync/autolock/outbox/term/ports/updates, workers via `spawn-host`).
+    /// Starts `rapp-service` in `--prelogin` mode (Windows, macOS): strictly read-only on
+    /// `opts.home`, no IPC/sync/autolock/outbox/term/ports/updates, workers via `spawn-host`.
+    /// `spawner`: None takes `rapp-svc`'s on Windows; macOS passes `DaemonHostSpawner`.
     pub async fn start_prelogin(
         opts: Opts,
         prelogin: Prelogin,
@@ -412,7 +416,7 @@ impl Service {
         let raw_cfg = Config::load_readonly(&opts.home)?;
         let cfg = prelogin::allowed_config(&raw_cfg);
         let port = cfg.port.unwrap_or(DEFAULT_PORT);
-        let identity = Arc::new(Identity::load_readonly(&opts.home, "device")?);
+        let identity = Arc::new(prelogin::load_identity(&opts.home)?);
         let paired = rapp_conn::Paired::load(&opts.home).unwrap_or_else(|e| {
             log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
             rapp_conn::Paired::empty(&opts.home)

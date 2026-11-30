@@ -1,6 +1,9 @@
-//! Pre-login desktop-only mode (`rapp-service --prelogin [--occupied]`, Plan F Task 7).
+//! Pre-login desktop-only mode (`rapp-service --prelogin [--occupied]`, Plan F Task 7; macOS
+//! system mode, design §5.6).
 //!
-//! Runs as SYSTEM before anyone logs in: strictly read-only on the owner's data root,
+//! Runs as SYSTEM (Windows) or root (macOS, started by `rapp-daemon`) before anyone logs in:
+//! strictly read-only on the owner's data root (`service.json` and the device identity never
+//! through a symlink on unix),
 //! ignores `RAPP_BIN_DIR` and config paths, disables IPC/sync/autolock/outbox/term/ports/updates,
 //! and serves only desktop sessions (or reports `"other user"` when occupied).
 
@@ -116,7 +119,8 @@ pub struct SpawnedHost {
     pub wait: Pin<Box<dyn std::future::Future<Output = Option<i32>> + Send>>,
 }
 
-/// Strategy for spawning console `rapp-host` workers in `--prelogin` mode.
+/// Strategy for spawning console `rapp-host` workers in `--prelogin` mode: `SvcHostSpawner`
+/// (Windows), `DaemonHostSpawner` (macOS), or a fake in tests.
 pub trait HostSpawner: Send + Sync {
     fn spawn(&self, args: &[String]) -> Result<SpawnedHost>;
 }
@@ -274,5 +278,335 @@ impl HostSpawner for SvcHostSpawner {
             stderr: Box::pin(stderr_rd),
             wait,
         })
+    }
+}
+
+/// macOS production spawner: `spawn-host` over `rapp-daemon`'s socket (design §5.4). The daemon
+/// hands the request to the login window's agent, which starts `rapp-host` there and passes its
+/// stdin/stdout/stderr pipes back with the reply line. One connection per host: the daemon sends
+/// `{"exited":id,"code":…}` on it when the host ends, and closing it (dropping `wait`) makes the
+/// daemon kill the host.
+#[cfg(target_os = "macos")]
+pub struct DaemonHostSpawner {
+    sock: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl DaemonHostSpawner {
+    /// The daemon's socket (`RAPP_DAEMON_SOCK`, else `/var/run/rapp/daemon.sock`).
+    pub fn new() -> Self {
+        Self::at(rapp_svc_macos::paths::sock_path())
+    }
+
+    /// A spawner talking to the socket at `sock` (tests).
+    pub fn at(sock: impl Into<std::path::PathBuf>) -> Self {
+        DaemonHostSpawner { sock: sock.into() }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Default for DaemonHostSpawner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// How long the spawn reply may take; the daemon gives up on the login window after 10 s.
+#[cfg(target_os = "macos")]
+const SPAWN_REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+#[cfg(target_os = "macos")]
+const SPAWN_LINE_MAX: usize = 64 * 1024;
+
+#[cfg(target_os = "macos")]
+impl HostSpawner for DaemonHostSpawner {
+    fn spawn(&self, args: &[String]) -> Result<SpawnedHost> {
+        use anyhow::{anyhow, bail, Context};
+        use rapp_svc_macos::fdpass::recv_fds;
+        use rapp_svc_macos::proto::{decode_line, encode_line, Request, Response};
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use tokio::net::unix::pipe;
+
+        // A local connect does not wait: with no listener, or a full backlog, it fails at once.
+        let mut s = UnixStream::connect(&self.sock)
+            .with_context(|| format!("spawn-host: connect {}", self.sock.display()))?;
+        s.set_read_timeout(Some(SPAWN_REPLY_WAIT))?;
+        s.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
+        s.write_all(encode_line(&Request::SpawnHost { args: args.to_vec() }).as_bytes())
+            .context("spawn-host: send")?;
+
+        // The fds come with the reply line's bytes, so read with recvmsg until the line is whole.
+        let mut got: Vec<u8> = Vec::new();
+        let mut fds = Vec::new();
+        let mut buf = [0u8; 4096];
+        let nl = loop {
+            if let Some(i) = got.iter().position(|&b| b == b'\n') {
+                break i;
+            }
+            if got.len() > SPAWN_LINE_MAX {
+                bail!("spawn-host: reply too long");
+            }
+            let (n, more) = recv_fds(s.as_raw_fd(), &mut buf, 3 - fds.len().min(3)).map_err(|e| {
+                if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                    anyhow!("spawn-host: rapp-daemon did not answer within {SPAWN_REPLY_WAIT:?}")
+                } else {
+                    anyhow!("spawn-host: read reply: {e}")
+                }
+            })?;
+            fds.extend(more);
+            if n == 0 {
+                bail!("spawn-host: rapp-daemon closed the connection");
+            }
+            got.extend_from_slice(&buf[..n]);
+        };
+        let rest = got.split_off(nl + 1);
+        let line = String::from_utf8_lossy(&got).into_owned();
+        let resp: Response = decode_line(&line).map_err(|_| anyhow!("spawn-host: bad reply: {}", line.trim_end()))?;
+        if !resp.ok {
+            bail!("{}", resp.error.unwrap_or_else(|| "spawn-host refused".into()));
+        }
+        let id = resp.extra.get("id").and_then(|v| v.as_u64()).ok_or_else(|| anyhow!("spawn-host: reply without id"))?;
+        let Ok([stdin, stdout, stderr]) = <[std::os::fd::OwnedFd; 3]>::try_from(fds) else {
+            bail!("spawn-host: expected 3 pipes with the reply");
+        };
+        let stdin = pipe::Sender::from_owned_fd(stdin).context("spawn-host: stdin pipe")?;
+        let stdout = pipe::Receiver::from_owned_fd(stdout).context("spawn-host: stdout pipe")?;
+        let stderr = pipe::Receiver::from_owned_fd(stderr).context("spawn-host: stderr pipe")?;
+
+        // No SO_RCVTIMEO reset: it means nothing once nonblocking, and macOS refuses setsockopt
+        // (EINVAL) after the daemon has already closed, e.g. a host that exited at once.
+        s.set_nonblocking(true)?;
+        let conn = tokio::net::UnixStream::from_std(s)?;
+        Ok(SpawnedHost {
+            stdin: Box::pin(stdin),
+            stdout: Box::pin(stdout),
+            stderr: Box::pin(stderr),
+            wait: Box::pin(wait_exited(conn, rest, id)),
+        })
+    }
+}
+
+/// Reads `conn` until `{"exited":id,"code":…}` and returns that code; EOF or a read error means
+/// the exit code is unknown. Dropping the future closes `conn`, which makes the daemon kill the host.
+#[cfg(target_os = "macos")]
+async fn wait_exited(mut conn: tokio::net::UnixStream, mut got: Vec<u8>, id: u64) -> Option<i32> {
+    use tokio::io::AsyncReadExt;
+    let mut buf = [0u8; 1024];
+    loop {
+        while let Some(i) = got.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = got.drain(..=i).collect();
+            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
+                if v["exited"].as_u64() == Some(id) {
+                    return v["code"].as_i64().and_then(|c| i32::try_from(c).ok());
+                }
+            }
+        }
+        if got.len() > SPAWN_LINE_MAX {
+            return None;
+        }
+        match conn.read(&mut buf).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// `<home>/device.{crt,key}`, strictly read-only and never through a symlink (macOS design §5.6:
+/// prelogin runs as root over a data root the owner can write).
+pub fn load_identity(home: &std::path::Path) -> Result<rapp_wire::Identity> {
+    use anyhow::Context;
+    let read = |name: &str| {
+        let p = home.join(name);
+        rapp_net::config::read_nofollow(&p).with_context(|| format!("read {} (symlinks are not followed)", p.display()))
+    };
+    let (crt, key) = (read("device.crt")?, read("device.key")?);
+    rapp_wire::Identity::from_parts(crt, key).with_context(|| format!("load {}", home.join("device.crt").display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn prelogin_reads_do_not_follow_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("local");
+        std::fs::create_dir(&home).unwrap();
+        let elsewhere = d.path().join("elsewhere.json");
+        std::fs::write(&elsewhere, r#"{"name":"from-the-link-target","password":"p"}"#).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, home.join("service.json")).unwrap();
+        match Config::load_readonly(&home) {
+            Err(_) => {}
+            Ok(cfg) => assert_ne!(cfg.name, "from-the-link-target", "followed the symlink"),
+        }
+        // A plain file still reads.
+        std::fs::remove_file(home.join("service.json")).unwrap();
+        std::fs::copy(&elsewhere, home.join("service.json")).unwrap();
+        assert_eq!(Config::load_readonly(&home).unwrap().name, "from-the-link-target");
+        // Missing is still "not set yet".
+        std::fs::remove_file(home.join("service.json")).unwrap();
+        assert_eq!(Config::load_readonly(&home).unwrap().name, "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prelogin_identity_does_not_follow_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("real");
+        let home = d.path().join("local");
+        std::fs::create_dir_all(&home).unwrap();
+        rapp_wire::Identity::load_or_create(&real, "device").unwrap();
+        for f in ["device.key", "device.crt"] {
+            std::fs::copy(real.join(f), home.join(f)).unwrap();
+        }
+        assert!(load_identity(&home).is_ok());
+        std::fs::remove_file(home.join("device.key")).unwrap();
+        std::os::unix::fs::symlink(real.join("device.key"), home.join("device.key")).unwrap();
+        assert!(load_identity(&home).is_err(), "followed the symlink");
+    }
+
+    #[cfg(target_os = "macos")]
+    mod daemon_spawner {
+        use super::super::*;
+        use rapp_svc_macos::fdpass::send_fds;
+        use std::io::{BufRead, Write};
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::net::UnixListener;
+        use std::time::Duration;
+        use tokio::io::AsyncReadExt;
+
+        fn pipe() -> (std::fs::File, std::fs::File) {
+            let mut fds = [0; 2];
+            // SAFETY: fds has room for two ints.
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            // SAFETY: pipe just returned these two fresh fds, owned by us.
+            unsafe { (std::fs::File::from_raw_fd(fds[0]), std::fs::File::from_raw_fd(fds[1])) }
+        }
+
+        /// A fake daemon: one connection, `reply` decides what it does after reading the request.
+        fn fake_daemon(
+            sock: &std::path::Path,
+            reply: impl FnOnce(std::os::unix::net::UnixStream, String) + Send + 'static,
+        ) -> std::thread::JoinHandle<()> {
+            let l = UnixListener::bind(sock).unwrap();
+            std::thread::spawn(move || {
+                let (s, _) = l.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+                reply(s, line);
+            })
+        }
+
+        #[tokio::test]
+        async fn daemon_host_spawner_roundtrip() {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("d.sock");
+            let daemon = fake_daemon(&sock, |mut s, line| {
+                assert_eq!(line, "{\"cmd\":\"spawn-host\",\"args\":[\"serve\",\"--json\"]}\n");
+                let (in_r, in_w) = pipe();
+                let (out_r, mut out_w) = pipe();
+                let (err_r, err_w) = pipe();
+                send_fds(
+                    s.as_raw_fd(),
+                    b"{\"ok\":true,\"id\":1,\"pid\":4242}\n",
+                    &[in_w.as_raw_fd(), out_r.as_raw_fd(), err_r.as_raw_fd()],
+                )
+                .unwrap();
+                drop((in_w, out_r, err_r, err_w));
+                out_w.write_all(b"listening\n").unwrap();
+                drop(out_w);
+                std::thread::sleep(Duration::from_millis(50));
+                s.write_all(b"{\"exited\":1,\"code\":3}\n").unwrap();
+                drop(in_r);
+            });
+            let host = DaemonHostSpawner::at(&sock)
+                .spawn(&["serve".to_string(), "--json".to_string()])
+                .unwrap();
+            let SpawnedHost { stdin, mut stdout, mut stderr, wait } = host;
+            let mut out = String::new();
+            stdout.read_to_string(&mut out).await.unwrap();
+            assert_eq!(out, "listening\n");
+            let mut err = String::new();
+            stderr.read_to_string(&mut err).await.unwrap();
+            assert_eq!(err, "");
+            let code = tokio::time::timeout(Duration::from_secs(5), wait).await.unwrap();
+            assert_eq!(code, Some(3));
+            drop(stdin);
+            daemon.join().unwrap();
+        }
+
+        #[tokio::test]
+        async fn daemon_host_spawner_eof_is_unknown_exit() {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("d.sock");
+            let daemon = fake_daemon(&sock, |s, _| {
+                let (_in_r, in_w) = pipe();
+                let (out_r, _out_w) = pipe();
+                let (err_r, _err_w) = pipe();
+                send_fds(
+                    s.as_raw_fd(),
+                    b"{\"ok\":true,\"id\":7,\"pid\":1}\n",
+                    &[in_w.as_raw_fd(), out_r.as_raw_fd(), err_r.as_raw_fd()],
+                )
+                .unwrap();
+                // Another spawn's exit is not ours; then the daemon goes away.
+                (&s).write_all(b"{\"exited\":8,\"code\":0}\n").unwrap();
+            });
+            let host = DaemonHostSpawner::at(&sock).spawn(&["x".to_string()]).unwrap();
+            daemon.join().unwrap();
+            let code = tokio::time::timeout(Duration::from_secs(5), host.wait).await.unwrap();
+            assert_eq!(code, None);
+        }
+
+        #[tokio::test]
+        async fn daemon_host_spawner_dropping_closes_the_connection() {
+            let d = tempfile::tempdir().unwrap();
+            let sock = d.path().join("d.sock");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let daemon = fake_daemon(&sock, move |s, _| {
+                let (_in_r, in_w) = pipe();
+                let (out_r, _out_w) = pipe();
+                let (err_r, _err_w) = pipe();
+                send_fds(
+                    s.as_raw_fd(),
+                    b"{\"ok\":true,\"id\":2,\"pid\":1}\n",
+                    &[in_w.as_raw_fd(), out_r.as_raw_fd(), err_r.as_raw_fd()],
+                )
+                .unwrap();
+                let mut rest = Vec::new();
+                use std::io::Read;
+                let _ = (&s).read_to_end(&mut rest);
+                tx.send(()).unwrap();
+            });
+            let host = DaemonHostSpawner::at(&sock).spawn(&["x".to_string()]).unwrap();
+            drop(host);
+            rx.recv_timeout(Duration::from_secs(2)).expect("daemon sees the close");
+            daemon.join().unwrap();
+        }
+
+        #[tokio::test]
+        async fn daemon_host_spawner_errors() {
+            let d = tempfile::tempdir().unwrap();
+            let none = DaemonHostSpawner::at(d.path().join("none.sock")).spawn(&["x".to_string()]);
+            assert!(none.is_err());
+
+            let sock = d.path().join("d.sock");
+            let daemon = fake_daemon(&sock, |mut s, _| {
+                s.write_all(b"{\"ok\":false,\"error\":\"login window not ready\"}\n").unwrap();
+            });
+            let e = DaemonHostSpawner::at(&sock).spawn(&["x".to_string()]).err().unwrap();
+            assert!(format!("{e:#}").contains("login window not ready"), "{e:#}");
+            daemon.join().unwrap();
+
+            // ok without the three fds is an error, not a host with missing pipes.
+            let sock2 = d.path().join("d2.sock");
+            let daemon = fake_daemon(&sock2, |mut s, _| {
+                s.write_all(b"{\"ok\":true,\"id\":1,\"pid\":1}\n").unwrap();
+            });
+            assert!(DaemonHostSpawner::at(&sock2).spawn(&["x".to_string()]).is_err());
+            daemon.join().unwrap();
+        }
     }
 }

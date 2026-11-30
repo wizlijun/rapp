@@ -540,7 +540,8 @@ fn sid_seed() -> u64 {
 }
 
 /// The `apps` event for host [id]: its apps, plus what newer hosts add to the reply (missing
-/// permissions, capabilities, and their rapp version).
+/// permissions, capabilities, and their rapp version). `resident` / `prelogin` come from a
+/// system-mode service, Windows or macOS (`rapp-daemon`); Linux and user mode leave them out.
 fn apps_event(id: &str, path: &str, r: &Value) -> Value {
     let mut ev = json!({"event":"apps","id":id,"path":path,"apps":r["apps"]});
     // Only newer macOS hosts report what they are missing.
@@ -646,7 +647,11 @@ mod apps_event_tests {
         assert_eq!(sys["resident"], "system");
         assert!(sys.get("prelogin").is_none());
 
-        // Invalid values or macOS/Linux replies must not gain extra keys.
+        // macOS system mode carries them too.
+        let mac_sys = apps_event("m2", "lan", &json!({"apps": [], "os": "macos", "resident": "system", "prelogin": true}));
+        assert_eq!((&mac_sys["resident"], &mac_sys["prelogin"]), (&json!("system"), &json!(true)));
+
+        // Invalid values, or replies without the keys (Linux, macOS user mode), gain no extra keys.
         let mac = apps_event("m1", "lan", &json!({"apps": [], "os": "macos"}));
         assert!(mac.get("resident").is_none());
         assert!(mac.get("prelogin").is_none());

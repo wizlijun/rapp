@@ -78,11 +78,12 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Reads `service.json` strictly read-only without ever writing or generating files.
-    /// Used by the Windows `--prelogin` instance (spec §7.6).
+    /// Reads `service.json` strictly read-only without ever writing or generating files, and
+    /// never through a symlink (`O_NOFOLLOW` on unix: a symlink is an error, not followed).
+    /// Used by the `--prelogin` instance (Windows spec §7.6; macOS design §5.6, run as root).
     pub fn load_readonly(home: &Path) -> Result<Config> {
         let path = home.join("service.json");
-        let mut cfg: Config = rapp_net::config::read_json(&path)?.unwrap_or_default();
+        let mut cfg: Config = rapp_net::config::read_json_nofollow(&path)?.unwrap_or_default();
         cfg.relay = cfg.relay.take().filter(|s| !s.is_empty());
         cfg.key = cfg.key.take().filter(|s| !s.is_empty());
         if cfg.key.as_deref().is_some_and(|k| k.parse::<rapp_wire::Key>().is_err()) {

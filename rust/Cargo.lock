@@ -1953,6 +1953,7 @@ dependencies = [
  "rapp-conn",
  "rapp-net",
  "rapp-ports",
+ "rapp-svc-macos",
  "rapp-svc-windows",
  "rapp-term",
  "rapp-update",

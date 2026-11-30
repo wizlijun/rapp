@@ -136,7 +136,9 @@ impl Identity {
         }
     }
 
-    fn from_parts(cert: Vec<u8>, key: Vec<u8>) -> Result<Identity> {
+    /// An identity from the PEM bytes of `<stem>.crt` and `<stem>.key`, for callers that read
+    /// the files themselves (macOS prelogin reads them without following symlinks).
+    pub fn from_parts(cert: Vec<u8>, key: Vec<u8>) -> Result<Identity> {
         let fp = Fp::of_cert(&cert)?;
         Ok(Identity { cert: CertificateDer::from(cert), key: PrivatePkcs8KeyDer::from(key), fp })
     }

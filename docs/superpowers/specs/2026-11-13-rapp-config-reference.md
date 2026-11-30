@@ -384,6 +384,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `RAPP_LOG_DIR` | A、B、GUI | 日志目录 | 见 §3 日志 | |
 | `RAPP_BIN_DIR` | A、B、GUI | 辅助程序（rapp-host、rapp-client 等）所在目录 | 当前程序所在目录，再找 PATH | |
 | `RAPP_GUI` | A | `--cm` 连接窗口用的 GUI 路径 | 无 | |
+| `RAPP_DAEMON_SOCK` | A（macOS，测试） | `rapp-daemon` 的本机 socket：`rapp-service` 报到（`hello`）和登录前实例的 `spawn-host` 都连它（`rust/svc-macos/src/paths.rs` 的 `sock_path`）。只给测试用 | `/var/run/rapp/daemon.sock` | |
 | `RAPP_FORCE_PATH` | B | 强制走 `relay`、`direct` 或 `lan` | 自动选 | |
 | `RAPP_DOWNLOADS` | A、B（A：`rapp-host` 收上传；B：GUI 嵌入会话下载，`gui/macos/Runner/SessionPlugin.swift:47`） | 收发文件的目录（`Sources/RappCore/DataPaths.swift:18-21`） | `$ROOT/files/transfers`（旧版是 `~/Downloads/rapp`，那里的文件不会搬） | |
 | `RAPP_TOKEN` | 内部 | service / hub 传给子进程的会话 token，不要自己设 | — | **机密** |
@@ -398,7 +399,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `rapp-relay`（旧 relay，迁移结束后删除） | `--key`（必填，机密）、`--listen`（默认 `0.0.0.0:22026`）、`--db`（默认 `relay.json`）、`--debug`、`--version` | systemd 单元（§5.2） |
 | `rapp-relay2`（新 relay） | `--data <目录>`（默认 `/data`）；子命令见 §5.1 | Docker / 运维 |
 | `rapp-state` | `--port <端口>`、`--data <目录>`（不给就只放内存）、`--keep-days <天>`、`--keep-events <条>`；由 `rapp-service` 按 §2.12 拉起 | rapp-service |
-| `rapp-service`、`rapp-hub` | 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。例外：Windows 上的 `rapp-service` 收 `--supervised`（由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读）、`--resident <system\|user>`（声明常驻方式；仅在传入时于对端 `list_apps` 回复和本机 IPC `status` 中附加 `"resident"` 字段，且 `resident != system` 时自动锁屏视为关）与 `--prelogin`（登录前桌面专用实例：固定能力为 `graphical`/`desktop` 开、`applications`/`terminal`/`ports` 关，并附加 `"prelogin": true`）（`rust/service/src/supervise.rs`、`rust/service/src/workers.rs`、`rust/service/src/peer.rs`、`rust/service/src/state.rs`） | launchd / GUI；Windows 上 `rapp-svc` |
+| `rapp-service`、`rapp-hub` | `rapp-hub` 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。`rapp-service` 手动启动、用户方式都不带参数；系统方式（Windows 的 `rapp-svc`、macOS 的 `rapp-daemon`）带下面这些，顺序不限，别的参数以退出码 2 退出：`--resident <system\|user>`（声明常驻方式；仅在传入时于对端 `list_apps` 回复和本机 IPC `status` 中附加 `"resident"` 字段；Windows 上 `resident != system` 时自动锁屏视为关）、`--prelogin`（登录前桌面专用实例：固定能力为 `graphical`/`desktop` 开、`applications`/`terminal`/`ports` 关，并附加 `"prelogin": true`；只读数据根，macOS 上读 `local/service.json` 和设备身份不跟随符号链接；不自我升级；Linux 上以退出码 2 退出）、`--occupied`（只和 `--prelogin` 一起：屏幕前是别的用户）。只在 Windows：`--supervised`（由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读）。macOS 上带 `--resident system` 而不带 `--prelogin` 时，启动先向 `rapp-daemon` 报到（`hello`；没有 daemon、2 秒内没回音或被拒都照常启动），这条连接一直开到进程退出（`rust/service/src/supervise.rs`、`rust/service/src/daemon_link.rs`、`rust/service/src/prelogin.rs`、`rust/service/src/workers.rs`、`rust/service/src/peer.rs`、`rust/service/src/state.rs`） | launchd / GUI；Windows 上 `rapp-svc`；macOS 系统方式下 `rapp-daemon` |
 | `rapp-host` | `serve --app <标识> --token-env <变量> --port <端口>（默认 47800，0=随机）--bind <地址> --json`；`list-apps`；`check [--prompt]`；`version [--json]` | rapp-service（`Sources/RappCore/WorkerCLI.swift:97`） |
 | `rapp-client`（Swift、GTK） | `[connect] rapp://… [--token-env <变量>] [--json]`；`version [--json]` | rapp-hub |
 | `rapp-session` | 不收参数，从标准输入读 JSON 命令 | GUI |

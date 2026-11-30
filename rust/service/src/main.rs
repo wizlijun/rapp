@@ -1,7 +1,13 @@
-//! `rapp-service` — no arguments. Data root: `$RAPP_HOME`, the `data-root` pointer file, or `~/rapp`.
+//! `rapp-service` — run by hand or by launchd/systemd with no arguments. Data root: `$RAPP_HOME`,
+//! the `data-root` pointer file, or `~/rapp`.
 //! Env: `RAPP_BIN_DIR` (where rapp-host lives), `RAPP_GUI` (the `rapp` GUI for `--cm`),
-//! `RAPP_LOG_DIR` (where `service.log` goes; see `rapp_net::log::log_dir`).
+//! `RAPP_LOG_DIR` (where `service.log` goes; see `rapp_net::log::log_dir`),
+//! `RAPP_DAEMON_SOCK` (macOS: `rapp-daemon`'s socket, tests only).
+//! System mode (Windows `rapp-svc`, macOS `rapp-daemon`): `--resident <system|user>`, `--prelogin`
+//! (desktop-only instance before login), `--occupied` (another user is at the screen).
 //! Windows only: `--supervised` (started by `rapp-svc`): stdin is the supervisor's pipe; its end stops the service.
+//! macOS: `--resident system` without `--prelogin` says `hello` to `rapp-daemon` first, so the
+//! prelogin instance is stopped before this one goes online (design §5.3).
 
 use rapp_service::{autolock, DataOpts, LoadOpts, Opts, Service, SystemRunner, UpdateOpts, WORKER_IDLE};
 use std::sync::Arc;
@@ -20,6 +26,12 @@ async fn main() {
             std::process::exit(2);
         }
     };
+    // Only `rapp-svc` (Windows) and `rapp-daemon` (macOS) can start hosts on the login screen.
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if args.prelogin {
+        eprintln!("rapp-service: prelogin is macOS/Windows only");
+        std::process::exit(2);
+    }
     // Claim ownership before migration, identity/token writes, or worker startup.
     // Keep it until process exit, including service shutdown and child cleanup.
     #[cfg(target_os = "linux")]
@@ -75,8 +87,13 @@ async fn main() {
         load: if args.prelogin { None } else { Some(LoadOpts::system()) },
         resident: args.resident,
         prelogin: args.prelogin,
+        // The prelogin instance never updates itself: on macOS `rapp-daemon` does (Task 6).
         #[cfg(unix)]
-        update: std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system),
+        update: if args.prelogin {
+            None
+        } else {
+            std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system)
+        },
         #[cfg(windows)]
         update: if args.prelogin {
             None
@@ -93,8 +110,21 @@ async fn main() {
             })
         },
     };
+    // Bound for the whole run: while it is open, `rapp-daemon` counts the owner online.
+    #[cfg(target_os = "macos")]
+    let _hello = if args.resident == Some(rapp_service::Resident::System) && !args.prelogin {
+        say_hello().await
+    } else {
+        None
+    };
+    // macOS: hosts on the login window come through `rapp-daemon`; Windows defaults to `rapp-svc`.
+    #[cfg(target_os = "macos")]
+    let spawner: Option<rapp_service::SharedHostSpawner> =
+        Some(Arc::new(rapp_service::prelogin::DaemonHostSpawner::new()));
+    #[cfg(not(target_os = "macos"))]
+    let spawner: Option<rapp_service::SharedHostSpawner> = None;
     let start_res = if args.prelogin {
-        Service::start_prelogin(opts, rapp_service::Prelogin { occupied: args.occupied }, None).await
+        Service::start_prelogin(opts, rapp_service::Prelogin { occupied: args.occupied }, spawner).await
     } else {
         Service::start(opts).await
     };
@@ -114,6 +144,26 @@ async fn main() {
         Err(e) => {
             eprintln!("rapp-service: {e:#}");
             std::process::exit(1);
+        }
+    }
+}
+
+/// Reports to `rapp-daemon` before going online (design §5.3). Never blocks the owner's own
+/// service: no daemon (user install, old install) or a refusal only gets a line on stderr; the
+/// daemon still keeps prelogin off while the owner has a login session.
+#[cfg(target_os = "macos")]
+async fn say_hello() -> Option<rapp_service::daemon_link::HelloLink> {
+    use rapp_service::daemon_link::{hello, HelloOutcome};
+    use rapp_svc_macos::paths::{sock_path, HELLO_CONNECT_TIMEOUT};
+    match hello(&sock_path(), HELLO_CONNECT_TIMEOUT).await {
+        HelloOutcome::Ready(link) => Some(link),
+        HelloOutcome::Absent => {
+            eprintln!("rapp-service: no rapp-daemon to report to; starting on our own");
+            None
+        }
+        HelloOutcome::Refused(why) => {
+            eprintln!("rapp-service: rapp-daemon refused hello: {why}; starting anyway");
+            None
         }
     }
 }

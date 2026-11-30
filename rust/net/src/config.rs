@@ -149,6 +149,32 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
+/// Reads a whole file, refusing a symlink as the last path component (unix `O_NOFOLLOW`: the
+/// open fails with `ELOOP`). For a privileged reader of a directory someone else can write,
+/// such as macOS prelogin (root) reading the owner's data root. Elsewhere a plain read.
+pub fn read_nofollow(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let mut b = Vec::new();
+        f.read_to_end(&mut b)?;
+        Ok(b)
+    }
+    #[cfg(not(unix))]
+    std::fs::read(path)
+}
+
+/// `read_json` through `read_nofollow`: `Ok(None)` when missing, an error for a symlink.
+pub fn read_json_nofollow<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match read_nofollow(path) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b).with_context(|| format!("parse {}", path.display()))?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {} (symlinks are not followed)", path.display())),
+    }
+}
+
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut b = serde_json::to_vec_pretty(value)?;
     b.push(b'\n');

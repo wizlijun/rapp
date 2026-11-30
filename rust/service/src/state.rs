@@ -132,7 +132,7 @@ pub struct State {
     pub activity: crate::activity::Activity,
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
-    /// Windows resident mode (`--resident system|user`), omitted when unset.
+    /// Resident mode (`--resident system|user`, Windows and macOS system mode), omitted when unset.
     pub resident: Option<crate::supervise::Resident>,
     /// Pre-login desktop-only mode (`--prelogin`).
     pub prelogin: bool,
