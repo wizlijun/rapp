@@ -139,21 +139,20 @@ void main() {
         expect(nav.now, PhoneView.settings);
       });
 
-      testWidgets('devices_page_shows_no_lock_card', (tester) async {
+      testWidgets('devices_page_puts_no_lock_on_the_desktop_card', (tester) async {
         size(tester);
-        await boot(tester, apps: ['m1/a']);
+        await boot(tester, apps: ['m1/a', 'm1/desktop:', 'm2/desktop:']);
         await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
         t.emit({'event': 'load', 'id': 'm1', 'at': 1764100000, 'term': true, 'no_lock': true, 'no_lock_held': true});
         t.emit({'event': 'load', 'id': 'm2', 'at': 1764100000, 'term': true});
         await tester.pump();
         await tester.pump();
-        final card = find.byKey(const Key('no-lock-card-m1'));
-        expect(card, findsOneWidget);
-        expect(find.byKey(const Key('no-lock-card-m2')), findsNothing);
+        final sw = find.byKey(const Key('no-lock-m1'));
+        expect(find.descendant(of: find.byKey(const Key('block-m1/desktop:')), matching: sw), findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('block-m1/a')), matching: find.text('不锁屏')), findsNothing);
+        expect(find.byKey(const Key('no-lock-m2')), findsNothing);
         expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1'))).value, isTrue);
-        // Under the device's title, above its sessions.
-        expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.text('mini')).dy));
-        expect(tester.getBottomLeft(card).dy, lessThanOrEqualTo(tester.getTopLeft(find.byKey(const Key('block-m1/a'))).dy));
+        expect(tester.widget<Tooltip>(sw).message, startsWith('一直亮着，不会自动锁屏'));
         await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
         await tester.pump();
         expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', false)]);
