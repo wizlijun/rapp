@@ -5,3 +5,8 @@ pub mod datadir;
 pub mod owner;
 pub mod paths;
 pub mod policy;
+pub mod auth;
+#[cfg(unix)]
+pub mod fdpass;
+pub mod peer;
+pub mod proto;

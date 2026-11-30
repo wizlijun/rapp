@@ -1992,6 +1992,8 @@ version = "0.15.94"
 dependencies = [
  "libc",
  "rapp-net",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
