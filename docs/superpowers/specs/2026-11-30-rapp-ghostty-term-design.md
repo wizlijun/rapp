@@ -111,16 +111,24 @@ Ghostty 没在跑时 macOS 答 `procNotFound`，问不出来；而 4.3 开窗口
 - testkit：`open_term` 带 `"app":"Ghostty"` 走通。
 - 主控台：`isConsentAsk` 认 Ghostty 的文字，提示里写 Ghostty。
 
-## 6. 先探查（真机，Ghostty 1.4.0，`brew install --cask ghostty`）
+## 6. 探查结果（2026-11-30，本机 macOS 27，Ghostty 1.4.0 用 brew 装）
 
-1. `sdef /Applications/Ghostty.app` 确认 §3 的名字。
-2. `command` 开标签页会不会弹「允许执行」；不弹就用 `command`，弹就用 `initial input`。
-3. `every terminal whose tty is "…"` 能不能用。
-4. Ghostty 没在跑时启动它会开几个窗口；怎么只留 rApp 那个。
-5. 授权：没问过 / 允许 / 拒绝时，`AEDeterminePermissionToAutomateTarget` 对 Ghostty 的返回值和 Terminal 是否一样。
-6. 退出 Ghostty 再打开，它自己的恢复窗口和 rApp 的恢复会不会开成两份。
+1. **sdef 对得上 §3。** terminal 有 `id`、`name`、`working directory`、`pid`、`tty`；`new surface configuration` 要写在 `tell application "Ghostty"` 里面，然后 `set command of cfg to …`。
+2. **`command` 不弹「允许执行」。** `set command of cfg to "/bin/sh " & quoted form of f`，`new window` / `new tab in w` 都直接跑起来，路径带空格和单引号也对。所以用 `command`，不用 `initial input`。新开的 shell 里 `TERM_PROGRAM=ghostty`。
+3. **按 tty 找得到。** `every terminal whose tty is "/dev/ttys037"` 在 application 层可用，找不到时是空列表（不报错）。拿到 terminal 后要找它的窗口，就遍历 windows → tabs → terminals 比 tty。`new tab in w` 开在同一个窗口里。`focus t` + `activate` 后，`frontmost` 为真，`front window` 的当前标签页就是 t。
+4. **Ghostty 没在跑：** `open -ga Ghostty`（后台、不抢焦点）启动后**一个窗口都没有**，再 `new window` 只有 rApp 这一个窗口。直接 `tell application "Ghostty"` 也会启动它，但先用 `open -ga` 更稳（还能先问授权，见第 5 条）。
+5. **授权：** Ghostty 没在跑时 `AEDeterminePermissionToAutomateTarget` 答 `-600`（procNotFound），问不出来；`open -ga Ghostty` 之后答 `-1744`（会问）或 `0`（已允许）。带 ask 时弹「“…”想要控制“Ghostty”」，和 Terminal 一样。所以：Ghostty 没在跑就先 `open -ga Ghostty`，等它跑起来（最多约 5 秒），再按 Terminal 的办法问。不需要 System Events。
+6. **退出与恢复：**
+   - 程序退出后，Ghostty 那一格停在「Process exited. Press any key to close the terminal.」，`wait after command = false` 也一样。和 Terminal 默认的「[进程已完成]」一样，不另处理。
+   - 有程序在跑时退出 Ghostty，它会弹「确定退出吗」，和 Terminal 一样。
+   - 默认 `window-save-state = default`，跟系统「退出 app 时关闭窗口」走（系统默认是关），不会自己恢复窗口，所以不会和 rApp 的恢复开成两份。用户自己设成 `always` 时，Ghostty 恢复的是普通 shell 窗口，rApp 的终端照样开成标签页，多出来的是用户自己的窗口，不处理。
+   - 只关掉进程已退出的窗口时，Ghostty 不确认。
 
-探查结果写回本文 §6，再动代码。
+由此对 §4 的修正：
+
+- §4.3：Ghostty 没在跑 → `open -ga Ghostty`，等它跑起来，再 `new window with configuration cfg`。在跑 → 直接 `new window`。新窗口和 Terminal 一样到最前（`activate`）。
+- §4.4：用 `command`。
+- §4.5：Ghostty 没在跑时先 `open -ga` 再问；只问 Ghostty。
 
 ## 7. 实机检查（合并后写进 `tasks/todo.md`）
 
