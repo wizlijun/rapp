@@ -5,14 +5,18 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -75,7 +79,7 @@ class RappApplication : Application() {
 
 /**
  * The `rapp/android` channel (gui/lib/android_channel.dart), bound once to the process's engine. What needs a
- * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake and fullscreen are kept and
+ * window goes to the Activity that is alive now ([attach]/[detach]); keepAwake, fullscreen and sessionActive are kept and
  * applied again to a rebuilt Activity, since Dart sends them only when they change. Native-to-Dart:
  * `memoryWarning`, from the process's trim callbacks; `installResult`, from [Installer]'s receiver; `pathChanged`, from a network callback that lives as long as the process (and so is never unregistered).
  */
@@ -84,6 +88,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     private var activity: Activity? = null
     private var keepAwake = false
     private var fullscreen = false
+    private var sessionActive = false
     private var keyboardAttached = false
 
     init {
@@ -97,6 +102,9 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         activity = a
         applyKeepAwake(a)
         applyFullscreen(a)
+        applyEdges(a)
+        // Size, rotation and inset changes move the bands.
+        a.window.decorView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> excludeEdges(v) }
     }
 
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
@@ -154,6 +162,11 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
                 activity?.let(::applyFullscreen)
                 result.success(null)
             }
+            "sessionActive" -> {
+                sessionActive = call.argument<Boolean>("on") == true
+                activity?.let(::applyEdges)
+                result.success(null)
+            }
             "openUrl" -> {
                 val url = call.argument<String>("url") ?: ""
                 try {
@@ -193,11 +206,56 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         }
     }
 
+    private fun applyEdges(a: Activity) = excludeEdges(a.window.decorView)
+
+    /**
+     * While a session is on stage, a band of each side edge goes to the picture instead of the back gesture,
+     * like iOS deferring its edge gestures, so a drag that starts at the edge (a window, a selection, a
+     * scroll bar) reaches A. The system honours 200dp per edge, so the band is the middle 200dp: back still
+     * works from above and below it, and from the back button. API 29+; nothing to do without gesture insets.
+     */
+    private fun excludeEdges(v: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val insets = ViewCompat.getRootWindowInsets(v)?.getInsets(WindowInsetsCompat.Type.systemGestures())
+        val (w, h) = v.width to v.height
+        if (!sessionActive || insets == null || w == 0 || h == 0) {
+            if (v.systemGestureExclusionRects.isNotEmpty()) v.systemGestureExclusionRects = emptyList()
+            return
+        }
+        val band = minOf(h, (200 * v.resources.displayMetrics.density).toInt())
+        val top = (h - band) / 2
+        val rects = buildList {
+            if (insets.left > 0) add(Rect(0, top, insets.left, top + band))
+            if (insets.right > 0) add(Rect(w - insets.right, top, w, top + band))
+        }
+        if (rects != v.systemGestureExclusionRects) v.systemGestureExclusionRects = rects
+    }
+
     private fun watchNetwork() {
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = changed()
-            override fun onLost(network: Network) = changed()
+            // What tells one Wi-Fi from the next on the same default network (iOS: interfaces and gateways).
+            private var place: List<String>? = null
+
+            override fun onAvailable(network: Network) {
+                place = null
+                changed()
+            }
+
+            override fun onLost(network: Network) {
+                place = null
+                changed()
+            }
+
+            // The first one after onAvailable only records the place; a later different one (another
+            // interface or gateway, a roam the system keeps as one network) is a new path for the hub.
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+                val now = listOf(link.interfaceName ?: "") + link.routes.filter { it.isDefaultRoute }.mapNotNull { it.gateway?.hostAddress }.sorted()
+                val before = place
+                place = now
+                if (before != null && before != now) changed()
+            }
+
             private fun changed() = channel.invokeMethod("pathChanged", null)
         }
         // On the main thread, where the channel must be called.

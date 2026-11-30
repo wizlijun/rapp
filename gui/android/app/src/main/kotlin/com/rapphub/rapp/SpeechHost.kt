@@ -6,6 +6,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -115,18 +116,20 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             return
         }
         val intent = speechIntent()
+        val language = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE) ?: ""
+        log("language $language")
         onDevice(intent) { ok ->
             if (ok) {
                 mode = ON_DEVICE
-                log("on, rule 1 (on-device, Chinese installed)")
+                log("on, rule 1 (on-device, $language installed)")
                 result.success(true)
             } else {
                 default(intent) { ok2 ->
                     if (ok2) {
                         mode = DEFAULT
-                        log("on, rule 2 (default recognizer, Chinese supported)")
+                        log("on, rule 2 (default recognizer, $language supported)")
                     } else {
-                        log("off, rule 4 (no Chinese recognition)")
+                        log("off, rule 4 (no $language recognition)")
                     }
                     result.success(ok2)
                 }
@@ -414,7 +417,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    /** Rule 1: the on-device recognizer exists and has Chinese installed. */
+    /** Rule 1: the on-device recognizer exists and has the intent's language installed. */
     private fun onDevice(intent: Intent, done: (Boolean) -> Unit) {
         val r = try {
             if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
@@ -426,10 +429,11 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             log("on-device recognizer failed: ${e.javaClass.simpleName}")
             return done(false)
         }
-        runCheck(r, intent, "on-device", { s -> s.installedOnDeviceLanguages.any(::isChinese) }, done)
+        val lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE) ?: ""
+        runCheck(r, intent, "on-device", { s -> s.installedOnDeviceLanguages.any { sameLanguage(it, lang) } }, done)
     }
 
-    /** Rule 2: the default recognizer is there and any of its language lists has Chinese. */
+    /** Rule 2: the default recognizer is there and any of its language lists has the intent's language. */
     private fun default(intent: Intent, done: (Boolean) -> Unit) {
         val r = try {
             if (!SpeechRecognizer.isRecognitionAvailable(app)) {
@@ -441,8 +445,9 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             log("default recognizer failed: ${e.javaClass.simpleName}")
             return done(false)
         }
+        val lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE) ?: ""
         runCheck(r, intent, "default", { s ->
-            (s.supportedOnDeviceLanguages + s.onlineLanguages + s.installedOnDeviceLanguages).any(::isChinese)
+            (s.supportedOnDeviceLanguages + s.onlineLanguages + s.installedOnDeviceLanguages).any { sameLanguage(it, lang) }
         }, done)
     }
 
@@ -467,7 +472,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             r.checkRecognitionSupport(intent, app.mainExecutor, object : RecognitionSupportCallback {
                 override fun onSupportResult(s: RecognitionSupport) {
                     val ok = chinese(s)
-                    finish(ok, if (ok) "Chinese found" else "no Chinese (installed=${s.installedOnDeviceLanguages.size}, " +
+                    finish(ok, if (ok) "language found" else "language missing (installed=${s.installedOnDeviceLanguages.size}, " +
                         "on-device=${s.supportedOnDeviceLanguages.size}, online=${s.onlineLanguages.size})")
                 }
 
@@ -495,9 +500,34 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         /** A BCP-47 tag for Chinese: `cmn-...` or `zh-...`, any case. */
         fun isChinese(tag: String): Boolean = tag.lowercase().let { it.startsWith("cmn") || it.startsWith("zh") }
 
+        /** The same spoken language: equal first subtags, with `cmn` and `zh` one language. */
+        fun sameLanguage(a: String, b: String): Boolean {
+            fun base(t: String) = t.lowercase().substringBefore('-').substringBefore('_').let { if (it == "cmn") "zh" else it }
+            return base(a).isNotEmpty() && base(a) == base(b)
+        }
+
+        /**
+         * The language to listen in, as on iOS (Sources/RappSession/SpeechLanguage.swift, chineseFirst): the first
+         * Chinese entry of the system's languages wins (an English UI with Chinese further down is common), else
+         * the first entry, else en-US. Chinese is `cmn-Hans-CN`, or `cmn-Hant-TW` for traditional script or region.
+         */
+        fun speechLanguage(tags: List<String>): String {
+            val chinese = tags.firstOrNull(::isChinese)
+            if (chinese != null) {
+                val t = chinese.lowercase()
+                val hant = t.contains("hant") || (!t.contains("hans") && listOf("-tw", "-hk", "-mo").any { t.endsWith(it) || t.contains("$it-") })
+                return if (hant) "cmn-Hant-TW" else "cmn-Hans-CN"
+            }
+            return tags.firstOrNull { it.isNotEmpty() && it != "und" } ?: "en-US"
+        }
+
+        /** The system's language list (not the app's: it declares no translations). */
+        fun systemLanguages(): List<String> =
+            Resources.getSystem().configuration.locales.let { l -> (0 until l.size()).map { l[it].toLanguageTag() } }
+
         /** The one intent both the support check and the recognition use. */
         fun speechIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "cmn-Hans-CN")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLanguage(systemLanguages()))
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
 
         /** The intent for a press: [speechIntent] plus partials, segments and the hotwords. The silence length is an `Int` (36 refuses a `Long`). */

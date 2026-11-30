@@ -314,7 +314,8 @@ fn read_loop(
         let pong = if let Incoming::Pong(seq) = message { Some(seq) } else { None };
         probe.received(out, pong)?;
         match message {
-            Incoming::Error(reason) => bail!("{reason}"),
+            // Same words as the iOS session layer (EmbeddedSession.swift): the app keys 「拿回来」 and 「远端关闭了 app」 off this prefix.
+            Incoming::Error(reason) => bail!("host says: {reason}"),
             Incoming::Ready(name, _, _) => {
                 ensure!(!ready, "duplicate Ready");
                 ready = true;
