@@ -500,3 +500,145 @@ async fn direct_session_kicked_by_a_password_change_says_so() {
     assert_eq!(closed["reason"], "password changed", "{closed}");
     hub.finish().await;
 }
+
+/// An event name and what an event of that name must be.
+type Want<'a> = (&'a str, &'a dyn Fn(&Value) -> bool);
+
+/// Events until `want` (event name, pred) have all been seen, within `within`; the ones found, in
+/// `want`'s order. Other events are dropped (none may be an error).
+async fn events_until(hub: &mut Hub, within: Duration, want: &[Want<'_>]) -> Vec<Value> {
+    let deadline = tokio::time::Instant::now() + within;
+    let mut found: Vec<Option<Value>> = vec![None; want.len()];
+    while found.iter().any(Option::is_none) {
+        let v = tokio::time::timeout_at(deadline, hub.next())
+            .await
+            .unwrap_or_else(|_| panic!("in time: {:?} of {:?}", found, want.iter().map(|w| w.0).collect::<Vec<_>>()));
+        assert_ne!(v["event"], "error", "{v}");
+        for (i, (ev, pred)) in want.iter().enumerate() {
+            if found[i].is_none() && v["event"] == *ev && pred(&v) {
+                found[i] = Some(v.clone());
+                break;
+            }
+        }
+    }
+    found.into_iter().map(Option::unwrap).collect()
+}
+
+/// Well under the 30 s a watch waits before it asks again, and the presence round of these tests.
+const PROMPTLY: Duration = Duration::from_secs(8);
+const LONG_ROUND: Duration = Duration::from_secs(120);
+
+/// A host reached only through the relay, logged in, with its watches open: A's password changes
+/// and A cuts the relayed streams without a word. The hub asks A once at once, hears it wants its
+/// password, and presence says so without waiting for a round; `login_host` brings it back.
+#[tokio::test]
+async fn relay_host_whose_password_changed_goes_offline_at_once() {
+    let rig = RelayRig::start().await;
+    let a = a_on_relay(&rig, Some(vec!["127.0.0.1:1".into()])).await;
+    let home = tempfile::tempdir().unwrap();
+    hub_relay(home.path(), &rig.addr, &rig.key);
+    let a_fp = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["fp"].clone();
+    let saved = json!([{"id":a.id,"name":"test-a","password":"","lan":[],"fp":a_fp}]);
+    rapp_net::config::write_json(&home.path().join("hosts.json"), &saved).unwrap();
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let r = hub.call(json!({"cmd":"login_host","id":a.id,"password":PASSWORD,"req":1})).await;
+    assert_eq!(r, json!({"event":"logged_in","id":a.id,"name":"test-a","req":1}));
+    hub.finish().await;
+
+    let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), LONG_ROUND);
+    let id = a.id.clone();
+    let on = |v: &Value| v["id"] == id.as_str() && v["online"] == true;
+    let listed = |v: &Value| v["id"] == id.as_str() && v.get("terms").is_some() && v.get("req").is_none();
+    events_until(&mut hub, WAIT, &[("presence", &on), ("terms", &listed)]).await;
+    assert_eq!(set_password(&a, NEW_PASSWORD).await["ok"], true);
+    let off = hub.wait_event("presence", PROMPTLY, |v| v["id"] == id.as_str() && v["online"] == false).await;
+    assert!(off["error"].as_str().unwrap().contains("password required"), "{off}");
+    hub.send(json!({"cmd":"login_host","id":a.id,"password":NEW_PASSWORD,"req":2})).await;
+    let r = answer(&mut hub, 2).await;
+    assert_eq!(r, json!({"event":"logged_in","id":a.id,"name":"test-a","req":2}));
+    let on = hub.wait_event("presence", PROMPTLY, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    assert!(on.get("error").is_none(), "{on}");
+    hub.finish().await;
+}
+
+/// A host reached directly, with an embedded session open: A's password changes and closes the
+/// connection for that reason. Presence says so at once (「对方改了密码」), not at the next round;
+/// `login_host` brings it back.
+#[tokio::test]
+async fn direct_host_kicked_by_a_password_change_goes_offline_at_once() {
+    let (a, key) = keyed_service().await;
+    let home = hub_home(&key);
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD,"req":1})).await;
+    assert_eq!(r["event"], "host_added", "{r}");
+    hub.finish().await;
+
+    let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), LONG_ROUND);
+    let id = a.id.clone();
+    hub.wait_event("presence", WAIT, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    hub.send(json!({"cmd":"open","id":a.id,"app":"com.example.echo","embed":true,"req":"o"})).await;
+    let r = hub.wait_event("opened", WAIT, |v| v["req"] == "o").await;
+    assert_eq!(r["path"], "lan", "{r}");
+    let (sid, port, token) = (r["sid"].clone(), r["port"].as_u64().unwrap(), r["token"].as_str().unwrap().to_string());
+    let _tcp = gui_connect(port, &token, "ping").await;
+    assert_eq!(set_password(&a, NEW_PASSWORD).await["ok"], true);
+    let off = |v: &Value| v["id"] == id.as_str() && v["online"] == false;
+    let closed = |v: &Value| v["sid"] == sid;
+    let got = events_until(&mut hub, PROMPTLY, &[("presence", &off), ("closed", &closed)]).await;
+    assert_eq!(got[0]["error"], "password changed", "{}", got[0]);
+    assert_eq!(got[1]["reason"], "password changed", "{}", got[1]);
+    hub.send(json!({"cmd":"login_host","id":a.id,"password":NEW_PASSWORD,"req":2})).await;
+    let r = answer(&mut hub, 2).await;
+    assert_eq!(r, json!({"event":"logged_in","id":a.id,"name":"test-a","req":2}));
+    let on = hub.wait_event("presence", PROMPTLY, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    assert!(on.get("error").is_none(), "{on}");
+    hub.finish().await;
+}
+
+/// Only an embedded session is open (the host was added after the first presence round, so no
+/// watch runs and no round comes): A's password change still reaches presence at once, through the
+/// session's end. Directly, A said why; through the relay the hub asks A once.
+async fn session_alone_reports_a_password_change(relay: bool) {
+    let rig = RelayRig::start().await;
+    let (a, home, add) = if relay {
+        let a = a_on_relay(&rig, Some(vec!["127.0.0.1:1".into()])).await;
+        let home = tempfile::tempdir().unwrap();
+        hub_relay(home.path(), &rig.addr, &rig.key);
+        let id = a.id.clone();
+        (a, home, id)
+    } else {
+        let (a, key) = keyed_service().await;
+        let home = hub_home(&key);
+        let at = at(&a);
+        (a, home, at)
+    };
+    let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), LONG_ROUND);
+    hub.send(json!({"cmd":"add_host","id":add,"password":PASSWORD,"req":1})).await;
+    assert_eq!(answer(&mut hub, 1).await["event"], "host_added");
+    hub.send(json!({"cmd":"open","id":a.id,"app":"com.example.echo","embed":true,"req":"o"})).await;
+    let r = hub.wait_event("opened", WAIT, |v| v["req"] == "o").await;
+    assert_eq!(r["path"], if relay { "relay" } else { "lan" }, "{r}");
+    let (sid, port, token) = (r["sid"].clone(), r["port"].as_u64().unwrap(), r["token"].as_str().unwrap().to_string());
+    let _tcp = gui_connect(port, &token, "ping").await;
+    assert_eq!(set_password(&a, NEW_PASSWORD).await["ok"], true);
+    let id = a.id.clone();
+    let off = |v: &Value| v["id"] == id.as_str() && v["online"] == false;
+    let closed = |v: &Value| v["sid"] == sid;
+    let got = events_until(&mut hub, PROMPTLY, &[("presence", &off), ("closed", &closed)]).await;
+    let (why, reason) = if relay { ("password required", "connection closed") } else { ("password changed", "password changed") };
+    assert_eq!((&got[0]["error"], &got[1]["reason"]), (&json!(why), &json!(reason)), "{got:?}");
+    hub.send(json!({"cmd":"login_host","id":a.id,"password":NEW_PASSWORD,"req":2})).await;
+    assert_eq!(answer(&mut hub, 2).await["event"], "logged_in");
+    hub.wait_event("presence", PROMPTLY, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    hub.finish().await;
+}
+
+#[tokio::test]
+async fn direct_session_alone_reports_a_password_change_at_once() {
+    session_alone_reports_a_password_change(false).await;
+}
+
+#[tokio::test]
+async fn relayed_session_alone_reports_a_password_change_at_once() {
+    session_alone_reports_a_password_change(true).await;
+}

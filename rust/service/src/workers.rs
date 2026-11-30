@@ -166,7 +166,7 @@ pub(crate) fn os_from(target: &str, omarchy: bool) -> &'static str {
 }
 
 fn client_only_linux(state: &State) -> bool {
-    cfg!(target_os = "linux") && host_bin(state).is_err()
+    cfg!(target_os = "linux") && state.prelogin_spawner.is_none() && host_bin(state).is_err()
 }
 
 /// A `rapp-host` command with the desktop session's environment.

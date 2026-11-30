@@ -192,10 +192,14 @@ pub(crate) fn stop_gone(hub: &Hub, hosts: &[Host]) {
 /// lines in hub.log.
 async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
     let id = host.id.as_str();
-    let mut listed = false;
-    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed)).await;
+    let (mut listed, mut path) = (false, "");
+    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed, &mut path)).await;
     if hub.hosts.get(id).is_none() {
         return; // removed meanwhile: nothing more about it
+    }
+    if !path.is_empty() {
+        // The stream was up: A may have cut it for a password change.
+        hub.stream_ended(id, path, &e);
     }
     let error = format!("{e:#}");
     let next = after_end(&error);
@@ -211,8 +215,9 @@ async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
 }
 
 /// Emits every list on the watch until it ends, setting `listed` at the first; only ever returns how it ended.
-async fn follow(hub: &Hub, host: &Host, listed: &mut bool) -> Result<std::convert::Infallible> {
-    let (mut s, mut r, _) = hub.request(host, &Op::WatchTerms).await?;
+async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static str) -> Result<std::convert::Infallible> {
+    let (mut s, mut r, went) = hub.request(host, &Op::WatchTerms).await?;
+    *path = went;
     loop {
         *listed = true;
         hub.emit(json!({"event":"terms","id":host.id,"terms":r["terms"],"hosts":r["hosts"]}), &None).await;

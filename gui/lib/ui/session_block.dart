@@ -174,7 +174,8 @@ class _LabelDialogState extends State<LabelDialog> {
 
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
 /// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
-/// that is not open here. With [labels] a right-click or a long-press opens the label menu.
+/// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
+/// 不锁屏). With [labels] a right-click or a long-press opens the label menu.
 class SessionCard extends StatelessWidget {
   const SessionCard({
     super.key,
@@ -189,6 +190,7 @@ class SessionCard extends StatelessWidget {
     this.dashed = false,
     this.leading,
     this.trailing,
+    this.middle,
     this.onTap,
     this.labels,
     this.backdrop,
@@ -209,6 +211,7 @@ class SessionCard extends StatelessWidget {
   /// In place of the lamp (the 正在被接入 card's sign).
   final Widget? leading;
   final Widget? trailing;
+  final Widget? middle;
   final VoidCallback? onTap;
   final LabelEdit? labels;
   final Decoration? backdrop;
@@ -269,6 +272,7 @@ class SessionCard extends StatelessWidget {
                   ),
                 ),
               ),
+              ?middle,
               ?trailing,
             ],
           ),
@@ -318,9 +322,13 @@ class SessionBlock extends StatelessWidget {
     this.keyPrefix = 'block',
     this.showDevice = false,
     this.grow = false,
+    this.middle,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// Between the text and the verb ([SessionCard.middle]): the 桌面 card's 不锁屏.
+  final Widget? middle;
 
   /// The card is at least its usual height and grows with the text (the phone's lists at a big text size), where
   /// it is otherwise fixed. The title then wraps too.
@@ -464,6 +472,7 @@ class SessionBlock extends StatelessWidget {
         backdrop: standby == null ? rowBackdrop(entry.lamp, t) : null,
         border: standby == null ? rowBorder(entry.lamp, t, selected: selected) : null,
         titleColor: canAct ? null : t.muted,
+        middle: middle,
         trailing: verb == null || !canAct
             ? null
             : Padding(
@@ -496,6 +505,7 @@ class FavoriteBlock extends StatelessWidget {
     required this.onTap,
     this.keyPrefix = 'ov-favorite',
     this.device,
+    this.middle,
   });
   final AppRef favorite;
   final String label, verb;
@@ -504,6 +514,9 @@ class FavoriteBlock extends StatelessWidget {
   /// Its key: `<keyPrefix>-<key>`.
   final String keyPrefix;
   final String? device;
+
+  /// Between the name and the verb: the 常用 桌面's 不锁屏. It keeps its own semantics; the rest is the button's.
+  final Widget? middle;
 
   @override
   Widget build(BuildContext context) {
@@ -517,7 +530,8 @@ class FavoriteBlock extends StatelessWidget {
         button: true,
         enabled: onTap != null,
         label: '常用 $label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
-        excludeSemantics: true,
+        excludeSemantics: middle == null,
+        container: true,
         onTap: onTap,
         child: Material(
           type: MaterialType.transparency,
@@ -530,10 +544,11 @@ class FavoriteBlock extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Row(
                   children: [
-                    const StatusLamp(Lamp.notOpened),
+                    const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Column(
+                      child: ExcludeSemantics(
+                        child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -545,9 +560,11 @@ class FavoriteBlock extends StatelessWidget {
                           ),
                           if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ],
+                        ),
                       ),
                     ),
-                    if (onTap != null) Text(verb, style: small),
+                    ?middle,
+                    if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
                   ],
                 ),
               ),

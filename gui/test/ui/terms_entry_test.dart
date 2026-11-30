@@ -104,7 +104,7 @@ void main() {
             .bundle,
         'com.googlecode.iterm2');
     final fallback = termsTarget(mode: 'pixels', list: const TermList('d'), apps: const []) as OpenPixels;
-    expect((fallback.bundle, fallback.name), ('com.apple.Terminal', 'Terminal'));
+    expect((fallback.bundle, fallback.name), ('com.apple.Terminal', 'Terminal（GUI）'));
   });
 
   test('pixels mode ignores text terminals', () {

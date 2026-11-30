@@ -56,10 +56,14 @@ fn ended_event(id: &str, next: &Next, error: &str) -> Value {
 /// One watch: each table it brings is a `labels` event. Quiet, as the terminal watch is.
 async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
     let id = host.id.as_str();
-    let mut listed = false;
-    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed)).await;
+    let (mut listed, mut path) = (false, "");
+    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut listed, &mut path)).await;
     if hub.hosts.get(id).is_none() {
         return;
+    }
+    if !path.is_empty() {
+        // The stream was up: A may have cut it for a password change.
+        hub.stream_ended(id, path, &e);
     }
     let error = format!("{e:#}");
     // Labels are never off: an `off` answer would be an odd device, retried like any failure.
@@ -72,8 +76,9 @@ async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
     hub.emit(event, &None).await;
 }
 
-async fn follow(hub: &Hub, host: &Host, listed: &mut bool) -> Result<std::convert::Infallible> {
-    let (mut s, mut r, _) = hub.request(host, &Op::WatchLabels).await?;
+async fn follow(hub: &Hub, host: &Host, listed: &mut bool, path: &mut &'static str) -> Result<std::convert::Infallible> {
+    let (mut s, mut r, went) = hub.request(host, &Op::WatchLabels).await?;
+    *path = went;
     let mut first = true;
     loop {
         *listed = true;

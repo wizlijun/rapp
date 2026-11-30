@@ -93,8 +93,8 @@ void main() {
       expect(icon.size, keyGlyphSize);
       expect(find.bySemanticsLabel(label), findsOneWidget);
     }
-    expect(keyGlyphStroke, 2.8);
-    expect(keyGlyphSize, 23);
+    expect(keyGlyphStroke, 2.6);
+    expect(keyGlyphSize, 17);
   });
 
   test('the lone control key reads Ctrl; the ⌃C-style chords keep their symbol', () {

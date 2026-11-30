@@ -236,7 +236,11 @@ class MainState extends ChangeNotifier {
             (!caps.speechReady
                 ? null
                 : caps.speechWorker
-                    ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                    // Ask the target platform here too: a test on a Linux host targets Android
+                    // by default and must not instantiate LinuxSpeechChannel / windowManager.
+                    ? (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows
+                        ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                        : null)
                     // The system recogniser's channel exists only in the iOS/macOS runner (Android's
                     // voice is handed in). Ask the target platform, as before caps: a test on a Mac
                     // host targets Android and has no binding for the channel's handler.
@@ -1885,7 +1889,7 @@ class MainState extends ChangeNotifier {
   /// What [app] on [device] is called wherever it is listed: its label's title, else [fallback] (spec §7.6).
   String titleOf(String device, String app, String fallback) {
     final t = labelFor(device, app)?.title;
-    return t == null || t.isEmpty ? fallback : t;
+    return t == null || t.isEmpty ? guiAppName(app, fallback) : t;
   }
 
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.
