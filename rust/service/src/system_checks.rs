@@ -38,6 +38,8 @@ pub fn compute(runner: &dyn Runner, daemon: Option<&Value>) -> Value {
     json!({
         "filevault": filevault,
         "daemon": daemon.is_some(),
+        // No owner yet: there is no data root to read, so `data_readable` is not a warning.
+        "owner": daemon.is_some_and(|d| d["owner"].is_object()),
         "data_readable": daemon.is_some_and(|d| d["data_readable"] == true),
         "autorestart": autorestart,
     })
@@ -102,14 +104,14 @@ mod tests {
         let r = FakeRunner::new()
             .on(FDESETUP, |_| Out::ok("FileVault is On.\n"))
             .on(PMSET, |_| Out::ok(PMSET_OFF));
-        let d = json!({"ok": true, "data_readable": false});
+        let d = json!({"ok": true, "owner": {"uid": 501, "name": "a"}, "data_readable": false});
         assert_eq!(
             compute(&r, Some(&d)),
-            json!({"filevault": true, "daemon": true, "data_readable": false, "autorestart": false})
+            json!({"filevault": true, "daemon": true, "owner": true, "data_readable": false, "autorestart": false})
         );
         assert_eq!(
             compute(&r, None),
-            json!({"filevault": true, "daemon": false, "data_readable": false, "autorestart": false})
+            json!({"filevault": true, "daemon": false, "owner": false, "data_readable": false, "autorestart": false})
         );
     }
 
@@ -118,14 +120,14 @@ mod tests {
         let r = FakeRunner::new()
             .on(FDESETUP, |_| Out::ok("FileVault is Off.\n"))
             .on(PMSET, |_| Out::ok(PMSET_DESKTOP));
-        let d = json!({"ok": true, "data_readable": true});
+        let d = json!({"ok": true, "owner": {"uid": 501, "name": "a"}, "data_readable": true});
         assert_eq!(
             compute(&r, Some(&d)),
-            json!({"filevault": false, "daemon": true, "data_readable": true, "autorestart": true})
+            json!({"filevault": false, "daemon": true, "owner": true, "data_readable": true, "autorestart": true})
         );
         // Neither program runs (or fails), and a laptop has no autorestart setting: no warnings.
         let none = FakeRunner::new();
-        let good = json!({"filevault": false, "daemon": true, "data_readable": true, "autorestart": true});
+        let good = json!({"filevault": false, "daemon": true, "owner": true, "data_readable": true, "autorestart": true});
         assert_eq!(compute(&none, Some(&d)), good);
         let failing = FakeRunner::new()
             .on(FDESETUP, |_| Out::fail(1, "FileVault is On."))
@@ -134,6 +136,15 @@ mod tests {
         // A daemon refusing status counts as not answering.
         let refused = json!({"ok": false, "error": "x"});
         assert_eq!(compute(&none, Some(&refused))["daemon"], false);
+    }
+
+    /// F10: no owner yet (`owner: null`) → `owner: false`, so the app does not blame the data root.
+    #[test]
+    fn compute_reports_no_owner() {
+        let d = json!({"ok": true, "owner": null, "data_readable": false});
+        let c = compute(&FakeRunner::new(), Some(&d));
+        assert_eq!(c["owner"], false);
+        assert_eq!(c["daemon"], true);
     }
 
     #[test]

@@ -53,7 +53,8 @@ List<String> systemCheckLines(Map<String, bool>? c) {
   return [
     if (c['filevault'] == true) 'FileVault 开着：重启后要先在这台 Mac 上解锁磁盘，远程连不上',
     if (!daemonUp) '后台服务没在运行：到 系统设置 → 通用 → 登录项 里打开 rApp',
-    if (daemonUp && c['data_readable'] == false) '数据放的位置开机后读不到：没登录时连不上这台 Mac',
+    // No owner yet means no data root to read (older services leave `owner` out: still shown).
+    if (daemonUp && c['owner'] != false && c['data_readable'] == false) '数据放的位置开机后读不到：没登录时连不上这台 Mac',
     if (c['autorestart'] == false) '停电后不会自动开机：可以在 系统设置 → 能源 里打开',
   ];
 }

@@ -154,6 +154,15 @@ void main() {
       expect(find.text(daemon), findsNothing);
     });
 
+    testWidgets('no owner yet: no data root line', (tester) async {
+      final c = checks(dr: false);
+      (c['system_checks'] as Map<String, Object>)['owner'] = false;
+      svc = FakeService('tok')..extraStatus = c;
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(data), findsNothing);
+      expect(find.text(daemon), findsNothing);
+    });
+
     testWidgets('daemon down: its line only, the data root is unknown then', (tester) async {
       svc = FakeService('tok')..extraStatus = checks(d: false, dr: false);
       await pump(tester, platform: TargetPlatform.macOS);
