@@ -1,5 +1,5 @@
 // Adapted from voicekey (https://github.com/J3n5en/voicekey), src/android/app/src/main/java/j3/voicekey/WtOffline.kt at commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License, Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
-// Changed: no Compose state or progress; one `start` with a done callback; the .part file is deleted on every path; unpacks into filesDir/wx-asr.
+// Changed: no Compose state or progress; one `start` with a done callback; the .part file and unpack's .tmp dir are deleted on every failure path; a body longer than SIZE fails; unpacks into filesDir/wx-asr.
 package com.rapphub.rapp
 
 import android.content.Context
@@ -15,6 +15,12 @@ import kotlin.concurrent.thread
 object WxDownload {
     private val running = AtomicBoolean(false)
 
+    /** Whether a download is in progress. */
+    val busy: Boolean get() = running.get()
+
+    /** The pack's size in bytes, from `WxNative.info()`; throws if the library cannot answer. */
+    fun size(): Long = WxNative.info().split("\n")[1].trim().toLong()
+
     /**
      * Starts the download on its own thread; false when one is running already. [done] runs on that thread with
      * null on success, else the reason. No resume: a failed download starts over next time.
@@ -29,10 +35,18 @@ object WxDownload {
         return true
     }
 
+    /** Deletes what a failed or killed download leaves: the `.part` file and unpack's `.tmp` dir. */
+    fun clean(app: Context) {
+        File(app.filesDir, SpeechHostWx.PART).delete()
+        File(app.filesDir, SpeechHostWx.TMP).deleteRecursively()
+    }
+
     private fun install(app: Context) {
-        val (url, size, md5) = WxNative.info().split("\n")
+        val (url, sizeText, md5) = WxNative.info().split("\n")
+        val size = sizeText.trim().toLong()
         Log.i("rapp", "voice wx: downloading $size bytes")
         val part = File(app.filesDir, SpeechHostWx.PART)
+        var ok = false
         try {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 15_000
@@ -43,9 +57,12 @@ object WxDownload {
                 c.inputStream.use { input ->
                     part.outputStream().use { out ->
                         val buf = ByteArray(1 shl 16)
+                        var total = 0L
                         while (true) {
                             val k = input.read(buf)
                             if (k < 0) break
+                            total += k
+                            if (total > size) error("more than $size bytes")
                             out.write(buf, 0, k)
                             md.update(buf, 0, k)
                         }
@@ -57,8 +74,11 @@ object WxDownload {
             }
             val err = WxNative.unpack(part.path, File(app.filesDir, SpeechHostWx.DIR).path)
             if (err != null) error("unpack: $err")
+            ok = true
         } finally {
             part.delete()
+            // unpack renames .tmp to the model dir on success; anything left is a failure's.
+            if (!ok) File(app.filesDir, SpeechHostWx.TMP).deleteRecursively()
         }
     }
 }

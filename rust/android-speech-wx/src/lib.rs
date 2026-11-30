@@ -110,8 +110,18 @@ fn string(env: &mut JNIEnv, s: &JString) -> Option<String> {
     env.get_string(s).ok().map(Into::into)
 }
 
-fn jstring_or_null(env: &mut JNIEnv, s: &str) -> jstring {
-    env.new_string(s).map(|v| v.into_raw()).unwrap_or(std::ptr::null_mut())
+/// `s` as a Java string. When that fails, null goes back with a Java exception pending (the one `new_string`
+/// raised, else a RuntimeException): `prepare` and `unpack` read null as success, so a bare null would lie.
+fn jstring_or_throw(env: &mut JNIEnv, s: &str) -> jstring {
+    match env.new_string(s) {
+        Ok(v) => v.into_raw(),
+        Err(_) => {
+            if !env.exception_check().unwrap_or(false) {
+                let _ = env.throw_new("java/lang/RuntimeException", "rapp_speech_wx: cannot make a Java string");
+            }
+            std::ptr::null_mut()
+        }
+    }
 }
 
 #[no_mangle]
@@ -120,7 +130,7 @@ pub extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
     JNI_VERSION_1_6
 }
 
-/// Loads the model (cached); null on success, the reason otherwise.
+/// Loads the model (cached); null on success, the reason otherwise (or a thrown exception, see `jstring_or_throw`).
 #[no_mangle]
 pub extern "system" fn Java_com_rapphub_rapp_WxNative_prepare(mut env: JNIEnv, _: JClass, dir: JString) -> jstring {
     let r = catch_unwind(AssertUnwindSafe(|| match string(&mut env, &dir) {
@@ -128,7 +138,7 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_prepare(mut env: JNIEnv, _
         None => Some("bad argument".to_string()),
     }));
     match r.unwrap_or_else(|_| Some("panic".to_string())) {
-        Some(reason) => jstring_or_null(&mut env, &reason),
+        Some(reason) => jstring_or_throw(&mut env, &reason),
         None => std::ptr::null_mut(),
     }
 }
@@ -201,7 +211,7 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_ready(mut env: JNIEnv, _: 
     if ok { JNI_TRUE } else { JNI_FALSE }
 }
 
-/// Unpacks the speech pack into `dir`; null on success, the reason otherwise.
+/// Unpacks the speech pack into `dir`; null on success, the reason otherwise (or a thrown exception).
 #[no_mangle]
 pub extern "system" fn Java_com_rapphub_rapp_WxNative_unpack(mut env: JNIEnv, _: JClass, apk: JString, dir: JString) -> jstring {
     let r = catch_unwind(AssertUnwindSafe(|| match (string(&mut env, &apk), string(&mut env, &dir)) {
@@ -209,7 +219,7 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_unpack(mut env: JNIEnv, _:
         _ => Some("bad argument".to_string()),
     }));
     match r.unwrap_or_else(|_| Some("panic".to_string())) {
-        Some(reason) => jstring_or_null(&mut env, &reason),
+        Some(reason) => jstring_or_throw(&mut env, &reason),
         None => std::ptr::null_mut(),
     }
 }
@@ -218,7 +228,7 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_unpack(mut env: JNIEnv, _:
 #[no_mangle]
 pub extern "system" fn Java_com_rapphub_rapp_WxNative_info(mut env: JNIEnv, _: JClass) -> jstring {
     let s = format!("{}\n{}\n{}", pack::URL, pack::SIZE, pack::MD5);
-    jstring_or_null(&mut env, &s)
+    jstring_or_throw(&mut env, &s)
 }
 
 #[cfg(test)]

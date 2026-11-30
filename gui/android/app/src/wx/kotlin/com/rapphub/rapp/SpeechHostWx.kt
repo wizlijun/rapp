@@ -52,6 +52,9 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     /** The last download or load failed and no retry has started: the next press retries and says `unavailable`. */
     private var failed = false
 
+    /** The last space check before a download found too little room ([DISK_SHORT]); every press checks again. */
+    private var diskShort = false
+
     /** The press in progress, if any. Every callback checks it is still this one ([live]). */
     private var cur: Press? = null
     private var gen = 0
@@ -120,13 +123,29 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
 
     private fun engine(result: MethodChannel.Result) {
         check()
-        if (blocked == null && WxNative.ready(dir)) load()
+        // What a download killed with the app (or a failed one) left behind; nothing is downloading at launch.
+        if (!downloading && !WxDownload.busy) WxDownload.clean(app)
+        if (blocked == null) {
+            if (WxNative.ready(dir)) load() else roomShort()
+        }
         result.success(mapOf(
             "name" to "wx",
             "final_wait_ms" to FINAL_WAIT_MS,
             "denied" to DENIED,
-            "unavailable" to (blocked ?: NOT_READY),
+            "unavailable" to (blocked ?: if (diskShort) DISK_SHORT else NOT_READY),
         ))
+    }
+
+    /**
+     * Whether filesDir has less than 3 × the pack's size free: the .part file, unpack's copy of the inner zip and
+     * the unpacked model are all on disk at once. Sets [diskShort]. A failed size lookup does not block the download.
+     */
+    private fun roomShort(): Boolean {
+        val need = try { 3 * WxDownload.size() } catch (t: Throwable) { log("size lookup failed: $t"); 0L }
+        val usable = app.filesDir.usableSpace
+        diskShort = usable < need
+        if (diskShort) log("disk short $usable < $need")
+        return diskShort
     }
 
     /** The model download, once at a time; on success the model is loaded. A failure is retried by the next press. */
@@ -159,6 +178,11 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         val t0 = SystemClock.uptimeMillis()
         loader.execute {
             val err = try { WxNative.prepare(dir) } catch (t: Throwable) { t.toString() }
+            if (err != null && WxNative.ready(dir)) {
+                // The files are there and do not load: they never will. Gone, the next press downloads them again.
+                File(dir).deleteRecursively()
+                log("model dropped after load failure")
+            }
             main.post {
                 loading = false
                 if (err == null) {
@@ -262,6 +286,12 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
             return
         }
         val ready = WxNative.ready(dir)
+        if (!ready && roomShort()) {
+            // No download: it would fail on a full disk and leave ~100 MB behind. The next press checks again.
+            log("start: disk short, reply unavailable")
+            result.success("unavailable")
+            return
+        }
         if (failed && !loading) {
             // This press says what went wrong; the retry it starts serves the next one.
             if (ready) load() else download()
@@ -394,11 +424,15 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     companion object {
         const val DIR = "wx-asr"
         const val PART = "wx-asr.part"
+
+        /** unpack's work dir next to [DIR] (rust/speech-wx pack.rs: `dir.with_extension("tmp")`). */
+        const val TMP = "wx-asr.tmp"
         const val FINAL_GRACE_MS = 5_000L
         const val FINAL_WAIT_MS = 5100
         const val DENIED = "需要麦克风权限"
         const val NO_DOTPROD = "这台手机跑不了离线语音模型"
         const val LIB_FAILED = "离线语音模型加载失败"
         const val NOT_READY = "离线语音模型没准备好，连上网再按一次"
+        const val DISK_SHORT = "手机空间不够，离线语音模型要约 300 MB"
     }
 }

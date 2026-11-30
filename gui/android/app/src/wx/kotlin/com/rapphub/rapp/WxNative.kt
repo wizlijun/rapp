@@ -25,7 +25,7 @@ object WxNative {
         fun onEvent(kind: Int, text: String)
     }
 
-    /** Loads the model in [dir] (cached per dir); null on success, else the reason. Blocks. */
+    /** Loads the model in [dir] (cached per dir); null on success, else the reason; throws if the reason cannot be returned. Blocks. */
     @JvmStatic external fun prepare(dir: String): String?
 
     /** Starts one recognition; 0 on failure. */
@@ -43,9 +43,9 @@ object WxNative {
     /** Whether [dir] is there (unpacking renames it in whole). */
     @JvmStatic external fun ready(dir: String): Boolean
 
-    /** Unpacks the downloaded speech pack [apk] into [dir]; null on success, else the reason. */
+    /** Unpacks the downloaded speech pack [apk] into [dir]; null on success, else the reason; throws if the reason cannot be returned. */
     @JvmStatic external fun unpack(apk: String, dir: String): String?
 
-    /** URL, size in bytes and MD5, one per line. */
+    /** URL, size in bytes and MD5, one per line; throws if the string cannot be made. */
     @JvmStatic external fun info(): String
 }
