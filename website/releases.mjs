@@ -2,7 +2,7 @@ export const REPOSITORY = 'wizlijun/rapp';
 const rules = {
   macos: { preferred: /^rapp-\d[^/]*\.pkg$/i, alternate: /^rapp-.*macos-arm64\.zip$/i },
   linux: { preferred: /^rapp-omarchy-.*-x86_64\.pkg\.tar\.zst$/i, alternate: /^rapp-.*omarchy-x86_64\.tar\.gz$/i },
-  windows: { preferred: /^rapp-.*(?:windows|win32|win64).*(?:\.exe|\.msi)$/i },
+  windows: { preferred: /^rapp-.*-windows-x64-setup\.exe$/i },
   android: { preferred: /^rapp-.*-android-arm64\.apk$/i },
 };
 export const PLATFORMS = ['macos', 'linux', 'windows', 'android'];
