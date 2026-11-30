@@ -40,7 +40,7 @@ pub fn front() -> Front {
 }
 
 /// [`Front`] for the terminal app `bundle`, putting up its prompt when macOS would ask. Off macOS [`Front::Go`].
-pub fn front_of(bundle: &str) -> Front {
+pub fn front_of(bundle: &'static str) -> Front {
     #[cfg(target_os = "macos")]
     {
         mac::front_of(bundle)
@@ -216,23 +216,14 @@ mod mac {
         !ask.is_empty() && prompt(ask)
     }
 
-    pub fn front_of(bundle: &str) -> Front {
+    pub fn front_of(bundle: &'static str) -> Front {
         if PROMPTING.load(Ordering::SeqCst) {
             return Front::Ask;
         }
         match front_verdict(determine(bundle, false)) {
             // macOS refused without asking: as good as no.
-            Front::Ask if !prompt(vec![static_bundle(bundle)]) => Front::Denied,
+            Front::Ask if !prompt(vec![bundle]) => Front::Denied,
             v => v,
-        }
-    }
-
-    /// `prompt` takes `'static` bundle ids; the ones asked about are the known constants.
-    fn static_bundle(bundle: &str) -> &'static str {
-        if bundle == super::super::launch::GHOSTTY_BUNDLE {
-            super::super::launch::GHOSTTY_BUNDLE
-        } else {
-            TERMINAL
         }
     }
 
