@@ -2,6 +2,35 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/latest.json",
+        "name": "latest.json",
+        "size": 1127
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/rapp-0.15.79-android-arm64.apk",
+        "name": "rapp-0.15.79-android-arm64.apk",
+        "size": 30619959
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/rapp-0.15.79-macos-arm64.zip",
+        "name": "rapp-0.15.79-macos-arm64.zip",
+        "size": 26746364
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/rapp-0.15.79.pkg",
+        "name": "rapp-0.15.79.pkg",
+        "size": 26720981
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.79",
+    "prerelease": false,
+    "published_at": "2026-11-30T01:00:35Z",
+    "tag_name": "v0.15.79"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.78/latest.json",
         "name": "latest.json",
         "size": 1130
