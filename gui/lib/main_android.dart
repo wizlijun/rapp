@@ -1,12 +1,14 @@
 // Android entry: the shared body is main_mobile.dart; this file holds only what is Android's own. The session
 // pictures come from the Rust worker in librapp_android.so (the same hub library), the clipboard is text only.
 import 'package:flutter/widgets.dart';
+import 'package:rapp_rime/rapp_rime.dart';
 
 import 'android_channel.dart';
 import 'android_update.dart';
 import 'android_voice.dart';
 import 'embed/android_session_host.dart';
 import 'embed/local_ime.dart';
+import 'embed/rime_glue.dart';
 import 'embed/session_ffi.dart';
 import 'embed/voice_input.dart';
 import 'embed/worker_session_port.dart';
@@ -42,7 +44,9 @@ Future<void> mainAndroid() async {
       final p = WorkerSessionPort(FfiSessionLinks(_lib), AndroidSessionHost(root, channel), sink: frames);
       return (p, Duration(milliseconds: await p.init()));
     },
-    localIme: const NoLocalIme(),
+    // The writing panel turns the built-in Rime to Chinese, as on iOS (spec: Android built-in IME §5.8).
+    localIme: RimeLocalIme(RappRime.instance),
+    rime: RimeGlue.new,
     localOs: () {
       final v = WidgetsBinding.instance.platformDispatcher.views.first;
       return localDeviceOs(os: 'android', shortestSide: v.physicalSize.shortestSide / v.devicePixelRatio);

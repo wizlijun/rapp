@@ -1,4 +1,4 @@
-// The app's side of the built-in input method (iOS, hardware keyboard). rapp_rime knows nothing of prefs,
+// The app's side of the built-in input method (iOS and Android, hardware keyboard). rapp_rime knows nothing of prefs,
 // profiles or sessions; this file is the one place that tells it what they say:
 // - 全局设置's 实体键盘用内置输入法 and 词库 (UiPrefs) → enabled, dictionary;
 // - the session on the stage → 「内」/「系」, from its app profile's `rime`;

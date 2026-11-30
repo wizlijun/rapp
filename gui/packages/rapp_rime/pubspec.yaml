@@ -1,5 +1,5 @@
 name: rapp_rime
-description: "Built-in Rime (librime + 雾凇) input method for rapp on iOS/iPadOS."
+description: "Built-in Rime (librime + 雾凇) input method for rapp on iOS/iPadOS and Android, for hardware keyboards."
 publish_to: none
 version: 0.0.1
 
@@ -19,4 +19,7 @@ flutter:
   plugin:
     platforms:
       ios:
+        pluginClass: RappRimePlugin
+      android:
+        package: com.rapphub.rapp_rime
         pluginClass: RappRimePlugin

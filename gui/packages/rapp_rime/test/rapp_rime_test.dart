@@ -52,12 +52,53 @@ void main() {
     expect(calls.map((c) => c.method), ['configure', 'configure']);
   });
 
-  test('configure does not touch the channel off iOS', () async {
+  test('configure does not touch the channel off iOS and Android', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     configure();
     await Future<void>.delayed(Duration.zero);
     expect(calls, isEmpty);
     expect(rime.enabled, true);
+  });
+
+  test('configure reaches the channel on Android', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    configure();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.map((c) => c.method), ['configure']);
+  });
+
+  test('typeLetters activates with the letters in one active {on, typed}, and gives back what native leaves', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'active' && call.arguments['typed'] == 'ab' ? '' : null;
+    });
+    final a = Object();
+    configure();
+    rime.attach(a, (_) {});
+    calls.clear();
+    expect(await rime.typeLetters(a, 'ab'), '');
+    expect(calls.single.arguments, {'on': true, 'typed': 'ab'});
+    // No answer (iOS, or no plugin): everything is the editor's.
+    expect(await rime.typeLetters(a, 'n'), 'n');
+  });
+
+  test('typeLetters gives everything back with the switch off or to a non-owner', () async {
+    final a = Object(), b = Object();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return '';
+    });
+    configure(enabled: false);
+    rime.attach(a, (_) {});
+    calls.clear();
+    expect(await rime.typeLetters(a, 'n'), 'n', reason: 'switch off');
+    expect(calls.single.arguments, {'on': false, 'typed': 'n'});
+    configure();
+    rime.attach(b, (_) {});
+    calls.clear();
+    expect(await rime.typeLetters(a, 'n'), 'n', reason: 'not the owner');
+    expect(calls, isEmpty);
   });
 
   test('setActive sends active {on}', () async {

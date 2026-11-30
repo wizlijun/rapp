@@ -113,6 +113,13 @@ abstract class SelectionEditor {
   set selection(TextSelection value);
 }
 
+/// Editors whose built-in input method takes type-to-compose letters (Android, hardware keyboard).
+abstract class LetterEditor {
+  /// Letters typed on the picture before the field had the caret, in order: into the built-in input method once
+  /// it has the caret, as if typed there; as plain text at the caret when that input method is not in use.
+  void typeLetters(String text);
+}
+
 /// Editors that can relinquish input synchronously during native-window handoff.
 abstract class HandoffEditor {
   void setHandoff(bool active);

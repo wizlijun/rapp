@@ -451,9 +451,18 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                 state: state,
                                 // 版本升级 and 数据目录 sit in 全局设置, not on 本机 (no service on iOS: neither; the
                                 // built-in input method's 词库, 重新部署 and status instead, while its switch is on:
-                                // none at all leaves no gap under the switch; Android: its own 版本与升级, spec §13.2).
+                                // none at all leaves no gap under the switch; Android: its own 版本与升级, spec §13.2,
+                                // then the built-in input method's, as on iOS).
                                 settings: widget.androidUpdate != null
-                                    ? AndroidUpdateSection(update: widget.androidUpdate!)
+                                    ? (widget.rime == null || !state.prefs.rimeEnabled
+                                        ? AndroidUpdateSection(update: widget.androidUpdate!)
+                                        : Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                              AndroidUpdateSection(update: widget.androidUpdate!),
+                                              RimeSettingsSection(glue: widget.rime!),
+                                            ],
+                                          ))
                                     : !caps.hasService || widget.monitor == null
                                     ? (widget.rime == null || !state.prefs.rimeEnabled
                                         ? null

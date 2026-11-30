@@ -16,6 +16,12 @@ abstract class RimeLink implements Listenable {
   void attach(Object owner, void Function(RimeUpdate) onUpdate);
   void detach(Object owner);
   Future<void> setActive(Object owner, bool on);
+
+  /// [setActive] (owner, true) with the letters type-to-compose typed before the editor had the caret (Android),
+  /// in one step: they reach the engine before any key typed after it. Answers what is left for the editor to
+  /// insert as plain text: all of [text] when the engine cannot take it (not the owner, switch off, not ready,
+  /// no plugin), never part of it.
+  Future<String> typeLetters(Object owner, String text);
   Future<void> select(int index);
   Future<void> page(bool next);
 
@@ -24,7 +30,7 @@ abstract class RimeLink implements Listenable {
   Future<void> clear();
   void toggleBuiltin();
 
-  /// Sets the engine's ascii_mode (iOS only; a no-op elsewhere).
+  /// Sets the engine's ascii_mode (iOS and Android; a no-op elsewhere).
   Future<void> setAscii(bool on);
 }
 
@@ -55,10 +61,11 @@ class RappRime extends ChangeNotifier implements RimeLink {
   @override
   bool get ascii => _ascii;
 
-  bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
+  /// The platforms with a native side: iOS and Android.
+  bool get _native => defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
 
   Future<T?> _invoke<T>(String method, [Object? args]) async {
-    if (!_ios) return null;
+    if (!_native) return null;
     try {
       return await _channel.invokeMethod<T>(method, args);
     } on MissingPluginException {
@@ -103,7 +110,7 @@ class RappRime extends ChangeNotifier implements RimeLink {
     _enabled = enabled;
     _builtin = builtin;
     _onBuiltin = onBuiltin;
-    if (!_ios) return;
+    if (!_native) return;
     final key = '$enabled/${dictionary.name}';
     if (key != _sentConfigure) {
       _sentConfigure = key;
@@ -192,12 +199,23 @@ class RappRime extends ChangeNotifier implements RimeLink {
   }
 
   @override
+  Future<String> typeLetters(Object owner, String text) async {
+    if (!identical(owner, _owner)) return text;
+    _on = true;
+    final on = _enabled && _builtin;
+    if (on) _watchClicks();
+    // Only Android's native side takes them; iOS answers null (its presses are replayed natively).
+    final left = await _invoke<String>('active', {'on': on, 'typed': text});
+    return on ? (left ?? text) : text;
+  }
+
+  @override
   Future<void> select(int index) => _invoke<void>('select', {'index': index});
   @override
   Future<void> page(bool next) => _invoke<void>('page', {'next': next});
   @override
   Future<bool> flush() async {
-    if (!_ios) return false;
+    if (!_native) return false;
     try {
       await _channel.invokeMethod<void>('flush');
       return true;

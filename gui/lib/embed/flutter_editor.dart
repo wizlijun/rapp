@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
@@ -13,12 +14,13 @@ import '../ui/controls.dart';
 import 'composer_editor.dart';
 import 'linux_candidates.dart';
 
-class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
-  /// [rime] defaults to the built-in input method on iOS and to none elsewhere. [takeComposing] (default: on
-  /// Android) makes a send take a system input method's composition as typed instead of waiting for it to end.
+class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, LetterEditor {
+  /// [rime] defaults to the built-in input method on iOS and Android and to none elsewhere. [takeComposing]
+  /// (default: on Android) makes a send take a system input method's composition as typed instead of waiting
+  /// for it to end.
   FlutterEditor({RimeLink? rime, bool? takeComposing})
-    : _rime = rime ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS ? RappRime.instance : null),
-      _takeComposing = takeComposing ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    : _rime = rime ?? (_rimePlatform ? RappRime.instance : null),
+      _takeComposing = takeComposing ?? _android {
     _controller.addListener(_controllerChanged);
     _focus.addListener(_focusChanged);
     final r = _rime;
@@ -34,6 +36,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
   EditorHandlers? handlers;
 
   static final _letter = RegExp(r'^[a-zA-Z]$');
+  static bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static bool get _rimePlatform => !kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS || _android);
 
   final _controller = _ChipController();
   final _focus = FocusNode(debugLabel: 'composer');
@@ -63,7 +67,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     if (_controller.rimePreedit.isNotEmpty) _flushRime();
   }
 
-  // ---- Rime (iOS, hardware keyboard). With no link, or the switch off, nothing here runs or shows.
+  // ---- Rime (iOS and Android, hardware keyboard). With no link, or the switch off, nothing here runs or shows.
 
   final RimeLink? _rime;
   bool _live = false; // switch on and 「内」
@@ -71,6 +75,23 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
   bool _flushing = false;
   final _menu = ValueNotifier<RimeMenu>(RimeMenu.empty);
   final _fieldKey = GlobalKey(debugLabel: 'composer-field');
+
+  /// Android: the built-in input method has the hardware keys (switch on, 「内」, keyboard attached, engine ready).
+  /// The field then tells the system input method there is nothing to type in ([TextInputType.none]), so 豆包,
+  /// 微信输入法 and the rest show no bar, no candidates and no toolbar.
+  bool get _ownsKeys {
+    final r = _rime;
+    return _android && r != null && r.enabled && r.builtin && r.status.keyboard && r.status.state == RimeState.ready;
+  }
+
+  /// What the last input connection was opened with; when it changes while the field has the caret, the field is
+  /// read-only for one frame so the connection opens again with the new type (Android ignores a type change on a
+  /// live connection).
+  bool? _keysOwned;
+  final _reconnecting = ValueNotifier<bool>(false);
+
+  /// Type-to-compose letters waiting for the field to have the caret ([typeLetters]).
+  String _typed = '';
 
   /// Synchronous to the end. While the engine is up every text edit of a key comes through here (commits,
   /// declined printable keys, a replayed ⌫ as [RimeUpdate.delete]), in the order typed; only edits made here are
@@ -93,6 +114,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     if (_disposed) return;
     final r = _rime!;
     final live = r.enabled && r.builtin;
+    _followKeys();
     if (_live && !live) {
       // To 「系」 with the switch on: the app moving to a 「系」 session (configure flushes: the letters are
       // committed as typed), or the user's tap (toggleBuiltin cleared the engine's first: nothing comes). The
@@ -112,9 +134,55 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
   void _sendActive() {
     final r = _rime!;
     final on = _focus.hasFocus && r.enabled;
+    if (on && _typed.isNotEmpty) {
+      _sendTyped();
+      return;
+    }
     if (on == _active) return;
     _active = on;
     r.setActive(this, on);
+  }
+
+  /// The held letters go to the engine with the activation; what it cannot take comes back as text.
+  void _sendTyped() {
+    final t = _typed;
+    _typed = '';
+    _active = true;
+    _rime!.typeLetters(this, t).catchError((Object _) => t).then((left) {
+      if (!_disposed && left.isNotEmpty) insert(left);
+    });
+  }
+
+  /// The letters still held go in as text (the built-in input method is no longer there to take them).
+  void _typedAsText() {
+    if (_typed.isEmpty) return;
+    final t = _typed;
+    _typed = '';
+    insert(t);
+  }
+
+  void _followKeys() {
+    if (!_ownsKeys) _typedAsText();
+    final owned = _ownsKeys;
+    final was = _keysOwned;
+    _keysOwned = owned;
+    if (was == null || was == owned || !_focus.hasFocus) return;
+    _reconnecting.value = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) _reconnecting.value = false;
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void typeLetters(String text) {
+    if (text.isEmpty) return;
+    if (!_ownsKeys) {
+      insert(text);
+      return;
+    }
+    _typed += text;
+    if (_focus.hasFocus) _sendActive();
   }
 
   /// Commits the composition as typed; its update lands through [_onRime]. If that never comes (no plugin,
@@ -152,6 +220,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
 
   void _focusChanged() {
     if (_rime != null) {
+      if (_focus.hasFocus) _keysOwned = _ownsKeys; // the connection opening now takes the type of this build
       _sendActive();
       // Tapping the picture, closing the panel, the handoff: the letters typed so far stay.
       if (!_focus.hasFocus && _controller.rimePreedit.isNotEmpty) _flushRime();
@@ -239,13 +308,16 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
           canRequestFocus: false,
           skipTraversal: true,
           onKeyEvent: _onKey,
-          child: ValueListenableBuilder<TextEditingValue>(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _reconnecting,
+            builder: (context, reconnecting, _) => ValueListenableBuilder<TextEditingValue>(
             valueListenable: _controller,
             builder: (context, value, _) {
               final rime = _controller.rimePreedit.isNotEmpty;
               final composing = (value.composing.isValid && !value.composing.isCollapsed) || rime;
               final soft = !hardwareKeyboard();
               final androidSend = soft && defaultTargetPlatform == TargetPlatform.android;
+              final ownsKeys = _ownsKeys;
               // A tap during composition moves the caret, and the input method then commits its
               // preedit at the old spot and starts it again at the new one: every letter lands
               // twice. While composing, taps cannot reposition the caret.
@@ -255,6 +327,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
                   key: const Key('composer-field'),
                   controller: _controller,
                   focusNode: _focus,
+                  readOnly: reconnecting,
                   inputFormatters: [_LetterCatcher(this)],
                   contextMenuBuilder: _contextMenu,
                   minLines: 1,
@@ -262,7 +335,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
                   // Android: the input method's Return key is 发送, for every input method. A floating keyboard on a
                   // tablet covers our 发送, and some (微信输入法) commit their Return as a newline; a multi-line field makes
                   // many show 换行 instead of the action, so the field tells them it is one line (it still wraps).
-                  keyboardType: androidSend ? TextInputType.text : TextInputType.multiline,
+                  // With the built-in input method holding the hardware keys, none: the system one stays out.
+                  keyboardType: ownsKeys ? TextInputType.none : (androidSend ? TextInputType.text : TextInputType.multiline),
                   // The iPad soft keyboard: its Return is a newline and 发送 sends (spec §8.4). With a hardware keyboard
                   // the key rules above hold, as on the desktop.
                   textInputAction: androidSend ? TextInputAction.send : (soft ? TextInputAction.newline : null),
@@ -288,6 +362,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
                 ),
               );
             },
+          ),
           ),
         ),
       ),
@@ -475,6 +550,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     // Rime's composition never ends on its own. Once the field is gone (the panel closing reads the draft
     // with no blur first) or for the handoff, it is committed as typed before the read. While the field is
     // there, a read (the model's 1 s draft copy) leaves it alone: committing it would cut a word in half.
+    // Letters never handed to the engine (the field never had the caret) are text by then.
+    if (_typed.isNotEmpty && (_handoff || _fieldKey.currentContext == null)) _typedAsText();
     final rime = _controller.rimePreedit.isNotEmpty && (_handoff || _fieldKey.currentContext == null);
     if (!rime && (!_handoff || !_composing)) return SynchronousFuture(_controller.text);
     // Unfocus commits the local preedit. Read after that commit and any queued
@@ -544,6 +621,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     _rime?.removeListener(_rimeChanged);
     _rime?.detach(this);
     _menu.dispose();
+    _reconnecting.dispose();
     _controller.dispose();
     _focus.dispose();
   }

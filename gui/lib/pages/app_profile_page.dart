@@ -451,8 +451,8 @@ class _AppProfilePageState extends State<AppProfilePage> {
               dim: d.phrases == null,
               onChanged: (v) => _set(() => d.phrases = v),
             ),
-          // The built-in input method exists only on iOS; the field stays harmless in the file elsewhere.
-          if (defaultTargetPlatform == TargetPlatform.iOS)
+          // The built-in input method exists only on iOS and Android; the field stays harmless in the file elsewhere.
+          if (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android)
             RappSwitchRow(
               switchKey: const Key('rime-profile-switch'),
               label: '接实体键盘时用内置输入法',

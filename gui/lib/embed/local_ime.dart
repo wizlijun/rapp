@@ -19,7 +19,7 @@ abstract interface class LocalIme {
 }
 
 /// macOS → [ChannelLocalIme], Linux → [LinuxLocalIme], everything else → [NoLocalIme]
-/// (iOS: main_ios.dart passes a [RimeLocalIme]).
+/// (iOS and Android: main_ios.dart / main_android.dart pass a [RimeLocalIme]).
 LocalIme localImeForPlatform() => switch (defaultTargetPlatform) {
       TargetPlatform.macOS => ChannelLocalIme(),
       TargetPlatform.linux => LinuxLocalIme(Process.run),
@@ -131,7 +131,7 @@ class LinuxLocalIme implements LocalIme {
   }
 }
 
-/// iOS: the built-in Rime leaves its ascii mode for Chinese. English is left to the picture side
+/// iOS and Android: the built-in Rime leaves its ascii mode for Chinese. English is left to the picture side
 /// (keys typed on the picture never go through Rime), and Rime does not say what it is.
 class RimeLocalIme implements LocalIme {
   RimeLocalIme(this.rime);
