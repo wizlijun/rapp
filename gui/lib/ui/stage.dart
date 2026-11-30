@@ -7,22 +7,13 @@ import 'package:flutter/rendering.dart';
 
 import '../embed/composer_editor.dart';
 import '../embed/composer_panel.dart';
-import '../embed/picture.dart';
+import '../layout/cell_body.dart';
 import '../embed/remote_session.dart';
 import '../embed/voice_button.dart' show VoiceHold;
-import '../embed/session_port.dart';
-import '../term/end_term_dialog.dart';
-import '../term/term_id.dart';
-import '../term/term_stage.dart';
-import 'controls.dart';
 import 'device_os.dart';
-import 'disconnected_stage.dart';
 import 'lifecycle.dart';
-import 'lamp.dart';
 import 'main_state.dart';
 import 'offline_bar.dart';
-import 'password_prompt.dart';
-import 'session_model.dart';
 import 'tokens.dart';
 import 'unlock.dart';
 
@@ -94,160 +85,17 @@ class Stage extends StatelessWidget {
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) {
-        final theme = Theme.of(context).textTheme;
-        final problem = state.hubProblem;
-        final cur = state.current;
-        Widget body;
-        var picture = false;
-        var full = false; // the body fills the stage: no padding
-        var term = false; // a live terminal: the composer floats over it
-        final rec = state.currentRecord;
-        final rs = state.currentRemote;
-        RemoteWindow? win;
-        if (rs != null && rs.ready) {
-          for (final w in rs.windows) {
-            if (w.id == rs.currentWindow && w.hasPicture) win = w;
-          }
-        }
-        if (problem != null) {
-          body = Text(problem, textAlign: TextAlign.center);
-        } else if (cur == null) {
-          body = Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('打开左侧面板，选一个会话或到设备里打开 app',
-                  textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              RappButton.secondary(label: '打开面板', onPressed: state.togglePanel),
-            ],
-          );
-        } else if (rec != null && rec.frozen && rs != null && !rs.detached && win != null &&
-            state.termPort?.owns(rs.sid) != true) {
-          // A network drop: the same Picture, frozen, under the offline bar (never input, never a resize).
-          picture = true;
-          body = Picture(state: state, session: rs, window: win, frozen: true,
-              keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen));
-        } else if (rs != null && state.termPort?.owns(rs.sid) == true && ((rec?.phase == Phase.live && rec?.lastSid == null) || (rec?.frozen == true && !rs.detached && rs.windows.isNotEmpty))) {
-          // A terminal (live, or frozen by a network drop): its box lines need whole device pixels.
-          full = true;
-          term = true;
-          body = PixelSnap(child: TermStage(
-              state: state,
-              session: rs,
-              port: state.termPort!,
-              frozen: rec?.frozen == true,
-              keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen),
-            ));
-        } else if (rec != null && (rec.phase == Phase.disconnected || rec.lastSid != null)) {
-          // Dead, or reconnecting until the new picture swaps in (R10): the old frame under stripes.
-          // Never input, never a resize (R25).
-          full = true;
-          body = DisconnectedStage(
-            session: rs,
-            reason: disconnectWord(rec.reason),
-            reconnectWord: reconnectLabel(rec.reason),
-            connecting: rec.phase != Phase.disconnected,
-            onReconnect: state.hubUsable ? state.reconnectCurrent : null,
-            retrying: rec.retry != null,
-            waiting: state.waitWordOf(rec),
-            onStop: state.stopReconnectCurrent,
-            onEnd: state.endCurrent,
-            sessionKey: rec.key,
-            onEnterPassword: enterPasswordFor(context, state, rec),
-          );
-        } else if (rs != null && !rs.detached && win != null) {
-          picture = true;
-          body = Picture(state: state, session: rs, window: win,
-              keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen));
-        } else if (!(rs != null && rs.detached) && (cur.lamp == Lamp.connecting || rs != null)) {
-          body = Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              StatusLamp(cur.lamp),
-              const SizedBox(width: 8),
-              const Text('正在连接'),
-            ],
-          );
-        } else {
-          final word = routeWord(cur.path, forced: state.forcedRelay(cur.id));
-          final path = word.isEmpty ? null : word;
-          body = CustomPaint(
-            foregroundPainter: _DashedBorder(t.line),
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(cur.appName,
-                      style: theme.titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${cur.appName} 在单独的窗口里 · ${cur.device}'
-                    '${path == null ? '' : ' · $path'}',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: t.muted),
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      // A disconnected session has no window of its own to switch to.
-                      if (!state.currentDisconnected)
-                        RappButton.primary(
-                          key: const Key('focus-button'),
-                          label: '切到窗口',
-                          onPressed: state.focusCurrent,
-                        ),
-                      if (rs != null && rs.detached)
-                        RappButton.secondary(
-                          key: const Key('attach-button'),
-                          label: '放回主窗口',
-                          onPressed: state.attach,
-                        ),
-                      // Keyed per session: an armed confirm never carries
-                      // over to the session that becomes current next.
-                      KeyedSubtree(
-                        key: ValueKey('end:${cur.key}'),
-                        child: ConfirmButton(
-                          key: const Key('end-button'),
-                          // A text terminal's 「关闭」 only stops viewing it.
-                          label: isTermApp(cur.app) ? '关闭' : '结束会话',
-                          onConfirmed: state.endCurrent,
-                        ),
-                      ),
-                      if (state.canEndTerm(cur.key))
-                        RappButton.danger(
-                          key: const Key('end-term-button'),
-                          label: '结束终端',
-                          onPressed: () => askEndTerm(context, state, cur.key),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
+        final view = CellBody.resolve(context, state, state.currentKey, fullscreen: fullscreen);
+        final rec = view.rec, rs = view.rs;
         return LayoutBuilder(builder: (context, c) {
           // The stage's size drives A's window size (R12); overlays never change it, nor does the soft keyboard.
           state.stageSize(c.biggest);
           final keyboard = keyboardLift(MediaQuery.of(context), fullscreen: fullscreen);
-          Widget stage = Container(
-            key: const Key('stage'),
-            alignment: Alignment.center,
-            padding: picture || full ? EdgeInsets.zero : const EdgeInsets.all(16),
-            child: DefaultTextStyle.merge(
-              style: TextStyle(color: t.text),
-              child: body,
-            ),
-          );
+          final stage = CellBody.frame(t, view);
           final overlays = stageOverlays(context,
-              state: state, rec: rec, rs: rs, term: term, picture: picture, full: full, keyboard: keyboard,
+              state: state, rec: rec, rs: rs, term: view.term, picture: view.picture, full: view.full, keyboard: keyboard,
               editor: composerEditor);
-          if (term && rs != null) {
+          if (view.term && rs != null) {
             // The same tree whether the panel is open or not: the terminal stage is never remounted (its focus
             // would fight the panel's caret), and never moves (input-dock spec): the input dock floats over it.
             return Stack(children: [Positioned.fill(child: stage), ...overlays]);
@@ -258,6 +106,7 @@ class Stage extends StatelessWidget {
     );
   }
 }
+
 
 /// What stands over the stage's body, after it in a [Stack]: the composer layer, the offline bar, the lock banner
 /// and the host notice. The Pad's [Stage] and the phone's session view both lay these (one implementation).
@@ -398,34 +247,4 @@ class RenderPixelSnap extends RenderProxyBox {
 
   @override
   void applyPaintTransform(RenderBox child, Matrix4 transform) => transform.translateByDouble(_shift.dx, _shift.dy, 0, 1);
-}
-
-class _DashedBorder extends CustomPainter {
-  _DashedBorder(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 1;
-    const dash = 6.0, gap = 4.0;
-    void line(Offset a, Offset b) {
-      final d = b - a;
-      final len = d.distance;
-      final u = d / len;
-      for (var x = 0.0; x < len; x += dash + gap) {
-        canvas.drawLine(a + u * x, a + u * (x + dash).clamp(0, len), p);
-      }
-    }
-
-    final r = Offset.zero & size;
-    line(r.topLeft, r.topRight);
-    line(r.topRight, r.bottomRight);
-    line(r.bottomRight, r.bottomLeft);
-    line(r.bottomLeft, r.topLeft);
-  }
-
-  @override
-  bool shouldRepaint(_DashedBorder o) => o.color != color;
 }

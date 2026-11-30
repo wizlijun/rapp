@@ -9,6 +9,7 @@ import 'package:rapp/embed/app_profile.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/term/term_layout.dart';
 import 'package:rapp/term/term_model.dart';
@@ -206,6 +207,30 @@ void main() {
       await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.enter);
       expect(sent(), isEmpty);
       expect(fired, {'composer': 1});
+    }, variant: _macLinux);
+
+    testWidgets('with a layout loaded its cell and zoom keys reach the layout, not the pane', (t) async {
+      final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      final mods = mac
+          ? [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]
+          : [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.shiftLeft];
+      model.apply(scr(['\$ ']));
+      state.newLayout(LayoutPreset.leftRight);
+      await show(t);
+      await focusStage(t);
+      // Off a Mac Ctrl+Alt+Shift+2 would go out as Ctrl-Alt-@.
+      await chord(t, mods, LogicalKeyboardKey.digit2);
+      expect(state.focusCell, 2);
+      await chord(t, mods, LogicalKeyboardKey.enter);
+      expect(state.layoutZoom, isTrue);
+      expect(sent(), isEmpty);
+      expect(fired, isEmpty);
+      // Without a layout the same chord is the pane's again.
+      state.unloadLayout();
+      await t.pump();
+      await chord(t, mods, LogicalKeyboardKey.digit2);
+      if (!mac) expect(sent(), [['Ctrl-Alt-@']]);
+      await t.pump(const Duration(seconds: 2));
     }, variant: _macLinux);
 
     testWidgets('with a selection Esc only clears it', (t) async {

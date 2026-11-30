@@ -21,6 +21,7 @@ import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
+import '../layout/layout_keys.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
@@ -82,6 +83,8 @@ class TermStage extends StatefulWidget {
     this.frozen = false,
     this.keyboard = 0,
     this.fit,
+    this.asleep = false,
+    this.onWake,
   });
 
   final MainState state;
@@ -97,6 +100,11 @@ class TermStage extends StatefulWidget {
 
   /// Overrides `prefs.termFit` for what this view asks of the window (null: follow the pref). The phone passes false.
   final bool? fit;
+
+  /// A layout cell that is not the focus: the first press only calls [onWake], no selection starts. Wheel and
+  /// hover go through as usual (D16).
+  final bool asleep;
+  final VoidCallback? onWake;
 
   @override
   State<TermStage> createState() => _TermStageState();
@@ -515,7 +523,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   /// Not while 直打 holds the soft keyboard on its catcher: a tap here must not take the focus off it.
   void _takeFocus() {
-    if (!widget.session.composer.direct) _focus.requestFocus();
+    if (!widget.asleep && !widget.session.composer.direct) _focus.requestFocus();
   }
 
   // ---- size (Z1) ----
@@ -732,7 +740,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
+  int? _wakePointer;
+
   void _onDown(PointerDownEvent e) {
+    if (widget.asleep) {
+      _wakePointer = e.pointer;
+      widget.onWake?.call();
+      return;
+    }
     if (_gateOn) _gateFeed(VoiceGateInput.pointer);
     _takeFocus();
     widget.state.blurPicture();
@@ -791,6 +806,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 
   void _onMove(PointerMoveEvent e) {
+    if (e.pointer == _wakePointer) return;
     if (e.kind == PointerDeviceKind.touch) return _touch.move(e);
     _dragTo(e.localPosition, e.pointer);
   }
@@ -830,6 +846,10 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 
   void _onUp(PointerEvent e) {
+    if (e.pointer == _wakePointer) {
+      _wakePointer = null;
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.up(e);
     _release(e.pointer);
   }
@@ -918,6 +938,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     // A mouse hold on the voice button owns the keyboard (its Esc and Tab end the hold): none of it is the pane's.
     if (widget.state.voiceMouseHold == widget.session.sid) return KeyEventResult.handled;
+    // The layout's keys before the pane: Ctrl+Alt+Shift+2 would go out as Ctrl-Alt-@.
+    if (layoutShortcut(e, widget.state)) return KeyEventResult.handled;
     if (!_gateOn) return _termKey(node, e);
     final code = macKeyCode(e.physicalKey);
     if (code == null) return _termKey(node, e);
@@ -1229,6 +1251,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       final note = _note;
       return KeepFocus(child: Focus(
         focusNode: _focus,
+        canRequestFocus: !widget.asleep,
         onKeyEvent: _onKey,
         child: ColoredBox(
           color: _palette.bg,
