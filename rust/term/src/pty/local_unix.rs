@@ -1,0 +1,121 @@
+//! Unix transport for `pty::local`: `UnixStream` / `UnixListener` over `pty/<pid>.sock`.
+//! Moved from `local.rs` without changing behaviour.
+
+use anyhow::{anyhow, bail, Context};
+use std::io::Read;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::net::{UnixListener, UnixStream};
+
+pub type Stream = UnixStream;
+pub type Listener = UnixListener;
+
+/// macOS limits a unix socket path to 104 bytes, the terminating NUL included.
+const SOCKET_PATH_MAX: usize = 104;
+
+/// Creates `term/`, `pty/`, `launch/`, `ended/`, `saved/` and `shell/`, all 0700 (also when they exist already).
+pub fn ensure_dirs(term_dir: &Path) -> anyhow::Result<()> {
+    let subs = ["pty", "launch", "ended", "saved", "shell"].map(|s| term_dir.join(s));
+    for d in std::iter::once(term_dir.to_path_buf()).chain(subs) {
+        std::fs::create_dir_all(&d).with_context(|| format!("cannot create {}", d.display()))?;
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))
+            .with_context(|| format!("cannot protect {}", d.display()))?;
+    }
+    Ok(())
+}
+
+/// The token in `pty.token`; made (32 hex characters, 0600) when there is none yet, or when the file is broken.
+pub fn token(term_dir: &Path) -> anyhow::Result<String> {
+    let path = term_dir.join("pty.token");
+    for _ in 0..20 {
+        match std::fs::read_to_string(&path) {
+            Ok(s) if s.trim().len() >= super::TOKEN_LEN => return Ok(s.trim().to_string()),
+            // Empty or short: someone is writing it right now, or it is broken and made again. Nothing: make it.
+            Ok(_) if super::broken_token(&path) => match std::fs::remove_file(&path) {
+                Ok(()) => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("cannot remove {}", path.display())),
+            },
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut raw = [0u8; 16];
+                std::fs::File::open("/dev/urandom")?.read_exact(&mut raw)?;
+                let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+                match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+                    Ok(mut f) => {
+                        std::io::Write::write_all(&mut f, hex.as_bytes())?;
+                        return Ok(hex);
+                    }
+                    // Someone else got there first: read theirs.
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e).with_context(|| format!("cannot write {}", path.display())),
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    bail!("the token file stays empty: {}", path.display())
+}
+
+/// `pty/<pid>.sock`, which must fit a unix socket address.
+pub fn socket_path(term_dir: &Path, pid: u32) -> anyhow::Result<PathBuf> {
+    let p = term_dir.join("pty").join(format!("{pid}.sock"));
+    if p.as_os_str().len() >= SOCKET_PATH_MAX {
+        return Err(anyhow!("the socket path is too long: {}", p.display()));
+    }
+    Ok(p)
+}
+
+/// Platform-neutral alias for `socket_path`.
+pub fn endpoint_path(term_dir: &Path, pid: u32) -> anyhow::Result<PathBuf> {
+    socket_path(term_dir, pid)
+}
+
+/// Binds `pty/<pid>.sock`, removing any leftover file first.
+pub async fn listen(term_dir: &Path, pid: u32) -> anyhow::Result<(Listener, PathBuf)> {
+    let path = endpoint_path(term_dir, pid)?;
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).with_context(|| format!("cannot listen on {}", path.display()))?;
+    Ok((listener, path))
+}
+
+pub(super) async fn dial(path: &Path) -> std::io::Result<Stream> {
+    UnixStream::connect(path).await
+}
+
+/// Connects to `path` and writes the request head for `op`.
+pub async fn connect(path: &Path, op: &str, token: &str) -> std::io::Result<Stream> {
+    let mut s = dial(path).await?;
+    super::send_head(&mut s, op, token).await?;
+    Ok(s)
+}
+
+/// Whether a failed connect means nobody listens. Any other error (too many files, a full backlog, no access)
+/// says nothing about the process behind the socket, so its file must stay.
+pub fn gone(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound)
+}
+
+/// The socket files under `pty/`.
+pub fn endpoints(term_dir: &Path) -> Vec<PathBuf> {
+    let Ok(dir) = std::fs::read_dir(term_dir.join("pty")) else {
+        return Vec::new();
+    };
+    dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sock")).collect()
+}
+
+/// Opens `pty/.lock` and locks it; dropping the file releases the lock. Held while a name is picked and bound.
+pub fn name_lock(term_dir: &Path) -> anyhow::Result<std::fs::File> {
+    let path = term_dir.join("pty/.lock");
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    f.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(f)
+}

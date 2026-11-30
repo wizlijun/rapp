@@ -28,6 +28,7 @@ const MAX_BUFFER: usize = MAX_SEQUENCE - OSC_INTRO - BEL_LEN;
 const P7501: &[u8] = b"7501;";
 const P7502: &[u8] = b"7502;";
 const P133A: &[u8] = b"133;A";
+const P99: &[u8] = b"9;9;";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -41,6 +42,8 @@ pub enum Event {
     Title { slot: u8, text: String },
     /// `OSC 7502`: a shell hook's report.
     Shell(super::shell::Report),
+    /// `OSC 9;9;<dir>`: Windows Terminal current working directory convention.
+    Cwd(String),
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +63,7 @@ enum Kind {
     Pending,
     Is7501,
     Is7502,
+    Is99,
     Prompt,
     Title(u8),
     Skip,
@@ -127,7 +131,7 @@ impl Scanner {
     fn osc_byte(&mut self, c: u8) {
         match self.kind {
             Kind::Skip | Kind::Prompt => return,
-            Kind::Is7501 | Kind::Is7502 | Kind::Title(_) => {
+            Kind::Is7501 | Kind::Is7502 | Kind::Is99 | Kind::Title(_) => {
                 if self.buf.len() >= MAX_BUFFER {
                     self.kind = Kind::Skip;
                     self.buf.clear();
@@ -144,12 +148,20 @@ impl Scanner {
             self.kind = Kind::Is7501;
         } else if b == P7502 {
             self.kind = Kind::Is7502;
+        } else if b == P99 {
+            self.kind = Kind::Is99;
+            self.buf.clear();
         } else if b == b"133;A;" {
             self.kind = Kind::Prompt;
         } else if matches!(b, b"0;" | b"1;" | b"2;") {
             self.kind = Kind::Title(b[0] - b'0');
             self.buf.clear();
-        } else if !(matches!(b, b"0" | b"1" | b"2") || P7501.starts_with(b) || P7502.starts_with(b) || P133A.starts_with(b)) {
+        } else if !(matches!(b, b"0" | b"1" | b"2")
+            || P7501.starts_with(b)
+            || P7502.starts_with(b)
+            || P99.starts_with(b)
+            || P133A.starts_with(b))
+        {
             self.kind = Kind::Skip;
         }
     }
@@ -182,6 +194,7 @@ impl Scanner {
                 slot,
                 text: String::from_utf8_lossy(&self.buf).into_owned(),
             }),
+            Kind::Is99 => emit(Event::Cwd(String::from_utf8_lossy(&self.buf).into_owned())),
             _ => {}
         }
     }
@@ -581,7 +594,7 @@ impl Tracker {
                 Event::Prompt => {
                     self.records.drop_transient();
                 }
-                Event::Title { .. } | Event::Shell(_) => {}
+                Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
             if matches!(prev, Some(State::Working | State::Blocked))
@@ -770,6 +783,7 @@ mod tests {
                     Event::Report(b) => format!("report:{b}"),
                     Event::Title { slot, text } => format!("title{slot}:{text}"),
                     Event::Shell(_) => "shell".to_string(),
+                    Event::Cwd(d) => format!("cwd:{d}"),
                 })
             });
         }
@@ -971,7 +985,7 @@ mod tests {
         for c in chunks(name) {
             sc.feed(&c, |e| match e {
                 Event::Probe => out.push("probe".to_string()),
-                Event::Title { .. } | Event::Shell(_) => {}
+                Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
                 Event::Prompt => {
                     recs.drop_transient();
                     out.push("prompt".to_string());
@@ -1008,7 +1022,7 @@ mod tests {
                     recs.apply(m.clone());
                     f(&m, &recs);
                 }
-                Event::Probe | Event::Title { .. } | Event::Shell(_) => {}
+                Event::Probe | Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             });
         }
         recs

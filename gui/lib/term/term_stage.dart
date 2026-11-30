@@ -3,7 +3,6 @@
 // Fingers mean what they mean on the app picture (the shared recognizer); on an iPad they also pinch-zoom the
 // grid, purely on B: bigger cells, panned and clipped. A never hears of the zoom (pinch-zoom spec §6).
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +23,7 @@ import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
+import '../system_open.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -51,12 +51,8 @@ Future<void> openUrl(String url) async {
   try {
     if (caps.systemLinks) {
       await mobileChannel.openUrl(url);
-    } else if (Platform.isMacOS) {
-      await Process.start('open', [url], mode: ProcessStartMode.detached);
-    } else if (Platform.isLinux) {
-      await Process.start('xdg-open', [url], mode: ProcessStartMode.detached);
-    } else if (Platform.isWindows) {
-      await Process.start('cmd', ['/c', 'start', '', url], mode: ProcessStartMode.detached);
+    } else {
+      await openWithSystem(url, OpenKind.url);
     }
   } catch (_) {
     // No opener: nothing to do.

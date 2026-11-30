@@ -472,11 +472,11 @@ fn paused_while_scrolling(platform: &FakePlatform, c: &mut Controller, mode: u8)
     platform.set_windows(renamed);
     let start = Instant::now();
     let mut got = Vec::new();
-    while start.elapsed() < host_time(2.0) {
+    while start.elapsed() < host_time(2.5) {
         platform.scroll_by(16);
         got.extend(drain(c, host_time(0.1)));
     }
-    got.extend(drain(c, host_time(0.3)));
+    got.extend(drain(c, host_time(0.5)));
     assert_eq!(c.frames, frames, "frames while paused: {:?}", c.seen);
     got
 }
@@ -1868,6 +1868,10 @@ fn password_never_leaves() {
             assert!(!holds(text.as_bytes(), n), "{what} holds part of the password (needle {i})");
         }
     }
+    // Windows `File::lock` is a mandatory byte-range lock: wait until the unlock thread releases it
+    // before `std::fs::read` inspects the files under the data root.
+    #[cfg(windows)]
+    rapp_host_core::lock::with_unlock_lock(&unlock_lock_file(&platform.data_root()), &mut |_| {}, || ());
     let mut files = Vec::new();
     files_under(&platform.data_root(), &mut files);
     assert!(files.iter().any(|(p, _)| p.ends_with("unlock.lock")), "the unlock lock file was used");

@@ -48,7 +48,7 @@ void main() {
       ('linux', true, true),
       ('macos', true, false),
       ('ios', true, false),
-      ('windows', false, false),
+      ('windows', true, false),
     ]) {
       caps = PlatformCaps.forOs(os);
       final s = UnlockStore();

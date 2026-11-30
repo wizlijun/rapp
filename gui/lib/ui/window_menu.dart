@@ -40,15 +40,20 @@ class WindowMenu extends StatelessWidget {
     return rs == null || rs.detached || term ? const [] : rs.hidden;
   }
 
-  /// The bar shows the control while the session has a window or something hidden to get back.
+  /// The bar shows the control while the session has a window, something hidden to get back,
+  /// multiple desktop screens, or Windows desktop session actions (Ctrl+Alt+Del).
   static bool shows(MainState state, {required bool term}) =>
-      windowsOf(state).isNotEmpty || hiddenOf(state, term: term).isNotEmpty || (!term && state.currentScreens.isNotEmpty);
+      windowsOf(state).isNotEmpty ||
+      hiddenOf(state, term: term).isNotEmpty ||
+      (!term && (state.currentScreens.isNotEmpty || state.canSendCtrlAltDel));
 
   @override
   Widget build(BuildContext context) {
     final rs = state.currentRemote;
     if (rs == null) return const SizedBox.shrink();
-    if (!term && !rs.detached && state.currentScreens.isNotEmpty) return _screens(context);
+    if (!term && !rs.detached && (state.currentScreens.isNotEmpty || state.canSendCtrlAltDel)) {
+      return _screens(context);
+    }
     final windows = windowsOf(state);
     final hidden = hiddenOf(state, term: term);
     final app = state.current?.appName ?? '';
@@ -141,14 +146,17 @@ class WindowMenu extends StatelessWidget {
     );
   }
 
-  /// The desktop of an A with several screens: 屏幕 1…N, the one on the stage selected.
+  /// The desktop session menu: 屏幕 1…N (when A has several screens) and, on Windows desktop
+  /// sessions, 「发送 Ctrl+Alt+Del」 (spec §7.5).
   Widget _screens(BuildContext context) {
     final screens = state.currentScreens;
     final at = state.currentScreenIndex;
     final device = state.currentRecord!.id;
-    final label = at == null ? '屏幕' : '屏幕 ${at + 1}';
+    final cad = state.canSendCtrlAltDel;
+    final label = screens.isEmpty ? '桌面' : (at == null ? '屏幕' : '屏幕 ${at + 1}');
+    final tip = screens.isEmpty ? label : '$label（${screens.length} 块屏）';
     return Tooltip(
-      message: '$label（${screens.length} 块屏）',
+      message: tip,
       child: Semantics(
         key: const Key('window-menu'),
         button: true,
@@ -162,7 +170,10 @@ class WindowMenu extends StatelessWidget {
             center: compact,
             padding: compact ? EdgeInsets.zero : null,
             current: at == null ? null : ('screen', at),
-            label: Text(compact ? '${screens.length}' : label, key: const Key('window-menu-label')),
+            label: Text(
+              compact ? (screens.isEmpty ? '桌' : '${screens.length}') : label,
+              key: const Key('window-menu-label'),
+            ),
             items: [
               for (var i = 0; i < screens.length; i++)
                 RappMenuItem<_Pick>(
@@ -170,8 +181,20 @@ class WindowMenu extends StatelessWidget {
                   value: ('screen', i),
                   label: screens[i].main ? '屏幕 ${i + 1}（主屏）' : '屏幕 ${i + 1}',
                 ),
+              if (cad)
+                const RappMenuItem<_Pick>(
+                  key: Key('send-ctrl-alt-del'),
+                  value: ('cad', 0),
+                  label: '发送 Ctrl+Alt+Del',
+                ),
             ],
-            onSelected: (pick) => state.openScreen(device, screens[pick.$2].id),
+            onSelected: (pick) {
+              if (pick.$1 == 'cad') {
+                state.sendCtrlAltDel();
+              } else {
+                state.openScreen(device, screens[pick.$2].id);
+              }
+            },
           ),
         ),
       ),

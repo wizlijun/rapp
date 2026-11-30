@@ -1,4 +1,5 @@
-// macOS permissions A needs to share an app: names, purposes, settings links, and hints.
+// macOS permissions A needs to share an app: names, purposes, settings links, and hints;
+// plus Windows host display/session unavailability reasons (spec §6.1, §10.6).
 
 enum Permission {
   screenRecording('screen_recording', 'Screen Recording', '屏幕录制', '把这台电脑上 app 窗口的画面传给另一台电脑',
@@ -18,11 +19,32 @@ enum Permission {
   final String settingsUrl;
 }
 
-/// What a `{"screen_recording":…,"accessibility":…}` map lacks; nothing when there is no map.
+/// What a `{"screen_recording":…,"accessibility":…}` map lacks; nothing when there is no map
+/// or when the host is Linux/Windows (which have no macOS privacy toggles).
 List<Permission> missingPermissions(Object? perms) =>
-    perms is Map && perms['platform'] != 'linux'
+    perms is Map && perms['platform'] != 'linux' && perms['platform'] != 'windows'
         ? [for (final p in Permission.values) if (perms[p.key] != true) p]
         : const [];
+
+/// Translates the four fixed Windows host unavailability reasons (spec §6.1, §10.6).
+/// Unknown reasons are returned verbatim.
+String windowsReasonText(String reason) => switch (reason) {
+      'no display' => '这台电脑没有接显示器，画面出不来；文本终端和端口共享不受影响',
+      'session disconnected' => '这台电脑的桌面不在本机屏幕上（远程桌面断开，或被别的用户切走了）',
+      'not interactive' => '这台电脑还没有登录的桌面',
+      'other user' => '别的用户正在使用这台电脑',
+      _ => reason,
+    };
+
+/// User-facing error text from a non-macOS host's `permissions` map, or null when none.
+String? hostPermissionError(Object? perms) {
+  if (perms is! Map) return null;
+  final err = perms['error'];
+  if (err is! String || err.isEmpty) return null;
+  if (perms['platform'] == 'windows') return windowsReasonText(err);
+  if (perms['platform'] == 'linux') return err;
+  return null;
+}
 
 /// What rapp-host's `missing permission: Screen Recording, Accessibility` names; null for other errors.
 List<Permission>? missingFromError(String error) {

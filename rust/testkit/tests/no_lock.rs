@@ -31,7 +31,7 @@ async fn b_turns_a_no_lock_on_and_off() {
     loop {
         let l = say(&a, &key, &b, json!({"op":"load"})).await;
         if l["ok"] == true {
-            if cfg!(target_os = "macos") {
+            if cfg!(any(target_os = "macos", target_os = "windows")) {
                 assert_eq!(l["no_lock"], true, "{l}");
             }
             break;

@@ -11,6 +11,7 @@ import '../mobile_channel.dart';
 import '../permissions.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
+import '../system_open.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import '../ui/lifecycle.dart' show disconnectWord;
@@ -41,8 +42,7 @@ Future<void> openInstallerPage(String page) async {
   final uri = Uri.tryParse(page);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) throw const FormatException('安装包地址无效');
   if (caps.systemLinks) return mobileChannel.openUrl(page);
-  final result = await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [page]);
-  if (result.exitCode != 0) throw const FileSystemException('无法打开浏览器');
+  if (!await openWithSystem(page, OpenKind.url)) throw const FileSystemException('无法打开浏览器');
 }
 
 class LocalSection extends StatefulWidget {
@@ -195,7 +195,12 @@ class _LocalSectionState extends State<LocalSection> {
         ),
         // 不锁屏 (no-lock spec §7) holds the lock back; the switch itself stays as it is.
         if (st.noLock) Text('「不锁屏」开着，暂不自动锁屏', style: TextStyle(color: t.muted)),
-        Text('锁屏后，B 打开 app 时需要输入这台 Mac 的登录密码。', style: TextStyle(color: t.muted)),
+        Text(
+          _platform == TargetPlatform.macOS
+              ? '锁屏后，B 打开 app 时需要输入这台 Mac 的登录密码。'
+              : '锁屏后，B 打开 app 时需要输入这台电脑的登录密码。',
+          style: TextStyle(color: t.muted),
+        ),
       ]),
     );
   }
@@ -536,12 +541,26 @@ class _LocalSectionState extends State<LocalSection> {
                   ),
                 ]),
               ),
-            if (_platform == TargetPlatform.macOS || _platform == TargetPlatform.linux) _autoLockRow(st),
+            if (_platform == TargetPlatform.macOS ||
+                _platform == TargetPlatform.linux ||
+                (_platform == TargetPlatform.windows && st.resident == 'system'))
+              _autoLockRow(st),
             if (_platform == TargetPlatform.linux && st.capabilities?['desktop'] == true)
               _row('桌面', st.desktopError ?? (st.screenRecording && st.accessibility ? '可供其他设备连接' : '未检测到可共享的桌面')),
             if (_platform == TargetPlatform.linux)
               LinuxFirewallSection(port: st.port, localAddresses: localFirewallAddresses(st.lanIds), check: widget.firewallCheck),
-            if (_platform != TargetPlatform.macOS && _platform != TargetPlatform.linux)
+            if (_platform == TargetPlatform.windows) ...[
+              _row('常驻', st.resident == 'system' ? '带系统服务' : '只为我'),
+              _row(
+                '显示器',
+                st.desktopError != null
+                    ? windowsReasonText(st.desktopError!)
+                    : (st.screenRecording ? '已连接显示器' : '未检测到显示器'),
+              ),
+            ],
+            if (_platform != TargetPlatform.macOS &&
+                _platform != TargetPlatform.linux &&
+                _platform != TargetPlatform.windows)
               _row('权限',
                   '屏幕录制 ${st.screenRecording ? '✓' : '✗'}   辅助功能 ${st.accessibility ? '✓' : '✗'}'),
             _row('会话', '${st.sessions.length} 个被访问中'),

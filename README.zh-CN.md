@@ -15,6 +15,7 @@ rApp 将远程 Mac 上的应用汇入一个工作台，让你在眼前这台电�
 | --- | --- |
 | macOS 14+ · Apple 芯片 | 下载并打开 `.pkg`。支持被控端和控制端。 |
 | Omarchy / Arch · x86_64 | 下载 `.pkg.tar.zst`，运行 `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`。可控制 Mac 应用和桌面，也可提供文本终端及端口共享。 |
+| Windows 11 / Server 2022 · x64 | 下载并运行 `rapp-<版本>-windows-x64-setup.exe`。支持被控端和控制端，提供「带系统服务（推荐）」与「只为我安装」两种方式。未签名：首次运行时 Windows 会提示，选“仍要运行”。静默安装：`/VERYSILENT /CURRENTUSER /MODE=user` 或 `/VERYSILENT /MODE=system /OWNER=<账户>`。 |
 | 安卓平板 · Android 14 及以上 · arm64 | 在发布页下载 `rapp-<版本>-android-arm64.apk`，点开安装。第一次装时，系统会带你去「安装未知应用」（荣耀上叫「安装外部来源应用」），给浏览器或文件管理器打开，再返回继续。以后在「全局设置 › 版本与升级」里更新；第一次更新也要在同一页给 rApp 打开。装完 rApp 会回到桌面，再点一下打开。 |
 | iPhone Duo · iOS / iPadOS | 已适配 iPhone Duo；iOS、iPadOS 版即将推出。 |
 
@@ -29,6 +30,32 @@ macOS Apple 芯片用户可下载配套的 [Fcitx5 for Sumi 0.5.0.15 安装包�
 Linux v0.5.2 无法连接 macOS 0.8+ 被控端。当前 Linux 与 macOS 共用工作区版本号和应用协议 v16，请同步升级两端。若发布页还没有对应版本的 Linux 安装包，可从当前源码构建。
 
 Linux 支持内嵌会话、拆分及合回原生窗口、独立 GTK 客户端，以及文本、图片和文件传输。Linux 现在可以作为整桌面被控端：其他同协议版本的 client 可通过现有局域网、直连或中继连接“桌面”，支持多屏、鼠标键盘和文本输入。支持 Omarchy/Hyprland、提供 wlr screencopy 与虚拟输入协议的 Wayland 合成器，以及 X11（文本输入需安装 `xdotool`）。GNOME/KDE Wayland 的 portal 后端、单应用共享、Linux host 的剪贴板/文件传输及自动输入解锁密码尚未实现；锁屏阻止采集时需在本机解锁。安装新版 Linux 包或运行 `scripts/build-linux.sh` 会包含 `rapp-host`；原有安装升级后需重启服务。运行 `rapp-host check --json` 可检查桌面是否可用。文本终端需要已安装的受支持终端、图形登录会话和 systemd 用户管理器。终端独立运行，重启 rApp 服务不会结束它。Linux 更新通过包管理器安装，或替换完整便携包。
+
+### Windows 11 / Server 2022（x64）说明
+
+Windows 支持作为控制端与被控端（整桌面与单应用共享、多屏、剪贴板与文件传输、文本终端、端口共享、不锁屏及在线升级）。安装程序提供两种常驻方式：
+
+- **带系统服务（推荐）**：安装到 `%ProgramFiles%\rapp\`，开机自动运行，支持登录前远程登录、锁屏远程解锁、自动锁屏、管理员窗口与 UAC 操作。安全上的代价（明说）：
+  1. 多了一个常驻的系统权限进程（SYSTEM，用于登录前、锁屏、UAC 能用）。
+  2. 装了系统服务以后，能以机主身份运行代码的程序，实际上也能操作 UAC 提示（请帮手往安全桌面上发输入）。
+  3. 登录前，对着网络的那个进程是 SYSTEM 身份（能力限制在整桌面一项）。
+  4. Ctrl+Alt+Del 的系统策略会被打开（卸载时还原为安装前的状态）。
+  5. 不想要这些的机器，选「只为我安装」。
+- **只为我安装**：无需管理员权限，安装到 `%LOCALAPPDATA%\Programs\rapp\`，登录后自启动，仅对当前用户生效。
+
+**已知限制：**
+
+1. 没接显示器的机器没有画面。
+2. 「只为我安装」时：登录前连不上；锁屏、UAC 看不到；不能远程解锁；管理员身份的窗口操作不了。带系统服务时管理员窗口能操作，但焦点面板、密码框提示对它们不起作用。
+3. 新装的机器要登录一次，在界面里配好 relay 和设备；不能只靠命令行配。
+4. 别的用户坐在这台机器前登录着的时候，机主连上来没有桌面和 app。
+5. 没有菜单栏镜像、拆出独立窗口、任务栏跳转列表、原生输入框。
+6. 认不出真正程序的微软商店应用不能单独分享（整桌面会话里照样能用）。
+7. 终端窗口可能不跟着控制端变大小；标题里的目录可能停在启动目录。
+8. 控制端上被本机系统截走的键（Alt+Tab、Win 组合键、Ctrl+Alt+Del）要用键栏和菜单发。
+9. 随包的状态规则和应用档案里还没有 Windows app 的内容。
+10. 证书到位前安装包不签名，系统会多提示一次。
+11. Windows 本机语音输入暂未开放（后续版本补齐）。
 
 ## 编译
 
@@ -75,6 +102,7 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 - [gascity](https://github.com/gastownhall/gascity)：OSC 7501 探测回答和流式扫描器移植自它的程序状态中继，并带上它录下的测试录制文件（MIT，Copyright (c) 2026 Gas City Contributors）。
 - [zellij](https://github.com/zellij-org/zellij)：程序状态报告的解析、限制常量和记录表移植自它的 OSC 7501 实现（MIT，Copyright (c) 2020 Zellij contributors）。
 - [hurryvc](https://github.com/swigger/hurryvc)：macOS、Windows 上文本终端（伪终端加屏幕状态同步）的设计参考。
+- [ConPTY](https://github.com/microsoft/terminal)（MIT，Microsoft）：Windows 文本终端随包使用的伪终端运行时（`conpty.dll` 与 `OpenConsole.exe`）。
 - [Fcitx5](https://github.com/fcitx/fcitx5)：输入法，带来输入板流畅的输入体验。
 - [Flutter](https://github.com/flutter/flutter)、[GTK](https://www.gtk.org/)：用户界面。
 - [Tokio](https://github.com/tokio-rs/tokio)、[Quinn](https://github.com/quinn-rs/quinn)、[rustls](https://github.com/rustls/rustls)：网络基础。

@@ -132,6 +132,14 @@ pub struct State {
     pub activity: crate::activity::Activity,
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
+    /// Windows resident mode (`--resident system|user`), omitted when unset.
+    pub resident: Option<crate::supervise::Resident>,
+    /// Pre-login desktop-only mode (`--prelogin`).
+    pub prelogin: bool,
+    /// Full pre-login policy (`occupied` flag) when running in `--prelogin` mode.
+    pub prelogin_mode: Option<crate::prelogin::Prelogin>,
+    /// Spawner used by `--prelogin` to launch console `rapp-host` workers via `spawn-host`.
+    pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
 }
 
 impl State {
@@ -267,7 +275,7 @@ impl State {
         let has_key = cfg.key.as_deref().is_some_and(|k| k.parse::<Key>().is_ok());
         let lan_ids: Vec<String> =
             rapp_net::addr::local_ipv4s().into_iter().map(|ip| rapp_net::addr::at_address(&id, ip, self.port)).collect();
-        json!({
+        let mut out = json!({
             "ok": true, "id": cfg.id, "name": cfg.name, "password": cfg.password, "lan_ids": lan_ids,
             "port": self.port,
             "permissions": self.permissions.lock().unwrap().clone(),
@@ -278,6 +286,13 @@ impl State {
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
             "paired_unreadable": self.paired.is_broken(),
-        })
+        });
+        if let Some(resident) = self.resident {
+            out["resident"] = json!(resident.as_str());
+        }
+        if self.prelogin {
+            out["prelogin"] = json!(true);
+        }
+        out
     }
 }

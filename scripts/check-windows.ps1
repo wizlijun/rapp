@@ -3,7 +3,7 @@
 #   1. cargo test --workspace --no-fail-fast  (rust\, four crates excluded)
 #   2. cargo clippy --workspace --all-targets -- -D warnings  (rust\, same excludes)
 #   3. flutter analyze, then flutter test  (gui\)
-#   4. -Build only: flutter build windows --release (gui\), then stage-windows.ps1 -Release -Gui
+#   4. -Build only: flutter build windows --release (gui\), package-windows.ps1, and test-windows-package.ps1
 #
 # Every step runs even after one fails. One line per step on the screen (ok / FAILED); the full
 # output goes to .build-logs\check-windows.log, whose last line is EXIT=<0|1>; the script exits
@@ -24,6 +24,10 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 [System.IO.File]::WriteAllText($log, '', (New-Object System.Text.UTF8Encoding $false))
 
 $flutter = if ($env:FLUTTER) { $env:FLUTTER } else { 'flutter' }
+# Dart's HttpClient routes 127.0.0.1 through HTTP_PROXY unless NO_PROXY excludes loopback.
+$loopback = '127.0.0.1,localhost,::1'
+$env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),$loopback" } else { $loopback }
+$env:no_proxy = $env:NO_PROXY
 # rapp-relay: its admin socket is a Unix socket. The other three are Linux- or iOS-only.
 $excludes = @('--exclude', 'rapp-relay', '--exclude', 'rapp-host-linux', '--exclude', 'rapp-client-gtk', '--exclude', 'rapp-hub-ffi')
 
@@ -77,13 +81,24 @@ Step 'flutter analyze + test' {
     ($a -and $t)
 }
 if ($Build) {
-    Step 'flutter build windows + stage' {
-        $b = Invoke-Logged $gui $flutter @('build', 'windows', '--release')
-        $s = $false
-        if ($b) {
-            $s = Invoke-Logged $repo 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'stage-windows.ps1'), '-Release', '-Gui')
+    Step 'flutter build windows + package self-check' {
+        $wsVer = ''
+        $inPkg = $false
+        foreach ($line in Get-Content -LiteralPath (Join-Path $rust 'Cargo.toml')) {
+            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
+            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $wsVer = $Matches[1]; break }
         }
-        ($b -and $s)
+        $distOut = Join-Path $repo '.build\check-dist'
+        $b = Invoke-Logged $gui $flutter @('build', 'windows', '--release')
+        $p = $false
+        $t = $false
+        if ($b) {
+            $p = Invoke-Logged $repo 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'package-windows.ps1'), '-Version', $wsVer, '-Out', $distOut)
+        }
+        if ($p) {
+            $t = Invoke-Logged $repo 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-windows-package.ps1'), $distOut)
+        }
+        ($b -and $p -and $t)
     }
 }
 

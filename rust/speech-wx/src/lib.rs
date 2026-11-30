@@ -15,7 +15,7 @@ mod kernels;
 #[allow(clippy::all)]
 #[rustfmt::skip]
 mod model;
-#[cfg(feature = "tool")]
+#[cfg(feature = "pack")]
 #[allow(clippy::all)]
 #[rustfmt::skip]
 pub mod pack;

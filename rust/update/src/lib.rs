@@ -8,17 +8,30 @@ pub mod apply;
 pub mod fake;
 pub mod fetch;
 pub mod runner;
+pub mod winpkg;
 
 pub use apply::{
     adopt_legacy_previous, bundle_version, clear_marker, designated, install, previous_app, read_marker, verify,
     verify_local, write_marker, InstallError, Marker, Verified, ASIDE, LEGACY_ASIDE, MARKER,
 };
-pub use fetch::{download, fetch_manifest, free_bytes, part_path, sha256_file, zip_path, Failure, Stage};
+pub use fetch::{download, fetch_manifest, fetch_manifest_for, free_bytes, part_path, sha256_file, zip_path, Failure, Stage};
 pub use runner::{Out, Runner, SystemRunner};
 
 pub const BUNDLE_ID: &str = "com.rapp.rapp";
+pub const MACOS_PLATFORM: &str = "macos-arm64";
+pub const WINDOWS_PLATFORM: &str = "windows-x64";
+pub const WINDOWS_URL: &str = "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json";
+
+#[cfg(windows)]
+pub const DEFAULT_URL: &str = WINDOWS_URL;
+#[cfg(not(windows))]
 pub const DEFAULT_URL: &str = "https://github.com/wizlijun/rapp/releases/latest/download/latest.json";
-pub const PLATFORM: &str = "macos-arm64";
+
+#[cfg(windows)]
+pub const PLATFORM: &str = WINDOWS_PLATFORM;
+#[cfg(not(windows))]
+pub const PLATFORM: &str = MACOS_PLATFORM;
+
 pub const CHECK_EVERY_SECS: u64 = 20 * 3600;
 
 /// What the pkg's installer sets up that a zip upgrade cannot carry (install-level spec). Raise it
@@ -111,14 +124,14 @@ struct RawAsset {
     size: Option<u64>,
 }
 
-/// `Ok(None)` when the manifest has no asset for this platform.
-pub fn parse_manifest(bytes: &[u8]) -> Result<Option<Manifest>, String> {
+/// `Ok(None)` when the manifest has no asset for `platform`.
+pub fn parse_manifest_for(bytes: &[u8], platform: &str) -> Result<Option<Manifest>, String> {
     let raw: RawManifest = serde_json::from_slice(bytes).map_err(|_| "manifest 不是有效的 JSON".to_string())?;
     let version = raw.version.ok_or("manifest 缺少 version")?;
     if parse_version(&version).is_none() {
         return Err("manifest 的版本号无法解析".into());
     }
-    let Some(a) = raw.assets.get(PLATFORM) else { return Ok(None) };
+    let Some(a) = raw.assets.get(platform) else { return Ok(None) };
     let a: RawAsset = serde_json::from_value(a.clone()).map_err(|_| "manifest 的 asset 格式不对".to_string())?;
     let url = a.url.ok_or("manifest 缺少 asset url")?;
     let sha256 = a.sha256.ok_or("manifest 缺少 sha256")?;
@@ -133,6 +146,11 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Option<Manifest>, String> {
         return Err("size 不能为 0".into());
     }
     Ok(Some(Manifest { version, published_at: raw.published_at, notes: raw.notes, asset: Asset { url, sha256, size } }))
+}
+
+/// `Ok(None)` when the manifest has no asset for this platform.
+pub fn parse_manifest(bytes: &[u8]) -> Result<Option<Manifest>, String> {
+    parse_manifest_for(bytes, PLATFORM)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,7 +262,7 @@ mod tests {
     fn manifest(extra: &str) -> String {
         format!(
             r#"{{"version":"0.5.0","published_at":"2026-11-20T08:00:00Z","notes":"一句话说明，GUI 原样显示","extra":1,
-            "assets":{{"macos-arm64":{{"url":"https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-macos-arm64.zip",
+            "assets":{{"{PLATFORM}":{{"url":"https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-{PLATFORM}.zip",
             "sha256":"{SHA}","size":31457280{extra}}}}}}}"#
         )
     }
@@ -292,10 +310,30 @@ mod tests {
 
     #[test]
     fn manifest_without_platform_is_none() {
+        let other = if PLATFORM == MACOS_PLATFORM { WINDOWS_PLATFORM } else { MACOS_PLATFORM };
         let j = format!(
-            r#"{{"version":"0.5.0","assets":{{"windows-x64":{{"url":"https://x/y.zip","sha256":"{SHA}","size":1}}}}}}"#
+            r#"{{"version":"0.5.0","assets":{{"{other}":{{"url":"https://x/y.zip","sha256":"{SHA}","size":1}}}}}}"#
         );
         assert_eq!(parse_manifest(j.as_bytes()), Ok(None));
+    }
+
+    #[test]
+    fn windows_manifest_parses() {
+        let win_only = format!(
+            r#"{{"version":"0.16.3","published_at":"2026-11-26T08:00:00Z","notes":"Win 首发",
+            "assets":{{"windows-x64":{{"url":"https://github.com/wizlijun/rapp/releases/download/v0.16.3/rapp-0.16.3-windows-x64.zip",
+            "sha256":"{SHA}","size":42000000}}}}}}"#
+        );
+        let m = parse_manifest_for(win_only.as_bytes(), WINDOWS_PLATFORM).unwrap().unwrap();
+        assert_eq!(m.version, "0.16.3");
+        assert_eq!(m.asset.size, 42000000);
+        assert_eq!(parse_manifest_for(win_only.as_bytes(), MACOS_PLATFORM), Ok(None));
+
+        let mac_only = format!(
+            r#"{{"version":"0.16.3","assets":{{"macos-arm64":{{"url":"https://x/y.zip","sha256":"{SHA}","size":1}}}}}}"#
+        );
+        assert_eq!(parse_manifest_for(mac_only.as_bytes(), WINDOWS_PLATFORM), Ok(None));
+        assert!(parse_manifest_for(mac_only.as_bytes(), MACOS_PLATFORM).unwrap().is_some());
     }
 
     #[test]
@@ -303,7 +341,13 @@ mod tests {
         let extra = format!(r#"}},"android-arm64":{{"url":"https://x/rapp-0.5.0-android-arm64.apk","sha256":"{SHA}","size":7"#);
         let m = parse_manifest(manifest(&extra).as_bytes()).unwrap().unwrap();
         assert_eq!(m.asset.size, 31457280);
-        assert!(m.asset.url.ends_with("macos-arm64.zip"));
+        assert!(m.asset.url.ends_with(&format!("{PLATFORM}.zip")));
+        let mac_and_android = format!(
+            r#"{{"version":"0.5.0","assets":{{"macos-arm64":{{"url":"https://x/rapp-0.5.0-macos-arm64.zip","sha256":"{SHA}","size":31457280}},"android-arm64":{{"url":"https://x/rapp-0.5.0-android-arm64.apk","sha256":"{SHA}","size":7}}}}}}"#
+        );
+        let mac = parse_manifest_for(mac_and_android.as_bytes(), MACOS_PLATFORM).unwrap().unwrap();
+        assert_eq!(mac.asset.size, 31457280);
+        assert!(mac.asset.url.ends_with("macos-arm64.zip"));
     }
 
     #[test]

@@ -11,10 +11,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const APPS: &str = r#"[{"app":"com.example.echo","name":"Echo"},{"app":"com.apple.Safari","name":"Safari"}]"#;
 
-/// What a service with the fake `rapp-term` says it can do; replying without a view is unix-only.
+/// What a service with the fake `rapp-term` says it can do.
 fn caps(graphical: bool) -> Value {
     let mut c = json!({"graphical":graphical,"terminal":true,"ports":true});
-    if cfg!(unix) {
+    if cfg!(any(unix, windows)) {
         c["reply"] = json!(true);
     }
     c
@@ -411,6 +411,44 @@ async fn list_apps_reports_and_stores_permissions() {
 }
 
 #[tokio::test]
+async fn resident_appears_only_with_the_argument() {
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    service_json(home.path());
+    set_perms(bins.path(), &perms(true, true));
+    let svc = rapp_service::Service::start(rapp_service::Opts {
+        home: home.path().to_path_buf(),
+        bin_dir: Some(bins.path().to_path_buf()),
+        gui: None,
+        lock_grace: Duration::from_secs(1),
+        worker_idle: Duration::from_secs(60),
+        log_dir: home.path().join("logs"),
+        runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
+        update: None,
+        data: None,
+        advertise_lan: None,
+        forward_sum_every: Duration::from_secs(600),
+        forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
+        channels: true,
+        pacing: true,
+        map_ports: TEST_PORTS,
+        own_ports: true,
+        load: Some(common::fake_load()),
+        resident: Some(rapp_service::Resident::User),
+        prelogin: false,
+    })
+    .await
+    .unwrap();
+    let ep = b_endpoint();
+    let (conn, _) = direct(&ep, a_addr(&svc), json!({"op":"auth","password":PASSWORD})).await;
+    let r = req(&conn, json!({"op":"list_apps"})).await;
+    assert_eq!(r["resident"], "user");
+    assert!(r.get("prelogin").is_none());
+    let st = ipc_once(&svc, home.path(), json!({"cmd":"status"})).await;
+    assert_eq!(st["resident"], "user");
+    assert!(st.get("prelogin").is_none());
+}
+
+#[tokio::test]
 async fn open_without_permission_says_so_and_rechecks() {
     let a = service().await;
     set_perms(a.bins.path(), &perms(false, false));
@@ -440,6 +478,7 @@ async fn open_echo(conn: &quinn::Connection) -> (rapp_net::quic::BiStream, Strin
 async fn logs_who_connected_what_they_opened_and_how_it_ended() {
     let a = service().await;
     let home = a.home.path();
+    assert_eq!(ipc_once(&a.svc, home, json!({"cmd":"set_auto_lock","on":false})).await["ok"], true);
     let ep = b_endpoint();
     let (_c, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":"wrong-pw","name":"mbp"})).await;
     assert_eq!(r["ok"], false);
@@ -819,6 +858,8 @@ async fn service_with_a_data_dir_commits_its_device_json() {
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        resident: None,
+        prelogin: false,
     })
     .await
     .unwrap();
@@ -1150,7 +1191,7 @@ async fn no_lock_for_a_while(bins: &std::path::Path, home: &std::path::Path) {
 
 #[tokio::test]
 async fn auto_lock_after_last_app_closes() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     let b = b_named(&ep, &a, "b-one").await;
     let s = open_app(&b, "com.example.echo").await;
@@ -1163,7 +1204,7 @@ async fn auto_lock_after_last_app_closes() {
 
 #[tokio::test]
 async fn reopen_within_grace_does_not_lock() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     let b = b_named(&ep, &a, "b-one").await;
     let s = open_app(&b, "com.example.echo").await;
@@ -1177,7 +1218,7 @@ async fn reopen_within_grace_does_not_lock() {
 
 #[tokio::test]
 async fn two_devices_lock_only_when_both_closed() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     let (one, two) = (b_named(&ep, &a, "b-one").await, b_named(&ep, &a, "b-two").await);
     let s1 = open_app(&one, "com.example.echo").await;
@@ -1191,7 +1232,7 @@ async fn two_devices_lock_only_when_both_closed() {
 
 #[tokio::test]
 async fn switch_off_and_toggle_during_grace() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     let st = ipc_once(&a.svc, home, json!({"cmd":"status"})).await;
     assert_eq!(st["auto_lock"], true, "{st}");
@@ -1212,13 +1253,13 @@ async fn switch_off_and_toggle_during_grace() {
 
 #[tokio::test]
 async fn no_lock_at_start() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     no_lock_for_a_while(a.bins.path(), a.home.path()).await;
 }
 
 #[tokio::test]
 async fn lock_failure_is_recorded() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     let b = b_named(&ep, &a, "b-one").await;
     std::fs::write(a.bins.path().join("lock-fail"), "").unwrap();
@@ -1240,8 +1281,8 @@ async fn lock_failure_is_recorded() {
 
 // ---- 不锁屏 (the fake `rapp-host stay-awake` writes `start` / `exit` to `stay-awake.log`) ----
 
-/// The child is the fake `rapp-host stay-awake` only on macOS; Linux runs `systemd-inhibit`.
-const MAC: bool = cfg!(target_os = "macos");
+/// The child is the fake `rapp-host stay-awake` on macOS and Windows; Linux runs `systemd-inhibit`.
+const HOST_AWAKE: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 fn awake_log(bins: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(bins.join("stay-awake.log")).unwrap_or_default().lines().map(str::to_string).collect()
@@ -1267,13 +1308,13 @@ async fn set_no_lock_holds_and_releases() {
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("service.json")).unwrap()).unwrap();
     assert_eq!(saved["no_lock"], true, "{saved}");
     assert_eq!(ipc.call(json!({"cmd":"status"})).await["no_lock"], true);
-    if MAC {
+    if HOST_AWAKE {
         wait_status(&mut ipc, |s| s["no_lock_held"] == true).await;
         wait_until("stay-awake start", || awake_count(bins, "start") == 1).await;
     }
     set_no_lock(&a, false).await;
     assert_eq!(ipc.call(json!({"cmd":"status"})).await["no_lock"], false);
-    if MAC {
+    if HOST_AWAKE {
         wait_status(&mut ipc, |s| s["no_lock_held"] == false).await;
         wait_until("stay-awake exit", || awake_count(bins, "exit") == 1).await;
     }
@@ -1288,7 +1329,7 @@ async fn set_no_lock_holds_and_releases() {
 
 #[tokio::test]
 async fn no_lock_skips_auto_lock() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     set_no_lock(&a, true).await;
     let b = b_named(&ep, &a, "b-one").await;
@@ -1299,7 +1340,7 @@ async fn no_lock_skips_auto_lock() {
 
 #[tokio::test]
 async fn turning_no_lock_off_does_not_lock() {
-    let a = service().await;
+    let a = service_for_autolock().await;
     let (home, ep) = (a.home.path(), b_endpoint());
     set_no_lock(&a, true).await;
     let b = b_named(&ep, &a, "b-one").await;
@@ -1321,7 +1362,7 @@ async fn no_lock_on_at_start_holds() {
     let svc = start_service(home.path(), bins.path(), Duration::from_secs(60)).await;
     let mut ipc = Ipc::open(&svc, home.path()).await;
     wait_status(&mut ipc, |s| s["no_lock"] == true).await;
-    if MAC {
+    if HOST_AWAKE {
         wait_status(&mut ipc, |s| s["no_lock_held"] == true).await;
         wait_until("stay-awake start", || awake_count(bins.path(), "start") == 1).await;
     }
@@ -1334,7 +1375,7 @@ async fn no_lock_flip_flop_keeps_one_child() {
     for on in [true, false, true] {
         set_no_lock(&a, on).await;
     }
-    if !MAC {
+    if !HOST_AWAKE {
         return;
     }
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
@@ -1354,7 +1395,7 @@ async fn no_lock_flip_flop_keeps_one_child() {
 
 #[tokio::test]
 async fn no_lock_child_exits_with_service() {
-    if !MAC {
+    if !HOST_AWAKE {
         return;
     }
     let a = service().await;
@@ -1373,7 +1414,7 @@ async fn no_lock_child_exits_with_service() {
 
 #[tokio::test]
 async fn stay_awake_failure_is_logged() {
-    if !MAC {
+    if !HOST_AWAKE {
         return;
     }
     let a = service().await;
@@ -1407,11 +1448,12 @@ async fn stay_awake_failure_is_logged() {
 /// line when the user switches off and on again.
 #[tokio::test]
 async fn no_lock_without_rapp_host_retries_and_logs_once_per_streak() {
-    if !MAC {
+    if !HOST_AWAKE {
         return;
     }
     let (home, bins) = (tempfile::tempdir().unwrap(), bins());
-    std::fs::remove_file(bins.path().join("rapp-host")).unwrap();
+    let host_name = format!("rapp-host{}", std::env::consts::EXE_SUFFIX);
+    std::fs::remove_file(bins.path().join(&host_name)).unwrap();
     service_json(home.path());
     let svc = start_service(home.path(), bins.path(), Duration::from_secs(60)).await;
     let set = |on: bool| {
@@ -1434,7 +1476,7 @@ async fn no_lock_without_rapp_host_retries_and_logs_once_per_streak() {
     let st = ipc.call(json!({"cmd":"status"})).await;
     assert_eq!((&st["no_lock"], &st["no_lock_held"]), (&json!(true), &json!(false)), "{st}");
     // The helper comes back: a retry holds, without the switch going off and on.
-    std::fs::copy(env!("CARGO_BIN_EXE_fake-rapp-host"), bins.path().join("rapp-host")).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_fake-rapp-host"), bins.path().join(&host_name)).unwrap();
     wait_status(&mut ipc, |s| s["no_lock_held"] == true).await;
     assert_eq!(fails().len(), 2, "{:?}", fails());
 }

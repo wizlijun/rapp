@@ -31,17 +31,29 @@ const _keyNames = {
 };
 
 /// 「长按 右 ⌥」, 「按住 ⌃⌥Space」 or 「关」.
-String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false}) {
+String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false, bool windows = false}) {
   if (h.isOff) return '关';
+  final metaName = windows ? 'Win' : 'Super';
   if (h.isModifier) {
     var name = _modifierNames[h.keyCode] ?? '键 ${h.keyCode}';
-    if (linux) name = name.replaceAll('⌥', 'Alt').replaceAll('⌃', 'Ctrl').replaceAll('⇧', 'Shift').replaceAll('⌘', 'Super');
+    if (linux || windows) {
+      name = name
+          .replaceAll('⌥', 'Alt')
+          .replaceAll('⌃', 'Ctrl')
+          .replaceAll('⇧', 'Shift')
+          .replaceAll('⌘', metaName);
+    }
     return '长按 $name';
   }
   final m = h.modifiers;
-  if (linux) {
-    final keys = [if (m & _control != 0) 'Ctrl', if (m & _option != 0) 'Alt',
-      if (m & _shift != 0) 'Shift', if (m & _command != 0) 'Super', _keyNames[h.keyCode] ?? '键 ${h.keyCode}'];
+  if (linux || windows) {
+    final keys = [
+      if (m & _control != 0) 'Ctrl',
+      if (m & _option != 0) 'Alt',
+      if (m & _shift != 0) 'Shift',
+      if (m & _command != 0) metaName,
+      _keyNames[h.keyCode] ?? '键 ${h.keyCode}',
+    ];
     return '按住 ${keys.join('+')}';
   }
   final glyphs = '${m & _control != 0 ? '⌃' : ''}${m & _option != 0 ? '⌥' : ''}'

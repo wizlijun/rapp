@@ -7,10 +7,10 @@ use common::*;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// What a service with the fake `rapp-term` says it can do; replying without a view is unix-only.
+/// What a service with the fake `rapp-term` says it can do.
 fn caps(graphical: bool) -> Value {
     let mut c = json!({"graphical":graphical,"terminal":true,"ports":true});
-    if cfg!(unix) {
+    if cfg!(any(unix, windows)) {
         c["reply"] = json!(true);
     }
     c
@@ -697,6 +697,8 @@ impl LanA {
                 map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        resident: None,
+        prelogin: false,
             };
             match rapp_service::Service::start(opts).await {
                 Ok(s) => {

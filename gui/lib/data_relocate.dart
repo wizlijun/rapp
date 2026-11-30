@@ -8,7 +8,7 @@ import 'ui/main_state.dart';
 enum RelocateKind { copy, adopt }
 
 String _norm(String p) {
-  final win = Platform.isWindows;
+  final win = Platform.pathSeparator == '\\';
   var s = Uri.file(Directory(p).absolute.path, windows: win).normalizePath().toFilePath(windows: win);
   while (s.length > 1 && (s.endsWith('/') || s.endsWith(Platform.pathSeparator))) {
     s = s.substring(0, s.length - 1);
@@ -34,6 +34,33 @@ String _norm(String p) {
   return (kind: null, error: '这个文件夹里已经有别的东西，选一个空文件夹');
 }
 
+/// Recursively copies [from] into [to] without calling external `cp`.
+/// Preserves empty directories, file contents, and modification times; recreates symlinks on Unix.
+Future<void> copyTree(String from, String to) async {
+  final dstRoot = Directory(to);
+  await dstRoot.create(recursive: true);
+  final srcRoot = Directory(from);
+  final entities = await srcRoot.list(recursive: false, followLinks: false).toList();
+  for (final entity in entities) {
+    final name = entity.path.split(RegExp(r'[\\/]')).last;
+    final dest = '$to${Platform.pathSeparator}$name';
+    if (entity is Link) {
+      final target = await entity.target();
+      await Link(dest).create(target, recursive: true);
+    } else if (entity is Directory) {
+      await copyTree(entity.path, dest);
+    } else if (entity is File) {
+      final stat = await entity.stat();
+      final copied = await entity.copy(dest);
+      try {
+        await copied.setLastModified(stat.modified);
+      } on FileSystemException {
+        // Best effort when filesystem cannot adjust mtime.
+      }
+    }
+  }
+}
+
 /// Copies the root (for [RelocateKind.copy]) or only the missing files of `local/` (adopt), and then writes,
 /// or for [isDefault] deletes, [pointer].
 /// The old root is never changed. Null means success, else a short error.
@@ -43,15 +70,21 @@ Future<String?> applyRelocation({
   required RelocateKind kind,
   required String pointer,
   required bool isDefault,
-  Future<ProcessResult> Function(String, List<String>) run = Process.run,
+  String? os,
+  Future<ProcessResult> Function(String, List<String>)? run,
 }) async {
+  final effectiveOs = os ?? Platform.operatingSystem;
   try {
     if (kind == RelocateKind.copy) {
       Directory(to).createSync(recursive: true);
-      final r = await run('cp', ['-Rp', '$from/.', to]);
-      if (r.exitCode != 0) {
-        final line = r.stderr.toString().split('\n').first.trim();
-        return '复制没成功：$line';
+      if (effectiveOs == 'windows' && run == null) {
+        await copyTree(from, to);
+      } else {
+        final r = await (run ?? Process.run)('cp', ['-Rp', '$from/.', to]);
+        if (r.exitCode != 0) {
+          final line = r.stderr.toString().split('\n').first.trim();
+          return '复制没成功：$line';
+        }
       }
     } else {
       copyLocalIfMissing(from, to);
@@ -92,15 +125,22 @@ class DataRelocator {
     final plan = planRelocation(from, target);
     if (plan.error != null) return plan.error!;
     final err = await applyRelocation(
-        from: _norm(from), to: target, kind: plan.kind!, pointer: pointerFile(env, os), isDefault: isDefault);
+      from: _norm(from),
+      to: target,
+      kind: plan.kind!,
+      pointer: pointerFile(env, os),
+      isDefault: isDefault,
+      os: os,
+    );
     if (err != null) return err;
     final restartErr = await restartService();
+    final next = DataDir(target, os: os);
     try {
-      await setHubHome('$target/local');
+      await setHubHome(next.localDir);
     } catch (e) {
       stderr.writeln('rapp: hub set_home: $e');
     }
-    state.relocate(DataDir(target));
+    state.relocate(next);
     return restartErr == null ? '数据目录已改到 $target，服务已重启' : '数据目录已改到 $target，服务没重启成功：$restartErr';
   }
 }

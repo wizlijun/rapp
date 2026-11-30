@@ -17,6 +17,11 @@ val releaseKey = Properties().also { p ->
 
 android {
     namespace = "com.rapphub.rapp"
+
+    // Speech engine: `-P rapp.speech=wx` (flutter's `--android-project-arg rapp.speech=wx`) builds the WeChat offline
+    // model in; anything else keeps the system recognizer. Only the chosen directory is compiled.
+    val speech = (project.findProperty("rapp.speech") as String?) ?: "system"
+    sourceSets["main"].kotlin.srcDir(if (speech == "wx") "src/wx/kotlin" else "src/system/kotlin")
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

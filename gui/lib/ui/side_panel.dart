@@ -504,7 +504,13 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  recording ? '请按下快捷键…（Esc 取消）' : voiceHotkeyLabel(widget.state.prefs.voiceHotkey, linux: defaultTargetPlatform == TargetPlatform.linux),
+                  recording
+                      ? '请按下快捷键…（Esc 取消）'
+                      : voiceHotkeyLabel(
+                          widget.state.prefs.voiceHotkey,
+                          linux: defaultTargetPlatform == TargetPlatform.linux,
+                          windows: defaultTargetPlatform == TargetPlatform.windows,
+                        ),
                   textAlign: TextAlign.end,
                   style: style.copyWith(color: t.muted),
                 ),

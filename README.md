@@ -15,6 +15,7 @@ Recommended: an Omarchy tablet.
 | --- | --- |
 | macOS 14+ · Apple silicon | Download and open the `.pkg`. Supports hosting and controlling apps. |
 | Omarchy / Arch · x86_64 | Install the matching `.pkg.tar.zst` with `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`. Controls Mac apps and desktops; also serves text terminals and shared ports. |
+| Windows 11 / Server 2022 · x64 | Download and run `rapp-<version>-windows-x64-setup.exe`. Supports hosting and controlling apps, with two install modes: **System service (recommended)** (`带系统服务`) and **Current user only** (`只为我安装`). Unsigned: Windows warns on first run — choose “Run anyway”. Silent install switches: `/VERYSILENT /CURRENTUSER /MODE=user` or `/VERYSILENT /MODE=system /OWNER=<account>`. |
 | Android tablet · Android 14+ · arm64 | Download `rapp-<version>-android-arm64.apk` from the releases page and open it. The first time, the system takes you to 「安装未知应用」 (Install unknown apps; on Honor 「安装外部来源应用」). Turn it on for your browser or file manager, then go back to continue. Later, update in 「全局设置 › 版本与升级」 (Global settings › Version and upgrade); the first update needs the same switch turned on for rApp on that page. After installing, rApp returns to the home screen. Tap it again to open. |
 | iPhone Duo · iOS / iPadOS | Works on iPhone Duo. The iOS and iPadOS app is coming soon. |
 
@@ -41,6 +42,32 @@ Program status: in a text terminal started with `rapp-term run`, CLIs that repor
 Multiple text terminals: press ⌘T (Ctrl+Shift+T on non-macOS) in a text terminal to open a new one in the same directory and shell; on the host Mac it is a new Terminal tab titled `<dir> · <prog>`. ⌘W or 结束终端 in the session menu ends the terminal (with a confirm if a program is running) and its tab closes by itself; 关闭 only stops viewing and leaves the terminal running on the host.
 
 Upgrades preserve the data directory and saved hosts. The legacy relay configuration from 0.5.x is retired by the mainline migration; enter a current relay key to use the new relay. This is separate from preserving local data.
+
+### Windows 11 / Server 2022 (x64)
+
+Windows supports both hosting and controlling (full desktop and single-app sharing, multi-monitor, clipboard and file transfers, text terminals, port sharing, stay-awake / no-lock, and online updates). The installer offers two resident modes:
+
+- **System service (recommended)** (`带系统服务`): installs into `%ProgramFiles%\rapp\`, starts at boot, and supports pre-login remote sign-in, remote unlock, auto-lock, elevated windows, and UAC prompts. Security trade-offs (stated explicitly):
+  1. Adds a resident `SYSTEM`-privileged service process (required for pre-login, lock screen, and UAC).
+  2. With the system service installed, programs running as the machine owner can effectively drive UAC prompts through the helper.
+  3. Before sign-in, the network-facing pre-login process runs as `SYSTEM` (restricted to full-desktop sharing only).
+  4. The system Software SAS (`Ctrl+Alt+Del`) policy is enabled (restored to its pre-install value on uninstall).
+  5. Machines that do not want these trade-offs should choose **Current user only** (`只为我安装`).
+- **Current user only** (`只为我安装`): requires no administrator rights, installs into `%LOCALAPPDATA%\Programs\rapp\`, and starts after sign-in for the current user only.
+
+**Known limits:**
+
+1. Headless machines with no display attached have no picture (text terminals and port sharing still work).
+2. In current-user mode: no pre-login connection; lock screen and UAC prompts are not visible; no remote unlock; elevated windows cannot be operated. In system-service mode, elevated windows can be operated, but focus panels and password-field hints do not apply to them.
+3. Newly installed machines must be signed into once to configure relay and devices in the GUI (not CLI-only).
+4. While another Windows user is actively signed in at the console, the owner cannot view desktop or app sessions.
+5. No menu-bar mirroring, detached native windows, taskbar jump lists, or native inline text input.
+6. Microsoft Store apps whose real process cannot be identified cannot be shared individually (they remain usable in a full-desktop session).
+7. Host terminal windows may not resize to follow the controller; the window title directory may remain at the starting directory.
+8. System-intercepted keys on the controller (`Alt+Tab`, `Win` combos, `Ctrl+Alt+Del`) are sent via the key bar or window menu.
+9. Built-in state rules and app profiles do not yet include Windows app entries.
+10. Until a code-signing certificate is in place, the installer is unsigned and Windows SmartScreen prompts on first run.
+11. Local voice input on Windows is pending for a later release.
 
 ## 给 agent 的说明 (Notes for agents)
 
@@ -91,6 +118,7 @@ Thanks to the open-source projects that informed or support rApp:
 - [RustDesk](https://github.com/rustdesk/rustdesk) — device connection and self-hosted relay design references.
 - [Sunshine](https://github.com/SunshineStream/Sunshine) — a reference for streaming research.
 - [hurryvc](https://github.com/swigger/hurryvc) — the design reference for text terminals on macOS and Windows (pseudo-terminal plus screen-state sync).
+- [ConPTY](https://github.com/microsoft/terminal) (MIT, Microsoft) — bundled pseudo-console runtime (`conpty.dll` and `OpenConsole.exe`) used by Windows text terminals.
 - [gascity](https://github.com/gastownhall/gascity) — the OSC 7501 probe answer and stream scanner in `rapp-term` are ported from its program-status relay, along with its recorded test captures (MIT, Copyright (c) 2026 Gas City Contributors).
 - [zellij](https://github.com/zellij-org/zellij) — the program-status report parser, limits and record table in `rapp-term` are ported from its OSC 7501 implementation (MIT, Copyright (c) 2020 Zellij contributors).
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.

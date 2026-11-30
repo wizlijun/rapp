@@ -57,7 +57,10 @@ class ServiceStatus {
     this.password = '',
     this.screenRecording = false,
     this.accessibility = false,
+    this.platform,
     this.desktopError,
+    this.resident,
+    this.prelogin = false,
     this.sessions = const [],
     this.lanIds = const [],
     this.logDir,
@@ -81,7 +84,10 @@ class ServiceStatus {
   final String password;
   final bool screenRecording;
   final bool accessibility;
+  final String? platform;
   final String? desktopError;
+  final String? resident;
+  final bool prelogin;
   final List<ServiceSession> sessions;
 
   /// `id@ip[:port]`, one per local IPv4 (§3): what B types to add this machine.
@@ -137,7 +143,10 @@ class ServiceStatus {
       password: '${m['password'] ?? ''}',
       screenRecording: perms['screen_recording'] == true,
       accessibility: perms['accessibility'] == true,
-      desktopError: perms['platform'] == 'linux' ? perms['error'] as String? : null,
+      platform: perms['platform'] is String ? perms['platform'] as String : null,
+      desktopError: (perms['platform'] == 'linux' || perms['platform'] == 'windows') ? perms['error'] as String? : null,
+      resident: m['resident'] is String && (m['resident'] as String).isNotEmpty ? m['resident'] as String : null,
+      prelogin: m['prelogin'] == true,
       lanIds: (m['lan_ids'] as List? ?? const []).map((e) => '$e').toList(),
       logDir: m['log_dir']?.toString(),
       update: UpdateInfo.fromJson(m['update']),

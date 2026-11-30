@@ -178,6 +178,34 @@ apk_checks_guarded() {
     ' scripts/package-macos.sh
 }
 check "every APK_STASH use is inside an if on APK_ARG or APK_STASH" apk_checks_guarded
+mkdir -p "$T/apk/z/lib/arm64-v8a"
+printf so >"$T/apk/z/lib/arm64-v8a/librapp_android.so"
+(cd "$T/apk/z" && zip -q "$T/apk/plain.apk" lib/arm64-v8a/librapp_android.so)
+printf so >"$T/apk/z/lib/arm64-v8a/librapp_speech_wx.so"
+(cd "$T/apk/z" && zip -q "$T/apk/wx.apk" lib/arm64-v8a/librapp_android.so lib/arm64-v8a/librapp_speech_wx.so)
+check "apk without wx passes" apk_no_wx_check "$T/apk/plain.apk"
+check "apk with wx refused" not apk_no_wx_check "$T/apk/wx.apk"
+check "apk that is not a zip refused" not apk_no_wx_check "$T/apk/rapp-0.5.0-android-arm64.apk"
+check "apk_no_wx_check says why" bash -c 'source scripts/lib/release.sh; apk_no_wx_check "$1" 2>&1 | /usr/bin/grep -q "APK 里有微信离线语音，不能发"' _ "$T/apk/wx.apk"
+wx_check_guarded() {
+    # inside the APK_ARG guard (apk_checks_guarded covers placement), right after the name check
+    local a w
+    a=$(/usr/bin/grep -n 'apk_asset_check "\$APK_STASH"' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    w=$(/usr/bin/grep -n '^[[:space:]]*apk_no_wx_check "\$APK_STASH" || exit 1' scripts/package-macos.sh | head -1 | cut -d: -f1)
+    [ -n "$a" ] && [ -n "$w" ] && [ "$w" = $((a + 1)) ]
+}
+check "package-macos refuses a wx apk" wx_check_guarded
+stale_wx_removed_before_build() {
+    local rm b
+    rm=$(/usr/bin/grep -n '^rm -f "\$dst/librapp_speech_wx.so"' scripts/build-android.sh | head -1 | cut -d: -f1)
+    b=$(/usr/bin/grep -n '"\$flutter" build apk' scripts/build-android.sh | head -1 | cut -d: -f1)
+    [ -n "$rm" ] && [ -n "$b" ] && [ "$rm" -lt "$b" ]
+}
+check "build-android drops a stale wx library before every build" stale_wx_removed_before_build
+check "build-android checks the official apk for wx" bash -c \
+    '/usr/bin/grep -q "dexdump" scripts/build-android.sh && /usr/bin/grep -q "WxNative|SpeechHostWx" scripts/build-android.sh'
+check "build-android puts the wx apk under dist/wx" /usr/bin/grep -q 'dist/wx/rapp-\$ver-wx-android-arm64.apk' scripts/build-android.sh
+check "build-android parses" bash -n scripts/build-android.sh
 check "package-macos stops when aapt2 is missing" /usr/bin/grep -q '\[ -x "\$AAPT2" \].*找不到 aapt2' scripts/package-macos.sh
 aapt2_checked_before_use() {
     local chk use

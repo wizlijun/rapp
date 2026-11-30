@@ -13,7 +13,7 @@
 # designated requirement stays stable. An ad-hoc result (cdhash requirement)
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
-# (name, versionName, versionCode against pubspec), then shipped in dist/ and latest.json.
+# (name, versionName, versionCode against pubspec, no wx speech library), then shipped in dist/ and latest.json.
 # RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
 # files are never packaged.
 set -euo pipefail
@@ -59,6 +59,7 @@ if [ -n "$APK_ARG" ]; then
     AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}
     [ -x "$AAPT2" ] || { echo "找不到 aapt2：$AAPT2" >&2; exit 1; }
     apk_asset_check "$APK_STASH" "$VERSION" || exit 1
+    apk_no_wx_check "$APK_STASH" || exit 1
     apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
 fi
 rm -rf "$DIST" && mkdir -p "$DIST"
@@ -139,13 +140,13 @@ if [ -n "${APK_STASH-}" ]; then
     mv "$APK_STASH" "$APK"
     write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
         "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
         "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
     APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
 else
     write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
         "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
 plutil -convert xml1 -o /dev/null "$DIST/latest.json"
 echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"

@@ -95,7 +95,7 @@ Future<String> saveSessionCopy(
           }
           await File(
             path,
-          ).copy(await unusedTransferPath(tmp, path.split('/').last));
+          ).copy(await unusedTransferPath(tmp, path.split(RegExp(r'[\\/]')).last));
         }
       default:
         throw StateError('不支持这一项');
@@ -128,7 +128,7 @@ Future<SessionCopy?> loadSessionCopy(String path) async {
     }
     final files = <String>[];
     await for (final e in Directory(path).list(followLinks: false)) {
-      if (e is File && !e.path.split('/').last.startsWith('.')) {
+      if (e is File && !e.path.split(RegExp(r'[\\/]')).last.startsWith('.')) {
         files.add(e.path);
       }
     }
