@@ -429,6 +429,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return HubHost('${m['id'] ?? id}', '${m['name'] ?? ''}');
   }
 
+  /// Logs this device in to the saved host [id] with the host's own password (device-password spec §5.5).
+  /// The hub sends no fresh presence on success: re-read the host after it. A refusal throws its words
+  /// (`bad password`, ...).
+  Future<void> loginHost(String id, String password) async {
+    await _request({'cmd': 'login_host', 'id': id, 'password': password}, 'logged_in');
+  }
+
   Future<List<HubHost>> removeHost(String id) async {
     await _request({'cmd': 'remove_host', 'id': id}, 'hosts');
     return hosts;

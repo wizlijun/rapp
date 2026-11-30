@@ -20,6 +20,7 @@ import 'lifecycle.dart';
 import 'lamp.dart';
 import 'main_state.dart';
 import 'offline_bar.dart';
+import 'password_prompt.dart';
 import 'session_model.dart';
 import 'tokens.dart';
 import 'unlock.dart';
@@ -64,6 +65,15 @@ Widget offlineBarFor(MainState state, SessionRecord rec) => OfflineBar(
       onReconnect: state.hubUsable ? state.reconnectCurrent : null,
       connecting: rec.phase != Phase.disconnected,
     );
+
+/// 「输入密码」 on a disconnected stage whose device wants its password; null otherwise. Logging in reconnects.
+VoidCallback? enterPasswordFor(BuildContext context, MainState state, SessionRecord rec) {
+  if (!needsPassword(rec.reason) || !state.hubUsable) return null;
+  return () => askDevicePassword(context, device: state.deviceName(rec.id), login: (pw) async {
+        await state.loginDevice(rec.id, pw);
+        unawaited(state.reconnect(rec.key));
+      });
+}
 
 /// How far the soft keyboard reaches up over the stage's bottom: the key bar and the writing panel's layer stand
 /// on its top edge. The keyboard's top edge is
@@ -145,6 +155,7 @@ class Stage extends StatelessWidget {
             onStop: state.stopReconnectCurrent,
             onEnd: state.endCurrent,
             sessionKey: rec.key,
+            onEnterPassword: enterPasswordFor(context, state, rec),
           );
         } else if (rs != null && !rs.detached && win != null) {
           picture = true;

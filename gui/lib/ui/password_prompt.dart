@@ -1,0 +1,85 @@
+// 「输入 X 的密码」: the one dialog every 「输入密码」 button opens (device-password spec §5.6).
+import 'package:flutter/material.dart';
+
+import 'controls.dart';
+import 'lifecycle.dart' show disconnectWord;
+import 'secure_text_field.dart';
+
+/// Asks for [device]'s password and hands it to [login]. A refusal keeps the dialog open with its words
+/// (「密码不对」); success closes it. An empty password is never sent.
+Future<void> askDevicePassword(
+  BuildContext context, {
+  required String device,
+  required Future<void> Function(String password) login,
+}) =>
+    showDialog<void>(
+      context: context,
+      builder: (_) => _PasswordDialog(device: device, login: login),
+    );
+
+class _PasswordDialog extends StatefulWidget {
+  const _PasswordDialog({required this.device, required this.login});
+  final String device;
+  final Future<void> Function(String password) login;
+
+  @override
+  State<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<_PasswordDialog> {
+  final _pw = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _pw.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final pw = _pw.text;
+    if (pw.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.login(pw);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = disconnectWord('$e');
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('输入 ${widget.device} 的密码'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        SecureTextField(
+          key: const Key('device-password'),
+          controller: _pw,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '密码'),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => _submit(),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+      ]),
+      actions: [
+        RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context)),
+        RappButton.primary(label: '确定', onPressed: _pw.text.isEmpty || _busy ? null : _submit),
+      ],
+    );
+  }
+}

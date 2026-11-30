@@ -81,6 +81,7 @@ class FakeService {
         case 'set_relay':
           s.write('${jsonEncode(replies['set_relay'] ?? {'ok': true})}\n');
         case 'set_password':
+          s.write('${jsonEncode(replies['set_password'] ?? {'ok': true})}\n');
         case 'kick':
           s.write('{"ok":true}\n');
         case 'history':

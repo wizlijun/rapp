@@ -80,6 +80,11 @@ String _takenWords(String raw) {
   return name.isEmpty ? '这个窗口在另一台设备上打开了' : '这个窗口在 $name 上打开了';
 }
 
+/// The device wants its password (again): none was sent, it was wrong, or the device changed it and closed
+/// the link. The way back is 「输入密码」; nothing retries by itself.
+bool needsPassword(String? raw) =>
+    raw != null && (raw.contains('password required') || raw.contains('bad password') || raw.contains('password changed'));
+
 /// Plain words for why a session ended (R8); matched in order.
 String disconnectWord(String? raw) {
   if (raw == null || raw.isEmpty) return hubWord('');
@@ -88,6 +93,9 @@ String disconnectWord(String? raw) {
   // The iPad app went to the background (iPad spec §9.1): the picture stays frozen, coming back reconnects.
   if (raw == 'background') return '切到后台';
   if (raw.startsWith('host says: ') && raw.endsWith('quit')) return '远端关闭了 app';
+  // Before 「密码不对」 and the network words: a link closed for a new password is not a wrong one.
+  if (raw.contains('password changed')) return '对方改了密码，请重新输入';
+  if (raw.contains('password required')) return '需要密码';
   if (raw.contains('bad password')) return '密码不对';
   if (raw.contains('relay not set')) return '没设中继，请用 ID@IP 添加';
   if (raw.contains('relay unreachable')) return '中继连不上';
@@ -136,6 +144,7 @@ String connectionFailureHint(String raw, {int? peerPort, bool relayed = false}) 
   final timeout = lower.contains('timed out') || lower.contains('timeout') || lower.contains('no reply');
   final connection = lower == 'timed out' || lower == 'timeout' || lower == 'no reply' ||
       lower.startsWith('connect ') || lower.startsWith('connection ') || lower.startsWith('relay unreachable:') || lower.startsWith('relay:');
+  if (lower.contains('password required')) return '要输入对方电脑的密码（在那台电脑的「本机」页）';
   if (!timeout || !connection) return disconnectWord(raw);
   if (relayed || lower.startsWith('relay unreachable:') || lower.startsWith('relay:')) {
     return '连接超时，原因尚未确定。请确认对方在线、ID 正确，并检查中继接入点、网络隔离及防火墙是否允许访问中继配置的端口。';
@@ -184,7 +193,7 @@ bool termEnded(String? raw) => raw == 'session ended' || raw == noSuchTextTermin
 bool stopsAutoReconnect(String? raw) {
   if (raw != null && (raw.contains('bad token') || termEnded(raw))) return true;
   final w = disconnectWord(raw);
-  return w == '你断开了' || w == '远端关闭了 app' || w == '密码不对' || takenOver(raw);
+  return w == '你断开了' || w == '远端关闭了 app' || needsPassword(raw) || takenOver(raw);
 }
 
 Lamp recordLamp(SessionRecord r, RemoteSession? rs) {

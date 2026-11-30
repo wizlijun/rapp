@@ -4756,6 +4756,14 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 「输入密码」 for [id]: logs in with [password], then reads the device again as 「查看」 does. A refusal is
+  /// thrown for the dialog to show.
+  Future<void> loginDevice(String id, String password) async {
+    if (!hubUsable) throw HubException(hubProblem ?? 'rapp-hub exited');
+    await hub!.loginHost(id, password);
+    await probe(id);
+  }
+
   /// Loads the saved devices from the hub, then probes each one.
   Future<void> refreshDevices() async {
     if (!hubUsable) return;

@@ -22,7 +22,7 @@ import '../ui/lifecycle.dart';
 import '../ui/controls.dart' show RappButton;
 import '../embed/input_metrics.dart';
 import '../ui/main_state.dart';
-import '../ui/stage.dart' show PixelSnap, keyboardLift, stageOverlays;
+import '../ui/stage.dart' show PixelSnap, enterPasswordFor, keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import '../term/term_model.dart';
 import 'card_kit.dart';
@@ -204,6 +204,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         onStop: state.stopReconnectCurrent,
         onEnd: state.endCurrent,
         sessionKey: rec.key,
+        onEnterPassword: enterPasswordFor(context, state, rec),
       );
     } else if (rs != null && !rs.detached && win != null) {
       picture = true;

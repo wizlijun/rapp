@@ -279,8 +279,20 @@ class _LocalSectionState extends State<LocalSection> {
     final pw = TextEditingController(text: current);
     final ok = await _dialog('修改密码', [
       TextField(controller: pw, autofocus: true, decoration: const InputDecoration(labelText: '新密码')),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text('改了以后，连着这台电脑的设备都会断开，要输新密码才能再连。',
+            style: TextStyle(color: RappTokens.of(context).muted)),
+      ),
     ]);
-    if (ok == true && pw.text.isNotEmpty) await _apply(() => m.setPassword(pw.text));
+    if (ok != true || pw.text.isEmpty) return;
+    try {
+      await m.setPassword(pw.text);
+      _say('已保存');
+    } catch (e) {
+      // Saved anyway: the new password is in effect, only the logged-in list on disk kept its old entries.
+      _say(passwordSavedAnyway(e) ? '新密码已生效，但已登录设备的记录没清掉' : '失败：$e');
+    }
   }
 
   String _relayState(ServiceStatus st) {
@@ -451,15 +463,6 @@ class _LocalSectionState extends State<LocalSection> {
     error.dispose();
   }
 
-  Future<void> _apply(Future<void> Function() f) async {
-    try {
-      await f();
-      _say('已保存');
-    } catch (e) {
-      _say('失败：$e');
-    }
-  }
-
   Future<bool?> _dialog(String title, List<Widget> fields) => showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -507,6 +510,11 @@ class _LocalSectionState extends State<LocalSection> {
             ..._idRows(st),
             _row('名称', st.name),
             _passwordRow(st.password),
+            if (st.pairedUnreadable)
+              Padding(
+                padding: const EdgeInsets.only(left: 72, bottom: 2),
+                child: Text('已登录设备的记录读不出来，暂时只凭密钥放行', style: TextStyle(color: RappTokens.of(context).accent)),
+              ),
             _relayRow(st),
             ?_stateRow(st),
             _keyRow(st),
