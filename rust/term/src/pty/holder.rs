@@ -364,6 +364,7 @@ async fn run_unix(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut leftover_probes = 0;
     let end = loop {
         tokio::select! {
             // A signal first: a shutdown that stops everything ends the program too, and the snapshot is kept then.
@@ -375,7 +376,10 @@ async fn run_unix(
             },
             _ = shared.end.notified() => break End::Ended,
             status = &mut exited => break exit_end(status),
-            _ = fg_tick.tick() => probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0)),
+            _ = fg_tick.tick() => {
+                probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
+                clear_leftovers(&window, &shared, &mut leftover_probes);
+            }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
@@ -619,6 +623,50 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
     }
+}
+
+/// Probes in a row that must see the shell in front of a full-screen program's leftovers before they are cleared:
+/// one could be the moment the program exits, its own clean-up still on the way.
+#[cfg_attr(not(unix), allow(dead_code))]
+const LEFTOVER_PROBES: u8 = 2;
+
+/// A full-screen program killed before it cleaned up leaves the alt screen (and mouse reports) on with the shell back
+/// in front; the wheel then scrolls nothing, there or in the window. Once `LEFTOVER_PROBES` probes in a row saw that,
+/// both are switched off, in the window and the emulator alike, as `printf '\e[?1049l'` would. Never waits for the
+/// window, like `resize_window`. Not on Windows yet: it waits for that machine's gate.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes: &mut u8) {
+    let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // By name too: after `exec vim`, or a command run without a shell, the holder's own process is the program.
+    let shell = fg.probed
+        && fg.shell
+        && fg.prog.as_deref().is_some_and(|p| SHELLS.contains(&p.to_ascii_lowercase().as_str()));
+    if !shell {
+        *probes = 0;
+        return;
+    }
+    // The window's lock first: the output pump writes the window and feeds the emulator under it, so what the
+    // emulator has on is what the window has on.
+    let mut w = match window.try_lock() {
+        Ok(w) => w,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let off = guarded(shared, None, |emu| emu.leftovers()).unwrap_or_default();
+    if off.is_empty() {
+        *probes = 0;
+        return;
+    }
+    *probes = probes.saturating_add(1);
+    if *probes < LEFTOVER_PROBES || !w.at_rest() {
+        return;
+    }
+    // A window that is gone fails quietly; the emulator is cleared all the same.
+    let _ = w.output(&off);
+    guarded(shared, None, |emu| emu.feed(&off));
+    drop(w);
+    *probes = 0;
+    shared.rev.send_modify(|r| *r += 1);
 }
 
 /// Why the main loop stopped.
@@ -942,8 +990,9 @@ fn pump_output<W: Write>(
                 let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let _ = w.refresh_title(&fg, Instant::now());
             }
+            // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
+            guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
-        guarded(shared, None, |emu| feed(emu, &b[..n]));
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
     }
@@ -1413,6 +1462,60 @@ mod tests {
         let at = Instant::now() + Duration::from_secs(2);
         w.refresh_title(&fgd("vim", false), at).unwrap();
         assert!(w.get_ref().ends_with("~/x · vim — notes.txt\x07".as_bytes()));
+    }
+
+    #[test]
+    fn a_shell_back_in_front_of_a_dead_programs_alt_screen_leaves_it_on_the_second_probe() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        sh.emu.lock().unwrap().feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n\x1b[?1049h\x1b[?1000h");
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        let window = Mutex::new(Window::new(Vec::new()));
+        let mut streak = 0;
+        clear_leftovers(&window, &sh, &mut streak);
+        assert!(window.lock().unwrap().get_ref().is_empty(), "one probe could be the moment the program exits");
+        assert!(sh.emu.lock().unwrap().screen().alt);
+        clear_leftovers(&window, &sh, &mut streak);
+        let out = window.lock().unwrap().get_ref().clone();
+        assert!(out.ends_with(b"\x1b[?1049l"), "{:?}", String::from_utf8_lossy(&out));
+        let s = sh.emu.lock().unwrap().screen();
+        assert!(!s.alt && s.hist > 0, "back on the main screen, with its history to scroll");
+        assert!(sh.emu.lock().unwrap().leftovers().is_empty());
+        clear_leftovers(&window, &sh, &mut streak);
+        assert_eq!(window.lock().unwrap().get_ref(), &out, "written once");
+    }
+
+    #[test]
+    fn a_full_screen_program_in_front_keeps_its_alt_screen() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        sh.emu.lock().unwrap().feed(b"\x1b[?1049h");
+        let window = Mutex::new(Window::new(Vec::new()));
+        // vim started from the shell; then `exec vim`, where the holder's own process runs vim.
+        for fg in [fg_of("vim", "/h", false, 9), fg_of("vim", "/h", true, 5)] {
+            *sh.fg.lock().unwrap() = fg;
+            let mut streak = 0;
+            for _ in 0..3 {
+                clear_leftovers(&window, &sh, &mut streak);
+            }
+            assert!(window.lock().unwrap().get_ref().is_empty());
+            assert!(sh.emu.lock().unwrap().screen().alt);
+        }
+    }
+
+    #[test]
+    fn leftovers_wait_for_the_window_between_sequences() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        let window = Mutex::new(Window::new(Vec::new()));
+        // The program stopped in the middle of a sequence: nothing goes in until the window is back at rest.
+        window.lock().unwrap().output(b"\x1b[?1049h\x1b[3").unwrap();
+        sh.emu.lock().unwrap().feed(b"\x1b[?1049h");
+        let mut streak = 0;
+        clear_leftovers(&window, &sh, &mut streak);
+        clear_leftovers(&window, &sh, &mut streak);
+        assert!(sh.emu.lock().unwrap().screen().alt);
+        window.lock().unwrap().output(b"m").unwrap();
+        clear_leftovers(&window, &sh, &mut streak);
+        assert!(!sh.emu.lock().unwrap().screen().alt);
     }
 
     #[test]
