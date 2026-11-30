@@ -159,13 +159,15 @@ forwarding to full-screen programs, and automatic keyboard focus return to the
 terminal stage when closing the writing panel), flowing bottom working-line
 indicators on active session cards and Local `终端` rows (adapting pace to
 duration, thickness/lamp pulse to device headroom, progress fill when reported,
-and reduced-motion compliance), and remote macOS Ghostty / Terminal consent
-hints share the macOS 0.15.91 layout and rules.
+and reduced-motion compliance), direct loopback HTTP connections bypassing
+`HTTP_PROXY`/`HTTPS_PROXY` for local `rapp-center` and port-mapped services, and
+remote macOS Ghostty / Terminal consent hints share the macOS 0.15.93 layout and
+rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.91); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.93); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
