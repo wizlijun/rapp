@@ -271,8 +271,9 @@ fake sudo 'echo "sudo $*" >>"$CALLS"; [ "$1" = -u ] && shift 2; exec "$@"'
 fake open 'echo "open $*" >>"$CALLS"'
 fake sleep ':'
 fake stat 'if [ "$*" = "-f %Su /dev/console" ]; then echo "$FAKE_CONSOLE"; else exec /usr/bin/stat "$@"; fi'
-fake id 'if [ "$1" = -u ] && [ $# = 2 ]; then [ "$2" = alice ] && echo 501 && exit 0; exit 1; fi; exec /usr/bin/id "$@"'
-fake dscl 'echo "NFSHomeDirectory: $FAKE_HOME"'
+fake id 'if [ "$1" = -u ] && [ $# = 2 ]; then case $2 in root) echo 0 ;; _www) echo 70 ;; alice) echo 501 ;; bob) echo 502 ;; carol) echo 503 ;; mallory) echo 504 ;; *) exit 1 ;; esac; exit 0; fi; exec /usr/bin/id "$@"'
+# -read gives the console user's home; -list gives every account, system ones and one whose home is gone included.
+fake dscl 'if [ "$2" = -list ]; then U=$(dirname "$FAKE_HOME"); printf "%s\n" "_www /Library/WebServer" "root /var/root" "alice $U/alice" "bob $U/bob" "carol $U/carol" "mallory $U/mallory"; else echo "NFSHomeDirectory: $FAKE_HOME"; fi'
 mkroot() {
     rm -rf "$FR" && : >"$CALLS"
     mkdir -p "$FR/Applications/rapp.app/Contents/MacOS" "$FR/Applications/rapp.app/Contents/Resources/launchd" \
@@ -395,6 +396,24 @@ ln -s "$T/elsewhere" "$SUP"
 check "system postinstall over a symlinked support dir" sys_run alice
 check "system/symlink: support dir is a real dir" test -d "$SUP" -a ! -L "$SUP"
 check "system/symlink: nothing written through the link" test ! -e "$T/elsewhere/owner"
+
+# Old per-user agents in every home, not only the console user's: alice at the console, bob not; carol's home is
+# gone; mallory's LaunchAgents is a symlink, so it is left alone.
+mkroot
+mkdir -p "$FR/Users/bob/Library/LaunchAgents" "$FR/Users/mallory/Library" "$T/mallory-la"
+echo old >"$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+echo old >"$FR/Users/bob/Library/LaunchAgents/com.rapp.service.plist"
+echo old >"$T/mallory-la/com.rapp.service.plist"
+ln -s "$T/mallory-la" "$FR/Users/mallory/Library/LaunchAgents"
+check "system/all users: postinstall succeeds" sys_run alice
+check "system/all users: console user's old plist removed" test ! -e "$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+check "system/all users: other user's old plist removed" test ! -e "$FR/Users/bob/Library/LaunchAgents/com.rapp.service.plist"
+check "system/all users: console user's agent booted out" grep -qx 'launchctl bootout gui/501/com.rapp.service' "$CALLS"
+check "system/all users: other user's agent booted out" grep -qx 'launchctl bootout gui/502/com.rapp.service' "$CALLS"
+check "system/all users: symlinked LaunchAgents not followed" test -e "$T/mallory-la/com.rapp.service.plist"
+check "system/all users: symlinked LaunchAgents logged" grep -q 'mallory' "$T/post.out"
+check "system/all users: no system account touched" not grep -Eq 'gui/(0|70)/' "$CALLS"
+check "system/all users: agent bootstrapped only for the console user" eq "$(grep -c '^launchctl bootstrap gui/' "$CALLS")" 1
 
 check "package script builds rapp-daemon" bash -c 'grep -q -- "-p rapp-svc-macos" scripts/package-macos.sh && grep -q "release/rapp-daemon" scripts/package-macos.sh'
 check "package script ships the launchd plists" grep -q 'scripts/pkg/system/\*\.plist "\$APP/Contents/Resources/launchd/"' scripts/package-macos.sh

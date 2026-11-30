@@ -102,13 +102,24 @@ fi
 root_dir "$LOGS"
 
 # Step 4: stop what runs now — the old daemon, and the console user's agent in either form — and drop the old
-# per-user plist.
+# per-user plist from every local user's home, not only the console user's: a user-mode agent left in another
+# home would start beside the system one at that user's next login.
 gone "system/$DAEMON"
-if [ -n "$USER_NAME" ]; then
-    gone "gui/$USER_ID/$LABEL"
-    USER_HOME=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | awk '{print $2}')
-    if [ -n "$USER_HOME" ]; then rm -f "$USER_HOME/Library/LaunchAgents/$LABEL.plist"; fi
-fi
+if [ -n "$USER_NAME" ]; then gone "gui/$USER_ID/$LABEL"; fi
+while read -r name home; do
+    [ -n "$name" ] && [ -n "$home" ] || continue
+    uid=$(id -u "$name" 2>/dev/null) || continue
+    case $uid in '' | *[!0-9]*) continue ;; esac
+    [ "$uid" -ge 501 ] && [ -d "$home" ] || continue
+    if [ -L "$home/Library" ] || [ -L "$home/Library/LaunchAgents" ]; then
+        say "skipping $name: Library or LaunchAgents in $home is a symlink"
+        continue
+    fi
+    old="$home/Library/LaunchAgents/$LABEL.plist"
+    [ -e "$old" ] || [ -L "$old" ] || continue
+    gone "gui/$uid/$LABEL"
+    rm -f "$old"
+done < <(dscl . -list /Users NFSHomeDirectory || true)
 
 # Step 5: both plists, then the daemon; the agent now for the person at the screen. The login-window copy is
 # loaded by launchd itself the next time the login window comes up.
