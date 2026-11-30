@@ -2479,3 +2479,21 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.94](https://github.com/wizlijun/rapp/releases/tag/v0.15.94) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.94`（`cac19d2e` `ComposerModel.attach()` 在写作版/舞台重建时先释放旧编辑器并读回最后 1 秒草稿防止丢字，以及 `465ca6bb` / `9be12454` 安卓内置雾凇修复在 Linux 侧零干扰隔离）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,133 项测试全部通过。
 - [x] `v0.15.94`（源码 `6ed9c9d3`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.94` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01594-parity.md`。
+
+## Linux 0.15.95 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.95](https://github.com/wizlijun/rapp/releases/tag/v0.15.95) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.95`（`8f9bda0f` 布局区 `新建布局 ▾` / `不用布局` 挪到「布局」标题行右侧、无布局时卡片位显示虚线「＋ 新建布局 ▾」、去掉临时查看舞台顶部条并将 `放进格子` / `回到布局` 放入会话 `⋯` 菜单最上方「布局」组）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明并修复 `scripts/test-linux-bundle.py` 中 `cli('center') == cli('state')` 在后台发件箱首包心跳到达时的竞态；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,140 项测试全部通过。
+- [x] `v0.15.95`（源码 `f873891f`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.95` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01595-parity.md`。
+
+## Linux 0.15.96 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.96](https://github.com/wizlijun/rapp/releases/tag/v0.15.96) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记；`v0.15.97` 为 Windows-only 安装包发布）。
+- [x] 对齐 `0.15.96`（`a9ef58bf` 设备面板与「打开应用」菜单改为「终端」排第一、「桌面」排第二，总览每台远端设备列固定以「终端」和「桌面」两张默认卡开头并在默认「桌面」卡保留 Linux/Hyprland `不锁屏` 开关）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,142 项测试全部通过。
+- [x] `v0.15.96`（源码 `cef60198`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.97` Windows 及 `v0.15.96` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01596-parity.md`。
+
+## 终端卡在备用画面、滚轮不动（fix/term-mouse-wheel，2026-12-01）
+
+- [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
+- [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
+- [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。

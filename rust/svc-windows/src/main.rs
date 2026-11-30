@@ -317,6 +317,8 @@ fn take_over_cmd(args: &[String]) -> i32 {
 
     // In user mode `--install`, stop any already-running user supervisor cleanly even if
     // `--wait-pid` was not passed (e.g. upgrading via setup.exe over a running install).
+    // In system mode `--install`, also stop any running user-mode supervisor for the current
+    // account so the newly started Windows service does not collide on UDP 22028 / IPC 22029.
     let sid = rapp_net::win::current_user_sid().unwrap_or_default();
     let pipe = layout::pipe_name(mode, &sid);
     if is_install && mode == Mode::User && wait_pid.is_none() {
@@ -331,10 +333,13 @@ fn take_over_cmd(args: &[String]) -> i32 {
             }
         }
     }
-    if is_install && mode == Mode::System && from.is_none() {
-        // If the service is already running (e.g. same-version reinstall), stop it before StartNew.
-        if sys.service().is_some_and(|s| s.running) {
-            let _ = sys.service_stop(Duration::from_secs(20));
+    if is_install && mode == Mode::System {
+        let _ = stop_running_user_supervisor(&mut sys);
+        if from.is_none() {
+            // If the service is already running (e.g. same-version reinstall), stop it before StartNew.
+            if sys.service().is_some_and(|s| s.running) {
+                let _ = sys.service_stop(Duration::from_secs(20));
+            }
         }
     }
 
@@ -406,6 +411,39 @@ fn take_over_cmd(args: &[String]) -> i32 {
 }
 
 #[cfg(windows)]
+fn stop_running_user_supervisor(sys: &mut rapp_svc_windows::system::WinSystem) -> Option<u32> {
+    use rapp_svc_windows::client;
+    use rapp_svc_windows::install::System;
+    use rapp_svc_windows::layout;
+    use rapp_svc_windows::proto::{Mode, Request};
+    use std::time::Duration;
+
+    let sid = rapp_net::win::current_user_sid().ok()?;
+    let user_pipe = layout::pipe_name(Mode::User, &sid);
+    let old_pid = client::server_pid(&user_pipe)?;
+    if old_pid == std::process::id() {
+        return None;
+    }
+    let _ = client::request(&user_pipe, &Request::Stop, Duration::from_secs(3));
+    let _ = sys.stop_pid(old_pid, Duration::from_secs(5));
+    Some(old_pid)
+}
+
+#[cfg(windows)]
+fn claim_owner_cmd() -> i32 {
+    use rapp_svc_windows::install::cleanup_user_mode_leftovers;
+    use rapp_svc_windows::system::WinSystem;
+
+    // Runs as the original interactive user via `ExecAsOriginalUser`: ensure any
+    // previous user-mode supervisor and HKCU autostart for THIS user are stopped
+    // and removed before claiming ownership of the newly installed system service.
+    let mut sys = WinSystem;
+    let _ = stop_running_user_supervisor(&mut sys);
+    cleanup_user_mode_leftovers(&mut sys);
+    rapp_svc_windows::ctl::run(&["claim-owner".to_string()])
+}
+
+#[cfg(windows)]
 fn main() {
     rapp_net::win::console_utf8();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -413,7 +451,7 @@ fn main() {
         Some("service") => rapp_svc_windows::service::run(),
         Some("user") => rapp_svc_windows::user::run(),
         Some("ctl") => rapp_svc_windows::ctl::run(&args[1..]),
-        Some("claim-owner") => rapp_svc_windows::ctl::run(&["claim-owner".to_string()]),
+        Some("claim-owner") => claim_owner_cmd(),
         Some("install") => install_cmd(&args[1..]),
         Some("uninstall") => uninstall_cmd(&args[1..]),
         Some("take-over") => take_over_cmd(&args[1..]),

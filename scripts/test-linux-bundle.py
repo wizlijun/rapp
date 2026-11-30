@@ -272,7 +272,16 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 assert ipc({'cmd': 'state'})['url'] is None
                 center_on = cli('center', 'on')
                 assert '已打开中心服务' in center_on, center_on
-                assert cli('center') == cli('state') and '中心服务：开着' in cli('center')
+                # Background outbox heartbeat can land right between `cli('center')` and `cli('state')`;
+                # retry briefly so the alias equality check observes a stable snapshot.
+                center1 = state1 = ''
+                for _ in range(20):
+                    center1 = cli('center')
+                    state1 = cli('state')
+                    if center1 == state1 and '中心服务：开着' in center1:
+                        break
+                    time.sleep(0.1)
+                assert center1 == state1 and '中心服务：开着' in center1, (center1, state1)
                 st_ipc = ipc({'cmd': 'state'})
                 assert st_ipc['running'] is True and st_ipc['url'] == 'http://127.0.0.1:8102', st_ipc
                 svcs_cfg = json.loads((local / 'services.json').read_text())

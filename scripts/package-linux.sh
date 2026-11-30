@@ -145,13 +145,15 @@ immediately surfacing `需要密码` without stale post-login refusals, `输入�
 re-authentication across overview/device/stage cards, and automatic
 session reconnect), shared `WorkerSessionPort`/`LinuxSessionHost` embedded
 sessions (with off-stage picture release and `host says:` takeover/disconnect
-wording), up-to-4-cell multi-session layouts (`新建布局 ▾` presets in the session
-dropdown, per-cell menus for swapping/splitting/merging/clearing, draggable
-dividers, layout card rename/copy/delete/drag-reorder, auto-opening layout
-sessions on load, per-cell sizing and three fps tiers, `Ctrl+Alt+Shift+1..4`
-cell focus and `Ctrl+Alt+Shift+Enter` or header double-click zoom, peek bar
-`放进格子 ▾`, ended-terminal `重开`, automatic reattach when placing detached
-sessions into cells and layout detach guard, flush on quit, and private
+wording), up-to-4-cell multi-session layouts (title-row `新建布局 ▾` / `不用布局`
+actions and dashed `＋ 新建布局 ▾` empty tile in the session dropdown, per-cell
+menus for swapping/splitting/merging/clearing, draggable dividers, layout card
+rename/copy/delete/drag-reorder, auto-opening layout sessions on load, per-cell
+sizing and three fps tiers, `Ctrl+Alt+Shift+1..4` cell focus and
+`Ctrl+Alt+Shift+Enter` or header double-click zoom, stage-height-preserving
+peek with top-of-menu session `⋯` `布局` group `放进格子` / `回到布局` and `Esc`
+return, ended-terminal `重开`, automatic reattach when placing detached sessions
+into cells and layout detach guard, flush on quit, and private
 `panes.json`/`layout-view.json` storage),
 text-terminal protocol v3 (`hgen` history generation, frozen reading-view
 scrollback with inertia and `回到最新`, trackpad/mouse-wheel `wheel`
@@ -161,8 +163,10 @@ indicators on active session cards and Local `终端` rows (adapting pace to
 duration, thickness/lamp pulse to device headroom, progress fill when reported,
 and reduced-motion compliance), direct loopback HTTP connections bypassing
 `HTTP_PROXY`/`HTTPS_PROXY` for local `rapp-center` and port-mapped services,
-writing-panel draft preservation across stage/panel rebuilds, and
-remote macOS Ghostty / Terminal consent hints share the macOS 0.15.94 layout and
+writing-panel draft preservation across stage/panel rebuilds, 终端-first /
+桌面-second ordering across the Devices tab, 打开应用 menu, and two fixed
+default cards per remote overview device column (`ov-default`), and
+remote macOS Ghostty / Terminal consent hints share the macOS 0.15.96 layout and
 rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is

@@ -28,7 +28,7 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=no
 PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog commandline
+PrivilegesRequiredOverridesAllowed=commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.20348
@@ -58,7 +58,7 @@ WelcomeLabel2=安装程序将把 rApp {#AppVersion} 安装到此计算机。%n%n
 Source: "{#StageAppDir}\*"; DestDir: "{app}\app-{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Run]
-Filename: "{app}\app-{#AppVersion}\rapp-gui.exe"; Description: "打开 rApp"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\app-{#AppVersion}\rapp-gui.exe"; Description: "打开 rApp"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 var
@@ -189,7 +189,7 @@ begin
       '2. 装了系统服务以后，能以机主身份运行代码的程序，实际上也能操作 UAC 提示。' + #13#10 +
       '3. 登录前，对着网络的那个进程是 SYSTEM 身份（能力限制在整桌面一项）。' + #13#10 +
       '4. Ctrl+Alt+Del 的系统策略会被打开（卸载时还原为安装前的状态）。' + #13#10 +
-      '5. 不想要这些的机器，请选「只为我安装」（无需管理员；登录后才在，不能过锁屏、登录界面和 UAC）。' + #13#10 + #13#10 +
+      '5. 如需不装系统服务，可在命令行带 /CURRENTUSER 运行安装包（无需管理员；登录后才在，不能过锁屏、登录界面和 UAC）。' + #13#10 + #13#10 +
       '本次会改动的系统设置（卸载时全部还原）：' + #13#10 +
       '- 安装目录与程序文件（仅管理员和 SYSTEM 可写）' + #13#10 +
       '- Windows 服务 rapp（开机自动启动、SYSTEM 身份、失败自动重启）' + #13#10 +
@@ -276,7 +276,10 @@ begin
 
     if (SelectedMode = 'system') and (OwnerAccount = '') then
     begin
-      ExecAsOriginalUser(SvcExe, 'claim-owner', AppVerDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if (not ExecAsOriginalUser(SvcExe, 'claim-owner', AppVerDir, SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+      begin
+        Log('rapp-svc claim-owner exited with code ' + IntToStr(ResultCode));
+      end;
     end;
 
     InstallSucceeded := True;
