@@ -240,8 +240,10 @@ class TermPainter extends CustomPainter {
       canvas.drawRect(Rect.fromLTRB(snap(l.x0 * cw), y, snap(l.x1 * cw), y + thick), Paint()..color = palette.fg);
     }
 
-    if (m.cursor && m.cy >= 0 && m.cy < m.rows && visible(m.cy)) _cursor(canvas, snap);
-    if (waiting && m.cy >= 0 && m.cy < m.rows && visible(m.cy)) _ellipsis(canvas, snap);
+    // Reading history the view is frozen: the latest cursor (and its K6 ellipsis) is not where it would be drawn.
+    final live = !m.reading && m.cy >= 0 && m.cy < m.rows && visible(m.cy);
+    if (live && m.cursor) _cursor(canvas, snap);
+    if (live && waiting) _ellipsis(canvas, snap);
     canvas.restore();
   }
 

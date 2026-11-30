@@ -26,6 +26,13 @@ class _Sink implements TouchSink {
   @override
   void scroll(Offset centre, Offset delta) => calls.add('scroll ${_o(centre)} ${_o(delta)}');
   @override
+  void scrollEnd(Offset velocity) {
+    lastVelocity = velocity;
+    calls.add('scrollEnd');
+  }
+
+  Offset? lastVelocity;
+  @override
   void rightTap(Offset at) => calls.add('rightTap ${_o(at)}');
   @override
   void twoDown(Offset centre) => calls.add('twoDown ${_o(centre)}');
@@ -165,7 +172,91 @@ void main() {
       expect(f.calls.last, 'scroll 140.0,66.0 0.0,-10.0');
       f.up(2);
       await _wait(tester, f, 300);
-      expect(f.calls.where((c) => !c.startsWith('scroll') && !c.startsWith('twoDown')), isEmpty);
+      expect(f.calls.where((c) => !c.startsWith('scroll ') && !c.startsWith('twoDown')), ['scrollEnd']);
+    });
+
+    testWidgets('a two-finger scroll ends with its velocity', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.down(2, const Offset(140, 100));
+      for (var i = 0; i < 5; i++) {
+        await _wait(tester, f, 20);
+        f.moveBy(1, const Offset(0, 12));
+        f.moveBy(2, const Offset(0, 12));
+        await tester.pump();
+      }
+      f.up(1);
+      f.up(2);
+      expect(f.calls.last, 'scrollEnd');
+      expect(f.sink.lastVelocity!.dy, greaterThan(0));
+      expect(f.sink.lastVelocity!.dx.abs(), lessThan(1));
+    });
+
+    testWidgets('scrollEnd comes once, after the last scroll, when the last finger lifts', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.down(2, const Offset(140, 100));
+      f.moveBy(1, const Offset(0, 20));
+      f.moveBy(2, const Offset(0, 20));
+      await tester.pump();
+      f.up(1);
+      expect(f.calls.where((c) => c == 'scrollEnd'), isEmpty);
+      f.moveBy(2, const Offset(0, 10));
+      await tester.pump();
+      f.up(2);
+      await _wait(tester, f, 300);
+      expect(f.calls.where((c) => c == 'scrollEnd'), hasLength(1));
+      expect(f.calls.last, 'scrollEnd');
+      expect(f.calls[f.calls.length - 2], startsWith('scroll '));
+    });
+
+    testWidgets('a move and the last lift in one batch: scroll first, then scrollEnd', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.down(2, const Offset(140, 100));
+      f.moveBy(1, const Offset(0, 20));
+      f.moveBy(2, const Offset(0, 20));
+      await tester.pump();
+      f.moveBy(1, const Offset(0, 6));
+      f.moveBy(2, const Offset(0, 6));
+      f.up(1);
+      f.up(2); // no microtask in between
+      expect(f.calls, ['twoDown 120.0,100.0', 'scroll 120.0,120.0 0.0,20.0', 'scroll 120.0,126.0 0.0,6.0', 'scrollEnd']);
+      await tester.pump();
+      expect(f.calls.last, 'scrollEnd');
+    });
+
+    testWidgets('a pinch and a right tap have no scrollEnd', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.down(2, const Offset(140, 100));
+      f.moveBy(1, const Offset(-20, 0));
+      f.moveBy(2, const Offset(20, 0));
+      await tester.pump();
+      f.up(1);
+      f.up(2);
+      final g = _Fingers();
+      g.down(1, const Offset(100, 100));
+      g.down(2, const Offset(140, 100));
+      await _wait(tester, g, 50);
+      g.up(1);
+      g.up(2);
+      expect(g.calls, contains('rightTap 120.0,100.0'));
+      expect([...f.calls, ...g.calls].where((c) => c == 'scrollEnd'), isEmpty);
+    });
+
+    testWidgets('a cancelled scroll ends with zero velocity', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.down(2, const Offset(140, 100));
+      await _wait(tester, f, 20);
+      f.moveBy(1, const Offset(0, 30));
+      f.moveBy(2, const Offset(0, 30));
+      await tester.pump();
+      f.cancel(1);
+      f.cancel(2);
+      expect(f.calls.last, 'scrollEnd');
+      expect(f.sink.lastVelocity, Offset.zero);
     });
 
     testWidgets('side by side fingers each swiping 14 px in one batch scroll', (tester) async {
@@ -180,7 +271,7 @@ void main() {
       f.up(1);
       f.up(2);
       await _wait(tester, f, 300);
-      expect(f.calls.length, 2);
+      expect(f.calls.length, 3); // twoDown, scroll, scrollEnd
     });
 
     testWidgets('a symmetric spread of 17 px per finger in one batch pinches', (tester) async {
@@ -207,7 +298,7 @@ void main() {
       f.up(1);
       f.up(2);
       await _wait(tester, f, 300);
-      expect(f.calls, ['twoDown 120.0,100.0', 'scroll 120.0,80.0 0.0,-20.0']);
+      expect(f.calls, ['twoDown 120.0,100.0', 'scroll 120.0,80.0 0.0,-20.0', 'scrollEnd']);
     });
 
     testWidgets('a jittery two-finger tap whose first lift comes in the moves\' batch is still a right tap', (
@@ -280,7 +371,7 @@ void main() {
       f.up(2);
       f.up(3);
       await _wait(tester, f, 300);
-      expect(f.calls.length, 2);
+      expect(f.calls.length, 3); // twoDown, scroll, scrollEnd
     });
 
     testWidgets('a second finger while the first is pressed is ignored', (tester) async {
@@ -399,7 +490,7 @@ void main() {
       f.up(1);
       f.up(2);
       await _wait(tester, f, 300);
-      expect(f.calls.length, 2);
+      expect(f.calls.length, 3); // twoDown, scroll, scrollEnd
     });
   });
 

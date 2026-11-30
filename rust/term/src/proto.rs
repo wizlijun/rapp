@@ -3,7 +3,7 @@
 use crate::screen::{strip_escapes, Screen as Frame};
 use serde::{Deserialize, Serialize};
 
-pub const PROTO: u32 = 2;
+pub const PROTO: u32 = 3;
 pub const MAX_LINE: usize = 65536;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,6 +47,10 @@ pub enum Out {
         hist: u32,
         #[serde(default)]
         limit: u32,
+        /// The history generation: scrollback read under another one may no longer be there. 0 from a peer before
+        /// protocol 3.
+        #[serde(default)]
+        hgen: u32,
         /// `block`, `underline` or `bar`; absent is the terminal's own.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         shape: String,
@@ -64,9 +68,11 @@ pub enum Out {
         /// Indexes into `lines` of rows whose next row continues them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         wrapped: Vec<u32>,
-        /// How many rows of scrollback the pane held when this was read.
+        /// How many rows of scrollback the pane held when this was read, and the history generation then.
         #[serde(default)]
         hist: u32,
+        #[serde(default)]
+        hgen: u32,
     },
     Pasted {
         ok: bool,
@@ -112,6 +118,13 @@ pub enum In {
         pane: String,
         before: u32,
         lines: u32,
+    },
+    /// Wheel steps (negative = towards newer output) for a full-screen program; not user input.
+    Wheel {
+        pane: String,
+        x: u16,
+        y: u16,
+        lines: i32,
     },
 }
 
@@ -169,6 +182,7 @@ pub fn screen_msgs(pane: &str, rev: u64, s: &Frame, lines: Vec<(u16, String)>, f
         alt: s.alt,
         hist: s.hist,
         limit: s.limit,
+        hgen: s.hgen,
         shape: s.shape.clone(),
         wrapped: s.wrapped.clone(),
         full,
@@ -213,6 +227,7 @@ mod tests {
             alt: false,
             hist: 0,
             limit: 0,
+            hgen: 0,
             shape: String::new(),
             wrapped: Vec::new(),
             lines,
@@ -231,8 +246,8 @@ mod tests {
     #[test]
     fn wire_shapes_are_exact() {
         assert_eq!(
-            encode(&Out::Hello { v: 2, backend: "pty".into() }),
-            "{\"t\":\"hello\",\"v\":2,\"backend\":\"pty\"}\n"
+            encode(&Out::Hello { v: PROTO, backend: "pty".into() }),
+            "{\"t\":\"hello\",\"v\":3,\"backend\":\"pty\"}\n"
         );
         assert_eq!(encode(&Out::Pasted { ok: true, error: None }), "{\"t\":\"pasted\",\"ok\":true}\n");
         // Requests that only a multi-window backend could serve are no longer messages.
@@ -247,6 +262,20 @@ mod tests {
         assert!(matches!(i, In::Text { more: false, enter: true, .. })); // one chunk: the whole paste
         let i: In = serde_json::from_str(r#"{"t":"text","pane":"%1","data":"a","enter":false,"more":true}"#).unwrap();
         assert!(matches!(i, In::Text { more: true, .. }));
+    }
+
+    #[test]
+    fn hgen_is_on_the_wire_and_defaults_to_zero() {
+        let mut s = frame(80, 3, vec![String::new(); 3]);
+        s.hgen = 1;
+        assert!(encode(&screen_msgs("%1", 1, &s, vec![], false)[0]).contains("\"hgen\":1"));
+        let h: Out = serde_json::from_str(r#"{"t":"history","pane":"%1","before":0,"lines":["a"],"hist":5}"#).unwrap();
+        assert!(matches!(h, Out::History { hgen: 0, hist: 5, .. }));
+        let m: Out = serde_json::from_str(
+            r#"{"t":"screen","pane":"%1","rev":1,"cols":80,"rows":3,"cx":0,"cy":0,"cursor":true,"alt":false,"full":true,"more":false,"lines":[]}"#,
+        )
+        .unwrap();
+        assert!(matches!(m, Out::Screen { hgen: 0, .. }));
     }
 
     #[test]
@@ -306,13 +335,14 @@ mod tests {
     #[test]
     fn screen_parts_all_carry_hist_shape_and_wrapped() {
         let mut s = frame(500, 200, vec!["\x1b[38;2;1;2;3mx".repeat(60); 200]);
-        (s.hist, s.limit, s.shape, s.wrapped) = (120, 2000, "bar".into(), vec![0, 7, 150]);
+        (s.hist, s.limit, s.shape, s.wrapped, s.hgen) = (120, 2000, "bar".into(), vec![0, 7, 150], 6);
         let msgs = screen_msgs("%1", 3, &s, s.changed(None), true);
         assert!(msgs.len() > 1);
         for m in &msgs {
             assert!(encode(m).len() <= MAX_LINE);
             let Out::Screen { hist, limit, shape, wrapped, .. } = m else { panic!() };
             assert_eq!((*hist, *limit, shape, wrapped), (s.hist, s.limit, &s.shape, &s.wrapped));
+            assert!(matches!(m, Out::Screen { hgen: 6, .. }));
         }
         let plain = frame(80, 3, vec![String::new(); 3]);
         let line = encode(&screen_msgs("%1", 1, &plain, vec![], false)[0]);

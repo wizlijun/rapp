@@ -36,6 +36,16 @@ void main() {
     expect(historyReq('%1', 500, 500), {'t': 'history', 'pane': '%1', 'before': 500, 'lines': 500});
     expect(ackMsg(7), {'t': 'ack', 'rev': 7});
   });
+  test('screen and history read hgen, absent is null', () {
+    final h = parseTermOut({'t': 'history', 'pane': '%1', 'before': 5, 'lines': ['x'], 'hgen': 3}) as TermHistory;
+    expect(h.hgen, 3);
+    final h0 = parseTermOut({'t': 'history', 'pane': '%1', 'before': 5, 'lines': ['x']}) as TermHistory;
+    expect(h0.hgen, isNull);
+    final base = {'t': 'screen', 'pane': '%1', 'rev': 1, 'cols': 2, 'rows': 1, 'cx': 0, 'cy': 0, 'cursor': true,
+      'alt': false, 'full': true, 'more': false, 'lines': [[0, 'ab']]};
+    expect((parseTermOut({...base, 'hgen': 7}) as TermScreen).hgen, 7);
+    expect((parseTermOut(base) as TermScreen).hgen, isNull);
+  });
   test('every output message parses with its fields', () {
     final h = parseTermOut({'t': 'history', 'pane': '%1', 'before': 5, 'lines': ['x', 'y'], 'hist': 9, 'wrapped': [0]})
         as TermHistory;
@@ -65,6 +75,9 @@ void main() {
     // A message of a removed kind (an old device) parses to nothing.
     expect(parseTermOut({'t': 'window_opened', 'pane': '%7'}), isNull);
     expect((parseTermOut({'t': 'hello', 'v': 2, 'backend': 'tmux'}) as TermHello).v, 2);
+  });
+  test('a wheel line carries the cell and the lines (up is positive)', () {
+    expect(jsonDecode(wheelMsg('%1', 3, 4, -2)), {'t': 'wheel', 'pane': '%1', 'x': 3, 'y': 4, 'lines': -2});
   });
   test('a short paste is one text line with more false', () {
     final m = textMsgs('%1', 'ls', enter: true);

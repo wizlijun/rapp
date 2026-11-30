@@ -133,6 +133,38 @@ void main() {
     expect(w.of('type'), isEmpty);
   });
 
+  test('a wheel goes out on v3', () async {
+    await begin(await Worker.start(v: 3));
+    port.view(1, 3, 80, 24);
+    port.wheel(1, 3, 4, 0); // nothing to turn: not sent
+    port.wheel(1, 3, 4, -2);
+    port.view(1, 5, 80, 24);
+    port.wheel(1, 0, 0, 1); // an exited pane: not sent
+    port.view(1, 4, 80, 24);
+    port.wheel(1, 7, 0, 5);
+    await pumpUntil(() => w.of('wheel').length == 2);
+    await settle();
+    expect(w.of('wheel').toList(), [
+      {'t': 'wheel', 'pane': '%3', 'x': 3, 'y': 4, 'lines': -2},
+      {'t': 'wheel', 'pane': '%4', 'x': 7, 'y': 0, 'lines': 5},
+    ]);
+    w.sockets.single.destroy();
+    await pumpUntil(() => events.whereType<DisconnectedEvent>().isNotEmpty);
+    port.wheel(1, 3, 4, 1);
+    await settle();
+    expect(w.of('wheel').length, 2);
+  });
+
+  test('an old device (v2) gets no wheel', () async {
+    await begin(await Worker.start(v: 2));
+    port.view(1, 3, 80, 24);
+    port.wheel(1, 3, 4, -2);
+    port.sendKeys(1, ['Enter']);
+    await pumpUntil(() => w.of('keys').isNotEmpty);
+    await settle();
+    expect(w.of('wheel'), isEmpty);
+  });
+
   test('a paste over several lines waits for one pasted; the next waits its turn', () async {
     await begin(await Worker.start(onLine: (s, m) {
       if (m['t'] == 'text' && m['more'] == false) s.write(line({'t': 'pasted', 'ok': true}));
