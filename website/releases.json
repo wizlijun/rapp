@@ -2,6 +2,59 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.90/latest.json",
+        "name": "latest.json",
+        "size": 1360
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.90/rapp-0.15.90-android-arm64.apk",
+        "name": "rapp-0.15.90-android-arm64.apk",
+        "size": 51467758
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.90/rapp-0.15.90-macos-arm64.zip",
+        "name": "rapp-0.15.90-macos-arm64.zip",
+        "size": 27244673
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.90/rapp-0.15.90.pkg",
+        "name": "rapp-0.15.90.pkg",
+        "size": 27223277
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.90",
+    "prerelease": false,
+    "published_at": "2026-11-30T09:27:12Z",
+    "tag_name": "v0.15.90"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/SHA256SUMS",
+        "name": "SHA256SUMS",
+        "size": 196
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/rapp-0.15.89-windows-x64-setup.exe",
+        "name": "rapp-0.15.89-windows-x64-setup.exe",
+        "size": 21949172
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/rapp-0.15.89-windows-x64.zip",
+        "name": "rapp-0.15.89-windows-x64.zip",
+        "size": 30811982
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.89",
+    "prerelease": false,
+    "published_at": "2026-11-30T08:52:36Z",
+    "tag_name": "v0.15.89"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.88/latest.json",
         "name": "latest.json",
         "size": 1372
