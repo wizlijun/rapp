@@ -200,6 +200,38 @@ impl Emu {
         let m = self.term.mode();
         Modes { app_cursor: m.contains(TermMode::APP_CURSOR), bracketed_paste: m.contains(TermMode::BRACKETED_PASTE) }
     }
+
+    /// Wheel steps at cell `(x, y)` as the program asked for them: positive is up (older), negative is down.
+    /// Mouse reports when it reports the mouse, arrow keys under alternate-scroll, else nothing.
+    pub fn wheel(&self, x: u16, y: u16, lines: i32) -> Vec<u8> {
+        let n = lines.clamp(-50, 50);
+        let m = self.term.mode();
+        let up = n > 0;
+        let count = n.unsigned_abs() as usize;
+        if m.intersects(TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
+            let button: u8 = if up { 64 } else { 65 };
+            let one = if m.contains(TermMode::SGR_MOUSE) {
+                format!("\x1b[<{button};{};{}M", u32::from(x) + 1, u32::from(y) + 1).into_bytes()
+            } else {
+                let (cx, cy) = (u32::from(x) + 1, u32::from(y) + 1);
+                if cx > 223 || cy > 223 {
+                    return Vec::new();
+                }
+                vec![0x1b, b'[', b'M', 32 + button, (32 + cx) as u8, (32 + cy) as u8]
+            };
+            return one.repeat(count);
+        }
+        if m.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            let one: &[u8] = match (m.contains(TermMode::APP_CURSOR), up) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1bOB",
+                (false, true) => b"\x1b[A",
+                (false, false) => b"\x1b[B",
+            };
+            return one.repeat(count);
+        }
+        Vec::new()
+    }
 }
 
 const SHOWN: Flags = Flags::BOLD
@@ -575,5 +607,41 @@ mod tests {
         assert!(s.alt && !s.cursor);
         assert_eq!(s.shape, "bar");
         assert_eq!(Emu::new(10, 2).screen().shape, "");
+    }
+
+    #[test]
+    fn wheel_sgr() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(e.wheel(4, 2, 2), b"\x1b[<64;5;3M\x1b[<64;5;3M");
+    }
+
+    #[test]
+    fn wheel_x10() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1000h");
+        assert_eq!(e.wheel(0, 0, -1), b"\x1b[M\x61\x21\x21");
+        assert!(e.wheel(223, 0, 1).is_empty());
+    }
+
+    #[test]
+    fn wheel_alt_scroll_arrows() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.wheel(0, 0, 3), b"\x1b[A\x1b[A\x1b[A");
+        e.feed(b"\x1b[?1h");
+        assert_eq!(e.wheel(0, 0, -1), b"\x1bOB");
+    }
+
+    #[test]
+    fn wheel_main_screen_without_mouse_is_nothing() {
+        assert!(Emu::new(10, 5).wheel(0, 0, 5).is_empty());
+    }
+
+    #[test]
+    fn wheel_clamps_to_fifty() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.wheel(0, 0, 80), b"\x1b[A".repeat(50));
     }
 }

@@ -1362,6 +1362,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_wheel_is_not_activity() {
+        let input = b"{\"t\":\"wheel\",\"pane\":\"0\",\"x\":0,\"y\":0,\"lines\":3}\n";
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let inputs = AtomicU64::new(0);
+        let mut sink = Vec::new();
+        to_run(&input[..], &mut sink, &inputs, &tx).await.unwrap();
+        assert_eq!(inputs.load(Ordering::Relaxed), 0);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
     async fn lines_are_held_to_max_line() {
         let ok = vec![b'a'; MAX_LINE - 1];
         let long = vec![b'b'; MAX_LINE];

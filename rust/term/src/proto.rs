@@ -119,6 +119,13 @@ pub enum In {
         before: u32,
         lines: u32,
     },
+    /// Wheel steps (negative = towards newer output) for a full-screen program; not user input.
+    Wheel {
+        pane: String,
+        x: u16,
+        y: u16,
+        lines: i32,
+    },
 }
 
 /// One line of output, newline included.
