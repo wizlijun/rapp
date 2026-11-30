@@ -344,51 +344,107 @@ void main() {
     expect(merged.order, [keep]);
   });
 
-  testArea('reorder persists across restart', (tester) async {
-    await four(tester);
+  testArea('a long-press on touch opens the card menu, and does not drag', (tester) async {
+    await four(tester); // the tests' platform is Android: a finger
     final a = s.newLayout(LayoutPreset.one);
     final b = s.newLayout(LayoutPreset.leftRight);
-    final c = s.newLayout(LayoutPreset.topBottom);
     await tester.pump();
     await openList(tester);
-    expect(cardIds(tester), [a, b, c]);
+    expect(find.byWidgetPredicate((w) => w is Draggable), findsNothing); // no drag of any kind under a finger
 
-    // Hold the last card, then drag it onto the first: it takes the first place.
-    final g = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$c'))));
+    // Held still: the menu, as on the session cards.
+    await tester.longPress(find.byKey(Key('layout-$b')));
+    await tester.pumpAndSettle();
+    for (final w in ['改标题和备注…', '复制一份', '删除']) {
+      expect(find.text(w), findsOneWidget);
+    }
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    // Held, then moved onto the other card: still no reorder, and nothing is loaded by it.
+    final g = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$b'))));
     await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
     await g.moveTo(tester.getCenter(find.byKey(Key('layout-$a'))));
     await tester.pump();
     await g.up();
     await tester.pumpAndSettle();
-    expect(cardIds(tester), [c, a, b]);
-    expect(s.panes.order, [c, a, b]);
-    // A drag does not load what it moves.
-    expect(s.loadedLayout!.id, c);
+    expect(cardIds(tester), [a, b]);
+    expect(s.panes.order, [a, b]);
+    expect(s.loadedLayout!.id, b);
+  });
 
-    // With a mouse (the desktop) a plain press-and-move drags: the first card onto the last.
+  /// [body] with a mouse's platform (the desktop), the stage built under it.
+  Future<void> onDesktop(WidgetTester tester, Future<void> Function() body) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    s.closeCorner();
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(wrap(host()));
-    await openList(tester);
-    final m = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$c'))), kind: PointerDeviceKind.mouse);
-    await m.moveBy(const Offset(0, 20));
-    await tester.pump();
-    await m.moveTo(tester.getCenter(find.byKey(Key('layout-$b'))));
-    await tester.pump();
-    await m.up();
-    await tester.pumpAndSettle();
-    debugDefaultTargetPlatformOverride = null;
-    expect(s.panes.order, [a, b, c]);
+    try {
+      await four(tester);
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
+  testArea('a mouse click that moves a few pixels still loads the layout', (tester) async {
+    await onDesktop(tester, () async {
+      final a = s.newLayout(LayoutPreset.one);
+      final b = s.newLayout(LayoutPreset.leftRight);
+      await tester.pump();
+      await openList(tester);
+      expect(s.loadedLayout!.id, b);
+      final m = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$a'))), kind: PointerDeviceKind.mouse);
+      await m.moveBy(const Offset(3, 0));
+      await tester.pump();
+      await m.up();
+      await tester.pumpAndSettle();
+      expect(s.loadedLayout!.id, a);
+      expect(s.panes.order, [a, b]);
+
+      // Its ⋯ too: a jittered click opens the menu.
+      await openList(tester);
+      final more = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-more-$b'))),
+          kind: PointerDeviceKind.mouse);
+      await more.moveBy(const Offset(0, 3));
+      await tester.pump();
+      await more.up();
+      await tester.pumpAndSettle();
+      expect(find.text('复制一份'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+    });
+  });
+
+  testArea('reorder persists across restart', (tester) async {
+    late String a, b, c;
+    await onDesktop(tester, () async {
+      a = s.newLayout(LayoutPreset.one);
+      b = s.newLayout(LayoutPreset.leftRight);
+      c = s.newLayout(LayoutPreset.topBottom);
+      await tester.pump();
+      await openList(tester);
+      expect(cardIds(tester), [a, b, c]);
+
+      // With a mouse a press-and-move past the slop drags: the last card onto the first takes its place.
+      final m = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$c'))), kind: PointerDeviceKind.mouse);
+      await m.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await m.moveTo(tester.getCenter(find.byKey(Key('layout-$a'))));
+      await tester.pump();
+      await m.up();
+      await tester.pumpAndSettle();
+      expect(cardIds(tester), [c, a, b]);
+      expect(s.panes.order, [c, a, b]);
+      // A drag does not load what it moves.
+      expect(s.loadedLayout!.id, c);
+    });
 
     s.moveLayout(a, 2);
-    expect(s.panes.order, [b, c, a]);
+    expect(s.panes.order, [c, b, a]);
 
     // A fresh state on the same files (tearDown disposes it).
     await tester.pumpWidget(const SizedBox());
     s.dispose(); // writes the waiting saves
     s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs());
-    expect(s.panes.order, [b, c, a]);
+    expect(s.panes.order, [c, b, a]);
     expect(s.panes.layouts.map((l) => l.id).toSet(), {a, b, c});
   });
 }

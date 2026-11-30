@@ -1,11 +1,12 @@
 // The layout area at the top of the session dropdown (design §6.10, D4): a card per layout in the panes order
 // (wrapping when narrow), then 「新建布局 ▾」 with the five presets and, while a layout is loaded, 「不用布局」. With
-// no layout only the small 「新建布局 ▾」 shows. Every pick changes the stage, so the dropdown closes. A card dragged
-// onto another takes its place in the order: pressed and moved with a mouse, held first with a finger (the list
-// scrolls under a finger's plain drag).
+// no layout only the small 「新建布局 ▾」 shows. Every pick changes the stage, so the dropdown closes. With a mouse a
+// card dragged onto another takes its place in the order. Not with a finger yet: its long-press is the card's menu
+// and its plain drag scrolls the list.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/controls.dart';
@@ -127,9 +128,7 @@ class _Movable extends StatelessWidget {
       child: Opacity(opacity: .85, child: SizedBox(width: width, child: card)),
     );
     final lifted = Opacity(opacity: .4, child: card);
-    final drag = _touch
-        ? LongPressDraggable<String>(data: id, feedback: feedback, childWhenDragging: lifted, child: card)
-        : Draggable<String>(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
+    final drag = _touch ? card : _SlopDraggable(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
     return SizedBox(
       width: width,
       child: DragTarget<String>(
@@ -148,4 +147,37 @@ class _Movable extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A [Draggable] that starts only once the pointer has moved [kTouchSlop], as a finger's drag does: a mouse's own
+/// slop is 1 px, and a trackpad click that jitters would drag instead of tapping the card or its ⋯.
+class _SlopDraggable extends Draggable<String> {
+  const _SlopDraggable({required super.data, required super.feedback, super.childWhenDragging, required super.child});
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
+}
+
+class _SlopDragRecognizer extends MultiDragGestureRecognizer {
+  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'multidrag after the touch slop';
+}
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (pendingDelta!.distance > kTouchSlop) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
 }

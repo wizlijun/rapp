@@ -1,13 +1,13 @@
 // A layout as the session dropdown lists it (design §6.10): the one session card frame ([SessionCard]) with the
-// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. Its ⋯ (and a
-// right-click) has 「改标题和备注…」 through the session cards' own [LabelDialog] (D11), 「还原」 once it is named,
-// 「复制一份」 and 「删除」.
+// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. Its ⋯, a right-click and a
+// long-press open the session cards' label menu (D11: 「改标题和备注…」, 「还原」 once it is named), with 「复制一份」
+// and 「删除」 after.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../labels.dart';
-import '../ui/controls.dart';
+import '../ui/controls.dart' show RappButton;
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 import '../ui/session_block.dart';
@@ -38,12 +38,43 @@ class LayoutCard extends StatelessWidget {
   /// What a tap does besides loading it (the dropdown closes itself).
   final VoidCallback? onTap;
 
+  /// The label menu: the session cards' own (D11), the layout's label in place of a session's.
+  LabelEdit get _labels {
+    final named = layout.title.isNotEmpty || layout.note.isNotEmpty;
+    return LabelEdit(
+      label: named ? SessionLabel(title: layout.title, note: layout.note) : null,
+      defaultTitle: state.layoutAutoName(layout, index),
+      save: (title, note) async => state.renameLayout(layout.id, title, note),
+      reset: () async => state.renameLayout(layout.id, '', ''),
+      say: state.say,
+    );
+  }
+
+  /// 复制一份 and 删除, after the label's items.
+  List<LabelMenuExtra> _extras(BuildContext context, String title) => [
+        LabelMenuExtra(
+          key: const Key('layout-copy'),
+          label: '复制一份',
+          onPick: () async => state.copyLayout(layout.id),
+        ),
+        LabelMenuExtra(
+          key: const Key('layout-delete'),
+          label: '删除',
+          onPick: () async {
+            final yes =
+                await showDialog<bool>(context: context, builder: (_) => DeleteLayoutDialog(name: title)) == true;
+            if (yes) state.deleteLayout(layout.id);
+          },
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final title = state.layoutName(layout, index);
     final second = layoutSecondLine(state, layout);
-    final card = SessionCard(
+    final labels = _labels, extras = _extras(context, title);
+    return SessionCard(
       frameKey: Key('frame-layout-${layout.id}'),
       lamp: Lamp.idle,
       leading: _Thumb(layout),
@@ -59,13 +90,16 @@ class LayoutCard extends StatelessWidget {
         state.loadLayout(layout.id);
         onTap?.call();
       },
+      // Right-click and long-press open the same menu as ⋯.
+      labels: labels,
+      menuExtras: extras,
       trailing: Semantics(
         button: true,
         label: '布局 $title 的菜单',
         child: GestureDetector(
           key: Key('layout-more-${layout.id}'),
           behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => showLayoutMenu(context, state, layout, index, d.globalPosition),
+          onTapUp: (d) => showLabelMenu(context, d.globalPosition, labels, extras: extras),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
             child: ExcludeSemantics(child: Text('⋯', style: TextStyle(color: t.muted))),
@@ -73,48 +107,6 @@ class LayoutCard extends StatelessWidget {
         ),
       ),
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp: (d) => showLayoutMenu(context, state, layout, index, d.globalPosition),
-      child: card,
-    );
-  }
-}
-
-/// Opens layout [l]'s menu at [at] (global) and does what is picked; [index] is its place in the order.
-Future<void> showLayoutMenu(BuildContext context, MainState state, Layout l, int index, Offset at) async {
-  final named = l.title.isNotEmpty || l.note.isNotEmpty;
-  final pick = await showRappMenu<String>(
-    context,
-    position: menuAt(context, at),
-    items: [
-      // The keys and words of the session cards' label menu (D11).
-      const RappMenuItem(key: Key('label-edit'), value: 'edit', label: '改标题和备注…'),
-      if (named) const RappMenuItem(key: Key('label-reset'), value: 'reset', label: '还原'),
-      const RappMenuItem(key: Key('layout-copy'), value: 'copy', label: '复制一份'),
-      const RappMenuItem(key: Key('layout-delete'), value: 'delete', label: '删除'),
-    ],
-  );
-  if (!context.mounted) return;
-  switch (pick) {
-    case 'edit':
-      final edit = LabelEdit(
-        label: named ? SessionLabel(title: l.title, note: l.note) : null,
-        defaultTitle: state.layoutAutoName(l, index),
-        save: (title, note) async => state.renameLayout(l.id, title, note),
-        reset: () async => state.renameLayout(l.id, '', ''),
-        say: state.say,
-      );
-      await showDialog<void>(context: context, builder: (_) => LabelDialog(edit: edit));
-    case 'reset':
-      state.renameLayout(l.id, '', '');
-      state.say('已还原，标题回到 ${state.layoutAutoName(l, index)}');
-    case 'copy':
-      state.copyLayout(l.id);
-    case 'delete':
-      final name = state.layoutName(l, index);
-      final yes = await showDialog<bool>(context: context, builder: (_) => DeleteLayoutDialog(name: name)) == true;
-      if (yes) state.deleteLayout(l.id);
   }
 }
 
