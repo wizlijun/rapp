@@ -129,8 +129,13 @@ impl Emu {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.term.resize(Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize });
-        self.hgen = self.hgen.wrapping_add(1);
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        let changed = self.size() != (cols, rows);
+        self.term.resize(Size { cols: cols as usize, rows: rows as usize });
+        // A same-size resize (a repeated SIGWINCH) changes nothing, so it must not detach readers.
+        if changed {
+            self.hgen = self.hgen.wrapping_add(1);
+        }
     }
 
     pub fn screen(&self) -> Screen {
@@ -571,6 +576,13 @@ mod tests {
         let mut e = Emu::new(20, 3);
         e.resize(30, 3);
         assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_same_size_resize_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(20, 3);
+        assert_eq!(e.hgen(), 0);
     }
 
     #[test]
