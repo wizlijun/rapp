@@ -325,10 +325,10 @@ class LinuxTransfers {
       if (await File(path!).exists() || await Directory(path).exists()) {
         final fresh = await unusedTransferPath(File(path).parent.path, name);
         await File('$path.rapp-part').rename(fresh);
-        return _landed(fresh);
+        return await _landed(fresh);
       }
       await File('$path.rapp-part').rename(path);
-      return _landed(path);
+      return await _landed(path);
     } finally {
       await handle?.close();
     }

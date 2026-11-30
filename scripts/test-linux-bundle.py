@@ -3,6 +3,7 @@
 
 Does not launch the GUI, install a service, contact a relay or use saved devices.
 """
+import base64
 import http.client
 import json
 import os
@@ -85,8 +86,10 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
     with socket.socket() as reserve:
         reserve.bind(('127.0.0.1', 0))
         ipc_port = reserve.getsockname()[1]
+    bundle_key = 'rapp' + base64.b32encode(os.urandom(16)).decode('ascii').lower().rstrip('=')
     (local / 'service.json').write_text(json.dumps({
         'id': '987654321', 'name': 'Linux bundle test', 'password': 'test-only',
+        'key': bundle_key,
         'port': 0, 'ipc_port': ipc_port, 'auto_lock': False, 'check_updates': False,
     }))
     env = {**os.environ, 'RAPP_HOME': str(root), 'RAPP_LOCAL': str(local),
@@ -129,35 +132,41 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 assert status and status.get('ok'), 'bundled service did not become ready'
                 assert status['capabilities'] == {'graphical': True, 'desktop': True, 'applications': status['permissions'].get('applications') is True, 'terminal': True, 'ports': True, 'reply': True}, status['capabilities']
                 assert status['permissions']['platform'] == 'linux', status['permissions']
-                # Exercise the real hub -> QUIC service -> Linux desktop worker path.
+                # Exercise the real hub -> QUIC service path: device-password login & rotation (0.15.83),
+                # capability/OS advertisement, and live Linux desktop capture when screen_recording is ready.
                 # Only capture is requested: no input, clipboard operation or screen lock.
-                if status['permissions']['screen_recording']:
-                    visitor = root / 'visitor'
-                    hub_env = {**env, 'RAPP_HOME': str(visitor), 'RAPP_LOCAL': str(visitor / 'local')}
-                    hub = subprocess.Popen([bundle / 'rapp-hub'], env=hub_env, stdin=subprocess.PIPE,
-                                           stdout=subprocess.PIPE, stderr=log, text=True)
-                    events = queue.Queue()
-                    def read_events():
-                        for line in hub.stdout:
-                            events.put(json.loads(line))
-                    threading.Thread(target=read_events, daemon=True).start()
-                    def ask(command):
-                        req = time.monotonic_ns()
-                        hub.stdin.write(json.dumps({**command, 'req': req}) + '\n')
-                        hub.stdin.flush()
-                        deadline = time.monotonic() + 15
-                        while True:
-                            event = events.get(timeout=max(.001, deadline - time.monotonic()))
-                            if event.get('req') == req:
+                visitor = root / 'visitor'
+                (visitor / 'local').mkdir(parents=True, mode=0o700)
+                (visitor / 'local' / 'service.json').write_text(json.dumps({'key': bundle_key}))
+                hub_env = {**env, 'RAPP_HOME': str(visitor), 'RAPP_LOCAL': str(visitor / 'local')}
+                hub = subprocess.Popen([bundle / 'rapp-hub'], env=hub_env, stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=log, text=True)
+                events = queue.Queue()
+                def read_events():
+                    for line in hub.stdout:
+                        events.put(json.loads(line))
+                threading.Thread(target=read_events, daemon=True).start()
+                def ask(command, expect_error=False):
+                    req = time.monotonic_ns()
+                    hub.stdin.write(json.dumps({**command, 'req': req}) + '\n')
+                    hub.stdin.flush()
+                    deadline = time.monotonic() + 15
+                    while True:
+                        event = events.get(timeout=max(.001, deadline - time.monotonic()))
+                        if event.get('req') == req:
+                            if not expect_error:
                                 assert event['event'] != 'error', event
-                                return event
-                    try:
-                        host = status['id']
-                        ask({'cmd': 'add_host', 'id': f'{host}@127.0.0.1:{status["port"]}', 'password': 'test-only'})
-                        apps = ask({'cmd': 'apps', 'id': host})
-                        expected_os = 'omarchy' if Path('/usr/share/omarchy/shell').exists() else 'linux'
-                        assert apps.get('os') == expected_os, apps
-                        assert apps['capabilities']['applications'] is (status['permissions'].get('applications') is True), apps
+                            return event
+                try:
+                    host = status['id']
+                    ask({'cmd': 'add_host', 'id': f'{host}@127.0.0.1:{status["port"]}', 'password': 'test-only'})
+                    paired_file = local / 'paired.json'
+                    assert paired_file.is_file() and (paired_file.stat().st_mode & 0o777) == 0o600, paired_file
+                    apps = ask({'cmd': 'apps', 'id': host})
+                    expected_os = 'omarchy' if Path('/usr/share/omarchy/shell').exists() else 'linux'
+                    assert apps.get('os') == expected_os, apps
+                    assert apps['capabilities']['applications'] is (status['permissions'].get('applications') is True), apps
+                    if status['permissions']['screen_recording']:
                         assert any(a['app'] == 'desktop:' and a['displays'] for a in apps['apps']), apps
                         opened = ask({'cmd': 'open', 'id': host, 'app': 'desktop:', 'embed': True})
                         with socket.create_connection(('127.0.0.1', opened['port']), timeout=10) as view:
@@ -169,6 +178,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                             hello = bytes([int(protocol[1])]) + string(opened['token']) + string('') + struct.pack('<BBf', 2, 5, 1.)
                             view.sendall(bytes([1]) + struct.pack('<I', len(hello)) + hello)
                             stream = view.makefile('rb')
+                            saw_ready = False
+                            locked = False
                             for _ in range(20):
                                 header = stream.read(5)
                                 assert len(header) == 5, 'desktop worker disconnected'
@@ -177,6 +188,12 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                                 payload = stream.read(size)
                                 assert len(payload) == size
                                 assert kind != 3, payload
+                                if kind == 2:
+                                    saw_ready = True
+                                if kind == 34 and payload == b'\x01':
+                                    assert saw_ready, 'screen lock arrived before Ready'
+                                    locked = True
+                                    break
                                 if kind == 4:
                                     assert payload[21] & 7 == 7, 'first picture must be a full frame'
                                     tiles = zlib.decompressobj().decompress(payload[22:])
@@ -184,14 +201,27 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                                     break
                             else:
                                 raise AssertionError('no desktop frame through the hub/service')
-                        print('PASS bundled hub -> service -> desktop capture over QUIC')
-                    finally:
-                        hub.stdin.close()
-                        try:
-                            hub.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            hub.kill()
-                            hub.wait(timeout=5)
+                        if locked:
+                            print('PASS bundled hub -> service -> desktop worker over QUIC (screen locked; frame withheld)')
+                        else:
+                            print('PASS bundled hub -> service -> desktop capture over QUIC')
+                    # Rotating the host password clears paired.json and requires login_host with the new password.
+                    assert ipc({'cmd': 'set_password', 'password': 'rotated-pw'}).get('ok') is True
+                    refused = ask({'cmd': 'apps', 'id': host}, expect_error=True)
+                    assert refused['event'] == 'error' and 'password' in refused.get('error', '').lower(), refused
+                    bad_login = ask({'cmd': 'login_host', 'id': host, 'password': 'test-only'}, expect_error=True)
+                    assert bad_login['event'] == 'error', bad_login
+                    ask({'cmd': 'login_host', 'id': host, 'password': 'rotated-pw'})
+                    apps2 = ask({'cmd': 'apps', 'id': host})
+                    assert apps2.get('os') == expected_os, apps2
+                    print('PASS bundled hub -> service device-password pairing and rotation')
+                finally:
+                    hub.stdin.close()
+                    try:
+                        hub.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        hub.kill()
+                        hub.wait(timeout=5)
                 cli('hosts')
                 upd_status = json.loads(cli('update', 'status', '--json'))
                 assert upd_status['ok'] is True and upd_status['state'] == 'off' and upd_status['current'] == version, upd_status

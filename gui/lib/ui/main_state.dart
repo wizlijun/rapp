@@ -236,7 +236,11 @@ class MainState extends ChangeNotifier {
             (!caps.speechReady
                 ? null
                 : caps.speechWorker
-                    ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                    // Ask the target platform here too: a test on a Linux host targets Android
+                    // by default and must not instantiate LinuxSpeechChannel / windowManager.
+                    ? (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows
+                        ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                        : null)
                     // The system recogniser's channel exists only in the iOS/macOS runner (Android's
                     // voice is handed in). Ask the target platform, as before caps: a test on a Mac
                     // host targets Android and has no binding for the channel's handler.
