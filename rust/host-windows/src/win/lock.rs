@@ -180,6 +180,46 @@ impl Drop for AwakeHold {
     }
 }
 
+/// Runs `rapp-host stay-awake [--json]`: holds the display and system awake on this thread
+/// via `SetThreadExecutionState` until stdin closes (EOF), then releases the hold and exits 0.
+pub fn run_stay_awake(json: bool) -> i32 {
+    use std::io::{self, Read, Write};
+
+    let res = unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+    };
+    if res.0 == 0 {
+        let reason = "SetThreadExecutionState failed";
+        let mut out = io::stdout().lock();
+        if json {
+            let _ = writeln!(out, r#"{{"ok":false,"error":"{reason}"}}"#);
+            let _ = writeln!(out, r#"{{"event":"exit","code":1,"reason":"{reason}"}}"#);
+        } else {
+            let _ = writeln!(out, "stay-awake: {reason}");
+        }
+        let _ = out.flush();
+        eprintln!("{reason}");
+        return rapp_host_core::cli::exit_code::RUNTIME;
+    }
+
+    {
+        let mut out = io::stdout().lock();
+        if json {
+            let _ = writeln!(out, r#"{{"ok":true}}"#);
+        } else {
+            let _ = writeln!(out, "staying awake");
+        }
+        let _ = out.flush();
+    }
+
+    let mut stdin = io::stdin().lock();
+    let mut buf = [0u8; 256];
+    while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
+
+    let _ = unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    rapp_host_core::cli::exit_code::OK
+}
+
 /// `LockOps` implementation: user mode (`helper: None`) cannot unlock; system mode unlocks
 /// through `secure-helper` without logging or replaying passwords on pipe failure.
 pub struct WinLockOps {

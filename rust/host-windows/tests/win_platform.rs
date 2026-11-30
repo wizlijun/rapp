@@ -88,6 +88,49 @@ fn lock_state_and_stay_awake() {
 }
 
 #[test]
+fn cli_stay_awake_holds_until_stdin_eof() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let bin = env!("CARGO_BIN_EXE_rapp-host-windows");
+
+    // Extra argument still returns usage error (exit 2) through host-core CLI parser.
+    let bad = Command::new(bin).args(["stay-awake", "extra"]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+
+    let mut child = Command::new(bin)
+        .args(["stay-awake", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), r#"{"ok":true}"#);
+
+    // Still running while stdin stays open.
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(child.try_wait().unwrap().is_none(), "stay-awake exited before stdin closed");
+
+    // Closing stdin releases the hold and exits 0 promptly.
+    drop(stdin);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(0));
+            break;
+        }
+        assert!(Instant::now() < deadline, "stay-awake did not exit after stdin EOF");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn uia_expired_deadline_returns_blocked_and_never_close_respected() {
     let mut uia = WinControlOps::new(None);
     let clock = SystemClock;

@@ -1,5 +1,5 @@
 //! 不锁屏 (spec 2026-11-28): while the switch is on, a child holds this device awake, and auto-lock waits.
-//! macOS: `rapp-host stay-awake --json`; Linux: `systemd-inhibit … cat`. Either lets go once its stdin closes.
+//! macOS/Windows: `rapp-host stay-awake --json`; Linux: `systemd-inhibit … cat`. Either lets go once its stdin closes.
 
 use crate::forward::{admit, Caller};
 use crate::sharing::By;
@@ -58,7 +58,7 @@ enum Report {
     Off,
 }
 
-/// Whether this device can keep itself awake here: the Mac, or Linux under Hyprland.
+/// Whether this device can keep itself awake here: macOS, Windows, or Linux under Hyprland.
 /// Gates the snapshot keys, which come with the remote op.
 pub fn supported() -> bool {
     let os = std::env::consts::OS;
@@ -71,7 +71,7 @@ pub fn supported() -> bool {
 /// Hyprland environment, but Hyprland's runtime directory is there.
 fn supported_in(os: &str, env: impl Fn(&str) -> Option<String>, hypr_dir: bool) -> bool {
     match os {
-        "macos" => true,
+        "macos" | "windows" => true,
         "linux" => {
             env("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|s| !s.is_empty())
                 || env("XDG_CURRENT_DESKTOP").is_some_and(|s| s.to_lowercase().contains("hyprland"))
@@ -170,7 +170,7 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
 /// The child that holds the device awake here; None where this platform cannot hold. A helper that cannot be
 /// found is an `Err`: a failure like a child that exits, so it is retried with the backoff.
 async fn command(state: &State) -> Option<Result<Command, String>> {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
         let Ok(mut c) = crate::workers::host_command(state).await else {
             return Some(Err("could not start the keep-awake helper".into()));
         };
@@ -343,7 +343,9 @@ mod tests {
         assert!(supported_in("linux", env_of(&[("XDG_CURRENT_DESKTOP", "Hyprland")]), false));
         assert!(!supported_in("linux", env_of(&[("XDG_CURRENT_DESKTOP", "GNOME")]), false));
         assert!(supported_in("linux", env_of(&[]), true));
-        assert!(!supported_in("windows", env_of(&[]), true));
+        assert!(supported_in("windows", env_of(&[]), false));
+        assert!(supported_in("windows", env_of(&[]), true));
+        assert!(!supported_in("freebsd", env_of(&[]), true));
     }
 
     #[test]
