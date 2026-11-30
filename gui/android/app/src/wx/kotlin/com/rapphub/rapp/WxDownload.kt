@@ -1,0 +1,64 @@
+// Adapted from voicekey (https://github.com/J3n5en/voicekey), src/android/app/src/main/java/j3/voicekey/WtOffline.kt at commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License, Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
+// Changed: no Compose state or progress; one `start` with a done callback; the .part file is deleted on every path; unpacks into filesDir/wx-asr.
+package com.rapphub.rapp
+
+import android.content.Context
+import android.util.Log
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/** Downloads the WeChat speech pack from `WxNative.info()`'s URL, checks its MD5, and has Rust unpack it. */
+object WxDownload {
+    private val running = AtomicBoolean(false)
+
+    /**
+     * Starts the download on its own thread; false when one is running already. [done] runs on that thread with
+     * null on success, else the reason. No resume: a failed download starts over next time.
+     */
+    fun start(app: Context, done: (String?) -> Unit): Boolean {
+        if (!running.compareAndSet(false, true)) return false
+        thread(name = "rapp-wx-download") {
+            val r = runCatching { install(app) }
+            running.set(false)
+            done(r.exceptionOrNull()?.let { it.message ?: it.toString() })
+        }
+        return true
+    }
+
+    private fun install(app: Context) {
+        val (url, size, md5) = WxNative.info().split("\n")
+        Log.i("rapp", "voice wx: downloading $size bytes")
+        val part = File(app.filesDir, SpeechHostWx.PART)
+        try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 15_000
+            c.readTimeout = 30_000
+            try {
+                if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+                val md = MessageDigest.getInstance("MD5")
+                c.inputStream.use { input ->
+                    part.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 16)
+                        while (true) {
+                            val k = input.read(buf)
+                            if (k < 0) break
+                            out.write(buf, 0, k)
+                            md.update(buf, 0, k)
+                        }
+                    }
+                }
+                if (md.digest().joinToString("") { "%02x".format(it) } != md5.lowercase()) error("MD5 mismatch")
+            } finally {
+                c.disconnect()
+            }
+            val err = WxNative.unpack(part.path, File(app.filesDir, SpeechHostWx.DIR).path)
+            if (err != null) error("unpack: $err")
+        } finally {
+            part.delete()
+        }
+    }
+}

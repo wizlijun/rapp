@@ -38,7 +38,7 @@ class RappApplication : Application() {
     lateinit var unlock: UnlockHost
         private set
 
-    lateinit var speech: SpeechHost
+    lateinit var speech: Speech
         private set
 
     override fun onCreate() {
@@ -48,7 +48,7 @@ class RappApplication : Application() {
         // Before Dart runs: its first call is `paths`.
         host = AndroidHost(this, engine.dartExecutor.binaryMessenger)
         unlock = UnlockHost(this, engine.dartExecutor.binaryMessenger)
-        speech = SpeechHost(this, engine.dartExecutor.binaryMessenger, host)
+        speech = speechHost(this, engine.dartExecutor.binaryMessenger, host)
         Installer.register(this) { status, message -> host.installResult(status, message) }
         Installer.checkPaths(this)
         registerComponentCallbacks(object : ComponentCallbacks2 {
