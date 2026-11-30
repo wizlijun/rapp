@@ -800,7 +800,12 @@ fn dial_order(lan: &[String]) -> Vec<&String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hello_server, Paired};
+    use crate::{hello_server, Door, Paired, Tries};
+
+    /// A fake device's door: its list stands broken, so B's key alone lets it in.
+    fn door(tries: &Tries) -> Door<'_> {
+        Door { password: "", tries, wrong_delay: Duration::ZERO }
+    }
     use rapp_net::line::ok;
     use rapp_wire::tls::device_server_config;
     use serde_json::json;
@@ -830,7 +835,7 @@ mod tests {
         let id = Identity::generate().unwrap();
         let cfg = device_server_config(&id, &[ALPN_DEVICE]).unwrap();
         let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
-        let (addr, server, paired) = (ep.local_addr().unwrap(), ep.clone(), Paired::empty(home.path()));
+        let (addr, server, paired) = (ep.local_addr().unwrap(), ep.clone(), Paired::broken(home.path()));
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
                 let Ok(conn) = incoming.await else { continue };
@@ -839,7 +844,7 @@ mod tests {
                 if let Fake::FailsAfterHello = how {
                     let facts = quic_facts(&conn, &id.fp, Role::Server).unwrap();
                     let me = Me { id: A_ID, name: "fake-a", key: Some(&key) };
-                    hello_server(&mut pipe, &facts, &me, &paired).await.unwrap();
+                    hello_server(&mut pipe, &facts, &me, &paired, &door(&Tries::new())).await.unwrap();
                     assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "ping");
                     write_json(&mut pipe, &ok(json!({}))).await.unwrap();
                     pipe.shutdown().await.unwrap();
@@ -917,7 +922,7 @@ mod tests {
         let cfg = device_server_config(&id, &[ALPN_DEVICE]).unwrap();
         let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
         let (addr, server) = (ep.local_addr().unwrap(), ep.clone());
-        let (key, paired) = (Arc::new(key), Arc::new(Paired::empty(home.path())));
+        let (key, paired) = (Arc::new(key), Arc::new(Paired::broken(home.path())));
         tokio::spawn(async move {
             while let Some(incoming) = server.accept().await {
                 let (id, key, paired, ended) = (id.clone(), key.clone(), paired.clone(), ended.clone());
@@ -929,7 +934,7 @@ mod tests {
                             if !welcomed {
                                 let facts = quic_facts(&conn, &id.fp, Role::Server).unwrap();
                                 let me = Me { id: A_ID, name: "fake-a", key: Some(&key) };
-                                if hello_server(&mut pipe, &facts, &me, &paired).await.is_err() {
+                                if hello_server(&mut pipe, &facts, &me, &paired, &door(&Tries::new())).await.is_err() {
                                     break;
                                 }
                                 welcomed = true;

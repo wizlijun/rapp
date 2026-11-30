@@ -183,7 +183,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
         "status" => state.status(),
         "subscribe" => ok(json!({})),
         "set_password" => match cmd["password"].as_str().filter(|p| !p.is_empty()) {
-            Some(p) => update(state, |c| c.password = p.to_string()),
+            Some(p) => set_password(state, p),
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
@@ -248,6 +248,34 @@ fn update(state: &State, f: impl FnOnce(&mut crate::config::Config)) -> Value {
         return err(&format!("save config: {e:#}"));
     }
     drop(cfg);
+    state.notify();
+    ok(json!({}))
+}
+
+/// A new device password (device-password spec §5.3): the devices that logged in with the old
+/// one are forgotten and every device connection ends. The same password again changes nothing.
+fn set_password(state: &State, password: &str) -> Value {
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        if cfg.password == password {
+            return ok(json!({}));
+        }
+        let old = std::mem::replace(&mut cfg.password, password.to_string());
+        if let Err(e) = cfg.save(&state.home) {
+            cfg.password = old;
+            return err(&format!("save config: {e:#}"));
+        }
+    }
+    let cleared = state.paired.list().len();
+    let cleared = match state.paired.clear() {
+        Ok(()) => cleared,
+        Err(e) => {
+            state.log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
+            0
+        }
+    };
+    let closed = state.conns.close_all();
+    state.log.event(Lvl::Info, "password_changed", json!({"closed": closed, "cleared": cleared}));
     state.notify();
     ok(json!({}))
 }

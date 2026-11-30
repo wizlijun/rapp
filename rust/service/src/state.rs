@@ -90,6 +90,10 @@ pub struct State {
     pub identity: Arc<Identity>,
     /// The devices that may connect without a key (`paired.json`).
     pub paired: Paired,
+    /// Wrong device passwords lately (device-password spec §5.2).
+    pub tries: rapp_conn::Tries,
+    /// The device connections let in, ended when the password changes (§5.3).
+    pub conns: crate::conns::Conns,
     /// The relay connection's state: `"off" | "connecting" | "connected" | "error"` and the error text.
     pub relay: Mutex<(&'static str, Option<String>)>,
     /// Bumped each time `set_relay` saves; the relay connection restarts when it changes.
@@ -273,6 +277,7 @@ impl State {
             "relay_addr": cfg.relay, "has_key": has_key, "relay": relay, "relay_error": relay_error,
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
+            "paired_unreadable": self.paired.is_broken(),
         })
     }
 }

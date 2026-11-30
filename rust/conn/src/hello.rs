@@ -30,7 +30,7 @@ pub struct Accepted {
 pub struct Greeted {
     pub name: String,
     pub fp: Fp,
-    /// The device was not in `paired.json` and was added on the strength of the proof.
+    /// The device was not in `paired.json` and has just been added to it.
     pub newly: bool,
     /// This time the device got in with the password.
     pub logged_in: bool,
@@ -82,31 +82,6 @@ pub async fn read_welcome<R: AsyncRead + Unpin>(
     })
 }
 
-/// A reads B's hello and answers. On failure it has already replied `not trusted`.
-pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired) -> Result<Greeted> {
-    let v = read_json(s).await?;
-    let known = paired.contains(&f.peer);
-    let proof_ok = match (me.key, v["proof"].as_str()) {
-        (Some(k), Some(p)) => check(&k.trust(), f, p),
-        _ => false,
-    };
-    if v["op"] != "hello" || !(known || proof_ok) {
-        let _ = write_json(s, &err("not trusted")).await;
-        bail!("not trusted");
-    }
-    let name = v["name"].as_str().unwrap_or("").to_string();
-    let newly = !known;
-    if newly {
-        paired.add(&f.peer, &name)?;
-    }
-    let mut reply = json!({"id": me.id, "name": me.name});
-    if let Some(k) = me.key {
-        reply["proof"] = Value::String(proof(&k.trust(), f));
-    }
-    write_json(s, &ok(reply)).await?;
-    Ok(Greeted { name, fp: f.peer, newly, logged_in: false })
-}
-
 /// What A needs to check a password: the password, the guess limiter, and how long to stall a miss.
 pub struct Door<'a> {
     pub password: &'a str,
@@ -116,7 +91,7 @@ pub struct Door<'a> {
 
 /// A reads B's hello and answers; a device not yet paired must also give the password.
 /// On failure it has already replied with the same text as the error.
-pub async fn hello_server_gated(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired, door: &Door<'_>) -> Result<Greeted> {
+pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired, door: &Door<'_>) -> Result<Greeted> {
     let v = read_json(s).await?;
     if v["op"] != "hello" {
         return refuse(s, "not trusted").await;

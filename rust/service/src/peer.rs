@@ -10,7 +10,7 @@ use rapp_net::crypto::ct_eq;
 use rapp_net::line::{err, ok, read_json, write_json};
 use rapp_net::log::{clean_name, Lvl};
 use rapp_net::msg::Op;
-use rapp_conn::{hello_server, quic_facts, Facts, Me, Pipe, Role};
+use rapp_conn::{hello_server, quic_facts, Door, Facts, Me, Pipe, Role};
 use rapp_net::quic::{bi, splice_metered, Meter};
 use rapp_wire::tls::{alpn, ALPN_DEVICE};
 use rapp_wire::Key;
@@ -21,6 +21,8 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 const AUTH_WAIT: Duration = Duration::from_secs(10);
+/// How long a wrong device password stalls the hello before `bad password` (spec §5.2).
+const WRONG_DELAY: Duration = Duration::from_secs(1);
 /// How long a session that ended while a newer one runs on its app waits for the worker to say
 /// it was taken over (the worker drops the connection first, then reports).
 const TAKEOVER_WAIT: Duration = Duration::from_secs(1);
@@ -60,6 +62,7 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
         conn.close(1u32.into(), b"auth failed");
         return;
     }
+    state.conns.add_quic(&conn);
     while let Ok(pair) = conn.accept_bi().await {
         let (state, peer) = (state.clone(), peer.clone());
         tokio::spawn(async move {
@@ -105,6 +108,7 @@ async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
             return;
         }
     };
+    state.conns.add_quic(&conn);
     let serve = |pipe: Pipe, state: Arc<State>, peer: Peer, conn: Connection| {
         tokio::spawn(async move {
             // A stream cut off by the connection closing is not worth a line.
@@ -121,18 +125,20 @@ async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
     }
 }
 
-/// A's side of the hello on a `rapp/2` stream or a relayed one: the key or `paired.json` must
-/// vouch for B. Sets `peer.name` and logs the `trust` line; on failure `hello_server` has already
-/// replied `not trusted`.
+/// A's side of the hello on a `rapp/2` stream or a relayed one: B must be in `paired.json`, or
+/// prove the key and give the device password (spec §5.1). Sets `peer.name` and logs the `trust`
+/// line; on failure `hello_server` has already replied why.
 pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &mut Peer) -> Result<()> {
-    let (id, name, key) = {
+    let (id, name, key, password) = {
         let cfg = state.cfg.lock().unwrap();
-        (cfg.id.clone().unwrap_or_default(), cfg.name.clone(), cfg.key.as_deref().and_then(|k| k.parse::<Key>().ok()))
+        let key = cfg.key.as_deref().and_then(|k| k.parse::<Key>().ok());
+        (cfg.id.clone().unwrap_or_default(), cfg.name.clone(), key, cfg.password.clone())
     };
     let me = Me { id: &id, name: &name, key: key.as_ref() };
-    let greeted = hello_server(pipe, facts, &me, &state.paired).await?;
+    let door = Door { password: &password, tries: &state.tries, wrong_delay: WRONG_DELAY };
+    let greeted = hello_server(pipe, facts, &me, &state.paired, &door).await?;
     peer.name = Some(clean_name(&greeted.name)).filter(|n| !n.is_empty());
-    let result = if greeted.newly { "paired" } else { "known" };
+    let result = if greeted.logged_in { "logged_in" } else { "known" };
     state.log.event(Lvl::Info, "trust", peer.fields(json!({"fp": greeted.fp.to_string(), "result": result})));
     Ok(())
 }

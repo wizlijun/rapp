@@ -4,7 +4,7 @@
 pub mod sharing;
 
 use quinn::{Connection, Endpoint};
-use rapp_conn::{quic_facts, read_welcome, send_hello, Me, Pipe, Role};
+use rapp_conn::{quic_facts, read_welcome, send_hello_with, Me, Pipe, Role};
 use rapp_net::line::{read_json, write_json};
 use rapp_net::quic::{bi, client_endpoint, connect, ALPN_PEER};
 use rapp_service::{Runner, Service, UpdateOpts};
@@ -261,8 +261,9 @@ pub async fn dial2(a: SocketAddr, id: &rapp_wire::Identity) -> Connection {
     tokio::time::timeout(Duration::from_secs(5), connecting).await.expect("connect in time").unwrap()
 }
 
-/// The hello and one request on a fresh stream, written together as B does; the welcome is
-/// checked through `quic_facts` and `read_welcome`. Returns the pipe positioned at the reply.
+/// The hello (with A's password, as on a device's first login) and one request on a fresh stream,
+/// written together as B does; the welcome is checked through `quic_facts` and `read_welcome`.
+/// Returns the pipe positioned at the reply.
 pub async fn hello_and_send(
     conn: &Connection,
     id: &rapp_wire::Identity,
@@ -270,12 +271,61 @@ pub async fn hello_and_send(
     key: Option<&rapp_wire::Key>,
     request: Value,
 ) -> anyhow::Result<Pipe> {
+    hello_and_send_with(conn, id, a_id, key, Some(PASSWORD), request).await
+}
+
+/// `hello_and_send` carrying `password` (None: none) in the hello.
+pub async fn hello_and_send_with(
+    conn: &Connection,
+    id: &rapp_wire::Identity,
+    a_id: &str,
+    key: Option<&rapp_wire::Key>,
+    password: Option<&str>,
+    request: Value,
+) -> anyhow::Result<Pipe> {
     let facts = quic_facts(conn, &id.fp, Role::Client)?;
     let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
-    send_hello(&mut pipe, &facts, &Me { id: "", name: "test-b", key }).await?;
+    send_hello_with(&mut pipe, &facts, &Me { id: "", name: "test-b", key }, password).await?;
     write_json(&mut pipe, &request).await?;
     tokio::time::timeout(WAIT, read_welcome(&mut pipe, &facts, key, a_id, None)).await??;
     Ok(pipe)
+}
+
+/// The device at `b_home` (its `device` identity, named as its `service.json` says, else `test-b`)
+/// logs in to `a` with the device password, so that from now on `a` lets it in on its own
+/// (device-password spec §5.1). A must trust a key: the one it holds is used.
+pub async fn login(a: &TestService, b_home: &Path) {
+    let id = rapp_wire::Identity::load_or_create(b_home, "device").unwrap();
+    let name = std::fs::read(b_home.join("service.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["name"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "test-b".into());
+    let key = ipc_once(&a.svc, a.home.path(), json!({"cmd":"show_key"})).await["key"].as_str().expect("a holds a key").parse().unwrap();
+    let conn = dial2(a_addr(&a.svc), &id).await;
+    let facts = quic_facts(&conn, &id.fp, Role::Client).unwrap();
+    let mut pipe: Pipe = Box::new(bi(conn.open_bi().await.unwrap()));
+    send_hello_with(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(&key) }, Some(PASSWORD)).await.unwrap();
+    write_json(&mut pipe, &json!({"op":"ping"})).await.unwrap();
+    tokio::time::timeout(WAIT, read_welcome(&mut pipe, &facts, Some(&key), &a.id, None)).await.unwrap().expect("logged in");
+    let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    conn.close(0u32.into(), b"");
+}
+
+/// For a device that must be logged in to `a` before its service starts: a dir holding a
+/// `device` identity that has logged in. [`use_identity`] puts it in the device's home.
+pub async fn logged_in_identity(a: &TestService) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    login(a, dir.path()).await;
+    dir
+}
+
+/// Copies the `device` identity in `from` into `home` (before its service starts).
+pub fn use_identity(from: &Path, home: &Path) {
+    for f in ["device.crt", "device.key"] {
+        std::fs::copy(from.join(f), home.join(f)).unwrap();
+    }
 }
 
 /// `hello_and_send` and the reply to the request.
@@ -805,7 +855,8 @@ async fn gate_forward(
     }
 }
 
-/// B's relayed request: `relay_to`, TLS, hello and `request` in one go; returns the pipe at the reply.
+/// B's relayed request: `relay_to`, TLS, hello (with A's password) and `request` in one go; returns
+/// the pipe at the reply.
 pub async fn relayed_request(
     b: &rapp_conn::relay::RelayConn,
     id: &rapp_wire::Identity,
@@ -813,10 +864,22 @@ pub async fn relayed_request(
     key: &rapp_wire::Key,
     request: Value,
 ) -> rapp_conn::Pipe {
+    relayed_request_with(b, id, a_id, key, Some(PASSWORD), request).await
+}
+
+/// `relayed_request` carrying `password` (None: none) in the hello.
+pub async fn relayed_request_with(
+    b: &rapp_conn::relay::RelayConn,
+    id: &rapp_wire::Identity,
+    a_id: &str,
+    key: &rapp_wire::Key,
+    password: Option<&str>,
+    request: Value,
+) -> rapp_conn::Pipe {
     let stream = tokio::time::timeout(WAIT, b.relay_to(a_id)).await.expect("relay_to in time").unwrap();
     let (mut pipe, facts) = tokio::time::timeout(WAIT, rapp_conn::e2e_connect(stream, id)).await.unwrap().unwrap();
     let me = rapp_conn::Me { id: "", name: "test-b", key: Some(key) };
-    rapp_conn::send_hello(&mut pipe, &facts, &me).await.unwrap();
+    rapp_conn::send_hello_with(&mut pipe, &facts, &me, password).await.unwrap();
     write_json(&mut pipe, &request).await.unwrap();
     tokio::time::timeout(WAIT, rapp_conn::read_welcome(&mut pipe, &facts, Some(key), a_id, None))
         .await

@@ -84,7 +84,8 @@ impl FakeA {
             &mut pipe,
             &facts,
             &hello,
-            &rapp_conn::Paired::empty(home.path()),
+            &rapp_conn::Paired::broken(home.path()),
+            &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO },
         )
         .await
         .unwrap();

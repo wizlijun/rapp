@@ -15,7 +15,7 @@ pub mod tries;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use e2e::{e2e_accept, e2e_connect, quic_facts};
-pub use hello::{hello_server, hello_server_gated, read_welcome, send_hello, send_hello_with, Accepted, Door, Greeted, Me};
+pub use hello::{hello_server, read_welcome, send_hello, send_hello_with, Accepted, Door, Greeted, Me};
 pub use paired::Paired;
 pub use tries::{Pass, Tries, TRY_LOCK, TRY_MAX, TRY_WINDOW};
 pub use proof::{check, proof, Facts, Role};

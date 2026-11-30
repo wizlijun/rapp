@@ -6,6 +6,7 @@ mod channel;
 mod cm;
 mod companion;
 pub mod config;
+mod conns;
 mod data;
 mod forward;
 pub mod forward_log;
@@ -182,7 +183,8 @@ impl Service {
         let identity = Arc::new(Identity::load_or_create(&opts.home, "device")?);
         let paired = rapp_conn::Paired::load(&opts.home).unwrap_or_else(|e| {
             log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
-            rapp_conn::Paired::empty(&opts.home)
+            // Unreadable: the key alone vouches, and the file is left as it is (spec §5.4).
+            rapp_conn::Paired::broken(&opts.home)
         });
         let (shares, unreadable) = shares::Shares::load(&opts.home);
         if let Some(why) = unreadable {
@@ -211,6 +213,8 @@ impl Service {
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
         let state = State {
+            tries: rapp_conn::Tries::new(),
+            conns: crate::conns::Conns::default(),
             home: opts.home,
             bin_dir: opts.bin_dir,
             gui: opts.gui,
