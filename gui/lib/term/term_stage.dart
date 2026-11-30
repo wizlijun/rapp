@@ -212,6 +212,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   // Focus asked for by MainState (`termFocusTick`).
   int _focusSeen = 0;
 
+  // The writing panel was open at the last composer change ([_onComposer]).
+  bool _panelWasOpen = false;
+
   // K6: the screen when the latest input went out; null when not waiting for one.
   List<TermLine>? _echoFrom;
   Timer? _echoTimer;
@@ -242,6 +245,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     super.initState();
     _fling = createTicker(_tick);
     widget.session.addListener(_onSession);
+    _panelWasOpen = widget.session.composer.open;
+    widget.session.composer.addListener(_onComposer);
     widget.session.termCopy = _copy;
     widget.session.termTakesKey = _takesKey;
     widget.session.termCommand = _command;
@@ -270,6 +275,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (!identical(old.session, widget.session)) {
       old.session.removeListener(_onSession);
       widget.session.addListener(_onSession);
+      old.session.composer.removeListener(_onComposer);
+      _panelWasOpen = widget.session.composer.open;
+      widget.session.composer.addListener(_onComposer);
       if (old.session.termCopy == _copy) old.session.termCopy = null;
       widget.session.termCopy = _copy;
       if (old.session.termTakesKey == _takesKey) old.session.termTakesKey = null;
@@ -304,6 +312,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   @override
   void dispose() {
     widget.session.removeListener(_onSession);
+    widget.session.composer.removeListener(_onComposer);
     if (widget.session.termCopy == _copy) widget.session.termCopy = null;
     if (widget.session.termTakesKey == _takesKey) widget.session.termTakesKey = null;
     if (widget.session.termCommand == _command) widget.session.termCommand = null;
@@ -443,6 +452,21 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (code == null) return true;
     _syncHotkey();
     return !_gate.keeps(code, macFlags(HardwareKeyboard.instance), repeat: e is KeyRepeatEvent, ready: _voiceReady);
+  }
+
+  /// The writing panel closed (sent with 「直接回车且隐藏」, Esc, back): the keys come back here, the way a picture
+  /// takes them back, unless the caret went somewhere else meanwhile (another field holds it) or 直打 holds the soft
+  /// keyboard. Without this a hardware keyboard typed into nothing until the terminal was tapped.
+  void _onComposer() {
+    final c = widget.session.composer;
+    final closed = _panelWasOpen && !c.open;
+    _panelWasOpen = c.open;
+    if (!closed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.session.composer.open) return;
+      final p = FocusManager.instance.primaryFocus;
+      if (p == null || p is FocusScopeNode) _takeFocus();
+    });
   }
 
   void _onFocus() {
