@@ -12,6 +12,8 @@ pub mod daemon;
 pub mod datadir;
 #[cfg(unix)]
 pub mod fdpass;
+#[cfg(unix)]
+pub mod logfile;
 pub mod owner;
 pub mod paths;
 pub mod peer;

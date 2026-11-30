@@ -313,7 +313,7 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
     let peer = match peer_of(s.as_raw_fd()) {
         Ok(p) => p,
         Err(e) => {
-            sh.log.line(&format!("peer lookup failed: {e}"));
+            sh.log.noisy("peer", &format!("peer lookup failed: {e}"));
             return;
         }
     };
@@ -323,20 +323,20 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
     let req: Request = match decode_line(&line) {
         Ok(r) => r,
         Err(_) => {
-            sh.log.line(&format!(
-                "bad request from uid {} pid {}",
-                peer.uid, peer.pid
-            ));
+            sh.log.noisy(
+                "bad",
+                &format!("bad request from uid {} pid {}", peer.uid, peer.pid),
+            );
             let _ = write_line(&mut s, &Response::err("bad request")).await;
             return;
         }
     };
     let cmd = cmd_name(&req);
     if let Err(why) = allowed(&req, peer, &sh.auth_ctx()) {
-        sh.log.line(&format!(
-            "denied {cmd} from uid {} pid {}: {why}",
-            peer.uid, peer.pid
-        ));
+        sh.log.noisy(
+            "denied",
+            &format!("denied {cmd} from uid {} pid {}: {why}", peer.uid, peer.pid),
+        );
         let _ = write_line(&mut s, &Response::err(why)).await;
         return;
     }

@@ -234,6 +234,17 @@ fn bad_request_is_answered() {
     assert_eq!(v, json!({"ok":false,"error":"owner only"}));
 }
 
+/// Any local user can send garbage: the log keeps one line per 10 s, not one per connection.
+#[test]
+fn bad_requests_are_logged_once_per_window() {
+    let h = H::start(Setup::default());
+    for _ in 0..20 {
+        let (v, _) = h.ask(json!({"cmd":"nope"}));
+        assert_eq!(v["ok"], json!(false));
+    }
+    assert_eq!(h.log().matches("bad request from").count(), 1, "{}", h.log());
+}
+
 #[test]
 fn hello_right_after_start() {
     // The first state read is slow; the owner's service says hello before it could finish.

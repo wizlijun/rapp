@@ -28,9 +28,11 @@ pub fn role(uid: u32, owner: Option<&Owner>) -> Role {
 pub const HAND_LOG: &str = "hand.log";
 
 /// Open `<dir>/hand.log` for appending: created 0644 when missing, never through a symlink.
+/// Over [`crate::logfile::LOG_MAX`] it first moves to `hand.log.1`.
 #[cfg(unix)]
 pub fn open_hand_log(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
+    crate::logfile::rotate_if_over(&dir.join(HAND_LOG), crate::logfile::LOG_MAX);
     std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -467,6 +469,19 @@ mod tests {
         std::os::unix::fs::symlink(&target, d.path().join(HAND_LOG)).unwrap();
         assert!(open_hand_log(d.path()).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hand_log_over_the_cap_is_rotated() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(HAND_LOG);
+        std::fs::write(d.path().join("hand.log.1"), "older").unwrap();
+        std::fs::File::create(&p).unwrap().set_len(5 * 1024 * 1024 + 1).unwrap();
+        open_hand_log(d.path()).unwrap().write_all(b"fresh\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "fresh\n");
+        assert_eq!(std::fs::metadata(d.path().join("hand.log.1")).unwrap().len(), 5 * 1024 * 1024 + 1);
     }
 
     #[cfg(unix)]

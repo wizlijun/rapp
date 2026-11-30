@@ -42,12 +42,18 @@ pub fn env(spec: &Spec) -> Vec<(&'static str, PathBuf)> {
     ]
 }
 
+/// `prelogin.log`, the child's stdout and stderr: moved to `prelogin.log.1` once over
+/// [`crate::logfile::LOG_MAX`] (checked at every start), never opened through a symlink.
 fn log_file(log_dir: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(log_dir)?;
+    let path = log_dir.join("prelogin.log");
+    crate::logfile::rotate_if_over(&path, crate::logfile::LOG_MAX);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(log_dir.join("prelogin.log"))
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
 }
 
 /// A running (or just exited) prelogin child. Dropping it kills the process.
@@ -187,6 +193,21 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prelogin_log_is_capped_and_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("prelogin.log");
+        std::fs::File::create(&p).unwrap().set_len(crate::logfile::LOG_MAX + 1).unwrap();
+        log_file(d.path()).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
+        assert!(d.path().join("prelogin.log.1").exists());
+        std::fs::remove_file(&p).unwrap();
+        let target = d.path().join("elsewhere");
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        assert!(log_file(d.path()).is_err());
+        assert!(!target.exists());
+    }
 
     #[test]
     fn args_table() {
