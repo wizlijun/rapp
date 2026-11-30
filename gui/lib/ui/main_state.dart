@@ -1676,7 +1676,7 @@ class MainState extends ChangeNotifier {
 
   Future<void> detach() async {
     final rs = currentRemote;
-    if (rs == null || rs.detached || rs.tabs.tabs.isEmpty || !_liveSid(rs.sid)) return;
+    if (rs == null || rs.detached || rs.tabs.tabs.isEmpty || !_liveSid(rs.sid) || detachInLayout) return;
     await _detachSession(rs);
   }
 
@@ -1714,10 +1714,19 @@ class MainState extends ChangeNotifier {
     rs.detached ? attach() : detach();
   }
 
+  /// The current session sits in a cell of the loaded layout, so it stays on the stage (§6.7a): the menu greys
+  /// 「分离成独立窗口」 with 「在布局里，不能分离」. A peeked session is in no cell and can go. One already
+  /// detached can still be put back.
+  bool get detachInLayout {
+    final rs = currentRemote;
+    return rs != null && !rs.detached && _layout.keys.contains(currentKey);
+  }
+
   /// Whether [toggleDetach] does anything now (the menu greys its item otherwise).
   bool get canToggleDetach {
     final rs = currentRemote;
-    return rs != null && portOf(rs.sid)?.supportsDetach == true && _liveSid(rs.sid) && (rs.detached || rs.tabs.tabs.isNotEmpty);
+    return rs != null && portOf(rs.sid)?.supportsDetach == true && _liveSid(rs.sid) && (rs.detached || rs.tabs.tabs.isNotEmpty) &&
+        !detachInLayout;
   }
 
   // ---- hub state ----

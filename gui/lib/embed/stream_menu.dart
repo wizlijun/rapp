@@ -43,6 +43,7 @@ class StreamMenuAnchor extends StatefulWidget {
     required this.onEnd,
     this.onEndTerm,
     this.onToggleDetach,
+    this.detachNote,
     this.onRememberStream,
     this.onOpenProfile,
     this.forcedRelay,
@@ -114,6 +115,9 @@ class StreamMenuAnchor extends StatefulWidget {
   /// 「分离成独立窗口」/「放回主窗口」 (Task 12); null greys the item.
   final VoidCallback? onToggleDetach;
 
+  /// Why [onToggleDetach] is greyed, shown under the item: 「在布局里，不能分离」 for a session in a layout cell.
+  final String? detachNote;
+
   /// 「记为这个 app 的默认」 and 「app 配置…」; null greys the item.
   final VoidCallback? onRememberStream;
   final VoidCallback? onOpenProfile;
@@ -176,6 +180,7 @@ class _StreamMenuAnchorState extends State<StreamMenuAnchor> {
         onEnd: widget.onEnd,
         onEndTerm: widget.onEndTerm,
         onToggleDetach: widget.onToggleDetach,
+        detachNote: widget.detachNote,
         onRememberStream: widget.onRememberStream,
         onOpenProfile: widget.onOpenProfile,
         forcedRelay: widget.forcedRelay,
@@ -294,6 +299,7 @@ class StreamMenu extends StatefulWidget {
     required this.onEnd,
     this.onEndTerm,
     this.onToggleDetach,
+    this.detachNote,
     this.onRememberStream,
     this.onOpenProfile,
     this.forcedRelay,
@@ -341,6 +347,7 @@ class StreamMenu extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onEnd;
   final VoidCallback? onToggleDetach;
+  final String? detachNote;
   final VoidCallback? onRememberStream;
   final VoidCallback? onOpenProfile;
   final bool? forcedRelay;
@@ -496,6 +503,7 @@ class _StreamMenuState extends State<StreamMenu> {
               _s.detached ? '放回主窗口' : '分离成独立窗口',
               enabled: widget.onToggleDetach != null,
               onTap: () => _then(widget.onToggleDetach!),
+              note: widget.onToggleDetach == null ? widget.detachNote : null,
             ),
             _Item(
               '放左上角',
@@ -694,8 +702,11 @@ class _InsertButton extends StatelessWidget {
 
 /// One row: a tick column, the label, an optional trailing widget. Greyed when disabled (no action).
 class _Item extends StatelessWidget {
-  const _Item(this.label, {super.key, this.checked = false, this.enabled = true, this.onTap, this.trailing, this.indent = 0});
+  const _Item(this.label, {super.key, this.checked = false, this.enabled = true, this.onTap, this.trailing, this.indent = 0, this.note});
   final String label;
+
+  /// A muted second line under [label]: why the item is greyed.
+  final String? note;
   final bool checked;
   final bool enabled;
   final VoidCallback? onTap;
@@ -714,13 +725,24 @@ class _Item extends StatelessWidget {
         children: [
           SizedBox(width: 18, child: checked ? Icon(Icons.check, size: 18, color: t.text) : null),
           const SizedBox(width: 8),
-          Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: color))),
+          Expanded(
+            child: note == null
+                ? Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: color))
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: color)),
+                      Text(note!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted, fontSize: 12)),
+                    ],
+                  ),
+          ),
           ?trailing,
         ],
       ),
     );
     if (!active) {
-      return Semantics(enabled: false, selected: checked, label: label, excludeSemantics: true, child: row);
+      return Semantics(enabled: false, selected: checked, label: note == null ? label : '$label，$note', excludeSemantics: true, child: row);
     }
     // A trailing button sits beside the row's own tap target, not inside it.
     return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(RappTokens.of(context).r), child: row);

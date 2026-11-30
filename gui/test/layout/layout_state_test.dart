@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Rect;
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,6 +287,81 @@ void main() {
         expect(st.currentKey, '111/a');
         expect(st.currentRemote!.detached, isTrue);
         expect(port.calls.where((c) => c.$1 == 'attach'), isEmpty);
+        st.dispose();
+      });
+    });
+
+    RemoteWindow rw(int id) => RemoteWindow(
+          id: id,
+          parent: 0,
+          kind: WindowKind.normal,
+          title: 'w$id',
+          rect: const Rect.fromLTWH(0, 0, 400, 328),
+          titleBar: 28,
+          resizable: true,
+          focused: false,
+          texture: id,
+          visible: const Rect.fromLTWH(0, 0, 1, 1),
+        );
+
+    // §6.7a: a session in a cell stays on the stage; the menu greys 「分离成独立窗口」.
+    test('detach greyed for a session in a cell', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(WindowsEvent(1, [rw(7)]));
+        port.emit(WindowsEvent(2, [rw(8)]));
+        st.select('111/a');
+        expect(st.canToggleDetach, isTrue);
+        expect(st.detachInLayout, isFalse);
+        st.newLayout(LayoutPreset.leftRight);
+        expect(refOf(st, 1), '111/a');
+        expect(st.currentKey, '111/a');
+        expect(st.canToggleDetach, isFalse);
+        expect(st.detachInLayout, isTrue);
+        // Cleared from its cell, it can go again.
+        st.clearCell(1);
+        st.select('111/a');
+        expect(st.layoutKeys, isEmpty);
+        expect(st.canToggleDetach, isTrue);
+        expect(st.detachInLayout, isFalse);
+        st.dispose();
+      });
+    });
+
+    test('peeked session can still detach', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(WindowsEvent(1, [rw(7)]));
+        port.emit(WindowsEvent(2, [rw(8)]));
+        st.select('111/a');
+        st.newLayout(LayoutPreset.leftRight);
+        st.select('111/aa');
+        expect(st.peekKey, '111/aa');
+        expect(st.canToggleDetach, isTrue);
+        expect(st.detachInLayout, isFalse);
+        port.calls.clear();
+        st.toggleDetach();
+        a.flushMicrotasks();
+        expect(port.calls.where((c) => c.$1 == 'detach').single.$2['sid'], 2);
+        st.dispose();
+      });
+    });
+
+    test('ctrl-cmd-d does nothing in a cell', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(WindowsEvent(1, [rw(7)]));
+        st.select('111/a');
+        st.newLayout(LayoutPreset.leftRight);
+        expect(st.currentKey, '111/a');
+        port.calls.clear();
+        // ⌃⌘D and the composer's `d` both call toggleDetach; a direct detach is held too.
+        st.toggleDetach();
+        a.flushMicrotasks();
+        unawaited(st.detach());
+        a.flushMicrotasks();
+        expect(port.calls.where((c) => c.$1 == 'detach'), isEmpty);
+        expect(st.currentRemote!.detached, isFalse);
         st.dispose();
       });
     });
