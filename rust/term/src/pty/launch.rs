@@ -424,8 +424,9 @@ fn terminal_tab(file: &Path, source_tty: Option<&str>) -> TabOutcome {
 /// Ghostty has a new-tab command, so no ⌘T: run `file` (item 1) in a new tab of the window that holds the terminal
 /// on the source tty (item 2, when it is not empty), else of one that holds a terminal on a tty of the list in item 3
 /// (the ttys of the terminals rapp opened, one per line; Ghostty's `pid` is only the foreground process, so it
-/// cannot be told by process name); with neither, in a new window. Ghostty comes to the front. Answers `tab` or
-/// `window` once `file` runs; anything else means it did not run.
+/// cannot be told by process name); with neither, in a new window. The window with `file` comes to the front
+/// (`focus` raises the terminal's window; a failure there is not a failure to open). Answers `tab` or `window` once
+/// `file` runs; anything else means it did not run.
 const GHOSTTY_OPEN: &str = r#"on run argv
 	set f to item 1 of argv
 	set srcTty to item 2 of argv
@@ -440,11 +441,17 @@ const GHOSTTY_OPEN: &str = r#"on run argv
 		set cfg to new surface configuration
 		set command of cfg to "/bin/sh " & quoted form of f
 		if target is not missing value then
-			new tab in target with configuration cfg
+			set nt to new tab in target with configuration cfg
+			try
+				focus terminal 1 of nt
+			end try
 			activate
 			return "tab"
 		end if
-		new window with configuration cfg
+		set nw to new window with configuration cfg
+		try
+			focus terminal 1 of selected tab of nw
+		end try
 		activate
 		return "window"
 	end tell
