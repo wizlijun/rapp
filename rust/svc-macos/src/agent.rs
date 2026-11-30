@@ -23,6 +23,40 @@ pub fn role(uid: u32, owner: Option<&Owner>) -> Role {
     }
 }
 
+/// The hand's log, in `paths::LOG_DIR`. The agent plist names no log file: the same plist runs the owner's
+/// `rapp-service`, which keeps its own log under `~/Library/Logs/rapp`, so the hand opens its own.
+pub const HAND_LOG: &str = "hand.log";
+
+/// Open `<dir>/hand.log` for appending: created 0644 when missing, never through a symlink.
+#[cfg(unix)]
+pub fn open_hand_log(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(HAND_LOG))
+}
+
+/// Make `fd` (stderr in production) write to `f`.
+#[cfg(unix)]
+pub fn dup_onto(f: &std::fs::File, fd: std::os::fd::RawFd) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: dup2 between two fds this process owns; the result does not carry O_CLOEXEC.
+    if unsafe { libc::dup2(f.as_raw_fd(), fd) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The hand's first step: from here on stderr goes to `<dir>/hand.log`. On failure stderr stays as launchd
+/// left it, and the error is the caller's to report there.
+#[cfg(unix)]
+pub fn hand_log_to_stderr(dir: &std::path::Path) -> std::io::Result<()> {
+    dup_onto(&open_hand_log(dir)?, libc::STDERR_FILENO)
+}
+
 #[cfg(unix)]
 pub use hand_impl::{hand, hand_with, HandOpts};
 
@@ -340,6 +374,66 @@ mod tests {
             uid,
             name: "x".into(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hand_log_appends_0644() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(HAND_LOG);
+        open_hand_log(d.path())
+            .unwrap()
+            .write_all(b"one\n")
+            .unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        open_hand_log(d.path())
+            .unwrap()
+            .write_all(b"two\n")
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "one\ntwo\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hand_log_refuses_a_symlink() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("elsewhere");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, d.path().join(HAND_LOG)).unwrap();
+        assert!(open_hand_log(d.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hand_log_missing_dir_is_an_error() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(open_hand_log(&d.path().join("none")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dup_onto_redirects_the_fd() {
+        use std::os::fd::AsRawFd;
+        let d = tempfile::tempdir().unwrap();
+        let log = open_hand_log(d.path()).unwrap();
+        // A stand-in for stderr, so the test harness keeps its own.
+        let other = std::fs::File::create(d.path().join("other")).unwrap();
+        dup_onto(&log, other.as_raw_fd()).unwrap();
+        let msg = b"via the fd\n";
+        // SAFETY: plain write to an fd we own.
+        let n = unsafe { libc::write(other.as_raw_fd(), msg.as_ptr().cast(), msg.len()) };
+        assert_eq!(n, msg.len() as isize);
+        assert_eq!(
+            std::fs::read_to_string(d.path().join(HAND_LOG)).unwrap(),
+            "via the fd\n"
+        );
+        assert_eq!(std::fs::read_to_string(d.path().join("other")).unwrap(), "");
     }
 
     #[test]

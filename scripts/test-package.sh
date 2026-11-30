@@ -1,7 +1,9 @@
 #!/bin/bash
 # Tests for scripts/lib/sign-check.sh and the packaging scripts. Feeds recorded
 # `security find-identity` / `codesign -d` text to the pure functions; never runs
-# security, codesign or package-macos.sh. Last line: ALL OK.
+# security, codesign or package-macos.sh. Runs postinstall, system-install.sh and uninstall-macos.sh only under a
+# fake root with recording fakes for launchctl, chown, sudo and friends. Last line: ALL OK.
+# KEEP_T=1 keeps the temp dir for a look after a failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/sign-check.sh
@@ -53,7 +55,7 @@ check "stable dr is not cdhash" not is_cdhash_dr "$DR_STABLE"
 
 CS_OUT=$'Executable=/x/rapp.app/Contents/MacOS/rapp-host\nIdentifier=com.rapp.host\nFormat=Mach-O thin (arm64)'
 check "identifier parsed" eq "$(identifier_of "$CS_OUT")" "com.rapp.host"
-check "expected ids" eq "$EXPECTED_IDS" "rapp-service:com.rapp.service rapp-hub:com.rapp.hub rapp-term:com.rapp.term rapp-center:com.rapp.center rapp-cli:com.rapp.cli rapp-host:com.rapp.host rapp-client:com.rapp.client"
+check "expected ids" eq "$EXPECTED_IDS" "rapp-service:com.rapp.service rapp-hub:com.rapp.hub rapp-term:com.rapp.term rapp-center:com.rapp.center rapp-cli:com.rapp.cli rapp-host:com.rapp.host rapp-client:com.rapp.client rapp-daemon:com.rapp.daemon"
 
 CH=$(grep -n 'chown -R "$USER_NAME":staff "$APP"' scripts/pkg/postinstall | head -1 | cut -d: -f1 || true)
 BS=$(grep -n 'launchctl bootstrap' scripts/pkg/postinstall | head -1 | cut -d: -f1 || true)
@@ -76,7 +78,7 @@ check "apple events entitlement file grants it" bash -c \
 for b in rapp-service rapp-term; do
     check "$b gets apple events" eq "$(apple_events_entitlements "$b" /r)" "/r/scripts/apple-events.entitlements"
 done
-for b in rapp-hub rapp-center rapp-cli rapp-host rapp-client; do
+for b in rapp-hub rapp-center rapp-cli rapp-host rapp-client rapp-daemon; do
     check "$b gets no apple events" eq "$(apple_events_entitlements "$b" /r)" ""
 done
 check "signing loop passes the apple events entitlement" bash -c \
@@ -86,7 +88,8 @@ check "app says why it controls Terminal" bash -c \
 check "postinstall waits for the old agent to leave" grep -q 'while launchctl print "gui/$USER_ID/$LABEL"' scripts/pkg/postinstall
 check "package script builds and bundles rapp-cli" bash -c 'grep -q -- "-p rapp-cli" scripts/package-macos.sh && grep -q "release/rapp-cli \"\$APP/Contents/MacOS/\"" scripts/package-macos.sh'
 check "postinstall links the rapp command" bash -c 'grep -q "^CLI=/usr/local/bin/rapp$" scripts/pkg/postinstall && grep -q "ln -sfn \"\$APP/Contents/MacOS/rapp-cli\" \"\$CLI\"" scripts/pkg/postinstall'
-check "uninstall removes the link and the level" bash -c 'grep -q "rm -f /usr/local/bin/rapp" scripts/uninstall-macos.sh && grep -q "rapp/install-level" scripts/uninstall-macos.sh' 
+# (the fake-root uninstall run below checks they really go)
+check "uninstall removes the link and the level" bash -c 'grep -q "rm -f \"\$R/usr/local/bin/rapp\"" scripts/uninstall-macos.sh && grep -q "SUPPORT/install-level" scripts/uninstall-macos.sh && grep -q "^SUPPORT=\"\$R/Library/Application Support/rapp\"" scripts/uninstall-macos.sh' 
 check "postinstall writes no ssh settings" bash -c '! grep -q ProxyCommand scripts/pkg/postinstall' 
 pkg_level=$(sed -n 's/^INSTALL_LEVEL=\([0-9]*\)$/\1/p' scripts/pkg/postinstall)
 rust_level=$(sed -n 's/^pub const INSTALL_LEVEL: u32 = \([0-9]*\);$/\1/p' rust/update/src/lib.rs)
@@ -109,7 +112,7 @@ zip_after_verify() {
 check "zip after verify" zip_after_verify
 
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+trap '[ -n "${KEEP_T-}" ] || rm -rf "$T"' EXIT
 manifest_ok() {
     local notes=$'一句"话"\n第二行\t\\ end' f=$T/l.json
     write_manifest "$f" 0.5.0 https://x/r.zip "$(printf 'a%.0s' $(seq 64))" 123 "$notes" 2026-11-20T08:00:00Z
@@ -221,5 +224,217 @@ apk_restore_wired() {
 check "a failed run after the wipe puts the stashed apk back (trap set before the wipe)" apk_restore_wired
 check "publish line prints APK_OUT" /usr/bin/grep -q 'publish: .*\$APK_OUT' scripts/package-macos.sh
 check "APK_OUT names the android apk" /usr/bin/grep -q 'APK_OUT=.*android-arm64\.apk' scripts/package-macos.sh
+
+
+# --- System mode (macOS system service design §4, §9): plists, postinstall switch, system-install.sh, uninstall.
+DPL=scripts/pkg/system/com.rapp.daemon.plist
+APL=scripts/pkg/system/com.rapp.service.plist
+pl() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
+check "daemon plist lints" plutil -lint -s "$DPL"
+check "agent plist lints" plutil -lint -s "$APL"
+check "daemon plist label" eq "$(pl "$DPL" Label)" com.rapp.daemon
+check "daemon plist runs rapp-daemon daemon" eq "$(pl "$DPL" ProgramArguments:0) $(pl "$DPL" ProgramArguments:1)" "/Applications/rapp.app/Contents/MacOS/rapp-daemon daemon"
+check "daemon plist has two arguments" not pl "$DPL" ProgramArguments:2
+check "daemon plist RunAtLoad" eq "$(pl "$DPL" RunAtLoad)" true
+check "daemon plist KeepAlive true" eq "$(pl "$DPL" KeepAlive)" true
+check "daemon plist logs to /Library/Logs/rapp/daemon.log" eq "$(pl "$DPL" StandardErrorPath)" /Library/Logs/rapp/daemon.log
+check "daemon plist names rApp" eq "$(pl "$DPL" AssociatedBundleIdentifiers:0)" com.rapp.rapp
+check "agent plist label" eq "$(pl "$APL" Label)" com.rapp.service
+check "agent plist runs rapp-daemon agent" eq "$(pl "$APL" ProgramArguments:0) $(pl "$APL" ProgramArguments:1)" "/Applications/rapp.app/Contents/MacOS/rapp-daemon agent"
+check "agent plist has two arguments" not pl "$APL" ProgramArguments:2
+check "agent plist session types are exactly LoginWindow, Aqua" eq \
+    "$(plutil -extract LimitLoadToSessionType json -o - "$APL")" '["LoginWindow","Aqua"]'
+check "agent plist RunAtLoad" eq "$(pl "$APL" RunAtLoad)" true
+check "agent plist KeepAlive is SuccessfulExit false only" eq "$(plutil -extract KeepAlive json -o - "$APL")" '{"SuccessfulExit":false}'
+check "agent plist ProcessType Interactive" eq "$(pl "$APL" ProcessType)" Interactive
+check "agent plist names rApp" eq "$(pl "$APL" AssociatedBundleIdentifiers:0)" com.rapp.rapp
+check "agent plist opens no log itself" not pl "$APL" StandardErrorPath
+check "agent plist opens no stdout log" not pl "$APL" StandardOutPath
+for f in "$DPL" "$APL"; do
+    check "$f does not abandon its process group" not pl "$f" AbandonProcessGroup
+done
+check "committed postinstall keeps system mode off" grep -qx 'SYSTEM_MODE=0' scripts/pkg/postinstall
+check "system-install parses" bash -n scripts/pkg/system-install.sh
+check "uninstall parses" bash -n scripts/uninstall-macos.sh
+
+# Fake root: the postinstall's absolute paths are moved under $FR by sed (the same rewrite for the old and the new
+# script), system-install.sh takes RAPP_ROOT, and every system command that would touch the real machine is a
+# recording fake on PATH.
+FR=$T/root
+FK=$T/fake
+CALLS=$T/calls
+mkdir -p "$FK"
+fake() { printf '#!/bin/bash\n%s\n' "$2" >"$FK/$1" && chmod +x "$FK/$1"; }
+fake launchctl 'echo "launchctl $*" >>"$CALLS"; case $1 in print) exit 1 ;; bootstrap) exit "${FAKE_BOOTSTRAP_RC:-0}" ;; esac; exit 0'
+fake chown 'echo "chown $*" >>"$CALLS"'
+fake sudo 'echo "sudo $*" >>"$CALLS"; [ "$1" = -u ] && shift 2; exec "$@"'
+fake open 'echo "open $*" >>"$CALLS"'
+fake sleep ':'
+fake stat 'if [ "$*" = "-f %Su /dev/console" ]; then echo "$FAKE_CONSOLE"; else exec /usr/bin/stat "$@"; fi'
+fake id 'if [ "$1" = -u ] && [ $# = 2 ]; then [ "$2" = alice ] && echo 501 && exit 0; exit 1; fi; exec /usr/bin/id "$@"'
+fake dscl 'echo "NFSHomeDirectory: $FAKE_HOME"'
+mkroot() {
+    rm -rf "$FR" && : >"$CALLS"
+    mkdir -p "$FR/Applications/rapp.app/Contents/MacOS" "$FR/Applications/rapp.app/Contents/Resources/launchd" \
+        "$FR/usr/local/bin" "$FR/etc/ssh/ssh_config.d" "$FR/Users/alice/Library/LaunchAgents" "$FR/Library"
+    : >"$FR/Applications/rapp.app/Contents/MacOS/rapp-cli"
+    cp scripts/pkg/system/*.plist "$FR/Applications/rapp.app/Contents/Resources/launchd/" 2>/dev/null || true
+    echo old >"$FR/etc/ssh/ssh_config.d/rapp.conf"
+}
+# stage_post <postinstall source> <dir>: the rewritten postinstall (and system-install.sh) in <dir>.
+stage_post() {
+    mkdir -p "$2"
+    sed -e "s#/Applications/#$FR/Applications/#g" -e "s#/usr/local/bin#$FR/usr/local/bin#g" \
+        -e "s#\"/Library/#\"$FR/Library/#g" -e "s#/etc/ssh/#$FR/etc/ssh/#g" "$1" >"$2/postinstall"
+    cp scripts/pkg/system-install.sh "$2/" 2>/dev/null || true
+}
+run_post() { # <dir> <console user> [env…]
+    local d=$1 u=$2
+    shift 2
+    env PATH="$FK:$PATH" CALLS="$CALLS" FAKE_CONSOLE="$u" FAKE_HOME="$FR/Users/alice" RAPP_ROOT="$FR" "$@" \
+        /bin/bash "$d/postinstall" >"$T/post.out" 2>&1
+}
+snapshot() {
+    (cd "$FR" && find . -print | LC_ALL=C sort | while IFS= read -r p; do
+        if [ -L "$p" ]; then
+            echo "L $p -> $(readlink "$p")"
+        elif [ -d "$p" ]; then
+            echo "D $(/usr/bin/stat -f %Lp "$p") $p"
+        else echo "F $(/usr/bin/stat -f %Lp "$p") $p $(shasum -a 256 <"$p" | cut -c1-64)"; fi
+    done)
+    echo "-- calls"
+    cat "$CALLS"
+}
+
+# SYSTEM_MODE=0 must do exactly what the postinstall did before system mode existed. 544012a5 is the branch base;
+# move it forward only when user mode is changed on purpose.
+BASE_POST=544012a5
+if git cat-file -e "$BASE_POST:scripts/pkg/postinstall" 2>/dev/null; then
+    git show "$BASE_POST:scripts/pkg/postinstall" >"$T/old-postinstall"
+    for who in root alice; do
+        mkroot && stage_post "$T/old-postinstall" "$T/s-old" && run_post "$T/s-old" "$who"
+        snapshot >"$T/snap-old"
+        mkroot && stage_post scripts/pkg/postinstall "$T/s-new" && run_post "$T/s-new" "$who"
+        snapshot >"$T/snap-new"
+        check "SYSTEM_MODE=0 postinstall ($who at the console) leaves the same files and calls as before" \
+            diff "$T/snap-old" "$T/snap-new"
+    done
+    check "the user-mode run did write the user plist (fake root works)" test -f "$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+else
+    echo "skip: $BASE_POST not in this clone, user-mode postinstall not compared"
+fi
+
+# system_mode_on <in> <out>: the flip package-macos.sh does for RAPP_PKG_SYSTEM=1.
+check "system_mode_on flips the switch" bash -c 'source scripts/lib/release.sh && system_mode_on scripts/pkg/postinstall "$1" && grep -qx SYSTEM_MODE=1 "$1" && ! grep -q "^SYSTEM_MODE=0" "$1"' _ "$T/flipped"
+printf '#!/bin/bash\nSYSTEM_MODE=00\n' >"$T/noswitch"
+check "system_mode_on fails when there is no switch to flip" not bash -c 'source scripts/lib/release.sh && system_mode_on "$1" "$2" 2>/dev/null' _ "$T/noswitch" "$T/flipped2"
+
+SUP="$FR/Library/Application Support/rapp"
+sys_run() { # <console user> [env…]
+    local u=$1
+    shift
+    rm -rf "$T/s-sys"
+    stage_post "$T/flipped" "$T/s-sys"
+    run_post "$T/s-sys" "$u" "$@"
+}
+# Someone at the console, an old user-mode install present, a support dir someone could write.
+mkroot
+echo old >"$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+mkdir -p "$SUP" && chmod 0777 "$SUP"
+check "system postinstall succeeds" sys_run alice
+check "system: daemon plist installed" cmp -s "$FR/Library/LaunchDaemons/com.rapp.daemon.plist" "$DPL"
+check "system: agent plist installed" cmp -s "$FR/Library/LaunchAgents/com.rapp.service.plist" "$APL"
+check "system: plists are 0644" eq "$(/usr/bin/stat -f %Lp "$FR/Library/LaunchDaemons/com.rapp.daemon.plist" "$FR/Library/LaunchAgents/com.rapp.service.plist" | tr '\n' ' ')" "644 644 "
+check "system: plists given to root:wheel" bash -c 'grep -qx "chown root:wheel $1/LaunchDaemons/.*com.rapp.daemon.plist.*" "$2" && grep -qx "chown root:wheel $1/LaunchAgents/.*com.rapp.service.plist.*" "$2"' _ "$FR/Library" "$CALLS"
+check "system: owner file in the format owner.rs reads" eq "$(cat "$SUP/owner")" $'uid=501\nname=alice'
+check "system: owner file 0644" eq "$(/usr/bin/stat -f %Lp "$SUP/owner")" 644
+check "system: owner given to root:wheel" grep -q "^chown root:wheel $SUP/.owner" "$CALLS"
+check "system: no temp owner left" test ! -e "$SUP/.owner.tmp"
+check "system: support dir made 0755" eq "$(/usr/bin/stat -f %Lp "$SUP")" 755
+check "system: support dir given to root:wheel" grep -qx "chown root:wheel $SUP" "$CALLS"
+check "system: log dir 0755" eq "$(/usr/bin/stat -f %Lp "$FR/Library/Logs/rapp")" 755
+check "system: log dir given to root:wheel" grep -qx "chown root:wheel $FR/Library/Logs/rapp" "$CALLS"
+check "system: app given to root" grep -qx "chown -R root:wheel $FR/Applications/rapp.app" "$CALLS"
+check "system: app never given to the user" not grep -q 'chown.*alice' "$CALLS"
+check "system: old user plist removed" test ! -e "$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+check "system: no user log dir or plist written" test ! -e "$FR/Users/alice/Library/Logs/rapp"
+check "system: install level written" eq "$(cat "$SUP/install-level")" 1
+check "system: old daemon booted out" grep -qx 'launchctl bootout system/com.rapp.daemon' "$CALLS"
+check "system: old user agent booted out" grep -qx 'launchctl bootout gui/501/com.rapp.service' "$CALLS"
+check "system: daemon bootstrapped" grep -qx "launchctl bootstrap system $FR/Library/LaunchDaemons/com.rapp.daemon.plist" "$CALLS"
+check "system: agent bootstrapped for the console user" grep -qx "launchctl bootstrap gui/501 $FR/Library/LaunchAgents/com.rapp.service.plist" "$CALLS"
+check "system: GUI opened for the console user" grep -q "launchctl asuser 501 sudo -u alice open $FR/Applications/rapp.app" "$CALLS"
+order_ok() {
+    local bo bs
+    bo=$(grep -n 'bootout system/com.rapp.daemon' "$CALLS" | head -1 | cut -d: -f1)
+    bs=$(grep -n 'bootstrap system' "$CALLS" | head -1 | cut -d: -f1)
+    [ -n "$bo" ] && [ -n "$bs" ] && [ "$bo" -lt "$bs" ]
+}
+check "system: bootout before bootstrap" order_ok
+check "system: CLI link made" eq "$(readlink "$FR/usr/local/bin/rapp")" "$FR/Applications/rapp.app/Contents/MacOS/rapp-cli"
+check "system: install again works" sys_run alice
+check "system: install again keeps one owner" eq "$(cat "$SUP/owner")" $'uid=501\nname=alice'
+
+# Nobody at the console: no owner guessed, no user domain touched, the daemon still goes in.
+mkroot
+check "system postinstall with nobody logged in succeeds" sys_run root
+check "system/nobody: no owner written" test ! -e "$SUP/owner"
+check "system/nobody: daemon bootstrapped" grep -qx "launchctl bootstrap system $FR/Library/LaunchDaemons/com.rapp.daemon.plist" "$CALLS"
+check "system/nobody: no gui domain touched" not grep -q 'gui/' "$CALLS"
+check "system/nobody: install level written" test -f "$SUP/install-level"
+
+# A failed bootstrap: the level must not be written.
+mkroot
+check "system postinstall fails when launchd refuses" not sys_run alice FAKE_BOOTSTRAP_RC=5
+check "system/failed: no install level" test ! -e "$SUP/install-level"
+
+# A support dir that is a symlink is replaced by a real directory (the daemon refuses symlinks).
+mkroot
+mkdir -p "$FR/Library/Application Support" "$T/elsewhere"
+ln -s "$T/elsewhere" "$SUP"
+check "system postinstall over a symlinked support dir" sys_run alice
+check "system/symlink: support dir is a real dir" test -d "$SUP" -a ! -L "$SUP"
+check "system/symlink: nothing written through the link" test ! -e "$T/elsewhere/owner"
+
+check "package script builds rapp-daemon" bash -c 'grep -q -- "-p rapp-svc-macos" scripts/package-macos.sh && grep -q "release/rapp-daemon" scripts/package-macos.sh'
+check "package script ships the launchd plists" grep -q 'scripts/pkg/system/\*\.plist "\$APP/Contents/Resources/launchd/"' scripts/package-macos.sh
+check "package script stages the pkg scripts" bash -c 'grep -q -- "--scripts \"\$PKG_SCRIPTS\"" scripts/package-macos.sh && grep -q "system-install.sh" scripts/package-macos.sh'
+check "package script flips the switch only for RAPP_PKG_SYSTEM=1" grep -q 'system_mode_on scripts/pkg/postinstall "\$PKG_SCRIPTS/postinstall"' scripts/package-macos.sh
+check "system-test pkg is named so" grep -q 'rapp-\$VERSION-system-test.pkg' scripts/package-macos.sh
+no_manifest_in_system_mode() {
+    # every write_manifest / ditto zip sits inside the `if [ "$SYSTEM_PKG" != 1 ]` block
+    awk '
+        /^[[:space:]]*if / { d++; if (!g && /SYSTEM_PKG" != 1/) g = d }
+        /write_manifest|ditto -c -k/ && !g { print "unguarded line " NR > "/dev/stderr"; bad = 1 }
+        /^[[:space:]]*fi([[:space:];]|$)/ { if (g == d) g = 0; d-- }
+        END { exit bad }
+    ' scripts/package-macos.sh
+}
+check "system-test build writes no zip or latest.json" no_manifest_in_system_mode
+
+check "uninstall removes owner, update-url, previous, cache, logs" bash -c 'for w in owner update-url previous cache /Library/Logs/rapp; do grep -q -- "$w" scripts/uninstall-macos.sh || exit 1; done'
+check "uninstall keeps the data root" not grep -q 'rm -rf "\$HOME/rapp"' scripts/uninstall-macos.sh
+
+# Uninstall in the fake root, after a system install, twice.
+fake pkill 'echo "pkill $*" >>"$CALLS"'
+fake pkgutil 'echo "pkgutil $*" >>"$CALLS"'
+fake ps 'echo "501 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"; echo "0 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow"; echo "501 /bin/zsh"'
+mkroot
+sys_run alice
+mkdir -p "$SUP/previous/rapp.app" "$SUP/cache/update" "$FR/Users/alice/rapp"
+echo u >"$SUP/update-url"
+echo log >"$FR/Library/Logs/rapp/daemon.log"
+un_run() { env PATH="$FK:$PATH" CALLS="$CALLS" HOME="$FR/Users/alice" RAPP_ROOT="$FR" /bin/bash scripts/uninstall-macos.sh >"$T/un.out" 2>&1; }
+: >"$CALLS"
+check "uninstall runs" un_run
+for p in "$FR/Applications/rapp.app" "$FR/usr/local/bin/rapp" "$FR/Library/LaunchDaemons/com.rapp.daemon.plist" \
+    "$FR/Library/LaunchAgents/com.rapp.service.plist" "$SUP/owner" "$SUP/update-url" "$SUP/previous" "$SUP/cache" \
+    "$SUP/install-level" "$FR/Library/Logs/rapp"; do
+    check "uninstall removes ${p#"$FR"}" test ! -e "$p" -a ! -L "$p"
+done
+check "uninstall keeps the data root" test -d "$FR/Users/alice/rapp"
+check "uninstall boots out the daemon (fake)" grep -q 'launchctl bootout system/com.rapp.daemon' "$CALLS"
+check "uninstall boots out the logged-in user's agent" grep -q 'launchctl bootout gui/501/com.rapp.service' "$CALLS"
+check "uninstall runs twice" un_run
 
 echo "ALL OK"

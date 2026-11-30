@@ -40,7 +40,7 @@ fn daemon() -> i32 {
 fn agent() -> i32 {
     use rapp_svc_macos::agent::{hand, role, Role};
     use rapp_svc_macos::owner::read_owner;
-    use rapp_svc_macos::paths::{sock_path, APP, OWNER_FILE};
+    use rapp_svc_macos::paths::{sock_path, APP, LOG_DIR, OWNER_FILE};
     use std::os::unix::process::CommandExt;
     use std::path::Path;
 
@@ -49,6 +49,11 @@ fn agent() -> i32 {
     let owner = read_owner(Path::new(OWNER_FILE));
     match role(uid, owner.as_ref()) {
         Role::Hand => {
+            // The plist names no log (the owner's copy of this job is rapp-service, which logs under
+            // ~/Library/Logs/rapp): open LOG_DIR/hand.log before anything is written to stderr.
+            if let Err(e) = rapp_svc_macos::agent::hand_log_to_stderr(Path::new(LOG_DIR)) {
+                eprintln!("rapp-daemon agent: {LOG_DIR}/hand.log: {e}");
+            }
             let rt = match tokio::runtime::Runtime::new() {
                 Ok(rt) => rt,
                 Err(e) => {

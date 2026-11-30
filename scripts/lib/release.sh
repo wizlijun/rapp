@@ -121,3 +121,15 @@ apk_no_wx_check() {
         return 1
     fi
 }
+
+# system_mode_on <postinstall> <out>: a copy of <postinstall> with `SYSTEM_MODE=0` turned into `SYSTEM_MODE=1`, for
+# the system-mode test pkg (RAPP_PKG_SYSTEM=1). Fails, and leaves no <out>, when the switch line is not there.
+system_mode_on() {
+    sed 's/^SYSTEM_MODE=0$/SYSTEM_MODE=1/' "$1" >"$2" || return 1
+    if ! grep -qx 'SYSTEM_MODE=1' "$2" || grep -q '^SYSTEM_MODE=0' "$2"; then
+        rm -f "$2"
+        echo "$1 里没有 SYSTEM_MODE=0 这一行，没法打系统方式的测试包" >&2
+        return 1
+    fi
+    chmod 0755 "$2"
+}
