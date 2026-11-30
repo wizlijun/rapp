@@ -1,0 +1,310 @@
+//! The login-window hand and the `spawn-host` relay (design §5.4).
+//!
+//! Daemon → hand: `{"spawn":id,"args":[…]}`, `{"kill":id}`.
+//! Hand → daemon: `{"spawned":id,"pid":N}` + 3 fds (stdin, stdout, stderr) or
+//! `{"spawned":id,"error":"…"}`; `{"exited":id,"code":N|null}`.
+//! Daemon → prelogin: `{"ok":true,"id":id,"pid":N}` + the 3 fds, later `{"exited":id,"code":…}`.
+
+use super::{until_closed, write_line, Shared};
+use crate::fdpass::{recv_fds, send_fds};
+use crate::paths::SPAWN_HOST_CONCURRENCY;
+use crate::proto::{encode_line, Response};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, Interest};
+use tokio::net::UnixStream;
+use tokio::sync::{mpsc, oneshot};
+
+/// How long the hand gets to answer a `spawn`.
+pub const SPAWN_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+pub const NOT_READY: &str = "login window not ready";
+const MAX_HAND_LINE: usize = 64 * 1024;
+
+pub enum HandCmd {
+    Spawn { id: u64, args: Vec<String> },
+    Kill { id: u64 },
+}
+
+impl HandCmd {
+    fn line(&self) -> String {
+        match self {
+            HandCmd::Spawn { id, args } => encode_line(&json!({"spawn": id, "args": args})),
+            HandCmd::Kill { id } => encode_line(&json!({"kill": id})),
+        }
+    }
+}
+
+pub struct HandSlot {
+    pub gen: u64,
+    pub tx: mpsc::UnboundedSender<HandCmd>,
+}
+
+type SpawnResult = Result<(i32, Vec<OwnedFd>), String>;
+
+/// One in-flight `spawn-host`, from request until its prelogin connection ends.
+pub struct SpawnEntry {
+    gen: u64,
+    reply: Option<oneshot::Sender<SpawnResult>>,
+    exit: Option<oneshot::Sender<Option<i64>>>,
+}
+
+fn to_hand(sh: &Shared, gen: u64, cmd: HandCmd) {
+    if let Some(h) = sh.st().hand.as_ref().filter(|h| h.gen == gen) {
+        let _ = h.tx.send(cmd);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hand's connection
+// ---------------------------------------------------------------------------------------------
+
+pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
+    if write_line(&mut s, &Response::ok()).await.is_err() {
+        return;
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let gen = {
+        let mut st = sh.st();
+        st.next_hand_gen += 1;
+        let gen = st.next_hand_gen;
+        // Dropping the old slot's sender makes the old hand's task wind down.
+        if st.hand.replace(HandSlot { gen, tx }).is_some() {
+            sh.log.line("hand replaced by a new registration");
+        }
+        gen
+    };
+    sh.log.line(&format!("hand {gen} registered"));
+    let (rd, mut wr) = s.into_split();
+    let mut fdq: VecDeque<Vec<OwnedFd>> = VecDeque::new();
+    let mut chunk = vec![0u8; 4096];
+    let why = 'conn: loop {
+        // Bytes that came with the register-hand line, then everything read since.
+        while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=nl).collect();
+            if let Some(cmd) = hand_line(&sh, gen, &line, &mut fdq) {
+                if wr.write_all(cmd.line().as_bytes()).await.is_err() {
+                    break 'conn "write failed".to_string();
+                }
+            }
+        }
+        if buf.len() > MAX_HAND_LINE {
+            break "line too long".into();
+        }
+        tokio::select! {
+            cmd = rx.recv() => match cmd {
+                None => break "replaced".into(),
+                Some(c) => if wr.write_all(c.line().as_bytes()).await.is_err() {
+                    break "write failed".into();
+                },
+            },
+            r = rd.as_ref().readable() => {
+                if let Err(e) = r {
+                    break format!("readable: {e}");
+                }
+                let sock: &UnixStream = rd.as_ref();
+                let fd = sock.as_raw_fd();
+                // The hand already passed `allowed` (root), so recv_fds is safe to use here.
+                match sock.try_io(Interest::READABLE, || recv_fds(fd, &mut chunk, 3)) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => break format!("recv: {e}"),
+                    Ok((0, _)) => break "closed".into(),
+                    Ok((n, fds)) => {
+                        if !fds.is_empty() {
+                            if fds.len() != 3 {
+                                break format!("sent {} fds, expected 3", fds.len());
+                            }
+                            fdq.push_back(fds);
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                }
+            }
+        }
+    };
+    // Every spawn that went through this hand ends now: pending ones fail, running ones exit.
+    {
+        let mut st = sh.st();
+        if st.hand.as_ref().is_some_and(|h| h.gen == gen) {
+            st.hand = None;
+        }
+        for e in st.spawns.values_mut().filter(|e| e.gen == gen) {
+            e.reply.take();
+            if let Some(x) = e.exit.take() {
+                let _ = x.send(None);
+            }
+        }
+    }
+    sh.log.line(&format!("hand {gen} gone: {why}"));
+}
+
+/// Handle one line from the hand; may return a command to send back.
+fn hand_line(
+    sh: &Shared,
+    gen: u64,
+    line: &[u8],
+    fdq: &mut VecDeque<Vec<OwnedFd>>,
+) -> Option<HandCmd> {
+    let Ok(v) = serde_json::from_slice::<Value>(line) else {
+        sh.log.line(&format!("hand {gen}: unreadable line"));
+        return None;
+    };
+    if let Some(id) = v.get("spawned").and_then(Value::as_u64) {
+        let result: SpawnResult = match (v.get("pid").and_then(Value::as_i64), v.get("error")) {
+            (Some(pid), _) => match fdq.pop_front() {
+                Some(fds) => Ok((pid as i32, fds)),
+                None => Err("hand sent no descriptors".into()),
+            },
+            (None, Some(e)) => Err(e.as_str().unwrap_or("spawn failed").to_string()),
+            (None, None) => Err("bad hand reply".into()),
+        };
+        let reply = sh
+            .st()
+            .spawns
+            .get_mut(&id)
+            .filter(|e| e.gen == gen)
+            .and_then(|e| e.reply.take());
+        return match reply {
+            Some(r) => {
+                if let Err(Ok((_, _fds))) = r.send(result) {
+                    // The requester just gave up; the fds close here.
+                    return Some(HandCmd::Kill { id });
+                }
+                None
+            }
+            // Unknown or timed-out id: close the fds and end whatever the hand started.
+            None => result.ok().map(|_| HandCmd::Kill { id }),
+        };
+    }
+    if let Some(id) = v.get("exited").and_then(Value::as_u64) {
+        let code = v.get("code").and_then(Value::as_i64);
+        let exit = sh
+            .st()
+            .spawns
+            .get_mut(&id)
+            .filter(|e| e.gen == gen)
+            .and_then(|e| e.exit.take());
+        if let Some(x) = exit {
+            let _ = x.send(code);
+        }
+        return None;
+    }
+    sh.log.line(&format!("hand {gen}: unknown message"));
+    None
+}
+
+// ---------------------------------------------------------------------------------------------
+// The prelogin side of spawn-host
+// ---------------------------------------------------------------------------------------------
+
+/// Removes the spawn entry however its connection ends.
+struct EntryGuard<'a>(&'a Shared, u64);
+
+impl Drop for EntryGuard<'_> {
+    fn drop(&mut self) {
+        self.0.st().spawns.remove(&self.1);
+    }
+}
+
+pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>) {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let (exit_tx, mut exit_rx) = oneshot::channel();
+    let registered = {
+        let mut st = sh.st();
+        let in_flight = st.spawns.len();
+        match st.hand.as_ref().map(|h| (h.gen, h.tx.clone())) {
+            None => Err(NOT_READY),
+            Some(_) if in_flight >= SPAWN_HOST_CONCURRENCY => Err("too many"),
+            Some((gen, tx)) => {
+                let id = st.next_spawn;
+                st.next_spawn += 1;
+                st.spawns.insert(
+                    id,
+                    SpawnEntry {
+                        gen,
+                        reply: Some(reply_tx),
+                        exit: Some(exit_tx),
+                    },
+                );
+                if tx.send(HandCmd::Spawn { id, args }).is_err() {
+                    st.spawns.remove(&id);
+                    Err(NOT_READY)
+                } else {
+                    Ok((id, gen))
+                }
+            }
+        }
+    };
+    let (id, gen) = match registered {
+        Ok(x) => x,
+        Err(e) => {
+            sh.log.line(&format!("spawn-host refused: {e}"));
+            let _ = write_line(&mut s, &Response::err(e)).await;
+            return;
+        }
+    };
+    let _entry = EntryGuard(&sh, id);
+    sh.log.line(&format!("spawn {id} sent to hand {gen}"));
+
+    let (pid, fds) = match tokio::time::timeout(SPAWN_REPLY_TIMEOUT, reply_rx).await {
+        Ok(Ok(Ok(x))) => x,
+        Ok(Ok(Err(e))) => {
+            sh.log.line(&format!("spawn {id} failed in the hand: {e}"));
+            let _ = write_line(&mut s, &Response::err(e)).await;
+            return;
+        }
+        Ok(Err(_)) => {
+            sh.log.line(&format!("spawn {id}: hand went away"));
+            let _ = write_line(&mut s, &Response::err(NOT_READY)).await;
+            return;
+        }
+        Err(_) => {
+            sh.log.line(&format!("spawn {id}: hand did not answer"));
+            to_hand(&sh, gen, HandCmd::Kill { id });
+            let _ = write_line(&mut s, &Response::err(NOT_READY)).await;
+            return;
+        }
+    };
+    let line = encode_line(
+        &Response::ok()
+            .with("id", Value::from(id))
+            .with("pid", Value::from(pid)),
+    );
+    let raw: Vec<i32> = fds.iter().map(AsRawFd::as_raw_fd).collect();
+    let sent = async {
+        loop {
+            s.writable().await?;
+            match s.try_io(Interest::WRITABLE, || {
+                send_fds(s.as_raw_fd(), line.as_bytes(), &raw)
+            }) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                r => return r,
+            }
+        }
+    }
+    .await;
+    drop(fds); // the prelogin process holds its own copies now
+    if let Err(e) = sent {
+        sh.log.line(&format!("spawn {id}: reply failed: {e}"));
+        to_hand(&sh, gen, HandCmd::Kill { id });
+        return;
+    }
+    sh.log
+        .line(&format!("spawn {id}: host pid {pid} handed over"));
+
+    tokio::select! {
+        code = &mut exit_rx => {
+            let code = code.unwrap_or(None);
+            sh.log.line(&format!("spawn {id}: host exited ({code:?})"));
+            let _ = s
+                .write_all(encode_line(&json!({"exited": id, "code": code})).as_bytes())
+                .await;
+        }
+        () = until_closed(&mut s) => {
+            sh.log.line(&format!("spawn {id}: prelogin closed, killing host"));
+            to_hand(&sh, gen, HandCmd::Kill { id });
+        }
+    }
+}

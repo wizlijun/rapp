@@ -1,0 +1,256 @@
+//! Owner / console watch and the prelogin child (design §5.3): every `poll` (or when woken) read
+//! the world, decide with `policy::want`, and make the `rapp-service --prelogin` child match.
+
+use super::Shared;
+use crate::console::System;
+use crate::datadir::owner_data_root;
+use crate::owner::{read_owner, Owner};
+use crate::policy::{want, Console, Want};
+use crate::prelogin_child::{Backoff, Child, Spec};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The prelogin supervisor; held across the stop/start awaits so hello and the loop serialize.
+pub(super) struct Sup {
+    child: Option<Child>,
+    backoff: Backoff,
+    next_start: Option<Instant>,
+    note: String,
+}
+
+impl Sup {
+    pub(super) fn new(backoff_first: Duration) -> Sup {
+        Sup {
+            child: None,
+            backoff: Backoff::new(backoff_first),
+            next_start: None,
+            note: String::new(),
+        }
+    }
+}
+
+/// What the system says this tick (gathered off the async threads: `launchctl`, file reads).
+struct Inputs {
+    owner: Option<Owner>,
+    home: Option<PathBuf>,
+    data_root: Option<PathBuf>,
+    readable: bool,
+    console: Console,
+    session: bool,
+}
+
+/// The owner's `data-root` pointer file, read without following a final symlink.
+fn read_pointer(p: &Path) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(p)
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut s = String::new();
+    f.take(4096).read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+fn gather(sys: &dyn System, owner_file: &Path, skip_session: bool) -> Inputs {
+    let owner = read_owner(owner_file);
+    let home = owner.as_ref().and_then(|o| sys.home(o.uid));
+    let data_root = home.as_ref().map(|h| owner_data_root(h, &read_pointer));
+    let readable = data_root.as_ref().is_some_and(|r| sys.readable(r));
+    let (console, session) = match &owner {
+        Some(o) => (
+            sys.console(o.uid),
+            !skip_session && sys.owner_session(o.uid),
+        ),
+        None => (Console::LoginWindow, false),
+    };
+    Inputs {
+        owner,
+        home,
+        data_root,
+        readable,
+        console,
+        session,
+    }
+}
+
+pub(super) async fn main_loop(sh: Arc<Shared>) {
+    loop {
+        let next = tick(&sh).await;
+        tokio::select! {
+            () = tokio::time::sleep_until(next.into()) => {}
+            () = sh.wake.notified() => {}
+        }
+    }
+}
+
+/// One pass: read the world, decide, make the prelogin child match. Returns when to look again.
+async fn tick(sh: &Arc<Shared>) -> Instant {
+    let sys = sh.opts.sys.clone();
+    let owner_file = sh.opts.owner_file.clone();
+    let online_now = sh.st().hello_conns > 0;
+    let inp =
+        match tokio::task::spawn_blocking(move || gather(&*sys, &owner_file, online_now)).await {
+            Ok(i) => i,
+            Err(e) => {
+                sh.log.line(&format!("state read failed: {e}"));
+                return Instant::now() + sh.opts.poll;
+            }
+        };
+
+    let mut sup = sh.sup.lock().await;
+    let now = Instant::now();
+    // Read hello state inside the supervisor lock: hello bumps it before taking the lock.
+    let (online, grace_end) = {
+        let mut st = sh.st();
+        st.owner = inp.owner.clone();
+        st.data_root = inp.data_root.clone();
+        st.data_readable = inp.readable;
+        (
+            st.hello_conns > 0,
+            st.last_disconnect
+                .map(|t| t + sh.opts.grace)
+                .filter(|end| *end > now),
+        )
+    };
+
+    let (w, note) = match (&inp.owner, &inp.home, &inp.data_root) {
+        (None, _, _) => (
+            Want::Off,
+            format!(
+                "idle: no valid owner in {} (owner missing or unreadable)",
+                sh.opts.owner_file.display()
+            ),
+        ),
+        (Some(o), None, _) | (Some(o), _, None) => (
+            Want::Off,
+            format!(
+                "idle: owner uid {} ({}) has no home directory",
+                o.uid, o.name
+            ),
+        ),
+        (Some(_), Some(_), Some(root)) if !inp.readable => (
+            Want::Off,
+            format!("idle: owner data root {} is not readable", root.display()),
+        ),
+        (Some(_), Some(_), Some(_)) => {
+            let session = online || grace_end.is_some() || inp.session;
+            let w = want(session, inp.console, true);
+            let why = match w {
+                Want::Prelogin { occupied } => format!("prelogin wanted (occupied={occupied})"),
+                Want::Off if online => "off: owner service online".into(),
+                Want::Off if grace_end.is_some() => "off: owner service handoff grace".into(),
+                Want::Off => format!("off: owner session, console {:?}", inp.console),
+            };
+            (w, why)
+        }
+    };
+    if note != sup.note {
+        sh.log.line(&note);
+        sup.note = note;
+    }
+
+    if let Some(how) = sup.child.as_ref().and_then(Child::exited) {
+        let c = sup.child.take().expect("checked");
+        let delay = sup.backoff.after_exit(c.ran());
+        sup.next_start = Some(now + delay);
+        sh.log.line(&format!(
+            "prelogin pid {} exited ({how}) after {:?}; restart in {delay:?}",
+            c.pid(),
+            c.ran()
+        ));
+    }
+
+    match (w, inp.data_root) {
+        (Want::Prelogin { occupied }, Some(data_root)) => {
+            let spec = Spec {
+                exe: sh.opts.service_exe.clone(),
+                occupied,
+                data_root,
+                log_dir: sh.opts.log_dir.clone(),
+            };
+            if sup.child.as_ref().is_some_and(|c| *c.spec() != spec) {
+                let c = sup.child.take().expect("checked");
+                sh.log.line(&format!(
+                    "prelogin pid {} restarting with new settings (occupied={occupied})",
+                    c.pid()
+                ));
+                c.stop(sh.opts.stop_grace).await;
+                sup.next_start = None;
+            }
+            if sup.child.is_none() && sup.next_start.is_none_or(|t| now >= t) {
+                match Child::start(&spec, sh.wake.clone()) {
+                    Ok(c) => {
+                        sh.log.line(&format!(
+                            "prelogin started, pid {} (occupied={occupied})",
+                            c.pid()
+                        ));
+                        sup.child = Some(c);
+                        sup.next_start = None;
+                    }
+                    Err(e) => {
+                        let delay = sup.backoff.after_exit(Duration::ZERO);
+                        sup.next_start = Some(Instant::now() + delay);
+                        sh.log.line(&format!(
+                            "prelogin start {} failed: {e}; retry in {delay:?}",
+                            spec.exe.display()
+                        ));
+                    }
+                }
+            }
+        }
+        _ => {
+            stop_child(sh, &mut sup, "not wanted").await;
+            sup.next_start = None;
+            sup.backoff.reset();
+        }
+    }
+    sh.st().prelogin = sup.child.as_ref().map(|c| (c.pid(), c.spec().occupied));
+
+    let mut next = Instant::now() + sh.opts.poll;
+    for t in [sup.next_start, grace_end].into_iter().flatten() {
+        next = next.min(t);
+    }
+    next
+}
+
+/// §5.3 handoff: the owner's service is online, so stop (and reap) prelogin now.
+pub(super) async fn stop_for_owner(sh: &Shared) {
+    let mut sup = sh.sup.lock().await;
+    stop_child(sh, &mut sup, "owner service said hello").await;
+    sup.next_start = None;
+    sup.backoff.reset();
+}
+
+async fn stop_child(sh: &Shared, sup: &mut Sup, why: &str) {
+    if let Some(c) = sup.child.take() {
+        let pid = c.pid();
+        sh.log.line(&format!("stopping prelogin pid {pid}: {why}"));
+        let how = c.stop(sh.opts.stop_grace).await;
+        sh.log.line(&format!("prelogin pid {pid} stopped ({how})"));
+    }
+    sh.st().prelogin = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pointer_is_not_followed_through_a_symlink() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("secret");
+        std::fs::write(&target, "/etc\n").unwrap();
+        let link = d.path().join("data-root");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(read_pointer(&link), None);
+        assert_eq!(read_pointer(&target).as_deref(), Some("/etc\n"));
+        assert_eq!(read_pointer(d.path()), None);
+        assert_eq!(read_pointer(&d.path().join("nope")), None);
+    }
+}

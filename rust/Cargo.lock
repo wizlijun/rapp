@@ -1990,11 +1990,13 @@ dependencies = [
 name = "rapp-svc-macos"
 version = "0.15.94"
 dependencies = [
+ "anyhow",
  "libc",
  "rapp-net",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

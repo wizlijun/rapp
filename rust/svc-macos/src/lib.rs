@@ -2,6 +2,10 @@
 //! Pure modules compile and test everywhere; macOS-only syscalls sit behind `cfg(target_os = "macos")`.
 
 pub mod auth;
+#[cfg(target_os = "macos")]
+pub mod console;
+#[cfg(target_os = "macos")]
+pub mod daemon;
 pub mod datadir;
 #[cfg(unix)]
 pub mod fdpass;
@@ -9,4 +13,6 @@ pub mod owner;
 pub mod paths;
 pub mod peer;
 pub mod policy;
+#[cfg(target_os = "macos")]
+pub mod prelogin_child;
 pub mod proto;
