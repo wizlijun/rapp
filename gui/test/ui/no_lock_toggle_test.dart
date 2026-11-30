@@ -145,4 +145,33 @@ void main() {
     expect(said, ['失败：unknown op']);
     expect(sw(tester).value, isTrue);
   });
+
+  testWidgets('Linux desktop: 不锁屏 tap does not bubble to parent 桌面 card and omits Mac lid hint',
+      variant: TargetPlatformVariant.only(TargetPlatform.linux), (tester) async {
+    var cardOpened = 0;
+    final asked = <bool>[];
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 240,
+      child: GestureDetector(
+        onTap: () => cardOpened++,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: NoLockToggle(
+            id: 'lin1',
+            load: noLockLoad(on: true, held: true),
+            mac: false,
+            onSet: (on) async => asked.add(on),
+            say: (_) {},
+          ),
+        ),
+      ),
+    )));
+    final tooltip = tester.widget<Tooltip>(find.byKey(const Key('no-lock-lin1')));
+    expect(tooltip.message, _held);
+    expect(tooltip.message, isNot(contains(_lid)));
+    await tester.tap(find.byKey(const Key('no-lock-word-lin1')));
+    await tester.pump();
+    expect(asked, [false]);
+    expect(cardOpened, 0);
+  });
 }

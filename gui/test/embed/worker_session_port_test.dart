@@ -670,7 +670,7 @@ void main() {
       expect((await nextWhere(events, (e) => e is InputBlockedEvent) as InputBlockedEvent).by, '客厅的 Mac');
       peer.add(packet(3, string('taken over by 客厅的 Mac')));
       final end = await nextWhere(events, (e) => e is DisconnectedEvent) as DisconnectedEvent;
-      expect(end.reason, 'taken over by 客厅的 Mac');
+      expect(end.reason, 'host says: taken over by 客厅的 Mac');
       // Link loss retains the displayed red frame, even with a newer frame queued.
       final pixels = await picture.windows.single.image!.toByteData(format: ui.ImageByteFormat.rawRgba);
       expect(pixels!.buffer.asUint8List().take(4), [255, 0, 0, 255]);

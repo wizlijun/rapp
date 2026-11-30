@@ -88,7 +88,7 @@ Cached correction rules fix recognized words locally before sending or editing.
 The input dock (with a full-top-edge drag handle and 1/3-width grip bar), corner
 quick-area toggle (staying beside 收起/输入 and 语音 whether the writing panel is
 open or closed), customizable key bar (default first row `Tab Esc ⌃C ⌫ ⏎ ↑ ⋯`,
-editable in the sidebar `键盘布局` page; thick-line drawn Enter and arrow icons,
+editable in the sidebar `键盘布局` page; 17 px thick-line drawn Enter and arrow icons,
 platform UI key-face fonts, `Ctrl` label, 3-character minimum phrase-chip width,
 second row `⌘C ⌘V ⌘T ⌘ Ctrl PgUp PgDn ← ↓ →` with inverted-T arrows aligning `↓`
 under `↑` and `→` under `⋯`, terminal `PgUp`/`PgDn` history paging or alt-screen
@@ -102,12 +102,14 @@ agy and opencode, stored in `quick.json` with one-time migration from `0.15.63`/
 key actions without overwriting unreadable unmovable files or newer-version schemas,
 and synced across devices via `rapp-center` `/prefs/v1/…` while dropping closed links
 on pause or reconnect), overview Open App
-dropdown menu, overview Local column `终端` card (live local `rapp-term` list with
+dropdown menu (labeling pixel terminals as `名字（GUI）` so plain `终端` always
+refers to the text terminal), overview Local column `终端` card (live local `rapp-term` list with
 one-click `新建`, auto-expanding the Local column while terminals run; rows are
 display-only on Linux), overview Local column inbound sessions, per-device `不锁屏`
-switch card under the headroom bar (holding Hyprland/Omarchy awake via
-`systemd-inhibit --what=idle:sleep`, skipping auto-lock, and marking the folded
-Local strip while active), 256 KiB hub load-history replies without dropping links,
+switch in the middle of each computer's `桌面` card with long-press/hover status details
+(holding Hyprland/Omarchy awake via `systemd-inhibit --what=idle:sleep`, skipping
+auto-lock, and marking the folded Local strip while active), 256 KiB hub load-history
+replies without dropping links,
 OSC 7501 program status, `rapp emit` + `RAPP_TERM` status events, GUI app state rules client support, top-bar status queue, Needs You
 direct jump, OSC 0/1/2 terminal titles (with · 2 numbering on clashes),
 multi-terminal Ctrl+Shift+T / Ctrl+Shift+W / End Terminal / clean exit /
@@ -138,17 +140,18 @@ enlarged 3-line non-blocking `WaitCard` stage overlay (for slow `Ctrl+Shift+T`,
 新建, 恢复, standby 启动 and device-tab shell opens, with queued counts and
 automatic switch to a remote Mac's desktop on consent), device-password login
 for new devices (storing paired fingerprints in `local/paired.json` `0600`,
-with password changes clearing paired devices and disconnecting active sessions,
-`输入密码` re-authentication across overview/device/stage cards, and automatic
+with password changes clearing paired devices, disconnecting active sessions,
+immediately surfacing `需要密码` without stale post-login refusals, `输入密码`
+re-authentication across overview/device/stage cards, and automatic
 session reconnect), shared `WorkerSessionPort`/`LinuxSessionHost` embedded
 sessions (with off-stage picture release and `host says:` takeover/disconnect
 wording), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.86 layout and rules.
+0.15.87 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.86); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.87); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity

@@ -2344,3 +2344,9 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 
 后续：
 - (a) 本机栏没有桌面卡，所以本机的「不锁屏」在本机总览里改不了了（折起的竖条上仍有「不锁屏开着」标记）；要在本机改，只能从别的设备的桌面卡片上改。用户要的话可以在本机设置页加一个开关。
+
+## Linux 0.15.87 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.87](https://github.com/wizlijun/rapp/releases/tag/v0.15.87) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.87`（`fix/device-password-followups` 被控端改密码立即上报 `需要密码` 且登录代次先递增再解除 `probe_halt` 避免误报、`feat/term-gui-name-nolock` 画面终端改称「名字（GUI）」、「不锁屏」开关移入电脑桌面卡片中间一行并支持长按/悬停说明、快捷区绘制 `⏎`/方向键图标缩小至 `17 px`）：在 `gui/test/ui/no_lock_toggle_test.dart` 补充 Linux 桌面端点击不冒泡打开桌面卡且省略 Mac 合盖文案测试，并修复 `gui/test/embed/worker_session_port_test.dart` 仅在 Linux 实机 worker 下运行的 `stalled renderer` 测试使其匹配 `8ed6e761` 引入的 `host says: ` 前缀；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-hub` 59/59、`rapp-testkit --test device_password` 全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 4,901 项测试全部通过。
+- [x] `v0.15.87`（源码 `c1315c51`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.87` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01587-parity.md`。
