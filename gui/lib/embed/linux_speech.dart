@@ -72,6 +72,45 @@ class LinuxSpeechModel {
   bool _valid = false, _failed = false, _disposed = false;
   int received = 0;
 
+  /// 「语音识别」 follows the model: called when a download starts, moves (at most 4 times a second) and ends.
+  void Function()? onChange;
+  DateTime _sentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // Why the last download failed (`network` / `check`), for 「语音识别」; cleared when another starts.
+  String? _failure;
+
+  /// The `rapp/speech` `status` map (voice engine status design 2026-12-01). A file of the right size counts as
+  /// ready here; a press still checks its hash before using it.
+  Future<Map<String, Object?>> status() async {
+    final m = <String, Object?>{'engine': 'whisper', 'size': bytes};
+    if (_download != null) {
+      m.addAll({'model': 'downloading', 'received': received, 'total': bytes});
+    } else if (_valid || (await file.exists() && await file.length() == bytes)) {
+      m['model'] = 'ready';
+    } else if (_failure != null) {
+      m.addAll({'model': 'failed', 'error': _failure});
+    } else {
+      m['model'] = 'missing';
+    }
+    return m;
+  }
+
+  /// 下载 / 重试: starts the download now unless one runs or the model is there.
+  Future<void> download() async {
+    if (_disposed || _download != null || _valid) return;
+    if (await _matches(file)) {
+      _valid = true;
+      onChange?.call();
+      return;
+    }
+    if (_download != null) return;
+    _failed = false;
+    _download = _fetch().whenComplete(() {
+      _download = null;
+      onChange?.call();
+    });
+    onChange?.call();
+  }
+
   Future<bool> _matches(File candidate) async =>
       await candidate.exists() &&
       await candidate.length() == bytes &&
@@ -90,7 +129,11 @@ class LinuxSpeechModel {
       _failed = false;
       return 'unavailable';
     }
-    _download = _fetch().whenComplete(() => _download = null);
+    _download = _fetch().whenComplete(() {
+      _download = null;
+      onChange?.call();
+    });
+    onChange?.call();
     return 'preparing';
   }
 
@@ -117,23 +160,33 @@ class LinuxSpeechModel {
       sink = part.openWrite();
       unawaited(sink.done.catchError((Object _) {}));
       received = 0;
+      _failure = null;
       await for (final chunk in response.timeout(const Duration(seconds: 30))) {
         received += chunk.length;
         if (_disposed || received > bytes) {
           throw const HttpException('Invalid model download');
         }
         sink.add(chunk);
+        final now = DateTime.now();
+        if (now.difference(_sentAt) >= const Duration(milliseconds: 250)) {
+          _sentAt = now;
+          onChange?.call();
+        }
       }
       await sink.close();
       sink = null;
       final matches = await _matches(part);
       if (_disposed || !matches) {
+        _failure = 'check';
         throw const HttpException('Model checksum mismatch');
       }
       await part.rename(file.path);
       _valid = true;
-    } catch (_) {
-      if (!_disposed) _failed = true;
+    } catch (e) {
+      if (!_disposed) {
+        _failed = true;
+        _failure ??= e is FileSystemException ? 'disk' : 'network';
+      }
     } finally {
       try {
         await sink?.close();
@@ -224,6 +277,7 @@ class LinuxSpeechChannel extends MethodChannel
   @override
   void setMethodCallHandler(Future<dynamic> Function(MethodCall)? handler) {
     _handler = handler;
+    model.onChange = handler == null ? null : _statusChanged;
     if (handler == null) {
       _disposed = true;
       if (_observing) {
@@ -394,9 +448,20 @@ class LinuxSpeechChannel extends MethodChannel
     }
   }
 
+  void _statusChanged() {
+    unawaited(model.status().then((m) {
+      if (!_disposed) unawaited(_handler?.call(MethodCall('status', m)));
+    }));
+  }
+
   @override
   Future<T?> invokeMethod<T>(String method, [dynamic arguments]) async {
     switch (method) {
+      case 'status':
+        return await model.status() as T;
+      case 'download':
+        await model.download();
+        return null;
       case 'start':
         return await _start(arguments) as T;
       case 'stop':

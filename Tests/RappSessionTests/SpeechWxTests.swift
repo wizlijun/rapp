@@ -109,4 +109,52 @@ final class SpeechWxTests: XCTestCase {
       XCTAssertEqual($0 as? WxPackError, .wrongSize(4))
     }
   }
+
+  // MARK: - What 「语音识别」 shows
+
+  func status(supported: Bool = true, loaded: Bool = false, loading: Bool = false, received: Int64? = nil,
+              unpacking: Bool = false, files: Bool = false, failure: String? = nil, short: Bool = false) -> WxStatus {
+    WxStatus.of(supported: supported, loaded: loaded, loading: loading, received: received, unpacking: unpacking,
+                filesPresent: files, failure: failure, diskShort: short, size: 100)
+  }
+
+  func testStatusEngineIsWxOnlyOnceLoaded() {
+    XCTAssertEqual(status(loaded: true), WxStatus(engine: .wx, model: .ready, size: 100))
+    XCTAssertEqual(status().engine, .apple)
+    XCTAssertEqual(status(loading: true, files: true).engine, .apple)
+  }
+
+  func testStatusModelStates() {
+    XCTAssertEqual(status().model, .missing)
+    XCTAssertEqual(status(received: 40).model, .downloading(received: 40, total: 100))
+    XCTAssertEqual(status(received: 100, unpacking: true).model, .unpacking)
+    XCTAssertEqual(status(loading: true, files: true).model, .loading)
+    XCTAssertEqual(status(files: true).model, .loading, "files there are loaded at launch and by the next press")
+    XCTAssertEqual(status(failure: "wifi").model, .failed("wifi"))
+    XCTAssertEqual(status(short: true).model, .diskShort)
+    XCTAssertEqual(status(supported: false, loaded: true).model, .unsupported)
+  }
+
+  func testStatusARunningDownloadHidesTheLastFailure() {
+    XCTAssertEqual(status(received: 0, failure: "network").model, .downloading(received: 0, total: 100))
+  }
+
+  func testStatusChannelMap() {
+    let d = status(received: 40).channel
+    XCTAssertEqual(d["engine"] as? String, "apple")
+    XCTAssertEqual(d["model"] as? String, "downloading")
+    XCTAssertEqual(d["received"] as? Int64, 40)
+    XCTAssertEqual(d["total"] as? Int64, 100)
+    XCTAssertEqual(d["size"] as? Int64, 100)
+    let f = status(failure: "check").channel
+    XCTAssertEqual(f["model"] as? String, "failed")
+    XCTAssertEqual(f["error"] as? String, "check")
+    XCTAssertEqual(status(loaded: true).channel["engine"] as? String, "wx")
+    XCTAssertEqual(status(short: true).channel["model"] as? String, "disk_short")
+  }
+
+  func testFailureCodes() {
+    XCTAssertEqual(wxFailureCode(URLError(.timedOut)), "network")
+    XCTAssertEqual(wxFailureCode(WxPackError.md5Mismatch), "other")
+  }
 }

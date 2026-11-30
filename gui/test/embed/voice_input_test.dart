@@ -109,6 +109,60 @@ void main() {
     expect(lines, ['voice: model loaded in 5ms']);
   });
 
+  test('engineStatus: null until asked, then what native says', () async {
+    mock((c) async => c.method == 'status'
+        ? {'engine': 'apple', 'model': 'missing', 'size': 98000000}
+        : null);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    expect(v.engineStatus.value, isNull);
+    await v.refreshStatus();
+    final s = v.engineStatus.value!;
+    expect((s.engine, s.model, s.size, s.canDownload), ('apple', 'missing', 98000000, true));
+  });
+
+  test('a native status event updates engineStatus, even while idle', () async {
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    await v.handle(const MethodCall('status',
+        {'engine': 'apple', 'model': 'downloading', 'received': 49000000, 'total': 98000000, 'size': 98000000}));
+    final s = v.engineStatus.value!;
+    expect(s.model, 'downloading');
+    expect(s.fraction, 0.5);
+    expect(s.canDownload, isFalse);
+    await v.handle(const MethodCall('status', {'engine': 'wx', 'model': 'ready'}));
+    expect(v.engineStatus.value!.engine, 'wx');
+    // A map without an engine is not a status.
+    await v.handle(const MethodCall('status', {'model': 'ready'}));
+    expect(v.engineStatus.value!.engine, 'wx');
+  });
+
+  test('downloadModel asks native, then refreshes', () async {
+    mock((c) async => c.method == 'status' ? {'engine': 'apple', 'model': 'downloading'} : null);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    await v.downloadModel();
+    expect(calls, ['download', 'status']);
+    expect(v.engineStatus.value!.model, 'downloading');
+  });
+
+  test('an old native without status leaves engineStatus null', () async {
+    mock((c) async => throw MissingPluginException());
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    await v.refreshStatus();
+    await v.downloadModel();
+    expect(v.engineStatus.value, isNull);
+  });
+
+  test('VoiceEngineStatus.fromMap', () {
+    expect(VoiceEngineStatus.fromMap(null), isNull);
+    expect(VoiceEngineStatus.fromMap({'engine': 3}), isNull);
+    final s = VoiceEngineStatus.fromMap({'engine': 'wx', 'model': 'failed', 'error': 'wifi'})!;
+    expect((s.model, s.error, s.canDownload, s.fraction), ('failed', 'wifi', true, null));
+    expect(VoiceEngineStatus.fromMap({'engine': 'system'})!.model, isNull);
+  });
+
   test('start ok -> listening; partials update text', () async {
     mock(ok);
     final v = VoiceInput();

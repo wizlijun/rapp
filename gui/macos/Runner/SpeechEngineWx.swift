@@ -26,6 +26,8 @@ final class SpeechEngineWx: SpeechEngine {
 
   var isLoaded: Bool { model != nil }
   var isLoading: Bool { waiting != nil }
+  /// Main thread, after each load: whether it worked.
+  var loadEnded: (Bool) -> Void = { _ in }
 
   /// Only says where the model is: SpeechEngineAuto decides when it is read.
   func prepare(localDir: String?) {
@@ -78,6 +80,7 @@ final class SpeechEngineWx: SpeechEngine {
         }
         let waiters = self.waiting ?? []
         self.waiting = nil
+        self.loadEnded(loaded != nil)
         for use in waiters { use(loaded) }
       }
     }

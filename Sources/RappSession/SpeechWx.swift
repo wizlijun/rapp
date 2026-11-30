@@ -108,3 +108,70 @@ public enum WxPlan {
     supported && !loaded && !busy && filesPresent ? .load : .none
   }
 }
+
+/// What 全局设置's 「语音识别」 row shows (voice engine status design, 2026-12-01-rapp-voice-engine-status-design.md):
+/// the engine the next press uses and where the model is. `channel` is the `rapp/speech` `status` map.
+public struct WxStatus: Equatable {
+  public enum Model: Equatable {
+    case ready, missing, loading, unpacking, unsupported, diskShort
+    case downloading(received: Int64, total: Int64)
+    /// A short reason code Dart words: `wifi`, `network`, `check`, `unpack`, `load`, `disk`, `other`.
+    case failed(String)
+  }
+
+  public let engine: WxPlan.Engine
+  public let model: Model
+  /// The pack's bytes, when known.
+  public let size: Int64?
+
+  public init(engine: WxPlan.Engine, model: Model, size: Int64?) {
+    (self.engine, self.model, self.size) = (engine, model, size)
+  }
+
+  /// `received`: bytes so far while a download runs (nil: none runs); `unpacking`: the download is in and being
+  /// checked and unpacked; `failure`: the last download or load failed and nothing has started since. The engine
+  /// follows `WxPlan.press`: the model only once loaded.
+  public static func of(
+    supported: Bool, loaded: Bool, loading: Bool, received: Int64?, unpacking: Bool, filesPresent: Bool,
+    failure: String?, diskShort: Bool, size: Int64?
+  ) -> WxStatus {
+    func apple(_ m: Model) -> WxStatus { WxStatus(engine: .apple, model: m, size: size) }
+    guard supported else { return apple(.unsupported) }
+    if loaded { return WxStatus(engine: .wx, model: .ready, size: size) }
+    if unpacking { return apple(.unpacking) }
+    if let received { return apple(.downloading(received: received, total: size ?? 0)) }
+    if loading { return apple(.loading) }
+    if let failure { return apple(.failed(failure)) }
+    if diskShort { return apple(.diskShort) }
+    // Files that are there get loaded at launch and by the next press.
+    return apple(filesPresent ? .loading : .missing)
+  }
+
+  public var channel: [String: Any] {
+    var m: [String: Any] = ["engine": engine == .wx ? "wx" : "apple"]
+    if let size { m["size"] = size }
+    switch model {
+    case .ready: m["model"] = "ready"
+    case .missing: m["model"] = "missing"
+    case .loading: m["model"] = "loading"
+    case .unpacking: m["model"] = "unpacking"
+    case .unsupported: m["model"] = "unsupported"
+    case .diskShort: m["model"] = "disk_short"
+    case .downloading(let received, let total):
+      m["model"] = "downloading"
+      m["received"] = received
+      m["total"] = total
+    case .failed(let code):
+      m["model"] = "failed"
+      m["error"] = code
+    }
+    return m
+  }
+}
+
+/// A download failure's reason code for `WxStatus.Model.failed`: an iOS download refused off Wi-Fi is `wifi`.
+public func wxFailureCode(_ error: Error) -> String {
+  guard let u = error as? URLError else { return "other" }
+  if #available(macOS 10.15, iOS 13, *), u.networkUnavailableReason != nil { return "wifi" }
+  return "network"
+}
