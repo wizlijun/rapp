@@ -52,10 +52,10 @@ pub struct DaemonOpts {
     pub spawn_reply_timeout: Duration,
     /// The installed app that updates replace (production `/Applications/rapp.app`).
     pub app: PathBuf,
-    /// Holds `update-url` and `previous/` (production `/Library/Application Support/rapp`).
+    /// Holds `update-url`, `previous/` and `cache/update/` (production
+    /// `/Library/Application Support/rapp`); must be owned by `root_uid` and not group/other
+    /// writable, or updates are refused.
     pub support_dir: PathBuf,
-    /// Downloads and unpacked versions (production `/Library/Caches/rapp/update`).
-    pub cache_dir: PathBuf,
     /// Every external program the update runs.
     pub runner: Arc<dyn rapp_update::runner::Runner>,
     /// How often the no-login update check runs (production 1 h).
@@ -79,7 +79,6 @@ impl DaemonOpts {
             spawn_reply_timeout: hand::SPAWN_REPLY_TIMEOUT,
             app: PathBuf::from(paths::APP),
             support_dir: PathBuf::from(paths::SUPPORT_DIR),
-            cache_dir: PathBuf::from(paths::CACHE_DIR),
             runner: Arc::new(rapp_update::SystemRunner),
             update_tick: Duration::from_secs(3600),
         }
@@ -102,6 +101,16 @@ struct State {
     next_spawn: u64,
     /// The last tick wanted prelogin (nobody logged in): the hourly update check may run.
     want_prelogin: bool,
+    /// The owner has a GUI session (last tick).
+    owner_session: bool,
+}
+
+impl State {
+    /// Nobody would notice a swap now: nobody logged in, the owner's service is not connected
+    /// and no host is live (a `spawn-host` entry lasts until its prelogin connection ends).
+    fn quiet(&self) -> bool {
+        self.want_prelogin && !self.owner_session && self.hello_conns == 0 && self.spawns.is_empty()
+    }
 }
 
 struct Shared {
@@ -167,7 +176,7 @@ pub async fn run_until(
     let up = Arc::new(Updater::new(
         opts.app.clone(),
         opts.support_dir.clone(),
-        opts.cache_dir.clone(),
+        opts.root_uid,
         opts.runner.clone(),
     ));
     let sh = Arc::new(Shared {
@@ -438,16 +447,21 @@ async fn swap(sh: &Arc<Shared>, s: &mut UnixStream, version: Option<String>) {
     let _ = write_line(s, &Response::ok()).await;
     let owner_uid = sh.st().owner.as_ref().map(|o| o.uid);
     if let Some(uid) = owner_uid {
-        let up = sh.up.clone();
-        match tokio::task::spawn_blocking(move || up.kickstart(uid)).await {
-            Ok(Ok(())) => sh
-                .log
-                .line(&format!("kickstarted the service of uid {uid}")),
-            Ok(Err(e)) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
-            Err(e) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
-        }
+        kickstart(sh, uid).await;
     }
     sh.restart.notify_one();
+}
+
+/// Restart the owner's service from the new app (best effort; a failure is only logged).
+async fn kickstart(sh: &Arc<Shared>, uid: u32) {
+    let up = sh.up.clone();
+    match tokio::task::spawn_blocking(move || up.kickstart(uid)).await {
+        Ok(Ok(())) => sh
+            .log
+            .line(&format!("kickstarted the service of uid {uid}")),
+        Ok(Err(e)) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
+        Err(e) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
+    }
 }
 
 /// While nobody is logged in (prelogin wanted), check for a newer version every `update_tick`
@@ -459,25 +473,45 @@ async fn update_loop(sh: Arc<Shared>) {
             let st = sh.st();
             st.data_root
                 .clone()
-                .filter(|_| st.want_prelogin && st.owner.is_some())
+                .filter(|_| st.quiet() && st.owner.is_some())
         };
         let Some(root) = root else {
             continue;
         };
         let up = sh.up.clone();
         let json = rapp_net::config::local(&root).join("service.json");
+        let sh2 = sh.clone();
         let r = tokio::task::spawn_blocking(move || {
             if !auto_update_on(&json) {
                 return Ok(None);
             }
-            up.check_once(env!("CARGO_PKG_VERSION")).map(Some)
+            // Someone may have logged in or connected during the download.
+            up.check_once(env!("CARGO_PKG_VERSION"), || sh2.st().quiet())
+                .map(Some)
         })
         .await;
         match r {
             Ok(Ok(Some(Checked::Applied(v)))) => {
                 sh.log.line(&format!("auto update {v} swapped in"));
+                // The owner logged in right as it swapped: their service restarts from it too.
+                let owner = {
+                    let st = sh.st();
+                    st.owner
+                        .as_ref()
+                        .map(|o| o.uid)
+                        .filter(|_| st.owner_session || st.hello_conns > 0)
+                };
+                if let Some(uid) = owner {
+                    kickstart(&sh, uid).await;
+                }
                 sh.restart.notify_one();
             }
+            Ok(Ok(Some(Checked::Deferred(v)))) => sh.log.line(&format!(
+                "auto update {v} downloaded, not swapped: someone logged in or a host is live"
+            )),
+            Ok(Ok(Some(Checked::Refused(v)))) => sh.log.line(&format!(
+                "auto update {v} skipped: refused before (signer changed)"
+            )),
             Ok(Ok(_)) => {}
             Ok(Err(e)) => sh.log.line(&format!("auto update check failed: {e}")),
             Err(e) => sh.log.line(&format!("auto update check failed: {e}")),

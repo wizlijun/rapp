@@ -340,12 +340,6 @@ fn rollback_swaps_back() {
 
 #[test]
 fn no_login_checks_hourly() {
-    let manifest_fetches = |h: &H| {
-        h.ran(&rapp_update::runner::curl())
-            .iter()
-            .filter(|a| a.iter().any(|x| x.ends_with("latest.json.tmp")))
-            .count()
-    };
     let h = H::start(Setup {
         update_tick: Duration::from_millis(200),
         ..Setup::default()
@@ -379,4 +373,119 @@ fn no_login_checks_hourly() {
     });
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(manifest_fetches(&busy), 0);
+}
+
+fn manifest_fetches(h: &H) -> usize {
+    h.ran(&rapp_update::runner::curl())
+        .iter()
+        .filter(|a| a.iter().any(|x| x.ends_with("latest.json.tmp")))
+        .count()
+}
+
+/// A remote session at the login window (a live spawned host) holds the hourly update off.
+#[test]
+fn no_login_check_waits_for_live_hosts() {
+    let h = H::start(Setup {
+        update_tick: Duration::from_millis(1000),
+        ..Setup::default()
+    });
+    let mut hand = h.hand();
+    let (sl, files) = Sleeper::new();
+    let (s, _id, _) = spawn_ok(&h, &mut hand, &sl, &files);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(manifest_fetches(&h), 0, "host live: no check");
+    assert!(has(&h.app, "marker-old"));
+    drop(s);
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-new"), "checked once the host ended");
+}
+
+/// The owner logs in while the hourly update downloads: nothing is swapped, it stays ready.
+#[test]
+fn login_during_auto_update_does_not_swap() {
+    let h = H::start(Setup {
+        update_tick: Duration::from_millis(200),
+        login_during_fetch: true,
+        ..Setup::default()
+    });
+    h.wait_log("not swapped");
+    assert!(has(&h.app, "marker-old") && !has(&h.app, "marker-new"));
+    assert!(!h.support.join("previous").exists());
+    let st = h.status();
+    assert_eq!(st["update"]["phase"], json!("ready"), "{st}");
+    assert!(!h.task.as_ref().unwrap().is_finished(), "no restart");
+    // The owner's service takes it from here: apply without another download.
+    assert_eq!(apply(&h), json!({"ok":true}));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-new"));
+}
+
+/// The cache lives under the support dir, made private by the daemon.
+#[test]
+fn cache_under_support_dir() {
+    use std::os::unix::fs::MetadataExt;
+    let h = H::start(Setup::default());
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    h.wait_status("ready", |v| v["update"]["phase"] == "ready");
+    for p in [h.support.join("cache"), h.cache.clone()] {
+        assert_eq!(std::fs::symlink_metadata(&p).unwrap().mode() & 0o777, 0o700);
+    }
+}
+
+/// A support dir others can write is refused before anything is downloaded.
+#[test]
+fn fetch_refuses_writable_support_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = H::start(Setup::default());
+    std::fs::set_permissions(&h.support, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    let st = h.wait_status("failed", |v| v["update"]["phase"] == "failed");
+    assert!(
+        st["update"]["error"].as_str().unwrap().contains("别人能写"),
+        "{st}"
+    );
+    assert_eq!(manifest_fetches(&h), 0);
+    assert!(!h.support.join("cache").exists());
+}
+
+fn zip_downloads(h: &H) -> usize {
+    h.ran(&rapp_update::runner::curl())
+        .iter()
+        .filter(|a| a.iter().any(|x| x.ends_with(".zip.part")))
+        .count()
+}
+
+/// A version refused for its signer is not downloaded again by the hourly check.
+#[test]
+fn hourly_check_skips_refused_version() {
+    let h = H::start(Setup {
+        new_dr: "dr-someone-else",
+        update_tick: Duration::from_millis(200),
+        ..Setup::default()
+    });
+    h.wait_status("failed", |v| v["update"]["code"] == "manual_install");
+    let before = manifest_fetches(&h);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while manifest_fetches(&h) < before + 2 {
+        assert!(std::time::Instant::now() < deadline, "hourly check stopped");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(zip_downloads(&h), 1, "refused once, never downloaded again");
+    h.wait_log("refused before (signer changed)");
+    assert!(has(&h.app, "marker-old"));
+}
+
+/// `status` reads the previous version once (`plutil` as root), not on every call.
+#[test]
+fn status_reads_previous_version_once() {
+    let h = H::start(Setup::default());
+    std::fs::create_dir_all(h.support.join("previous/rapp.backup/Contents")).unwrap();
+    let plutil = || h.ran(rapp_update::runner::PLUTIL).len();
+    assert_eq!(h.status()["previous"], json!("0.0.1"));
+    let after_first = plutil();
+    assert_eq!(after_first, 1);
+    for _ in 0..3 {
+        assert_eq!(h.status()["previous"], json!("0.0.1"));
+    }
+    assert_eq!(plutil(), after_first, "cached");
 }

@@ -112,6 +112,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
         st.owner = inp.owner.clone();
         st.data_root = inp.data_root.clone();
         st.data_readable = inp.readable;
+        st.owner_session = inp.session;
         (
             st.hello_conns > 0,
             st.last_disconnect

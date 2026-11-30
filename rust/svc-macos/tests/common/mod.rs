@@ -93,6 +93,8 @@ pub struct Setup {
     /// Writes `{"auto_update": x}` into the owner's `service.json`.
     pub auto_update: Option<bool>,
     pub update_tick: Duration,
+    /// The owner logs in while the update unpacks (between fetch and apply).
+    pub login_during_fetch: bool,
 }
 
 impl Default for Setup {
@@ -109,6 +111,7 @@ impl Default for Setup {
             new_dr: CURRENT_DR,
             auto_update: None,
             update_tick: Duration::from_secs(3600),
+            login_during_fetch: false,
         }
     }
 }
@@ -131,7 +134,13 @@ pub struct H {
 
 /// curl writes a manifest for [`NEW_VERSION`] or the zip; ditto unpacks an app holding
 /// `Contents/marker-new`; codesign reports [`CURRENT_DR`] for `app`, `new_dr` for anything else.
-fn fake_runner(d: &Path, app: &Path, new_dr: &'static str) -> FakeRunner {
+/// With `login`, unpacking also logs the owner in and waits until the daemon's poll saw it.
+fn fake_runner(
+    d: &Path,
+    app: &Path,
+    new_dr: &'static str,
+    login: Option<Arc<FakeSys>>,
+) -> FakeRunner {
     let body = d.join("zipbody");
     std::fs::write(&body, ZIP_BODY).unwrap();
     let sha = rapp_update::sha256_file(&body).unwrap();
@@ -156,7 +165,14 @@ fn fake_runner(d: &Path, app: &Path, new_dr: &'static str) -> FakeRunner {
             Out::ok("")
         })
         .on(DF, |_| Out::ok(DF_PLENTY))
-        .on(DITTO, |a| {
+        .on(DITTO, move |a| {
+            if let Some(sys) = &login {
+                let mut st = sys.0.lock().unwrap();
+                st.session = true;
+                st.console = Console::Owner;
+                drop(st);
+                std::thread::sleep(POLL * 15);
+            }
             if a[0] == "-x" {
                 let contents = Path::new(&a[3]).join("rapp.app/Contents");
                 std::fs::create_dir_all(&contents).unwrap();
@@ -241,7 +257,7 @@ impl H {
         std::fs::write(app.join("Contents/marker-old"), "").unwrap();
         let support = d.join("support");
         std::fs::create_dir_all(&support).unwrap();
-        let cache = d.join("cache");
+        let cache = support.join("cache/update");
         if let Some(on) = s.auto_update {
             let local = home.join("rapp/local");
             std::fs::create_dir_all(&local).unwrap();
@@ -251,7 +267,8 @@ impl H {
             )
             .unwrap();
         }
-        let runner = Arc::new(fake_runner(d, &app, s.new_dr));
+        let login = s.login_during_fetch.then(|| sys.clone());
+        let runner = Arc::new(fake_runner(d, &app, s.new_dr, login));
         let opts = DaemonOpts {
             sock: sock.clone(),
             owner_file,
@@ -267,7 +284,6 @@ impl H {
             spawn_reply_timeout: s.spawn_timeout,
             app: app.clone(),
             support_dir: support.clone(),
-            cache_dir: cache.clone(),
             runner: runner.clone(),
             update_tick: s.update_tick,
         };

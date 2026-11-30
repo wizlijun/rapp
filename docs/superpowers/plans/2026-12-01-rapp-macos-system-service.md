@@ -206,7 +206,7 @@ fn want_table() {
 - Produces:
   - `pub fn update_url(file: &Path) -> String`：`SUPPORT_DIR/update-url` 第一行（去空白，必须 `https://` 或 `http://127.0.0.1`，同 `update.rs` 的 `url_ok`），否则正式地址
   - `pub fn same_signer(current_dr: &str, new_dr: &str) -> bool`：指定要求完全相同才 true
-  - daemon：`fetch-update {version}` 下载到 `/Library/Caches/rapp/update/`、校验 sha256 和签名；`apply-update {version}` 用 `apply::install(new_app, APP, SUPPORT_DIR/previous)`，成功后 `launchctl kickstart -k gui/<机主uid>/com.rapp.service`，然后自己 `exit(0)`（launchd 重启）；`rollback` 用 `previous/`。签名不同 → `{"ok":false,"error":"signer changed","code":"manual_install"}`
+  - daemon：`fetch-update {version}` 下载到 `/Library/Application Support/rapp/cache/update/`（daemon 先确认 `SUPPORT_DIR` 是真目录、属主 root、组和其他人不可写，再自己 `mkdir` 0700 建 `cache`、`update` 并逐级同样检查；符号链接、属主不对、可写都拒绝），校验 sha256 和签名；`apply-update {version}` 用 `apply::install(new_app, APP, SUPPORT_DIR/previous)`，成功后 `launchctl kickstart -k gui/<机主uid>/com.rapp.service`，然后自己 `exit(0)`（launchd 重启）；`rollback` 用 `previous/`。签名不同 → `{"ok":false,"error":"signer changed","code":"manual_install"}`
   - 没人登录时（`want` 为 Prelogin）每小时查一次；机主 `service.json` 只读前 64 KiB、只取 `auto_update` 布尔，缺省按开
   - `SocketSwitcher` 实现 `Switcher`：`status` 用 daemon 的 `status` 回答里的 `update`、`previous`、`update_url`、`version`
 - [ ] **Step 1: 写失败的测试**：`update_url_file`（无文件→正式地址；`https://x/latest.json`→它；`http://evil/`→正式地址）；`same_signer_table`；`tests/daemon.rs` 加 `apply_refuses_other_signer`（用 `rapp_update::fake` 的 Runner 让 `designated` 返回不同值 → `code == "manual_install"`，`APP` 指向临时目录里没被动过）、`apply_swaps_and_keeps_previous`（假 Runner，临时目录 → 新 app 就位、旧的在 `previous/`）、`no_login_checks_hourly`（`tick` 注入 200ms，没人登录时调用了 fetch，机主 `auto_update:false` 时没调）。`rust/service` 加 `socket_switcher_status_parses`。

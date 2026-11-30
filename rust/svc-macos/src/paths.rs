@@ -13,7 +13,6 @@ pub const UPDATE_URL_FILE: &str = "/Library/Application Support/rapp/update-url"
 pub const PREVIOUS_DIR: &str = "/Library/Application Support/rapp/previous";
 pub const INSTALL_LEVEL_FILE: &str = "/Library/Application Support/rapp/install-level";
 /// Where `rapp-daemon` downloads and unpacks new versions (root-owned, 0700).
-pub const CACHE_DIR: &str = "/Library/Caches/rapp/update";
 pub const LOG_DIR: &str = "/Library/Logs/rapp";
 pub const SOCK: &str = "/var/run/rapp/daemon.sock";
 pub const SOCK_ENV: &str = "RAPP_DAEMON_SOCK";

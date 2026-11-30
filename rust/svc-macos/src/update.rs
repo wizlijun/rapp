@@ -7,8 +7,9 @@ use crate::proto::Response;
 use rapp_update::runner::Runner;
 use rapp_update::{apply, canonical_version, fetch, is_newer, Manifest, MACOS_PLATFORM};
 use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -68,6 +69,48 @@ pub fn auto_update_on(service_json: &Path) -> bool {
         .unwrap_or(true)
 }
 
+/// `dir` is a real directory (a symlink is not followed) owned by `uid` that neither group nor
+/// others can write.
+fn trusted_dir(dir: &Path, uid: u32) -> Result<(), String> {
+    let m = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !m.file_type().is_dir() {
+        return Err(format!(
+            "{} 不是目录（可能是符号链接），不用它",
+            dir.display()
+        ));
+    }
+    if m.uid() != uid {
+        return Err(format!(
+            "{} 的属主是 uid {}，不用它",
+            dir.display(),
+            m.uid()
+        ));
+    }
+    if m.mode() & 0o022 != 0 {
+        return Err(format!("{} 别人能写，不用它", dir.display()));
+    }
+    Ok(())
+}
+
+/// The update cache `support/cache/update`. `support` must already be a [`trusted_dir`]; the
+/// daemon makes `cache` and `update` itself (`mkdir` 0700) and checks each the same way, so a
+/// symlink, a foreign owner or a writable level is refused, never followed. `uid` is the owner
+/// every level must have (root in production, the test's uid in tests).
+pub fn secure_cache(support: &Path, uid: u32) -> Result<PathBuf, String> {
+    trusted_dir(support, uid)?;
+    let mut dir = support.to_path_buf();
+    for part in ["cache", "update"] {
+        dir.push(part);
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("建不了 {}: {e}", dir.display())),
+        }
+        trusted_dir(&dir, uid)?;
+    }
+    Ok(dir)
+}
+
 fn signer_changed() -> Response {
     Response::err(SIGNER_CHANGED).with("code", Value::from(MANUAL_INSTALL))
 }
@@ -89,12 +132,20 @@ struct UpState {
     current: Option<Progress>,
     /// The verified, unpacked new app.
     ready: Option<(String, PathBuf)>,
+    /// Versions refused for a different signer; neither a manual fetch nor the hourly check
+    /// downloads them again.
+    refused: HashSet<String>,
+    /// The version in `previous/`, read once (`plutil`) and dropped after every swap.
+    previous: Option<Option<String>>,
 }
 
 pub struct Updater {
     pub app: PathBuf,
     pub support_dir: PathBuf,
+    /// `support_dir/cache/update`, checked by [`secure_cache`] before every use.
     pub cache_dir: PathBuf,
+    /// Who must own `support_dir` and the cache levels (production root).
+    pub dir_uid: u32,
     runner: Arc<dyn Runner>,
     st: Mutex<UpState>,
 }
@@ -104,6 +155,11 @@ pub struct Updater {
 pub enum Checked {
     Busy,
     UpToDate,
+    /// The newer version was refused for its signer before; not downloaded again.
+    Refused(String),
+    /// Downloaded and verified, but `may_swap` said no (someone logged in or a host is live);
+    /// it stays ready for the owner's service.
+    Deferred(String),
     /// Swapped in; the daemon should restart.
     Applied(String),
 }
@@ -112,13 +168,14 @@ impl Updater {
     pub fn new(
         app: PathBuf,
         support_dir: PathBuf,
-        cache_dir: PathBuf,
+        dir_uid: u32,
         runner: Arc<dyn Runner>,
     ) -> Updater {
         Updater {
             app,
+            cache_dir: support_dir.join("cache").join("update"),
             support_dir,
-            cache_dir,
+            dir_uid,
             runner,
             st: Mutex::new(UpState::default()),
         }
@@ -165,12 +222,17 @@ impl Updater {
                 u
             }
         };
-        let prev = apply::previous_app(&self.previous_dir());
-        let previous = if prev.is_dir() {
-            apply::bundle_version(self.r(), &prev).map_or(Value::Null, Value::from)
-        } else {
-            Value::Null
-        };
+        let cached = self.st().previous.clone();
+        let previous = cached.unwrap_or_else(|| {
+            let prev = apply::previous_app(&self.previous_dir());
+            let v = prev
+                .is_dir()
+                .then(|| apply::bundle_version(self.r(), &prev))
+                .flatten();
+            self.st().previous = Some(v.clone());
+            v
+        });
+        let previous = previous.map_or(Value::Null, Value::from);
         let mut m = Map::new();
         m.insert("update".into(), update);
         m.insert("previous".into(), previous);
@@ -181,6 +243,9 @@ impl Updater {
     fn fail(&self, version: &str, error: &str, code: Option<&'static str>) {
         let mut st = self.st();
         st.busy = false;
+        if code == Some(MANUAL_INSTALL) {
+            st.refused.insert(version.to_string());
+        }
         st.current = Some(Progress {
             version: version.to_string(),
             phase: "failed",
@@ -191,9 +256,7 @@ impl Updater {
     }
 
     fn refused_before(st: &UpState, version: &str) -> bool {
-        st.current
-            .as_ref()
-            .is_some_and(|p| p.version == version && p.code == Some(MANUAL_INSTALL))
+        st.refused.contains(version)
     }
 
     /// `Ok(true)`: the caller runs [`Updater::run_fetch`]; `Ok(false)`: already downloaded.
@@ -220,16 +283,9 @@ impl Updater {
         Ok(true)
     }
 
+    /// Checks (and makes) `support/cache/update` before anything is written there.
     fn cache(&self) -> Result<(), String> {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(&self.cache_dir).map_err(|_| "建不了缓存目录".to_string())?;
-        // SAFETY: geteuid has no preconditions.
-        if unsafe { libc::geteuid() } == 0 {
-            std::os::unix::fs::chown(&self.cache_dir, Some(0), Some(0))
-                .map_err(|_| "缓存目录改不了属主".to_string())?;
-        }
-        std::fs::set_permissions(&self.cache_dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|_| "缓存目录改不了权限".to_string())
+        secure_cache(&self.support_dir, self.dir_uid).map(|_| ())
     }
 
     fn manifest(&self) -> Result<Option<Manifest>, String> {
@@ -323,7 +379,10 @@ impl Updater {
         let r = self.apply_inner(version, &new_app);
         match &r {
             Ok(()) => {
-                self.st().ready = None;
+                let mut st = self.st();
+                st.ready = None;
+                st.previous = None;
+                drop(st);
                 let _ = std::fs::remove_file(fetch::zip_path(&self.cache_dir, version));
                 let _ = std::fs::remove_dir_all(self.cache_dir.join(version));
             }
@@ -347,6 +406,7 @@ impl Updater {
         new_app: &Path,
     ) -> Result<(), (String, Option<&'static str>)> {
         let plain = |e: String| (e, None);
+        self.cache().map_err(plain)?;
         apply::verify_local(self.r(), new_app).map_err(|f| plain(f.reason))?;
         if apply::bundle_version(self.r(), new_app).as_deref() != Some(version) {
             return Err(plain("新版的版本号对不上".to_string()));
@@ -372,6 +432,8 @@ impl Updater {
         let prev = apply::previous_app(&prev_dir);
         let r = if !prev.is_dir() {
             Err(NO_PREVIOUS.to_string())
+        } else if let Err(e) = trusted_dir(&self.support_dir, self.dir_uid) {
+            Err(e)
         } else {
             apply::verify_local(self.r(), &prev)
                 .map_err(|f| f.reason)
@@ -383,6 +445,7 @@ impl Updater {
             let mut st = self.st();
             st.ready = None;
             st.current = None;
+            st.previous = None;
         }
         r.map_err(|e| Response::err(&e))
     }
@@ -399,7 +462,9 @@ impl Updater {
     }
 
     /// The hourly check: a version newer than `own` is fetched, verified and swapped in.
-    pub fn check_once(&self, own: &str) -> Result<Checked, String> {
+    /// `may_swap` is asked right before the swap (the daemon re-checks that nobody logged in
+    /// and no host is live meanwhile); `false` leaves the version ready, unswapped.
+    pub fn check_once(&self, own: &str, may_swap: impl Fn() -> bool) -> Result<Checked, String> {
         if self.st().busy {
             return Ok(Checked::Busy);
         }
@@ -410,10 +475,16 @@ impl Updater {
             return Ok(Checked::UpToDate);
         }
         let v = canonical_version(&m.version).ok_or("版本号无法解析")?;
+        if Self::refused_before(&self.st(), &v) {
+            return Ok(Checked::Refused(v));
+        }
         match self.start_fetch(&v) {
             Ok(true) => self.fetch_verify(&v, &m)?,
             Ok(false) => {}
             Err(resp) => return Err(resp.error.unwrap_or_default()),
+        }
+        if !may_swap() {
+            return Ok(Checked::Deferred(v));
         }
         self.apply(&v)
             .map_err(|resp| resp.error.unwrap_or_default())?;
@@ -488,5 +559,94 @@ mod tests {
         std::fs::write(&target, r#"{"auto_update":false}"#).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
         assert!(auto_update_on(&link), "a symlink is not followed");
+    }
+
+    fn me() -> u32 {
+        // SAFETY: getuid has no preconditions.
+        unsafe { libc::getuid() }
+    }
+
+    /// A support dir like the installer's (0755) and a directory a planted link points to.
+    fn support_and_target() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let support = d.path().join("support");
+        let target = d.path().join("elsewhere");
+        std::fs::create_dir(&support).unwrap();
+        std::fs::set_permissions(&support, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        (d, support, target)
+    }
+
+    fn empty(dir: &Path) -> bool {
+        std::fs::read_dir(dir).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn cache_made_private() {
+        let (_d, support, _) = support_and_target();
+        let c = secure_cache(&support, me()).unwrap();
+        assert_eq!(c, support.join("cache/update"));
+        for p in [support.join("cache"), c.clone()] {
+            assert_eq!(std::fs::symlink_metadata(&p).unwrap().mode() & 0o777, 0o700);
+        }
+        assert_eq!(
+            secure_cache(&support, me()),
+            Ok(c),
+            "a second call accepts its own dirs"
+        );
+        assert!(
+            secure_cache(&support, me() + 1).is_err(),
+            "owned by someone else"
+        );
+    }
+
+    #[test]
+    fn cache_refuses_symlinked_component() {
+        let (_d, support, target) = support_and_target();
+        std::os::unix::fs::symlink(&target, support.join("cache")).unwrap();
+        assert!(secure_cache(&support, me()).is_err());
+        assert!(empty(&target), "nothing made through the link");
+
+        std::fs::remove_file(support.join("cache")).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(support.join("cache"))
+            .unwrap();
+        std::os::unix::fs::symlink(&target, support.join("cache/update")).unwrap();
+        assert!(secure_cache(&support, me()).is_err());
+        assert!(empty(&target), "nothing made through the link");
+
+        // The whole support dir as a link.
+        let link = support.with_file_name("support-link");
+        std::os::unix::fs::symlink(&support, &link).unwrap();
+        assert!(secure_cache(&link, me()).is_err());
+    }
+
+    #[test]
+    fn cache_refuses_writable_support_dir() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_d, support, _) = support_and_target();
+        for mode in [0o777, 0o775, 0o757] {
+            std::fs::set_permissions(&support, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(secure_cache(&support, me()).is_err(), "{mode:o}");
+            assert!(
+                !support.join("cache").exists(),
+                "nothing made in a writable dir"
+            );
+        }
+        // A writable level below is refused too.
+        std::fs::set_permissions(&support, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o777)
+            .create(support.join("cache"))
+            .unwrap();
+        std::fs::set_permissions(
+            support.join("cache"),
+            std::fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+        assert!(secure_cache(&support, me()).is_err());
+        assert!(!support.join("cache/update").exists());
     }
 }
