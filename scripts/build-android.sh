@@ -90,6 +90,9 @@ flutter="${FLUTTER:-$HOME/development/flutter/bin/flutter}"
 }
 llvm="$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)"
 
+# The built-in Rime (hardware keyboards): librime's prebuilt static libs and the 雾凇 data, checked by sha256.
+"$repo/gui/packages/rapp_rime/scripts/fetch.sh" --android
+
 (cd "$repo/rust" && "$cargo" ndk -t arm64-v8a -P 34 build --release -p rapp-android-ffi)
 dst="$repo/gui/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$dst"

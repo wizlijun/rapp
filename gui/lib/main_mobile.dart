@@ -45,7 +45,7 @@ Future<void> mainMobile({
   required Future<(SessionPort, Duration)> Function(DataDir data, String root) port, // the port and the double-click gap
   required LocalIme localIme,
   required DeviceOs Function() localOs,
-  RimeGlue Function(MainState state)? rime, // iOS only
+  RimeGlue Function(MainState state)? rime, // iOS and Android: the built-in input method
   Widget Function(MainState state)? debugPanel, // Android only
   Future<void> Function()? onBack, // Android only: the back key's last step
   bool chmodData = true, // Android passes false

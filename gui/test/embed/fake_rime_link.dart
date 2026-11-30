@@ -26,6 +26,9 @@ class FakeRimeLink extends ChangeNotifier implements RimeLink {
   @override
   bool ascii;
 
+  /// What [typeLetters] answers for the letters given (default: the engine took them all).
+  String Function(String text) lettersLeft = (_) => '';
+
   /// What [flush] answers. True also pushes the raw input as a commit, as the native side does.
   bool flushOk = true;
 
@@ -64,6 +67,12 @@ class FakeRimeLink extends ChangeNotifier implements RimeLink {
     if (!identical(this.owner, owner)) return;
     this.owner = null;
     _onUpdate = null;
+  }
+
+  @override
+  Future<String> typeLetters(Object owner, String text) {
+    calls.add('typeLetters($text)');
+    return Future.value(lettersLeft(text));
   }
 
   @override

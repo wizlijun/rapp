@@ -145,13 +145,19 @@ immediately surfacing `需要密码` without stale post-login refusals, `输入�
 re-authentication across overview/device/stage cards, and automatic
 session reconnect), shared `WorkerSessionPort`/`LinuxSessionHost` embedded
 sessions (with off-stage picture release and `host says:` takeover/disconnect
-wording), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.87 layout and rules.
+wording), up-to-4-cell multi-session layouts (`新建布局 ▾` presets in the session
+dropdown, per-cell sizing and three fps tiers, `Ctrl+Alt+Shift+1..4` cell focus
+and `Ctrl+Alt+Shift+Enter` or header double-click zoom, peek bar `放进格子 ▾`,
+ended-terminal `重开`, and private `panes.json`/`layout-view.json` storage),
+text-terminal protocol v3 (`hgen` history generation, frozen reading-view
+scrollback with inertia and `回到最新`, and trackpad/mouse-wheel `wheel`
+forwarding to full-screen programs), and remote macOS Ghostty / Terminal consent
+hints share the macOS 0.15.88 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.87); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.88); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity

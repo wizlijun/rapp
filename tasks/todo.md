@@ -2235,6 +2235,26 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（iOS 有探测和提示，安卓 `net()` 恒为可用）。
 - [ ] iOS 的 Swift 会话层修过的几十个问题，只对照了 hello 顺序和断开原因两条；其余要逐个和 Rust 会话库对照，回前台慢（1768、1769）可能在这里。
 
+## 安卓实体键盘用内置输入法（分支 `feat/android-rime`，规格 `docs/superpowers/specs/2026-11-30-rapp-android-rime-ime-design.md`）
+
+接实体键盘时，写作版里的按键交给内置的雾凇拼音，系统输入法（豆包、微信）不弹任何东西；开关在「全局设置」的「实体键盘用内置输入法」，默认开。
+
+模拟器（实体键盘 + 豆包）上看过：画面上直接打字是英文进终端；写作版里 `nihao` 出「你好」候选、豆包不弹（`mInputShown=false`）；空格上屏、数字选字、退格改组字；回车发送并收起写作版。顺带修了一个 main 上就有的问题：写作版收起后实体键盘的按键没回到终端，要先点一下画面（`term_stage` 跟着写作版收起取回焦点，有测试）。
+
+模拟器上还没看的（规格 §7）：
+- [ ] 方向键、按住连发、Esc 清组字、单按 Shift 切中英（标记跟着变）。
+- [ ] 写作版关着时快速打 `nihao`：打开后这几个字母在组字里、顺序对。
+- [ ] 「系」「内」来回切；全局开关关掉后和以前一样；不接键盘时软键盘打字和「发送」不变。
+- [ ] 组字时按 Home 退到后台再回来：组的字按原文上屏。打 `rq` 候选里有今天的日期。
+- [ ] 系统输入法换成微信输入法，上面再走一遍。
+- [ ] 发送收起写作版后直接用实体键盘打字，字进终端（不用先点画面）。
+
+真机（荣耀平板，接实体键盘）：
+- [ ] 上面第 1、2、3、5、6 条（规格 §7 编号）再看一遍。
+- [ ] 终端画面上飞快连打 `nihao`：首字母之后的几个字母都进组字、顺序对，没有英文字母漏在前面（评审 M1：编辑区拿焦点到原生收到 `active` 之间有一次通道往返的空档；真出现就让插件先缓存这段的按键）。
+- [ ] 首次部署要多久，装好后引擎占多少内存，记下数字。
+- [ ] APK 大了多少。
+
 ## 被控端密码登录（分支 `feat/device-password`）
 
 被控电脑（A）现在要求新设备第一次登录时输入 A 自己的密码；A 改密码会清空已登录名单并断开所有连接。
@@ -2369,3 +2389,9 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.87](https://github.com/wizlijun/rapp/releases/tag/v0.15.87) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.87`（`fix/device-password-followups` 被控端改密码立即上报 `需要密码` 且登录代次先递增再解除 `probe_halt` 避免误报、`feat/term-gui-name-nolock` 画面终端改称「名字（GUI）」、「不锁屏」开关移入电脑桌面卡片中间一行并支持长按/悬停说明、快捷区绘制 `⏎`/方向键图标缩小至 `17 px`）：在 `gui/test/ui/no_lock_toggle_test.dart` 补充 Linux 桌面端点击不冒泡打开桌面卡且省略 Mac 合盖文案测试，并修复 `gui/test/embed/worker_session_port_test.dart` 仅在 Linux 实机 worker 下运行的 `stalled renderer` 测试使其匹配 `8ed6e761` 引入的 `host says: ` 前缀；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-hub` 59/59、`rapp-testkit --test device_password` 全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 4,901 项测试全部通过。
 - [x] `v0.15.87`（源码 `c1315c51`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.87` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01587-parity.md`。
+
+## Linux 0.15.88 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.88](https://github.com/wizlijun/rapp/releases/tag/v0.15.88) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.88`（`feat/layout` 布局第一期 a：最多 4 格分屏、顶部会话下拉「新建布局 ▾」、按格尺寸与三档帧率、Linux `Ctrl+Alt+Shift+1..4` 切格与 `Ctrl+Alt+Shift+Enter` 放大、peek bar「放进格子 ▾」、结束终端「重开」与 `0600` `panes.json` / `layout-view.json`；以及 `feat/term-scroll` `rapp-term` 协议 v3 `hgen` 历史代号、双指/触控板/滚轮惯性阅读视图与全屏程序 `wheel` 转发）：在 `gui/test/layout/layout_keys_test.dart` 补充 Linux 桌面端 `Ctrl+Alt+Shift+Enter` 放大/恢复与按键重复消费测试；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-term` 461 项单测与集成测试全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,053 项测试全部通过。
+- [x] `v0.15.88`（源码 `cd4cd06e`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.88` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01588-parity.md`。
