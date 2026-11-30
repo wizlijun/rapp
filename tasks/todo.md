@@ -2285,3 +2285,23 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] **Plan H Task 7 Step 2（官网下载与 README）**：更新 `website/releases.mjs`（匹配 `rapp-*-windows-x64-setup.exe`）、`website/app.js`（Windows x64 按钮与未签名三语提示）、`website/releases.test.mjs`（13/13 通过），以及 `README.md`、`README.zh-CN.md`（Windows 11 / Server 2022 x64 双模式安装、§7.7 五项代价、静默参数、§15.9 已知限制与 ConPTY 致谢）；未改动 `website/releases.json` 或发布。
 - [x] **修复 Windows 门禁残余测试失败**：`rust/testkit/tests/service.rs`（自动锁屏用例在 Windows 使用 `Resident::System` 对齐 §6.9）、`rust/wire/src/identity.rs`（`take_over_stale` 唯一序号与 Windows 重命名短暂重试）、`rust/testkit/tests/{forward,host_session}.rs`（适配 Windows 15.625ms 时钟粒度与调试模式量化耗时）、`gui/test/{phone/assistant,android_update,permissions_panel,local_section}_test.dart`（清理异步磁盘句柄、Windows `attrib +R/-R` 与并发回环等待）。
 - 验证：`cargo clippy --workspace --all-targets --exclude ... -- -D warnings` 0 警告；`cargo test --workspace --exclude ... --no-fail-fast` 148 套件 1,884 通过 / 0 失败（含全部 `boundary` 测试）；`flutter analyze` 0 问题；`flutter test` 4,805 通过 / 0 失败 / 51 跳过；`node --test website/releases.test.mjs` 13/13 通过；`flutter build windows --release` 构建 `rapp-gui.exe` 成功；`CRLF_COUNT=0`、`gui/lib/` 零 `Platform.isWindows`。
+
+## Ghostty 文本终端实机检查（分支 `feat/ghostty-term`，规格 `docs/superpowers/specs/2026-11-30-rapp-ghostty-term-design.md` §7）
+
+- [ ] 1. 「终端 app」里出现 Ghostty（装了 1.4 才有；1.3 不出现）。
+- [ ] 2. 选 Ghostty，新建：Ghostty 开一个窗口，主控台直接是它。
+- [ ] 3. ⌘T：在同一个 Ghostty 窗口开标签页。
+- [ ] 4. 「在被控端打开」：Ghostty 那个标签页到最前；窗口最小化时也能调回来。
+- [ ] 5. 第一次控制 Ghostty：Mac 上立刻弹授权，主控台提示去 Mac 上点；拒绝后提示去「系统设置 › 隐私与安全性 › 自动化」。
+- [ ] 6. 重启被控端后恢复：多个终端开成 Ghostty 标签页，没有重复。
+- [ ] 7. Terminal 照旧：新建、⌘T、front、授权都不变。
+- [ ] 8. 「在被控端打开」/新建 后 Ghostty 成为最前面的 app（后台调用 activate 时 macOS 可能不交焦点；2026-11-30 本机冒烟时从后台 serve 调，标签页切对了，但 Ghostty 的 `frontmost` 一直是 false）。
+- [ ] 9. Ghostty 没在跑时新建：只出现 rApp 的一个窗口，而且看得见（不是隐藏启动）；2026-11-30 本机锁屏时试过，系统报告另有一个无标题的 429×185 小窗口随 Ghostty 启动出现，看看它是什么、会不会留下。
+
+### Ghostty 后续
+
+- 本机「在被控端打开」授权/拒绝提示里写「终端」或「Ghostty」，没装 Ghostty 的 Mac 上可以只写「终端」。
+- 命令行 `rapp term restore` 不带 app，总是恢复到 Terminal（iTerm 一样，早就如此）。
+- 拒绝授权后 Ghostty 留在后台运行、没有窗口（无害）。
+- GHOSTTY_FRONT 不取消最小化（Terminal 的会）——实机 4 不过就补。
+- 如果实机 8 不过：开好后 `open -b com.mitchellh.ghostty` 把它带到最前（只在已有可见窗口时，免得多开一个）。

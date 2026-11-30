@@ -23,6 +23,19 @@ pub const NO_ANSWER: &str = "Terminal did not answer: on that Mac, allow rApp to
 /// macOS would stop the Terminal tab script to ask whether rApp may control Terminal or System Events: the prompt
 /// is up on that Mac, and the terminal was not opened.
 pub const ASKING: &str = "macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again";
+/// [`ASKING`] for Ghostty: the prompt about controlling Ghostty is up on that Mac, and the terminal was not opened.
+pub const GHOSTTY_ASKING: &str =
+    "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again";
+/// [`NO_ANSWER`] for Ghostty: its script was cut off and no window came.
+pub const GHOSTTY_NO_ANSWER: &str = "Ghostty did not answer: on that Mac, allow rApp to control Ghostty";
+/// The user refused rApp control of Ghostty: nothing opens until it is allowed again.
+pub const GHOSTTY_DENIED: &str =
+    "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation";
+
+/// What a cut-off open of `app` says: which app did not answer.
+pub fn no_answer(app: &str) -> &'static str {
+    if app == GHOSTTY { GHOSTTY_NO_ANSWER } else { NO_ANSWER }
+}
 
 /// How [`open`] went when it did not fail.
 #[derive(Debug, PartialEq)]
@@ -171,6 +184,38 @@ fn has_desktop(env: &BTreeMap<String, String>) -> bool {
     ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| env.get(*k).is_some_and(|v| !v.is_empty()))
 }
 
+/// The macOS id of Ghostty (Linux uses the lowercase executable name in `LINUX_APPS`).
+pub const GHOSTTY: &str = "Ghostty";
+/// Ghostty's bundle identifier.
+pub const GHOSTTY_BUNDLE: &str = "com.mitchellh.ghostty";
+
+/// Ghostty 1.4 is the first with AppleScript support.
+#[cfg(unix)]
+fn ghostty_new_enough(version: &str) -> bool {
+    fn num(s: &str) -> Option<u32> {
+        let d: String = s.chars().take_while(char::is_ascii_digit).collect();
+        d.parse().ok()
+    }
+    let mut parts = version.trim().split('.');
+    match (parts.next().and_then(num), parts.next().and_then(num)) {
+        (Some(major), Some(minor)) => (major, minor) >= (1, 4),
+        _ => false,
+    }
+}
+
+/// The installed Ghostty.app, when it is new enough.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn ghostty_app() -> Option<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications/Ghostty.app")];
+    if let Some(home) = std::env::var_os("HOME") { dirs.push(Path::new(&home).join("Applications/Ghostty.app")); }
+    let app = dirs.into_iter().find(|p| p.is_dir())?;
+    let mut c = Command::new("plutil");
+    c.args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist"));
+    let out = bounded_command(&mut c, Duration::from_secs(2)).ok()?;
+    ghostty_new_enough(&String::from_utf8_lossy(&out)).then_some(app)
+}
+
 /// Known IDs are a platform allowlist, never an executable supplied by a peer.
 pub fn known(app: &str) -> bool {
     #[cfg(windows)]
@@ -178,7 +223,7 @@ pub fn known(app: &str) -> bool {
         ["Windows Terminal", "控制台窗口"].contains(&app)
     }
     #[cfg(unix)]
-    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm"].contains(&app) }
+    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
 }
 
 /// The terminal programs this machine can open a window with right now.
@@ -203,6 +248,7 @@ pub fn launchers() -> Vec<String> {
         let iterm = Command::new("open").args(["-Ra", "iTerm"])
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
+        if ghostty_app().is_some() { v.push(GHOSTTY.into()); }
         v
     }
 }
@@ -335,14 +381,30 @@ const TERMINAL_FRONT: &str = r#"on run argv
 end run
 "#;
 
+/// Bring the Ghostty terminal on the tty in item 1 to the front: `focus` raises its window and selects its tab, then
+/// Ghostty is made active. Answers `front` when it found the terminal; anything else means there is none.
+#[cfg(unix)]
+const GHOSTTY_FRONT: &str = r#"on run argv
+	set wanted to item 1 of argv
+	if not (application "Ghostty" is running) then return "none"
+	tell application "Ghostty"
+		set found to every terminal whose tty is wanted
+		if found is {} then return "none"
+		focus (item 1 of found)
+		activate
+		return "front"
+	end tell
+end run
+"#;
+
 /// Why [`front`] did not bring a tab forward.
 #[derive(Debug, PartialEq)]
 pub enum FrontRefused {
-    /// No Terminal tab is on that tty (another terminal app, or Terminal is not running).
+    /// No tab of the holder's app is on that tty (an app rapp cannot drive, or it is not running).
     NotFound,
-    /// macOS is asking whether rApp may control Terminal.
+    /// macOS is asking whether rApp may control the app (Terminal or Ghostty).
     Consent,
-    /// The user refused rApp control of Terminal (系统设置 › 隐私与安全性 › 自动化 turns it back on).
+    /// The user refused rApp control of the app (系统设置 › 隐私与安全性 › 自动化 turns it back on).
     Denied,
     /// This platform cannot bring a window forward.
     Unsupported,
@@ -359,10 +421,10 @@ impl FrontRefused {
     }
 }
 
-/// Bring the Terminal tab on `tty` to the front. A test launcher is run as `<launch_with> --front <tty>`: it
-/// succeeding means found.
+/// Bring the tab on `tty` to the front, in Ghostty when `app` (the holder's `TERM_PROGRAM`) is `ghostty`, else in
+/// Terminal. A test launcher is run as `<launch_with> --front <tty>`: it succeeding means found.
 #[cfg(unix)]
-pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
+pub fn front(tty: &str, app: Option<&str>, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
     let limit = Duration::from_secs(10);
     if let Some(p) = launch_with {
         let mut c = Command::new(p);
@@ -372,15 +434,17 @@ pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> 
     if !cfg!(target_os = "macos") {
         return Err(FrontRefused::Unsupported);
     }
-    // Asked first, about Terminal alone (the script talks to nothing else): it would only hang on the prompt, and
+    let (bundle, script) =
+        if app == Some("ghostty") { (GHOSTTY_BUNDLE, GHOSTTY_FRONT) } else { (super::consent::TERMINAL, TERMINAL_FRONT) };
+    // Asked first, about that app alone (the script talks to nothing else): it would only hang on the prompt, and
     // when the user refused, fail as if there were no such tab.
-    match super::consent::front() {
+    match super::consent::front_of(bundle) {
         super::consent::Front::Ask => return Err(FrontRefused::Consent),
         super::consent::Front::Denied => return Err(FrontRefused::Denied),
         super::consent::Front::Go => {}
     }
     let mut c = Command::new("osascript");
-    c.arg("-e").arg(TERMINAL_FRONT).arg(tty);
+    c.arg("-e").arg(script).arg(tty);
     match bounded_command(&mut c, limit) {
         Ok(out) if String::from_utf8_lossy(&out).trim() == "front" => Ok(()),
         _ => Err(FrontRefused::NotFound),
@@ -484,12 +548,103 @@ fn terminal_tab(file: &Path, source_tty: Option<&str>) -> TabOutcome {
     tab_outcome(bounded_command(&mut c, Duration::from_secs(10)))
 }
 
-/// Open `file`; a test launcher is synchronous and has no platform dependencies, and is given `source_tty` as a
-/// third argument. With `source_tty`, the new tab goes beside the tab on that tty.
+/// Ghostty has a new-tab command, so no ⌘T: run `file` (item 1) in a new tab of the window that holds the terminal
+/// on the source tty (item 2, when it is not empty), else of one that holds a terminal on a tty of the list in item 3
+/// (the ttys of the terminals rapp opened, one per line; Ghostty's `pid` is only the foreground process, so it
+/// cannot be told by process name); with neither, in a new window. The window with `file` comes to the front
+/// (`focus` raises the terminal's window; a failure there is not a failure to open). Answers `tab` or `window` once
+/// `file` runs; anything else means it did not run.
 #[cfg(unix)]
-pub fn open(app: &str, file: &Path, launch_with: Option<&Path>, source_tty: Option<&str>) -> anyhow::Result<Launched> {
+const GHOSTTY_OPEN: &str = r#"on run argv
+	set f to item 1 of argv
+	set srcTty to item 2 of argv
+	set ours to {}
+	repeat with p in paragraphs of (item 3 of argv)
+		if (contents of p) is not "" then set end of ours to (contents of p)
+	end repeat
+	set target to missing value
+	if srcTty is not "" then set target to my windowOn({srcTty})
+	if target is missing value and ours is not {} then set target to my windowOn(ours)
+	tell application "Ghostty"
+		set cfg to new surface configuration
+		set command of cfg to "/bin/sh " & quoted form of f
+		if target is not missing value then
+			set nt to new tab in target with configuration cfg
+			try
+				focus terminal 1 of nt
+			end try
+			activate
+			return "tab"
+		end if
+		set nw to new window with configuration cfg
+		try
+			focus terminal 1 of selected tab of nw
+		end try
+		activate
+		return "window"
+	end tell
+end run
+
+on windowOn(ttys)
+	tell application "Ghostty"
+		repeat with w in windows
+			repeat with tb in tabs of w
+				repeat with t in terminals of tb
+					try
+						if ttys contains (tty of t) then return contents of w
+					end try
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return missing value
+end windowOn
+"#;
+
+/// Ghostty opens a tab or a window, so either answer counts. A cut-off script may have opened one: never retried.
+#[cfg(unix)]
+fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
+    match r {
+        Ok(out) if matches!(String::from_utf8_lossy(&out).trim(), "tab" | "window") => Ok(Launched::Yes),
+        Err(CommandFailure::TimedOut) => Ok(Launched::CutOff),
+        Ok(_) | Err(CommandFailure::Failed) => Err(()),
+    }
+}
+
+#[cfg(unix)]
+fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String]) -> anyhow::Result<Launched> {
+    // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
+    // prompt, and after a refusal it could only fail.
+    match super::consent::ghostty_open() {
+        super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
+        super::consent::Open::Denied => bail!(GHOSTTY_DENIED),
+        super::consent::Open::Go => {}
+    }
+    let mut c = Command::new("osascript");
+    c.arg("-e").arg(GHOSTTY_OPEN).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
+    match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
+        Ok(l) => Ok(l),
+        Err(()) => bail!("the program that opens the window failed"),
+    }
+}
+
+/// Open `file`; a test launcher is synchronous and has no platform dependencies, and is given `source_tty` as a
+/// third argument. With `source_tty`, the new tab goes beside the tab on that tty. `rapp_ttys` are the ttys of the
+/// terminals rapp opened, for Ghostty to open beside when there is no `source_tty` (a test launcher is not given them).
+#[cfg(unix)]
+pub fn open(
+    app: &str,
+    file: &Path,
+    launch_with: Option<&Path>,
+    source_tty: Option<&str>,
+    rapp_ttys: &[String],
+) -> anyhow::Result<Launched> {
     // A new terminal goes in a tab beside the ones rapp already opened; the first one gets a window.
     // Unsure leaves the holder's own start-up wait to tell whether it started.
+    // Ghostty opens its own window when there is no tab to open beside: never `open -a`.
+    if cfg!(target_os = "macos") && launch_with.is_none() && app == GHOSTTY {
+        return ghostty_open(file, source_tty, rapp_ttys);
+    }
     if cfg!(target_os = "macos") && launch_with.is_none() && app == "Terminal" {
         // Asked first: the script would only hang on the prompt.
         if super::consent::asking() { bail!(ASKING); }
@@ -716,6 +871,45 @@ mod tests {
         assert!(status.success());
     }
 
+    #[test]
+    fn ghostty_tab_or_window_counts_and_a_cut_off_script_is_not_retried() {
+        assert_eq!(ghostty_outcome(Ok(b"tab\n".to_vec())), Ok(Launched::Yes));
+        assert_eq!(ghostty_outcome(Ok(b"window\n".to_vec())), Ok(Launched::Yes));
+        assert_eq!(ghostty_outcome(Ok(b"\n".to_vec())), Err(()));
+        assert_eq!(ghostty_outcome(Err(CommandFailure::Failed)), Err(()));
+        assert_eq!(ghostty_outcome(Err(CommandFailure::TimedOut)), Ok(Launched::CutOff));
+    }
+
+    #[test]
+    fn no_answer_names_the_app() {
+        assert_eq!(no_answer("Ghostty"), GHOSTTY_NO_ANSWER);
+        assert_eq!(no_answer("Terminal"), NO_ANSWER);
+    }
+
+    /// Compiling a script that talks to Ghostty needs its dictionary, so this checks nothing without Ghostty.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ghostty_open_script_compiles() {
+        if !Path::new("/Applications/Ghostty.app").is_dir() { return; }
+        let out = std::env::temp_dir().join(format!("rapp-ghostty-{}.scpt", std::process::id()));
+        let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(GHOSTTY_OPEN)
+            .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(status.success());
+    }
+
+    /// Like the open script: checks nothing without Ghostty.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ghostty_front_script_compiles() {
+        if !Path::new("/Applications/Ghostty.app").is_dir() { return; }
+        let out = std::env::temp_dir().join(format!("rapp-ghostty-front-{}.scpt", std::process::id()));
+        let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(GHOSTTY_FRONT)
+            .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(status.success());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn the_terminal_front_script_compiles() {
@@ -728,11 +922,39 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_cannot_front() { assert_eq!(front("/dev/pts/1", None), Err(FrontRefused::Unsupported)); }
+    fn linux_cannot_front() {
+        assert_eq!(front("/dev/pts/1", None, None), Err(FrontRefused::Unsupported));
+        assert_eq!(front("/dev/pts/1", Some("ghostty"), None), Err(FrontRefused::Unsupported));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+
+    #[test]
+    fn ghostty_needs_1_4() {
+        for v in ["1.4.0", "1.4", "1.10.2", "2.0.0", "1.4.0-dev"] { assert!(ghostty_new_enough(v), "{v}"); }
+        for v in ["1.3.1", "1.2.0", "0.9", "", "x.y"] { assert!(!ghostty_new_enough(v), "{v}"); }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ghostty_is_known_on_macos_only_by_its_mac_id() {
+        assert!(known("Ghostty"));
+        assert!(!known("ghostty"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_keeps_lowercase_ghostty() {
+        assert!(known("ghostty"));
+        assert!(!known("Ghostty"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[ignore]
+    #[test]
+    fn this_mac_lists_ghostty() { assert!(launchers().contains(&"Ghostty".into())); }
 }
 
 #[cfg(all(test, windows))]

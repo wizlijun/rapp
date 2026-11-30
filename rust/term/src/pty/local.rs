@@ -86,6 +86,9 @@ pub struct Status {
     /// The holder's window tty, like `/dev/ttys012`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tty: Option<String>,
+    /// The holder's `TERM_PROGRAM` (`ghostty`, `Apple_Terminal`, …): the app its window is in; none when unset or empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term_program: Option<String>,
     /// The Unix second of the last input; absent when there was none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub input: u64,
@@ -299,6 +302,17 @@ mod tests {
         assert_eq!(some.title.as_deref(), Some("x"));
     }
 
+    #[test]
+    fn a_status_term_program_is_optional() {
+        let base = r#"{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7"#;
+        let old: Status = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(old.term_program, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("term_program"));
+        let some: Status = serde_json::from_str(&format!(r#"{base},"term_program":"ghostty"}}"#)).unwrap();
+        assert_eq!(some.term_program.as_deref(), Some("ghostty"));
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&some).unwrap()).unwrap(), some);
+    }
+
     #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
@@ -407,6 +421,7 @@ mod tests {
                     cwd: None,
                     shell: None,
                     tty: None,
+                    term_program: None,
                     input: 0,
                     reply: false,
                 };

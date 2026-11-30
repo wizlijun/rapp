@@ -25,6 +25,7 @@ fn sample_status(name: &str, pid: u32) -> Status {
         cwd: Some("C:\\Users\\test".into()),
         shell: Some(true),
         tty: None,
+        term_program: None,
         input: 0,
         reply: true,
     }

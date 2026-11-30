@@ -3883,7 +3883,16 @@ class MainState extends ChangeNotifier {
 
   /// The host refused a new terminal because macOS is asking there whether rApp may control Terminal.
   @visibleForTesting
-  static bool isConsentAsk(String message) => message.contains('whether rApp may control Terminal');
+  static bool isConsentAsk(String message) => message.contains('whether rApp may control ');
+
+  /// The app a host's consent message names (the word after "may control " or "allow rApp to control "), as the
+  /// user sees it: 终端 for Terminal. Null when it names none.
+  @visibleForTesting
+  static String? consentApp(String message) {
+    final m = RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )([^\s:]+)').firstMatch(message);
+    final app = m?.group(1);
+    return app == 'Terminal' ? '终端' : app;
+  }
 
   /// Whether the failed terminal open [e] is macOS asking on the host (the wait card keeps that up longer).
   /// [e] is from this machine's service when the open or front ran here.
@@ -3927,10 +3936,13 @@ class MainState extends ChangeNotifier {
         StateError(:final message) => message,
         // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
         HubException(:final message) when isConsentAsk(message) =>
-          '被控 Mac 上弹出了授权框「“rApp”想要控制“终端”」：请在那台 Mac 上点「允许」（可能连着两个），点完再新建',
-        // The host's Terminal tab script was cut off and no window came: most likely macOS asking for permission.
-        HubException(:final message) when message.contains('allow rApp to control Terminal') =>
-          '被控 Mac 上的「终端」没有回应：请在那台 Mac 上看看是否弹出了「允许 rApp 控制“终端”」，点「好」后再新建',
+          '被控 Mac 上弹出了授权框「“rApp”想要控制“${consentApp(message)}”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
+        // The host's tab script was cut off and no window came: most likely macOS asking for permission.
+        HubException(:final message) when message.contains('allow rApp to control ') =>
+          '被控 Mac 上的「${consentApp(message)}」没有回应：请在那台 Mac 上看看是否弹出了「允许 rApp 控制“${consentApp(message)}”」，点「好」后再新建',
+        // macOS refused rApp control of the app.
+        HubException(:final message) when message.contains('rApp may not control ') =>
+          '被控 Mac 不允许 rApp 控制「${consentApp(message)}」：到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
         HubException(:final message) => message,
         TimeoutException() => '新建终端没有回应，请稍后再试',
         _ => '$e',
@@ -3939,17 +3951,23 @@ class MainState extends ChangeNotifier {
   // ---- this machine's text terminals (the 本机 column's 终端 card) ----
 
   /// The local consent prompt is on this screen: the words say what to click, not where.
-  static const localConsentWords = 'macOS 弹出了授权框「“rApp”想要控制“终端”」：点「允许」（可能连着两个），点完再试一次';
+  static String localConsentWords(String message) =>
+      'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端”或“Ghostty'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
+
+  /// Terminal needs two prompts (Terminal and System Events), the other apps one.
+  static String _twoPrompts(String message) => consentApp(message) == '终端' ? '（可能连着两个）' : '';
 
   /// What the hint says when a 新建 or a front of this machine's terminal failed with [e].
   static String localTermWords(Object e) => switch (e) {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
-          '没有控制「终端」的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」',
-        ServiceException() when consentError(e) => localConsentWords,
+          '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+        ServiceException(:final message) when consentError(e) => localConsentWords(message),
         // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
-        ServiceException(:final message) when message.contains('allow rApp to control Terminal') =>
-          '「终端」没有回应：看看是否弹出了授权框「“rApp”想要控制“终端”」，点「允许」后再新建',
+        ServiceException(:final message) when message.contains('allow rApp to control ') =>
+          '「${consentApp(message)}」没有回应：看看是否弹出了授权框「“rApp”想要控制“${consentApp(message)}”」，点「允许」后再新建',
+        ServiceException(:final message) when message.contains('rApp may not control ') =>
+          '不允许 rApp 控制「${consentApp(message)}」：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
         ServiceException(:final message) => message,
         _ => newTermWords(e),
       };
