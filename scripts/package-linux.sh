@@ -169,9 +169,11 @@ writing-panel draft preservation across stage/panel rebuilds, 终端-first /
 桌面-second ordering across the Devices tab, 打开应用 menu, and two fixed
 default cards per remote overview device column (`ov-default`), windowed launch
 by default (`startFullscreen: false` on new installs) and full-width layout
-cards matching session cards in the session dropdown, and
-remote macOS Ghostty / Terminal consent hints share the macOS 0.15.99 layout and
-rules.
+cards matching session cards in the session dropdown, global settings
+`语音识别` row (displaying `Whisper 本地识别`, local Whisper model status,
+on-demand `下载`/`重试`, and live download progress via `LinuxSpeechChannel`),
+and remote macOS Ghostty / Terminal consent hints share the macOS 0.15.100
+layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
