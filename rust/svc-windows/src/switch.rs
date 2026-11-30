@@ -175,7 +175,8 @@ pub fn write_switch_state(path: &Path, state: &SwitchState) -> io::Result<()> {
 /// Directories to delete under `<install>`:
 /// - `.incoming-*` staging leftovers,
 /// - incomplete `app-*` directories (not `own`),
-/// - complete `app-*` directories that are neither `own` nor `previous`.
+/// - complete `app-*` directories that are neither `own` nor `previous`, and not newer than `own`
+///   (protecting a newer complete installation if an older supervisor is accidentally started).
 ///
 /// Any other files or directories (`bin`, `current`, `switch.json`, `unins000.exe`, etc.) are never listed.
 pub fn removable(
@@ -183,6 +184,7 @@ pub fn removable(
     own: &str,
     previous: Option<&str>,
 ) -> Vec<String> {
+    let own_key = version_ok(own).then(|| version_key(own));
     let mut out = Vec::new();
     for (name, complete) in entries {
         if name.starts_with(".incoming-") {
@@ -195,6 +197,13 @@ pub fn removable(
             }
             if *complete && previous == Some(v) {
                 continue;
+            }
+            if *complete && version_ok(v) {
+                if let Some(ref ok) = own_key {
+                    if version_key(v) > *ok {
+                        continue;
+                    }
+                }
             }
             out.push(name.clone());
         }
@@ -610,6 +619,18 @@ mod tests {
         ];
         let got = removable(&entries, "0.15.2", Some("0.15.1"));
         assert_eq!(got, vec!["app-0.15.0", "app-9.9.9", ".incoming-1.0.0"]);
+    }
+
+    #[test]
+    fn removable_never_deletes_newer_complete_version() {
+        let entries = vec![
+            ("app-0.15.73".to_string(), true),
+            ("app-0.15.74".to_string(), true),
+            ("app-0.15.80".to_string(), true),
+            ("app-0.15.81".to_string(), false),
+        ];
+        let got = removable(&entries, "0.15.74", None);
+        assert_eq!(got, vec!["app-0.15.73", "app-0.15.81"]);
     }
 
     #[test]

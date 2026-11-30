@@ -195,6 +195,48 @@ void main() {
       expect(calls, ['$svcExe ctl start', '$svcExe ctl start']);
       expect(detached, ['$svcExe user']);
     });
+
+    test('windows_service_commands_follow_current_version_when_present', () {
+      final tmp = Directory.systemTemp.createTempSync('rapp-win-cur-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final sep = Platform.pathSeparator;
+      final oldDir = Directory('${tmp.path}${sep}app-0.15.74')..createSync();
+      final newDir = Directory('${tmp.path}${sep}app-0.15.80')..createSync();
+      File('${oldDir.path}${sep}rapp-service.exe').writeAsStringSync('old');
+      File('${oldDir.path}${sep}rapp-svc.exe').writeAsStringSync('old');
+      final newSvc = '${newDir.path}${sep}rapp-svc.exe';
+      File(newSvc).writeAsStringSync('new');
+      File('${tmp.path}${sep}current').writeAsStringSync('app-0.15.80');
+
+      final c = serviceCommands(
+        ServiceAction.start,
+        os: 'windows',
+        uid: 0,
+        home: tmp.path,
+        serviceExe: '${oldDir.path}${sep}rapp-service.exe',
+      );
+      expect(c.single.exe, newSvc);
+      expect(c.single.args, ['ctl', 'start']);
+    });
+
+    test('windows_service_commands_ignore_bad_or_missing_current', () {
+      final tmp = Directory.systemTemp.createTempSync('rapp-win-bad-cur-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final sep = Platform.pathSeparator;
+      final oldDir = Directory('${tmp.path}${sep}app-0.15.74')..createSync();
+      final oldSvc = '${oldDir.path}${sep}rapp-svc.exe';
+      File(oldSvc).writeAsStringSync('old');
+      File('${tmp.path}${sep}current').writeAsStringSync(r'..\evil');
+
+      final c = serviceCommands(
+        ServiceAction.start,
+        os: 'windows',
+        uid: 0,
+        home: tmp.path,
+        serviceExe: '${oldDir.path}${sep}rapp-service.exe',
+      );
+      expect(c.single.exe, oldSvc);
+    });
   });
 
   group('openFolderCommand', () {

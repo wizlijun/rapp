@@ -10,7 +10,7 @@ pub const RELEASE_PREFIX: &str = "https://github.com/wizlijun/rapp/releases/down
 pub const COMPLETE_MARK: &str = ".complete";
 
 /// Required files inside a Windows `app-<version>\` directory.
-pub const REQUIRED: [&str; 11] = [
+pub const REQUIRED: [&str; 12] = [
     "rapp-gui.exe",
     "rapp-svc.exe",
     "rapp-service.exe",
@@ -18,6 +18,7 @@ pub const REQUIRED: [&str; 11] = [
     "rapp-host.exe",
     "rapp-session.exe",
     "rapp-term.exe",
+    "rapp-center.exe",
     // Phase H adds rapp-speech.exe
     "rapp-cli.exe",
     "conpty.dll",
