@@ -17,6 +17,19 @@ pub const NO_ANSWER: &str = "Terminal did not answer: on that Mac, allow rApp to
 /// macOS would stop the Terminal tab script to ask whether rApp may control Terminal or System Events: the prompt
 /// is up on that Mac, and the terminal was not opened.
 pub const ASKING: &str = "macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again";
+/// [`ASKING`] for Ghostty: the prompt about controlling Ghostty is up on that Mac, and the terminal was not opened.
+pub const GHOSTTY_ASKING: &str =
+    "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again";
+/// [`NO_ANSWER`] for Ghostty: its script was cut off and no window came.
+pub const GHOSTTY_NO_ANSWER: &str = "Ghostty did not answer: on that Mac, allow rApp to control Ghostty";
+/// The user refused rApp control of Ghostty: nothing opens until it is allowed again.
+pub const GHOSTTY_DENIED: &str =
+    "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation";
+
+/// What a cut-off open of `app` says: which app did not answer.
+pub fn no_answer(app: &str) -> &'static str {
+    if app == GHOSTTY { GHOSTTY_NO_ANSWER } else { NO_ANSWER }
+}
 
 /// How [`open`] went when it did not fail.
 #[derive(Debug, PartialEq)]
@@ -408,11 +421,92 @@ fn terminal_tab(file: &Path, source_tty: Option<&str>) -> TabOutcome {
     tab_outcome(bounded_command(&mut c, Duration::from_secs(10)))
 }
 
+/// Ghostty has a new-tab command, so no ⌘T: run `file` (item 1) in a new tab of the window that holds the terminal
+/// on the source tty (item 2, when it is not empty), else of one that holds a terminal on a tty of the list in item 3
+/// (the ttys of the terminals rapp opened, one per line; Ghostty's `pid` is only the foreground process, so it
+/// cannot be told by process name); with neither, in a new window. Ghostty comes to the front. Answers `tab` or
+/// `window` once `file` runs; anything else means it did not run.
+const GHOSTTY_OPEN: &str = r#"on run argv
+	set f to item 1 of argv
+	set srcTty to item 2 of argv
+	set ours to {}
+	repeat with p in paragraphs of (item 3 of argv)
+		if (contents of p) is not "" then set end of ours to (contents of p)
+	end repeat
+	set target to missing value
+	if srcTty is not "" then set target to my windowOn({srcTty})
+	if target is missing value and ours is not {} then set target to my windowOn(ours)
+	tell application "Ghostty"
+		set cfg to new surface configuration
+		set command of cfg to "/bin/sh " & quoted form of f
+		if target is not missing value then
+			new tab in target with configuration cfg
+			activate
+			return "tab"
+		end if
+		new window with configuration cfg
+		activate
+		return "window"
+	end tell
+end run
+
+on windowOn(ttys)
+	tell application "Ghostty"
+		repeat with w in windows
+			repeat with tb in tabs of w
+				repeat with t in terminals of tb
+					try
+						if ttys contains (tty of t) then return contents of w
+					end try
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return missing value
+end windowOn
+"#;
+
+/// Ghostty opens a tab or a window, so either answer counts. A cut-off script may have opened one: never retried.
+fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
+    match r {
+        Ok(out) if matches!(String::from_utf8_lossy(&out).trim(), "tab" | "window") => Ok(Launched::Yes),
+        Err(CommandFailure::TimedOut) => Ok(Launched::CutOff),
+        Ok(_) | Err(CommandFailure::Failed) => Err(()),
+    }
+}
+
+fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String]) -> anyhow::Result<Launched> {
+    // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
+    // prompt, and after a refusal it could only fail.
+    match super::consent::ghostty_open() {
+        super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
+        super::consent::Open::Denied => bail!(GHOSTTY_DENIED),
+        super::consent::Open::Go => {}
+    }
+    let mut c = Command::new("osascript");
+    c.arg("-e").arg(GHOSTTY_OPEN).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
+    match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
+        Ok(l) => Ok(l),
+        Err(()) => bail!("the program that opens the window failed"),
+    }
+}
+
 /// Open `file`; a test launcher is synchronous and has no platform dependencies, and is given `source_tty` as a
-/// third argument. With `source_tty`, the new tab goes beside the tab on that tty.
-pub fn open(app: &str, file: &Path, launch_with: Option<&Path>, source_tty: Option<&str>) -> anyhow::Result<Launched> {
+/// third argument. With `source_tty`, the new tab goes beside the tab on that tty. `rapp_ttys` are the ttys of the
+/// terminals rapp opened, for Ghostty to open beside when there is no `source_tty` (a test launcher is not given them).
+pub fn open(
+    app: &str,
+    file: &Path,
+    launch_with: Option<&Path>,
+    source_tty: Option<&str>,
+    rapp_ttys: &[String],
+) -> anyhow::Result<Launched> {
     // A new terminal goes in a tab beside the ones rapp already opened; the first one gets a window.
     // Unsure leaves the holder's own start-up wait to tell whether it started.
+    // Ghostty opens its own window when there is no tab to open beside: never `open -a`.
+    if cfg!(target_os = "macos") && launch_with.is_none() && app == GHOSTTY {
+        return ghostty_open(file, source_tty, rapp_ttys);
+    }
     if cfg!(target_os = "macos") && launch_with.is_none() && app == "Terminal" {
         // Asked first: the script would only hang on the prompt.
         if super::consent::asking() { bail!(ASKING); }
@@ -577,6 +671,33 @@ mod tests {
     fn the_terminal_tab_script_compiles() {
         let out = std::env::temp_dir().join(format!("rapp-tab-{}.scpt", std::process::id()));
         let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(TERMINAL_TAB)
+            .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(status.success());
+    }
+
+    #[test]
+    fn ghostty_tab_or_window_counts_and_a_cut_off_script_is_not_retried() {
+        assert_eq!(ghostty_outcome(Ok(b"tab\n".to_vec())), Ok(Launched::Yes));
+        assert_eq!(ghostty_outcome(Ok(b"window\n".to_vec())), Ok(Launched::Yes));
+        assert_eq!(ghostty_outcome(Ok(b"\n".to_vec())), Err(()));
+        assert_eq!(ghostty_outcome(Err(CommandFailure::Failed)), Err(()));
+        assert_eq!(ghostty_outcome(Err(CommandFailure::TimedOut)), Ok(Launched::CutOff));
+    }
+
+    #[test]
+    fn no_answer_names_the_app() {
+        assert_eq!(no_answer("Ghostty"), GHOSTTY_NO_ANSWER);
+        assert_eq!(no_answer("Terminal"), NO_ANSWER);
+    }
+
+    /// Compiling a script that talks to Ghostty needs its dictionary, so this checks nothing without Ghostty.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ghostty_open_script_compiles() {
+        if !Path::new("/Applications/Ghostty.app").is_dir() { return; }
+        let out = std::env::temp_dir().join(format!("rapp-ghostty-{}.scpt", std::process::id()));
+        let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(GHOSTTY_OPEN)
             .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
         let _ = std::fs::remove_file(&out);
         assert!(status.success());

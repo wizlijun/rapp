@@ -505,6 +505,34 @@ async fn open_refuses_an_unknown_app() {
     w.stop().await;
 }
 
+/// A Ghostty window is opened through the test launcher as `<launcher> Ghostty <file>`, as any other app.
+#[tokio::test]
+async fn open_in_ghostty_goes_through_the_launcher() {
+    let dir = short_dir();
+    let script = dir.path().join("launch.sh");
+    let args = dir.path().join("args.txt");
+    let run = if cfg!(target_os = "linux") {
+        "export RAPP_TEST_COMMAND_FILE=\"$2\"\nsleep 20 | script -q -c 'exec sh \"$RAPP_TEST_COMMAND_FILE\"' /dev/null >/dev/null 2>&1 &\n"
+    } else {
+        "sleep 20 | script -q /dev/null sh \"$2\" >/dev/null 2>&1 &\n"
+    };
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n{run}", args.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let path = default_shell(&w).await;
+    let file_name = path.rsplit('/').next().unwrap().to_string();
+    let r = w.ask(json!({"op":"open","shell":path,"app":"Ghostty"})).await;
+    let st = pty::wait_status(&w.pty_dir(), &file_name).await;
+    assert_eq!(r, [json!({"id": format!("term:pty:{}", st.key.clone().unwrap())})]);
+    let got = std::fs::read_to_string(&args).unwrap();
+    let got: Vec<&str> = got.lines().collect();
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!((got[0], got[1]), ("2", "Ghostty"), "{got:?}");
+    assert!(got[2].ends_with(".command"), "{got:?}");
+    unsafe { libc::kill(st.pid as i32, libc::SIGTERM) };
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_gives_up_after_ten_seconds() {
     let w = Worker::start_with(short_dir(), None, None, Some(Path::new("/usr/bin/true"))).await;

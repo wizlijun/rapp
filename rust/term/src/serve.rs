@@ -628,7 +628,7 @@ impl Worker {
     /// Whether a window of `app` can be opened here, as `launchers` (this machine's now) says.
     fn app_ok(&self, app: &str, launchers: &[String]) -> Result<(), &'static str> {
         let test = self.opts.launch_with.is_some();
-        if !launch::known(app) && !(test && ["Terminal", "iTerm"].contains(&app)) {
+        if !launch::known(app) && !(test && ["Terminal", "iTerm", "Ghostty"].contains(&app)) {
             return Err(UNKNOWN_APP);
         }
         if !test && !launchers.iter().any(|l| l == app) {
@@ -777,7 +777,8 @@ impl Worker {
         write_private(&file, &body).map_err(|_| FAILED)?;
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep.
-        if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::START_TIMEOUT) {
+        if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
+            || e == launch::START_TIMEOUT) {
             let _ = std::fs::remove_file(&file);
         }
         res
@@ -794,13 +795,24 @@ impl Worker {
     ) -> Result<Status, String> {
         let (app, file, with) = (app.to_string(), file.to_path_buf(), self.opts.launch_with.clone());
         let tty = source_tty.map(str::to_string);
-        let started =
-            tokio::task::spawn_blocking(move || launch::open(&app, &file, with.as_deref(), tty.as_deref())).await;
+        // The ttys of the terminals rapp opened, for a new Ghostty tab to go beside (only Ghostty uses them).
+        let ours: Vec<String> = if app == launch::GHOSTTY && with.is_none() {
+            self.pty_statuses().await.into_iter().filter_map(|s| s.tty).filter(|t| !t.is_empty()).collect()
+        } else {
+            Vec::new()
+        };
+        let started = tokio::task::spawn_blocking({
+            let app = app.clone();
+            move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours)
+        })
+        .await;
         let cut_off = match started {
             Ok(Ok(l)) => l == launch::Launched::CutOff,
             Ok(Err(e)) if e.to_string() == launch::NO_DESKTOP => return Err(launch::NO_DESKTOP.into()),
             Ok(Err(e)) if e.to_string() == launch::START_TIMEOUT => return Err(launch::START_TIMEOUT.into()),
             Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
+            Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
+            Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
         let end = tokio::time::Instant::now() + OPEN_WAIT;
@@ -810,7 +822,7 @@ impl Worker {
                 return Ok(s);
             }
             if tokio::time::Instant::now() >= end {
-                return Err(if cut_off { launch::NO_ANSWER } else { NOT_STARTED }.into());
+                return Err(if cut_off { launch::no_answer(&app) } else { NOT_STARTED }.into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
