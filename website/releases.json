@@ -2,6 +2,35 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.98/latest.json",
+        "name": "latest.json",
+        "size": 913
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.98/rapp-0.15.98-android-arm64.apk",
+        "name": "rapp-0.15.98-android-arm64.apk",
+        "size": 51533294
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.98/rapp-0.15.98-macos-arm64.zip",
+        "name": "rapp-0.15.98-macos-arm64.zip",
+        "size": 27269051
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.98/rapp-0.15.98.pkg",
+        "name": "rapp-0.15.98.pkg",
+        "size": 27251942
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.98",
+    "prerelease": false,
+    "published_at": "2026-11-30T16:58:59Z",
+    "tag_name": "v0.15.98"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/SHA256SUMS",
         "name": "SHA256SUMS",
         "size": 196
