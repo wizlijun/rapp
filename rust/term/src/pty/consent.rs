@@ -36,13 +36,51 @@ pub fn front_verdict(terminal: i32) -> Front {
 
 /// [`Front`] now, putting up the Terminal prompt when macOS would ask. Off macOS [`Front::Go`].
 pub fn front() -> Front {
+    front_of(TERMINAL)
+}
+
+/// [`Front`] for the terminal app `bundle`, putting up its prompt when macOS would ask. Off macOS [`Front::Go`].
+pub fn front_of(bundle: &str) -> Front {
     #[cfg(target_os = "macos")]
     {
-        mac::front()
+        mac::front_of(bundle)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = bundle;
         Front::Go
+    }
+}
+
+/// What opening a Ghostty tab may do: the open script talks to Ghostty alone.
+#[derive(Debug, PartialEq)]
+pub enum Open {
+    Go,
+    /// macOS would ask: the prompt is put up, and the script is not run.
+    Ask,
+    /// The user refused rApp control of Ghostty (or macOS refused without asking): the script would fail.
+    Denied,
+}
+
+/// [`Open`] from macOS's answer for Ghostty. Not running (even after the start) is left to the script.
+pub fn ghostty_verdict(answer: i32) -> Open {
+    match answer {
+        WOULD_ASK => Open::Ask,
+        DENIED => Open::Denied,
+        _ => Open::Go,
+    }
+}
+
+/// [`Open`] now: starts Ghostty in the background when it is not running (macOS can only answer for a running
+/// app), and puts up its prompt when macOS would ask. Off macOS [`Open::Go`].
+pub fn ghostty_open() -> Open {
+    #[cfg(target_os = "macos")]
+    {
+        mac::ghostty_open()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Open::Go
     }
 }
 
@@ -141,8 +179,13 @@ mod mac {
 
     /// Starts System Events in the background and answers for it once it runs, waiting at most 2 s.
     fn start_events() -> i32 {
+        start_and_answer(SYSTEM_EVENTS, Duration::from_secs(2))
+    }
+
+    /// Starts `bundle` in the background and answers for it once it runs, waiting at most `wait`.
+    fn start_and_answer(bundle: &str, wait: Duration) -> i32 {
         let started = std::process::Command::new("open")
-            .args(["-g", "-j", "-b", SYSTEM_EVENTS])
+            .args(["-g", "-j", "-b", bundle])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -151,9 +194,9 @@ mod mac {
         if !started {
             return NOT_RUNNING;
         }
-        let end = Instant::now() + Duration::from_secs(2);
+        let end = Instant::now() + wait;
         loop {
-            let r = determine(SYSTEM_EVENTS, false);
+            let r = determine(bundle, false);
             if r != NOT_RUNNING || Instant::now() >= end {
                 return r;
             }
@@ -173,13 +216,38 @@ mod mac {
         !ask.is_empty() && prompt(ask)
     }
 
-    pub fn front() -> Front {
+    pub fn front_of(bundle: &str) -> Front {
         if PROMPTING.load(Ordering::SeqCst) {
             return Front::Ask;
         }
-        match front_verdict(determine(TERMINAL, false)) {
+        match front_verdict(determine(bundle, false)) {
             // macOS refused without asking: as good as no.
-            Front::Ask if !prompt(vec![TERMINAL]) => Front::Denied,
+            Front::Ask if !prompt(vec![static_bundle(bundle)]) => Front::Denied,
+            v => v,
+        }
+    }
+
+    /// `prompt` takes `'static` bundle ids; the ones asked about are the known constants.
+    fn static_bundle(bundle: &str) -> &'static str {
+        if bundle == super::super::launch::GHOSTTY_BUNDLE {
+            super::super::launch::GHOSTTY_BUNDLE
+        } else {
+            TERMINAL
+        }
+    }
+
+    pub fn ghostty_open() -> Open {
+        use super::super::launch::GHOSTTY_BUNDLE;
+        if PROMPTING.load(Ordering::SeqCst) {
+            return Open::Ask;
+        }
+        let mut answer = determine(GHOSTTY_BUNDLE, false);
+        if answer == NOT_RUNNING {
+            answer = start_and_answer(GHOSTTY_BUNDLE, Duration::from_secs(5));
+        }
+        match ghostty_verdict(answer) {
+            // macOS refused without asking: as good as no.
+            Open::Ask if !prompt(vec![GHOSTTY_BUNDLE]) => Open::Denied,
             v => v,
         }
     }
@@ -268,6 +336,15 @@ mod tests {
         assert_eq!(front_verdict(NOT_RUNNING), Front::Go);
         assert_eq!(front_verdict(WOULD_ASK), Front::Ask);
         assert_eq!(front_verdict(DENIED), Front::Denied);
+    }
+
+    #[test]
+    fn ghostty_is_asked_about_alone() {
+        assert_eq!(ghostty_verdict(0), Open::Go);
+        // Not running even after the start: the script starts it itself.
+        assert_eq!(ghostty_verdict(NOT_RUNNING), Open::Go);
+        assert_eq!(ghostty_verdict(WOULD_ASK), Open::Ask);
+        assert_eq!(ghostty_verdict(DENIED), Open::Denied);
     }
 
     #[test]
