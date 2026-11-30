@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/input_dock.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
@@ -64,6 +65,38 @@ void main() {
     }
     s.focusCellN(1);
     return s;
+  }
+
+  /// An embedding state with [apps] open on 111 as live pictures, sids 1.., each one window of [rect].
+  Future<(MainState, FakeSessionPort)> pictures(WidgetTester tester, List<String> apps,
+      {Rect rect = const Rect.fromLTWH(0, 0, 2000, 1528)}) async {
+    final port = FakeSessionPort();
+    final s = MainState(hub: hub, data: data, prefs: UiPrefs(), port: port);
+    addTearDown(s.dispose);
+    var sid = 0;
+    await tester.runAsync(() async {
+      t.onSend = (m) {
+        if (m['cmd'] == 'open') {
+          t.emit({'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'port': 5001, 'token': 'tk', 'req': m['req']});
+        }
+      };
+      for (final a in apps) {
+        s.openOrSwitch('111', a, a);
+        for (var i = 0; i < 4; i++) {
+          await flush();
+        }
+      }
+    });
+    for (var i = 0; i < apps.length; i++) {
+      port.emit(ReadyEvent(i + 1, apps[i]));
+      port.emit(WindowsEvent(i + 1, [
+        RemoteWindow(
+          id: 5 + i, parent: 0, kind: WindowKind.normal, title: 'w${5 + i}', rect: rect, titleBar: 28,
+          resizable: true, focused: true, texture: 42 + i, visible: const Rect.fromLTWH(0, 0, 1, 1),
+        ),
+      ]));
+    }
+    return (s, port);
   }
 
   Future<void> show(WidgetTester tester, MainState s, {Size size = const Size(800, 600)}) async {
@@ -150,28 +183,8 @@ void main() {
   });
 
   testStage('small scale shows the 缩小了 badge', (tester) async {
-    final port = FakeSessionPort();
-    final s = MainState(hub: hub, data: data, prefs: UiPrefs(), port: port);
-    addTearDown(s.dispose);
-    await tester.runAsync(() async {
-      t.onSend = (m) {
-        if (m['cmd'] == 'open') {
-          t.emit({'event': 'opened', 'sid': 1, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'port': 5001, 'token': 'tk', 'req': m['req']});
-        }
-      };
-      s.openOrSwitch('111', 'Safari', 'Safari');
-      for (var i = 0; i < 4; i++) {
-        await flush();
-      }
-    });
-    port.emit(const ReadyEvent(1, 'Safari'));
-    // A big window: 2000×1500 of content into a cell about 400×280.
-    port.emit(WindowsEvent(1, [
-      RemoteWindow(
-        id: 5, parent: 0, kind: WindowKind.normal, title: 'w5', rect: const Rect.fromLTWH(0, 0, 2000, 1528), titleBar: 28,
-        resizable: true, focused: true, texture: 42, visible: const Rect.fromLTWH(0, 0, 1, 1),
-      ),
-    ]));
+    // A big window: 2000×1500 of content into a cell about 400×270.
+    final (s, port) = await pictures(tester, ['Safari']);
     s.newLayout(LayoutPreset.quad);
     s.placeInCell(2, '111/Safari');
     s.focusCellN(1);
@@ -185,6 +198,82 @@ void main() {
     expect(s.layoutZoom, isTrue);
     expect(port.calls.where((c) => c.$1 == 'mouse'), isEmpty);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testStage('a picture drawn at about 0.8 has no badge', (tester) async {
+    // 480×330 of content into a cell about 398×274: about 0.83.
+    final (s, _) = await pictures(tester, ['Safari'], rect: const Rect.fromLTWH(0, 0, 480, 358));
+    s.newLayout(LayoutPreset.quad);
+    s.placeInCell(2, '111/Safari');
+    s.focusCellN(1);
+    await show(tester, s);
+    expect(find.byKey(const Key('cell-2')), findsOneWidget);
+    expect(find.text('缩小了 · 点一下看清'), findsNothing);
+  });
+
+  testStage('the input dock stands over the layout for the focus cell, and follows the focus', (tester) async {
+    final (s, _) = await pictures(tester, ['Safari', 'Notes']);
+    s.select('111/Safari');
+    s.newLayout(LayoutPreset.leftRight);
+    s.placeInCell(2, '111/Notes');
+    s.focusCellN(1);
+    await show(tester, s);
+    expect(s.currentKey, '111/Safari');
+    expect(tester.widget<InputDock>(find.byType(InputDock)).session.sid, 1);
+    // Over the stage, not inside a cell: it never changes a cell's size.
+    expect(inCell(1, find.byType(InputDock)), findsNothing);
+    // The layer over the whole stage lets a press through to the other cell, which wakes it.
+    await tester.tap(find.byKey(const Key('cell-2')));
+    await tester.pump();
+    expect(s.focusCell, 2);
+    expect(s.currentKey, '111/Notes');
+    expect(find.byType(InputDock), findsOneWidget);
+    expect(tester.widget<InputDock>(find.byType(InputDock)).session.sid, 2);
+  });
+
+  testStage('offline device cell shows 离线 · <name>', (tester) async {
+    final s = await quad(tester, apps: const ['a', 'b']);
+    await tester.runAsync(() async {
+      t.emit({'event': 'closed', 'sid': 2});
+      await flush();
+    });
+    s.probes['111'] = DeviceProbe(Lamp.offline, '离线');
+    await show(tester, s);
+    expect(inCell(2, find.text('离线 · mini')), findsOneWidget);
+    expect(inCell(2, find.text('打开左侧面板，选一个会话或到设备里打开 app')), findsNothing);
+  });
+
+  testStage('double tap on a title zooms the cell, and again zooms back out', (tester) async {
+    final s = await quad(tester);
+    await show(tester, s);
+    Future<void> doubleTap(int n) async {
+      final title = inCell(n, find.byKey(const Key('cell-title')));
+      await tester.tap(title);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(title);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await doubleTap(3);
+    expect(s.focusCell, 3);
+    expect(s.layoutZoom, isTrue);
+    expect(find.byKey(const Key('cell-1')), findsNothing);
+    expect(tester.getSize(find.byKey(const Key('cell-3'))), const Size(800, 600));
+    await doubleTap(3);
+    expect(s.layoutZoom, isFalse);
+    expect(find.byKey(const Key('cell-1')), findsOneWidget);
+    expect(s.focusCell, 3);
+  });
+
+  testStage('a single press on a title focuses the cell at once', (tester) async {
+    final s = await quad(tester);
+    await show(tester, s);
+    final g = await tester.startGesture(tester.getCenter(inCell(2, find.byKey(const Key('cell-title')))));
+    await tester.pump();
+    expect(s.focusCell, 2);
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(s.layoutZoom, isFalse);
   });
 
   testStage('empty cell shows 放一个会话', (tester) async {

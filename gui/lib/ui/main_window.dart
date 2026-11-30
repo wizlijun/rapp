@@ -409,7 +409,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   ? Overview(state: state, monitor: widget.monitor)
                                   // A loaded layout's grid; a peek (§6.5) shows on the single stage.
                                   : state.loadedLayout != null && state.peekKey == null
-                                      ? LayoutStage(state)
+                                      ? LayoutStage(state, fullscreen: _full)
                                       : Stage(state: state, fullscreen: _full),
                         ),
                         if (open)

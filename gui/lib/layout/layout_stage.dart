@@ -12,6 +12,7 @@ import '../term/term_stage.dart' show termTextStyle;
 import '../ui/controls.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
+import '../ui/stage.dart' show keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import 'cell_body.dart';
 import 'layout_geometry.dart';
@@ -20,9 +21,12 @@ import 'session_picker.dart';
 
 class LayoutStage extends StatelessWidget {
   /// [onReopen] is 「重开」 on a cell whose terminal ended; null: the button shows, disabled.
-  const LayoutStage(this.state, {super.key, this.onReopen});
+  const LayoutStage(this.state, {super.key, this.onReopen, this.fullscreen = false});
   final MainState state;
   final void Function(int n)? onReopen;
+
+  /// MainWindow's fullscreen, as [Stage] has it: the soft keyboard's lift over the stage depends on it.
+  final bool fullscreen;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -35,6 +39,12 @@ class LayoutStage extends StatelessWidget {
             final focus = state.focusCell;
             final one = state.layoutZoom || narrowStage(size);
             final rects = one ? {focus: Offset.zero & size} : cellRects(l.root, size);
+            // The input dock, offline bar, lock banner and host notice stand over the whole stage, as on the single
+            // stage, for the focus cell's session (currentKey); none of them changes a cell's size.
+            final view = CellBody.resolve(context, state, state.currentKey, fullscreen: fullscreen);
+            final overlays = stageOverlays(context,
+                state: state, rec: view.rec, rs: view.rs, term: view.term, picture: view.picture, full: view.full,
+                keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen));
             return Stack(children: [
               for (final cell in cellsOf(l.root))
                 if (rects[cell.n] case final r?)
@@ -42,8 +52,10 @@ class LayoutStage extends StatelessWidget {
                     key: ValueKey(cell.n),
                     // A stage smaller than the gaps gives negative sides.
                     rect: Rect.fromLTWH(r.left, r.top, math.max(0, r.width), math.max(0, r.height)),
-                    child: _CellView(state: state, cell: cell, focused: cell.n == focus, framed: !one, onReopen: onReopen),
+                    child: _CellView(
+                        state: state, cell: cell, focused: cell.n == focus, framed: !one, onReopen: onReopen),
                   ),
+              ...overlays,
             ]);
           });
         },
@@ -57,7 +69,8 @@ const _strip = 24.0;
 const _smallScale = .7;
 
 class _CellView extends StatelessWidget {
-  const _CellView({required this.state, required this.cell, required this.focused, required this.framed, this.onReopen});
+  const _CellView(
+      {required this.state, required this.cell, required this.focused, required this.framed, this.onReopen});
   final MainState state;
   final Cell cell;
   final bool focused;
@@ -94,6 +107,9 @@ class _CellView extends StatelessWidget {
     final Widget body;
     if (ref == null) {
       body = _gate(_Empty(onPlace: () => pickIntoCell(context, state, n)));
+    } else if (state.entryFor(ref.key) == null && state.deviceOffline(ref.device)) {
+      // Not open, and its device is away: it comes back with the device.
+      body = _gate(_Note('离线 · ${state.deviceName(ref.device)}'));
     } else if (_termEnded(state, ref)) {
       final reopen = onReopen;
       body = _gate(_Ended(onReopen: reopen == null ? null : () => reopen(n)));
@@ -188,19 +204,31 @@ class _TitleStrip extends StatelessWidget {
     final ref = cell.ref;
     final e = ref == null ? null : state.entryFor(ref.key);
     final title = e?.title ?? (ref == null ? '' : (ref.name.isNotEmpty ? ref.name : ref.bundle));
-    return GestureDetector(
-      key: const Key('cell-title'),
-      behavior: HitTestBehavior.opaque,
-      onTap: focused ? null : onWake,
+    // The press wakes the cell at once: a gesture would wait out the double tap's timeout first.
+    return Listener(
+      onPointerDown: focused ? null : (_) => onWake(),
       child: SizedBox(
         height: _strip,
         child: Row(children: [
-          const SizedBox(width: 8),
-          Text('$n', style: TextStyle(fontWeight: FontWeight.w700, color: focused ? t.accent : t.text)),
-          const SizedBox(width: 8),
           Expanded(
-            child: Text(title,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: focused ? t.text : t.muted)),
+            // The same double tap zooms the cell in and back out. Only the number and title take it, so ⋯ opens at
+            // once.
+            child: GestureDetector(
+              key: const Key('cell-title'),
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: state.toggleLayoutZoom,
+              child: Row(children: [
+                const SizedBox(width: 8),
+                Text('$n', style: TextStyle(fontWeight: FontWeight.w700, color: focused ? t.accent : t.text)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: focused ? t.text : t.muted)),
+                ),
+              ]),
+            ),
           ),
           if (e != null) ...[const SizedBox(width: 6), StatusLamp(e.lamp, size: 9)],
           Semantics(
@@ -246,6 +274,16 @@ class _Empty extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A line of text in the middle of a cell that has nothing to show.
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      Center(child: Text(text, style: TextStyle(color: RappTokens.of(context).muted)));
 }
 
 /// A cell whose terminal ended: 「已结束 · 重开」.
