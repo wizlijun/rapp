@@ -69,6 +69,16 @@ impl WinInputOps {
         self.local_fallback_count
     }
 
+    /// Sends a net-zero relative mouse nudge (`+1, 0` then `-1, 0`) to wake a sleeping monitor
+    /// or exit a screensaver without displacing the cursor or clicking any UI element.
+    pub fn wake_display() {
+        let ev = [
+            Self::mouse_input(1, 0, 0, MOUSEEVENTF_MOVE),
+            Self::mouse_input(-1, 0, 0, MOUSEEVENTF_MOVE),
+        ];
+        Self::send_batch(&ev);
+    }
+
     /// Sends `msg` via the system-mode helper, reconnecting at most once if disconnected.
     fn try_helper(&self, msg: &ToHelper) -> bool {
         let Some(ref slot) = self.helper else {
