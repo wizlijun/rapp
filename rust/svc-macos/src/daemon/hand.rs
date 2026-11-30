@@ -18,7 +18,7 @@ use tokio::io::{AsyncWriteExt, Interest};
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
 
-/// How long the hand gets to answer a `spawn`.
+/// How long the hand gets to answer a `spawn` (production `DaemonOpts::spawn_reply_timeout`).
 pub const SPAWN_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NOT_READY: &str = "login window not ready";
 const MAX_HAND_LINE: usize = 64 * 1024;
@@ -51,6 +51,21 @@ pub struct SpawnEntry {
     exit: Option<oneshot::Sender<Option<i64>>>,
 }
 
+/// Descriptors from one `recvmsg`, with the stream byte range `[from, to)` they arrived with.
+/// The hand sends each `spawned` line and its 3 fds in one `sendmsg`, so a batch belongs to the
+/// `spawned`+pid line that overlaps its range; a batch no such line claims is closed.
+struct FdBatch {
+    from: u64,
+    to: u64,
+    fds: Vec<OwnedFd>,
+}
+
+/// The batch for the line spanning `[start, end)`, if one arrived with it.
+fn take_fds(q: &mut VecDeque<FdBatch>, start: u64, end: u64) -> Option<Vec<OwnedFd>> {
+    let i = q.iter().position(|b| b.from < end && b.to > start)?;
+    q.remove(i).map(|b| b.fds)
+}
+
 fn to_hand(sh: &Shared, gen: u64, cmd: HandCmd) {
     if let Some(h) = sh.st().hand.as_ref().filter(|h| h.gen == gen) {
         let _ = h.tx.send(cmd);
@@ -78,13 +93,26 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
     };
     sh.log.line(&format!("hand {gen} registered"));
     let (rd, mut wr) = s.into_split();
-    let mut fdq: VecDeque<Vec<OwnedFd>> = VecDeque::new();
+    let mut fdq: VecDeque<FdBatch> = VecDeque::new();
+    // Stream offsets: of `buf[0]`, and of the end of everything received so far.
+    let mut consumed: u64 = 0;
+    let mut received: u64 = buf.len() as u64;
     let mut chunk = vec![0u8; 4096];
     let why = 'conn: loop {
         // Bytes that came with the register-hand line, then everything read since.
         while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = buf.drain(..=nl).collect();
-            if let Some(cmd) = hand_line(&sh, gen, &line, &mut fdq) {
+            let (start, end) = (consumed, consumed + line.len() as u64);
+            consumed = end;
+            let cmd = hand_line(&sh, gen, &line, || take_fds(&mut fdq, start, end));
+            // Batches that ended within this line and were not claimed: close them.
+            while fdq.front().is_some_and(|b| b.to <= end) {
+                drop(fdq.pop_front());
+                sh.log.line(&format!(
+                    "hand {gen}: closed descriptors sent without a spawn"
+                ));
+            }
+            if let Some(cmd) = cmd {
                 if wr.write_all(cmd.line().as_bytes()).await.is_err() {
                     break 'conn "write failed".to_string();
                 }
@@ -112,11 +140,13 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
                     Err(e) => break format!("recv: {e}"),
                     Ok((0, _)) => break "closed".into(),
                     Ok((n, fds)) => {
+                        let from = received;
+                        received += n as u64;
                         if !fds.is_empty() {
                             if fds.len() != 3 {
                                 break format!("sent {} fds, expected 3", fds.len());
                             }
-                            fdq.push_back(fds);
+                            fdq.push_back(FdBatch { from, to: received, fds });
                         }
                         buf.extend_from_slice(&chunk[..n]);
                     }
@@ -140,43 +170,41 @@ pub async fn serve_hand(sh: Arc<Shared>, mut s: UnixStream, mut buf: Vec<u8>) {
     sh.log.line(&format!("hand {gen} gone: {why}"));
 }
 
-/// Handle one line from the hand; may return a command to send back.
+/// Handle one line from the hand; may return a command to send back. `fds` hands out the
+/// descriptors that came with this line (only a `spawned` + pid line asks for them).
 fn hand_line(
     sh: &Shared,
     gen: u64,
     line: &[u8],
-    fdq: &mut VecDeque<Vec<OwnedFd>>,
+    fds: impl FnOnce() -> Option<Vec<OwnedFd>>,
 ) -> Option<HandCmd> {
     let Ok(v) = serde_json::from_slice::<Value>(line) else {
         sh.log.line(&format!("hand {gen}: unreadable line"));
         return None;
     };
     if let Some(id) = v.get("spawned").and_then(Value::as_u64) {
-        let result: SpawnResult = match (v.get("pid").and_then(Value::as_i64), v.get("error")) {
-            (Some(pid), _) => match fdq.pop_front() {
-                Some(fds) => Ok((pid as i32, fds)),
-                None => Err("hand sent no descriptors".into()),
-            },
-            (None, Some(e)) => Err(e.as_str().unwrap_or("spawn failed").to_string()),
-            (None, None) => Err("bad hand reply".into()),
-        };
+        // `kill`: the hand says it started a host we cannot hand over, so end it.
+        let (result, kill): (SpawnResult, bool) =
+            match (v.get("pid").and_then(Value::as_i64), v.get("error")) {
+                (Some(pid), _) => match (i32::try_from(pid), fds()) {
+                    (Ok(pid), Some(fds)) if pid > 0 => (Ok((pid, fds)), false),
+                    (Ok(_), None) => (Err("hand sent no descriptors".into()), true),
+                    _ => (Err("hand sent a bad pid".into()), true),
+                },
+                (None, Some(e)) => (Err(e.as_str().unwrap_or("spawn failed").to_string()), false),
+                (None, None) => (Err("bad hand reply".into()), false),
+            };
+        let started = result.is_ok();
         let reply = sh
             .st()
             .spawns
             .get_mut(&id)
             .filter(|e| e.gen == gen)
             .and_then(|e| e.reply.take());
-        return match reply {
-            Some(r) => {
-                if let Err(Ok((_, _fds))) = r.send(result) {
-                    // The requester just gave up; the fds close here.
-                    return Some(HandCmd::Kill { id });
-                }
-                None
-            }
-            // Unknown or timed-out id: close the fds and end whatever the hand started.
-            None => result.ok().map(|_| HandCmd::Kill { id }),
-        };
+        // Not delivered (unknown or timed-out id, or the requester just gave up): the fds
+        // close here and whatever the hand started must end.
+        let delivered = reply.is_some_and(|r| r.send(result).is_ok());
+        return (kill || (started && !delivered)).then_some(HandCmd::Kill { id });
     }
     if let Some(id) = v.get("exited").and_then(Value::as_u64) {
         let code = v.get("code").and_then(Value::as_i64);
@@ -248,7 +276,7 @@ pub async fn serve_spawn(sh: Arc<Shared>, mut s: UnixStream, args: Vec<String>) 
     let _entry = EntryGuard(&sh, id);
     sh.log.line(&format!("spawn {id} sent to hand {gen}"));
 
-    let (pid, fds) = match tokio::time::timeout(SPAWN_REPLY_TIMEOUT, reply_rx).await {
+    let (pid, fds) = match tokio::time::timeout(sh.opts.spawn_reply_timeout, reply_rx).await {
         Ok(Ok(Ok(x))) => x,
         Ok(Ok(Err(e))) => {
             sh.log.line(&format!("spawn {id} failed in the hand: {e}"));

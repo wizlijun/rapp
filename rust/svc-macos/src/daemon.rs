@@ -47,6 +47,8 @@ pub struct DaemonOpts {
     pub backoff_first: Duration,
     /// SIGTERM → SIGKILL when stopping prelogin (production 2 s).
     pub stop_grace: Duration,
+    /// How long the hand gets to answer a `spawn` (production 10 s).
+    pub spawn_reply_timeout: Duration,
 }
 
 impl DaemonOpts {
@@ -63,6 +65,7 @@ impl DaemonOpts {
             spawn_auth: SpawnAuth::PreloginPid,
             backoff_first: paths::BACKOFF_FIRST,
             stop_grace: Duration::from_secs(2),
+            spawn_reply_timeout: hand::SPAWN_REPLY_TIMEOUT,
         }
     }
 }
@@ -107,7 +110,26 @@ impl Shared {
     }
 }
 
+/// Run until SIGTERM or SIGINT, then stop the prelogin child and return `Ok`.
 pub async fn run(opts: DaemonOpts) -> anyhow::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    // Install the handlers before anything else so an early SIGTERM is not fatal.
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    run_until(opts, async move {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+    })
+    .await
+}
+
+/// Run until `shutdown` completes; then stop (and reap) the prelogin child and remove the socket.
+pub async fn run_until(
+    opts: DaemonOpts,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> anyhow::Result<()> {
     let log = Log::new(&opts.log_dir);
     log.line(&format!(
         "rapp-daemon {} starting, socket {}",
@@ -131,10 +153,25 @@ pub async fn run(opts: DaemonOpts) -> anyhow::Result<()> {
         wake: Arc::new(Notify::new()),
         log,
     });
-    tokio::select! {
-        () = watch::main_loop(sh.clone()) => Ok(()),
-        r = accept_loop(sh, listener) => r,
-    }
+    let serving = async {
+        // Know the owner before answering anyone: auth reads it. Clients wait in the backlog.
+        let first = watch::tick(&sh).await;
+        tokio::select! {
+            () = watch::main_loop(sh.clone(), first) => Ok(()),
+            r = accept_loop(sh.clone(), listener) => r,
+        }
+    };
+    let r = tokio::select! {
+        r = serving => r,
+        () = shutdown => {
+            sh.log.line("shutting down");
+            Ok(())
+        }
+    };
+    watch::stop_for_shutdown(&sh).await;
+    let _ = std::fs::remove_file(&sh.opts.sock);
+    sh.log.line("stopped");
+    r
 }
 
 fn bind(sock: &Path) -> anyhow::Result<UnixListener> {

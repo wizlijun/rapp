@@ -10,6 +10,9 @@ use tokio::sync::{mpsc, watch, Notify};
 /// A child that ran this long counts as healthy: the next crash starts the backoff over.
 pub const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(60);
 
+/// After SIGKILL, give up waiting for the reap after this long (the caller holds the supervisor).
+pub const KILL_WAIT: Duration = Duration::from_secs(5);
+
 /// What to launch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
@@ -85,12 +88,16 @@ impl Child {
                 tokio::select! {
                     st = child.wait() => break st,
                     sig = sig_rx.recv() => {
-                        // A dropped handle means nobody supervises this child any more.
-                        let sig = sig.unwrap_or(libc::SIGKILL);
+                        // A dropped handle means nobody supervises this child any more:
+                        // kill it once and wait for the reap (the channel stays closed).
+                        let last = sig.is_none();
                         // `id()` is Some only while the child is not reaped, so the pid is ours.
                         if let Some(pid) = child.id() {
                             // SAFETY: kill(2) on our own unreaped child; no memory involved.
-                            unsafe { libc::kill(pid as libc::pid_t, sig) };
+                            unsafe { libc::kill(pid as libc::pid_t, sig.unwrap_or(libc::SIGKILL)) };
+                        }
+                        if last {
+                            break child.wait().await;
                         }
                     }
                 }
@@ -128,7 +135,8 @@ impl Child {
         self.done.borrow().clone()
     }
 
-    /// SIGTERM, then SIGKILL after `grace`; returns once the process is reaped.
+    /// SIGTERM, then SIGKILL after `grace`; returns once the process is reaped, or after
+    /// `KILL_WAIT` more if even SIGKILL does not end it.
     pub async fn stop(mut self, grace: Duration) -> String {
         if let Some(d) = self.exited() {
             return d;
@@ -138,9 +146,10 @@ impl Child {
             return d.clone().unwrap_or_default();
         }
         let _ = self.sig.send(libc::SIGKILL);
-        match self.done.wait_for(Option::is_some).await {
-            Ok(d) => d.clone().unwrap_or_default(),
-            Err(_) => "gone".into(),
+        match tokio::time::timeout(KILL_WAIT, self.done.wait_for(Option::is_some)).await {
+            Ok(Ok(d)) => d.clone().unwrap_or_default(),
+            Ok(Err(_)) => "gone".into(),
+            Err(_) => format!("still running {KILL_WAIT:?} after SIGKILL; gave up waiting"),
         }
     }
 }
@@ -236,6 +245,30 @@ mod tests {
         let how = c.stop(Duration::from_millis(200)).await;
         assert!(t.elapsed() >= Duration::from_millis(200), "{how}");
         assert!(how.contains("signal"), "{how}");
+        // SAFETY: signal 0 only checks for existence.
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
+    }
+
+    #[tokio::test]
+    async fn dropped_handle_kills_and_reaps() {
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("sleepy.sh");
+        std::fs::write(&exe, "#!/bin/sh\nexec sleep 3600\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = Spec {
+            exe,
+            occupied: false,
+            data_root: d.path().into(),
+            log_dir: d.path().join("logs"),
+        };
+        let exited = Arc::new(Notify::new());
+        let c = Child::start(&spec, exited.clone()).unwrap();
+        let pid = c.pid();
+        drop(c);
+        tokio::time::timeout(Duration::from_secs(5), exited.notified())
+            .await
+            .expect("dropped child never reaped");
         // SAFETY: signal 0 only checks for existence.
         assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
     }

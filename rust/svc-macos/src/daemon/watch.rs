@@ -79,18 +79,19 @@ fn gather(sys: &dyn System, owner_file: &Path, skip_session: bool) -> Inputs {
     }
 }
 
-pub(super) async fn main_loop(sh: Arc<Shared>) {
+/// Keep ticking; `next` is when the tick that ran before this loop wants to look again.
+pub(super) async fn main_loop(sh: Arc<Shared>, mut next: Instant) {
     loop {
-        let next = tick(&sh).await;
         tokio::select! {
             () = tokio::time::sleep_until(next.into()) => {}
             () = sh.wake.notified() => {}
         }
+        next = tick(&sh).await;
     }
 }
 
 /// One pass: read the world, decide, make the prelogin child match. Returns when to look again.
-async fn tick(sh: &Arc<Shared>) -> Instant {
+pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     let sys = sh.opts.sys.clone();
     let owner_file = sh.opts.owner_file.clone();
     let online_now = sh.st().hello_conns > 0;
@@ -175,12 +176,8 @@ async fn tick(sh: &Arc<Shared>) -> Instant {
                 log_dir: sh.opts.log_dir.clone(),
             };
             if sup.child.as_ref().is_some_and(|c| *c.spec() != spec) {
-                let c = sup.child.take().expect("checked");
-                sh.log.line(&format!(
-                    "prelogin pid {} restarting with new settings (occupied={occupied})",
-                    c.pid()
-                ));
-                c.stop(sh.opts.stop_grace).await;
+                let why = format!("restarting with new settings (occupied={occupied})");
+                stop_child(sh, &mut sup, &why).await;
                 sup.next_start = None;
             }
             if sup.child.is_none() && sup.next_start.is_none_or(|t| now >= t) {
@@ -225,6 +222,13 @@ pub(super) async fn stop_for_owner(sh: &Shared) {
     stop_child(sh, &mut sup, "owner service said hello").await;
     sup.next_start = None;
     sup.backoff.reset();
+}
+
+/// The daemon is exiting: stop (and reap) prelogin; nothing restarts it, the loop is gone.
+pub(super) async fn stop_for_shutdown(sh: &Shared) {
+    let mut sup = sh.sup.lock().await;
+    stop_child(sh, &mut sup, "daemon shutting down").await;
+    sup.next_start = None;
 }
 
 async fn stop_child(sh: &Shared, sup: &mut Sup, why: &str) {
