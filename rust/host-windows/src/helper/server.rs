@@ -58,6 +58,48 @@ use crate::win::input::WinInputOps;
 use crate::win::windows::{bring_to_front, close_window, move_window_to, resize_window};
 
 const DESKTOP_GENERIC_ALL: u32 = 0x1000_0000;
+const MAC_KEY_A: u16 = 0x00;
+const MAC_KEY_SPACE: u16 = 0x31;
+const MAC_KEY_BACKSPACE: u16 = 0x33;
+const MAC_KEY_LCTRL: u16 = 0x3B;
+
+/// Dismisses the Windows 11 / Server 2022 lock-screen curtain (`LockApp.exe`) and prepares a
+/// clean, focused password/PIN field in `LogonUI.exe` before password injection:
+/// 1. Wakes a sleeping display with a net-zero mouse nudge.
+/// 2. Taps `Space` — unlike bare modifier keys (`Left Shift`), `Space` reliably lifts the
+///    Windows 11 lock-screen curtain (and also dismisses an "Incorrect password -> OK" dialog).
+/// 3. Waits for the curtain animation to finish and `LogonUI` to focus the credential box.
+/// 4. Sends `Ctrl+A` then `Backspace` so if the credential box was ALREADY focused (making
+///    `Space` type a space character, or leaving prior partial text), the box is completely
+///    cleared before `ToHelper::Text` arrives.
+fn wake_lock_screen(
+    mut follow_desktop: impl FnMut(),
+    mut wake_display: impl FnMut(),
+    mut key: impl FnMut(u16, u64, bool),
+    mut sleep: impl FnMut(Duration),
+) {
+    follow_desktop();
+    wake_display();
+    sleep(Duration::from_millis(80));
+    follow_desktop();
+
+    // Lift the Windows 11 lock-screen curtain (or press a focused error OK button).
+    key(MAC_KEY_SPACE, 0, true);
+    key(MAC_KEY_SPACE, 0, false);
+
+    // Wait for curtain slide-up + LogonUI credential focus (overlaps host-core's 1.0s WAKE_WAIT).
+    sleep(Duration::from_millis(650));
+    follow_desktop();
+
+    // Clear the credential field in case it was already revealed and received the Space above.
+    key(MAC_KEY_LCTRL, 0, true);
+    key(MAC_KEY_A, crate::keymap::FLAG_CTRL, true);
+    key(MAC_KEY_A, crate::keymap::FLAG_CTRL, false);
+    key(MAC_KEY_LCTRL, 0, false);
+    key(MAC_KEY_BACKSPACE, 0, true);
+    key(MAC_KEY_BACKSPACE, 0, false);
+    sleep(Duration::from_millis(120));
+}
 
 fn wide_null(s: &OsStr) -> io::Result<Vec<u16>> {
     let mut w: Vec<u16> = s.encode_wide().collect();
@@ -593,10 +635,14 @@ pub fn run_with_feed(
                             input.release(&keys, &btns);
                         }
                         ToHelper::Wake => {
-                            let _ = follow_input_desktop();
-                            // Tap Left Shift up/down (harmless on lock screen) to reveal password box.
-                            input.key(0x38, 0, true);
-                            input.key(0x38, 0, false);
+                            wake_lock_screen(
+                                || {
+                                    let _ = follow_input_desktop();
+                                },
+                                WinInputOps::wake_display,
+                                |code, flags, down| input.key(code, flags, down),
+                                thread::sleep,
+                            );
                         }
                         ToHelper::Window { hwnd, op } => {
                             let _ = follow_input_desktop();
@@ -754,4 +800,42 @@ pub fn run_secure_helper(args: &[String]) -> i32 {
     };
     let log = Log::file(&system_log_dir(), "helper.log");
     run_with_feed(&pipe_name, require_system, Box::new(DdaFeed::new()), log)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_lock_screen_dismisses_curtain_and_clears_field() {
+        let events = std::cell::RefCell::new(Vec::<String>::new());
+        wake_lock_screen(
+            || events.borrow_mut().push("desktop".into()),
+            || events.borrow_mut().push("wake_display".into()),
+            |code, flags, down| {
+                events.borrow_mut().push(format!("key:{code:#x}:{flags:#x}:{down}"));
+            },
+            |d| events.borrow_mut().push(format!("sleep:{}", d.as_millis())),
+        );
+        assert_eq!(
+            events.into_inner(),
+            vec![
+                "desktop",
+                "wake_display",
+                "sleep:80",
+                "desktop",
+                "key:0x31:0x0:true",
+                "key:0x31:0x0:false",
+                "sleep:650",
+                "desktop",
+                "key:0x3b:0x0:true",
+                "key:0x0:0x40000:true",
+                "key:0x0:0x40000:false",
+                "key:0x3b:0x0:false",
+                "key:0x33:0x0:true",
+                "key:0x33:0x0:false",
+                "sleep:120",
+            ]
+        );
+    }
 }
