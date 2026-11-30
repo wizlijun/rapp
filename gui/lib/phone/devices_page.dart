@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import '../ui/add_device_form.dart';
 import '../ui/device_os.dart';
 import '../ui/lamp.dart';
+import '../ui/lifecycle.dart' show disconnectWord, needsPassword;
 import '../ui/main_state.dart';
 import '../ui/no_lock_card.dart';
 import '../ui/os_mark.dart';
+import '../ui/password_prompt.dart' show enterDevicePassword;
 import '../ui/term_restore_dialog.dart' show showTermRestore;
 import '../ui/overview_model.dart';
 import '../ui/session_block.dart';
@@ -106,6 +108,20 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ]),
               ),
+              if (c.offline && needsPassword(state.probes[c.id]?.error))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(disconnectWord(state.probes[c.id]?.error),
+                        key: Key('phone-device-reason-${c.id}'), style: style?.copyWith(color: t.muted)),
+                    const SizedBox(height: 8),
+                    PhoneButton(
+                      key: const Key('enter-password'),
+                      label: '输入密码',
+                      onPressed: enterDevicePassword(context, state, c.id!),
+                    ),
+                  ]),
+                ),
               NoLockCard(
                 id: c.id!,
                 load: state.columnLoad(c.id, offline: c.offline),

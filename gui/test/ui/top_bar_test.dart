@@ -887,6 +887,32 @@ void main() {
         .widget<StatusLamp>(find.descendant(of: find.byKey(const Key('needs-you')), matching: find.byType(StatusLamp)))
         .kind;
 
+    testWidgets('a list card that dropped for the password asks for it; another just switches', (tester) async {
+      await tester.pumpWidget(wrap(ebar()));
+      await openApp(tester, 'a1');
+      await openApp(tester, 'a2');
+      port.emit(DisconnectedEvent(1, 'password required'));
+      port.emit(DisconnectedEvent(2, 'host says: a2 quit'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('switch-111/a2')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(es.currentKey, '111/a2');
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('switch-111/a1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(es.currentKey, '111/a1');
+      expect(es.corner, isNull);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const Key('device-password')), findsOneWidget);
+    });
+
     testWidgets('needs-you shows lamp and count', (tester) async {
       await tester.pumpWidget(wrap(ebar()));
       expect(find.byKey(const Key('needs-count')), findsNothing);

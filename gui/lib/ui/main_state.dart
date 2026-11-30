@@ -109,7 +109,7 @@ enum NeedKind { session, device, terminal, app, resource }
 /// item). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
-      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord});
+      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord, this.password = false});
   final String reconnectWord;
   final String? device, title;
 
@@ -118,6 +118,9 @@ class NeedItem {
 
   /// Why it cannot be followed (设备离线 / 已断开); null when it can. A grey row is counted but does nothing.
   final String? greyWord;
+
+  /// A device need whose device turned this one away for its password: 「输入密码」 follows it.
+  final bool password;
   final NeedKind kind;
   final String target;
   final String text;
@@ -1768,8 +1771,8 @@ class MainState extends ChangeNotifier {
               reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}')),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
-          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} 离线', _offlineSince[h.id]!,
-              at: _firstSeen('dev\n${h.id}')),
+          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} ${_wantsPassword(h.id) ? '需要密码' : '离线'}',
+              _offlineSince[h.id]!, at: _firstSeen('dev\n${h.id}'), password: _wantsPassword(h.id)),
       // A device that dropped keeps its last list; its terminals cannot be opened, so they are not asks.
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
@@ -1821,6 +1824,9 @@ class MainState extends ChangeNotifier {
   int get needCount => needs.length;
 
   /// The result of a probe or a presence event, for the lamp and the needs.
+  /// Offline because it wants its password (需要密码 / 密码不对 / 对方改了密码).
+  bool _wantsPassword(String id) => needsPassword(probes[id]?.error);
+
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
     final old = probes[id];
     if (online) {

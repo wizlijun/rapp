@@ -1,9 +1,28 @@
 // 「输入 X 的密码」: the one dialog every 「输入密码」 button opens (device-password spec §5.6).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'controls.dart';
-import 'lifecycle.dart' show disconnectWord;
+import 'lifecycle.dart' show SessionRecord, disconnectWord, needsPassword;
+import 'main_state.dart';
 import 'secure_text_field.dart';
+
+/// 「输入密码」 for device [id] while its last refusal was about the password; null otherwise (or without the hub).
+/// Logging in reads the device again.
+VoidCallback? enterDevicePassword(BuildContext context, MainState state, String id) {
+  if (!needsPassword(state.probes[id]?.error) || !state.hubUsable) return null;
+  return () => askDevicePassword(context, device: state.deviceName(id), login: (pw) => state.loginDevice(id, pw));
+}
+
+/// 「输入密码」 for a disconnected session whose device wants its password; null otherwise. Logging in reconnects.
+VoidCallback? enterPasswordFor(BuildContext context, MainState state, SessionRecord rec) {
+  if (!needsPassword(rec.reason) || !state.hubUsable) return null;
+  return () => askDevicePassword(context, device: state.deviceName(rec.id), login: (pw) async {
+        await state.loginDevice(rec.id, pw);
+        unawaited(state.reconnect(rec.key));
+      });
+}
 
 /// Asks for [device]'s password and hands it to [login]. A refusal keeps the dialog open with its words
 /// (「密码不对」); success closes it. An empty password is never sent.

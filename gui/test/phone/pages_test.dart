@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/session_port.dart' show DisconnectedEvent;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/devices_page.dart';
@@ -11,6 +12,7 @@ import 'package:rapp/phone/sheet.dart';
 import 'package:rapp/ui/add_device_form.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/session_block.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -55,6 +57,8 @@ void main() {
         });
       } else if (m['cmd'] == 'apps') {
         t.emit({'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': []});
+      } else if (m['cmd'] == 'login_host') {
+        t.emit({'event': 'logged_in', 'req': m['req'], 'id': m['id'], 'name': 'mini'});
       } else if (m['cmd'] == 'open') {
         if (holdOpen) {
           held = m;
@@ -248,6 +252,79 @@ void main() {
         await land(tester);
         expect(nav.now, PhoneView.session);
         expect(s.currentKey, 'm1/term:pty:new');
+      });
+
+      Future<void> pumpAll(WidgetTester tester) async {
+        await tester.runAsync(() async {
+          for (var i = 0; i < 4; i++) {
+            await flush();
+          }
+        });
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('a device that wants its password says so and offers 输入密码', (tester) async {
+        size(tester);
+        await boot(tester);
+        t.emit({'event': 'presence', 'id': 'm1', 'online': true});
+        t.emit({'event': 'presence', 'id': 'm1', 'online': false, 'error': 'password required'});
+        t.emit({'event': 'presence', 'id': 'm2', 'online': true});
+        t.emit({'event': 'presence', 'id': 'm2', 'online': false, 'error': 'connect timed out'});
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await pumpAll(tester);
+        expect(find.text('需要密码'), findsOneWidget);
+        // A device that is just offline has neither.
+        expect(find.byKey(const Key('enter-password')), findsOneWidget);
+        expect(find.text('连接超时'), findsNothing);
+        await tester.tap(find.byKey(const Key('enter-password')));
+        await tester.pumpAndSettle();
+        expect(find.text('输入 mini 的密码'), findsOneWidget);
+        await tester.enterText(find.byKey(const Key('device-password')), 'right');
+        await tester.pump();
+        await tester.tap(find.text('确定'));
+        await pumpAll(tester);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(t.sent.where((m) => m['cmd'] == 'login_host').map((m) => (m['id'], m['password'])), [('m1', 'right')]);
+        expect(s.probes['m1']!.lamp, Lamp.active);
+        expect(find.byKey(const Key('enter-password')), findsNothing);
+        expect(find.text('需要密码'), findsNothing);
+      });
+
+      testWidgets('tapping a card that dropped for the password opens 输入密码', (tester) async {
+        size(tester);
+        await boot(tester, apps: ['m1/a', 'm2/b']);
+        port.emit(DisconnectedEvent(1, 'password required'));
+        port.emit(DisconnectedEvent(2, 'host says: b quit'));
+        await tester.pumpWidget(app(th, DevicesPage(state: s, nav: nav)));
+        await tester.pump();
+        expect(find.textContaining('已断开：需要密码'), findsOneWidget);
+        // Any other drop: the tap only switches, as before.
+        await tester.tap(find.byKey(const Key('block-m2/b')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(s.currentKey, 'm2/b');
+
+        await tester.tap(find.byKey(const Key('block-m1/a')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(s.currentKey, 'm1/a');
+        expect(nav.now, PhoneView.session);
+        expect(find.text('输入 mini 的密码'), findsOneWidget);
+        await tester.enterText(find.byKey(const Key('device-password')), 'right');
+        await tester.pump();
+        await tester.tap(find.text('确定'));
+        await tester.runAsync(() async {
+          for (var i = 0; i < 6; i++) {
+            await flush();
+          }
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(t.sent.where((m) => m['cmd'] == 'login_host').map((m) => m['id']), ['m1']);
+        // Logging in reconnects the session.
+        expect(t.sent.where((m) => m['cmd'] == 'open' && m['id'] == 'm1').length, 2);
       });
 
       testWidgets('add device expands the form', (tester) async {

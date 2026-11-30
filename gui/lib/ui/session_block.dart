@@ -9,6 +9,7 @@ import 'controls.dart' show DashedOutline, RappButton, RappMenuItem, menuAt, sho
 import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
+import 'password_prompt.dart' show enterPasswordFor;
 import 'session_model.dart';
 import '../term/term_id.dart' show isTermApp, termKindWord;
 import 'term_status.dart' show programWord;
@@ -400,6 +401,9 @@ class SessionBlock extends StatelessWidget {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _program == null;
     final canAct = standby == null || (state.hubUsable && !state.deviceOffline(entry.id));
+    // Dropped because the device wants its password (需要密码 on the second line): the tap asks for it as well.
+    final rec = standby == null && entry.lamp == Lamp.disconnected ? state.recordFor(entry.key) : null;
+    final askPassword = rec == null ? null : enterPasswordFor(context, state, rec);
     void onTap() {
       if (standby != null) {
         state.openStandby(entry);
@@ -407,6 +411,7 @@ class SessionBlock extends StatelessWidget {
         state.select(entry.key);
       }
       this.onTap?.call();
+      askPassword?.call();
     }
 
     final verb = switch (standby) {
