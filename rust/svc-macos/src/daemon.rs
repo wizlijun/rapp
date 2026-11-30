@@ -12,6 +12,7 @@ use crate::owner::Owner;
 use crate::paths;
 use crate::peer::peer_of;
 use crate::proto::{decode_line, encode_line, Request, Response};
+use crate::update::{auto_update_on, Checked, Updater};
 use hand::{HandSlot, SpawnEntry};
 use log::Log;
 use serde_json::{json, Value};
@@ -49,6 +50,16 @@ pub struct DaemonOpts {
     pub stop_grace: Duration,
     /// How long the hand gets to answer a `spawn` (production 10 s).
     pub spawn_reply_timeout: Duration,
+    /// The installed app that updates replace (production `/Applications/rapp.app`).
+    pub app: PathBuf,
+    /// Holds `update-url` and `previous/` (production `/Library/Application Support/rapp`).
+    pub support_dir: PathBuf,
+    /// Downloads and unpacked versions (production `/Library/Caches/rapp/update`).
+    pub cache_dir: PathBuf,
+    /// Every external program the update runs.
+    pub runner: Arc<dyn rapp_update::runner::Runner>,
+    /// How often the no-login update check runs (production 1 h).
+    pub update_tick: Duration,
 }
 
 impl DaemonOpts {
@@ -66,6 +77,11 @@ impl DaemonOpts {
             backoff_first: paths::BACKOFF_FIRST,
             stop_grace: Duration::from_secs(2),
             spawn_reply_timeout: hand::SPAWN_REPLY_TIMEOUT,
+            app: PathBuf::from(paths::APP),
+            support_dir: PathBuf::from(paths::SUPPORT_DIR),
+            cache_dir: PathBuf::from(paths::CACHE_DIR),
+            runner: Arc::new(rapp_update::SystemRunner),
+            update_tick: Duration::from_secs(3600),
         }
     }
 }
@@ -84,6 +100,8 @@ struct State {
     next_hand_gen: u64,
     spawns: HashMap<u64, SpawnEntry>,
     next_spawn: u64,
+    /// The last tick wanted prelogin (nobody logged in): the hourly update check may run.
+    want_prelogin: bool,
 }
 
 struct Shared {
@@ -92,6 +110,9 @@ struct Shared {
     sup: tokio::sync::Mutex<Sup>,
     wake: Arc<Notify>,
     log: Log,
+    up: Arc<Updater>,
+    /// An update was swapped in: `run_until` returns so launchd starts the new daemon.
+    restart: Notify,
 }
 
 impl Shared {
@@ -143,7 +164,15 @@ pub async fn run_until(
             return Err(e);
         }
     };
+    let up = Arc::new(Updater::new(
+        opts.app.clone(),
+        opts.support_dir.clone(),
+        opts.cache_dir.clone(),
+        opts.runner.clone(),
+    ));
     let sh = Arc::new(Shared {
+        up,
+        restart: Notify::new(),
         sup: tokio::sync::Mutex::new(Sup::new(opts.backoff_first)),
         opts,
         st: Mutex::new(State {
@@ -159,10 +188,15 @@ pub async fn run_until(
         tokio::select! {
             () = watch::main_loop(sh.clone(), first) => Ok(()),
             r = accept_loop(sh.clone(), listener) => r,
+            () = update_loop(sh.clone()) => Ok(()),
         }
     };
     let r = tokio::select! {
         r = serving => r,
+        () = sh.restart.notified() => {
+            sh.log.line("restarting after update");
+            Ok(())
+        }
         () = shutdown => {
             sh.log.line("shutting down");
             Ok(())
@@ -303,21 +337,31 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
     }
     match req {
         Request::Status => {
-            let _ = write_line(&mut s, &status(&sh)).await;
+            let _ = write_line(&mut s, &status(&sh).await).await;
         }
         Request::Hello => hello(&sh, s).await,
         Request::RegisterHand => hand::serve_hand(sh, s, rest).await,
         Request::SpawnHost { args } => hand::serve_spawn(sh, s, args).await,
-        Request::FetchUpdate { .. }
-        | Request::ApplyUpdate { .. }
-        | Request::Rollback
-        | Request::SetOwner { .. } => {
+        Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
+        Request::ApplyUpdate { version } => swap(&sh, &mut s, Some(version)).await,
+        Request::Rollback => swap(&sh, &mut s, None).await,
+        Request::SetOwner { .. } => {
             let _ = write_line(&mut s, &Response::err("not supported yet")).await;
         }
     }
 }
 
-fn status(sh: &Shared) -> Response {
+async fn status(sh: &Shared) -> Response {
+    let up = sh.up.clone();
+    let fields = tokio::task::spawn_blocking(move || up.status_fields())
+        .await
+        .unwrap_or_default();
+    let mut r = status_base(sh);
+    r.extra.extend(fields);
+    r
+}
+
+fn status_base(sh: &Shared) -> Response {
     let st = sh.st();
     let owner = st
         .owner
@@ -341,6 +385,104 @@ fn status(sh: &Shared) -> Response {
         )
         .with("hand", Value::from(st.hand.is_some()))
         .with("owner_online", Value::from(st.hello_conns > 0))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Updates (design §8)
+// ---------------------------------------------------------------------------------------------
+
+/// Answers at once; the download and checks run in the background, progress shows in `status`.
+async fn fetch_update(sh: &Arc<Shared>, s: &mut UnixStream, version: String) {
+    match sh.up.start_fetch(&version) {
+        Ok(start) => {
+            let _ = write_line(s, &Response::ok()).await;
+            if start {
+                let sh = sh.clone();
+                tokio::task::spawn_blocking(move || match sh.up.run_fetch(&version) {
+                    Ok(()) => sh
+                        .log
+                        .line(&format!("update {version} downloaded and verified")),
+                    Err(e) => sh.log.line(&format!("update {version} fetch failed: {e}")),
+                });
+            }
+        }
+        Err(resp) => {
+            let _ = write_line(s, &resp).await;
+        }
+    }
+}
+
+/// `apply-update` (`Some(version)`) or `rollback`: swap, answer, restart the owner's service,
+/// then return from `run_until` so launchd starts the daemon from the new app.
+async fn swap(sh: &Arc<Shared>, s: &mut UnixStream, version: Option<String>) {
+    let up = sh.up.clone();
+    let what = version.clone();
+    let r = tokio::task::spawn_blocking(move || match &what {
+        Some(v) => up.apply(v),
+        None => up.rollback(),
+    })
+    .await
+    .unwrap_or_else(|e| Err(Response::err(format!("update task failed: {e}"))));
+    let label = version
+        .as_deref()
+        .map_or("rollback".to_string(), |v| format!("update {v}"));
+    if let Err(resp) = r {
+        sh.log.line(&format!(
+            "{label} refused: {}",
+            resp.error.as_deref().unwrap_or("")
+        ));
+        let _ = write_line(s, &resp).await;
+        return;
+    }
+    sh.log.line(&format!("{label} swapped in"));
+    let _ = write_line(s, &Response::ok()).await;
+    let owner_uid = sh.st().owner.as_ref().map(|o| o.uid);
+    if let Some(uid) = owner_uid {
+        let up = sh.up.clone();
+        match tokio::task::spawn_blocking(move || up.kickstart(uid)).await {
+            Ok(Ok(())) => sh
+                .log
+                .line(&format!("kickstarted the service of uid {uid}")),
+            Ok(Err(e)) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
+            Err(e) => sh.log.line(&format!("kickstart uid {uid} failed: {e}")),
+        }
+    }
+    sh.restart.notify_one();
+}
+
+/// While nobody is logged in (prelogin wanted), check for a newer version every `update_tick`
+/// unless the owner turned `auto_update` off; a newer one is swapped in and the daemon restarts.
+async fn update_loop(sh: Arc<Shared>) {
+    loop {
+        tokio::time::sleep(sh.opts.update_tick).await;
+        let root = {
+            let st = sh.st();
+            st.data_root
+                .clone()
+                .filter(|_| st.want_prelogin && st.owner.is_some())
+        };
+        let Some(root) = root else {
+            continue;
+        };
+        let up = sh.up.clone();
+        let json = rapp_net::config::local(&root).join("service.json");
+        let r = tokio::task::spawn_blocking(move || {
+            if !auto_update_on(&json) {
+                return Ok(None);
+            }
+            up.check_once(env!("CARGO_PKG_VERSION")).map(Some)
+        })
+        .await;
+        match r {
+            Ok(Ok(Some(Checked::Applied(v)))) => {
+                sh.log.line(&format!("auto update {v} swapped in"));
+                sh.restart.notify_one();
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => sh.log.line(&format!("auto update check failed: {e}")),
+            Err(e) => sh.log.line(&format!("auto update check failed: {e}")),
+        }
+    }
 }
 
 /// Marks the owner's service offline (with a fresh grace) when its hello connection ends.

@@ -151,6 +151,7 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
             (w, why)
         }
     };
+    sh.st().want_prelogin = matches!(w, Want::Prelogin { .. });
     if note != sup.note {
         sh.log.line(&note);
         sup.note = note;

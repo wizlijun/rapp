@@ -210,6 +210,9 @@ fn status_shape() {
             "prelogin": {"running": true, "pid": l[0].pid, "occupied": false},
             "hand": false,
             "owner_online": false,
+            "update": null,
+            "previous": null,
+            "update_url": rapp_update::DEFAULT_URL,
         })
     );
     use std::os::unix::fs::PermissionsExt;
@@ -251,4 +254,129 @@ fn shutdown_stops_prelogin() {
     assert!(!alive(l[0].pid), "prelogin outlived the daemon");
     assert!(h.log().contains("shutting down"), "{}", h.log());
     assert!(!h.sock.exists(), "socket left behind");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Updates (design §8)
+// ---------------------------------------------------------------------------------------------
+
+fn fetch(h: &H) -> Value {
+    h.ask(json!({"cmd":"fetch-update","version":NEW_VERSION})).0
+}
+
+fn apply(h: &H) -> Value {
+    h.ask(json!({"cmd":"apply-update","version":NEW_VERSION})).0
+}
+
+fn has(app: &Path, marker: &str) -> bool {
+    app.join("Contents").join(marker).exists()
+}
+
+#[test]
+fn apply_refuses_other_signer() {
+    let h = H::start(Setup {
+        new_dr: "dr-someone-else",
+        ..Setup::default()
+    });
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    let st = h.wait_status("failed", |v| v["update"]["phase"] == "failed");
+    assert_eq!(
+        st["update"],
+        json!({"version":NEW_VERSION,"phase":"failed","progress":0,
+               "error":"signer changed","code":"manual_install"})
+    );
+    let refused = json!({"ok":false,"error":"signer changed","code":"manual_install"});
+    assert_eq!(apply(&h), refused);
+    assert_eq!(fetch(&h), refused, "a second fetch answers at once");
+    assert!(has(&h.app, "marker-old") && !has(&h.app, "marker-new"));
+    assert!(!h.support.join("previous").exists());
+    assert!(h.ran(rapp_svc_macos::update::LAUNCHCTL).is_empty());
+    assert!(!h.task.as_ref().unwrap().is_finished());
+}
+
+#[test]
+fn apply_swaps_and_keeps_previous() {
+    let h = H::start(Setup::default());
+    assert_eq!(apply(&h)["ok"], json!(false), "nothing downloaded yet");
+    assert_eq!(fetch(&h), json!({"ok":true}));
+    let st = h.wait_status("ready", |v| v["update"]["phase"] == "ready");
+    assert_eq!(
+        st["update"],
+        json!({"version":NEW_VERSION,"phase":"ready","progress":100})
+    );
+    assert_eq!(apply(&h), json!({"ok":true}));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-new") && !has(&h.app, "marker-old"));
+    let prev = h.support.join("previous/rapp.backup");
+    assert!(has(&prev, "marker-old"));
+    let kick = h.ran(rapp_svc_macos::update::LAUNCHCTL);
+    assert_eq!(
+        kick,
+        [vec![
+            "kickstart".to_string(),
+            "-k".into(),
+            format!("gui/{}/com.rapp.service", my_uid())
+        ]]
+    );
+    assert!(h.log().contains("restarting after update"), "{}", h.log());
+}
+
+#[test]
+fn rollback_swaps_back() {
+    let h = H::start(Setup::default());
+    let (v, _) = h.ask(json!({"cmd":"rollback"}));
+    assert_eq!(v, json!({"ok":false,"error":"没有上一版"}));
+    let prev = h.support.join("previous/rapp.backup/Contents");
+    std::fs::create_dir_all(&prev).unwrap();
+    std::fs::write(prev.join("marker-prev"), "").unwrap();
+    assert_eq!(h.status()["previous"], json!("0.0.1"));
+    let (v, _) = h.ask(json!({"cmd":"rollback"}));
+    assert_eq!(v, json!({"ok":true}));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(has(&h.app, "marker-prev"));
+    assert!(has(&h.support.join("previous/rapp.backup"), "marker-old"));
+    assert_eq!(h.ran(rapp_svc_macos::update::LAUNCHCTL).len(), 1);
+}
+
+#[test]
+fn no_login_checks_hourly() {
+    let manifest_fetches = |h: &H| {
+        h.ran(&rapp_update::runner::curl())
+            .iter()
+            .filter(|a| a.iter().any(|x| x.ends_with("latest.json.tmp")))
+            .count()
+    };
+    let h = H::start(Setup {
+        update_tick: Duration::from_millis(200),
+        ..Setup::default()
+    });
+    h.wait_launches(1, Duration::from_secs(5));
+    h.wait_exit(Duration::from_secs(5));
+    assert!(manifest_fetches(&h) >= 1);
+    assert!(has(&h.app, "marker-new"));
+    assert!(has(&h.support.join("previous/rapp.backup"), "marker-old"));
+    assert!(
+        h.ran(rapp_svc_macos::update::LAUNCHCTL).is_empty(),
+        "nobody logged in: no kickstart"
+    );
+
+    let off = H::start(Setup {
+        update_tick: Duration::from_millis(200),
+        auto_update: Some(false),
+        ..Setup::default()
+    });
+    off.wait_launches(1, Duration::from_secs(5));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(manifest_fetches(&off), 0);
+    assert!(has(&off.app, "marker-old"));
+
+    // Someone logged in (prelogin not wanted): no check either.
+    let busy = H::start(Setup {
+        update_tick: Duration::from_millis(200),
+        session: true,
+        console: Console::Owner,
+        ..Setup::default()
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(manifest_fetches(&busy), 0);
 }

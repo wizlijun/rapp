@@ -161,6 +161,13 @@ fn cache_file(state: &State) -> PathBuf {
     state.home.join("update.json")
 }
 
+/// The switcher, when it also knows the running version, idle time and processes and reopens
+/// the GUI (Windows `rapp-svc`). macOS `rapp-daemon` only fetches and swaps; for the rest the
+/// service looks at its own bundle, as in user mode.
+fn own_switcher(o: &UpdateOpts) -> Option<Arc<dyn crate::Switcher>> {
+    o.switcher.clone().filter(|sw| sw.runs_the_app())
+}
+
 fn previous_dir(state: &State) -> PathBuf {
     state.home.join("previous")
 }
@@ -251,7 +258,7 @@ pub fn status_json(state: &State) -> Value {
 /// installed this version (K15).
 pub async fn on_start(state: &Arc<State>) {
     let Some(o) = state.update_opts.clone() else { return };
-    let (current, dr, svc_st) = if let Some(sw) = o.switcher.clone() {
+    let (current, dr, svc_st) = if let Some(sw) = own_switcher(&o) {
         let st = tokio::task::spawn_blocking(move || sw.status()).await.ok().flatten();
         let cur = st
             .as_ref()
@@ -269,7 +276,7 @@ pub async fn on_start(state: &Arc<State>) {
         (cur, dr, None)
     };
     let latest = up::load_cache(&cache_file(state)).latest_version;
-    if o.switcher.is_none() {
+    if own_switcher(&o).is_none() {
         note_signature(state, dr.as_deref());
     }
     modify(state, |u| {
@@ -291,7 +298,7 @@ pub async fn on_start(state: &Arc<State>) {
         }
         state.update.lock().unwrap().applied = true;
         // K23: both were granted before the swap and the first check after it says otherwise.
-        if o.switcher.is_none() {
+        if own_switcher(&o).is_none() {
             let granted = |v: &Value| v["screen_recording"] == true && v["accessibility"] == true;
             if granted(&m.perms_before) && !granted(&state.permissions.lock().unwrap()) {
                 *state.perms_lost.lock().unwrap() = true;
@@ -427,11 +434,12 @@ async fn pipeline(state: &Arc<State>, force: bool) {
     let fetch = force || up::should_check(&cache, now) || (wanted.is_some() && have != wanted);
     if fetch {
         let (url, platform) = if let Some(sw) = o.switcher.clone() {
+            let (default_url, platform) = sw.feed();
             let override_url = tokio::task::spawn_blocking(move || sw.status().and_then(|s| s.update_url))
                 .await
                 .ok()
                 .flatten();
-            (override_url.unwrap_or_else(|| up::WINDOWS_URL.to_string()), up::WINDOWS_PLATFORM)
+            (override_url.unwrap_or_else(|| default_url.to_string()), platform)
         } else {
             (state.cfg.lock().unwrap().update_url(), up::MACOS_PLATFORM)
         };
@@ -509,7 +517,7 @@ async fn pipeline(state: &Arc<State>, force: bool) {
             let sw_poll = sw.clone();
             let st = tokio::task::spawn_blocking(move || sw_poll.status()).await.ok().flatten();
             let Some(st) = st else {
-                return fail(state, Stage::Download, "rapp-svc 未响应");
+                return fail(state, Stage::Download, &format!("{} 未响应", sw.name()));
             };
             if let Some((uv, phase, pct, err, needs_confirm)) = st.update {
                 if uv == v {
@@ -669,7 +677,7 @@ fn read_procs(ps: &str, me: u32, bundle: &str) -> Option<Procs> {
 /// `read_procs` on this Mac's ps, or `Switcher::procs` on Windows; None when unreadable.
 async fn procs(state: &State) -> Option<Procs> {
     let o = state.update_opts.as_ref()?;
-    if let Some(sw) = o.switcher.clone() {
+    if let Some(sw) = own_switcher(o) {
         let install = o.bundle.parent().unwrap_or(&o.bundle).to_path_buf();
         return tokio::task::spawn_blocking(move || sw.procs(&install)).await.ok().flatten();
     }
@@ -698,7 +706,7 @@ async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
     if state.activity.windows() > 0 {
         return Some("本机开着远程窗口".into());
     }
-    let idle = if let Some(sw) = o.switcher.clone() {
+    let idle = if let Some(sw) = own_switcher(o) {
         tokio::task::spawn_blocking(move || sw.idle()).await.ok().flatten()
     } else {
         let args: Vec<String> = up::IOREG_ARGS.iter().map(|a| a.to_string()).collect();
@@ -810,7 +818,7 @@ fn leftover(state: &State) -> bool {
 }
 
 async fn reopen_gui(state: &State, o: &UpdateOpts) {
-    if let Some(sw) = o.switcher.clone() {
+    if let Some(sw) = own_switcher(o) {
         let dir = o.bundle.clone();
         let _ = tokio::task::spawn_blocking(move || sw.reopen_gui(&dir)).await;
         return;
@@ -925,7 +933,8 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         };
         match res {
             Ok(()) => {
-                // `rapp-svc` stops this service via `take-over`; nothing else to do.
+                // `rapp-svc` stops this service via `take-over` (Windows), `rapp-daemon` via
+                // `launchctl kickstart -k` (macOS); nothing else to do.
                 busy.keep();
             }
             Err(reason) => {

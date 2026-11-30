@@ -34,6 +34,8 @@ mod state;
 pub mod supervise;
 mod term;
 mod update;
+#[cfg(target_os = "macos")]
+pub mod update_mac;
 pub mod update_win;
 mod workers;
 
@@ -57,12 +59,29 @@ pub use rapp_update::{Runner, SystemRunner};
 pub use supervise::Resident;
 pub use update::Procs;
 
-/// Bridge between `rapp-service`'s updater and `rapp-svc` on Windows (Plan G Task 6).
+/// Bridge between `rapp-service`'s updater and the process that swaps the app: `rapp-svc` on
+/// Windows (Plan G Task 6), `rapp-daemon` in macOS system mode (`update_mac`).
 pub trait Switcher: Send + Sync {
     fn status(&self) -> Option<SvcUpdate>;
     fn fetch(&self, version: &str) -> Result<(), String>;
     fn apply(&self, version: &str, confirm: bool) -> Result<(), String>;
     fn rollback(&self) -> Result<(), String>;
+
+    /// Its name in error texts.
+    fn name(&self) -> &'static str {
+        "rapp-svc"
+    }
+
+    /// The manifest URL used when `status` has none, and the asset platform.
+    fn feed(&self) -> (&'static str, &'static str) {
+        (rapp_update::WINDOWS_URL, rapp_update::WINDOWS_PLATFORM)
+    }
+
+    /// Whether it also reports the running version and idle time, lists processes and reopens
+    /// the GUI (`rapp-svc`). When false the service does those itself, as without a switcher.
+    fn runs_the_app(&self) -> bool {
+        true
+    }
 
     fn idle(&self) -> Option<Duration> {
         #[cfg(windows)]
@@ -93,6 +112,17 @@ pub trait Switcher: Send + Sync {
         #[cfg(not(windows))]
         let _ = version_dir;
     }
+}
+
+#[cfg(target_os = "macos")]
+fn daemon_switcher(resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
+    (resident == Some(Resident::System))
+        .then(|| Arc::new(update_mac::SocketSwitcher::new()) as Arc<dyn Switcher>)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn daemon_switcher(_resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
+    None
 }
 
 /// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].
@@ -193,8 +223,10 @@ impl std::fmt::Debug for UpdateOpts {
 }
 
 impl UpdateOpts {
+    /// macOS system mode (`resident == Some(System)`) swaps through `rapp-daemon`; otherwise the
+    /// service swaps its own bundle.
     #[cfg(unix)]
-    pub fn system(bundle: PathBuf) -> Self {
+    pub fn system(bundle: PathBuf, resident: Option<Resident>) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         UpdateOpts {
             bundle,
@@ -208,7 +240,7 @@ impl UpdateOpts {
             install_level: Some(PathBuf::from(rapp_update::INSTALL_LEVEL_FILE)),
             quiet: Duration::from_secs(600),
             auto_backoff: Duration::from_secs(30 * 60),
-            switcher: None,
+            switcher: daemon_switcher(resident),
         }
     }
 

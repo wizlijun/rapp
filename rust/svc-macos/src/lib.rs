@@ -17,3 +17,5 @@ pub mod policy;
 #[cfg(target_os = "macos")]
 pub mod prelogin_child;
 pub mod proto;
+#[cfg(target_os = "macos")]
+pub mod update;

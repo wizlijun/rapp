@@ -92,7 +92,7 @@ async fn main() {
         update: if args.prelogin {
             None
         } else {
-            std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system)
+            std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(|b| UpdateOpts::system(b, args.resident))
         },
         #[cfg(windows)]
         update: if args.prelogin {

@@ -6,6 +6,8 @@ use rapp_svc_macos::auth::SpawnAuth;
 use rapp_svc_macos::daemon::{run_until, DaemonOpts, System};
 use rapp_svc_macos::fdpass::{recv_fds, send_fds};
 pub use rapp_svc_macos::policy::Console;
+use rapp_update::fake::{arg_after, FakeRunner};
+use rapp_update::runner::{Out, CODESIGN, DF, DITTO, LSREGISTER, PLUTIL};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -17,6 +19,12 @@ use std::time::{Duration, Instant};
 pub const POLL: Duration = Duration::from_millis(20);
 pub const GRACE: Duration = Duration::from_millis(300);
 pub const BACKOFF: Duration = Duration::from_millis(50);
+/// The version every fake manifest offers, and the designated requirement of the installed app.
+pub const NEW_VERSION: &str = "9.9.9";
+pub const CURRENT_DR: &str = "dr-current";
+const ZIP_BODY: &[u8] = b"fake rapp zip";
+const DF_PLENTY: &str =
+    "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000 50 900000 1% /\n";
 
 pub fn my_uid() -> u32 {
     // SAFETY: getuid has no preconditions.
@@ -80,6 +88,11 @@ pub struct Setup {
     pub has_home: bool,
     pub slow_gather: Duration,
     pub spawn_timeout: Duration,
+    /// The designated requirement the fake codesign reports for any app but the installed one.
+    pub new_dr: &'static str,
+    /// Writes `{"auto_update": x}` into the owner's `service.json`.
+    pub auto_update: Option<bool>,
+    pub update_tick: Duration,
 }
 
 impl Default for Setup {
@@ -93,6 +106,9 @@ impl Default for Setup {
             has_home: true,
             slow_gather: Duration::ZERO,
             spawn_timeout: Duration::from_secs(5),
+            new_dr: CURRENT_DR,
+            auto_update: None,
+            update_tick: Duration::from_secs(3600),
         }
     }
 }
@@ -106,6 +122,75 @@ pub struct H {
     pub sock: PathBuf,
     pub home: PathBuf,
     pub seen: Mutex<Vec<Launch>>,
+    pub runner: Arc<FakeRunner>,
+    /// The installed app (`<tmp>/Applications/rapp.app`, holding `Contents/marker-old`).
+    pub app: PathBuf,
+    pub support: PathBuf,
+    pub cache: PathBuf,
+}
+
+/// curl writes a manifest for [`NEW_VERSION`] or the zip; ditto unpacks an app holding
+/// `Contents/marker-new`; codesign reports [`CURRENT_DR`] for `app`, `new_dr` for anything else.
+fn fake_runner(d: &Path, app: &Path, new_dr: &'static str) -> FakeRunner {
+    let body = d.join("zipbody");
+    std::fs::write(&body, ZIP_BODY).unwrap();
+    let sha = rapp_update::sha256_file(&body).unwrap();
+    let manifest = json!({
+        "version": NEW_VERSION,
+        "assets": {"macos-arm64": {
+            "url": format!("https://example.invalid/rapp-{NEW_VERSION}.zip"),
+            "sha256": sha,
+            "size": ZIP_BODY.len(),
+        }}
+    })
+    .to_string();
+    let app = app.to_path_buf();
+    FakeRunner::new()
+        .on(&rapp_update::runner::curl(), move |a| {
+            let out = arg_after(a, "-o").unwrap();
+            if out.ends_with("latest.json.tmp") {
+                std::fs::write(out, &manifest).unwrap();
+            } else {
+                std::fs::write(out, ZIP_BODY).unwrap();
+            }
+            Out::ok("")
+        })
+        .on(DF, |_| Out::ok(DF_PLENTY))
+        .on(DITTO, |a| {
+            if a[0] == "-x" {
+                let contents = Path::new(&a[3]).join("rapp.app/Contents");
+                std::fs::create_dir_all(&contents).unwrap();
+                std::fs::write(contents.join("marker-new"), "").unwrap();
+                Out::ok("")
+            } else {
+                Out::fail(1, "unexpected ditto")
+            }
+        })
+        .on(CODESIGN, move |a| {
+            if a[0] == "--verify" {
+                return Out::ok("");
+            }
+            let dr = if Path::new(a.last().unwrap()) == app {
+                CURRENT_DR
+            } else {
+                new_dr
+            };
+            Out {
+                code: 0,
+                stdout: String::new(),
+                stderr: format!("Executable=x\ndesignated => {dr}\n"),
+            }
+        })
+        .on(PLUTIL, |a| {
+            let v = if a.last().unwrap().contains(NEW_VERSION) {
+                NEW_VERSION
+            } else {
+                "0.0.1"
+            };
+            Out::ok(format!("{v}\n"))
+        })
+        .on(LSREGISTER, |_| Out::ok(""))
+        .on(rapp_svc_macos::update::LAUNCHCTL, |_| Out::ok(""))
 }
 
 impl H {
@@ -151,6 +236,22 @@ impl H {
             slow: s.slow_gather,
         })));
         let sock = d.join("run").join("d.sock");
+        let app = d.join("Applications/rapp.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(app.join("Contents/marker-old"), "").unwrap();
+        let support = d.join("support");
+        std::fs::create_dir_all(&support).unwrap();
+        let cache = d.join("cache");
+        if let Some(on) = s.auto_update {
+            let local = home.join("rapp/local");
+            std::fs::create_dir_all(&local).unwrap();
+            std::fs::write(
+                local.join("service.json"),
+                json!({"auto_update": on}).to_string(),
+            )
+            .unwrap();
+        }
+        let runner = Arc::new(fake_runner(d, &app, s.new_dr));
         let opts = DaemonOpts {
             sock: sock.clone(),
             owner_file,
@@ -164,6 +265,11 @@ impl H {
             backoff_first: BACKOFF,
             stop_grace: Duration::from_millis(500),
             spawn_reply_timeout: s.spawn_timeout,
+            app: app.clone(),
+            support_dir: support.clone(),
+            cache_dir: cache.clone(),
+            runner: runner.clone(),
+            update_tick: s.update_tick,
         };
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -189,7 +295,51 @@ impl H {
             sock,
             home,
             seen: Mutex::new(Vec::new()),
+            runner,
+            app,
+            support,
+            cache,
         }
+    }
+
+    /// The daemon's `run_until` returned on its own (it restarts after an update).
+    pub fn wait_exit(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        while !self.task.as_ref().unwrap().is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "daemon kept running:\n{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Poll `status` until `f` holds.
+    pub fn wait_status(&self, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let v = self.status();
+            if f(&v) {
+                return v;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "status never {what}: {v}\n{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Calls of `prog` the fake runner has seen.
+    pub fn ran(&self, prog: &str) -> Vec<Vec<String>> {
+        self.runner
+            .calls()
+            .into_iter()
+            .filter(|(p, _)| p == prog)
+            .map(|(_, a)| a)
+            .collect()
     }
 
     pub fn set(&self, f: impl FnOnce(&mut FakeState)) {

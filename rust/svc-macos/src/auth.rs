@@ -31,12 +31,15 @@ fn valid_version(v: &str) -> bool {
 pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static str> {
     match req {
         Request::Status => Ok(()),
-        Request::Hello | Request::Rollback if is_owner(peer, ctx) => Ok(()),
-        Request::Hello | Request::Rollback => Err("owner only"),
+        Request::Hello if is_owner(peer, ctx) => Ok(()),
+        Request::Hello => Err("owner only"),
+        // Updates: the owner's service, or root (installer, admin tools).
+        Request::Rollback if is_owner(peer, ctx) || peer.uid == ctx.root_uid => Ok(()),
+        Request::Rollback => Err("owner only"),
         Request::RegisterHand | Request::SetOwner { .. } if peer.uid == ctx.root_uid => Ok(()),
         Request::RegisterHand | Request::SetOwner { .. } => Err("root only"),
         Request::FetchUpdate { version } | Request::ApplyUpdate { version } => {
-            if !is_owner(peer, ctx) {
+            if !is_owner(peer, ctx) && peer.uid != ctx.root_uid {
                 Err("owner only")
             } else if !valid_version(version) {
                 Err("bad version")
@@ -124,13 +127,14 @@ mod tests {
         };
         assert!(allowed(&Request::RegisterHand, p(1234, 1), &c2).is_ok());
         assert!(allowed(&Request::RegisterHand, p(0, 1), &c2).is_err());
-        // Updates: owner only, version [0-9.]+
+        // Updates: owner or root, version [0-9.]+
         for v in ["1.2.3", "0"] {
             let (f, a) = ver(v);
             for r in [&f, &a] {
                 assert!(allowed(r, p(501, 1), &c).is_ok());
                 assert!(allowed(r, p(502, 1), &c).is_err());
-                assert!(allowed(r, p(0, 77), &c).is_err());
+                assert!(allowed(r, p(0, 77), &c).is_ok());
+                assert!(allowed(r, p(0, 1), &no_owner).is_ok());
             }
         }
         for v in [
@@ -139,9 +143,12 @@ mod tests {
             let (f, a) = ver(v);
             assert!(allowed(&f, p(501, 1), &c).is_err(), "{v:?}");
             assert!(allowed(&a, p(501, 1), &c).is_err(), "{v:?}");
+            assert!(allowed(&f, p(0, 1), &c).is_err(), "{v:?} from root");
         }
         assert!(allowed(&Request::Rollback, p(501, 1), &c).is_ok());
-        assert!(allowed(&Request::Rollback, p(0, 1), &c).is_err());
+        assert!(allowed(&Request::Rollback, p(0, 1), &c).is_ok());
+        assert!(allowed(&Request::Rollback, p(502, 1), &c).is_err());
+        assert!(allowed(&Request::Rollback, p(501, 1), &no_owner).is_err());
     }
 
     #[test]
