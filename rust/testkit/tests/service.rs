@@ -910,7 +910,7 @@ async fn rapp2_same_key_pairs() {
     assert_eq!(r["apps"], apps());
     let paired: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("paired.json")).unwrap()).unwrap();
     assert_eq!((&paired[0]["fp"], &paired[0]["name"]), (&json!(b.fp.to_string()), &json!("test-b")));
-    let t = wait_log(a.home.path(), "trust", |v| v["result"] == "paired").await;
+    let t = wait_log(a.home.path(), "trust", |v| v["result"] == "logged_in").await;
     assert_eq!((&t["fp"], &t["name"], &t["path"]), (&json!(b.fp.to_string()), &json!("test-b"), &json!("lan")));
 
     // An open on a later stream of the same connection: the session shows the path.
@@ -978,10 +978,12 @@ async fn secrets_not_logged() {
     req2(&conn, &b, &a.id, Some(&key), json!({"op":"list_apps"})).await.unwrap();
     let conn = dial2(a_addr(&a.svc), &b).await;
     let _ = req2(&conn, &b, &a.id, Some(&new_key()), json!({"op":"list_apps"})).await;
-    wait_log(a.home.path(), "trust", |v| v["result"] == "paired").await;
+    wait_log(a.home.path(), "trust", |v| v["result"] == "logged_in").await;
     let log = std::fs::read_to_string(a.home.path().join("logs/service.log")).unwrap();
     let trust_hex: String = key.trust().iter().map(|b| format!("{b:02x}")).collect();
     assert!(!log.contains(&key.to_string()) && !log.contains(&trust_hex));
+    // The device password came in the hello: it is not written down either.
+    assert!(!log.contains(PASSWORD), "password in service.log");
 }
 
 // ---- the relay connection ----

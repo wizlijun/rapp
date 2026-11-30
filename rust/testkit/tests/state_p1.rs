@@ -14,9 +14,12 @@ async fn start_on(first: u16, key: &rapp_wire::Key, prepare: impl FnOnce(&Path))
     start_sharing_opts(prepare, (first, 10), true, Some(key.to_string().parse().unwrap())).await.0
 }
 
-/// `a`'s `hosts.json` lists `others`.
-fn knows(a: &TestService, others: &[&TestService]) {
+/// `a`'s `hosts.json` lists `others`, and `a` has logged in to each of them.
+async fn knows(a: &TestService, others: &[&TestService]) {
     hosts_file(a.home.path(), others);
+    for o in others {
+        login(o, a.home.path()).await;
+    }
 }
 
 /// `home/hosts.json` lists `others` (before its service starts, or after).
@@ -53,8 +56,8 @@ async fn without_a_state_service_nothing_changes() {
     let key = rapp_wire::Key::new_local();
     let a = start_on(29150, &key, |_| {}).await;
     let b = start_on(29160, &key, |home| term_json(home, "idle", 0)).await;
-    knows(&a, &[&b]);
-    knows(&b, &[&a]);
+    knows(&a, &[&b]).await;
+    knows(&b, &[&a]).await;
     // A reads B's share list: no state service in it.
     let r = ipc(&a, json!({"cmd":"hosts"})).await;
     assert_eq!(r["ok"], true, "{r}");
@@ -87,7 +90,7 @@ async fn terminals_off_starts_no_worker() {
         std::fs::write(home.join("state-sinks.json"), json!([{"id": a_id, "port": 8102}]).to_string()).unwrap();
     })
     .await;
-    knows(&b, &[&a]);
+    knows(&b, &[&a]).await;
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         let r = ipc(&b, json!({"cmd":"state"})).await;
@@ -394,7 +397,7 @@ async fn state_on_tells_the_known_devices() {
     let p = free_port();
     let a = start_on(29040, &key, |h| services(h, p, "memory", false)).await;
     let b = start_on(29050, &key, |_| {}).await;
-    knows(&a, &[&b]);
+    knows(&a, &[&b]).await;
     ipc(&a, json!({"cmd":"state","on":true})).await;
     let r = wait_state(&b, Duration::from_secs(10), |r| r["sinks"].as_array().is_some_and(|s| !s.is_empty())).await;
     assert_eq!(r["sinks"], json!([{"id": a.id, "port": p, "local": false, "chosen": true}]), "{r}");
@@ -412,7 +415,7 @@ async fn two_companions_pick_the_same_one() {
     let b = start_on(29070, &key, |h| services(h, pb, "memory", false)).await;
     // C's is on in the file: it is started with the service.
     let c = start_on(29080, &key, |h| services(h, pc, "memory", true)).await;
-    knows(&a, &[&b, &c]);
+    knows(&a, &[&b, &c]).await;
     ipc(&b, json!({"cmd":"state","on":true})).await;
     wait_state(&b, Duration::from_secs(5), |r| r["running"] == true).await;
     wait_state(&c, Duration::from_secs(5), |r| r["running"] == true).await;
@@ -637,8 +640,8 @@ async fn told_pair(first: u16) -> (TestService, TestService, u16, String) {
     let p = free_port();
     let a = start_on(first, &key, |h| services(h, p, "memory", false)).await;
     let b = start_on(first + 10, &key, |h| term_json(h, "idle", 0)).await;
-    knows(&a, &[&b]);
-    knows(&b, &[&a]);
+    knows(&a, &[&b]).await;
+    knows(&b, &[&a]).await;
     let b_fp = fp_of(&b).await;
     let r = ipc(&a, json!({"cmd":"state","on":true})).await;
     assert_eq!(r["ok"], true, "{r}");
@@ -743,6 +746,7 @@ async fn ctl_pair(first: u16, ctl: &Ctl) -> (TestService, TestService, String) {
         hosts_file(h, &[&a]);
     })
     .await;
+    login(&a, b.home.path()).await;
     let b_fp = fp_of(&b).await;
     let dest = json!({"id": a.id, "port": p});
     wait_state(&b, Duration::from_secs(15), |r| r["outbox"]["dest"] == dest && r["outbox"]["up"] == true).await;

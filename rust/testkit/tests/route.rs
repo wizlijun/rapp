@@ -19,7 +19,7 @@ async fn on_relay(presence: Option<Duration>) -> (RelayRig, TestService, tempfil
         Some(every) => Hub::start_with_presence(home.path(), a.bins.path(), every),
         None => Hub::start(home.path(), a.bins.path()),
     };
-    hub.send(json!({"cmd":"add_host","id":a.id})).await;
+    hub.send(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     let r = reply(&mut hub).await;
     assert_eq!(r["event"], "host_added", "{r}");
     (rig, a, home, hub)
@@ -164,7 +164,7 @@ async fn probes_of_a_forced_unknown_host_ask_the_relay_once() {
     assert_eq!(reply(&mut hub).await, json!({"event":"error","error":"unknown id","req":2}));
     assert_eq!(relay_connects(&rig, "unknown id"), 2);
     // A known host is still reached: the hub was not locked out.
-    hub.send(json!({"cmd":"add_host","id":a.id,"req":3})).await;
+    hub.send(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":3})).await;
     assert_eq!(reply(&mut hub).await["event"], "host_added");
     hub.finish().await;
 }
@@ -198,7 +198,7 @@ async fn behind_gate_with(
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start_with_upgrade(home.path(), a.bins.path(), times);
-    hub.send(json!({"cmd":"add_host","id":a.id})).await;
+    hub.send(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     let r = reply(&mut hub).await;
     assert_eq!(r["event"], "host_added", "{r}");
     (rig, a, gate, home, hub)
@@ -290,7 +290,7 @@ async fn a_link_that_dies_while_held_stays_held() {
     let held = tokio::time::Instant::now();
     hub.send(json!({"cmd":"route_failed","id":a.id})).await;
     gate.close();
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     apps_via(&mut hub, &a, "relay").await;
     gate.open();
     let left = times.hold.saturating_sub(held.elapsed() + Duration::from_millis(300));
@@ -337,7 +337,7 @@ async fn a_removed_host_is_not_moved() {
     let paths = paths_within(&mut hub, &a.id, WINDOW).await;
     assert!(paths.is_empty(), "{paths:?}");
     // Added again, it connects as any new link does: LAN first.
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     apps_via(&mut hub, &a, "lan").await;
     hub.finish().await;
 }
@@ -354,6 +354,7 @@ async fn set_home_drops_pending_moves() {
     assert_eq!(same[0]["id"], a.id.as_str());
     assert!(same[0]["fp"].is_string(), "{same}");
     rapp_net::config::write_json(&other.path().join("hosts.json"), &same).unwrap();
+    login(&a, other.path()).await;
     let r = hub.call(json!({"cmd":"set_home","dir":other.path()})).await;
     assert_eq!(r["event"], "home_set", "{r}");
     gate.open();
@@ -373,7 +374,7 @@ async fn re_adding_a_forced_host_keeps_its_route() {
     force(&mut hub, &a).await;
     let refs = [a.id.clone(), format!("{}@{}", a.id, a_addr(&a.svc))];
     for host_ref in refs {
-        hub.send(json!({"cmd":"add_host","id":host_ref})).await;
+        hub.send(json!({"cmd":"add_host","id":host_ref,"password":PASSWORD})).await;
         let r = reply(&mut hub).await;
         assert_eq!(r["event"], "host_added", "{host_ref}: {r}");
         assert_eq!(saved_hosts(home.path())[0]["route"], "relay", "{host_ref}");

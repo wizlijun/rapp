@@ -912,7 +912,7 @@ async fn same_key_host_is_added_over_rapp2() {
     let home = tempfile::tempdir().unwrap();
     hub_key(home.path(), &key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"req":1})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD,"req":1})).await;
     assert_eq!(r, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
     let saved = saved_hosts(home.path());
     assert_eq!((&saved[0]["fp"], &saved[0]["password"]), (&json!(a_fp(&a).await), &json!("")), "{saved}");
@@ -935,12 +935,15 @@ async fn old_host_upgrades_to_rapp2() {
     let home = tempfile::tempdir().unwrap();
     hub_key(home.path(), &key);
     rapp_net::config::write_json(&home.path().join("hosts.json"), &old_host(&a)).unwrap();
+    // The stored password is dropped (a legacy one is not the device password): the device must
+    // have logged in to be welcomed.
+    login(&a, home.path()).await;
     let mut hub = Hub::start(home.path(), a.bins.path());
     let (fp, r) = hub.call_learning_fp(json!({"cmd":"apps","id":a.id}), &a.id).await;
     assert_eq!((&r["path"], &r["apps"]), (&json!("lan"), &apps()), "{r}");
     assert_eq!(fp, json!(a_fp(&a).await), "the app hears the first fingerprint");
     assert_eq!(saved_hosts(home.path())[0]["fp"], fp);
-    wait_log(a.home.path(), "trust", |v| v["result"] == "paired").await;
+    wait_log(a.home.path(), "trust", |v| v["result"] == "known").await;
     hub.finish().await;
 }
 
@@ -996,6 +999,7 @@ async fn changed_host_key_relearned_with_key() {
     hub_key(home.path(), &key);
     let old = "ab".repeat(32);
     rapp_net::config::write_json(&home.path().join("hosts.json"), &host_with_fp(&a, &old)).unwrap();
+    login(&a, home.path()).await;
     let mut hub = Hub::start(home.path(), a.bins.path());
     let (heard, r) = hub.call_learning_fp(json!({"cmd":"apps","id":a.id}), &a.id).await;
     assert_eq!((&r["path"], &r["apps"]), (&json!("lan"), &apps()), "{r}");
@@ -1013,7 +1017,7 @@ async fn bare_id_without_relay() {
     let home = tempfile::tempdir().unwrap();
     hub_key(home.path(), &rapp_wire::Key::new_local());
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r, json!({"event":"error","error":"relay not set: add the host as id@ip"}));
     assert!(!home.path().join("hosts.json").exists());
     hub.finish().await;
@@ -1027,7 +1031,7 @@ async fn old_hub_reads_new_hosts_json() {
     let home = tempfile::tempdir().unwrap();
     hub_key(home.path(), &key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    hub.call(json!({"cmd":"add_host","id":at(&a)})).await;
+    hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD})).await;
     hub.finish().await;
     // The pre-change `Host` is `{id, name, password, #[serde(default)] lan}`: every one of those
     // must still be present with its old type; `fp` is the only addition.
@@ -1044,10 +1048,12 @@ async fn same_identity_as_service() {
     a_key(&a, &key).await;
     hub_key(a.home.path(), &key);
     let mut hub = Hub::start(a.home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":at(&a)})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD})).await;
     assert_eq!(r["event"], "host_added", "{r}");
-    let paired: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("paired.json")).unwrap()).unwrap();
-    assert_eq!(paired[0]["fp"], json!(a_fp(&a).await));
+    // Its own key is welcome as it is: nothing is added to the paired list.
+    let fp = a_fp(&a).await;
+    wait_log(a.home.path(), "trust", |v| v["fp"] == fp.as_str() && v["result"] == "known").await;
+    assert!(!a.home.path().join("paired.json").exists());
     hub.finish().await;
 }
 
@@ -1076,7 +1082,7 @@ async fn bare_id_over_relay() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id,"req":1})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":1})).await;
     assert_eq!(r, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
     let saved = saved_hosts(home.path());
     assert_eq!(saved, json!([{"id":a.id,"name":"test-a","password":"","lan":["127.0.0.1:1"],"fp":a_fp(&a).await}]));
@@ -1101,7 +1107,7 @@ async fn bare_id_prefers_lan() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r["event"], "host_added", "{r}");
     let r = hub.call(json!({"cmd":"apps","id":a.id})).await;
     assert_eq!((&r["path"], &r["apps"]), (&json!("lan"), &apps()), "{r}");
@@ -1117,10 +1123,10 @@ async fn relay_errors_pass_through() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":"987654321"})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":"987654321","password":PASSWORD})).await;
     assert_eq!(r, json!({"event":"error","error":"unknown id"}));
     assert!(!home.path().join("hosts.json").exists());
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     a.svc.stop();
     // The relay learns A is gone a moment after.
     let deadline = tokio::time::Instant::now() + WAIT;
@@ -1138,7 +1144,7 @@ async fn relay_errors_pass_through() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &b);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r, json!({"event":"error","error":"bad key"}));
     hub.finish().await;
 
@@ -1146,7 +1152,7 @@ async fn relay_errors_pass_through() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &b);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r, json!({"event":"error","error":"relay identity mismatch"}));
     hub.finish().await;
 }
@@ -1158,7 +1164,7 @@ async fn presence_over_relay_uses_connect() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     hub.finish().await;
     let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), Duration::from_millis(100));
     next_presence(&mut hub, &a.id, true).await;
@@ -1181,7 +1187,7 @@ async fn secrets_not_logged() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     assert_eq!(hub.call(json!({"cmd":"apps","id":a.id})).await["path"], "relay");
     open_and_close(&mut hub, &a.id, "relay").await;
     hub.finish().await;
@@ -1189,7 +1195,7 @@ async fn secrets_not_logged() {
     let other = tempfile::tempdir().unwrap();
     hub_relay(other.path(), &rig.addr, &wrong);
     let mut hub = Hub::start(other.path(), a.bins.path());
-    hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     hub.finish().await;
 
     let mut secrets = vec![];
@@ -1223,7 +1229,7 @@ async fn changed_relay_settings_redial() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await["event"], "host_added");
     assert_eq!(hub.call(json!({"cmd":"apps","id":a.id})).await["path"], "relay");
     // A new key (here with another relay half) in service.json takes effect on the next request, without a restart.
     hub_relay(home.path(), &rig.addr, &rapp_wire::Key { relay: Some([7u8; 16]), root: rig.key.root });
@@ -1244,7 +1250,7 @@ async fn dead_relay_does_not_delay_lan() {
     let home = tempfile::tempdir().unwrap();
     hub_key(home.path(), &key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    assert_eq!(hub.call(json!({"cmd":"add_host","id":at(&a)})).await["event"], "host_added");
+    assert_eq!(hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD})).await["event"], "host_added");
     hub.finish().await;
     let hole = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     hub_relay(home.path(), &hole.local_addr().unwrap().to_string(), &key);
@@ -1277,7 +1283,7 @@ async fn offline_lan_hosts_do_not_lock_the_hub_out_of_the_relay() {
     for _ in 0..4 {
         next_presence(&mut hub, "100000009", false).await;
     }
-    hub.send(json!({"cmd":"add_host","id":a.id,"req":1})).await;
+    hub.send(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":1})).await;
     assert_eq!(reply(&mut hub).await, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
     next_presence(&mut hub, "100000001", false).await; // still probed
     assert_eq!(relay_connects(&rig, "unknown id"), 1, "lookups the relay counted as failures");
@@ -1335,7 +1341,7 @@ async fn set_home_switches_identity_and_relay_settings() {
         hub.call(json!({"cmd":"set_home","dir":home2.path(),"req":1})).await,
         json!({"event":"home_set","req":1})
     );
-    let r = hub.call(json!({"cmd":"add_host","id":a.id,"req":2})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":2})).await;
     assert_eq!(r, json!({"event":"host_added","id":a.id,"name":"test-a","req":2}));
     hub.finish().await;
     let paired: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("paired.json")).unwrap()).unwrap();
@@ -1355,7 +1361,7 @@ async fn re_adding_a_host_with_a_new_key_logs_host_key_changed() {
     let old = "ab".repeat(32);
     rapp_net::config::write_json(&home.path().join("hosts.json"), &host_with_fp(&a, &old)).unwrap();
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let (heard, r) = hub.call_learning_fp(json!({"cmd":"add_host","id":at(&a),"req":1}), &a.id).await;
+    let (heard, r) = hub.call_learning_fp(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD,"req":1}), &a.id).await;
     assert_eq!(r, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
     let fp = a_fp(&a).await;
     assert_eq!(heard, json!(fp));
@@ -1396,7 +1402,7 @@ async fn silent_relay_does_not_hang_add_by_id() {
     let bins = bins();
     let mut hub = Hub::start(home.path(), bins.path());
     let start = std::time::Instant::now();
-    let r = hub.call(json!({"cmd":"add_host","id":"100000001"})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":"100000001","password":PASSWORD})).await;
     assert_eq!(r, json!({"event":"error","error":"relay unreachable: timed out"}));
     assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
     hub.finish().await;

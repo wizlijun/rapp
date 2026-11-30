@@ -298,6 +298,8 @@ async fn ipc_load_all_marks_old_device() {
         {"id": "999999999", "name": "Gone", "lan": ["127.0.0.1:1"]},
     ]);
     std::fs::write(a.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&old, a.home.path()).await;
+    login(&new, a.home.path()).await;
     let r = load_all(&a.svc, a.home.path(), json!({"cmd":"load_all"})).await;
     let devices = r["devices"].as_array().unwrap();
     assert_eq!(devices.len(), 4, "{r}");

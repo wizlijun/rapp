@@ -178,10 +178,12 @@ async fn an_old_table_avoids_the_numbers_of_devices_online_at_start() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let hosts = json!([{"id": b.id, "name": "b", "lan": [a_addr(&b.svc).to_string()]}]);
+    let ident = logged_in_identity(&b).await;
     let (a, _) = start_sharing_opts(
         |home| {
             share_file(home, json!([{"port": mine}]));
             std::fs::write(home.join("hosts.json"), hosts.to_string()).unwrap();
+            use_identity(ident.path(), home);
         },
         (29570, 10),
         true,
@@ -208,7 +210,11 @@ async fn an_old_table_avoids_the_numbers_of_devices_online_at_start() {
 async fn visiting(first: u16, key: &rapp_wire::Key, a: &TestService) -> TestService {
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     let key = key.to_string().parse().unwrap();
-    let write = |home: &Path| std::fs::write(home.join("hosts.json"), hosts.to_string()).unwrap();
+    let ident = logged_in_identity(a).await;
+    let write = |home: &Path| {
+        std::fs::write(home.join("hosts.json"), hosts.to_string()).unwrap();
+        use_identity(ident.path(), home);
+    };
     start_sharing_opts(write, (first, 10), true, Some(key)).await.0
 }
 
@@ -414,11 +420,12 @@ async fn clashing(first: u16) -> (TestService, TestService, rapp_wire::Key, Vec<
     (l, s, key, vec![e1, e2])
 }
 
-/// Each of `a` and `b` knows the other, as `name`, by its LAN address.
-fn introduce(a: &TestService, an: &str, b: &TestService, bn: &str) {
+/// Each of `a` and `b` knows the other, as `name`, by its LAN address, and has logged in to it.
+async fn introduce(a: &TestService, an: &str, b: &TestService, bn: &str) {
     for (me, other, name) in [(a, b, bn), (b, a, an)] {
         let hosts = json!([{"id": other.id, "name": name, "lan": [a_addr(&other.svc).to_string()]}]);
         std::fs::write(me.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+        login(other, me.home.path()).await;
     }
 }
 
@@ -436,7 +443,7 @@ async fn only(t: &TestService) -> Value {
 #[tokio::test]
 async fn two_sharers_on_one_number_the_larger_id_moves() {
     let (l, s, _key, _echoes) = clashing(29720).await;
-    introduce(&l, "larger", &s, "smaller");
+    introduce(&l, "larger", &s, "smaller").await;
     read(&l, &s).await;
     read(&s, &l).await;
     let r = only(&l).await;
@@ -450,7 +457,7 @@ async fn two_sharers_on_one_number_the_larger_id_moves() {
 #[tokio::test]
 async fn a_bare_share_clears_the_notice() {
     let (l, s, _key, _echoes) = clashing(29730).await;
-    introduce(&l, "larger", &s, "smaller");
+    introduce(&l, "larger", &s, "smaller").await;
     read(&l, &s).await;
     let r = only(&l).await;
     assert_eq!(r["renumbered"], json!({"from": 29730, "with": "smaller"}), "{r}");
@@ -468,7 +475,7 @@ async fn the_visitor_follows_a_renumbered_share() {
     let c = visiting(29740, &key, &l).await;
     let lport = only(&l).await["port"].as_u64().unwrap() as u16;
     assert_eq!(their_row(&c, &l, lport).await["local"], 29740);
-    introduce(&l, "larger", &s, "smaller");
+    introduce(&l, "larger", &s, "smaller").await;
     // C keeps knowing only L.
     let hosts = json!([{"id": l.id, "name": "a", "lan": [a_addr(&l.svc).to_string()]}]);
     std::fs::write(c.home.path().join("hosts.json"), hosts.to_string()).unwrap();
