@@ -49,6 +49,9 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     private var loading = false
     private var loaded = false
 
+    /** The last download or load failed and no retry has started: the next press retries and says `unavailable`. */
+    private var failed = false
+
     /** The press in progress, if any. Every callback checks it is still this one ([live]). */
     private var cur: Press? = null
     private var gen = 0
@@ -130,6 +133,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     private fun download() {
         val t0 = SystemClock.uptimeMillis()
         downloading = true
+        failed = false
         WxDownload.start(app) { err ->
             main.post {
                 downloading = false
@@ -137,16 +141,21 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
                     log("model ready in ${(SystemClock.uptimeMillis() - t0) / 1000}s")
                     load()
                 } else {
+                    failed = true
                     log("download failed: $err")
                 }
             }
         }
     }
 
-    /** `prepare` on the single-thread executor, once; a failure is retried by the next press. */
+    /**
+     * `prepare` on the single-thread executor, once; a failure is retried by the next press. A press that comes during
+     * the load queues behind it on the same executor ([afterLoad]).
+     */
     private fun load() {
         if (loading || loaded) return
         loading = true
+        failed = false
         val t0 = SystemClock.uptimeMillis()
         loader.execute {
             val err = try { WxNative.prepare(dir) } catch (t: Throwable) { t.toString() }
@@ -156,6 +165,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
                     loaded = true
                     log("model loaded in ${SystemClock.uptimeMillis() - t0}ms")
                 } else {
+                    failed = true
                     log("load failed: $err")
                 }
             }
@@ -246,26 +256,47 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
             return
         }
         // The `hotwords` argument is taken and not used: the model has no biasing.
-        if (downloading || loading) {
-            log("start: ${if (downloading) "downloading" else "loading"}, reply preparing")
+        if (downloading) {
+            log("start: downloading, reply preparing")
             result.success("preparing")
             return
         }
-        if (!WxNative.ready(dir)) {
+        val ready = WxNative.ready(dir)
+        if (failed && !loading) {
+            // This press says what went wrong; the retry it starts serves the next one.
+            if (ready) load() else download()
+            log("start: last ${if (ready) "load" else "download"} failed, retrying, reply unavailable")
+            result.success("unavailable")
+            return
+        }
+        if (!ready) {
             download()
             log("start: no model, reply preparing")
-            result.success("preparing")
-            return
-        }
-        if (!loaded) {
-            load()
-            log("start: model not loaded, reply preparing")
             result.success("preparing")
             return
         }
         val p = Press(++gen, result)
         cur = p
         p.startedAt = SystemClock.uptimeMillis()
+        if (!loaded) {
+            // Wait for the load: unanswered until it ends; stop, cancel, interrupt or a new press answer `cancelled`.
+            load()
+            log("start: model loading, press waits")
+            loader.execute { main.post { afterLoad(p) } }
+            return
+        }
+        record(p)
+    }
+
+    /** A press that waited for the load: record if it worked, else `unavailable` (the next press retries). */
+    private fun afterLoad(p: Press) {
+        if (!live(p) || p.answered) return
+        if (loaded) return record(p)
+        reply(p, "unavailable")
+        endPress(p, "model load failed while waiting")
+    }
+
+    private fun record(p: Press) {
         val h = WxNative.start(dir, WxNative.Listener { kind, text -> main.post { onEvent(p, kind, text) } })
         if (h == 0L) {
             reply(p, "unavailable")
