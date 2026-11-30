@@ -2537,7 +2537,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 
 追加的实机检查：
 - [ ] 卸载时登录窗口 agent 是 `pkill rapp-daemon` 停的，不是 launchctl bootout：卸载后登录窗口没有残留进程
-- [ ] daemon 应用更新时真实的 `/Applications` 交换 + kickstart；`apply::install` 连续失败两次时 `APP` 可能缺失，确认能恢复
+- [ ] daemon 应用更新时真实的 `/Applications` 交换 + kickstart；`apply::install` 连续失败时会从 previous 复制回去或重试换新版（单元测试已覆盖），实机确认 `APP` 一直在
 - [ ] 系统级安装失败会非零退出，Installer 显示失败：确认文案可接受
 - [ ] 当前屏幕用户在已有系统级安装上覆盖安装时，机主变成该用户（pkg 要管理员权限）：确认这是想要的
 
@@ -2546,8 +2546,30 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] Linux 机器跑 `cargo check --workspace`：`rapp-service --prelogin`（退出码 2）、`rapp owner`、`client`/`secure`（`cfg(unix)`）的 Linux 构建只读代码核对过
 - [ ] DisplayStreamCapture 兜底：P1 里 ScreenCaptureKit 在登录窗口不行时要有备选抓屏
 - [ ] `rapp-daemon` 重启后机主服务不会重新 hello；`owner_session` 仍把 prelogin 关着，只影响边角情况，要重新挂上
-- [ ] 登录着旧机主时 `sudo rapp owner <new>`：旧机主的 hello 连接会让新机主的 prelogin 一直关到旧机主注销；改法：换机主时丢掉或按 uid 计数 hello 连接
-- [ ] 没设机主时本机页显示「数据放的位置开机后读不到」：`owner: null` 应当当作未知
+- [x] 登录着旧机主时 `sudo rapp owner <new>`：hello 按 uid 计数，换机主时关掉别人的 hello（final-fix F4）
+- [x] 没设机主时本机页显示「数据放的位置开机后读不到」：system_checks 带 `owner`，没机主不提示（final-fix F10）
+
+Task 10 开关前还要做：
+- [ ] `rapp-daemon` 重启后机主服务要重新 hello（上面那条）：服务发现 hello 连接断了就重连
+- [ ] 旧机主的服务不理会 hello 连接被关（`daemon_link::HelloLink` 只拿着连接，不看 EOF）：换机主后旧机主的服务照跑；要不要让它退到用户态或提示，开关前定
+- [ ] 占用态 prelogin 有远程客户端但没有 host 时算「安静」，自动更新可能在有人连着时换版本：daemon 要知道 prelogin 有没有客户端
+- [ ] 自动换版本后的 kickstart：实机检查；失败时重试，或者在 status 里报出来
+- [ ] 换了一个屏幕前用户重装时，要不要替换机主：定下来
+
+以后再说：
+- [ ] svc-macos 测试里的 `set_var`：改成不碰进程环境变量
+- [ ] agent 测试留下 `sleep 30` 孤儿进程
+- [ ] `no_login_check_waits_for_live_hosts` 可能偶发失败，发版门禁里留意
+- [ ] `/Applications/.rapp-new.app` 暂存目录管理员可写
+- [ ] 规范化后的 `pw_name` 没再用 `plausible_name` 查一遍
+- [ ] CLI 直接显示 daemon 的拒绝原文，换成好懂的说法
+- [ ] `manual_install` 错误码太笼统
+- [ ] 真实 SIGTERM 路径没测过，加进实机检查
+- [ ] 第一次 watch tick 之前 daemon 不回答
+- [ ] tick 进行到一半时关机，会通过 handle 的 drop 杀掉子进程
+- [ ] Linux 上也接受 `--resident`/`--occupied`，在 config-reference 里写一句
+- [ ] 用户态卸载会 bootout 其他用户的 agent，但留着他们的 plist
+- [ ] macOS 内核可能传来超出缓冲区的 fd（只记文档）
 
 Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13 与上面追加项全过、Windows/Linux 跟进项做完。然后才改 `SYSTEM_MODE=1`、`INSTALL_LEVEL=2`，随发版 session 发出。
 
