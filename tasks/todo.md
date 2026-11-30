@@ -2507,3 +2507,9 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 实机 iOS（Duo）：蜂窝网络下点「下载」得到「只在 Wi-Fi 下下载」和「重试」；连上 Wi-Fi 点重试能下完。
 - [ ] 实机安卓微信版（平板）：没模型时引擎写「暂不可用」，点下载后有进度，加载完变「微信离线识别」；正式版写「系统识别」或「暂不可用 · 本机没有可用的中文语音识别」。
 - [ ] Linux：没 Whisper 模型时「下载」能下完，变「Whisper 本地识别 / Whisper 模型已就绪」。
+
+## Linux 0.15.99 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），合并对齐 `0.15.98`–`0.15.99`，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.99](https://github.com/wizlijun/rapp/releases/tag/v0.15.99) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.98`–`0.15.99`（`b7cacf40` 新装默认窗口启动 `startFullscreen: false`、`a5a6478a` 会话下拉中布局卡片与新建布局瓦片全宽对齐会话卡片、`88a5f8a9` Unix `rapp-term` 在全屏程序异常退出回到 shell 后连续两次前台探测自动关闭残留 alt screen 与鼠标上报并恢复滚轮翻历史）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-term` 全部单测与集成测试通过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,143 项测试全部一次通过。
+- [x] `v0.15.99`（源码 `1930f471`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.99` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01599-parity.md`。
