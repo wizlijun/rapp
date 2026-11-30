@@ -38,11 +38,32 @@ void main() {
     sent = [];
     tr = FakeTransport();
   });
-  tearDown(() {
+  tearDown(() async {
     nav.dispose();
     s.dispose();
-    tmp.deleteSync(recursive: true);
+    // On Windows NTFS, async AssistantStore._save() file writes/renames may finish a few ms
+    // after the test body ends; retry deletion briefly until handles close.
+    for (var i = 0; i < 20; i++) {
+      if (!tmp.existsSync()) break;
+      try {
+        tmp.deleteSync(recursive: true);
+        break;
+      } on FileSystemException {
+        if (i == 19) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    }
   });
+
+  /// Advances both real async file I/O (in `AssistantStore._save`) and the fake-async microtasks
+  /// that chain `open` -> `writeString` -> `flush` -> `close` -> `rename` so no NTFS handle stays
+  /// open when `tearDown` deletes [tmp].
+  Future<void> flush(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+  }
 
   Future<void> boot(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -55,7 +76,10 @@ void main() {
         voice: voice,
         unlockStore: UnlockStore(supported: false, memory: false),
         termPort: FakeTermSessionPort());
-    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    addTearDown(() async {
+      await flush(tester);
+      await tester.pumpWidget(const SizedBox());
+    });
     nav = PhoneNav(s, send: (t, {seq, text, enter = false, keys = const []}) async {
       sent.add({'text': text});
     });
@@ -78,10 +102,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  Future<void> flush(WidgetTester tester) => tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-
   test('store keeps notes on disk only', () async {
-    tmp = Directory.systemTemp.createTempSync('assistant_store');
     final st = AssistantStore(tmp.path);
     await st.add('第一条');
     await st.add('第二条', project: 'p1');
@@ -103,7 +124,6 @@ void main() {
   });
 
   test('a note with a bad project field keeps every note', () {
-    tmp = Directory.systemTemp.createTempSync('assistant_store');
     File('${tmp.path}/assistant.json').writeAsStringSync(jsonEncode({
       'notes': [
         {'id': 'a', 'text': '一', 'at': 3, 'project': 'p1'},

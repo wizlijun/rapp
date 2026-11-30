@@ -21,14 +21,35 @@ fn lock_age(lock: &Path) -> Option<Duration> {
 /// exactly one gets it (the others see NotFound) and nobody can delete a lock someone else has
 /// just created in its place. True when this caller removed a stale lock.
 fn take_over_stale(lock: &Path) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STALE_SEQ: AtomicU64 = AtomicU64::new(0);
+
     if !lock.exists() || !lock_age(lock).is_some_and(|age| age > LOCK_STALE) {
         return false;
     }
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let seq = STALE_SEQ.fetch_add(1, Ordering::Relaxed);
     let mut name = lock.as_os_str().to_owned();
-    name.push(format!(".stale.{}.{nanos}", std::process::id()));
+    name.push(format!(".stale.{}.{nanos}.{seq}", std::process::id()));
     let taken = std::path::PathBuf::from(name);
-    if std::fs::rename(lock, &taken).is_err() {
+    let mut renamed = false;
+    for attempt in 0..20 {
+        match std::fs::rename(lock, &taken) {
+            Ok(()) => {
+                renamed = true;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(e) if cfg!(windows) && attempt < 19 && matches!(e.raw_os_error(), Some(5 | 32)) => {
+                // On Windows, a concurrent `metadata(lock)` or racing `MoveFileExW` can briefly return
+                // ERROR_ACCESS_DENIED (5) or ERROR_SHARING_VIOLATION (32); retry until one thread wins or
+                // the lock disappears.
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return false,
+        }
+    }
+    if !renamed {
         return false;
     }
     // Between the check and the rename another waiter may have replaced the lock; if what we
@@ -54,6 +75,16 @@ impl Identity {
         let kp = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let cert = rcgen::CertificateParams::new(vec!["rapp".to_string()])?.self_signed(&kp)?;
         Identity::from_parts(cert.der().to_vec(), kp.serialize_der())
+    }
+
+    /// Reads `<dir>/<stem>.key` and `<stem>.crt` strictly read-only (never creates directories,
+    /// lock files, or new keys). Used by the Windows `--prelogin` instance (spec §7.6).
+    pub fn load_readonly(dir: &Path, stem: &str) -> Result<Identity> {
+        let key_path = dir.join(format!("{stem}.key"));
+        let crt_path = dir.join(format!("{stem}.crt"));
+        let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
+        let crt = std::fs::read(&crt_path).with_context(|| format!("read {}", crt_path.display()))?;
+        Identity::from_parts(crt, key).with_context(|| format!("load {}", crt_path.display()))
     }
 
     /// Reads `<dir>/<stem>.key` and `<stem>.crt`; creates both (0600) unless both exist.

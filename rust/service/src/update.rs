@@ -31,6 +31,7 @@ const BAD_URL: &str = "更新地址不对";
 const NOTHING_TO_INSTALL: &str = "没有可装的新版本";
 const NO_PREVIOUS: &str = "没有上一版";
 const BUSY: &str = "正在忙，请稍后再试";
+const TAKE_OVER_FAILED: &str = "新版本没能启动，已回到上一版";
 /// The reply to a B that opens a session while the new version goes in.
 pub const UPGRADING: &str = "远端正在升级，请稍后再连";
 /// How often a manual install looks again for nobody using rApp (K20).
@@ -66,6 +67,8 @@ pub struct UpdState {
     pub auto_wait: Option<String>,
     /// No auto install before this: the last one found rApp still open.
     auto_after: Option<Instant>,
+    /// Windows: a version whose `take-over` failed and rolled back; skipped by automatic install.
+    failed_auto_version: Option<String>,
 }
 
 impl Default for UpdState {
@@ -89,6 +92,7 @@ impl Default for UpdState {
             quit_gui: false,
             auto_wait: None,
             auto_after: None,
+            failed_auto_version: None,
         }
     }
 }
@@ -193,8 +197,9 @@ fn fail(state: &State, stage: Stage, reason: &str) {
 /// network error must not hide 立即升级.
 fn check_failed(state: &State, reason: &str, was_ready: bool) {
     state.log.event(Lvl::Warn, "update_check", json!({"result": "failed", "reason": reason}));
+    let has_switcher = state.update_opts.as_ref().is_some_and(|o| o.switcher.is_some());
     modify(state, |u| {
-        if was_ready && u.ready_app.as_ref().is_some_and(|p| p.is_dir()) {
+        if was_ready && (has_switcher || u.ready_app.as_ref().is_some_and(|p| p.is_dir())) {
             u.state = "ready";
             u.error = None;
             return;
@@ -213,7 +218,16 @@ pub fn status_json(state: &State) -> Value {
     };
     let cache = up::load_cache(&cache_file(state));
     let dismissed = cache.latest_version.is_some() && cache.latest_version == cache.dismissed_version;
-    let can_rollback = state.update_opts.is_some() && up::previous_app(&previous_dir(state)).is_dir();
+    let can_rollback = match state.update_opts.as_ref() {
+        Some(o) if o.switcher.is_some() => o
+            .switcher
+            .as_ref()
+            .unwrap()
+            .status()
+            .is_some_and(|s| s.previous.is_some()),
+        Some(_) => up::previous_app(&previous_dir(state)).is_dir(),
+        None => false,
+    };
     // Read on every report, so a pkg run while the service is up clears it at once.
     let needs_reinstall = state
         .update_opts
@@ -237,15 +251,27 @@ pub fn status_json(state: &State) -> Value {
 /// installed this version (K15).
 pub async fn on_start(state: &Arc<State>) {
     let Some(o) = state.update_opts.clone() else { return };
-    let bundle = o.bundle.clone();
-    let prev = previous_dir(state);
-    let (current, dr) = blocking(state, move |r| {
-        up::adopt_legacy_previous(r, &prev);
-        (up::bundle_version(r, &bundle), up::designated(r, &bundle))
-    })
-    .await;
+    let (current, dr, svc_st) = if let Some(sw) = o.switcher.clone() {
+        let st = tokio::task::spawn_blocking(move || sw.status()).await.ok().flatten();
+        let cur = st
+            .as_ref()
+            .map(|s| s.version.clone())
+            .or_else(|| Some(env!("CARGO_PKG_VERSION").to_string()));
+        (cur, None, st)
+    } else {
+        let bundle = o.bundle.clone();
+        let prev = previous_dir(state);
+        let (cur, dr) = blocking(state, move |r| {
+            up::adopt_legacy_previous(r, &prev);
+            (up::bundle_version(r, &bundle), up::designated(r, &bundle))
+        })
+        .await;
+        (cur, dr, None)
+    };
     let latest = up::load_cache(&cache_file(state)).latest_version;
-    note_signature(state, dr.as_deref());
+    if o.switcher.is_none() {
+        note_signature(state, dr.as_deref());
+    }
     modify(state, |u| {
         u.state = if current.is_some() { "idle" } else { "off" };
         u.current = current.clone();
@@ -265,15 +291,30 @@ pub async fn on_start(state: &Arc<State>) {
         }
         state.update.lock().unwrap().applied = true;
         // K23: both were granted before the swap and the first check after it says otherwise.
-        let granted = |v: &Value| v["screen_recording"] == true && v["accessibility"] == true;
-        if granted(&m.perms_before) && !granted(&state.permissions.lock().unwrap()) {
-            *state.perms_lost.lock().unwrap() = true;
-            state.notify();
+        if o.switcher.is_none() {
+            let granted = |v: &Value| v["screen_recording"] == true && v["accessibility"] == true;
+            if granted(&m.perms_before) && !granted(&state.permissions.lock().unwrap()) {
+                *state.perms_lost.lock().unwrap() = true;
+                state.notify();
+            }
         }
     } else {
         up::clear_marker(&state.home);
-        let now = current.as_deref().unwrap_or("未知");
-        fail(state, Stage::Restart, &format!("重启后是 {now}，不是 {}", m.to));
+        let to_canon = canon(&m.to);
+        let rolled_back_by_svc = svc_st
+            .as_ref()
+            .and_then(|s| s.update.as_ref())
+            .is_some_and(|(v, phase, _, _, _)| *phase == "failed" && canon(v) == to_canon);
+        if rolled_back_by_svc {
+            modify(state, |u| {
+                u.failed_auto_version = Some(to_canon.clone());
+                u.latest = Some(to_canon.clone());
+            });
+            fail(state, Stage::Install, TAKE_OVER_FAILED);
+        } else {
+            let now = current.as_deref().unwrap_or("未知");
+            fail(state, Stage::Restart, &format!("重启后是 {now}，不是 {}", m.to));
+        }
     }
 }
 
@@ -385,7 +426,15 @@ async fn pipeline(state: &Arc<State>, force: bool) {
     // A version waiting in the cache needs its manifest, which only lives in memory.
     let fetch = force || up::should_check(&cache, now) || (wanted.is_some() && have != wanted);
     if fetch {
-        let url = state.cfg.lock().unwrap().update_url();
+        let (url, platform) = if let Some(sw) = o.switcher.clone() {
+            let override_url = tokio::task::spawn_blocking(move || sw.status().and_then(|s| s.update_url))
+                .await
+                .ok()
+                .flatten();
+            (override_url.unwrap_or_else(|| up::WINDOWS_URL.to_string()), up::WINDOWS_PLATFORM)
+        } else {
+            (state.cfg.lock().unwrap().update_url(), up::MACOS_PLATFORM)
+        };
         if !url_ok(&url) {
             return check_failed(state, BAD_URL, was_ready);
         }
@@ -394,7 +443,7 @@ async fn pipeline(state: &Arc<State>, force: bool) {
             u.error = None;
         });
         let dir = o.cache_dir.clone();
-        match blocking(state, move |r| up::fetch_manifest(r, &url, &dir)).await {
+        match blocking(state, move |r| up::fetch_manifest_for(r, &url, &dir, platform)).await {
             Err(reason) => return check_failed(state, &reason, was_ready),
             Ok(m) => {
                 let latest = m.as_ref().and_then(|m| up::canonical_version(&m.version));
@@ -445,6 +494,63 @@ async fn pipeline(state: &Arc<State>, force: bool) {
         (u.progress, u.error, u.failed_stage, u.ready_app) = (Some(0), None, None, None);
         (u.needs_confirm, u.needs_admin) = (false, false);
     });
+    if let Some(sw) = o.switcher.clone() {
+        let vv = v.clone();
+        let sw_fetch = sw.clone();
+        if let Err(reason) = tokio::task::spawn_blocking(move || sw_fetch.fetch(&vv))
+            .await
+            .unwrap_or_else(|_| Err("fetch 任务异常".into()))
+        {
+            return fail(state, Stage::Download, &reason);
+        }
+        let poll = Duration::from_secs(1).min(o.idle_poll.max(Duration::from_millis(20)));
+        let deadline = Instant::now() + Duration::from_secs(30 * 60);
+        loop {
+            let sw_poll = sw.clone();
+            let st = tokio::task::spawn_blocking(move || sw_poll.status()).await.ok().flatten();
+            let Some(st) = st else {
+                return fail(state, Stage::Download, "rapp-svc 未响应");
+            };
+            if let Some((uv, phase, pct, err, needs_confirm)) = st.update {
+                if uv == v {
+                    match phase {
+                        "fetching" => {
+                            modify(state, |u| {
+                                if u.state == "downloading" {
+                                    u.progress = Some(pct);
+                                }
+                            });
+                        }
+                        "ready" => {
+                            state.log.event(Lvl::Info, "update_download", json!({"version": v, "result": "ok"}));
+                            let dismissed =
+                                up::load_cache(&cache_file(state)).dismissed_version.as_deref() == Some(v.as_str());
+                            modify(state, |u| {
+                                u.progress = None;
+                                u.needs_admin = false;
+                                if dismissed {
+                                    u.state = "idle";
+                                } else {
+                                    u.state = "ready";
+                                    u.needs_confirm = needs_confirm;
+                                }
+                            });
+                            return;
+                        }
+                        "failed" => {
+                            return fail(state, Stage::Download, err.as_deref().unwrap_or("下载失败"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return fail(state, Stage::Download, "下载超时");
+            }
+            tokio::time::sleep(poll).await;
+        }
+    }
+
     let progress = tokio::spawn(report_progress(state.clone(), up::part_path(&o.cache_dir, &v), m.asset.size));
     let (dir, mm) = (o.cache_dir.clone(), m.clone());
     let res = blocking(state, move |r| up::download(r, &dir, &mm)).await;
@@ -513,15 +619,15 @@ fn ps_fields(line: &str) -> Option<(u32, u32, &str)> {
 /// keeps its shell across the swap, and `rapp update` itself runs as rapp-cli.
 const NEVER_BLOCK: [&str; 2] = ["rapp-term", "rapp-cli"];
 
-/// What ps says about the bundle's processes other than this service and its children.
-#[derive(Debug, PartialEq)]
-struct Procs {
+/// What ps / snapshot says about the bundle's processes other than this service and its children.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Procs {
     /// One that must be gone before the swap.
-    blocking: bool,
+    pub blocking: bool,
     /// The GUI is among them.
-    gui: bool,
+    pub gui: bool,
     /// One that quitting the GUI would not take away: neither a GUI nor started under one.
-    stray: bool,
+    pub stray: bool,
 }
 
 /// None when the output does not show this service (`me`) under `<bundle>/Contents/`.
@@ -560,9 +666,13 @@ fn read_procs(ps: &str, me: u32, bundle: &str) -> Option<Procs> {
     Some(p)
 }
 
-/// `read_procs` on this Mac's ps; None when ps fails or cannot be read.
+/// `read_procs` on this Mac's ps, or `Switcher::procs` on Windows; None when unreadable.
 async fn procs(state: &State) -> Option<Procs> {
     let o = state.update_opts.as_ref()?;
+    if let Some(sw) = o.switcher.clone() {
+        let install = o.bundle.parent().unwrap_or(&o.bundle).to_path_buf();
+        return tokio::task::spawn_blocking(move || sw.procs(&install)).await.ok().flatten();
+    }
     let bundle = o.bundle.display().to_string();
     let args = vec!["-axo".to_string(), "pid=,ppid=,comm=".to_string()];
     match blocking(state, move |r| r.run(PS, &args)).await {
@@ -580,7 +690,7 @@ async fn procs_in_use(state: &State) -> Option<String> {
     }
 }
 
-/// Why an auto install waits (cli-update §5.1), first reason only; None: nobody uses this Mac.
+/// Why an auto install waits (cli-update §5.1), first reason only; None: nobody uses this machine.
 async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
     if !state.activity.quiet_for(o.quiet) {
         return Some("最近有远程操作".into());
@@ -588,10 +698,14 @@ async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
     if state.activity.windows() > 0 {
         return Some("本机开着远程窗口".into());
     }
-    let args: Vec<String> = up::IOREG_ARGS.iter().map(|a| a.to_string()).collect();
-    let idle = match blocking(state, move |r| r.run(IOREG, &args)).await {
-        Ok(out) if out.code == 0 => up::parse_hid_idle(&out.stdout),
-        _ => None,
+    let idle = if let Some(sw) = o.switcher.clone() {
+        tokio::task::spawn_blocking(move || sw.idle()).await.ok().flatten()
+    } else {
+        let args: Vec<String> = up::IOREG_ARGS.iter().map(|a| a.to_string()).collect();
+        match blocking(state, move |r| r.run(IOREG, &args)).await {
+            Ok(out) if out.code == 0 => up::parse_hid_idle(&out.stdout),
+            _ => None,
+        }
     };
     match idle {
         None => return Some("读不到本机空闲时间".into()),
@@ -626,7 +740,7 @@ async fn try_auto(state: &Arc<State>, o: &UpdateOpts) {
         return;
     }
     match quit_gui_and_wait(state, o, None, By::Auto).await {
-        Ok(gui_was_open) => put_in_place(state, busy, Mode::Auto, By::Auto, gui_was_open).await,
+        Ok(gui_was_open) => put_in_place(state, busy, Mode::Auto, By::Auto, gui_was_open, false).await,
         Err(_) => {
             state.log.event(Lvl::Info, "update_auto_skipped", json!({"reason": STILL_OPEN}));
             state.update.lock().unwrap().auto_after = Some(Instant::now() + o.auto_backoff);
@@ -672,6 +786,9 @@ fn auto_allowed(state: &State, o: &UpdateOpts, want: &str) -> bool {
         return false;
     }
     let u = state.update.lock().unwrap();
+    if u.failed_auto_version.is_some() && u.failed_auto_version == u.latest {
+        return false;
+    }
     u.state == want && !u.needs_confirm && !u.needs_admin
 }
 
@@ -679,6 +796,9 @@ fn auto_allowed(state: &State, o: &UpdateOpts, want: &str) -> bool {
 /// install's first step would delete it, so nothing installs until someone clears it.
 fn leftover(state: &State) -> bool {
     let Some(o) = &state.update_opts else { return false };
+    if o.switcher.is_some() {
+        return false;
+    }
     let staged = o.bundle.parent().map(|d| d.join(".rapp-new.app"));
     let dir = previous_dir(state);
     let aside = [dir.join(up::ASIDE), dir.join(up::LEGACY_ASIDE)];
@@ -690,6 +810,11 @@ fn leftover(state: &State) -> bool {
 }
 
 async fn reopen_gui(state: &State, o: &UpdateOpts) {
+    if let Some(sw) = o.switcher.clone() {
+        let dir = o.bundle.clone();
+        let _ = tokio::task::spawn_blocking(move || sw.reopen_gui(&dir)).await;
+        return;
+    }
     let b = o.bundle.display().to_string();
     let _ = blocking(state, move |r| r.run(OPEN, &[b])).await;
 }
@@ -723,7 +848,7 @@ fn error_code(error: &str) -> &'static str {
 
 /// Swaps in the ready version (or `previous/` for a rollback), writes the marker and asks for the
 /// restart (K12, K13, K15, K25). When the GUI was open, a failure opens it again.
-async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_was_open: bool) {
+async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_was_open: bool, confirm: bool) {
     let Some(o) = state.update_opts.clone() else { return };
     let manual = mode != Mode::Auto;
     let failed = |stage, reason: &str| {
@@ -731,6 +856,86 @@ async fn put_in_place(state: &Arc<State>, busy: Busy, mode: Mode, by: By, gui_wa
         let o = o.clone();
         async move { give_back_gui(state, &o, gui_was_open).await }
     };
+    if let Some(sw) = o.switcher.clone() {
+        let to = if mode == Mode::Rollback {
+            let sw_p = sw.clone();
+            let prev = tokio::task::spawn_blocking(move || sw_p.status().and_then(|s| s.previous))
+                .await
+                .ok()
+                .flatten();
+            match prev {
+                Some(p) => p,
+                None => return failed(Stage::Install, NO_PREVIOUS).await,
+            }
+        } else {
+            let latest = state.update.lock().unwrap().latest.clone();
+            match latest {
+                Some(v) => v,
+                None => return failed(Stage::Install, NOTHING_TO_INSTALL).await,
+            }
+        };
+        let from = state.update.lock().unwrap().current.clone().unwrap_or_default();
+        let before = std::mem::replace(&mut state.update.lock().unwrap().state, "installing");
+        state.notify();
+        let mut why = procs_in_use(state).await;
+        if why.is_none() && !manual {
+            why = auto_busy(state, &o).await;
+        }
+        let wanted = match mode {
+            Mode::Auto => auto_allowed(state, &o, "installing"),
+            Mode::Manual => still_offered(state),
+            Mode::Rollback => true,
+        };
+        if why.is_some() || !wanted {
+            let gone = !still_offered(state);
+            modify(state, |u| {
+                u.state = before;
+                if before == "ready" && gone {
+                    (u.state, u.ready_app, u.needs_confirm) = ("idle", None, false);
+                }
+            });
+            return match (manual, why) {
+                (true, Some(why)) => failed(Stage::Install, &why).await,
+                (true, None) => failed(Stage::Install, NOTHING_TO_INSTALL).await,
+                (false, _) => give_back_gui(state, &o, gui_was_open).await,
+            };
+        }
+        let canon = |v: &str| up::canonical_version(v).unwrap_or_else(|| v.to_string());
+        let m = Marker {
+            from: canon(&from),
+            to: canon(&to),
+            at: up::now_secs(),
+            gui_was_open,
+            mode: mode.as_str().into(),
+            perms_before: state.permissions.lock().unwrap().clone(),
+            by: by.as_str().into(),
+        };
+        if let Err(e) = up::write_marker(&state.home, &m) {
+            state.log.msg(Lvl::Warn, format!("update: write marker: {e}"));
+        }
+        let res = if mode == Mode::Rollback {
+            tokio::task::spawn_blocking(move || sw.rollback())
+                .await
+                .unwrap_or_else(|_| Err("rollback 任务异常".into()))
+        } else {
+            let to_c = to.clone();
+            tokio::task::spawn_blocking(move || sw.apply(&to_c, confirm))
+                .await
+                .unwrap_or_else(|_| Err("apply 任务异常".into()))
+        };
+        match res {
+            Ok(()) => {
+                // `rapp-svc` stops this service via `take-over`; nothing else to do.
+                busy.keep();
+            }
+            Err(reason) => {
+                up::clear_marker(&state.home);
+                failed(Stage::Install, &reason).await;
+            }
+        }
+        return;
+    }
+
     if leftover(state) {
         return give_back_gui(state, &o, gui_was_open).await;
     }
@@ -878,7 +1083,7 @@ pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Rec
     let state = state.clone();
     tokio::spawn(async move {
         match quit_gui_and_wait(&state, &o, Some(closed), by).await {
-            Ok(gui_was_open) => put_in_place(&state, busy, Mode::Manual, by, gui_was_open).await,
+            Ok(gui_was_open) => put_in_place(&state, busy, Mode::Manual, by, gui_was_open, confirm).await,
             Err(_) => fail(&state, Stage::Install, STILL_OPEN),
         }
     });
@@ -891,7 +1096,12 @@ pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -
     if !o.launchd {
         return page_err("not_launchd", NOT_LAUNCHD, state.update.lock().unwrap().page.clone());
     }
-    if state.update.lock().unwrap().state == "off" || !up::previous_app(&previous_dir(state)).is_dir() {
+    let has_prev = if let Some(sw) = o.switcher.as_ref() {
+        sw.status().is_some_and(|s| s.previous.is_some())
+    } else {
+        up::previous_app(&previous_dir(state)).is_dir()
+    };
+    if state.update.lock().unwrap().state == "off" || !has_prev {
         return code_err("no_previous", NO_PREVIOUS);
     }
     if leftover(state) {
@@ -915,7 +1125,7 @@ pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -
                 if let Some(v) = from {
                     dismiss(&state, &v);
                 }
-                put_in_place(&state, busy, Mode::Rollback, by, gui_was_open).await;
+                put_in_place(&state, busy, Mode::Rollback, by, gui_was_open, false).await;
             }
             Err(_) => fail(&state, Stage::Install, STILL_OPEN),
         }

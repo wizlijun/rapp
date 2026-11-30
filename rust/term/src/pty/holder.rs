@@ -11,6 +11,7 @@
 //! The exit code is the program's, 1 when the program was killed by a signal; 128 + the signal when `run` itself
 //! got SIGHUP (129), SIGINT (130), SIGQUIT (131) or SIGTERM (143).
 
+use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
@@ -18,8 +19,12 @@ use super::ps::{Fed, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
 use crate::id::{clean_name, default_name, session_name, TermId};
-use anyhow::{anyhow, Context};
-use portable_pty::{native_pty_system, CommandBuilder, ExitStatus, MasterPty, PtySize};
+use anyhow::anyhow;
+#[cfg(unix)]
+use anyhow::Context;
+#[cfg(unix)]
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use portable_pty::ExitStatus;
 use std::io::{Read, Write};
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
@@ -27,9 +32,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
-use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::{mpsc, oneshot, watch};
+
+#[cfg(unix)]
+const SIGHUP: i32 = libc::SIGHUP;
+#[cfg(not(unix))]
+const SIGHUP: i32 = 1;
+#[cfg(all(test, unix))]
+const SIGTERM: i32 = libc::SIGTERM;
+#[cfg(all(test, not(unix)))]
+const SIGTERM: i32 = 15;
 
 /// How often a synchronized update whose end never came is checked for its timeout.
 const TICK: Duration = Duration::from_millis(50);
@@ -39,7 +51,11 @@ const VIEWERS_WAIT: Duration = Duration::from_secs(1);
 /// open for ever.
 const DRAIN_WAIT: Duration = Duration::from_secs(1);
 /// How long the program gets to end on SIGHUP before it is killed.
+#[cfg(unix)]
 const KILL_WAIT: Duration = Duration::from_secs(1);
+/// How long the program gets to end after closing ConPTY before `TerminateProcess`.
+#[cfg(windows)]
+const WIN_KILL_WAIT: Duration = Duration::from_secs(2);
 /// The size when the window's cannot be read.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// A snapshot is written once nothing changed for this long.
@@ -58,7 +74,29 @@ const RESTORE_GAP: Duration = Duration::from_millis(200);
 /// stopped the program first, which caught its SIGTERM and exited cleanly).
 const LATE_SIGNAL_WAIT: Duration = Duration::from_millis(150);
 /// The shells a snapshot names as its shell when one is the command.
-const SHELLS: [&str; 8] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh"];
+const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "cmd", "powershell", "pwsh"];
+
+fn default_shell() -> String {
+    #[cfg(unix)]
+    {
+        std::env::var("SHELL").unwrap_or_default()
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+    }
+}
 
 pub struct RunOpts {
     pub name: Option<String>,
@@ -118,28 +156,30 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
 
 /// Run the program until it exits or the window goes; its exit code.
 pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
-    if unsafe { libc::isatty(0) } != 1 {
+    // Windows: refuse to start rather than silently falling back to the system ConPTY.
+    #[cfg(windows)]
+    if super::conpty::bundled_dll_path().map(|p| !p.is_file()).unwrap_or(true) {
+        return Err(anyhow!(super::conpty::MISSING_DLL));
+    }
+    if !console::is_terminal() {
         return Err(NoTerminal.into());
     }
     // First, so that a window closed during setup still ends run the way it should.
-    let mut hup = signal(SignalKind::hangup())?;
-    let mut term = signal(SignalKind::terminate())?;
-    let mut int = signal(SignalKind::interrupt())?;
-    let mut quit = signal(SignalKind::quit())?;
-    let mut winch = signal(SignalKind::window_change())?;
+    let mut con = console::console();
+    let events = con.events();
     local::ensure_dirs(&opts.dir)?;
     let token: Arc<str> = local::token(&opts.dir)?.into();
     let pid = std::process::id();
-    let path = local::socket_path(&opts.dir, pid)?;
+    let _ = local::endpoint_path(&opts.dir, pid)?;
     let command = match opts.command.is_empty() {
-        true => std::env::var("SHELL").unwrap_or_default(),
+        true => default_shell(),
         false => opts.command.join(" "),
     };
     let base = match &opts.name {
         Some(n) => session_name(n).ok_or_else(|| anyhow!("invalid name"))?,
         None => session_name(default_name(&command)).unwrap_or_else(|| "shell".into()),
     };
-    let (cols, rows) = window_size().unwrap_or(DEFAULT_SIZE);
+    let (rows, cols) = con.size().unwrap_or((DEFAULT_SIZE.1, DEFAULT_SIZE.0));
     // The terminal to restore: its snapshot, unless there is none for the key. One that cannot be read stops run
     // rather than start a new terminal beside it.
     let mut restoring = match opts.restore.clone() {
@@ -187,21 +227,17 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
         dirty: watch::channel(0).0,
-        tty: tty_name(),
+        tty: con.name(),
         term_program: term_program(),
         end: tokio::sync::Notify::new(),
         prompted: tokio::sync::Notify::new(),
     });
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).with_context(|| format!("cannot listen on {}", path.display()))?;
+    let (listener, path) = local::listen(&opts.dir, pid).await?;
     let bound = Bound(path);
     // Accepting before the lock goes, so the next run's scan finds this one answering.
     tokio::spawn(accept(listener, shared.clone(), token));
     drop(lock);
 
-    let pair = native_pty_system()
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-        .map_err(|_| anyhow!("cannot open a pty"))?;
     let restore = restoring.as_ref().map(|r| super::shell::Restore { venv: r.venv.clone(), conda: r.conda.clone() });
     let hook = if opts.shell_hook { hook_launch(&opts, restore.as_ref()) } else { None };
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
@@ -217,6 +253,36 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     });
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
+
+    #[cfg(unix)]
+    {
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+    }
+    #[cfg(windows)]
+    {
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+    }
+}
+
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+async fn run_unix(
+    opts: RunOpts,
+    mut con: Box<dyn console::Console>,
+    mut events: mpsc::UnboundedReceiver<ConsoleEvent>,
+    shared: Arc<Shared>,
+    bound: Bound,
+    cols: u16,
+    rows: u16,
+    hook: Option<super::shell::Launch>,
+    prefill_text: Option<String>,
+    started: u64,
+    start_dir: Option<PathBuf>,
+    input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+) -> anyhow::Result<i32> {
+    let pair = native_pty_system()
+        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .map_err(|_| anyhow!("cannot open a pty"))?;
     let mut cmd = match opts.command.split_first() {
         None => CommandBuilder::new_default_prog(),
         Some((program, args)) => {
@@ -238,7 +304,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     };
     // The id the list reports for this terminal, so `rapp emit` can say which terminal it came from.
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
-    if let Some(d) = opts.cwd.clone().or(start_dir).or_else(|| std::env::var_os("HOME").map(PathBuf::from)) {
+    if let Some(d) = opts.cwd.clone().or(start_dir).or_else(home_dir) {
         cmd.cwd(d);
     }
     // The program's own words may quote the command, so they are not passed on.
@@ -253,19 +319,16 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
             return Err(anyhow!("cannot use the pty"));
         }
     };
-    let raw = match Raw::enter() {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = killer.kill();
-            return Err(e);
-        }
-    };
+    if let Err(e) = con.enter_raw().context("cannot put the window in raw mode") {
+        let _ = killer.kill();
+        return Err(e);
+    }
 
     let (drained_tx, drained) = oneshot::channel();
-    let is_tty = unsafe { libc::isatty(1) } == 1;
+    let is_tty = console::is_stdout_terminal();
     let mut win_obj = Window::new(std::io::stdout()).tty(is_tty);
     if is_tty {
-        win_obj = win_obj.titles(std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default());
+        win_obj = win_obj.titles(home_dir().unwrap_or_default());
     }
     let window = Arc::new(Mutex::new(win_obj));
     let (sh, win) = (shared.clone(), window.clone());
@@ -295,20 +358,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
     let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
-    if let Some(text) = prefill_text {
-        let sh = shared.clone();
-        let hooked = hook.is_some();
-        tokio::spawn(async move {
-            if !prefill_due(&sh.prompted, hooked).await {
-                return;
-            }
-            // Typed, never run: no line end, nor any other control character.
-            let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            if !text.is_empty() {
-                let _ = sh.input.send(text.into_bytes());
-            }
-        });
-    }
+    spawn_prefill(&shared, prefill_text, hook.is_some());
 
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -318,13 +368,13 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         tokio::select! {
             // A signal first: a shutdown that stops everything ends the program too, and the snapshot is kept then.
             biased;
-            _ = hup.recv() => break End::Signal(libc::SIGHUP),
-            _ = term.recv() => break End::Signal(libc::SIGTERM),
-            _ = int.recv() => break End::Signal(libc::SIGINT),
-            _ = quit.recv() => break End::Signal(libc::SIGQUIT),
+            Some(ev) = events.recv() => match ev {
+                ConsoleEvent::Stop(sig) => break End::Signal(sig),
+                ConsoleEvent::Closed => break End::Signal(SIGHUP),
+                ConsoleEvent::Resized { rows, cols } => resize(pair.master.as_ref(), &shared, cols, rows),
+            },
             _ = shared.end.notified() => break End::Ended,
             status = &mut exited => break exit_end(status),
-            _ = winch.recv() => resize(pair.master.as_ref(), &shared),
             _ = fg_tick.tick() => probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0)),
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -340,11 +390,11 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let code = match (&end, end.stop_signal()) {
         (End::Exited { code, .. }, _) => *code,
         (_, stop) => {
-            let sig = stop.unwrap_or(libc::SIGHUP);
+            let sig = stop.unwrap_or(SIGHUP);
             let _ = killer.kill();
             if tokio::time::timeout(KILL_WAIT, &mut exited).await.is_err() {
                 if let Some(p) = child_pid {
-                    unsafe { libc::kill(p as libc::pid_t, libc::SIGKILL) };
+                    console::kill_tree(p, true);
                 }
                 let _ = tokio::time::timeout(KILL_WAIT, &mut exited).await;
             }
@@ -353,12 +403,14 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     };
     // A clean exit during a shutdown may be the program's answer to a signal that is about to reach run as well.
     let late = async {
-        tokio::select! {
-            _ = hup.recv() => libc::SIGHUP,
-            _ = term.recv() => libc::SIGTERM,
-            _ = int.recv() => libc::SIGINT,
-            _ = quit.recv() => libc::SIGQUIT,
+        while let Some(ev) = events.recv().await {
+            match ev {
+                ConsoleEvent::Stop(sig) => return sig,
+                ConsoleEvent::Closed => return SIGHUP,
+                ConsoleEvent::Resized { .. } => {}
+            }
         }
+        std::future::pending::<i32>().await
     };
     let end = settle(end, late).await;
     finish_snapshot(&end, &opts.dir, &shared.meta.key);
@@ -370,9 +422,9 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
-    drop(raw);
+    drop(con);
     // Last: the marker tells `serve` the window is left empty and can be closed.
-    if opts.ticket.is_some() && unsafe { libc::isatty(1) } == 1 {
+    if opts.ticket.is_some() && console::is_stdout_terminal() {
         if let Some(name) = shared.tty.as_deref().and_then(marker_name) {
             let secs = now();
             let _ = std::fs::write(opts.dir.join("ended").join(name), secs.to_string());
@@ -381,19 +433,178 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     Ok(code)
 }
 
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+async fn run_win(
+    opts: RunOpts,
+    mut con: Box<dyn console::Console>,
+    mut events: mpsc::UnboundedReceiver<ConsoleEvent>,
+    shared: Arc<Shared>,
+    bound: Bound,
+    cols: u16,
+    rows: u16,
+    hook: Option<super::shell::Launch>,
+    prefill_text: Option<String>,
+    started: u64,
+    start_dir: Option<PathBuf>,
+    input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
+) -> anyhow::Result<i32> {
+    let mut pty = super::conpty::ConPty::open_beside_exe(cols, rows)?;
+    let (program, args, mut env_set, env_unset) = match opts.command.split_first() {
+        None => (default_shell(), Vec::new(), Vec::new(), Vec::new()),
+        Some((prog, rest)) => match &hook {
+            Some(l) => (prog.clone(), l.args.clone(), l.set.clone(), l.unset.clone()),
+            None => (prog.clone(), rest.to_vec(), Vec::new(), Vec::new()),
+        },
+    };
+    env_set.push((
+        "RAPP_TERM".into(),
+        TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string(),
+    ));
+    let cwd_dir = opts.cwd.clone().or(start_dir).or_else(home_dir);
+    // Seed the foreground directory with the starting directory so unhooked shells (cmd.exe) report it immediately.
+    if let Some(initial_cwd) = cwd_dir.clone().or_else(|| std::env::current_dir().ok()) {
+        shared.fg.lock().unwrap_or_else(|e| e.into_inner()).cwd = Some(initial_cwd);
+    }
+    let child = pty
+        .spawn(&program, &args, cwd_dir.as_deref(), &env_set, &env_unset)
+        .map_err(|_| anyhow!("could not start the program"))?;
+    let child = Arc::new(child);
+    let child_pid = child.pid();
+    let (from_pty, to_pty) = match (pty.take_reader(), pty.take_writer()) {
+        (Some(r), Some(w)) => (r, w),
+        _ => {
+            pty.close();
+            child.terminate();
+            return Err(anyhow!("cannot use the pty"));
+        }
+    };
+    if let Err(e) = con.enter_raw() {
+        pty.close();
+        child.terminate();
+        return Err(e.into());
+    }
+    let pty = Arc::new(pty);
+
+    let (drained_tx, drained) = oneshot::channel();
+    let is_tty = console::is_stdout_terminal();
+    let mut win_obj = Window::new(console::win::WinStdout).tty(is_tty);
+    if is_tty {
+        win_obj = win_obj.titles(home_dir().unwrap_or_default());
+    }
+    let window = Arc::new(Mutex::new(win_obj));
+    let (sh, win) = (shared.clone(), window.clone());
+    let tracker = opts.program_status.then(Tracker::default);
+    let fresh_fg = move |sh: &Shared| {
+        probe_fg(sh, super::fg::foreground(child_pid), child_pid);
+    };
+    std::thread::spawn(move || pump_output(from_pty, &win, &sh, drained_tx, Emu::feed, tracker, fresh_fg));
+    let to_window = shared.input.clone();
+    let kb = shared.clone();
+    std::thread::spawn(move || pump_keyboard(to_window, &kb));
+    std::thread::spawn(move || pump_input(Box::new(to_pty), input_rx));
+    let (exit_tx, mut exited) = oneshot::channel();
+    let waiter = child.clone();
+    std::thread::spawn(move || {
+        let _ = exit_tx.send(waiter.wait());
+    });
+
+    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
+    spawn_prefill(&shared, prefill_text, hook.is_some());
+
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut fg_tick = tokio::time::interval(FG_EVERY);
+    fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let end = loop {
+        tokio::select! {
+            biased;
+            Some(ev) = events.recv() => match ev {
+                ConsoleEvent::Closed => break End::Signal(SIGHUP),
+                ConsoleEvent::Stop(sig) => break End::Signal(sig),
+                ConsoleEvent::Resized { rows, cols } => {
+                    let _ = pty.resize(cols, rows);
+                    guarded(&shared, Some((cols, rows)), |emu| emu.resize(cols, rows));
+                    shared.rev.send_modify(|r| *r += 1);
+                }
+            },
+            _ = shared.end.notified() => break End::Ended,
+            status = &mut exited => break win_exit_end(status),
+            _ = fg_tick.tick() => probe_fg(&shared, super::fg::foreground(child_pid), child_pid),
+            _ = tick.tick() => {
+                tick_sync(&shared, Emu::tick);
+                resize_window(&window, &shared);
+                refresh_title(&window, &shared);
+            }
+        }
+    };
+    snapshots.abort();
+    // Closing the pseudo console ends attached processes and tells OpenConsole.exe to flush remaining output to
+    // `pump_output` and close its write pipe, so `drained` completes without stalling.
+    let closer = pty.clone();
+    tokio::task::spawn_blocking(move || closer.close());
+    let code = match &end {
+        End::Exited { code, .. } => *code,
+        End::Ended => {
+            if tokio::time::timeout(WIN_KILL_WAIT, &mut exited).await.is_err() {
+                child.terminate();
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut exited).await;
+            }
+            // Exit 0 when rApp ended the terminal so a Windows Terminal tab closes by itself (spec §9.4).
+            0
+        }
+        End::Signal(sig) => {
+            if tokio::time::timeout(WIN_KILL_WAIT, &mut exited).await.is_err() {
+                child.terminate();
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut exited).await;
+            }
+            128 + *sig
+        }
+    };
+    finish_snapshot(&end, &opts.dir, &shared.meta.key);
+    let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
+    shared.ended.send_replace(true);
+    let until = Instant::now() + VIEWERS_WAIT;
+    while shared.viewers.load(Ordering::Relaxed) > 0 && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(bound);
+    drop(con);
+    Ok(code)
+}
+
+#[cfg(windows)]
+fn win_exit_end(status: Result<std::io::Result<u32>, oneshot::error::RecvError>) -> End {
+    match status {
+        Ok(Ok(code)) => End::Exited { code: code as i32, signaled: false },
+        _ => End::Exited { code: 1, signaled: true },
+    }
+}
+
+fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: bool) {
+    if let Some(text) = prefill_text {
+        let sh = shared.clone();
+        tokio::spawn(async move {
+            if !prefill_due(&sh.prompted, hooked).await {
+                return;
+            }
+            // Typed, never run: no line end, nor any other control character.
+            let text: String = text.chars().filter(|c| !c.is_control()).collect();
+            if !text.is_empty() {
+                let _ = sh.input.send(text.into_bytes());
+            }
+        });
+    }
+}
+
 /// How often the foreground program is looked up.
 const FG_EVERY: Duration = Duration::from_secs(1);
 
 /// The marker's file name for a tty path: its basename (`/dev/ttys012` gives `ttys012`).
+#[cfg_attr(not(unix), allow(dead_code))]
 fn marker_name(tty: &str) -> Option<String> {
     let base = tty.rsplit('/').next()?;
     (!base.is_empty()).then(|| base.to_string())
-}
-
-/// The holder's own window tty, read once.
-fn tty_name() -> Option<String> {
-    let p = unsafe { libc::ttyname(0) };
-    (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
 }
 
 /// The holder's `TERM_PROGRAM`, read once: the app its window is in. Empty is none.
@@ -423,16 +634,18 @@ enum End {
 
 impl End {
     /// The signal the program is stopped with when run ends it; none when it exited by itself.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn stop_signal(&self) -> Option<i32> {
         match self {
             End::Exited { .. } => None,
-            End::Ended => Some(libc::SIGHUP),
+            End::Ended => Some(SIGHUP),
             End::Signal(s) => Some(*s),
         }
     }
 }
 
 /// The ending for the program's exit status.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn exit_end(status: Result<std::io::Result<ExitStatus>, oneshot::error::RecvError>) -> End {
     let signaled = !matches!(&status, Ok(Ok(s)) if s.signal().is_none());
     End::Exited { code: exit_code(status), signaled }
@@ -440,6 +653,7 @@ fn exit_end(status: Result<std::io::Result<ExitStatus>, oneshot::error::RecvErro
 
 /// A clean exit becomes `Signal` when `late` (a signal to run) comes within `LATE_SIGNAL_WAIT`; any other ending
 /// stays as it is, at once.
+#[cfg_attr(not(unix), allow(dead_code))]
 async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
     match end {
         End::Exited { signaled: false, .. } => match tokio::time::timeout(LATE_SIGNAL_WAIT, late).await {
@@ -463,8 +677,8 @@ fn finish_snapshot(end: &End, dir: &Path, key: &str) {
 /// The shell a snapshot names: the command when it is one, else the login shell.
 fn shell_of(command: &[String]) -> String {
     match command.first() {
-        Some(c) if SHELLS.contains(&super::fg::prog_name(c).as_str()) => c.clone(),
-        _ => std::env::var("SHELL").unwrap_or_default(),
+        Some(c) if SHELLS.contains(&super::fg::prog_name(c).to_ascii_lowercase().as_str()) => c.clone(),
+        _ => default_shell(),
     }
 }
 
@@ -554,6 +768,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn exit_code(status: Result<std::io::Result<ExitStatus>, oneshot::error::RecvError>) -> i32 {
     match status {
         Ok(Ok(s)) => i32::try_from(s.exit_code()).unwrap_or(1),
@@ -561,16 +776,9 @@ fn exit_code(status: Result<std::io::Result<ExitStatus>, oneshot::error::RecvErr
     }
 }
 
-/// The window's size, from standard output.
-fn window_size() -> Option<(u16, u16)> {
-    let mut w: libc::winsize = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut w) } == 0;
-    (ok && w.ws_col > 0 && w.ws_row > 0).then_some((w.ws_col, w.ws_row))
-}
-
 /// The window changed size: so do the pty and the emulator.
-fn resize(master: &dyn MasterPty, shared: &Shared) {
-    let Some((cols, rows)) = window_size() else { return };
+#[cfg(unix)]
+fn resize(master: &dyn MasterPty, shared: &Shared, cols: u16, rows: u16) {
     let _ = master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
     guarded(shared, Some((cols, rows)), |emu| emu.resize(cols, rows));
     shared.rev.send_modify(|r| *r += 1);
@@ -673,8 +881,37 @@ fn pump_output<W: Write>(
             let fed = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 sc.feed(&b[..n], |e| match e {
                     super::ps::Event::Shell(r) => {
+                        #[cfg(windows)]
+                        let new_cwd = match &r {
+                            super::shell::Report::State { cwd, .. } => cwd.clone(),
+                            _ => None,
+                        };
                         shared.shell.lock().unwrap_or_else(|e| e.into_inner()).apply(r);
+                        #[cfg(windows)]
+                        if let Some(d) = new_cwd {
+                            let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+                            let p = PathBuf::from(d);
+                            if fg.cwd.as_ref() != Some(&p) {
+                                fg.cwd = Some(p);
+                                drop(fg);
+                                shared.fg_rev.send_modify(|v| *v += 1);
+                            }
+                        }
                         shared.touch();
+                    }
+                    #[cfg(windows)]
+                    super::ps::Event::Cwd(d) if !d.is_empty() => {
+                        let hooked = shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hooked;
+                        if !hooked {
+                            let mut fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+                            let p = PathBuf::from(d);
+                            if fg.cwd.as_ref() != Some(&p) {
+                                fg.cwd = Some(p);
+                                drop(fg);
+                                shared.fg_rev.send_modify(|v| *v += 1);
+                                shared.touch();
+                            }
+                        }
                     }
                     super::ps::Event::Prompt => {
                         shared.prompted.notify_one();
@@ -775,7 +1012,7 @@ fn pump_input(mut pty: Box<dyn Write + Send>, mut input: mpsc::UnboundedReceiver
 }
 
 /// Connections, each on its own task: whatever goes wrong with one ends only that one.
-async fn accept(listener: UnixListener, shared: Arc<Shared>, token: Arc<str>) {
+async fn accept(listener: local::Listener, shared: Arc<Shared>, token: Arc<str>) {
     loop {
         match listener.accept().await {
             Ok((s, _)) => {
@@ -787,7 +1024,7 @@ async fn accept(listener: UnixListener, shared: Arc<Shared>, token: Arc<str>) {
     }
 }
 
-async fn client(s: UnixStream, shared: Arc<Shared>, token: Arc<str>) {
+async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
     let (r, mut w) = s.into_split();
     let mut r = BufReader::new(r);
     let head = match local::read_head(&mut r, &token).await {
@@ -841,37 +1078,12 @@ async fn client(s: UnixStream, shared: Arc<Shared>, token: Arc<str>) {
     }
 }
 
-/// The socket file, removed on every way out.
+/// The endpoint file, removed on every way out.
 struct Bound(PathBuf);
 
 impl Drop for Bound {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// The window in raw mode; put back as it was on every way out.
-struct Raw(libc::termios);
-
-impl Raw {
-    fn enter() -> anyhow::Result<Raw> {
-        let mut was: libc::termios = unsafe { std::mem::zeroed() };
-        if unsafe { libc::tcgetattr(0, &mut was) } != 0 {
-            return Err(std::io::Error::last_os_error()).context("cannot read the window's mode");
-        }
-        let mut raw = was;
-        unsafe { libc::cfmakeraw(&mut raw) };
-        if unsafe { libc::tcsetattr(0, libc::TCSANOW, &raw) } != 0 {
-            return Err(std::io::Error::last_os_error()).context("cannot put the window in raw mode");
-        }
-        Ok(Raw(was))
-    }
-}
-
-impl Drop for Raw {
-    fn drop(&mut self) {
-        // Fails harmlessly when the window is gone.
-        unsafe { libc::tcsetattr(0, libc::TCSANOW, &self.0) };
     }
 }
 
@@ -935,8 +1147,8 @@ mod tests {
             (End::Exited { code: 3, signaled: false }, false),
             (End::Exited { code: 1, signaled: true }, true),
             (End::Ended, false),
-            (End::Signal(libc::SIGHUP), true),
-            (End::Signal(libc::SIGTERM), true),
+            (End::Signal(SIGHUP), true),
+            (End::Signal(SIGTERM), true),
         ];
         for (end, kept) in cases {
             let d = tempfile::tempdir().unwrap();
@@ -953,7 +1165,7 @@ mod tests {
         assert_eq!(st(ExitStatus::with_exit_code(2)), End::Exited { code: 2, signaled: false });
         assert_eq!(st(ExitStatus::with_signal("Killed: 9")), End::Exited { code: 1, signaled: true });
         assert_eq!(exit_end(Ok(Err(std::io::Error::other("x")))), End::Exited { code: 1, signaled: true });
-        assert_eq!((End::Ended.stop_signal(), End::Signal(15).stop_signal()), (Some(libc::SIGHUP), Some(15)));
+        assert_eq!((End::Ended.stop_signal(), End::Signal(15).stop_signal()), (Some(SIGHUP), Some(15)));
         assert_eq!(End::Exited { code: 0, signaled: false }.stop_signal(), None);
     }
 
@@ -962,9 +1174,9 @@ mod tests {
         let clean = || End::Exited { code: 0, signaled: false };
         let soon = async {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            libc::SIGTERM
+            SIGTERM
         };
-        assert_eq!(settle(clean(), soon).await, End::Signal(libc::SIGTERM));
+        assert_eq!(settle(clean(), soon).await, End::Signal(SIGTERM));
         // No signal: a clean exit, after the wait.
         let t = Instant::now();
         assert_eq!(settle(clean(), std::future::pending()).await, clean());
@@ -972,7 +1184,7 @@ mod tests {
         // Too late: still a clean exit.
         let late = async {
             tokio::time::sleep(LATE_SIGNAL_WAIT * 3).await;
-            libc::SIGTERM
+            SIGTERM
         };
         assert_eq!(settle(clean(), late).await, clean());
         // Anything else is not waited on.
@@ -1275,7 +1487,17 @@ mod tests {
         *sh.title.lock().unwrap() = Some("vim".into());
         assert_eq!(sh.status().title.as_deref(), Some("vim"));
         let sh = Arc::new(sh);
-        let (a, b) = UnixStream::pair().unwrap();
+        #[cfg(unix)]
+        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        #[cfg(windows)]
+        let (a, b) = {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = l.local_addr().unwrap();
+            let c = tokio::net::TcpStream::connect(addr);
+            let s = l.accept();
+            let (c, s) = tokio::join!(c, s);
+            (s.unwrap().0, c.unwrap())
+        };
         let task = tokio::spawn(client(a, sh.clone(), "tok".into()));
         let (r, mut w) = b.into_split();
         w.write_all(b"{\"op\":\"rename\",\"v\":1,\"name\":\"mine\"}\ntok\n").await.unwrap();

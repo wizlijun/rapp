@@ -162,7 +162,7 @@ const _fontFallback = [
 const topBarHeight = 56.0;
 
 const _mono = 'JetBrains Mono';
-const _monoFallback = ['SF Mono', 'Menlo', 'Consolas', 'monospace'];
+const _monoFallback = ['SF Mono', 'Menlo', 'Cascadia Mono', 'Consolas', 'monospace'];
 
 List<BoxShadow> _lampGlow(Color c, {double alpha = .6, double blur = 8}) => [
   BoxShadow(color: c.withValues(alpha: alpha), blurRadius: blur),

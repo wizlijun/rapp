@@ -1,95 +1,54 @@
 //! The local protocol between `rapp-term run`, which holds a pty in a terminal window, and `rapp-term serve`, which
-//! reaches it over a unix socket `pty/<pid>.sock`. A client writes a request line `{"op":…,"v":2}` (`rename` adds
-//! `"name"`) and then a line holding the token. A run of version 1 answers `status` and `view` whatever version the
-//! request names, and `rename` as an unsupported op. The token only keeps other local users out (the directory is 0700, the token 0600).
+//! reaches it over a unix socket `pty/<pid>.sock` (unix) or loopback TCP via `pty\<pid>.port` (Windows). A client
+//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`) and then a line holding the token. A run of version
+//! 1 answers `status` and `view` whatever version the request names, and `rename` as an unsupported op. The token only
+//! keeps other local users out (the directory is 0700 / private ACL, the token 0600 / private ACL).
 
 use crate::wire::{Got, Lines, MAX_IN_LINE};
-use anyhow::{anyhow, bail, Context};
 use serde::{Deserialize, Serialize};
-use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+
+#[cfg(unix)]
+#[path = "local_unix.rs"]
+mod imp;
+#[cfg(windows)]
+#[path = "local_win.rs"]
+pub(crate) mod imp;
+
+pub use imp::{
+    connect, endpoint_path, endpoints, ensure_dirs, gone, listen, name_lock, token, Listener, Stream,
+};
+#[cfg(unix)]
+pub use imp::socket_path;
+#[cfg(windows)]
+pub use imp::write_port_file;
 
 /// The version of this protocol.
 pub const LOCAL_V: u32 = 2;
 /// How long a client has to send its request line and token.
 const HEAD_WAIT: Duration = Duration::from_secs(5);
-/// How long `status` waits for a reply before calling the socket busy.
+/// How long `status` waits for a reply before calling the endpoint busy.
+#[cfg(unix)]
 const STATUS_WAIT: Duration = Duration::from_millis(500);
-/// macOS limits a unix socket path to 104 bytes, the terminating NUL included.
-const SOCKET_PATH_MAX: usize = 104;
+/// How long `status` waits for a reply before calling the endpoint busy.
+#[cfg(windows)]
+const STATUS_WAIT: Duration = Duration::from_millis(2500);
+/// The length of a token: 16 random bytes in hex.
+const TOKEN_LEN: usize = 32;
+/// An empty or short token file this old was left by a crash between its creation and its write.
+const TOKEN_BROKEN_AFTER: Duration = Duration::from_secs(1);
 
 /// `$ROOT/local/term`.
 pub fn default_dir() -> PathBuf {
     rapp_net::config::local(&rapp_net::config::home()).join("term")
 }
 
-/// Creates `term/`, `pty/`, `launch/`, `ended/`, `saved/` and `shell/`, all 0700 (also when they exist already).
-pub fn ensure_dirs(term_dir: &Path) -> anyhow::Result<()> {
-    let subs = ["pty", "launch", "ended", "saved", "shell"].map(|s| term_dir.join(s));
-    for d in std::iter::once(term_dir.to_path_buf()).chain(subs) {
-        std::fs::create_dir_all(&d).with_context(|| format!("cannot create {}", d.display()))?;
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("cannot protect {}", d.display()))?;
-    }
-    Ok(())
-}
-
-/// The length of a token: 16 random bytes in hex.
-const TOKEN_LEN: usize = 32;
-/// An empty or short token file this old was left by a crash between its creation and its write.
-const TOKEN_BROKEN_AFTER: Duration = Duration::from_secs(1);
-
-/// The token in `pty.token`; made (32 hex characters, 0600) when there is none yet, or when the file is broken.
-pub fn token(term_dir: &Path) -> anyhow::Result<String> {
-    let path = term_dir.join("pty.token");
-    for _ in 0..20 {
-        match std::fs::read_to_string(&path) {
-            Ok(s) if s.trim().len() >= TOKEN_LEN => return Ok(s.trim().to_string()),
-            // Empty or short: someone is writing it right now, or it is broken and made again. Nothing: make it.
-            Ok(_) if broken_token(&path) => match std::fs::remove_file(&path) {
-                Ok(()) => continue,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e).with_context(|| format!("cannot remove {}", path.display())),
-            },
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let mut raw = [0u8; 16];
-                std::fs::File::open("/dev/urandom")?.read_exact(&mut raw)?;
-                let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-                match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
-                    Ok(mut f) => {
-                        std::io::Write::write_all(&mut f, hex.as_bytes())?;
-                        return Ok(hex);
-                    }
-                    // Someone else got there first: read theirs.
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => return Err(e).with_context(|| format!("cannot write {}", path.display())),
-                }
-            }
-            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    bail!("the token file stays empty: {}", path.display())
-}
-
 /// The token file was last written long enough ago that nobody is writing it now.
 fn broken_token(path: &Path) -> bool {
     let Ok(at) = std::fs::metadata(path).and_then(|m| m.modified()) else { return false };
     std::time::SystemTime::now().duration_since(at).is_ok_and(|age| age > TOKEN_BROKEN_AFTER)
-}
-
-/// `pty/<pid>.sock`, which must fit a unix socket address.
-pub fn socket_path(term_dir: &Path, pid: u32) -> anyhow::Result<PathBuf> {
-    let p = term_dir.join("pty").join(format!("{pid}.sock"));
-    if p.as_os_str().len() >= SOCKET_PATH_MAX {
-        return Err(anyhow!("the socket path is too long: {}", p.display()));
-    }
-    Ok(p)
 }
 
 /// What a `status` request answers.
@@ -142,10 +101,10 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// Why a socket gave no status.
+/// Why an endpoint gave no status.
 #[derive(Debug, PartialEq)]
 pub enum Probe {
-    /// Nobody listens: a leftover socket file.
+    /// Nobody listens: a leftover endpoint file.
     Gone,
     /// Connected but no reply in time.
     Busy,
@@ -153,18 +112,11 @@ pub enum Probe {
     Refused(String),
 }
 
-/// Connects to `path` and writes the request head for `op`.
-pub async fn connect(path: &Path, op: &str, token: &str) -> std::io::Result<UnixStream> {
-    let mut s = UnixStream::connect(path).await?;
-    send_head(&mut s, op, token).await?;
-    Ok(s)
-}
-
-async fn send_head(s: &mut UnixStream, op: &str, token: &str) -> std::io::Result<()> {
+async fn send_head(s: &mut Stream, op: &str, token: &str) -> std::io::Result<()> {
     send_head_with(s, serde_json::json!({ "op": op, "v": LOCAL_V }), token).await
 }
 
-async fn send_head_with(s: &mut UnixStream, req: serde_json::Value, token: &str) -> std::io::Result<()> {
+async fn send_head_with(s: &mut Stream, req: serde_json::Value, token: &str) -> std::io::Result<()> {
     s.write_all(format!("{req}\n{token}\n").as_bytes()).await
 }
 
@@ -176,16 +128,10 @@ pub fn new_key() -> String {
     format!("{:016x}", h.finish())
 }
 
-/// Whether a failed connect means nobody listens. Any other error (too many files, a full backlog, no access)
-/// says nothing about the process behind the socket, so its file must stay.
-pub fn gone(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound)
-}
-
-/// Asks the socket at `path` for its status.
+/// Asks the endpoint at `path` for its status.
 pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     let ask = async {
-        let mut s = UnixStream::connect(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
+        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
         send_head(&mut s, "status", token).await.map_err(|_| Probe::Busy)?;
         let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
         let Ok(Got::Line(line)) = got else {
@@ -203,7 +149,7 @@ pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
 /// Sends `req` with the token and reads one `{"ok":true}` or `{"error":…}` line; the error is the run's reason.
 async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), Probe> {
     let ask = async {
-        let mut s = UnixStream::connect(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
+        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
         send_head_with(&mut s, req, token).await.map_err(|_| Probe::Busy)?;
         let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
         let Ok(Got::Line(line)) = got else {
@@ -235,20 +181,17 @@ pub async fn reply(path: &Path, token: &str, r: &serde_json::Value) -> Result<()
     ask_ok(path, token, serde_json::json!({ "op": "reply", "v": LOCAL_V, "reply": r })).await
 }
 
-/// The statuses of the live sockets in `pty/`, by name. A leftover socket file is removed; a busy or refusing
-/// socket is skipped.
+/// The statuses of the live endpoints in `pty/`, by name. A leftover endpoint file is removed; a busy or refusing
+/// endpoint is skipped.
 pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
     scan_all(term_dir, token).await.0
 }
 
-/// [`scan`], and whether some socket was there but gave no status in time (busy, or not reachable just now): a
+/// [`scan`], and whether some endpoint was there but gave no status in time (busy, or not reachable just now): a
 /// session missing from the statuses may be that one.
 pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
-    let Ok(dir) = std::fs::read_dir(term_dir.join("pty")) else {
-        return (Vec::new(), false);
-    };
     let mut probes = tokio::task::JoinSet::new();
-    for path in dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sock")) {
+    for path in endpoints(term_dir) {
         let token = token.to_string();
         probes.spawn(async move { (status(&path, &token).await, path) });
     }
@@ -319,25 +262,15 @@ pub fn pick_name(base: &str, taken: &[String]) -> String {
         .expect("the counter never runs out")
 }
 
-/// Opens `pty/.lock` and locks it; dropping the file releases the lock. Held while a name is picked and bound.
-pub fn name_lock(term_dir: &Path) -> anyhow::Result<std::fs::File> {
-    let path = term_dir.join("pty/.lock");
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("cannot open {}", path.display()))?;
-    f.lock().with_context(|| format!("cannot lock {}", path.display()))?;
-    Ok(f)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncWriteExt, BufReader};
+    use tokio::io::BufReader;
+    #[cfg(unix)]
+    use tokio::io::AsyncWriteExt;
+    #[cfg(unix)]
     use tokio::net::UnixListener;
 
     #[test]
@@ -380,6 +313,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&some).unwrap()).unwrap(), some);
     }
 
+    #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -396,10 +330,22 @@ mod tests {
         ensure_dirs(d.path()).unwrap();
         let a = token(d.path()).unwrap();
         assert_eq!((a.len(), token(d.path()).unwrap()), (32, a.clone()));
-        assert_eq!(mode(&d.path().join("pty.token")), 0o600);
-        assert_eq!(mode(&d.path().join("pty")), 0o700);
-        assert_eq!(mode(&d.path().join("launch")), 0o700);
-        assert_eq!((mode(&d.path().join("saved")), mode(&d.path().join("shell"))), (0o700, 0o700));
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&d.path().join("pty.token")), 0o600);
+            assert_eq!(mode(&d.path().join("pty")), 0o700);
+            assert_eq!(mode(&d.path().join("launch")), 0o700);
+            assert_eq!((mode(&d.path().join("saved")), mode(&d.path().join("shell"))), (0o700, 0o700));
+        }
+        #[cfg(windows)]
+        {
+            let want = rapp_net::private::private_acl().unwrap();
+            assert_eq!(rapp_net::private::acl(&d.path().join("pty.token")).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&d.path().join("pty")).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&d.path().join("launch")).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&d.path().join("saved")).unwrap(), want);
+            assert_eq!(rapp_net::private::acl(&d.path().join("shell")).unwrap(), want);
+        }
     }
 
     #[test]
@@ -415,9 +361,11 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(200), "{:?}", started.elapsed());
         assert!(t.len() == 32 && t.bytes().all(|b| b.is_ascii_hexdigit()), "{t}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), t);
+        #[cfg(unix)]
         assert_eq!(mode(&path), 0o600);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_long_socket_path_is_an_error() {
         let long = Path::new("/tmp").join("x".repeat(100));
@@ -425,6 +373,7 @@ mod tests {
         assert!(socket_path(Path::new("/tmp/t"), 7).unwrap().ends_with("pty/7.sock"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_name_lock_excludes_a_second_holder() {
         let d = tempfile::tempdir().unwrap();
@@ -436,6 +385,7 @@ mod tests {
         assert!(b.try_lock().is_ok());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_dead_socket_is_removed_and_skipped() {
         let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
@@ -493,6 +443,7 @@ mod tests {
         assert_eq!(status(&dir.join("pty/1.sock"), &tok).await.unwrap_err(), Probe::Gone);
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_refused_or_missing_socket_is_gone() {
         use std::io::{Error, ErrorKind};
@@ -505,6 +456,7 @@ mod tests {
         assert!(!gone(&Error::from_raw_os_error(libc::EACCES)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_unreadable_socket_is_not_removed() {
         let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
@@ -523,6 +475,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_wrong_token_gets_the_error_reply() {
         let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();

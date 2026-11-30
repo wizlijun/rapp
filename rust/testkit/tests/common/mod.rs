@@ -101,6 +101,8 @@ pub async fn start_service_opts(home: &Path, bins: &Path, idle: Duration, map_po
         map_ports,
         own_ports,
         load: Some(fake_load()),
+        resident: None,
+        prelogin: false,
     })
     .await
     .unwrap()
@@ -131,6 +133,8 @@ pub async fn start_service_with(
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(fake_load()),
+        resident: None,
+        prelogin: false,
     })
     .await
     .unwrap()
@@ -139,6 +143,37 @@ pub async fn start_service_with(
 /// A service on a fresh home dir with the fake workers.
 pub async fn service() -> TestService {
     service_with_idle(Duration::from_secs(60)).await
+}
+
+/// Like `service()`, with `Resident::System` on Windows so auto-lock tests exercise locking (spec §6.9).
+pub async fn service_for_autolock() -> TestService {
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    service_json(home.path());
+    let svc = Service::start(rapp_service::Opts {
+        home: home.path().to_path_buf(),
+        bin_dir: Some(bins.path().to_path_buf()),
+        gui: None,
+        lock_grace: Duration::from_secs(1),
+        worker_idle: Duration::from_secs(60),
+        log_dir: home.path().join("logs"),
+        runner: Arc::new(FakeRunner::new()),
+        update: None,
+        data: None,
+        advertise_lan: None,
+        forward_sum_every: Duration::from_secs(600),
+        forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
+        channels: true,
+        pacing: true,
+        map_ports: (0, 0),
+        own_ports: true,
+        load: Some(fake_load()),
+        resident: if cfg!(windows) { Some(rapp_service::Resident::System) } else { None },
+        prelogin: false,
+    })
+    .await
+    .unwrap();
+    let id = ipc_once(&svc, home.path(), json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
+    TestService { svc, home, bins, id }
 }
 
 pub async fn service_with_idle(idle: Duration) -> TestService {
@@ -656,6 +691,8 @@ pub async fn service_on_relay_with(
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(fake_load()),
+        resident: None,
+        prelogin: false,
     };
     tune(&mut opts);
     let svc = Service::start(opts).await.unwrap();

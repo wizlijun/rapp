@@ -87,6 +87,10 @@ pub fn close_tabs(ttys: &[String]) {
     }
 }
 
+/// Non-unix: ended-tab sweeping is macOS Terminal.app only.
+#[cfg(not(unix))]
+pub fn close_tabs(_ttys: &[String]) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

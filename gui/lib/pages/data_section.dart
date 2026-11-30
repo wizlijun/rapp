@@ -7,8 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../data_relocate.dart';
 import '../mobile_channel.dart';
-import '../platform_caps.dart';
 import '../paths.dart';
+import '../platform_caps.dart';
+import '../system_open.dart';
 import 'section_card.dart';
 import '../ui/controls.dart';
 
@@ -52,8 +53,7 @@ Map<String, dynamic>? readSyncStatus(DataDir d) {
 /// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
   if (caps.systemOpen) return mobileChannel.share(path);
-  final r = await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [path]);
-  if (r.exitCode != 0) throw const FileSystemException('无法打开文件夹');
+  if (!await openWithSystem(path, OpenKind.folder)) throw const FileSystemException('无法打开文件夹');
 }
 
 class DataSection extends StatefulWidget {
@@ -162,7 +162,7 @@ class _DataSectionState extends State<DataSection> {
     final r = widget.relocate;
     if (r == null) return const [];
     if ((r.env['RAPP_HOME'] ?? '').isNotEmpty) return const [Text('位置由环境变量 RAPP_HOME 决定')];
-    if (r.os == 'windows') return const [];
+    if (!PlatformCaps.forOs(r.os).relocateData) return const [];
     return [
       RappButton.secondary(label: '更改位置…', onPressed: () => _move(toDefault: false)),
       if (widget.data.root != defaultDataRoot(r.env, r.os))

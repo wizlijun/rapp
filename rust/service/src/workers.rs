@@ -83,20 +83,52 @@ fn tell_others(state: &State, app: &str) {
 }
 
 fn host_bin(state: &State) -> Result<PathBuf> {
+    if state.prelogin {
+        // Prelogin ignores `RAPP_BIN_DIR` and config paths: only looks beside its own executable.
+        let exe = std::env::current_exe().context("current_exe")?;
+        let dir = exe.parent().ok_or_else(|| anyhow!("current_exe has no parent"))?;
+        let name = if cfg!(windows) { "rapp-host.exe" } else { "rapp-host" };
+        let path = dir.join(name);
+        if path.is_file() {
+            return Ok(path);
+        }
+        bail!("rapp-host not found beside rapp-service");
+    }
     rapp_net::bins::find("rapp-host", state.bin_dir.as_deref()).ok_or_else(|| anyhow!("rapp-host not found"))
 }
 
-/// Whether replies without a view work here: `rapp-term` is there and replying is unix-only so far.
+/// Whether replies without a view work here: `rapp-term` is there on macOS, Linux, or Windows.
 fn reply_capable(terminal: bool) -> bool {
-    terminal && cfg!(unix)
+    terminal && cfg!(any(unix, windows))
 }
 
 /// Installed capabilities, independent of whether a particular session is enabled.
 /// Linux can serve terminals and ports without a graphical host worker.
 pub fn capabilities(state: &State) -> Value {
+    if let Some(pre) = state.prelogin_mode {
+        return pre.capabilities();
+    }
+    capabilities_from(
+        host_bin(state).is_ok(),
+        rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
+        &state.permissions.lock().unwrap(),
+        state.prelogin,
+    )
+}
+
+fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
+    if prelogin {
+        return json!({
+            "graphical": true,
+            "desktop": true,
+            "applications": false,
+            "terminal": false,
+            "ports": false,
+        });
+    }
     let mut caps = json!({
-        "graphical": host_bin(state).is_ok(),
-        "terminal": rapp_net::bins::find("rapp-term", state.bin_dir.as_deref()).is_some(),
+        "graphical": graphical,
+        "terminal": terminal,
         "ports": true,
     });
     // Only where it works: a missing bit means no.
@@ -105,9 +137,13 @@ pub fn capabilities(state: &State) -> Value {
     }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
-    if state.permissions.lock().unwrap()["platform"] == "linux" {
+    #[allow(clippy::if_same_then_else)]
+    if perms["platform"] == "linux" {
         caps["desktop"] = json!(true);
-        caps["applications"] = json!(state.permissions.lock().unwrap()["applications"] == true);
+        caps["applications"] = json!(perms["applications"] == true);
+    } else if perms["platform"] == "windows" {
+        caps["desktop"] = json!(true);
+        caps["applications"] = json!(perms["applications"] == true);
     }
     caps
 }
@@ -142,6 +178,26 @@ pub(crate) async fn host_command(state: &State) -> Result<Command> {
 
 /// Runs `rapp-host <args> --json` and returns its first non-event JSON line.
 async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
+    if let Some(ref spawner) = state.prelogin_spawner {
+        let mut owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        owned.push("--json".to_string());
+        let spawned = spawner.spawn(&owned)?;
+        drop(spawned.stdin);
+        let mut lines = BufReader::new(spawned.stdout).lines();
+        let found = tokio::time::timeout(RUN_WAIT, async {
+            while let Some(l) = lines.next_line().await? {
+                if let Ok(v) = serde_json::from_str::<Value>(&l) {
+                    if v.is_object() && v.get("event").is_none() {
+                        return Ok(v);
+                    }
+                }
+            }
+            bail!("rapp-host {} gave no result", args[0])
+        })
+        .await
+        .map_err(|_| anyhow!("rapp-host {} timed out", args[0]))??;
+        return Ok(found);
+    }
     let mut command = host_command(state).await?;
     let out = command.args(args).arg("--json").stdin(Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(RUN_WAIT, out).await.map_err(|_| anyhow!("rapp-host {} timed out", args[0]))??;
@@ -170,6 +226,14 @@ fn permissions(v: &Value) -> Value {
             p["applications"] = json!(apps);
         }
         if let Some(error) = v["error"].as_str() { p["error"] = json!(error); }
+    } else if v["platform"] == "windows" {
+        p["platform"] = json!("windows");
+        if let Some(apps) = v["applications"].as_bool() {
+            p["applications"] = json!(apps);
+        }
+        if let Some(error) = v["error"].as_str() {
+            p["error"] = json!(error);
+        }
     }
     p
 }
@@ -177,6 +241,9 @@ fn permissions(v: &Value) -> Value {
 /// `rapp-host check`; with `prompt`, macOS is asked for what is missing, so rApp shows up in System Settings.
 /// None when the check itself failed (that says nothing about the permissions).
 pub async fn check(state: &State, prompt: bool) -> Option<Value> {
+    if state.prelogin_mode.is_some_and(|p| p.occupied) {
+        return Some(crate::prelogin::Prelogin::occupied_permissions());
+    }
     if client_only_linux(state) { return None; }
     let args: &[&str] = if prompt { &["check", "--prompt"] } else { &["check"] };
     match run_json(state, args).await {
@@ -223,6 +290,18 @@ pub async fn reset_permissions(state: &State) -> Value {
 
 /// The shareable apps, plus A's permissions when the host reports them (it stores those too).
 pub async fn list_apps(state: &State) -> Result<(Value, Option<Value>)> {
+    if let Some(pre) = state.prelogin_mode {
+        if pre.occupied {
+            let p = crate::prelogin::Prelogin::occupied_permissions();
+            state.set_permissions(p.clone());
+            return Ok((json!([]), Some(p)));
+        }
+        let perms = check(state, false).await;
+        if let Some(p) = &perms {
+            state.set_permissions(p.clone());
+        }
+        return Ok((json!([]), perms));
+    }
     if client_only_linux(state) { return Ok((json!([]), None)); }
     let v = run_json(state, &["list-apps"]).await?;
     let perms = v.get("permissions").filter(|p| p.is_object()).map(permissions);
@@ -239,6 +318,9 @@ pub async fn start_session(state: &Arc<State>, app: &str) -> Result<(u16, String
 
 /// `start_session`, plus the generation of the worker the session is counted on, for `end_counted`.
 pub async fn start_counted(state: &Arc<State>, app: &str) -> Result<(u16, String, u64)> {
+    if let Some(pre) = state.prelogin_mode {
+        pre.allows_app(app).map_err(|why| anyhow!("{why}"))?;
+    }
     if app != TERM && client_only_linux(state) {
         bail!("graphical sessions are not supported on this device");
     }
@@ -303,6 +385,88 @@ fn worker_cmd(state: &State, app: &str) -> (&'static str, Vec<String>, Value) {
 
 async fn spawn(state: &Arc<State>, app: &str, gen: u64) -> Result<(u16, String, UnboundedSender<String>)> {
     let token = random_hex(16);
+    if let Some(ref spawner) = state.prelogin_spawner {
+        let args: Vec<String> = [
+            "serve",
+            "--app",
+            app,
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--token",
+            &token,
+            "--json",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let tag = json!({"src": "host", "app": app});
+        let spawned = spawner.spawn(&args).context("spawn-host rapp-host")?;
+        let mut stdin = spawned.stdin;
+        pipe_lines(state.log.clone(), spawned.stderr, tag);
+        let mut lines = BufReader::new(spawned.stdout).lines();
+        let port = tokio::time::timeout(START_WAIT, async {
+            while let Some(l) = lines.next_line().await? {
+                let v: Value = serde_json::from_str(&l).unwrap_or_default();
+                match v["event"].as_str() {
+                    Some("listening") => {
+                        return v["port"].as_u64().map(|p| p as u16).context("listening without port");
+                    }
+                    Some("exit") => bail!("rapp-host exited: {}", v["reason"].as_str().unwrap_or("?")),
+                    _ => {}
+                }
+            }
+            bail!("rapp-host exited before listening")
+        })
+        .await
+        .map_err(|_| anyhow!("rapp-host did not start"))??;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(l) = rx.recv().await {
+                if stdin.write_all(l.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let (state, app) = (state.clone(), app.to_string());
+        let wait_fut = spawned.wait;
+        tokio::spawn(async move {
+            let mut said = None;
+            let mut blocked_logged: HashMap<u64, Instant> = HashMap::new();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let v: Value = serde_json::from_str(&l).unwrap_or_default();
+                match v["event"].as_str() {
+                    Some("exit") => said = Some(v),
+                    Some(ev @ ("transfer" | "rejected" | "unlock")) => transcribe(&state, &app, ev, &v),
+                    Some("input") => {
+                        state.activity.touch();
+                        tell_others(&state, &app);
+                    }
+                    Some("activity") => state.activity.touch(),
+                    Some("input_blocked") => log_blocked(&state, &app, &v, &mut blocked_logged),
+                    Some("session") if v["state"] == "ended" => {
+                        if let Some(by) = taken_over_by(v["reason"].as_str().unwrap_or("")) {
+                            state.mark_taken_over(&app, by);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let status = wait_fut.await;
+            let code = said.as_ref().and_then(|v| v["code"].as_i64()).or(status.map(i64::from));
+            let reason = said.as_ref().and_then(|v| v["reason"].as_str()).unwrap_or("exited").to_string();
+            let lvl = if code == Some(0) { Lvl::Info } else { Lvl::Warn };
+            state.log.event(lvl, "worker_exit", json!({"app": app, "code": code, "reason": reason}));
+            let mut map = state.workers.map.lock().unwrap();
+            if map.get(&app).is_some_and(|w| w.gen == gen) {
+                map.remove(&app);
+            }
+        });
+        return Ok((port, token, tx));
+    }
     let (name, args, tag) = worker_cmd(state, app);
     let bin = rapp_net::bins::find(name, state.bin_dir.as_deref()).ok_or_else(|| anyhow!("{name} not found"))?;
     let mut command = rapp_net::proc::tokio_command(bin);
@@ -438,7 +602,7 @@ mod reply_cap_tests {
 
     #[test]
     fn capabilities_has_reply_when_terminal() {
-        assert_eq!(reply_capable(true), cfg!(unix));
+        assert_eq!(reply_capable(true), cfg!(any(unix, windows)));
         assert!(!reply_capable(false));
     }
 }
@@ -472,5 +636,84 @@ mod os_tests {
         assert_eq!(yes["applications"], json!(true));
         let no = permissions(&json!({"screen_recording": true, "accessibility": true, "platform": "linux", "applications": false}));
         assert_eq!(no["applications"], json!(false));
+    }
+
+    #[test]
+    fn windows_permissions_keep_applications() {
+        use super::permissions;
+        use serde_json::json;
+        let ok = permissions(&json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": true,
+        }));
+        assert_eq!(ok, json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": true,
+        }));
+        let err = permissions(&json!({
+            "screen_recording": false,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": false,
+            "error": "no display",
+        }));
+        assert_eq!(err, json!({
+            "screen_recording": false,
+            "accessibility": true,
+            "platform": "windows",
+            "applications": false,
+            "error": "no display",
+        }));
+    }
+
+    #[test]
+    fn windows_capabilities_report_desktop_and_applications() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let perms = json!({"platform": "windows", "applications": true});
+        let caps = capabilities_from(true, true, &perms, false);
+        assert_eq!(caps["graphical"], json!(true));
+        assert_eq!(caps["desktop"], json!(true));
+        assert_eq!(caps["applications"], json!(true));
+        assert_eq!(caps["terminal"], json!(true));
+        assert_eq!(caps["ports"], json!(true));
+    }
+
+    #[test]
+    fn linux_arm_is_unchanged() {
+        use super::{capabilities_from, permissions};
+        use serde_json::json;
+        let p = permissions(&json!({
+            "screen_recording": true,
+            "accessibility": true,
+            "platform": "linux",
+            "applications": true,
+            "error": "no display",
+        }));
+        assert_eq!(p["platform"], json!("linux"));
+        assert_eq!(p["error"], json!("no display"));
+        assert_eq!(p.get("applications").is_some(), cfg!(target_os = "linux"));
+        let caps = capabilities_from(true, false, &p, false);
+        assert_eq!(caps["desktop"], json!(true));
+        assert_eq!(caps["applications"], json!(cfg!(target_os = "linux")));
+    }
+
+    #[test]
+    fn prelogin_capabilities_are_fixed() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let perms = json!({"platform": "windows", "applications": true});
+        let caps = capabilities_from(true, true, &perms, true);
+        assert_eq!(caps, json!({
+            "graphical": true,
+            "desktop": true,
+            "applications": false,
+            "terminal": false,
+            "ports": false,
+        }));
     }
 }

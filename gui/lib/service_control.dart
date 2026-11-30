@@ -3,11 +3,19 @@
 import 'dart:io';
 
 import 'paths.dart';
+import 'system_open.dart';
 
 enum ServiceAction { start, stop, restart }
 
 const serviceLabel = 'com.rapp.service';
-const _winRunKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+
+/// Sibling `rapp-svc.exe` beside [serviceExe] (`<version dir>\rapp-svc.exe`).
+String _windowsSvcExe(String serviceExe) {
+  final idx = serviceExe.lastIndexOf(RegExp(r'[\\/]'));
+  if (idx < 0) return 'rapp-svc.exe';
+  final sep = serviceExe[idx];
+  return '${serviceExe.substring(0, idx)}${sep}rapp-svc.exe';
+}
 
 class ShellCommand {
   const ShellCommand(this.exe, this.args, {this.detached = false, this.check = true, this.retries = 1});
@@ -76,26 +84,11 @@ List<ShellCommand> serviceCommands(
         ServiceAction.restart => [ShellCommand('launchctl', ['kickstart', '-k', 'gui/$uid/$serviceLabel'])],
       };
     case 'windows':
-      final exeName = serviceExe.split(RegExp(r'[\\/]')).last;
-      final stop = ShellCommand('taskkill', ['/IM', exeName, '/F']);
-      final start = [
-        ShellCommand('reg', [
-          'add',
-          _winRunKey,
-          '/v',
-          'rapp-service',
-          '/t',
-          'REG_SZ',
-          '/d',
-          '"$serviceExe"',
-          '/f',
-        ]),
-        ShellCommand(serviceExe, const [], detached: true),
-      ];
+      final svcExe = _windowsSvcExe(serviceExe);
       return switch (action) {
-        ServiceAction.start => start,
-        ServiceAction.stop => [stop],
-        ServiceAction.restart => [stop, start.last],
+        ServiceAction.start => [ShellCommand(svcExe, const ['ctl', 'start'])],
+        ServiceAction.stop => [ShellCommand(svcExe, const ['ctl', 'stop'])],
+        ServiceAction.restart => [ShellCommand(svcExe, const ['ctl', 'restart'])],
       };
     default:
       return [
@@ -111,19 +104,22 @@ List<ShellCommand> serviceCommands(
 String _xml(String s) =>
     s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-/// Shows [dir] in the platform's file manager (「打开日志文件夹」).
 /// Creates [path] if needed and makes it owner-only (observability spec §3: logs are 0700).
-String ensurePrivateDir(String path) {
+/// On Windows, private ACLs are set by `rapp-service` (§13.2), so Dart runs no process.
+String ensurePrivateDir(
+  String path, {
+  String? os,
+  ProcessResult Function(String, List<String>)? runSync,
+}) {
   Directory(path).createSync(recursive: true);
-  if (!Platform.isWindows) Process.runSync('chmod', ['700', path]);
+  if ((os ?? Platform.operatingSystem) != 'windows') {
+    (runSync ?? Process.runSync)('chmod', ['700', path]);
+  }
   return path;
 }
 
-ShellCommand openFolderCommand(String dir, String os) => switch (os) {
-  'macos' => ShellCommand('open', [dir]),
-  'windows' => ShellCommand('explorer', [dir]),
-  _ => ShellCommand('xdg-open', [dir]),
-};
+ShellCommand openFolderCommand(String dir, String os) =>
+    systemOpenCommand(dir, OpenKind.folder, os) ?? ShellCommand('xdg-open', [dir]);
 
 /// LaunchAgent that keeps [serviceExe] running for the logged-in user; with [logPath],
 /// launchd sends the service's stdout and stderr there.
@@ -176,12 +172,18 @@ class ServiceController {
     required this.env,
     String? os,
     Future<ProcessResult> Function(String, List<String>)? runProcess,
+    Future<void> Function(String, List<String>)? startDetached,
+    this.supervisorStartDelay = const Duration(milliseconds: 500),
   }) : os = os ?? Platform.operatingSystem,
-       runProcess = runProcess ?? Process.run;
+       runProcess = runProcess ?? Process.run,
+       startDetached = startDetached ??
+           ((exe, args) => Process.start(exe, args, mode: ProcessStartMode.detached).then((_) {}));
   final String serviceExe;
   final Map<String, String> env;
   final String os;
   final Future<ProcessResult> Function(String, List<String>) runProcess;
+  final Future<void> Function(String, List<String>) startDetached;
+  final Duration supervisorStartDelay;
 
   /// Returns null on success, else a short error text.
   Future<String?> run(ServiceAction action) async {
@@ -208,10 +210,15 @@ class ServiceController {
       for (final c in commands) {
         try {
           if (c.detached) {
-            await Process.start(c.exe, c.args, mode: ProcessStartMode.detached);
+            await startDetached(c.exe, c.args);
             continue;
           }
           var r = await runProcess(c.exe, c.args);
+          if (os == 'windows' && action == ServiceAction.start && r.exitCode == 2) {
+            await startDetached(c.exe, const ['user']);
+            await Future<void>.delayed(supervisorStartDelay);
+            r = await runProcess(c.exe, c.args);
+          }
           for (var n = 1; r.exitCode != 0 && n < c.retries; n++) {
             await Future<void>.delayed(const Duration(seconds: 1));
             r = await runProcess(c.exe, c.args);

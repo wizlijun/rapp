@@ -13,7 +13,8 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 # The command-line tool: unpacking the official speech pack and reading wav files. Never in the app.
-tool = ["dep:zip", "dep:hound"]
+pack = ["dep:zip"]
+tool = ["pack", "dep:hound"]
 
 [dependencies]
 anyhow.workspace = true

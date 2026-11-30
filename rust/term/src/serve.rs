@@ -253,7 +253,7 @@ impl Worker {
             // Its socket is still there (a scan removes a dead one), no other session answered from it, and its
             // process lives.
             Some(pid) => {
-                local::socket_path(dir, pid).is_ok_and(|p| p.exists())
+                local::endpoint_path(dir, pid).is_ok_and(|p| p.exists())
                     && !statuses.iter().any(|s| s.pid == pid)
                     && saved::pid_alive(pid)
             }
@@ -544,7 +544,7 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN.into());
         }
-        let path = local::socket_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
         match local::rename(&path, &token, &name).await {
             Ok(()) => {
@@ -569,7 +569,7 @@ impl Worker {
         if st.key.is_none() || !st.reply {
             return Err(OLD_RUN_REPLY.into());
         }
-        let path = local::socket_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
         match local::reply(&path, &token, r).await {
             Ok(()) => Ok(()),
@@ -590,7 +590,7 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN_END.into());
         }
-        let path = local::socket_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
         match local::end(&path, &token).await {
             Ok(()) => {
@@ -630,6 +630,10 @@ impl Worker {
         let test = self.opts.launch_with.is_some();
         if !launch::known(app) && !(test && ["Terminal", "iTerm", "Ghostty"].contains(&app)) {
             return Err(UNKNOWN_APP);
+        }
+        #[cfg(windows)]
+        if app == "控制台窗口" {
+            return Ok(());
         }
         if !test && !launchers.iter().any(|l| l == app) {
             return Err(NO_LAUNCHER);
@@ -687,9 +691,14 @@ impl Worker {
         let st = statuses.iter().find(|s| is_session(s, &id.name));
         let tty = st.and_then(|s| s.tty.clone()).filter(|t| !t.is_empty());
         let Some(tty) = tty else { return Err(launch::FrontRefused::NotFound) };
-        let app = st.and_then(|s| s.term_program.clone());
         let with = self.opts.launch_with.clone();
-        tokio::task::spawn_blocking(move || launch::front(&tty, app.as_deref(), with.as_deref()))
+        #[cfg(unix)]
+        let app = st.and_then(|s| s.term_program.clone());
+        #[cfg(unix)]
+        let front = move || launch::front(&tty, app.as_deref(), with.as_deref());
+        #[cfg(windows)]
+        let front = move || launch::front(&tty, with.as_deref());
+        tokio::task::spawn_blocking(front)
             .await
             .unwrap_or(Err(launch::FrontRefused::NotFound))
     }
@@ -759,6 +768,7 @@ impl Worker {
     }
 
     /// Open the window (the caller holds `opening`) and wait for its `run`: its status.
+    #[cfg(unix)]
     async fn start(
         &self,
         app: &str,
@@ -786,6 +796,88 @@ impl Worker {
         res
     }
 
+    /// Open the window on Windows directly (no `.command` script file) and wait for its `run`.
+    #[cfg(windows)]
+    async fn start(
+        &self,
+        app: &str,
+        shell: &str,
+        cwd: Option<&std::path::Path>,
+        restore: Option<&str>,
+        _tty: Option<&str>,
+    ) -> Result<Status, String> {
+        const FAILED: &str = "could not open the terminal window";
+        const WT_FALLBACK_WAIT: Duration = Duration::from_millis(2500);
+
+        let dir = &self.opts.pty_dir;
+        local::ensure_dirs(dir).map_err(|_| FAILED)?;
+        let token = local::token(dir).map_err(|_| FAILED)?;
+        let bin = std::env::current_exe().map_err(|_| FAILED)?;
+        let ticket = ticket();
+        let mut run_args: Vec<String> = vec![
+            "run".into(),
+            "--dir".into(),
+            dir.to_string_lossy().into_owned(),
+            "--ticket".into(),
+            ticket.clone(),
+        ];
+        if let Some(k) = restore {
+            run_args.push("--restore".into());
+            run_args.push(k.into());
+        }
+        if let Some(c) = cwd {
+            run_args.push("--cwd".into());
+            run_args.push(c.to_string_lossy().into_owned());
+        }
+        run_args.push("--".into());
+        run_args.push(shell.into());
+        let base = shell.rsplit(['/', '\\']).next().unwrap_or(shell);
+        if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
+            run_args.push("-l".into());
+        }
+        let title = crate::id::default_name(shell).to_string();
+        let (app_s, bin_c, args_c, cwd_c, title_c, with) = (
+            app.to_string(),
+            bin.clone(),
+            run_args.clone(),
+            cwd.map(PathBuf::from),
+            title.clone(),
+            self.opts.launch_with.clone(),
+        );
+        let started = tokio::task::spawn_blocking(move || {
+            launch::open_win(&app_s, &bin_c, &args_c, cwd_c.as_deref(), &title_c, with.as_deref())
+        })
+        .await;
+        let mut used_wt = match started {
+            Ok(Ok(wt)) => wt,
+            Ok(Err(e)) if e.to_string() == launch::START_TIMEOUT => return Err(launch::START_TIMEOUT.into()),
+            _ => return Err(FAILED.into()),
+        };
+        let began = tokio::time::Instant::now();
+        let end = began + OPEN_WAIT;
+        loop {
+            let found = local::scan(dir, &token).await.into_iter().find(|s| s.ticket.as_deref() == Some(&ticket));
+            if let Some(s) = found {
+                return Ok(s);
+            }
+            // Probe T5 fallback: if wt.exe did not bring up `run` within 2.5 s (e.g. non-interactive desktop or
+            // service session), fall back to a classic console window once.
+            if used_wt && began.elapsed() >= WT_FALLBACK_WAIT {
+                used_wt = false;
+                let (bin_f, args_f, cwd_f, title_f) = (bin.clone(), run_args.clone(), cwd.map(PathBuf::from), title.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    launch::spawn_console(&bin_f, &args_f, cwd_f.as_deref(), &title_f)
+                })
+                .await;
+            }
+            if tokio::time::Instant::now() >= end {
+                return Err(NOT_STARTED.into());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    #[cfg(unix)]
     async fn wait_for(
         &self,
         file: &std::path::Path,
@@ -857,7 +949,7 @@ impl Worker {
             Ok(st) => st,
             Err(e) => return put(w, &Out::Error { error: e.into() }).await,
         };
-        let (path, key) = match (local::socket_path(&self.opts.pty_dir, st.pid), format!("{PTY}:{}", st.pid)) {
+        let (path, key) = match (local::endpoint_path(&self.opts.pty_dir, st.pid), format!("{PTY}:{}", st.pid)) {
             (Ok(p), k) => (p, k),
             _ => return put(w, &Out::Error { error: NO_TEXT_TERMINAL.into() }).await,
         };
@@ -964,13 +1056,12 @@ async fn scan_pty(dir: &std::path::Path, seen: &Seen) -> (Vec<Status>, bool) {
     let got = match local::token(dir) {
         Ok(t) => local::scan_all(dir, &t).await,
         Err(_) => {
-            let any = std::fs::read_dir(dir.join("pty"))
-                .is_ok_and(|d| d.flatten().any(|e| e.path().extension().is_some_and(|x| x == "sock")));
+            let any = !local::endpoints(dir).is_empty();
             (Vec::new(), any)
         }
     };
     let mut seen = lock(seen);
-    seen.retain(|_, pid| local::socket_path(dir, *pid).is_ok_and(|p| p.exists()));
+    seen.retain(|_, pid| local::endpoint_path(dir, *pid).is_ok_and(|p| p.exists()));
     for s in &got.0 {
         seen.insert(s.key.clone().unwrap_or_else(|| s.name.clone()), s.pid);
     }
@@ -1117,6 +1208,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(10);
 const LAUNCH_KEEP: Duration = Duration::from_secs(5 * 60);
 
 /// Removes the `.command` files in `launch` last written more than `LAUNCH_KEEP` ago.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn sweep_launch(launch: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(launch) else {
         return;
@@ -1140,6 +1232,7 @@ fn ticket() -> String {
 }
 
 /// Write `body` to a new file only its owner can use.
+#[cfg(unix)]
 fn write_private(path: &std::path::Path, body: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -1151,7 +1244,9 @@ fn write_private(path: &std::path::Path, body: &str) -> std::io::Result<()> {
 fn installed_shells() -> Vec<Shell> {
     #[cfg(unix)]
     return shells::here();
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    return shells::installed();
+    #[cfg(not(any(unix, windows)))]
     Vec::new()
 }
 
@@ -1578,6 +1673,7 @@ mod tests {
         assert!(crate::pty::saved::read(&w.opts.pty_dir, live).is_some());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_busy_live_holder_is_not_pruned_offered_or_restored() {
         let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();

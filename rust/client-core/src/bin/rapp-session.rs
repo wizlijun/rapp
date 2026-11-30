@@ -1,4 +1,5 @@
-//! Headless Linux session worker. stdin: JSON commands. stdout: length-prefixed
+#![cfg_attr(windows, windows_subsystem = "windows")]
+//! Headless session worker. stdin: JSON commands. stdout: length-prefixed
 //! events (0 = JSON, 1 = BGRA frame with width/height and canvas rect). No GUI toolkit.
 //! Latest-frame output bounds display latency; EOF closes the remote socket.
 use rapp_client_core::session;

@@ -2,6 +2,59 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.81/latest.json",
+        "name": "latest.json",
+        "size": 921
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.81/rapp-0.15.81-android-arm64.apk",
+        "name": "rapp-0.15.81-android-arm64.apk",
+        "size": 30754027
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.81/rapp-0.15.81-macos-arm64.zip",
+        "name": "rapp-0.15.81-macos-arm64.zip",
+        "size": 27127077
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.81/rapp-0.15.81.pkg",
+        "name": "rapp-0.15.81.pkg",
+        "size": 27110279
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.81",
+    "prerelease": false,
+    "published_at": "2026-11-30T03:41:27Z",
+    "tag_name": "v0.15.81"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/SHA256SUMS",
+        "name": "SHA256SUMS",
+        "size": 196
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/rapp-0.15.80-windows-x64-setup.exe",
+        "name": "rapp-0.15.80-windows-x64-setup.exe",
+        "size": 21460823
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/rapp-0.15.80-windows-x64.zip",
+        "name": "rapp-0.15.80-windows-x64.zip",
+        "size": 29826796
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.80",
+    "prerelease": false,
+    "published_at": "2026-11-30T01:56:41Z",
+    "tag_name": "v0.15.80"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/latest.json",
         "name": "latest.json",
         "size": 1127

@@ -531,6 +531,12 @@ fn apps_event(id: &str, path: &str, r: &Value) -> Value {
     if let Some(os) = valid_os(&r["os"]) {
         ev["os"] = os.into();
     }
+    if let Some(resident) = r["resident"].as_str().filter(|s| matches!(*s, "system" | "user")) {
+        ev["resident"] = resident.into();
+    }
+    if r["prelogin"] == true {
+        ev["prelogin"] = json!(true);
+    }
     ev
 }
 
@@ -599,5 +605,28 @@ mod apps_event_tests {
             assert!(ev.get("os").is_none(), "{bad}");
         }
         assert_eq!(valid_os(&json!("x".repeat(32))), Some("x".repeat(32).as_str()));
+    }
+
+    #[test]
+    fn hub_forwards_resident_and_prelogin() {
+        let ev = apps_event(
+            "w1",
+            "lan",
+            &json!({"apps": [], "os": "windows", "resident": "user", "prelogin": true}),
+        );
+        assert_eq!(ev["resident"], "user");
+        assert_eq!(ev["prelogin"], true);
+
+        let sys = apps_event("w2", "relay", &json!({"apps": [], "resident": "system"}));
+        assert_eq!(sys["resident"], "system");
+        assert!(sys.get("prelogin").is_none());
+
+        // Invalid values or macOS/Linux replies must not gain extra keys.
+        let mac = apps_event("m1", "lan", &json!({"apps": [], "os": "macos"}));
+        assert!(mac.get("resident").is_none());
+        assert!(mac.get("prelogin").is_none());
+        let bad = apps_event("w3", "lan", &json!({"apps": [], "resident": "admin", "prelogin": false}));
+        assert!(bad.get("resident").is_none());
+        assert!(bad.get("prelogin").is_none());
     }
 }

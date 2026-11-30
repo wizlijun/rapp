@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 
 import 'ui/tokens.dart' show touchPlatform;
 
-/// Where the unlock password lives: nowhere, this run's memory, the system Keychain, or the Android Keystore.
-enum SecretStore { none, memory, keychain, keystore }
+enum UnlockBackend { none, system, memory }
+
+/// Where the unlock password lives: nowhere, this run's memory, the system Keychain, the Android Keystore,
+/// or Windows Credential Manager.
+enum SecretStore { none, memory, keychain, keystore, credential }
 
 class PlatformCaps {
   const PlatformCaps({
@@ -20,7 +23,14 @@ class PlatformCaps {
     this.onlineUpdate = false,
     this.showsPorts = false,
     this.systemOpen = false,
+    this.workerSessions = false,
     this.secretStore = SecretStore.none,
+    this.speechWorker = false,
+    this.speechReady = false,
+    this.relocateData = false,
+    this.ctrlIsAppModifier = false,
+    this.desktopChannel,
+    this.trayIcon = 'assets/tray_icon.png',
     this.systemLinks = false,
     this.opensFolders = true,
     this.fileActions = false,
@@ -47,8 +57,36 @@ class PlatformCaps {
   /// Folder opens hand off to the system through [mobileChannel] (iOS share sheet / Android share), not a child process.
   final bool systemOpen;
 
+  /// Remote sessions decode in a headless `rapp-session` worker and paint in Dart.
+  final bool workerSessions;
+
   /// Where the 解锁口令 is kept.
   final SecretStore secretStore;
+
+  /// Where remembered unlock credentials are kept.
+  UnlockBackend get unlockStore => switch (secretStore) {
+        SecretStore.none => UnlockBackend.none,
+        SecretStore.memory => UnlockBackend.memory,
+        SecretStore.keychain || SecretStore.keystore || SecretStore.credential => UnlockBackend.system,
+      };
+
+  /// Voice recognition runs in a `rapp-speech` worker process rather than a native channel.
+  final bool speechWorker;
+
+  /// Voice input is available on this platform.
+  final bool speechReady;
+
+  /// The user can move the data directory from settings.
+  final bool relocateData;
+
+  /// Ctrl is the app shortcut modifier (Linux/Windows); macOS/iOS use ⌘.
+  final bool ctrlIsAppModifier;
+
+  /// Native desktop shell channel (`rapp/linux`, `rapp/windows`), or null when none.
+  final String? desktopChannel;
+
+  /// Tray icon asset path (`.ico` on Windows, `.png` elsewhere).
+  final String trayIcon;
 
   /// Links open through the system API ([mobileChannel]), not a child process.
   final bool systemLinks;
@@ -64,16 +102,48 @@ class PlatformCaps {
 
   static PlatformCaps forOs(String os) => switch (os) {
         'ios' => const PlatformCaps(
-            hubInProcess: true, systemOpen: true, secretStore: SecretStore.keychain, systemLinks: true),
+            hubInProcess: true,
+            systemOpen: true,
+            secretStore: SecretStore.keychain,
+            speechReady: true,
+            systemLinks: true,
+          ),
         'android' => const PlatformCaps(
             hubInProcess: true,
             systemOpen: true,
             secretStore: SecretStore.keystore,
+            speechReady: true,
+            ctrlIsAppModifier: true,
             systemLinks: true,
             fileActions: true,
-            sharesDataRoot: false),
+            sharesDataRoot: false,
+          ),
+        'macos' => const PlatformCaps(
+            hasService: true,
+            hasTray: true,
+            hasWindowManager: true,
+            canDetach: true,
+            onlineUpdate: true,
+            showsPorts: true,
+            secretStore: SecretStore.keychain,
+            speechReady: true,
+            relocateData: true,
+          ),
         'windows' => const PlatformCaps(
-            hasService: true, hasTray: true, hasWindowManager: true, onlineUpdate: true, showsPorts: true),
+            hasService: true,
+            hasTray: true,
+            hasWindowManager: true,
+            onlineUpdate: true,
+            showsPorts: true,
+            workerSessions: true,
+            secretStore: SecretStore.credential,
+            speechWorker: true,
+            speechReady: false,
+            relocateData: true,
+            ctrlIsAppModifier: true,
+            desktopChannel: 'rapp/windows',
+            trayIcon: 'assets/tray_icon.ico',
+          ),
         'linux' => const PlatformCaps(
             hasService: true,
             hasTray: true,
@@ -81,8 +151,15 @@ class PlatformCaps {
             canDetach: true,
             onlineUpdate: true,
             showsPorts: true,
-            secretStore: SecretStore.memory),
-        // macOS (and anything else desktop): everything the desktop has.
+            workerSessions: true,
+            secretStore: SecretStore.memory,
+            speechWorker: true,
+            speechReady: true,
+            relocateData: true,
+            ctrlIsAppModifier: true,
+            desktopChannel: 'rapp/linux',
+          ),
+        // Other desktop OSes: macOS-like desktop defaults.
         _ => const PlatformCaps(
             hasService: true,
             hasTray: true,
@@ -90,15 +167,35 @@ class PlatformCaps {
             canDetach: true,
             onlineUpdate: true,
             showsPorts: true,
-            secretStore: SecretStore.keychain),
+            secretStore: SecretStore.keychain,
+            speechReady: true,
+            relocateData: true,
+          ),
       };
 }
 
-/// This platform's capabilities; tests may replace it.
-PlatformCaps caps = PlatformCaps.forOs(Platform.operatingSystem);
+PlatformCaps? _capsOverride;
 
-/// What the UI calls the secret store: 系统密钥库 on Android, 钥匙串 elsewhere.
-String get secretStoreName => caps.secretStore == SecretStore.keystore ? '系统密钥库' : '钥匙串';
+String get _effectiveOs => switch (debugDefaultTargetPlatformOverride) {
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.android => 'android',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.windows => 'windows',
+      _ => Platform.operatingSystem,
+    };
+
+/// This platform's capabilities; tests may replace it (or override [debugDefaultTargetPlatformOverride]).
+PlatformCaps get caps => _capsOverride ?? PlatformCaps.forOs(_effectiveOs);
+set caps(PlatformCaps value) =>
+    _capsOverride = identical(value, PlatformCaps.forOs(_effectiveOs)) ? null : value;
+
+/// What the UI calls the secret store: 系统密钥库 on Android, 凭据管理器 on Windows, 钥匙串 elsewhere.
+String get secretStoreName => switch (caps.secretStore) {
+      SecretStore.keystore => '系统密钥库',
+      SecretStore.credential => '凭据管理器',
+      _ => '钥匙串',
+    };
 
 /// Fingers and a trackpad's pinch zoom the picture and the terminal (pinch-zoom spec §6.2): iOS only, so macOS and
 /// Linux never zoom.

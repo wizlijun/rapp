@@ -122,7 +122,17 @@ class HubApp {
 String? _word(Object? v) => v is String && v.isNotEmpty ? v : null;
 
 class AppList {
-  const AppList(this.id, this.path, this.apps, {this.permissions, this.capabilities, this.version, this.os});
+  const AppList(
+    this.id,
+    this.path,
+    this.apps, {
+    this.permissions,
+    this.capabilities,
+    this.version,
+    this.os,
+    this.resident,
+    this.prelogin = false,
+  });
   final Map<String, dynamic>? capabilities;
 
   /// A's rApp version; null from a host older than version labels.
@@ -130,6 +140,12 @@ class AppList {
 
   /// What system A is; null from a host older than system marks.
   final String? os;
+
+  /// Windows host resident mode (`system` or `user`); null on macOS/Linux or older hosts.
+  final String? resident;
+
+  /// True when a Windows system-service host is at the pre-login screen (desktop only).
+  final bool prelogin;
   final String id;
   final String path;
   final List<HubApp> apps;
@@ -472,7 +488,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         permissions: perms is Map ? Map<String, dynamic>.from(perms) : null,
         capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
         version: _word(m['version']),
-        os: _word(m['os']));
+        os: _word(m['os']),
+        resident: _word(m['resident']),
+        prelogin: m['prelogin'] == true);
   }
 
   /// The 日志 screen's query, on this machine or on host [id]. An old peer answers `unknown op`.

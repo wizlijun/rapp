@@ -85,9 +85,9 @@
 | `password` | 字符串 | 随机 | 连这台 A 用的口令（明文存放，GUI 要显示，规格 D8） | GUI（IPC `set_password`） | **机密** |
 | `port` | 整数 | 22028（UDP） | 1–65535 | 手改 | |
 | `ipc_port` | 整数 | 22029（TCP，只听 127.0.0.1） | 1–65535；改了 GUI 要能找到它 | 手改 | |
-| `update_url` | 字符串 | 内置的 `latest.json` 地址 | 只收 `https://` | 手改 | |
+| `update_url` | 字符串 | 内置的 `latest.json` 地址 | 只收 `https://`；**Windows 上不读此字段**（改读注册表覆盖值：系统服务方式 `HKLM\Software\rapp\UpdateUrl`，仅 SYSTEM 和管理员可写；用户方式 `HKCU\Software\rapp\UpdateUrl`） | 手改（macOS/Linux）；Windows 改注册表 | |
 | `auto_lock` | 布尔 | `true` | 远程 App / 桌面全部关闭 10 秒后自动锁定 A | 仅本机 GUI（IPC `set_auto_lock`；B 不能改） | |
-| `auto_update` | 布尔 | `true` | 没人用时自己装新版 | GUI（IPC `set_update`） | |
+| `auto_update` | 布尔 | `true` | 没人用时自己装新版；Windows 系统服务方式下也管**登录前自动升级**（`rapp-svc` 登录前只读这一个布尔值，文件上限 64 KiB，读不到按 `true`） | GUI（IPC `set_update`） | |
 | `check_updates` | 布尔 | `true` | 定时检查更新 | GUI（IPC `set_update`） | |
 | `forward_log` | 字符串 | 合并 | 端口分享的访问记录怎么写（`rust/service/src/config.rs:41-43`）：`each` 每条转发连接各记一行 `forward_open` 和 `forward`；其他值（默认 `summary`）按「来访设备 + 端口」合并，第一条立刻记，其余每 10 分钟一行 `forward_sum`。事件见可观测性规格 §4.1 | 手改 | |
 
@@ -279,7 +279,9 @@ agent 规则：可以改，但要先关 GUI（GUI 退出时不回写这个文件
 | `$ROOT/local/project_positions.json` | B | 每个项目上次停在哪个会话、什么时候离开的：`{"version":1,"projects":{"<id>":{"last":"<会话键>","left_at":"<UTC 时间>"}}}`。不同步；已删项目的条目在启动和搬数据目录时丢掉（`gui/lib/ui/project_positions.dart`） | |
 | `$ROOT/local/pin-hint-shown` | B | 「钉住会进 git 历史」的提示已经显示过的标记，没有内容（`gui/lib/ui/pin_files.dart:10`）。删掉它，下次钉住时会再提示 | |
 | `~/Library/Caches/rapp/update` | A（macOS） | 升级包下载缓存 | |
-| `%LOCALAPPDATA%\rapp\update`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\update`）；装成系统服务时 `%ProgramData%\rapp\update`（没有 `ProgramData` 时 `C:\ProgramData\rapp\update`） | A（Windows） | 升级包下载缓存（`rust/service/src/supervise.rs` 的 `update_cache_dir_from`）。G 段之前 Windows 不自己升级，这个目录还不会出现 | |
+| `%LOCALAPPDATA%\rapp\update`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\update`）；装成系统服务时 `%ProgramData%\rapp\update`（没有 `ProgramData` 时 `C:\ProgramData\rapp\update`） | A（Windows） | 升级包下载缓存与登录前检查缓存 `prelogin-update.json`（`rust/service/src/supervise.rs` 的 `update_cache_dir_from`、`rust/svc-windows/src/update.rs`）。卸载时删除 | |
+| `<安装目录>\current`、`<安装目录>\switch.json` | A（Windows） | 当前版本目录名（一行 `app-<版本>`）与切换状态（`previous`、`failed`，仅 `rapp-svc` 原子写，`rust/svc-windows/src/switch.rs`）。安装参数 `/MODE=system\|user`、`/OWNER=<账户>`（静默装系统服务时必填） | |
+| `HKLM\Software\rapp`（系统方式）/`HKCU\Software\rapp`（用户方式） | A（Windows） | 系统方式：`Mode`、`Owner`（SID）、`ClaimUntil`、`SasPolicyBefore`、`UpdateUrl`（仅 SYSTEM 和管理员可写）；用户方式：`UpdateUrl`（可选覆盖清单地址）。卸载时删除 | |
 | `$ROOT/local/permission-guide-shown` | A | 授权引导已经显示过的标记，没有内容（`gui/lib/pages/permissions_panel.dart:140`）。删掉它，下次启动会再引导一次 | |
 | 日志 `service.log`、`hub.log`、`launchd.log` | A、B | 目录：`RAPP_LOG_DIR`，否则设了 `RAPP_HOME` 时 `$RAPP_HOME/local/logs`，否则 macOS `~/Library/Logs/rapp`、Linux `$XDG_STATE_HOME/rapp`、Windows `%LOCALAPPDATA%\rapp\logs`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\logs`，两个都没有时当前目录下的 `rapp\logs`；Windows 上日志目录只给本人、SYSTEM 和管理员）（`rust/net/src/log.rs` 的 `log_dir_from`）。日志不跟着指针搬，不进 git。内容规则见可观测性规格：不记口令、token、剪贴板和打字内容 | |
 
@@ -396,7 +398,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `rapp-relay`（旧 relay，迁移结束后删除） | `--key`（必填，机密）、`--listen`（默认 `0.0.0.0:22026`）、`--db`（默认 `relay.json`）、`--debug`、`--version` | systemd 单元（§5.2） |
 | `rapp-relay2`（新 relay） | `--data <目录>`（默认 `/data`）；子命令见 §5.1 | Docker / 运维 |
 | `rapp-state` | `--port <端口>`、`--data <目录>`（不给就只放内存）、`--keep-days <天>`、`--keep-events <条>`；由 `rapp-service` 按 §2.12 拉起 | rapp-service |
-| `rapp-service`、`rapp-hub` | 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。例外：Windows 上的 `rapp-service` 收一个 `--supervised`，表示由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读（`rust/service/src/supervise.rs`） | launchd / GUI；Windows 上 `rapp-svc` |
+| `rapp-service`、`rapp-hub` | 不收参数（给了就以退出码 2 退出）；只看 §6 的环境变量。例外：Windows 上的 `rapp-service` 收 `--supervised`（由 `rapp-svc` 拉起，标准输入是监督程序的管道，读到结尾就停；手动启动不带它，标准输入不读）、`--resident <system\|user>`（声明常驻方式；仅在传入时于对端 `list_apps` 回复和本机 IPC `status` 中附加 `"resident"` 字段，且 `resident != system` 时自动锁屏视为关）与 `--prelogin`（登录前桌面专用实例：固定能力为 `graphical`/`desktop` 开、`applications`/`terminal`/`ports` 关，并附加 `"prelogin": true`）（`rust/service/src/supervise.rs`、`rust/service/src/workers.rs`、`rust/service/src/peer.rs`、`rust/service/src/state.rs`） | launchd / GUI；Windows 上 `rapp-svc` |
 | `rapp-host` | `serve --app <标识> --token-env <变量> --port <端口>（默认 47800，0=随机）--bind <地址> --json`；`list-apps`；`check [--prompt]`；`version [--json]` | rapp-service（`Sources/RappCore/WorkerCLI.swift:97`） |
 | `rapp-client`（Swift、GTK） | `[connect] rapp://… [--token-env <变量>] [--json]`；`version [--json]` | rapp-hub |
 | `rapp-session` | 不收参数，从标准输入读 JSON 命令 | GUI |
