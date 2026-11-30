@@ -25,6 +25,7 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/layout/layout_stage.dart';
+import 'package:rapp/layout/peek_bar.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/fullscreen.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -1243,6 +1244,33 @@ void main() {
     s.unloadLayout();
     await tester.pump();
     expect(find.byType(Stage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a peek shows the peek bar above the stage; Esc nobody took goes back to the layout, then out of zoom',
+      (tester) async {
+    await pump(tester);
+    await tester.runAsync(() async {
+      t.emit({'event': 'opened', 'sid': 7, 'id': '111', 'app': 'b', 'path': 'lan'});
+      await flush();
+    });
+    s.newLayout(LayoutPreset.leftRight);
+    await tester.pump();
+    expect(find.byType(PeekBar), findsNothing);
+    s.select('111/b');
+    await tester.pump();
+    expect(find.byType(PeekBar), findsOneWidget);
+    // Above the stage, not over it: the lock banner and the offline bar stay in sight.
+    expect(tester.getRect(find.byType(PeekBar)).bottom, lessThanOrEqualTo(tester.getRect(find.byType(Stage)).top));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(s.peekKey, isNull);
+    expect(find.byType(PeekBar), findsNothing);
+    s.toggleLayoutZoom();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(s.layoutZoom, isFalse);
     await tester.pump(const Duration(seconds: 2));
   });
 }

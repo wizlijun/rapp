@@ -21,6 +21,7 @@ import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
+import '../layout/layout_keys.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
@@ -835,6 +836,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
     // A mouse hold on the voice button owns the keyboard (its Esc and Tab end the hold): none of it is the pane's.
     if (widget.state.voiceMouseHold == widget.session.sid) return KeyEventResult.handled;
+    // The layout's keys before the pane: Ctrl+Alt+Shift+2 would go out as Ctrl-Alt-@.
+    if (layoutShortcut(e, widget.state)) return KeyEventResult.handled;
     if (!_gateOn) return _termKey(node, e);
     final code = macKeyCode(e.physicalKey);
     if (code == null) return _termKey(node, e);

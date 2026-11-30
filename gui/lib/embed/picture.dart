@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
+import '../layout/layout_keys.dart';
 import '../platform_caps.dart' show pinchZoom;
 import '../ui/controls.dart';
 import '../ui/keep_focus.dart';
@@ -529,9 +530,10 @@ class _PictureState extends State<Picture> implements TouchSink {
         return KeepFocus(child: Focus(
           focusNode: _focus,
           canRequestFocus: !widget.frozen && !widget.asleep,
+          // The layout's keys come before A: the Windows / Linux port would send Ctrl+Alt+Shift+1 on.
           onKeyEvent: (_, event) => widget.frozen
               ? KeyEventResult.ignored
-              : widget.state.port?.handleKeyEvent(_sid, event) == true
+              : layoutShortcut(event, widget.state) || widget.state.port?.handleKeyEvent(_sid, event) == true
               ? KeyEventResult.handled
               : KeyEventResult.ignored,
           onFocusChange: (hasFocus) {

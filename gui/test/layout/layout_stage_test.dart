@@ -349,4 +349,84 @@ void main() {
     await show(tester, s, size: const Size(2, 2));
     expect(tester.takeException(), isNull);
   });
+
+  testStage('zoom shows the mini-map; needs-you lights its number', (tester) async {
+    final s = await quad(tester, apps: const ['a', 'term:pty:b', 'c']);
+    await show(tester, s);
+    expect(find.byKey(const Key('zoom-map')), findsNothing);
+    await tester.runAsync(() async {
+      t.emit({
+        'event': 'terms',
+        'id': '111',
+        'terms': [
+          {
+            'id': 'term:pty:b',
+            'name': 'zsh',
+            'command': 'claude',
+            'activity': 1,
+            'dead': false,
+            'ps': {'state': 'blocked', 'kind': 'permission', 'msg': 'approve Bash: ls', 'seq': 2},
+          },
+        ],
+        'hosts': [],
+      });
+      await flush();
+    });
+    s.toggleLayoutZoom();
+    await tester.pump();
+    final map = find.byKey(const Key('zoom-map'));
+    expect(map, findsOneWidget);
+    Finder number(int n) => find.descendant(of: map, matching: find.byKey(Key('zoom-map-$n')));
+    // The 田字 layout's four cells, drawn where they are: 4 right of and below 1.
+    for (var n = 1; n <= 4; n++) {
+      expect(number(n), findsOneWidget);
+    }
+    final one = tester.getRect(find.ancestor(of: number(1), matching: find.byKey(const Key('zoom-map-cell-1'))));
+    final four = tester.getRect(find.ancestor(of: number(4), matching: find.byKey(const Key('zoom-map-cell-4'))));
+    expect(four.left, greaterThan(one.right - 1));
+    expect(four.top, greaterThan(one.bottom - 1));
+    // The map is small: far under the stage.
+    expect(tester.getSize(map).width, lessThan(120));
+    final t0 = RappTokens.of(tester.element(map));
+    Color? colorOf(int n) => tester.widget<Text>(number(n)).style?.color;
+    expect(colorOf(2), t0.accent);
+    expect(colorOf(3), isNot(t0.accent));
+    expect(colorOf(4), isNot(t0.accent));
+  });
+
+  testStage('a left/right layout draws its own two cells on the mini-map', (tester) async {
+    final s = MainState(hub: hub, data: data, prefs: UiPrefs());
+    addTearDown(s.dispose);
+    await tester.runAsync(() async {
+      t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'a', 'path': 'lan'});
+      await flush();
+    });
+    s.select('111/a');
+    s.newLayout(LayoutPreset.leftRight);
+    s.toggleLayoutZoom();
+    await show(tester, s);
+    final map = find.byKey(const Key('zoom-map'));
+    expect(find.descendant(of: map, matching: find.byKey(const Key('zoom-map-1'))), findsOneWidget);
+    expect(find.descendant(of: map, matching: find.byKey(const Key('zoom-map-2'))), findsOneWidget);
+    expect(find.descendant(of: map, matching: find.byKey(const Key('zoom-map-3'))), findsNothing);
+    final one = tester.getRect(find.byKey(const Key('zoom-map-cell-1')));
+    final two = tester.getRect(find.byKey(const Key('zoom-map-cell-2')));
+    expect(two.left, greaterThan(one.right - 1));
+    expect(two.height, one.height);
+  });
+
+  testStage('tap on the mini-map returns to the grid', (tester) async {
+    final s = await quad(tester);
+    s.focusCellN(3);
+    s.toggleLayoutZoom();
+    await show(tester, s);
+    await tester.tap(find.byKey(const Key('zoom-map')));
+    await tester.pump();
+    expect(s.layoutZoom, isFalse);
+    expect(s.focusCell, 3);
+    expect(find.byKey(const Key('zoom-map')), findsNothing);
+    for (var n = 1; n <= 4; n++) {
+      expect(find.byKey(Key('cell-$n')), findsOneWidget);
+    }
+  });
 }

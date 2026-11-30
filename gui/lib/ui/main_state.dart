@@ -4077,6 +4077,9 @@ class MainState extends ChangeNotifier {
     } catch (_) {}
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
     final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+    // D21: in a layout whose focus cell is empty the new terminal goes straight into it; anywhere else [_route]
+    // peeks at it.
+    if (_layout.loaded != null && _layout.focusKey == null) _layout.place(_layout.focus, _cellRef('$id/$term'));
     unawaited(openOrSwitch(id, term, shown));
   }
 

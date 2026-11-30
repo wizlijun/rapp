@@ -55,6 +55,13 @@ class LayoutStage extends StatelessWidget {
                     child: _CellView(
                         state: state, cell: cell, focused: cell.n == focus, framed: !one, onReopen: onReopen),
                   ),
+              // §6.5: zoomed, the layout in small in a corner, clear of the cell's title strip.
+              if (state.layoutZoom && size.width >= 4 * _mapWidth && size.height >= 2 * _strip + _mapWidth)
+                Positioned(
+                  top: _strip + 6,
+                  right: 6,
+                  child: _ZoomMap(state: state, layout: l, stage: size),
+                ),
               ...overlays,
             ]);
           });
@@ -64,6 +71,77 @@ class LayoutStage extends StatelessWidget {
 
 /// The title strip's height; a cell too small for it and some body shows the body alone.
 const _strip = 24.0;
+
+/// The zoom mini-map's width; its height follows the stage's shape.
+const _mapWidth = 72.0;
+
+/// The zoomed layout in small (§6.5): each cell where it is, numbered; another cell whose session needs you lights
+/// its number as the lamps do. A tap goes back to the grid.
+class _ZoomMap extends StatelessWidget {
+  const _ZoomMap({required this.state, required this.layout, required this.stage});
+  final MainState state;
+  final Layout layout;
+  final Size stage;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final size = Size(_mapWidth, math.max(24.0, _mapWidth * stage.height / stage.width));
+    final rects = cellRects(layout.root, size, gap: 2);
+    final focus = state.focusCell;
+    return Semantics(
+      button: true,
+      label: '回到布局',
+      child: GestureDetector(
+        key: const Key('zoom-map'),
+        behavior: HitTestBehavior.opaque,
+        onTap: state.toggleLayoutZoom,
+        child: Container(
+          width: size.width,
+          height: size.height,
+          decoration: BoxDecoration(color: t.bg.withValues(alpha: .85), borderRadius: BorderRadius.circular(4)),
+          child: ExcludeSemantics(
+            child: Stack(children: [
+              for (final cell in cellsOf(layout.root))
+                if (rects[cell.n] case final r?)
+                  Positioned.fromRect(
+                    rect: Rect.fromLTWH(r.left, r.top, math.max(0, r.width), math.max(0, r.height)),
+                    child: _mapCell(t, cell, focused: cell.n == focus),
+                  ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _mapCell(RappTokens t, Cell cell, {required bool focused}) {
+    final ref = cell.ref;
+    final lamp = ref == null ? null : state.entryFor(ref.key)?.lamp;
+    final needsYou = !focused && (lamp == Lamp.waiting || lamp == Lamp.disconnected);
+    return Container(
+      key: Key('zoom-map-cell-${cell.n}'),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: focused ? t.tint : null,
+        border: Border.all(color: focused ? t.accent : t.line),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: Text('${cell.n}',
+          key: Key('zoom-map-${cell.n}'),
+          style: TextStyle(
+            fontSize: 11,
+            height: 1,
+            fontWeight: needsYou || focused ? FontWeight.w700 : FontWeight.w400,
+            color: needsYou ? t.accent : (focused ? t.text : t.muted),
+          )),
+    );
+  }
+}
+
+/// What a cell's session is called: its open entry's title, else the name it was saved with.
+String cellTitle(MainState state, CellRef ref) =>
+    state.entryFor(ref.key)?.title ?? (ref.name.isNotEmpty ? ref.name : ref.bundle);
 
 /// Below this scale a cell's picture is too small to read (D14: about 10 pt text).
 const _smallScale = .7;
@@ -203,7 +281,7 @@ class _TitleStrip extends StatelessWidget {
     final t = RappTokens.of(context);
     final ref = cell.ref;
     final e = ref == null ? null : state.entryFor(ref.key);
-    final title = e?.title ?? (ref == null ? '' : (ref.name.isNotEmpty ? ref.name : ref.bundle));
+    final title = ref == null ? '' : cellTitle(state, ref);
     // The press wakes the cell at once: a gesture would wait out the double tap's timeout first.
     return Listener(
       onPointerDown: focused ? null : (_) => onWake(),
