@@ -19,6 +19,7 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
+import '../layout/layout_stage.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
@@ -406,7 +407,10 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   ? _logScreen()
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)
-                                  : Stage(state: state, fullscreen: _full),
+                                  // A loaded layout's grid; a peek (§6.5) shows on the single stage.
+                                  : state.loadedLayout != null && state.peekKey == null
+                                      ? LayoutStage(state)
+                                      : Stage(state: state, fullscreen: _full),
                         ),
                         if (open)
                           Positioned.fill(

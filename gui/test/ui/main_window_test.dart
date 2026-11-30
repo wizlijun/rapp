@@ -23,6 +23,8 @@ import 'package:rapp/embed/composer_panel.dart';
 import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/layout/layout_model.dart';
+import 'package:rapp/layout/layout_stage.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/fullscreen.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -1217,5 +1219,30 @@ void main() {
     await tester.pump();
     expect(fs.calls, isEmpty);
     expect(fs.on, isTrue);
+  });
+
+  testWidgets('a loaded layout puts the grid on the stage; a peek and 不用布局 bring the single stage back', (tester) async {
+    await pump(tester);
+    await tester.runAsync(() async {
+      t.emit({'event': 'opened', 'sid': 7, 'id': '111', 'app': 'b', 'path': 'lan'});
+      await flush();
+    });
+    expect(find.byType(LayoutStage), findsNothing);
+    s.newLayout(LayoutPreset.leftRight);
+    await tester.pump();
+    expect(find.byType(LayoutStage), findsOneWidget);
+    expect(find.byType(Stage), findsNothing);
+    s.select('111/b');
+    await tester.pump();
+    expect(s.peekKey, '111/b');
+    expect(find.byType(LayoutStage), findsNothing);
+    expect(find.byType(Stage), findsOneWidget);
+    s.endPeek();
+    await tester.pump();
+    expect(find.byType(LayoutStage), findsOneWidget);
+    s.unloadLayout();
+    await tester.pump();
+    expect(find.byType(Stage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
   });
 }
