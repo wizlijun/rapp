@@ -138,8 +138,8 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
   }
 
   @override
-  void didUpdateWidget(WorkingLineBar old) {
-    super.didUpdateWidget(old);
+  void didUpdateWidget(WorkingLineBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
     _sync();
   }
 
@@ -250,9 +250,9 @@ class _PantingLampState extends State<PantingLamp> with SingleTickerProviderStat
   }
 
   @override
-  void didUpdateWidget(PantingLamp old) {
-    super.didUpdateWidget(old);
-    if (old.pace != widget.pace) {
+  void didUpdateWidget(PantingLamp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pace != widget.pace) {
       _c.duration = widget.pace ~/ 3;
       if (!_still) _c.repeat();
     }

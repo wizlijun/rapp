@@ -14,6 +14,7 @@ import 'session_model.dart';
 import '../term/term_id.dart' show isTermApp, termKindWord;
 import 'term_status.dart' show programWord;
 import 'tokens.dart';
+import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
 
 const sessionBlockHeight = 56.0;
@@ -175,7 +176,8 @@ class _LabelDialogState extends State<LabelDialog> {
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
 /// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
 /// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
-/// 不锁屏). With [labels] a right-click or a long-press opens the label menu.
+/// 不锁屏). With [labels] a right-click or a long-press opens the label menu. With [working] a line flows along the
+/// bottom (the program is working), and at 吃力 the lamp pants.
 class SessionCard extends StatelessWidget {
   const SessionCard({
     super.key,
@@ -197,6 +199,7 @@ class SessionCard extends StatelessWidget {
     this.border,
     this.titleColor,
     this.titleWrap = false,
+    this.working,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -221,14 +224,22 @@ class SessionCard extends StatelessWidget {
   /// The title wraps onto as many lines as it needs, and the card grows to fit (the 本机 终端 rows).
   final bool titleWrap;
 
+  /// The program is working: the line along the bottom; null for every other card.
+  final WorkingLine? working;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
+    final w = working;
+    Widget lamp = StatusLamp(this.lamp);
+    if (w != null && w.strain == Strain.hard) lamp = PantingLamp(pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
     final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
     const wrapPad = 6.0;
-    final body = Stack(
+    final body = ClipRRect(
+      borderRadius: radius,
+      child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
@@ -238,7 +249,7 @@ class SessionCard extends StatelessWidget {
             constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
             child: Row(
             children: [
-              ExcludeSemantics(child: leading ?? StatusLamp(lamp)),
+              ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
                 child: ExcludeSemantics(
@@ -278,7 +289,9 @@ class SessionCard extends StatelessWidget {
           ),
           ),
         ),
+        if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
       ],
+      ),
     );
     final framed = dashed
         ? CustomPaint(key: frameKey, foregroundPainter: DashedOutline(border ?? t.line, t.r), child: body)
@@ -489,6 +502,10 @@ class SessionBlock extends StatelessWidget {
         onTap: canAct ? onTap : null,
         labels: _labels(),
         titleWrap: grow,
+        working: _program == null
+            ? null
+            : workingLineFor(entry.ps,
+                up: true, headroom: state.deviceLoad(entry.id)?.headroom, now: state.now()),
       ),
     );
   }

@@ -1092,6 +1092,10 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
+  /// One device's load, as its column shows it: this machine's under its own id (a working card's 吃力).
+  DeviceLoad? deviceLoad(String id) =>
+      id == localLoadId ? columnLoad(null) : columnLoad(id, offline: deviceOffline(id));
+
   /// The name a load row says: this machine's own, else the device's.
   String loadDeviceName(String id) {
     if (id != localLoadId) return deviceName(id);
