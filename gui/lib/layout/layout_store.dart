@@ -125,14 +125,19 @@ Layout _mergeLayout(Layout a, Layout b) {
         Split() => Split(x.dir, x.ratio, walk(x.a), walk(x.b), x.extra),
       };
 
+  // A ref may have moved cells on one side only; keep it in a single cell or the layout fails to load.
+  final root = _dedup(walk(shape.root));
+
   return Layout(
     id: a.id,
     title: label.title,
     note: label.note,
-    root: walk(shape.root),
+    root: root,
+    // projects are part of the label (user-edited together with title/note)
     projects: label.projects,
     shapeAt: a.shapeAt > b.shapeAt ? a.shapeAt : b.shapeAt,
     labelAt: a.labelAt > b.labelAt ? a.labelAt : b.labelAt,
+    // unknown keys: mine's, as for the document
     extra: a.extra,
   );
 }
@@ -178,4 +183,29 @@ class LayoutView {
         'zoom': zoom,
         'focus_of': focusOf,
       });
+}
+
+/// Keeps each ref in one cell: the larger `at` wins (tie: lower number). The others are emptied with `at`
+/// set to the largest involved, so the clear beats the old ref on later merges.
+LayoutNode _dedup(LayoutNode root) {
+  final byKey = <String, List<Cell>>{};
+  for (final c in cellsOf(root)) {
+    if (c.ref != null) (byKey[c.ref!.key] ??= []).add(c);
+  }
+  final clear = <int, int>{}; // cell n -> at of the clear
+  for (final cs in byKey.values) {
+    if (cs.length < 2) continue;
+    cs.sort((p, q) => p.at != q.at ? q.at.compareTo(p.at) : p.n.compareTo(q.n));
+    final top = cs.first.at;
+    for (final c in cs.skip(1)) {
+      clear[c.n] = top;
+    }
+  }
+  if (clear.isEmpty) return root;
+  LayoutNode walk(LayoutNode x) => switch (x) {
+        Cell() when clear.containsKey(x.n) => Cell(x.n, at: clear[x.n]!, extra: x.extra),
+        Cell() => x,
+        Split() => Split(x.dir, x.ratio, walk(x.a), walk(x.b), x.extra),
+      };
+  return walk(root);
 }
