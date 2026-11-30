@@ -28,6 +28,9 @@ class TermModel extends ChangeNotifier {
   /// History size and limit on the device as of the latest screen; null on old devices.
   int? hist, limit;
 
+  /// History generation of the latest screen; null on old devices. A new one means the history was cleared.
+  int? hgen;
+
   /// Rows scrolled up from the bottom; 0 = latest.
   double offset = 0;
 
@@ -73,6 +76,7 @@ class TermModel extends ChangeNotifier {
       _raw = const [];
       _screen = const [];
       _wrapped = const {};
+      hgen = null;
       _clearHistory();
       _retryAt = null;
     }
@@ -116,7 +120,10 @@ class TermModel extends ChangeNotifier {
     final wasReading = offset > 0;
 
     var d = 0;
+    final newGen = m.hgen != null && hgen != null && m.hgen != hgen;
     if (resized) {
+      _clearHistory();
+    } else if (newGen) {
       _clearHistory();
     } else if (had && !alt && !m.alt) {
       final oh = hist, nh = m.hist;
@@ -145,6 +152,7 @@ class TermModel extends ChangeNotifier {
     alt = m.alt;
     shape = m.shape;
     hist = m.hist;
+    hgen = m.hgen;
     limit = m.limit;
     _raw = raw;
     _screen = next;
@@ -222,6 +230,11 @@ class TermModel extends ChangeNotifier {
     final drop = _dropNext;
     _inFlight = false;
     _dropNext = false;
+    // A reply cut for an older generation: not kept; the next batch is asked for again.
+    if (m.hgen != null && hgen != null && m.hgen != hgen) {
+      notifyListeners();
+      return;
+    }
     if (drop) return;
     _retryAt = null;
     final mh = m.hist, h = hist;

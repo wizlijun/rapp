@@ -5,6 +5,7 @@ import 'package:rapp/term/term_wire.dart';
 TermScreen scr(List<String> rows,
         {int rev = 1,
         int? hist,
+        int? hgen,
         int? limit,
         bool full = true,
         bool more = false,
@@ -25,6 +26,7 @@ TermScreen scr(List<String> rows,
       more: more,
       lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])],
       hist: hist,
+      hgen: hgen,
       limit: limit,
       wrapped: wrapped,
     );
@@ -33,6 +35,7 @@ TermScreen scrRows(Map<int, String> lines,
         {required int rows,
         int rev = 1,
         int? hist,
+        int? hgen,
         int? limit,
         bool full = false,
         bool more = false,
@@ -51,6 +54,7 @@ TermScreen scrRows(Map<int, String> lines,
       more: more,
       lines: [for (final e in lines.entries) (e.key, e.value)],
       hist: hist,
+      hgen: hgen,
       limit: limit,
     );
 
@@ -291,5 +295,30 @@ void main() {
     expect((m.offset, m.newOutput), (2.5, true));
     m.toBottom();
     expect((m.offset, m.newOutput), (0.0, false));
+  });
+
+  test('a new generation drops the cached history', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.wantHistory();
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNotNull);
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    expect(m.lineAt(-1), isNull);
+    expect(m.historyTop, isFalse);
+    expect(m.hgen, 1);
+    m.offset = 1;
+    expect(m.wantHistory()?.before, 0);
+  });
+
+  test('a reply of an old generation is dropped and the next batch is asked for', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.offset = 1;
+    expect(m.wantHistory(), isNotNull);
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNull);
+    expect(m.wantHistory(), isNotNull);
   });
 }

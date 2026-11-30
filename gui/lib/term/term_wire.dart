@@ -46,6 +46,9 @@ class TermScreen extends TermOut {
   final bool cursor, alt, full, more;
   final List<(int, String)> lines;
   final int? hist, limit;
+
+  /// History generation; null from old devices.
+  final int? hgen;
   final String shape;
   final Set<int> wrapped;
   const TermScreen({
@@ -61,6 +64,7 @@ class TermScreen extends TermOut {
     required this.more,
     required this.lines,
     this.hist,
+    this.hgen,
     this.limit,
     this.shape = '',
     this.wrapped = const {},
@@ -71,9 +75,10 @@ class TermHistory extends TermOut {
   final String pane;
   final int before;
   final List<String> lines;
-  final int? hist;
+  final int? hist, hgen;
   final Set<int> wrapped;
-  const TermHistory({required this.pane, required this.before, required this.lines, this.hist, this.wrapped = const {}});
+  const TermHistory(
+      {required this.pane, required this.before, required this.lines, this.hist, this.hgen, this.wrapped = const {}});
 }
 
 class TermPasted extends TermOut {
@@ -160,6 +165,7 @@ TermOut? _parse(Map m) {
             if (l is List && l.length == 2 && l[0] is int && l[1] is String) (l[0] as int, l[1] as String) else throw const _Bad(),
         ],
         hist: _opt<int>(m, 'hist'),
+        hgen: _opt<int>(m, 'hgen'),
         limit: _opt<int>(m, 'limit'),
         shape: _opt<String>(m, 'shape') ?? '',
         wrapped: _ints(m, 'wrapped'),
@@ -170,6 +176,7 @@ TermOut? _parse(Map m) {
         before: _req<int>(m, 'before'),
         lines: [for (final l in _req<List>(m, 'lines')) l is String ? l : throw const _Bad()],
         hist: _opt<int>(m, 'hist'),
+        hgen: _opt<int>(m, 'hgen'),
         wrapped: _ints(m, 'wrapped'),
       );
     case 'pasted':
