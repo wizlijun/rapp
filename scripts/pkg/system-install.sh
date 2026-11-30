@@ -72,6 +72,8 @@ for p in "$DAEMON" "$LABEL"; do
 done
 
 USER_ID=
+# PERSON=1: the console user is a person (uid ≥ 501, the owner rule); only then is a gui domain touched.
+PERSON=
 case $USER_NAME in
 '' | root | loginwindow) USER_NAME= ;;
 *)
@@ -79,6 +81,7 @@ case $USER_NAME in
     case $USER_ID in
     '' | *[!0-9]*) die "no uid for $USER_NAME" ;;
     esac
+    if [ "$USER_ID" -ge 501 ]; then PERSON=1; fi
     ;;
 esac
 
@@ -92,12 +95,10 @@ chown -R root:wheel "$APP"
 chmod -R go-w "$APP"
 
 # Step 3: the owner, in the format svc-macos owner.rs reads. Only a person (uid ≥ 501) is an owner.
-if [ -n "$USER_NAME" ]; then
-    if [ "$USER_ID" -ge 501 ]; then
-        printf 'uid=%s\nname=%s\n' "$USER_ID" "$USER_NAME" | put_root "$SUPPORT/owner"
-    else
-        say "$USER_NAME (uid $USER_ID) is not a person; owner not written"
-    fi
+if [ -n "$PERSON" ]; then
+    printf 'uid=%s\nname=%s\n' "$USER_ID" "$USER_NAME" | put_root "$SUPPORT/owner"
+elif [ -n "$USER_NAME" ]; then
+    say "$USER_NAME (uid $USER_ID) is not a person; owner not written, no gui domain touched"
 fi
 
 # Step 6 (before launchd opens daemon.log): the log dir.
@@ -107,7 +108,7 @@ root_dir "$LOGS"
 # per-user plist from every local user's home, not only the console user's: a user-mode agent left in another
 # home would start beside the system one at that user's next login.
 gone "system/$DAEMON"
-if [ -n "$USER_NAME" ]; then gone "gui/$USER_ID/$LABEL"; fi
+if [ -n "$PERSON" ]; then gone "gui/$USER_ID/$LABEL"; fi
 while read -r name home; do
     [ -n "$name" ] && [ -n "$home" ] || continue
     uid=$(id -u "$name" 2>/dev/null) || continue
@@ -120,7 +121,10 @@ while read -r name home; do
     old="$home/Library/LaunchAgents/$LABEL.plist"
     [ -e "$old" ] || [ -L "$old" ] || continue
     gone "gui/$uid/$LABEL"
-    rm -f "$old"
+    # No `rm` of a path the user can swap under us: find -P never follows a link, and deletes only a plain file
+    # that user owns (numeric uid: find takes it as one when no account has that name).
+    find -P "$home/Library/LaunchAgents" -maxdepth 1 -name "$LABEL.plist" -type f -user "$uid" -delete || true
+    if [ -e "$old" ] || [ -L "$old" ]; then say "left $old: not a plain file $name owns"; fi
 done < <(dscl . -list /Users NFSHomeDirectory || true)
 
 # Step 5: both plists, then the daemon; the agent now for the person at the screen. The login-window copy is
@@ -129,7 +133,7 @@ mkdir -p "$(dirname "$DAEMON_PLIST")" "$(dirname "$AGENT_PLIST")"
 put_root "$DAEMON_PLIST" <"$SRC/$DAEMON.plist"
 put_root "$AGENT_PLIST" <"$SRC/$LABEL.plist"
 up system "$DAEMON_PLIST"
-if [ -n "$USER_NAME" ]; then
+if [ -n "$PERSON" ]; then
     up "gui/$USER_ID" "$AGENT_PLIST"
     # Step 7: open the GUI (as user mode does). Not having it open is no reason to call the install failed.
     launchctl asuser "$USER_ID" sudo -u "$USER_NAME" open "$APP" || say "could not open the GUI"

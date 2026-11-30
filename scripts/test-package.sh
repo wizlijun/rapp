@@ -273,6 +273,9 @@ fake sleep ':'
 fake stat 'if [ "$*" = "-f %Su /dev/console" ]; then echo "$FAKE_CONSOLE"; else exec /usr/bin/stat "$@"; fi'
 fake id 'if [ "$1" = -u ] && [ $# = 2 ]; then case $2 in root) echo 0 ;; _www) echo 70 ;; alice) echo 501 ;; bob) echo 502 ;; carol) echo 503 ;; mallory) echo 504 ;; *) exit 1 ;; esac; exit 0; fi; exec /usr/bin/id "$@"'
 # -read gives the console user's home; -list gives every account, system ones and one whose home is gone included.
+# find: the files here belong to whoever runs the test, so `-user <uid>` for a fake uid listed in FAKE_MINE
+# (default: alice's and bob's) is asked about the real uid instead, and any other uid about one nobody has.
+fake find 'echo "find $*" >>"$CALLS"; a=(); for x in "$@"; do if [ "${a[${#a[@]}-1]:-}" = -user ]; then case " ${FAKE_MINE-501 502} " in *" $x "*) x=$(/usr/bin/id -u) ;; *) x=99999 ;; esac; fi; a+=("$x"); done; exec /usr/bin/find "${a[@]}"'
 fake dscl 'if [ "$2" = -list ]; then U=$(dirname "$FAKE_HOME"); printf "%s\n" "_www /Library/WebServer" "root /var/root" "alice $U/alice" "bob $U/bob" "carol $U/carol" "mallory $U/mallory"; else echo "NFSHomeDirectory: $FAKE_HOME"; fi'
 mkroot() {
     rm -rf "$FR" && : >"$CALLS"
@@ -415,6 +418,27 @@ check "system/all users: symlinked LaunchAgents not followed" test -e "$T/mallor
 check "system/all users: symlinked LaunchAgents logged" grep -q 'mallory' "$T/post.out"
 check "system/all users: no system account touched" not grep -Eq 'gui/(0|70)/' "$CALLS"
 check "system/all users: agent bootstrapped only for the console user" eq "$(grep -c '^launchctl bootstrap gui/' "$CALLS")" 1
+check "system/all users: old plists deleted by find, not following links" grep -q "^find -P $FR/Users/bob/Library/LaunchAgents .*-type f -user 502 -delete" "$CALLS"
+
+# An old plist swapped for a symlink, or one that is not the home's user's own, is left alone (no rm of a path the
+# user can change under us).
+mkroot
+mkdir -p "$FR/Users/bob/Library/LaunchAgents" "$FR/Users/carol"
+echo keep >"$T/bob-target"
+ln -s "$T/bob-target" "$FR/Users/bob/Library/LaunchAgents/com.rapp.service.plist"
+echo old >"$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+check "system/not theirs: postinstall succeeds" sys_run alice FAKE_MINE=502
+check "system/not theirs: symlinked plist left" test -L "$FR/Users/bob/Library/LaunchAgents/com.rapp.service.plist"
+check "system/not theirs: symlink target untouched" eq "$(cat "$T/bob-target")" keep
+check "system/not theirs: a plist the user does not own is left" test -e "$FR/Users/alice/Library/LaunchAgents/com.rapp.service.plist"
+check "system/not theirs: what was left is logged" grep -q 'left .*alice.*com.rapp.service.plist' "$T/post.out"
+
+# A system account at the console (uid < 501): like nobody there — no gui domain, no GUI opened, no owner.
+mkroot
+check "system/_www at console: postinstall succeeds" sys_run _www
+check "system/_www at console: no gui domain touched" not grep -q 'gui/' "$CALLS"
+check "system/_www at console: GUI not opened" not grep -q 'open ' "$CALLS"
+check "system/_www at console: no owner written" test ! -e "$SUP/owner"
 
 check "package script builds rapp-daemon" bash -c 'grep -q -- "-p rapp-svc-macos" scripts/package-macos.sh && grep -q "release/rapp-daemon" scripts/package-macos.sh'
 check "package script ships the launchd plists" grep -q 'scripts/pkg/system/\*\.plist "\$APP/Contents/Resources/launchd/"' scripts/package-macos.sh
