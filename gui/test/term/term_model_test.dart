@@ -321,4 +321,27 @@ void main() {
     expect(m.lineAt(-1), isNull);
     expect(m.wantHistory(), isNotNull);
   });
+
+  test('an old generation reply is dropped even when nothing marked it for dropping', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.offset = 1;
+    expect(m.wantHistory(), isNotNull);
+    // A resize of the same pane gives up the request in flight (no drop mark is left).
+    m.expect('%1');
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    final max = m.scrollMax;
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNull);
+    expect(m.scrollMax, max);
+    expect(m.wantHistory(), isNotNull);
+  });
+
+  test('switching pane forgets the generation', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a'], rev: 1, hist: 1, hgen: 4));
+    expect(m.hgen, 4);
+    m.expect('%2');
+    expect(m.hgen, isNull);
+  });
 }
