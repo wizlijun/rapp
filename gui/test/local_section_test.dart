@@ -172,6 +172,10 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'key'), 'bad');
     await tester.tap(find.text('保存'));
     await tester.runAsync(() => until(() => svc.received.any((c) => c['cmd'] == 'set_relay')));
+    for (var i = 0; i < 50 && find.text('key 不对').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(find.text('key 不对'), findsOneWidget);
     expect(find.byType(AlertDialog), findsOneWidget);

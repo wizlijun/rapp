@@ -237,7 +237,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('再点一次确认'));
       await tester.pump();
-      await settle(tester, () => svc.received.any((r) => r['cmd'] == 'permissions_reset'));
+      await settle(tester, () => svc.received.any((r) => r['cmd'] == 'permissions_reset') && find.text(manualSteps).evaluate().isNotEmpty);
       expect(find.text(manualSteps), findsOneWidget);
       final open = find.byKey(const Key('reset-open-accessibility'));
       expect(find.descendant(of: open, matching: find.text('打开系统设置')), findsOneWidget);
@@ -260,7 +260,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('再点一次确认'));
       await tester.pump();
-      await settle(tester, () => svc.received.any((r) => r['cmd'] == 'permissions_reset'));
+      await settle(tester, () => svc.received.any((r) => r['cmd'] == 'permissions_reset') && find.text(manualSteps).evaluate().isNotEmpty);
       expect(find.text(manualSteps), findsOneWidget);
       // A status poll while accessibility still reads ✗ must not drop the hint.
       await tester.runAsync(() => m.checkPermissions());

@@ -1182,9 +1182,12 @@ async fn measure_the_forward_over_the_relay() {
 /// with the channel built, one.
 #[tokio::test]
 async fn opening_over_the_channel_costs_one_round_trip() {
-    const RTT_MS: f64 = 50.0;
+    // Windows's default timer tick is 15.625 ms, rounding a 25 ms one-way sleep to ~31 ms (+25%).
+    // 60 ms aligns closely with 4 ticks (62.5 ms) so the same 1.5x / 1.7x RTT bounds hold cleanly.
+    const ONE_WAY_MS: u32 = if cfg!(windows) { 60 } else { 25 };
+    const RTT_MS: f64 = (ONE_WAY_MS * 2) as f64;
     let mut p = rapp_testkit::weaknet::Profile::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("profiles/lan.json")).unwrap();
-    p.delay_ms = (25, 25);
+    p.delay_ms = (ONE_WAY_MS, ONE_WAY_MS);
     p.seed = 1;
     let mut medians = Vec::new();
     for (group, channels) in [("old", false), ("channel", true)] {

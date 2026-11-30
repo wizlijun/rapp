@@ -558,6 +558,7 @@ void main() {
       final u = await downloaded();
       await u.run(AndroidUpdateAction.install);
       await emitInstall(3);
+      await until(() => u.status.state == AndroidUpdateState.ready);
       expect(u.status.state, AndroidUpdateState.ready);
       expect(leftovers(), ['rapp-0.0.2.apk']);
       expect(stateJson().containsKey('installing'), isFalse);
@@ -567,6 +568,7 @@ void main() {
       final u = await downloaded();
       await u.run(AndroidUpdateAction.install);
       await emitInstall(1);
+      await until(() => u.status.state == AndroidUpdateState.failed);
       expect(u.status.state, AndroidUpdateState.failed);
       expect(u.status.failure, AndroidUpdateFailure.rejected);
       expect(leftovers(), isEmpty);
@@ -616,6 +618,7 @@ void main() {
       expect(u.status.state, AndroidUpdateState.installing);
       // Results after the last installApk returned are taken again.
       await emitInstall(3);
+      await until(() => u.status.state == AndroidUpdateState.ready);
       expect(u.status.state, AndroidUpdateState.ready);
     });
 
@@ -698,8 +701,16 @@ void main() {
 
     test('a failing record cleanup leaves the section usable', () async {
       pending();
-      Process.runSync('chmod', ['444', stateFile]);
-      addTearDown(() => Process.runSync('chmod', ['644', stateFile]));
+      void setReadOnly(bool ro) {
+        if (Platform.isWindows) {
+          Process.runSync('attrib', [ro ? '+R' : '-R', stateFile]);
+        } else {
+          Process.runSync('chmod', [ro ? '444' : '644', stateFile]);
+        }
+      }
+
+      setReadOnly(true);
+      addTearDown(() => setReadOnly(false));
       final u = updater();
       addTearDown(u.dispose);
       await u.start();
@@ -708,7 +719,7 @@ void main() {
       expect(logged.any((l) => l.contains('could not clear the install record')), isTrue);
       // The install-results listener is attached: a result is routed (ignored here, not an error).
       await emitInstall(3);
-      Process.runSync('chmod', ['644', stateFile]);
+      setReadOnly(false);
       await u.run(AndroidUpdateAction.retry);
       expect(u.status.state, AndroidUpdateState.available);
     });
