@@ -2,7 +2,9 @@
 
 #![cfg_attr(not(target_os = "windows"), allow(dead_code))]
 
-use super::{Battery, Cpu, Mem, Sample, Sampler};
+use super::{Battery, Mem};
+#[cfg(target_os = "windows")]
+use super::{Cpu, Sample, Sampler};
 
 /// CPU busy percentage between two `(idle, kernel, user)` snapshots from `GetSystemTimes`.
 /// On Windows, `kernel` includes `idle`, so `total = dkernel + duser` and `busy = total - didle`.
