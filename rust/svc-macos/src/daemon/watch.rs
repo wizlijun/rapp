@@ -40,16 +40,18 @@ struct Inputs {
     session: bool,
 }
 
-/// The owner's `data-root` pointer file, read without following a final symlink.
-fn read_pointer(p: &Path) -> Option<String> {
+/// The owner's `data-root` pointer file, read without following a final symlink. It must be a
+/// plain file the owner owns with no second hard link, or someone else could plant or alias it.
+fn read_pointer(p: &Path, owner_uid: u32) -> Option<String> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(p)
         .ok()?;
-    if !f.metadata().ok()?.is_file() {
+    let m = f.metadata().ok()?; // fstat on the open file: no race with the path
+    if !m.is_file() || m.uid() != owner_uid || m.nlink() != 1 {
         return None;
     }
     let mut s = String::new();
@@ -60,7 +62,10 @@ fn read_pointer(p: &Path) -> Option<String> {
 fn gather(sys: &dyn System, owner_file: &Path, skip_session: bool) -> Inputs {
     let owner = read_owner(owner_file);
     let home = owner.as_ref().and_then(|o| sys.home(o.uid));
-    let data_root = home.as_ref().map(|h| owner_data_root(h, &read_pointer));
+    let data_root = match (&home, &owner) {
+        (Some(h), Some(o)) => Some(owner_data_root(h, &|p: &Path| read_pointer(p, o.uid))),
+        _ => None,
+    };
     let readable = data_root.as_ref().is_some_and(|r| sys.readable(r));
     let (console, session) = match &owner {
         Some(o) => (
@@ -249,14 +254,35 @@ mod tests {
 
     #[test]
     fn pointer_is_not_followed_through_a_symlink() {
+        let me = unsafe { libc::getuid() };
         let d = tempfile::tempdir().unwrap();
         let target = d.path().join("secret");
         std::fs::write(&target, "/etc\n").unwrap();
         let link = d.path().join("data-root");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert_eq!(read_pointer(&link), None);
-        assert_eq!(read_pointer(&target).as_deref(), Some("/etc\n"));
-        assert_eq!(read_pointer(d.path()), None);
-        assert_eq!(read_pointer(&d.path().join("nope")), None);
+        assert_eq!(read_pointer(&link, me), None);
+        assert_eq!(read_pointer(&target, me).as_deref(), Some("/etc\n"));
+        assert_eq!(read_pointer(d.path(), me), None);
+        assert_eq!(read_pointer(&d.path().join("nope"), me), None);
+    }
+
+    #[test]
+    fn pointer_must_belong_to_the_owner() {
+        let me = unsafe { libc::getuid() };
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("data-root");
+        std::fs::write(&p, "/Users/me/rapp\n").unwrap();
+        assert_eq!(read_pointer(&p, me).as_deref(), Some("/Users/me/rapp\n"));
+        assert_eq!(read_pointer(&p, me + 1), None, "a pointer owned by someone else was trusted");
+    }
+
+    #[test]
+    fn pointer_with_a_second_hard_link_is_refused() {
+        let me = unsafe { libc::getuid() };
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("data-root");
+        std::fs::write(&p, "/x\n").unwrap();
+        std::fs::hard_link(&p, d.path().join("other-name")).unwrap();
+        assert_eq!(read_pointer(&p, me), None, "a hard-linked pointer was trusted");
     }
 }

@@ -10,10 +10,20 @@ pub struct Owner {
 
 pub fn parse_owner(text: &str) -> Option<Owner> {
     let (mut uid, mut name) = (None, None);
+    let (mut seen_uid, mut seen_name) = (false, false);
     for line in text.lines() {
         match line.split_once('=') {
-            Some(("uid", v)) => uid = v.trim().parse().ok(),
-            Some(("name", v)) => name = Some(v.trim().to_string()).filter(|n| !n.is_empty()),
+            // A key given twice is not a choice the file can make: refuse the whole file.
+            Some(("uid", _)) if seen_uid => return None,
+            Some(("name", _)) if seen_name => return None,
+            Some(("uid", v)) => {
+                seen_uid = true;
+                uid = v.trim().parse().ok();
+            }
+            Some(("name", v)) => {
+                seen_name = true;
+                name = Some(v.trim().to_string()).filter(|n| !n.is_empty());
+            }
             _ => {}
         }
     }
@@ -159,6 +169,12 @@ mod tests {
         assert_eq!(parse_owner("uid=x\nname=a"), None);
         assert_eq!(parse_owner(""), None);
         assert_eq!(parse_owner("name=a"), None);
+    }
+    #[test]
+    fn duplicate_keys_are_invalid() {
+        assert_eq!(parse_owner("uid=501\nname=bruce\nuid=0\n"), None);
+        assert_eq!(parse_owner("uid=501\nname=bruce\nname=root\n"), None);
+        assert_eq!(parse_owner("uid=501\nuid=501\nname=bruce\n"), None);
     }
     #[test]
     fn plausible_names() {
