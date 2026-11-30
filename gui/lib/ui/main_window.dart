@@ -21,7 +21,6 @@ import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
 import '../layout/layout_keys.dart';
 import '../layout/layout_stage.dart';
-import '../layout/peek_bar.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
@@ -417,16 +416,11 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   ? _logScreen()
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)
-                                  // A loaded layout's grid; a peek (§6.5) shows on the single stage, its bar above
-                                  // it (so the stage's own banners stay in sight).
-                                  : state.loadedLayout == null
+                                  // A loaded layout's grid; a peek (§6.5) shows on the single stage, its actions
+                                  // in the session's ⋯ menu under 布局.
+                                  : state.loadedLayout == null || state.peekKey != null
                                       ? Stage(state: state, fullscreen: _full)
-                                      : state.peekKey == null
-                                      ? LayoutStage(state, fullscreen: _full, onReopen: (n) => state.reopenCell(n))
-                                      : Column(children: [
-                                          PeekBar(state),
-                                          Expanded(child: Stage(state: state, fullscreen: _full)),
-                                        ]),
+                                      : LayoutStage(state, fullscreen: _full, onReopen: (n) => state.reopenCell(n)),
                         ),
                         if (open)
                           Positioned.fill(

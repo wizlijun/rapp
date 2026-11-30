@@ -26,6 +26,8 @@ void main() {
   var greyClip = -1;
   var marks = 0, clears = 0;
   var routeToggles = 0;
+  final placed = <int>[];
+  var backs = 0;
 
   bool called(String name, Map<String, Object?> args) =>
       port.calls.any((c) => c.$1 == name && const DeepCollectionEquality().equals(c.$2, args));
@@ -33,8 +35,11 @@ void main() {
   Future<void> open(WidgetTester tester,
       {VoidCallback? onDetach, String? detachNote, bool disconnected = false, bool reconnecting = false, bool hub = true, String status = '活动', String reconnectWord = '重连',
       List<int> seed = const [], Object seedSid = 1, int? other, int grey = -1, Set<MenuPart> parts = allMenuParts,
-      bool? forcedRelay, bool route = true, String path = 'lan', NetStatus? net, List<SessionEvent> events = const []}) async {
+      bool? forcedRelay, bool route = true, String path = 'lan', NetStatus? net, List<SessionEvent> events = const [],
+      List<(int, String)>? peekCells}) async {
     shellOpen = false;
+    placed.clear();
+    backs = 0;
     routeToggles = 0;
     ended = 0;
     disconnects = 0;
@@ -87,12 +92,65 @@ void main() {
         onClearInput: () => clears++,
         parts: parts,
         net: net,
+        peekCells: peekCells,
+        onPlaceInCell: placed.add,
+        onBackToLayout: () => backs++,
       )),
     )));
     final kind = parts.contains(MenuPart.stream) ? 'traffic' : (parts.contains(MenuPart.remote) ? 'remote-menu' : 'session-menu');
     await tester.tap(find.byKey(Key(kind)));
     await tester.pump();
   }
+
+  group('布局 (a peek)', () {
+    const cells = [(1, '放进第 1 格 · a'), (2, '放进第 2 格 · 空')];
+
+    testWidgets('no 布局 group when the session is not a peek', (tester) async {
+      await open(tester);
+      expect(find.text('布局'), findsNothing);
+      expect(find.byKey(const Key('peek-place')), findsNothing);
+      expect(find.byKey(const Key('peek-back')), findsNothing);
+    });
+
+    testWidgets('a peek gets 布局 atop the menu: 放进格子 opens the cells in place', (tester) async {
+      await open(tester, peekCells: cells);
+      final head = tester.getRect(find.text('布局'));
+      expect(head.top, lessThan(tester.getRect(find.byKey(const Key('menu-traffic'))).top));
+      expect(find.byKey(const Key('peek-cell-1')), findsNothing);
+      await tester.tap(find.byKey(const Key('peek-place')));
+      await tester.pump();
+      expect(find.text('放进第 1 格 · a'), findsOneWidget);
+      expect(find.text('放进第 2 格 · 空'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('peek-cell-2')));
+      await tester.pump();
+      expect(placed, [2]);
+      expect(shellOpen, isFalse);
+    });
+
+    testWidgets('回到布局 calls back and closes the menu', (tester) async {
+      await open(tester, peekCells: cells);
+      await tester.tap(find.byKey(const Key('peek-back')));
+      await tester.pump();
+      expect(backs, 1);
+      expect(shellOpen, isFalse);
+    });
+
+    testWidgets('a dead link keeps the 布局 group', (tester) async {
+      await open(tester, peekCells: cells, disconnected: true);
+      expect(find.byKey(const Key('peek-place')), findsOneWidget);
+      expect(find.byKey(const Key('peek-back')), findsOneWidget);
+    });
+
+    testWidgets('the 会话 menu of a split top bar starts with 布局 too', (tester) async {
+      await open(tester, peekCells: cells, parts: {MenuPart.session});
+      expect(tester.getRect(find.text('布局')).top, lessThan(tester.getRect(find.text('会话')).top));
+    });
+
+    testWidgets('流量优化 alone has no 布局 group', (tester) async {
+      await open(tester, peekCells: cells, parts: {MenuPart.stream});
+      expect(find.byKey(const Key('peek-back')), findsNothing);
+    });
+  });
 
   testWidgets('session group shows status and disconnect', (tester) async {
     await open(tester);
