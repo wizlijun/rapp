@@ -209,3 +209,27 @@ fn clipboard_round_trip_and_snapshot_restore() {
     assert_eq!(read_html.source, ClipSource::Data { uti: "public.html".to_string() });
     assert_eq!(read_html.data.as_deref(), Some(frag.as_bytes()));
 }
+
+#[test]
+fn desktop_capture_opens_and_polls_cleanly_even_when_locked() {
+    let mons = rapp_host_windows::win::displays::enumerate_monitors();
+    if mons.is_empty() {
+        return;
+    }
+    let mon = &mons[0];
+    let mut cap = rapp_host_windows::win::capture::DesktopCapture::open_with_helper(mon.id, None)
+        .expect("DesktopCapture must open without E_ACCESSDENIED even on a locked screen");
+    let region = rapp_host_core::protocol::CanvasRect {
+        x: 0.0,
+        y: 0.0,
+        w: (mon.frame.w() as f32).max(1.0),
+        h: (mon.frame.h() as f32).max(1.0),
+    };
+    let res = rapp_host_core::platform::Capture::frame(
+        &mut cap,
+        region,
+        1.0,
+        std::time::Duration::from_millis(50),
+    );
+    assert!(res.is_ok(), "frame() on locked/unlocked desktop should not error: {res:?}");
+}

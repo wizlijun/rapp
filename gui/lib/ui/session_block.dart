@@ -14,6 +14,7 @@ import 'session_model.dart';
 import '../term/term_id.dart' show isTermApp, termKindWord;
 import 'term_status.dart' show programWord;
 import 'tokens.dart';
+import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
 
 const sessionBlockHeight = 56.0;
@@ -47,20 +48,31 @@ class LabelEdit {
   final bool offline;
 }
 
+/// An item a card adds to its label menu after the label's own (a layout's 复制一份 and 删除).
+class LabelMenuExtra {
+  const LabelMenuExtra({required this.key, required this.label, required this.onPick});
+  final Key key;
+  final String label;
+  final Future<void> Function() onPick;
+}
+
 /// Opens the label menu at [at] (global): 改标题和备注… (a dialog), and 还原 when there is a label (at once, no
-/// confirming: one tap).
-Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit) async {
-  final pick = await showRappMenu<String>(
+/// confirming: one tap), then [extras].
+Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit,
+    {List<LabelMenuExtra> extras = const []}) async {
+  final pick = await showRappMenu<Object>(
     context,
     position: menuAt(context, at),
     items: [
       RappMenuItem(key: const Key('label-edit'), value: 'edit', label: '改标题和备注…', enabled: !edit.offline),
       if (edit.label != null)
         RappMenuItem(key: const Key('label-reset'), value: 'reset', label: '还原', enabled: !edit.offline),
+      for (final x in extras) RappMenuItem(key: x.key, value: x, label: x.label),
       if (edit.offline) const RappMenuItem.caption(label: '设备离线，连上后再改'),
     ],
   );
   if (pick == null || !context.mounted) return;
+  if (pick is LabelMenuExtra) return pick.onPick();
   if (pick == 'edit') {
     await showDialog<void>(
       context: context,
@@ -175,7 +187,8 @@ class _LabelDialogState extends State<LabelDialog> {
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
 /// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
 /// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
-/// 不锁屏). With [labels] a right-click or a long-press opens the label menu.
+/// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items.
+/// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
 class SessionCard extends StatelessWidget {
   const SessionCard({
     super.key,
@@ -193,10 +206,12 @@ class SessionCard extends StatelessWidget {
     this.middle,
     this.onTap,
     this.labels,
+    this.menuExtras = const [],
     this.backdrop,
     this.border,
     this.titleColor,
     this.titleWrap = false,
+    this.working,
   });
   final Key frameKey;
   final Lamp lamp;
@@ -214,6 +229,7 @@ class SessionCard extends StatelessWidget {
   final Widget? middle;
   final VoidCallback? onTap;
   final LabelEdit? labels;
+  final List<LabelMenuExtra> menuExtras;
   final Decoration? backdrop;
   final Color? border;
   final Color? titleColor;
@@ -221,14 +237,22 @@ class SessionCard extends StatelessWidget {
   /// The title wraps onto as many lines as it needs, and the card grows to fit (the 本机 终端 rows).
   final bool titleWrap;
 
+  /// The program is working: the line along the bottom; null for every other card.
+  final WorkingLine? working;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
+    final w = working;
+    Widget lamp = StatusLamp(this.lamp);
+    if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
     final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
     const wrapPad = 6.0;
-    final body = Stack(
+    final body = ClipRRect(
+      borderRadius: radius,
+      child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
@@ -238,7 +262,7 @@ class SessionCard extends StatelessWidget {
             constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
             child: Row(
             children: [
-              ExcludeSemantics(child: leading ?? StatusLamp(lamp)),
+              ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
                 child: ExcludeSemantics(
@@ -278,7 +302,9 @@ class SessionCard extends StatelessWidget {
           ),
           ),
         ),
+        if (w != null) Positioned(left: 0, right: 0, bottom: 0, child: WorkingLineBar(w)),
       ],
+      ),
     );
     final framed = dashed
         ? CustomPaint(key: frameKey, foregroundPainter: DashedOutline(border ?? t.line, t.r), child: body)
@@ -304,8 +330,8 @@ class SessionCard extends StatelessWidget {
     if (l != null) {
       card = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (d) => showLabelMenu(context, d.globalPosition, l),
-        onLongPressStart: (d) => showLabelMenu(context, d.globalPosition, l),
+        onSecondaryTapUp: (d) => showLabelMenu(context, d.globalPosition, l, extras: menuExtras),
+        onLongPressStart: (d) => showLabelMenu(context, d.globalPosition, l, extras: menuExtras),
         child: card,
       );
     }
@@ -489,6 +515,10 @@ class SessionBlock extends StatelessWidget {
         onTap: canAct ? onTap : null,
         labels: _labels(),
         titleWrap: grow,
+        working: _program == null
+            ? null
+            : workingLineFor(entry.ps,
+                up: true, strain: state.deviceStrain(entry.id), now: state.now()),
       ),
     );
   }

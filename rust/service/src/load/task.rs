@@ -74,7 +74,7 @@ pub(crate) async fn drive(
 pub(crate) async fn covered(state: &State, cache: &TermCache) -> Vec<Covered> {
     let plain = |kind, p: &std::path::Path| Covered { kind, path: p.to_string_lossy().into_owned(), term: None };
     let mut out = vec![plain(CoverKind::Data, &state.home)];
-    if let Some(h) = std::env::var_os("HOME") {
+    if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         out.push(plain(CoverKind::Home, std::path::Path::new(&h)));
     }
     if let Some(u) = &state.update_opts {
@@ -93,8 +93,7 @@ pub(crate) async fn covered(state: &State, cache: &TermCache) -> Vec<Covered> {
     out
 }
 
-/// Reads the sockets on disk only; never starts the terminal worker.
-#[cfg(unix)]
+/// Reads the local terminal endpoints on disk only; never starts the terminal worker.
 async fn scan_terms(term_dir: &std::path::Path) -> Vec<Covered> {
     use rapp_term::pty::local;
     let Ok(token) = local::token(term_dir) else { return vec![] };
@@ -106,12 +105,6 @@ async fn scan_terms(term_dir: &std::path::Path) -> Vec<Covered> {
             Some(Covered { kind: CoverKind::Term, path: cwd, term: Some(rapp_term::serve::pty_id(&s)) })
         })
         .collect()
-}
-
-/// Windows: no text terminals before phase E, so nothing they cover.
-#[cfg(not(unix))]
-async fn scan_terms(_term_dir: &std::path::Path) -> Vec<Covered> {
-    Vec::new()
 }
 
 #[cfg(test)]

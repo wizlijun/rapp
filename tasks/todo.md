@@ -2364,6 +2364,60 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 后续：
 - (a) 本机栏没有桌面卡，所以本机的「不锁屏」在本机总览里改不了了（折起的竖条上仍有「不锁屏开着」标记）；要在本机改，只能从别的设备的桌面卡片上改。用户要的话可以在本机设置页加一个开关。
 
+## 布局 L1 实机检查（feat/layout，规格 `docs/superpowers/specs/2026-11-30-rapp-layout-design.md` §8 的 1–12）
+
+- [ ] 不加载布局时，一切和今天一样（单舞台、切会话、输入块、帧率）。
+- [ ] 新建一个田字布局，放 3 个终端（2 台设备）和 1 个 GUI app，4 格同时在动。
+- [ ] 点格子、按 ⌃⌘1–4 都能换焦点。输入块、语音、命令▾、常用语▾ 只送到焦点格；键盘按键不会漏到别的格。
+- [ ] 焦点格最亮，其他格压暗；有一格等你时，那格号码旁边亮灯，和焦点框一眼分得开。
+- [ ] 焦点格里的终端按格子大小排版，字还是 14 号；格子小于 80×24 时画面缩小，远端停在 80×24。不在焦点的格子按远端原来的大小缩小显示。在 iPad 上加载布局，Mac 上正全屏看着的同一个终端不会变小。
+- [ ] 点一下不在焦点的格子，只换焦点，远端没收到这一下点击；滚轮可以直接滚不在焦点的格子。
+- [ ] 双击放大一格，再回来：远端各重排一次，别的格子号和位置都不变；放大时角上的小图在别的格需要你时会亮。
+- [ ] 下拉里点一个不在布局里的会话：临时铺满，哪格都不变；「放进第 2 格」以后第 2 格换掉，并且存下了。
+- [ ] 切一格、拖分隔线、合并：编号照 §6.1 的规则走；重启 rApp 以后布局原样回来。
+- [ ] 关掉一个格子里的终端：格子显示「已结束 · 重开」，点了按原目录开回来；设备断网：显示「离线」，连上后自己接上。
+- [ ] 加载布局时，已经在跑的会话不会被重启，没开的会被打开。
+- [ ] 流量：不在焦点的 GUI 格降帧；放大时被盖住的格停帧（看日志或流量灯核对）。
+- [ ] 改标题和备注：右键或长按布局卡片，菜单和框和会话卡片一样；「还原」回到自动名。
+- [ ] iPad 和安卓平板各开一个田字布局，四格都能看、能切焦点
+- [ ] Windows / Linux 上 Ctrl+Alt+Shift+数字 能换焦点格
+- [ ] Ghostty 里 ⌃⌘方向键还能调分屏（没被布局快捷键吃掉）
+- [ ] macOS：画面格有焦点时，⌃⌘1–4 和 ⌃⌘⏎ 仍然送到 rApp，没有被远端画面吞掉
+- [ ] Windows：AltGr 键盘布局（德语/波兰语）下，AltGr+数字仍然打出对应字符，不会切格子
+- [ ] iPad 实体键盘：换格子到底用哪组快捷键能用（现在是 Ctrl+Alt+Shift+数字）；直打开着时不能吃掉数字和回车
+- [ ] 安卓返回键：临时查看或放大时，现在不会结束查看或放大；看这样行不行
+
+### 布局后续（L1 之后）
+
+- 「布局 N」的自动名会在拖动、删除、复制后重新编号（按位置编的）；要给它一个固定的号
+- 触屏（手机/平板）上拖动排序还没做；现在长按打开菜单
+- 设备间布局顺序合并要取较晚的顺序（规格 §6.11）；L2 接同步时加 `order_at`，现在是取并集
+- 布局卡片的状态灯（各格里最急的状态，§6.10），以及离线/已结束格子的缩略图着色
+- 布局卡片上的「加入项目」和项目过滤（L2）
+- iPad 上考虑用 ⌃⌘ 代替 Ctrl+Alt+Shift 做格子快捷键
+- 打开布局时自动打开格子里的会话：设备在线但打开失败的不重试；布局加载后再放进格子的会话不自动开（要用户在格子里选）
+- 焦点格的会话结束后，`_adoptFocusKey` 会把它重新设为当前（显示一样，只是不严格）；要严格就只收活的会话
+- 退出时 `flushLayout` 没设超时（本地写文件，问题不大）；要稳妥可加 1 秒超时
+
+## 在干活的卡片：底边流光 实机检查（分支 `feat/card-working-line`）
+
+规格 `docs/superpowers/specs/2026-11-30-rapp-card-working-line-design.md`，样子见对比页九宫格（私有）。
+
+- [ ] 1. 总览里同时有：一个在干活的 Claude Code、一个空闲 shell、一个有流量的画面应用。一眼能分出哪个在干活，流光不抢注意力。
+- [ ] 2. 跑一个吃满 CPU 的任务（余力 < 20）：卡片变成「吃力」，线变粗，灯一鼓一鼓。余力回到 50 以上，变成匀速流光。
+- [ ] 3. 同一个任务干过 2 分钟、15 分钟，流得一次比一次快，换档时不跳。
+- [ ] 4. 程序报了进度（`在干活 · 40%`）：底边是一条不动的进度条，长度对得上。
+- [ ] 5. macOS 打开「减少动态效果」：线不动（整条淡线），灯不喘。
+- [ ] 6. 本机栏「终端」行在干活时也有流光。
+- [ ] 7. 顶栏列表、侧栏、手机「设备」页都有；收起列表或切走以后不再耗电（活动监视器里 rApp 的 CPU 不因流光上涨）。
+- [ ] 8. 三个主题（MATRIX、AVATAR、WESTWORLD）下颜色都看得清，圆角处线被裁齐。
+
+后续：
+- (a) 门槛（余力 50 / 20，2 分钟 / 15 分钟）和速度（2.8 / 2.2 / 1.6 秒）是先定的（档位换档还要多越过 5，免得来回跳），实机看了再调，常量在 `gui/lib/ui/working_line.dart`。
+- (b) 虚线卡片（贴了标注、在那台设备上开着但这里没开）上的流光贴着虚线边，会被虚线压出缺口；要的话内缩 1 px。
+- (c) 圆角裁剪现在对所有卡片都加了，半径用的 `t.r`，比边框内侧略紧（不到 1 px）；断开卡片的斜纹在圆角处不再露出来。要省可以只在干活时裁，并按边框宽度减半径。
+- (d) 测试还缺：进度 100% 画满整宽、减少动态效果时整宽静线的绘制检查、`PantingLamp` 在 TickerMode 关时停、本机 id 的 `deviceLoad`、经 SessionBlock 的速度档。
+
 ## Linux 0.15.87 版本跟随对齐与发布（2026-11-30）
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.87](https://github.com/wizlijun/rapp/releases/tag/v0.15.87) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
@@ -2375,3 +2429,15 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.88](https://github.com/wizlijun/rapp/releases/tag/v0.15.88) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.88`（`feat/layout` 布局第一期 a：最多 4 格分屏、顶部会话下拉「新建布局 ▾」、按格尺寸与三档帧率、Linux `Ctrl+Alt+Shift+1..4` 切格与 `Ctrl+Alt+Shift+Enter` 放大、peek bar「放进格子 ▾」、结束终端「重开」与 `0600` `panes.json` / `layout-view.json`；以及 `feat/term-scroll` `rapp-term` 协议 v3 `hgen` 历史代号、双指/触控板/滚轮惯性阅读视图与全屏程序 `wheel` 转发）：在 `gui/test/layout/layout_keys_test.dart` 补充 Linux 桌面端 `Ctrl+Alt+Shift+Enter` 放大/恢复与按键重复消费测试；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-term` 461 项单测与集成测试全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,053 项测试全部通过。
 - [x] `v0.15.88`（源码 `cd4cd06e`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.88` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01588-parity.md`。
+
+## Linux 0.15.91 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.91](https://github.com/wizlijun/rapp/releases/tag/v0.15.91) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.89`–`0.15.91`（`feat/card-working-line` 干活卡片底边流光与本机「终端」行流光/余力档位/进度条/减少动态效果、`9894e381` 写作版收起后终端舞台自动取回实体键盘焦点、`feat/android-rime` 安卓内置雾凇隔离、`fix/windows-lock-capture` 与 `2445bf90` `cfg(windows)` 资源采样隔离、以及 `feat/layout` 第一期 b 格子菜单、可拖分隔线、布局改名/复制/删除/拖拽排序、载入自动开会话、布局内禁止独立窗口与放入格子自动收回、退出落盘）：在 `gui/test/ui/working_line_cards_test.dart` 补充 Linux 桌面端 `LocalTerms` 流光进度与减少动态效果测试，在 `scripts/test-linux-bundle.py` 消除 `/v1/state` 与 `/state/v1/state` 之间后台 outbox 心跳竞态；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-service` 与 `rapp-term` 全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,127 项测试全部通过。
+- [x] `v0.15.91`（源码 `f4a6f9e3`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.91` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01591-parity.md`。
+
+## Linux 0.15.93 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.93](https://github.com/wizlijun/rapp/releases/tag/v0.15.93) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.92`–`0.15.93`（`230de679` 客户端访问 `localhost` / `127.0.0.0/8` / `::1` 回环地址强制直连绕开 `HTTP_PROXY` / `HTTPS_PROXY`，避免本机代理拦截 `rapp-center`、端口映射与本地 AI 网关，以及 Windows 端 `OpenConsole.exe` 升级阻塞放行）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-service` 252 项单测与集成测试全过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,130 项测试（含 `loopback_http_test.dart` 实机回环代理绕过验证）全部通过。
+- [x] `v0.15.93`（源码 `83acf953`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.93` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01593-parity.md`。

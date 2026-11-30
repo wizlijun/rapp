@@ -1,13 +1,18 @@
 // The layout area at the top of the session dropdown (design §6.10, D4): a card per layout in the panes order
 // (wrapping when narrow), then 「新建布局 ▾」 with the five presets and, while a layout is loaded, 「不用布局」. With
-// no layout only the small 「新建布局 ▾」 shows. Every pick changes the stage, so the dropdown closes.
+// no layout only the small 「新建布局 ▾」 shows. Every pick changes the stage, so the dropdown closes. With a mouse a
+// card dragged onto another takes its place in the order. Not with a finger yet: its long-press is the card's menu
+// and its plain drag scrolls the list.
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/session_row.dart' show SessionGroupTitle;
+import '../ui/tokens.dart';
 import 'layout_card.dart';
 import 'layout_model.dart';
 
@@ -26,13 +31,6 @@ const _cardWidth = 240.0;
 class LayoutArea extends StatelessWidget {
   const LayoutArea(this.state, {super.key});
   final MainState state;
-
-  /// The layouts in the user's order; any the order misses go last.
-  List<Layout> get _layouts {
-    final byId = {for (final l in state.panes.layouts) l.id: l};
-    final out = [for (final id in state.panes.order) ?byId.remove(id)];
-    return [...out, ...byId.values];
-  }
 
   Future<void> _new(BuildContext context) async {
     final box = context.findRenderObject() as RenderBox;
@@ -56,7 +54,7 @@ class LayoutArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final layouts = _layouts;
+    final layouts = state.layoutsInOrder;
     final actions = Wrap(spacing: 8, runSpacing: 6, children: [
       Builder(
         builder: (context) => RappButton.secondary(
@@ -84,10 +82,13 @@ class LayoutArea extends StatelessWidget {
           final w = math.min(_cardWidth, c.maxWidth);
           return Wrap(spacing: 6, runSpacing: 6, children: [
             for (final (i, l) in layouts.indexed)
-              SizedBox(
+              _Movable(
                 key: Key('layout-${l.id}'),
+                state: state,
+                id: l.id,
+                index: i,
                 width: w,
-                child: LayoutCard(state: state, layout: l, index: i, onTap: state.closeCorner),
+                card: LayoutCard(state: state, layout: l, index: i, onTap: state.closeCorner),
               ),
           ]);
         }),
@@ -96,4 +97,87 @@ class LayoutArea extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A card in the area that can be dragged onto another one, and dropped on.
+class _Movable extends StatelessWidget {
+  const _Movable({
+    super.key,
+    required this.state,
+    required this.id,
+    required this.index,
+    required this.width,
+    required this.card,
+  });
+  final MainState state;
+  final String id;
+  final int index;
+  final double width;
+  final Widget card;
+
+  static bool get _touch => switch (defaultTargetPlatform) {
+        TargetPlatform.iOS || TargetPlatform.android => true,
+        _ => false,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final feedback = Material(
+      type: MaterialType.transparency,
+      child: Opacity(opacity: .85, child: SizedBox(width: width, child: card)),
+    );
+    final lifted = Opacity(opacity: .4, child: card);
+    final drag = _touch ? card : _SlopDraggable(data: id, feedback: feedback, childWhenDragging: lifted, child: card);
+    return SizedBox(
+      width: width,
+      child: DragTarget<String>(
+        onWillAcceptWithDetails: (d) => d.data != id,
+        onAcceptWithDetails: (d) => state.moveLayout(d.data, index),
+        builder: (context, over, _) => over.isEmpty
+            ? drag
+            : DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  border: Border.all(color: t.accent, width: 2),
+                  borderRadius: BorderRadius.circular(t.r),
+                ),
+                child: drag,
+              ),
+      ),
+    );
+  }
+}
+
+/// A [Draggable] that starts only once the pointer has moved [kTouchSlop], as a finger's drag does: a mouse's own
+/// slop is 1 px, and a trackpad click that jitters would drag instead of tapping the card or its ⋯.
+class _SlopDraggable extends Draggable<String> {
+  const _SlopDraggable({required super.data, required super.feedback, super.childWhenDragging, required super.child});
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(GestureMultiDragStartCallback onStart) =>
+      _SlopDragRecognizer(allowedButtonsFilter: allowedButtonsFilter)..onStart = onStart;
+}
+
+class _SlopDragRecognizer extends MultiDragGestureRecognizer {
+  _SlopDragRecognizer({super.allowedButtonsFilter}) : super(debugOwner: null);
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+
+  @override
+  String get debugDescription => 'multidrag after the touch slop';
+}
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    if (pendingDelta!.distance > kTouchSlop) resolve(GestureDisposition.accepted);
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) => starter(initialPosition);
 }

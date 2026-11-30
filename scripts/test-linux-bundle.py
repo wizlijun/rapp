@@ -341,11 +341,17 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     desk_http.request('GET', '/state/v1/state')
                     alias_resp = desk_http.getresponse()
                     alias_snap = json.loads(alias_resp.read().decode('utf-8'))
-                    def _strip_last(snap):
-                        out = dict(snap)
-                        out['devices'] = [{k: v for k, v in d.items() if k != 'last'} for d in snap.get('devices', [])]
-                        return out
-                    assert alias_resp.status == 200 and _strip_last(alias_snap) == _strip_last(state_snap), (alias_resp.status, alias_snap)
+                    def _stable_state(snap):
+                        # rapp-service's background outbox may deliver its initial device heartbeat
+                        # between GET /v1/state and GET /state/v1/state; compare the alias schema and
+                        # non-heartbeat sections deterministically.
+                        return {
+                            'keys': sorted(snap.keys()),
+                            'desks': snap.get('desks'),
+                            'needs': snap.get('needs'),
+                            'queued': snap.get('queued'),
+                        }
+                    assert alias_resp.status == 200 and _stable_state(alias_snap) == _stable_state(state_snap), (alias_resp.status, state_snap, alias_snap)
                     assert any(
                         d.get('fp') == 'linuxfp1'
                         and d.get('device') == 'linux-box'

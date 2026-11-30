@@ -69,6 +69,7 @@ import 'session_model.dart';
 import 'terms_entry.dart';
 import '../mobile_channel.dart';
 import 'tokens.dart';
+import 'working_line.dart' show Strain, strainFor;
 import 'unlock.dart';
 import 'waits.dart';
 import 'workspace_store.dart';
@@ -207,8 +208,9 @@ const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过�
 /// hint to show, or null when it went.
 typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
 
-/// Where 「重开」 puts its new terminal: cell [n] of layout [layout], while that cell still holds [was].
-typedef ReopenSlot = ({String layout, int n, String was});
+/// Where 「重开」 (or a pick from the cell's session picker) puts what it opens: cell [n] of layout [layout], while that
+/// cell still holds [was] (null: still empty).
+typedef ReopenSlot = ({String layout, int n, String? was});
 
 class MainState extends ChangeNotifier {
   MainState({
@@ -301,12 +303,16 @@ class MainState extends ChangeNotifier {
       now: () => _now().millisecondsSinceEpoch,
       log: _log,
     );
-    // A layout loaded when the app last ran comes back; its sessions show as they connect (§6.3).
-    if (_layout.loaded != null) currentKey = _layout.focusKey;
+    // A layout loaded when the app last ran comes back; its sessions open as their devices come online (§6.3).
+    if (_layout.loaded != null) {
+      currentKey = _layout.focusKey;
+      _wantCells();
+    }
     if (prefs.first == FirstLayer.project) grouping = Grouping.project;
     _remap();
     _trackAttention();
     refreshDevices();
+    _openCells();
     _restorePins();
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
@@ -376,12 +382,17 @@ class MainState extends ChangeNotifier {
   /// Pinned entries saved under the old root follow to the new one.
   void relocate(DataDir d) {
     _flushPositions();
-    _layout.flush();
+    unawaited(_layout.flush());
     final oldRoot = data.root;
     data = d;
     llm = LlmEndpoint.load(d.localDir);
     _layout.reload();
-    if (_layout.loaded != null) currentKey = _layout.focusKey;
+    _cellsToOpen.clear();
+    if (_layout.loaded != null) {
+      currentKey = _layout.focusKey;
+      _wantCells();
+      _openCells();
+    }
     _loadRules();
     _forgetHotwords();
     final loaded = loadWorkspace(d.sharedDir);
@@ -1092,6 +1103,20 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
+  /// One device's load, as its column shows it: this machine's under its own id.
+  DeviceLoad? deviceLoad(String id) =>
+      id == localLoadId ? columnLoad(null) : columnLoad(id, offline: deviceOffline(id));
+
+  // Each device's last strain, so 余力 hovering near a threshold does not flip its working cards' lines.
+  final _strainWas = <String, Strain>{};
+
+  /// How hard device [key] is pushed at [headroom], held near a threshold by the strain it had last time (working-line
+  /// spec). Every working card of one device reads the same.
+  Strain strainOf(String key, int? headroom) => _strainWas[key] = strainFor(headroom, was: _strainWas[key]);
+
+  /// [strainOf] device [id] at its current 余力 ([deviceLoad]).
+  Strain deviceStrain(String id) => strainOf(id, deviceLoad(id)?.headroom);
+
   /// The name a load row says: this machine's own, else the device's.
   String loadDeviceName(String id) {
     if (id != localLoadId) return deviceName(id);
@@ -1226,6 +1251,7 @@ class MainState extends ChangeNotifier {
   @override
   void notifyListeners() {
     if (_disposed) return;
+    _adoptFocusKey();
     // The session's menus belong to the session they were opened on; so does a marking.
     if (currentKey != _lastKey) {
       _lastKey = currentKey;
@@ -1584,7 +1610,8 @@ class MainState extends ChangeNotifier {
     }
     if (!identical(rs, _syncedRs)) {
       _syncedRs = rs;
-      final s = _cellSizes[currentKey] ?? _lastStage;
+      // A cell's size counts only while that session is in a loaded cell; else the single stage's.
+      final s = (_layout.keys.contains(currentKey) ? _cellSizes[currentKey] : null) ?? _lastStage;
       if (s != null) rs.policy.stage(s);
     }
     // Detached, the stage is not A's window: nothing is judged until it is back (then at once).
@@ -1606,8 +1633,10 @@ class MainState extends ChangeNotifier {
       rs.choice.smart && !isDesktopApp(r.app) && rs.profile.focusPane && (_layout.loaded == null || tierOf(r.key) == CellTier.focus);
 
   /// The record whose picture is on the stage now; null when none is (overview, logs, hidden window, phone home).
-  SessionRecord? get _onStageRecord =>
-      overview || logs || !_mainVisible || (phoneForm && !phoneInSession) ? null : currentRecord;
+  SessionRecord? get _onStageRecord => _stageOn ? currentRecord : null;
+
+  /// Whether the stage can be seen at all (not covered by the overview or logs, window shown, not phone home).
+  bool get _stageOn => !overview && !logs && _mainVisible && !(phoneForm && !phoneInSession);
 
   /// How [key] shows (D17). Without a layout: the current session is [CellTier.focus], the rest hidden. With
   /// one: the current session (the focus cell, or the peek) is focus; while a peek or the zoom covers the
@@ -1618,10 +1647,15 @@ class MainState extends ChangeNotifier {
     if (r == null) return CellTier.hidden;
     final rs = r.sid == null ? null : remote[r.sid];
     if (rs != null && rs.detached) return rs.windowVisible ? CellTier.focus : CellTier.hidden;
-    final onStage = _onStageRecord;
-    if (onStage == null) return CellTier.hidden;
-    if (identical(r, onStage)) return CellTier.focus;
-    if (_layout.loaded == null || _layout.peekKey != null || _layout.view.zoom) return CellTier.hidden;
+    if (_layout.loaded == null) {
+      final onStage = _onStageRecord;
+      return onStage != null && identical(r, onStage) ? CellTier.focus : CellTier.hidden;
+    }
+    // In a layout the view decides, not the focus cell's record: a focus cell with nothing open (ended,
+    // offline, still opening) leaves the other cells drawn.
+    if (!_stageOn) return CellTier.hidden;
+    if (key == currentKey) return CellTier.focus;
+    if (_layout.peekKey != null || _layout.view.zoom) return CellTier.hidden;
     return _layout.keys.contains(key) ? CellTier.visible : CellTier.hidden;
   }
 
@@ -1675,7 +1709,7 @@ class MainState extends ChangeNotifier {
 
   Future<void> detach() async {
     final rs = currentRemote;
-    if (rs == null || rs.detached || rs.tabs.tabs.isEmpty || !_liveSid(rs.sid)) return;
+    if (rs == null || rs.detached || rs.tabs.tabs.isEmpty || !_liveSid(rs.sid) || detachInLayout) return;
     await _detachSession(rs);
   }
 
@@ -1685,7 +1719,9 @@ class MainState extends ChangeNotifier {
     try {
       final inline = portOf(rs.sid)?.supportsInlineNativeComposer == true;
       final text = await rs.composer.readDraft(inline: inline);
-      if (identical(remote[rs.sid], rs) && _liveSid(rs.sid) && !rs.detached) {
+      // Put into a layout cell while the draft was read: it stays on the stage (§6.7a).
+      final inCell = _layout.keys.contains(_recordOfSid(rs.sid)?.key);
+      if (identical(remote[rs.sid], rs) && _liveSid(rs.sid) && !rs.detached && !inCell) {
         await portOf(rs.sid)?.detach(rs.sid, text: text, blocks: inline ? rs.composer.nativeBlocks : List.of(rs.composer.blocks));
       } else {
         rs.composer.handoff(false);
@@ -1697,6 +1733,15 @@ class MainState extends ChangeNotifier {
     } finally {
       _detaching.remove(rs.sid);
     }
+  }
+
+  /// §6.7a: a detached session put into a layout cell comes back to the main window first. Loading a layout does
+  /// not call this: a member detached before the load keeps its 「已分离」 placeholder.
+  void _attachForCell(String key) {
+    final r = _records[key];
+    final rs = r == null ? null : _stageRemote(r);
+    if (rs == null || !rs.detached || !_liveSid(rs.sid)) return;
+    portOf(rs.sid)?.attach(rs.sid);
   }
 
   /// Puts the current session back on the stage.
@@ -1713,10 +1758,19 @@ class MainState extends ChangeNotifier {
     rs.detached ? attach() : detach();
   }
 
+  /// The current session sits in a cell of the loaded layout, so it stays on the stage (§6.7a): the menu greys
+  /// 「分离成独立窗口」 with 「在布局里，不能分离」. A peeked session is in no cell and can go. One already
+  /// detached can still be put back.
+  bool get detachInLayout {
+    final rs = currentRemote;
+    return rs != null && !rs.detached && _layout.keys.contains(currentKey);
+  }
+
   /// Whether [toggleDetach] does anything now (the menu greys its item otherwise).
   bool get canToggleDetach {
     final rs = currentRemote;
-    return rs != null && portOf(rs.sid)?.supportsDetach == true && _liveSid(rs.sid) && (rs.detached || rs.tabs.tabs.isNotEmpty);
+    return rs != null && portOf(rs.sid)?.supportsDetach == true && _liveSid(rs.sid) && (rs.detached || rs.tabs.tabs.isNotEmpty) &&
+        !detachInLayout;
   }
 
   // ---- hub state ----
@@ -2083,8 +2137,12 @@ class MainState extends ChangeNotifier {
   /// A tap on a card in [standby]: 「打开」 opens the session; 「启动」 opens a new terminal on its device that takes the
   /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [into]: 「重开」 of that
   /// cell, which the new terminal takes before it opens (so it is never peeked at) while the cell is still as it was.
+  /// An 「打开」 card keeps its key when it opens: it takes [into]'s cell at once, on the same terms.
   Future<void> openStandby(SessionEntry e, {ReopenSlot? into}) async {
-    if (e.standby != Standby.stopped) return openOrSwitch(e.id, e.app, e.appName);
+    if (e.standby != Standby.stopped) {
+      if (into != null) _placeReopened(into, e.key);
+      return openOrSwitch(e.id, e.app, e.appName);
+    }
     if (!hubUsable) return;
     try {
       final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
@@ -2337,6 +2395,7 @@ class MainState extends ChangeNotifier {
         _pathChanged(p.id, p.path);
       }
       _onHubEmbedded();
+      _openCells();
       return;
     }
     // Sessions run by rapp-client (no port) are not moved: their next reconnect takes the new link.
@@ -2364,6 +2423,7 @@ class MainState extends ChangeNotifier {
       _lastError = h.lastError;
       if (_lastError != null) hint = disconnectWord(_lastError!);
     }
+    _openCells();
     notifyListeners();
   }
 
@@ -4909,6 +4969,7 @@ class MainState extends ChangeNotifier {
       _setOnline(id, false, error: '$e');
     }
     _remap();
+    _openCells();
     notifyListeners();
   }
 
@@ -5706,10 +5767,73 @@ class MainState extends ChangeNotifier {
     currentKey = _layout.focusKey;
   }
 
+  /// The cells' sessions the loaded layout still has to open (§6.3): what its cells held when it was loaded (or
+  /// the app started with it), less what has since been seen open or been opened. A cell changed later, or a
+  /// session that ends in a cell, is not opened by itself.
+  final Set<String> _cellsToOpen = {};
+
+  void _wantCells() => _cellsToOpen
+    ..clear()
+    ..addAll(_layout.keys);
+
+  /// Opens [_cellsToOpen] on devices that are online, without selecting them (the focus stays put), each on the
+  /// wait card. A session already open is only crossed off; an ended terminal keeps 「已结束 · 重开」, an offline
+  /// device 「离线 · …」 (tried again when it comes back); a detached session is open, so it stays detached.
+  /// No notify.
+  void _openCells() {
+    final l = _layout.loaded;
+    if (l == null || _cellsToOpen.isEmpty) return;
+    if (!hubUsable) return;
+    final h = hub!;
+    for (final c in cellsOf(l.root)) {
+      final ref = c.ref;
+      if (ref == null || !_cellsToOpen.contains(ref.key)) continue;
+      if (entryOfKey(ref.key) != null) {
+        _cellsToOpen.remove(ref.key);
+        continue;
+      }
+      final id = ref.device, app = ref.bundle;
+      if (app == termsEntry || isDesktopScreen(app)) {
+        _cellsToOpen.remove(ref.key);
+        continue;
+      }
+      if (deviceOffline(id) || probes[id]?.lamp != Lamp.active) continue;
+      var name = ref.name.isNotEmpty ? ref.name : appName(id, app);
+      if (isTermApp(app)) {
+        final list = h.termLists[id];
+        if (list == null) continue; // the list comes with the device's terms: wait for it
+        final row = list.terms.where((r) => r.id == app).firstOrNull;
+        if (row == null || row.dead) {
+          _cellsToOpen.remove(ref.key);
+          continue;
+        }
+        name = termDisplayName(row.shown, row.host);
+      }
+      _cellsToOpen.remove(ref.key);
+      unawaited(waits.run('正在打开…', () => _open(id, app, name, select: false, quiet: true), detail: deviceName(id)));
+    }
+  }
+
+  /// The focus cell's session appeared while nothing is current (it had ended, or was still opening): it is
+  /// current again. No peek is touched.
+  void _adoptFocusKey() {
+    if (currentKey != null || _layout.loaded == null || _layout.peekKey != null) return;
+    final f = _layout.focusKey;
+    if (f == null) return;
+    if (_records.containsKey(f) || _entries.any((e) => e.key == f)) currentKey = f;
+  }
+
+  /// Writes the layout saves still waiting (quit: before the process ends).
+  Future<void> flushLayout() => _layout.flush();
+
   void loadLayout(String id) {
     if (!_layout.load(id)) return;
     // A detached member stays detached: its cell shows the placeholder (Review Focus 5).
     currentKey = _layout.focusKey;
+    final keys = _layout.keys;
+    _cellSizes.removeWhere((k, _) => !keys.contains(k)); // sizes of cells in another layout
+    _wantCells();
+    _openCells();
     notifyListeners();
   }
 
@@ -5717,6 +5841,8 @@ class MainState extends ChangeNotifier {
   void unloadLayout() {
     if (_layout.loaded == null) return;
     _layout.unload();
+    _cellsToOpen.clear();
+    _cellSizes.clear();
     notifyListeners();
   }
 
@@ -5725,7 +5851,49 @@ class MainState extends ChangeNotifier {
     final k = currentKey;
     final id = _layout.create(p, first: k == null ? null : _cellRef(k));
     loadLayout(id);
+    if (k != null) _attachForCell(k);
     return id;
+  }
+
+  /// The layouts in the user's order (§6.10); any the order misses go last.
+  List<Layout> get layoutsInOrder => _layout.ordered;
+
+  /// The rule-made title (D22) of [l], the [index]-th layout in the order.
+  String layoutAutoName(Layout l, int index) =>
+      autoName(l, dirOf: (r) => projectsOf(r.key).firstOrNull?.name ?? '', index: index);
+
+  /// [l]'s title: the one the user gave, else [layoutAutoName].
+  String layoutName(Layout l, int index) => l.title.isNotEmpty ? l.title : layoutAutoName(l, index);
+
+  /// 「改标题和备注」 on layout [id]; '' and '' is 「还原」 (back to the rule-made name).
+  void renameLayout(String id, String title, String note) {
+    if (!_layout.rename(id, title, note)) return;
+    notifyListeners();
+  }
+
+  /// 「复制一份」: a copy right after layout [id], titled the name it shows plus 「 副本」, its cells holding the same
+  /// sessions; not loaded. Returns the copy's id ('' when there is no such layout).
+  String copyLayout(String id) {
+    final ls = layoutsInOrder;
+    final i = ls.indexWhere((l) => l.id == id);
+    if (i < 0) return '';
+    final c = _layout.copy(id, '${layoutName(ls[i], i)} 副本')!;
+    notifyListeners();
+    return c;
+  }
+
+  /// 「删除」: layout [id] is gone, here and (through `gone`) from every synced copy; when it was loaded, the stage
+  /// is the single one again. Its sessions stay open.
+  void deleteLayout(String id) {
+    if (_layout.loaded?.id == id) unloadLayout();
+    if (!_layout.delete(id)) return;
+    notifyListeners();
+  }
+
+  /// A card dragged in the layout area: layout [id] takes place [to] in the order.
+  void moveLayout(String id, int to) {
+    if (!_layout.move(id, to)) return;
+    notifyListeners();
   }
 
   void focusCellN(int n) {
@@ -5752,6 +5920,7 @@ class MainState extends ChangeNotifier {
   void placeInCell(int n, String key) {
     final wasCurrent = key == currentKey;
     if (!_layout.place(n, _cellRef(key))) return;
+    _attachForCell(key);
     if (wasCurrent) {
       _focusCell(n);
     } else if (_layout.peekKey == null) {
@@ -5789,8 +5958,8 @@ class MainState extends ChangeNotifier {
   /// The ended terminals (keys) a 「重开」 is waiting for.
   final Set<String> _reopening = {};
 
-  /// Puts a reopened terminal [key] into [s]'s cell, only while that layout is loaded and the cell still holds the
-  /// ended one.
+  /// Puts a reopened terminal (or a picked session that is opening) [key] into [s]'s cell, only while that layout is
+  /// loaded and the cell still holds what it held when asked ([ReopenSlot.was]).
   void _placeReopened(ReopenSlot s, String key) {
     final l = _layout.loaded;
     if (l == null || l.id != s.layout || cellOf(l, s.n)?.ref?.key != s.was) return;
@@ -5801,6 +5970,33 @@ class MainState extends ChangeNotifier {
   void clearCell(int n) {
     if (!_layout.place(n, null)) return;
     if (_layout.peekKey == null) currentKey = _layout.focusKey;
+    notifyListeners();
+  }
+
+  /// 「左右切开」/「上下切开」 on cell [n]: the new half takes the lowest free number, is empty and takes the focus.
+  void splitCell(int n, SplitDir dir) {
+    final m = _layout.split(n, dir);
+    if (m == null) return;
+    _focusCell(m);
+    notifyListeners();
+  }
+
+  /// 「合并到旁边」: cell [n] and the cell beside it in the split become one, which keeps the lower number and its
+  /// session (the other's stays open). The focus, when it was in either, goes there. A sibling that is itself split
+  /// is not merged with.
+  void mergeCell(int n) {
+    final l = _layout.loaded;
+    final sib = l == null ? null : siblingOf(l.root, n);
+    if (sib is! Cell) return;
+    final f = _layout.focus;
+    if (!_layout.merge(n)) return;
+    if (f == n || f == sib.n) _focusCell(math.min(n, sib.n));
+    notifyListeners();
+  }
+
+  /// A divider let go: the split at [path] keeps ratio [r] (held to 0.1–0.9).
+  void setLayoutRatio(List<int> path, double r) {
+    if (!_layout.setRatio(path, r)) return;
     notifyListeners();
   }
 
@@ -6290,7 +6486,7 @@ class MainState extends ChangeNotifier {
     _cueTimer?.cancel();
     _undoTimer?.cancel();
     _flushPositions();
-    _layout.flush();
+    unawaited(_layout.close());
     for (final t in _unlockBusy.values) {
       t.cancel();
     }

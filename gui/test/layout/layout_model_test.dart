@@ -64,6 +64,15 @@ void main() {
     expect((l.root as Split).ratio, 0.5, reason: 'original untouched');
   });
 
+  test('setRatio ignores a ratio that is not a number', () {
+    final l = Layout.preset(LayoutPreset.leftRight, id: 'x', now: 1);
+    for (final r in [double.nan, double.infinity, double.negativeInfinity]) {
+      final m = l.setRatio([], r, 2);
+      expect(identical(m, l), isTrue, reason: '$r');
+      expect((m.root as Split).ratio, 0.5);
+    }
+  });
+
   test('place moves a ref already in another cell', () {
     var l = Layout.preset(LayoutPreset.leftRight, id: 'x', now: 1);
     final ref = r('mac', 'term:1');

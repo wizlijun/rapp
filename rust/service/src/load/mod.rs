@@ -4,6 +4,8 @@
 pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
+#[cfg(any(test, target_os = "windows"))]
+pub(crate) mod windows;
 pub mod disks;
 pub mod rules;
 pub mod sample;
@@ -69,7 +71,11 @@ pub fn system_sampler() -> Box<dyn Sampler> {
     {
         Box::new(linux::LinuxSampler::default())
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsSampler::default())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         struct Empty;
         impl Sampler for Empty {

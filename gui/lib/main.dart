@@ -15,6 +15,7 @@ import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
 import 'hub_client.dart';
+import 'loopback_http.dart';
 import 'platform_caps.dart';
 import 'update.dart';
 import 'pages/local_section.dart';
@@ -69,6 +70,7 @@ import 'ui/controls.dart';
 }
 
 Future<void> main(List<String> args) async {
+  HttpOverrides.global = LoopbackDirectHttpOverrides();
   if (Platform.isIOS) return mainIos();
   if (Platform.isAndroid) return mainAndroid();
   WidgetsFlutterBinding.ensureInitialized();
@@ -370,7 +372,9 @@ class _Shell with WindowListener, TrayListener {
 
   /// ⌘Q or the Dock's 退出: asks like the tray's 退出, then lets the native side terminate.
   Future<void> _dockQuit() async {
-    if (await _askQuit()) await _dock?.confirmQuit();
+    if (!await _askQuit()) return;
+    await state.flushLayout(); // the native side ends the process: a layout edit of the last second goes first
+    await _dock?.confirmQuit();
   }
 
   @override
@@ -442,6 +446,7 @@ class _Shell with WindowListener, TrayListener {
   Future<void> _quitNow() async {
     if (_quitting) return;
     _quitting = true;
+    await state.flushLayout(); // exit(0) skips dispose: write the layout saves still waiting
     port?.dispose();
     state.termPort?.dispose();
     await hub?.shutdown(); // hub closes its clients on stdin EOF

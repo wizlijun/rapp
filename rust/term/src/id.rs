@@ -62,13 +62,18 @@ pub fn clean_name(s: &str) -> Option<String> {
     Some(t.to_string())
 }
 
-/// The default name of a new session: the last path part of the command's first word (`claude --resume` and
-/// `/usr/local/bin/claude -c` are both `claude`); `shell` when that is empty.
+/// The default name of a new session: the last path part of the command's first word (`claude --resume`,
+/// `/usr/local/bin/claude -c`, and `C:\WINDOWS\System32\cmd.exe` give `claude`, `claude`, `cmd`); `shell` when empty.
 pub fn default_name(command: &str) -> &str {
     let program = command.split_whitespace().next().unwrap_or_default();
-    match program.rsplit('/').next() {
+    let leaf = match program.rsplit(['/', '\\']).next() {
         Some(n) if !n.is_empty() => n,
-        _ => "shell",
+        _ => return "shell",
+    };
+    if leaf.len() > 4 && leaf[leaf.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &leaf[..leaf.len() - 4]
+    } else {
+        leaf
     }
 }
 
@@ -116,6 +121,8 @@ mod tests {
         assert_eq!(session_name(""), None);
         assert_eq!(session_name("a\nb"), None);
         assert_eq!((default_name("/usr/local/bin/claude"), default_name("cat")), ("claude", "cat"));
+        assert_eq!(default_name(r"C:\WINDOWS\System32\cmd.exe"), "cmd");
+        assert_eq!(default_name(r"C:\PowerShell\pwsh.EXE -NoLogo"), "pwsh");
     }
 
     #[test]
