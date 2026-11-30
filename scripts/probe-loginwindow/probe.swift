@@ -5,6 +5,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import ScreenCaptureKit
+import SystemConfiguration
 
 func savePNG(_ img: CGImage, to url: URL) {
     guard let d = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
@@ -140,11 +141,12 @@ func runLoop(secs: Int, outDir: String) async {
     } while Date() < end
 }
 
-import SystemConfiguration
 
 let args = CommandLine.arguments
 if args.count >= 3, args[1] == "loop", let secs = Int(args[2]) {
-    let out = argValue("--out") ?? "/Library/Logs/rapp-probe"
+    let out = argValue("--out") ?? (getuid() == 0
+        ? "/Library/Logs/rapp-probe"
+        : NSHomeDirectory() + "/Library/Logs/rapp-probe")
     Task { await runLoop(secs: secs, outDir: out); exit(0) }
     RunLoop.main.run()
 } else {

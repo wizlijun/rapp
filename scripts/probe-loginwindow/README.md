@@ -22,8 +22,16 @@
 
 ## 结果
 
-每 5 秒一份 JSON 和两张 PNG，在 `/Library/Logs/rapp-probe/`。出错信息在 `/Library/Logs/rapp-probe/stderr.log`。
+每 5 秒一份 JSON 和两张 PNG。结果放的位置看是哪个会话跑的：
+
+- 登录窗口里（root）：`/Library/Logs/rapp-probe/`，只有 root 能读（登录窗口截图不该被别人看到）。
+- 登录回来后的桌面里（你自己）：`~/Library/Logs/rapp-probe/`。
+- 出错信息在 `/Library/Logs/rapp-probe/stderr.log`（桌面里那一份可能写不进去，丢了没关系）。
+
+`display_stream` 失败、写着没有帧，在静止的屏幕上可能只是画面没变化，不一定是没权限。
 
 ## 收尾
 
-`sudo scripts/probe-loginwindow/uninstall.sh` 全部删掉。
+先告诉代理“好了”，让它读完日志，再卸载。卸载会把 `/Library/Logs/rapp-probe/` 的日志一起删掉。
+
+`sudo scripts/probe-loginwindow/uninstall.sh`
