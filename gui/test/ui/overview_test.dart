@@ -338,6 +338,33 @@ void main() {
 
   const asking = 'macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again';
 
+  const ghosttyAsking = 'macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again';
+  const ghosttyNoAnswer = 'Ghostty did not answer: on that Mac, allow rApp to control Ghostty';
+  const ghosttyDenied = 'rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation';
+
+  testWidgets('the words name the app the host reported', (tester) async {
+    await boot(tester);
+    expect(MainState.isConsentAsk(ghosttyAsking), isTrue);
+    expect(MainState.isConsentAsk(ghosttyNoAnswer), isFalse);
+    expect(MainState.consentApp(ghosttyAsking), 'Ghostty');
+    expect(MainState.consentApp(ghosttyNoAnswer), 'Ghostty');
+    expect(MainState.consentApp(asking), '终端');
+    expect(MainState.consentApp('device offline'), isNull);
+    final ask = MainState.newTermWords(HubException(ghosttyAsking));
+    expect(ask, contains('「“rApp”想要控制“Ghostty”」'));
+    expect(ask, isNot(contains('可能连着两个')));
+    expect(MainState.newTermWords(HubException(asking)), contains('可能连着两个'));
+    expect(MainState.newTermWords(HubException(ghosttyNoAnswer)), contains('「Ghostty」没有回应'));
+    final denied = MainState.newTermWords(HubException(ghosttyDenied));
+    expect(denied, contains('系统设置 › 隐私与安全性 › 自动化'));
+    expect(denied, contains('Ghostty'));
+    final local = MainState.localTermWords(ServiceException(ghosttyAsking));
+    expect(local, contains('“Ghostty”'));
+    expect(local, isNot(contains('被控 Mac')));
+    expect(local, isNot(contains('可能连着两个')));
+    expect(MainState.localTermWords(ServiceException(ghosttyNoAnswer)), contains('「Ghostty」没有回应'));
+  });
+
   testWidgets('a permission prompt on the host is said at once', (tester) async {
     await boot(tester);
     expect(MainState.newTermWords(HubException(asking)), contains('授权框'));

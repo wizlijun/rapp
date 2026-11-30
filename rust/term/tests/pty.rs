@@ -28,6 +28,17 @@ async fn a_ticket_is_reported() {
 }
 
 #[tokio::test]
+async fn the_holders_term_program_is_reported() {
+    let d = short_dir();
+    let _g = Window::start_env(d.path(), &["--name", "g", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let _e = Window::start_env(d.path(), &["--name", "e", "--", "/bin/cat"], &[("TERM_PROGRAM", String::new())], &[]);
+    let _u = Window::start_env(d.path(), &["--name", "u", "--", "/bin/cat"], &[], &["TERM_PROGRAM"]);
+    assert_eq!(wait_status(d.path(), "g").await.term_program.as_deref(), Some("ghostty"));
+    assert_eq!(wait_status(d.path(), "e").await.term_program, None);
+    assert_eq!(wait_status(d.path(), "u").await.term_program, None);
+}
+
+#[tokio::test]
 async fn remote_typing_shows_in_both_the_window_and_the_viewer() {
     let d = short_dir();
     let w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
