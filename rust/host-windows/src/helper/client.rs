@@ -549,6 +549,12 @@ impl HelperClient {
 
     /// Starts or stops helper capture for `display`.
     pub fn set_capture(&self, display: u32, on: bool) -> io::Result<()> {
+        if on {
+            let mut st = self.state.lock().unwrap();
+            if let Some(slot) = st.displays.get_mut(&display) {
+                slot.gone = false;
+            }
+        }
         self.send(&ToHelper::Capture { display, on })
     }
 

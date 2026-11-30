@@ -181,6 +181,58 @@ fn secure_helper_run_by_an_ordinary_user_exits_2() {
 }
 
 #[test]
+fn capture_stop_and_restart_keeps_seq_monotonic() {
+    let pipe_name = test_pipe("monotonic_seq");
+    let pipe = HelperPipe::create(&pipe_name).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let log = Log::file(tmp.path(), "helper.log");
+
+    let queue = Arc::new(Mutex::new(VecDeque::from([
+        (solid_pixels(8, 8, [10, 20, 30, 255]), vec![[0, 0, 8, 8]]),
+        (solid_pixels(8, 8, [40, 50, 60, 255]), vec![[0, 0, 8, 8]]),
+    ])));
+    let feed = Box::new(QueueFeed { frames: queue.clone() });
+    let srv_pipe = pipe_name.clone();
+    let srv = thread::spawn(move || run_with_feed(&srv_pipe, false, feed, log));
+
+    pipe.accept_and_verify(Duration::from_secs(3), false).unwrap();
+    let client = HelperClient::from_connected_pipe(pipe, true).unwrap();
+
+    // Episode 1: e.g. lock screen produces seq 1 and seq 2.
+    client.set_capture(1, true).unwrap();
+    let mut seq = 0;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while seq < 2 && Instant::now() < deadline {
+        if let Some((s, _)) = client.wait_frame(1, seq, Duration::from_millis(200)).unwrap() {
+            seq = s;
+        }
+    }
+    assert_eq!(seq, 2);
+
+    // Return to Default desktop (Capture off).
+    client.set_capture(1, false).unwrap();
+    thread::sleep(Duration::from_millis(60));
+
+    // Episode 2: e.g. UAC secure desktop turns Capture back on; frame seq MUST continue at 3 (> 2).
+    let uac_color = [0, 128, 255, 255];
+    queue
+        .lock()
+        .unwrap()
+        .push_back((solid_pixels(8, 8, uac_color), vec![[0, 0, 8, 8]]));
+    client.set_capture(1, true).unwrap();
+
+    let (seq3, px3) = client
+        .wait_frame(1, seq, Duration::from_secs(2))
+        .unwrap()
+        .expect("UAC frame after Capture restart must not be dropped");
+    assert_eq!(seq3, 3);
+    assert_eq!(&px3.bgra[0..4], &uac_color);
+
+    client.close();
+    assert_eq!(srv.join().unwrap(), 0);
+}
+
+#[test]
 #[ignore = "requires SYSTEM interactive machine via scripts/test-windows-system.ps1"]
 fn lock_screen_frame_is_not_black() {
     // Verified under SYSTEM via scripts/test-windows-system.ps1 (Probe S1 regression test).

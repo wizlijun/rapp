@@ -11,9 +11,11 @@ use std::ffi::{c_void, OsStr};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rapp_host_core::geometry::{Point, Size};
 use rapp_host_core::platform::InputOps;
@@ -118,8 +120,8 @@ fn system_log_dir() -> PathBuf {
     base.join("rapp").join("logs")
 }
 
-/// Switches the calling thread onto the active input desktop and returns its name.
-pub(crate) fn follow_input_desktop() -> Option<String> {
+/// Queries the active input desktop name without changing the calling thread's desktop.
+fn active_input_desktop_name() -> Option<String> {
     let hdesk = unsafe {
         OpenInputDesktop(
             DESKTOP_CONTROL_FLAGS(0),
@@ -144,9 +146,75 @@ pub(crate) fn follow_input_desktop() -> Option<String> {
     } else {
         "Default".to_string()
     };
-    let _ = unsafe { SetThreadDesktop(hdesk) };
     let _ = unsafe { CloseDesktop(hdesk) };
     Some(name)
+}
+
+/// Switches the calling thread onto the active input desktop and returns its name.
+/// Returns `Err` if `OpenInputDesktop` or `SetThreadDesktop` fails.
+fn attach_input_desktop() -> Result<String, String> {
+    let hdesk = unsafe {
+        OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(DESKTOP_GENERIC_ALL),
+        )
+    }
+    .map_err(|e| format!("OpenInputDesktop: {e}"))?;
+    let mut buf = [0u16; 128];
+    let mut needed = 0u32;
+    let name = if unsafe {
+        GetUserObjectInformationW(
+            HANDLE(hdesk.0),
+            UOI_NAME,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            (buf.len() * 2) as u32,
+            Some(&mut needed),
+        )
+        .is_ok()
+    } {
+        utf16_slice_to_string(&buf)
+    } else {
+        "Default".to_string()
+    };
+    let set_res = unsafe { SetThreadDesktop(hdesk) };
+    let _ = unsafe { CloseDesktop(hdesk) };
+    set_res.map_err(|e| format!("SetThreadDesktop({name}): {e}"))?;
+    Ok(name)
+}
+
+/// Switches the calling thread onto the active input desktop and returns its name.
+pub(crate) fn follow_input_desktop() -> Option<String> {
+    match attach_input_desktop() {
+        Ok(name) => Some(name),
+        Err(_) => active_input_desktop_name(),
+    }
+}
+
+/// Runs `op` on the active input desktop; if the current thread cannot switch desktops
+/// (e.g. `ERROR_BUSY`), executes `op` on a clean temporary thread attached to the active desktop.
+fn run_on_input_desktop<F>(log: &Log, op: F)
+where
+    F: FnOnce() + Send,
+{
+    match attach_input_desktop() {
+        Ok(_) => op(),
+        Err(err) => {
+            log.event(
+                Lvl::Warn,
+                "helper_desktop_attach_fallback",
+                json!({"error": err}),
+            );
+            thread::scope(|s| {
+                let _ = thread::Builder::new()
+                    .name("rapp-helper-input".into())
+                    .spawn_scoped(s, move || {
+                        let _ = attach_input_desktop();
+                        op();
+                    });
+            });
+        }
+    }
 }
 
 fn read_exact_overlapped(pipe: HANDLE, mut dst: &mut [u8]) -> io::Result<()> {
@@ -349,57 +417,188 @@ pub trait FrameFeed: Send {
     fn poll(&mut self, display: u32) -> Result<Option<FeedFrame>, Lost>;
 }
 
+const DDA_RETRY_BACKOFF: Duration = Duration::from_millis(80);
+const DDA_ERR_LOG_INTERVAL: Duration = Duration::from_secs(2);
+
+struct DdaWorker {
+    stop: Arc<AtomicBool>,
+    latest: Arc<Mutex<Option<FeedFrame>>>,
+    exited: Arc<AtomicBool>,
+    exit_reason: Arc<Mutex<Option<String>>>,
+    join: Option<thread::JoinHandle<()>>,
+}
+
+impl DdaWorker {
+    /// Spawns a fresh OS thread that attaches to the current active input desktop before touching
+    /// D3D11/DXGI. Isolating D3D11 onto a per-desktop capture thread prevents `SetThreadDesktop`
+    /// from ever failing with `ERROR_BUSY` on the helper main thread or across desktop switches
+    /// (e.g. lock screen -> Default -> UAC secure desktop).
+    fn spawn(display: u32) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let latest: Arc<Mutex<Option<FeedFrame>>> = Arc::new(Mutex::new(None));
+        let exited = Arc::new(AtomicBool::new(false));
+        let exit_reason: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+
+        let stop_bg = stop.clone();
+        let latest_bg = latest.clone();
+        let exited_bg = exited.clone();
+        let reason_bg = exit_reason.clone();
+
+        let join = thread::Builder::new()
+            .name(format!("rapp-helper-dda-{display}"))
+            .spawn(move || {
+                let fail = |msg: String| {
+                    *reason_bg.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+                    exited_bg.store(true, Ordering::Release);
+                };
+
+                let attached_desktop = match attach_input_desktop() {
+                    Ok(name) => name,
+                    Err(e) => {
+                        fail(e);
+                        return;
+                    }
+                };
+
+                let mut src = match ScreenSource::open(display) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        fail(e);
+                        return;
+                    }
+                };
+
+                while !stop_bg.load(Ordering::Relaxed) {
+                    if let Some(cur) = active_input_desktop_name() {
+                        if !cur.eq_ignore_ascii_case(&attached_desktop) {
+                            drop(src);
+                            fail(format!("desktop switched: {attached_desktop} -> {cur}"));
+                            return;
+                        }
+                    }
+                    match src.next(Duration::from_millis(16)) {
+                        Ok(Some(px)) => {
+                            let dirty = vec![[0, 0, px.width as u32, px.height as u32]];
+                            *latest_bg.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some((px.clone(), dirty));
+                        }
+                        Ok(None) => {}
+                        Err(Lost::Rebuild) => {
+                            drop(src);
+                            fail("dxgi rebuild".to_string());
+                            return;
+                        }
+                        Err(Lost::Gone(r)) => {
+                            drop(src);
+                            fail(r);
+                            return;
+                        }
+                    }
+                }
+                exited_bg.store(true, Ordering::Release);
+            })
+            .ok();
+
+        if join.is_none() {
+            *exit_reason.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some("failed to spawn dda thread".to_string());
+            exited.store(true, Ordering::Release);
+        }
+
+        Self { stop, latest, exited, exit_reason, join }
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.join.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for DdaWorker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+struct DdaSlot {
+    worker: Option<DdaWorker>,
+    next_retry: Instant,
+    last_err_logged_at: Option<Instant>,
+}
+
 struct DdaFeed {
-    sources: HashMap<u32, ScreenSource>,
+    slots: HashMap<u32, DdaSlot>,
+    log: Log,
 }
 
 impl DdaFeed {
-    fn new() -> Self {
-        Self { sources: HashMap::new() }
+    fn new(log: Log) -> Self {
+        Self { slots: HashMap::new(), log }
     }
 }
 
 impl FrameFeed for DdaFeed {
     fn open(&mut self, display: u32) -> Result<(), String> {
-        let _ = follow_input_desktop();
-        let src = ScreenSource::open(display)?;
-        self.sources.insert(display, src);
+        let worker = DdaWorker::spawn(display);
+        self.slots.insert(
+            display,
+            DdaSlot {
+                worker: Some(worker),
+                next_retry: Instant::now(),
+                last_err_logged_at: None,
+            },
+        );
         Ok(())
     }
 
     fn close(&mut self, display: u32) {
-        self.sources.remove(&display);
+        self.slots.remove(&display);
     }
 
     fn poll(&mut self, display: u32) -> Result<Option<FeedFrame>, Lost> {
-        let Some(src) = self.sources.get_mut(&display) else {
+        let Some(slot) = self.slots.get_mut(&display) else {
             return Ok(None);
         };
-        match src.next(Duration::from_millis(10)) {
-            Ok(Some(px)) => {
-                let dirty = vec![[0, 0, px.width as u32, px.height as u32]];
-                Ok(Some((px.clone(), dirty)))
+        if let Some(ref mut w) = slot.worker {
+            if let Some(frame) = w.latest.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                return Ok(Some(frame));
             }
-            Ok(None) => Ok(None),
-            Err(Lost::Rebuild) => {
-                let _ = follow_input_desktop();
-                self.sources.remove(&display);
-                match ScreenSource::open(display) {
-                    Ok(rebuilt) => {
-                        self.sources.insert(display, rebuilt);
-                        Ok(None)
+            if w.exited.load(Ordering::Acquire) {
+                let reason = w
+                    .exit_reason
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                w.shutdown();
+                slot.worker = None;
+                slot.next_retry = Instant::now() + DDA_RETRY_BACKOFF;
+                if let Some(err) = reason {
+                    let should_log = slot
+                        .last_err_logged_at
+                        .is_none_or(|t| t.elapsed() >= DDA_ERR_LOG_INTERVAL);
+                    if should_log {
+                        slot.last_err_logged_at = Some(Instant::now());
+                        self.log.event(
+                            Lvl::Warn,
+                            "helper_dda_reopen",
+                            json!({"display": display, "reason": err}),
+                        );
                     }
-                    Err(e) => Err(Lost::Gone(e)),
                 }
             }
-            Err(Lost::Gone(r)) => Err(Lost::Gone(r)),
         }
+        if slot.worker.is_none() && Instant::now() >= slot.next_retry {
+            slot.worker = Some(DdaWorker::spawn(display));
+        }
+        Ok(None)
     }
 }
 
 struct DisplayState {
     surface: Option<SharedSurface>,
-    seq: u64,
+    last_sent_seq: u64,
     pending_ack: bool,
 }
 
@@ -546,12 +745,16 @@ pub fn run_with_feed(
     let mut last_desktop = follow_input_desktop().unwrap_or_else(|| "Default".to_string());
     let mut input = WinInputOps::new();
     let mut displays: HashMap<u32, DisplayState> = HashMap::new();
+    // Monotonic per-display sequence counter across `Capture { on: false }` -> `Capture { on: true }`
+    // transitions (e.g. lock screen -> Default -> UAC secure desktop) so the worker never drops
+    // new secure-desktop frames whose sequence numbers would otherwise restart at 1.
+    let mut next_seq: HashMap<u32, u64> = HashMap::new();
     let mut got_hello = false;
 
     'main: loop {
-        // Drain all queued commands without blocking when capturing, else block briefly.
+        // Drain all queued commands without blocking when capturing, else poll desktop switches promptly.
         let wait = if displays.is_empty() {
-            Duration::from_millis(50)
+            Duration::from_millis(25)
         } else {
             Duration::from_millis(5)
         };
@@ -584,12 +787,18 @@ pub fn run_with_feed(
                                         Ok(()) => {
                                             slot.insert(DisplayState {
                                                 surface: None,
-                                                seq: 0,
+                                                last_sent_seq: 0,
                                                 pending_ack: false,
                                             });
                                         }
                                         Err(e) => {
+                                            log.event(
+                                                Lvl::Warn,
+                                                "helper_capture_open_failed",
+                                                json!({"display": display, "error": e}),
+                                            );
                                             let _ = send(&FromHelper::Error { text: e });
+                                            let _ = send(&FromHelper::Gone { display });
                                         }
                                     }
                                 }
@@ -600,67 +809,81 @@ pub fn run_with_feed(
                         }
                         ToHelper::Ack { display, seq } => {
                             if let Some(st) = displays.get_mut(&display) {
-                                if st.seq == seq {
+                                if st.last_sent_seq == seq {
                                     st.pending_ack = false;
                                 }
                             }
                         }
                         ToHelper::Mouse { kind, x, y, button, clicks, .. } => {
-                            let _ = follow_input_desktop();
-                            input.mouse(
-                                mouse_kind_from_u8(kind),
-                                mouse_button_from_u8(button),
-                                Point::new(x, y),
-                                clicks,
-                            );
+                            run_on_input_desktop(&log, || {
+                                input.mouse(
+                                    mouse_kind_from_u8(kind),
+                                    mouse_button_from_u8(button),
+                                    Point::new(x, y),
+                                    clicks,
+                                );
+                            });
                         }
                         ToHelper::Scroll { x, y, dx, dy, .. } => {
-                            let _ = follow_input_desktop();
-                            input.scroll(Point::new(x, y), dx as f32, dy as f32);
+                            run_on_input_desktop(&log, || {
+                                input.scroll(Point::new(x, y), dx as f32, dy as f32);
+                            });
                         }
                         ToHelper::Key { code, down, flags } => {
-                            let _ = follow_input_desktop();
-                            input.key(code, flags, down);
+                            run_on_input_desktop(&log, || {
+                                input.key(code, flags, down);
+                            });
                         }
                         ToHelper::Text { mut units } => {
-                            let _ = follow_input_desktop();
-                            input.text(&units);
+                            run_on_input_desktop(&log, || {
+                                input.text(&units);
+                            });
                             // Zero UTF-16 units in memory immediately after injection.
                             units.fill(0);
                         }
                         ToHelper::Release { keys, buttons } => {
-                            let _ = follow_input_desktop();
                             let btns: Vec<MouseButton> =
                                 buttons.into_iter().map(mouse_button_from_u8).collect();
-                            input.release(&keys, &btns);
+                            run_on_input_desktop(&log, || {
+                                input.release(&keys, &btns);
+                            });
                         }
                         ToHelper::Wake => {
-                            wake_lock_screen(
-                                || {
-                                    let _ = follow_input_desktop();
-                                },
-                                WinInputOps::wake_display,
-                                |code, flags, down| input.key(code, flags, down),
-                                thread::sleep,
-                            );
+                            run_on_input_desktop(&log, || {
+                                wake_lock_screen(
+                                    || {
+                                        let _ = follow_input_desktop();
+                                    },
+                                    WinInputOps::wake_display,
+                                    |code, flags, down| input.key(code, flags, down),
+                                    thread::sleep,
+                                );
+                            });
                         }
                         ToHelper::Window { hwnd, op } => {
-                            let _ = follow_input_desktop();
-                            let h = HWND(hwnd as *mut c_void);
-                            match op {
-                                WindowOp::Raise => {
-                                    let _ = bring_to_front(h);
+                            run_on_input_desktop(&log, move || {
+                                let h = HWND(hwnd as *mut c_void);
+                                match op {
+                                    WindowOp::Raise => {
+                                        let _ = bring_to_front(h);
+                                    }
+                                    WindowOp::Move { x, y } => {
+                                        let _ = move_window_to(
+                                            h,
+                                            Point::new(f64::from(x), f64::from(y)),
+                                        );
+                                    }
+                                    WindowOp::Resize { w, h: rh } => {
+                                        let _ = resize_window(
+                                            h,
+                                            Size::new(f64::from(w), f64::from(rh)),
+                                        );
+                                    }
+                                    WindowOp::Close => {
+                                        let _ = close_window(h);
+                                    }
                                 }
-                                WindowOp::Move { x, y } => {
-                                    let _ = move_window_to(h, Point::new(f64::from(x), f64::from(y)));
-                                }
-                                WindowOp::Resize { w, h: rh } => {
-                                    let _ = resize_window(h, Size::new(f64::from(w), f64::from(rh)));
-                                }
-                                WindowOp::Close => {
-                                    let _ = close_window(h);
-                                }
-                            }
+                            });
                         }
                     }
                     match cmd_rx.try_recv() {
@@ -678,6 +901,11 @@ pub fn run_with_feed(
         if got_hello {
             if let Some(cur) = follow_input_desktop() {
                 if cur != last_desktop {
+                    log.event(
+                        Lvl::Info,
+                        "helper_desktop_changed",
+                        json!({"from": last_desktop, "to": cur}),
+                    );
                     last_desktop = cur.clone();
                     if !send(&FromHelper::Desktop { name: cur }) {
                         break 'main;
@@ -741,11 +969,14 @@ pub fn run_with_feed(
                             px.height,
                             &effective_dirty,
                         );
-                        st.seq += 1;
+                        let seq_entry = next_seq.entry(disp).or_insert(0);
+                        *seq_entry += 1;
+                        let seq = *seq_entry;
+                        st.last_sent_seq = seq;
                         st.pending_ack = true;
                         if !send(&FromHelper::Frame {
                             display: disp,
-                            seq: st.seq,
+                            seq,
                             dirty: effective_dirty,
                         }) {
                             break 'main;
@@ -799,7 +1030,8 @@ pub fn run_secure_helper(args: &[String]) -> i32 {
         return 2;
     };
     let log = Log::file(&system_log_dir(), "helper.log");
-    run_with_feed(&pipe_name, require_system, Box::new(DdaFeed::new()), log)
+    let feed = Box::new(DdaFeed::new(log.clone()));
+    run_with_feed(&pipe_name, require_system, feed, log)
 }
 
 #[cfg(test)]

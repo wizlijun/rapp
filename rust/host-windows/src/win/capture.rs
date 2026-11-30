@@ -32,8 +32,10 @@ pub struct DesktopCapture {
     display_id: u32,
     local: LocalDesktopSource,
     helper: Option<Arc<HelperSlot>>,
+    helper_client_id: Option<usize>,
     helper_capturing: bool,
     helper_seq: u64,
+    last_scale: f32,
     last_region: Option<CanvasRect>,
     last_density: f32,
     last_pixels: Option<Pixels>,
@@ -52,9 +54,8 @@ impl DesktopCapture {
         display_id: u32,
         helper: Option<Arc<HelperSlot>>,
     ) -> Result<Self, String> {
-        if find_monitor(Some(display_id)).is_none() {
-            return Err(format!("display {display_id} not found"));
-        }
+        let mon = find_monitor(Some(display_id))
+            .ok_or_else(|| format!("display {display_id} not found"))?;
         // On a locked or secure desktop (e.g. Winlogon/UAC), DXGI `DuplicateOutput` from a user
         // process always returns `E_ACCESSDENIED (0x80070005)`. Defer opening local DDA so `frame()`
         // can hand off to `secure-helper` in system mode, or report `screenLocked(true)` cleanly in
@@ -78,8 +79,10 @@ impl DesktopCapture {
             display_id,
             local: LocalDesktopSource::Dda(source),
             helper,
+            helper_client_id: None,
             helper_capturing: false,
             helper_seq: 0,
+            last_scale: mon.scale,
             last_region: None,
             last_density: 0.0,
             last_pixels: None,
@@ -97,8 +100,10 @@ impl DesktopCapture {
             display_id,
             local: LocalDesktopSource::Stub { scale, next },
             helper: Some(helper),
+            helper_client_id: None,
             helper_capturing: false,
             helper_seq: 0,
+            last_scale: scale,
             last_region: None,
             last_density: 0.0,
             last_pixels: None,
@@ -143,12 +148,17 @@ impl DesktopCapture {
         Err(format!("capture stopped: {last_err}"))
     }
 
-    fn monitor_scale(&self) -> Result<f32, String> {
+    fn monitor_scale(&mut self, allow_cached: bool) -> Result<f32, String> {
         match &self.local {
             LocalDesktopSource::Stub { scale, .. } => Ok(*scale),
-            LocalDesktopSource::Dda(_) => find_monitor(Some(self.display_id))
-                .map(|m| m.scale)
-                .ok_or_else(|| "capture stopped: display disconnected".to_string()),
+            LocalDesktopSource::Dda(_) => match find_monitor(Some(self.display_id)) {
+                Some(m) => {
+                    self.last_scale = m.scale;
+                    Ok(m.scale)
+                }
+                None if allow_cached && self.last_scale > 0.0 => Ok(self.last_scale),
+                None => Err("capture stopped: display disconnected".to_string()),
+            },
         }
     }
 
@@ -189,10 +199,21 @@ impl Capture for DesktopCapture {
 
         // System mode on a secure desktop (lock screen, UAC, CAD): switch to helper frames.
         if self.wants_helper_frames() {
+            // Release any user-side DXGI duplicator before the helper duplicates the display.
+            if let LocalDesktopSource::Dda(ref mut local_slot) = self.local {
+                *local_slot = None;
+            }
             let slot = self.helper.as_ref().unwrap();
             let Some(client) = slot.get_or_connect() else {
                 return Ok(None);
             };
+            let client_id = Arc::as_ptr(&client) as usize;
+            if self.helper_client_id != Some(client_id) {
+                // Fresh helper connection starts frame numbering at 1.
+                self.helper_client_id = Some(client_id);
+                self.helper_seq = 0;
+                self.helper_capturing = false;
+            }
             if !self.helper_capturing {
                 if client.set_capture(self.display_id, true).is_ok() {
                     self.helper_capturing = true;
@@ -215,10 +236,10 @@ impl Capture for DesktopCapture {
             if !fresh && !params_changed {
                 return Ok(None);
             }
+            let scale = self.monitor_scale(true)?;
             let Some(full) = self.last_pixels.as_ref() else {
                 return Ok(None);
             };
-            let scale = self.monitor_scale()?;
             self.last_region = Some(region);
             self.last_density = density;
             return crop_and_scale(full, region, scale, density).map(Some);
@@ -289,10 +310,10 @@ impl Capture for DesktopCapture {
         if !fresh && !params_changed {
             return Ok(None);
         }
+        let scale = self.monitor_scale(false)?;
         let Some(full) = self.last_pixels.as_ref() else {
             return Ok(None);
         };
-        let scale = self.monitor_scale()?;
 
         self.last_region = Some(region);
         self.last_density = density;
