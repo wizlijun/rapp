@@ -1992,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-macos"
-version = "0.15.94"
+version = "0.15.100"
 dependencies = [
  "anyhow",
  "libc",
