@@ -53,15 +53,33 @@ pub enum Access {
 
 impl Access {
     fn to_sddl(&self) -> io::Result<String> {
+        let is_system = rapp_net::win::current_user_sid()
+            .ok()
+            .is_some_and(|s| s == crate::peer::SYSTEM_SID);
+        let owner_prefix = if is_system && !matches!(self, Access::User(_)) {
+            "O:SY"
+        } else {
+            ""
+        };
         match self {
-            Access::OwnerAndSystem(sid) | Access::User(sid) => {
+            Access::OwnerAndSystem(sid) => {
+                if !valid_sid(sid) {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid SID for pipe ACL"));
+                }
+                // Allow owner, SYSTEM, and elevated Administrators (BA; non-elevated admins have BA
+                // as deny-only, so only UAC-elevated installers/repair tools match BA).
+                Ok(format!("{owner_prefix}D:P(A;;GRGW;;;{sid})(A;;GA;;;SY)(A;;GRGW;;;BA)"))
+            }
+            Access::User(sid) => {
                 if !valid_sid(sid) {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid SID for pipe ACL"));
                 }
                 Ok(format!("D:P(A;;GRGW;;;{sid})(A;;GA;;;SY)"))
             }
-            Access::SystemAndInteractive => Ok("D:P(A;;GA;;;SY)(A;;GRGW;;;IU)".to_string()),
-            Access::SystemOnly => Ok("D:P(A;;GA;;;SY)".to_string()),
+            Access::SystemAndInteractive => {
+                Ok(format!("{owner_prefix}D:P(A;;GA;;;SY)(A;;GRGW;;;BA)(A;;GRGW;;;IU)"))
+            }
+            Access::SystemOnly => Ok(format!("{owner_prefix}D:P(A;;GA;;;SY)(A;;GRGW;;;BA)")),
         }
     }
 }

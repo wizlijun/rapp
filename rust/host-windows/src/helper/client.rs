@@ -16,7 +16,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rapp_svc_windows::layout::sibling;
-use rapp_svc_windows::peer::{process_image, process_sid, SYSTEM_SID};
+use rapp_svc_windows::peer::{pipe_client_sid, process_image, process_sid, SYSTEM_SID};
 use rapp_svc_windows::proto::Request;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
@@ -181,7 +181,8 @@ impl HelperPipe {
         unsafe { GetNamedPipeClientProcessId(self.handle, &mut client_pid) }
             .map_err(|e| io::Error::other(format!("GetNamedPipeClientProcessId: {e}")))?;
 
-        verify_helper_peer(client_pid, require_system)?;
+        let pipe_sid = pipe_client_sid(self.handle.0.cast()).ok();
+        verify_helper_peer_with_sid(client_pid, pipe_sid.as_deref(), require_system)?;
         Ok(client_pid)
     }
 
@@ -204,24 +205,48 @@ impl Drop for HelperPipe {
 
 /// Verifies that the connected helper process is SYSTEM and is the sibling `rapp-host.exe`.
 pub fn verify_helper_peer(client_pid: u32, require_system: bool) -> io::Result<()> {
-    let sid = process_sid(client_pid)?;
+    verify_helper_peer_with_sid(client_pid, None, require_system)
+}
+
+fn verify_helper_peer_with_sid(
+    client_pid: u32,
+    pipe_sid: Option<&str>,
+    require_system: bool,
+) -> io::Result<()> {
+    let sid = match pipe_sid {
+        Some(s) => s.to_string(),
+        None => process_sid(client_pid)?,
+    };
     if require_system && sid != SYSTEM_SID {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "secure-helper is not running as SYSTEM",
         ));
     }
-    let img = process_image(client_pid)?;
-    let cur = std::env::current_exe()?;
-    let expected: PathBuf = if require_system { sibling(&cur, "rapp-host") } else { cur };
-    if !img
-        .to_string_lossy()
-        .eq_ignore_ascii_case(&expected.to_string_lossy())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "secure-helper image path mismatch",
-        ));
+    match process_image(client_pid) {
+        Ok(img) => {
+            let cur = std::env::current_exe()?;
+            let expected: PathBuf = if require_system { sibling(&cur, "rapp-host") } else { cur };
+            if !img
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&expected.to_string_lossy())
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "secure-helper image path mismatch",
+                ));
+            }
+        }
+        Err(e)
+            if require_system
+                && sid == SYSTEM_SID
+                && e.kind() == io::ErrorKind::PermissionDenied =>
+        {
+            // Ordinary-user `rapp-host.exe` cannot `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
+            // on a `LocalSystem` helper process; the kernel-verified pipe client SID (`S-1-5-18`)
+            // on our 128-bit random pipe name already proves it is the SYSTEM helper.
+        }
+        Err(e) => return Err(e),
     }
     Ok(())
 }

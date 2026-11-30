@@ -29,6 +29,7 @@ DisableProgramGroupPage=yes
 DisableReadyPage=no
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
+UsePreviousPrivileges=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.20348
@@ -55,6 +56,7 @@ WelcomeLabel2=安装程序将把 rApp {#AppVersion} 安装到此计算机。%n%n
 #endif
 
 [Files]
+Source: "{#StageAppDir}\rapp-svc.exe"; Flags: dontcopy
 Source: "{#StageAppDir}\*"; DestDir: "{app}\app-{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Run]
@@ -166,7 +168,7 @@ begin
   Heading.Width := ModePage.SurfaceWidth;
   Heading.AutoSize := True;
   if SelectedMode = 'system' then
-    Heading.Caption := '当前方式：带系统服务（推荐） — 安装目录固定为 ' + ExpandConstant('{autopf}\rapp')
+    Heading.Caption := '当前方式：为所有用户安装（带系统服务，推荐） — 安装目录固定为 ' + ExpandConstant('{autopf}\rapp')
   else
     Heading.Caption := '当前方式：只为我安装 — 安装目录固定为 ' + ExpandConstant('{autopf}\rapp');
 
@@ -230,6 +232,28 @@ begin
   DeleteFile(TmpOut);
 end;
 
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppVerDir: String;
+  TmpSvc: String;
+  Params: String;
+  OutText: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  AppVerDir := ExpandConstant('{app}\app-{#AppVersion}');
+  if DirExists(AppVerDir) then
+  begin
+    ExtractTemporaryFile('rapp-svc.exe');
+    TmpSvc := ExpandConstant('{tmp}\rapp-svc.exe');
+    Params := 'stop-for-reinstall --mode ' + SelectedMode + ' --dir "' + AppVerDir + '"';
+    if not RunCaptured(TmpSvc, Params, OutText, ResultCode) then
+      Log('rapp-svc stop-for-reinstall could not run: ' + OutText)
+    else
+      Log('rapp-svc stop-for-reinstall exited ' + IntToStr(ResultCode) + ': ' + OutText);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   AppVerDir: String;
@@ -237,6 +261,7 @@ var
   Params: String;
   OutText: String;
   ResultCode: Integer;
+  ClaimedOk: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -276,9 +301,23 @@ begin
 
     if (SelectedMode = 'system') and (OwnerAccount = '') then
     begin
-      if (not ExecAsOriginalUser(SvcExe, 'claim-owner', AppVerDir, SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+      OutText := '';
+      ClaimedOk := ExecAsOriginalUser(SvcExe, 'claim-owner', AppVerDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      if not ClaimedOk then
       begin
-        Log('rapp-svc claim-owner exited with code ' + IntToStr(ResultCode));
+        Log('ExecAsOriginalUser claim-owner failed to launch; falling back to current interactive user');
+        ClaimedOk := RunCaptured(SvcExe, 'claim-owner', OutText, ResultCode);
+      end;
+      if (not ClaimedOk) or (ResultCode <> 0) then
+      begin
+        CustomExitCode := 1;
+        SuppressibleMsgBox(
+          '认领机主失败（退出码 ' + IntToStr(ResultCode) + '）：' + #13#10 + OutText,
+          mbCriticalError,
+          MB_OK,
+          IDOK
+        );
+        Abort;
       end;
     end;
 

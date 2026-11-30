@@ -581,25 +581,37 @@ impl System for WinSystem {
         let name_w = wide(SERVICE_NAME);
         let disp_w = wide("rApp");
         let cmd_w = wide(command);
-        let svc = unsafe {
-            CreateServiceW(
-                scm,
-                name_w.as_ptr(),
-                disp_w.as_ptr(),
-                SERVICE_ALL_ACCESS,
-                SERVICE_WIN32_OWN_PROCESS,
-                SERVICE_AUTO_START,
-                SERVICE_ERROR_NORMAL,
-                cmd_w.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
+        let mut svc: SC_HANDLE = std::ptr::null_mut();
+        let mut last_err = 0u32;
+        for _ in 0..25 {
+            svc = unsafe {
+                CreateServiceW(
+                    scm,
+                    name_w.as_ptr(),
+                    disp_w.as_ptr(),
+                    SERVICE_ALL_ACCESS,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    cmd_w.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            };
+            if !svc.is_null() {
+                break;
+            }
+            last_err = unsafe { GetLastError() };
+            if last_err != ERROR_SERVICE_MARKED_FOR_DELETE {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
         if svc.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::from_raw_os_error(last_err as i32));
         }
         let _svc = OwnedSc(svc);
 
@@ -681,7 +693,13 @@ impl System for WinSystem {
             )
         };
         if ok == 0 {
-            return Err(io::Error::last_os_error());
+            let err = unsafe { GetLastError() };
+            if err == ERROR_SERVICE_MARKED_FOR_DELETE {
+                drop(_svc);
+                drop(_scm);
+                return self.service_create(command);
+            }
+            return Err(io::Error::from_raw_os_error(err as i32));
         }
         Ok(())
     }
@@ -1021,5 +1039,69 @@ impl System for WinSystem {
             Err(e) if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => try_spawn(false),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// Gracefully closes and stops any processes whose executable lives under `dir`, skipping this
+/// process and any executable whose lowercase filename appears in `exclude_names` (such as
+/// `rapp-term.exe` and `openconsole.exe`, which must survive reinstalls/upgrades per spec §12.1).
+pub fn stop_processes_in_dir(dir: &Path, exclude_names: &[&str], wait: Duration) {
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+        return;
+    }
+    let _sg = OwnedHandle(snap);
+
+    let mut prefix = dir.to_string_lossy().to_ascii_lowercase();
+    if !prefix.ends_with('\\') {
+        prefix.push('\\');
+    }
+    let my_pid = std::process::id();
+
+    let mut pe: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    if unsafe { Process32FirstW(snap, &mut pe) } == 0 {
+        return;
+    }
+
+    let mut pids = Vec::new();
+    loop {
+        let pid = pe.th32ProcessID;
+        if pid != 0 && pid != my_pid {
+            let exe_name = utf16_cstr(&pe.szExeFile).to_ascii_lowercase();
+            let excluded = exclude_names
+                .iter()
+                .any(|ex| ex.eq_ignore_ascii_case(&exe_name));
+            if !excluded {
+                if let Ok(img) = crate::peer::process_image(pid) {
+                    if img
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .starts_with(&prefix)
+                    {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        if unsafe { Process32NextW(snap, &mut pe) } == 0 {
+            break;
+        }
+    }
+
+    for &pid in &pids {
+        let (hwnds, _) = windows_of_pid(pid);
+        for hwnd in hwnds {
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+
+    let mut sys = WinSystem;
+    let deadline = Instant::now() + wait;
+    for pid in pids {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        let _ = sys.stop_pid(pid, rem);
     }
 }

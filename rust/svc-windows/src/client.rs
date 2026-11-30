@@ -9,17 +9,27 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
-    ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+    ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL,
+    INVALID_HANDLE_VALUE,
 };
-use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenUser, PSID, TOKEN_QUERY, TOKEN_USER,
+    GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, OPEN_EXISTING,
     SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
+use windows_sys::Win32::System::Services::{
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceConfigW, QueryServiceStatusEx,
+    QUERY_SERVICE_CONFIGW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO,
+    SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
+    SERVICE_STATUS_PROCESS,
+};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -27,6 +37,7 @@ use windows_sys::Win32::System::Threading::{
 use crate::proto::{Request, Response};
 
 const SYSTEM_SID: &str = "S-1-5-18";
+const ADMINS_SID: &str = "S-1-5-32-544";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
@@ -113,30 +124,202 @@ fn process_user_sid(pid: u32) -> io::Result<String> {
     }
 }
 
+struct OwnedSc(SC_HANDLE);
+
+impl Drop for OwnedSc {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                CloseServiceHandle(self.0);
+            }
+        }
+    }
+}
+
+fn pipe_owner_sid(handle: HANDLE) -> io::Result<String> {
+    let mut owner: PSID = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: queries owner SID on our open named-pipe handle; `sd` is freed with `LocalFree`.
+    let rc = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let res = if owner.is_null() {
+        Err(io::Error::new(io::ErrorKind::InvalidData, "pipe has no owner SID"))
+    } else {
+        unsafe { sid_to_string(owner) }
+    };
+    if !sd.is_null() {
+        unsafe {
+            LocalFree(sd as HLOCAL);
+        }
+    }
+    res
+}
+
+fn wide_ptr_to_string(ptr: *const u16) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    unsafe {
+        let mut n = 0usize;
+        while *ptr.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(ptr, n))
+    }
+}
+
+/// Returns `true` when Windows SCM confirms `pid` is the live `LocalSystem` process of the
+/// registered `rapp` service running `rapp-svc.exe`. Works for ordinary (non-elevated) users,
+/// unlike `OpenProcessToken` on a `LocalSystem` process which fails with `ERROR_ACCESS_DENIED`.
+fn scm_confirms_rapp_service_pid(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    if scm.is_null() {
+        return false;
+    }
+    let _scm = OwnedSc(scm);
+    let Ok(name_w) = wide(OsStr::new(crate::service::SERVICE_NAME)) else {
+        return false;
+    };
+    let svc = unsafe {
+        OpenServiceW(
+            scm,
+            name_w.as_ptr(),
+            SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG,
+        )
+    };
+    if svc.is_null() {
+        return false;
+    }
+    let _svc = OwnedSc(svc);
+
+    let mut ssp: SERVICE_STATUS_PROCESS = unsafe { std::mem::zeroed() };
+    let mut bytes = 0u32;
+    let ok = unsafe {
+        QueryServiceStatusEx(
+            svc,
+            SC_STATUS_PROCESS_INFO,
+            (&mut ssp as *mut SERVICE_STATUS_PROCESS).cast(),
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+            &mut bytes,
+        )
+    };
+    if ok == 0
+        || ssp.dwProcessId != pid
+        || (ssp.dwCurrentState != SERVICE_RUNNING && ssp.dwCurrentState != SERVICE_START_PENDING)
+    {
+        return false;
+    }
+
+    let mut needed = 0u32;
+    unsafe {
+        QueryServiceConfigW(svc, std::ptr::null_mut(), 0, &mut needed);
+    }
+    if needed == 0 {
+        return false;
+    }
+    let mut buf = vec![0u8; needed as usize];
+    let ok = unsafe {
+        QueryServiceConfigW(
+            svc,
+            buf.as_mut_ptr() as *mut QUERY_SERVICE_CONFIGW,
+            needed,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return false;
+    }
+    let cfg = unsafe { &*(buf.as_ptr() as *const QUERY_SERVICE_CONFIGW) };
+    let start_name = wide_ptr_to_string(cfg.lpServiceStartName);
+    let is_local_system = start_name.eq_ignore_ascii_case("LocalSystem")
+        || start_name.eq_ignore_ascii_case(r"NT AUTHORITY\LocalSystem");
+    if !is_local_system {
+        return false;
+    }
+    let bin = wide_ptr_to_string(cfg.lpBinaryPathName);
+    let exe_part = bin
+        .trim()
+        .strip_prefix('"')
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| bin.split_whitespace().next().unwrap_or(""));
+    std::path::Path::new(exe_part)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("rapp-svc.exe"))
+}
+
 fn verify_server(handle: HANDLE, pipe: &str) -> Result<(), ClientError> {
     let mut pid = 0u32;
     // SAFETY: `handle` is an open client pipe handle and `pid` is a valid out pointer.
     let ok = unsafe { GetNamedPipeServerProcessId(handle, &mut pid) };
-    if ok == 0 {
+    if ok == 0 || pid == 0 {
         return Err(ClientError::NotTrusted);
     }
-    let server_sid = process_user_sid(pid).map_err(|_| ClientError::NotTrusted)?;
+    let pipe_owner = pipe_owner_sid(handle).map_err(|_| ClientError::NotTrusted)?;
+
     if pipe == r"\\.\pipe\rapp-svc" {
-        if server_sid != SYSTEM_SID {
+        // An unprivileged user can never own a kernel pipe as SYSTEM (`S-1-5-18`) or
+        // BUILTIN\Administrators (`S-1-5-32-544`, LocalSystem's default object owner).
+        if pipe_owner != SYSTEM_SID && pipe_owner != ADMINS_SID {
             return Err(ClientError::NotTrusted);
         }
-        let img = crate::peer::process_image(pid).map_err(|_| ClientError::NotTrusted)?;
-        let is_svc = img
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("rapp-svc.exe"));
-        if !is_svc {
-            return Err(ClientError::NotTrusted);
+        // Path 1: Windows SCM directly confirms `pid` is the LocalSystem `rapp` service.
+        if scm_confirms_rapp_service_pid(pid) {
+            return Ok(());
         }
-        return Ok(());
+        // Path 2: Caller has token-query access to the server process (SYSTEM / privileged caller).
+        if let Ok(server_sid) = process_user_sid(pid) {
+            if server_sid != SYSTEM_SID {
+                return Err(ClientError::NotTrusted);
+            }
+            let img = crate::peer::process_image(pid).map_err(|_| ClientError::NotTrusted)?;
+            let is_svc = img
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("rapp-svc.exe"));
+            return if is_svc { Ok(()) } else { Err(ClientError::NotTrusted) };
+        }
+        // Path 3: Pipe object owner is explicitly `S-1-5-18` (set via `O:SY` by `rapp-svc` running
+        // as LocalSystem, covering alternate test service names like `rapp-test`).
+        if pipe_owner == SYSTEM_SID {
+            if let Ok(img) = crate::peer::process_image(pid) {
+                let is_svc = img
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("rapp-svc.exe"));
+                if !is_svc {
+                    return Err(ClientError::NotTrusted);
+                }
+            }
+            return Ok(());
+        }
+        return Err(ClientError::NotTrusted);
     }
+
     let my_sid = rapp_net::win::current_user_sid().map_err(ClientError::Io)?;
-    if server_sid == my_sid || server_sid == SYSTEM_SID {
+    if let Ok(server_sid) = process_user_sid(pid) {
+        if server_sid == my_sid || server_sid == SYSTEM_SID {
+            Ok(())
+        } else {
+            Err(ClientError::NotTrusted)
+        }
+    } else if pipe_owner == SYSTEM_SID || pipe_owner == my_sid {
         Ok(())
     } else {
         Err(ClientError::NotTrusted)

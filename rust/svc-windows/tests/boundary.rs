@@ -182,6 +182,14 @@ fn inno_script_changes_no_system_setting() {
             && !lower.contains("privilegesrequiredoverridesallowed=dialog"),
         "rapp.iss must only allow commandline /CURRENTUSER override, not dialog"
     );
+    assert!(
+        lower.contains("usepreviousprivileges=no"),
+        "rapp.iss must set UsePreviousPrivileges=no so prior HKCU installs never override admin mode"
+    );
+    assert!(
+        lower.contains("preparetoinstall"),
+        "rapp.iss must stop running services before overwriting an existing version directory"
+    );
 }
 
 #[test]
