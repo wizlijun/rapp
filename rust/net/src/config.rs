@@ -149,17 +149,31 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
+/// The most [`read_nofollow`] reads; a bigger file is an error, not a truncated read.
+pub const READ_NOFOLLOW_MAX: u64 = 4 * 1024 * 1024;
+
 /// Reads a whole file, refusing a symlink as the last path component (unix `O_NOFOLLOW`: the
 /// open fails with `ELOOP`). For a privileged reader of a directory someone else can write,
-/// such as macOS prelogin (root) reading the owner's data root. Elsewhere a plain read.
+/// such as macOS prelogin (root) reading the owner's data root. On unix it also refuses anything
+/// but a plain file (opened `O_NONBLOCK`, so a FIFO cannot hang it) and files over
+/// [`READ_NOFOLLOW_MAX`]. Elsewhere a plain read.
 pub fn read_nofollow(path: &Path) -> std::io::Result<Vec<u8>> {
     #[cfg(unix)]
     {
-        use std::io::Read;
+        use std::io::{Error, ErrorKind, Read};
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !f.metadata()?.is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "not a plain file"));
+        }
         let mut b = Vec::new();
-        f.read_to_end(&mut b)?;
+        f.take(READ_NOFOLLOW_MAX + 1).read_to_end(&mut b)?;
+        if b.len() as u64 > READ_NOFOLLOW_MAX {
+            return Err(Error::new(ErrorKind::InvalidData, format!("over {READ_NOFOLLOW_MAX} bytes")));
+        }
         Ok(b)
     }
     #[cfg(not(unix))]
@@ -208,6 +222,33 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_nofollow_refuses_a_fifo_without_blocking() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("paired.json");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p2 = p.clone();
+        std::thread::spawn(move || tx.send(read_nofollow(&p2).is_err()).unwrap());
+        let refused = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("read_nofollow blocked on a FIFO");
+        assert!(refused, "a FIFO was read as a file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_nofollow_refuses_an_oversize_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("big.json");
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(READ_NOFOLLOW_MAX + 1).unwrap();
+        assert!(read_nofollow(&p).is_err(), "read a file over the cap");
+        f.set_len(READ_NOFOLLOW_MAX).unwrap();
+        assert_eq!(read_nofollow(&p).unwrap().len() as u64, READ_NOFOLLOW_MAX);
+    }
 
     type Env = Box<dyn Fn(&str) -> Option<std::ffi::OsString>>;
     fn env(vars: &'static [(&'static str, &'static str)]) -> Env {
