@@ -38,13 +38,22 @@ void main() {
       expect(_line, findsOneWidget);
       expect(tester.getSize(find.byKey(const Key('f'))).height, sessionBlockHeight);
       expect(find.ancestor(of: find.byType(StatusLamp), matching: find.byType(PantingLamp)), findsOneWidget);
+      expect(tester.widget<PantingLamp>(find.byType(PantingLamp)).active, isTrue);
       expect(find.ancestor(of: _line, matching: find.byType(RepaintBoundary)), findsWidgets);
     });
 
     testWidgets('使劲: the line, the lamp still', (tester) async {
       await tester.pumpWidget(card(const WorkingLine(strain: Strain.push, pace: Duration(seconds: 2))));
       expect(_line, findsOneWidget);
-      expect(find.byType(PantingLamp), findsNothing);
+      expect(tester.widget<PantingLamp>(find.byType(PantingLamp)).active, isFalse);
+    });
+
+    testWidgets('a strain change keeps the lamp itself', (tester) async {
+      await tester.pumpWidget(card(const WorkingLine(strain: Strain.push, pace: Duration(seconds: 2))));
+      final before = tester.element(find.byType(StatusLamp));
+      await tester.pumpWidget(card(const WorkingLine(strain: Strain.hard, pace: Duration(seconds: 2))));
+      expect(tester.element(find.byType(StatusLamp)), same(before));
+      expect(tester.widget<PantingLamp>(find.byType(PantingLamp)).active, isTrue);
     });
 
     testWidgets('not working: neither', (tester) async {
@@ -129,8 +138,19 @@ void main() {
       await tester.pumpWidget(block(entry(Lamp.active, ps: const TermPs('working'))));
       expect(tester.widget<WorkingLineBar>(find.byType(WorkingLineBar)).line.strain, Strain.hard);
       hub.loads.remove('A');
-      await tester.pumpWidget(block(entry(Lamp.active, ps: const TermPs('working', seq: 1))));
+      await tester.pumpWidget(block(entry(Lamp.active, ps: const TermPs('working'))));
       expect(tester.widget<WorkingLineBar>(find.byType(WorkingLineBar)).line.strain, Strain.push);
+    });
+
+    test('a device holds its strain near a threshold', () {
+      hub.loads['A'] = const DeviceLoad(at: 1, headroom: 17, term: true);
+      expect(s.deviceStrain('A'), Strain.hard);
+      hub.loads['A'] = const DeviceLoad(at: 2, headroom: 23, term: true);
+      expect(s.deviceStrain('A'), Strain.hard);
+      hub.loads['A'] = const DeviceLoad(at: 3, headroom: 26, term: true);
+      expect(s.deviceStrain('A'), Strain.push);
+      hub.loads['A'] = const DeviceLoad(at: 4, headroom: 19, term: true);
+      expect(s.deviceStrain('A'), Strain.hard);
     });
 
     testWidgets('a working card that disconnects loses it', (tester) async {
@@ -148,7 +168,7 @@ void main() {
         TermRow('term:pty:a', 'claude · rapp', 'zsh', null, 1, 0, 1, dead, false, ps: ps);
     Widget terms(TermRow r) => wrap(Align(
           alignment: Alignment.topLeft,
-          child: SizedBox(width: 260, child: LocalTerms(rows: [r], onNew: () {}, onFront: null, headroom: 70, now: now)),
+          child: SizedBox(width: 260, child: LocalTerms(rows: [r], onNew: () {}, onFront: null, strain: Strain.easy, now: now)),
         ));
 
     testWidgets('a working row gets the line, by this machine\'s 余力 and its time', (tester) async {

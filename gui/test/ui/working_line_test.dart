@@ -16,6 +16,17 @@ void main() {
     expect(strainFor(0), Strain.hard);
   });
 
+  test('a strain holds until 余力 clears the threshold by 5', () {
+    expect(strainFor(22, was: Strain.hard), Strain.hard);
+    expect(strainFor(24, was: Strain.hard), Strain.hard);
+    expect(strainFor(25, was: Strain.hard), Strain.push);
+    expect(strainFor(46, was: Strain.easy), Strain.easy);
+    expect(strainFor(44, was: Strain.easy), Strain.push);
+    expect(strainFor(19, was: Strain.push), Strain.hard);
+    expect(strainFor(50, was: Strain.push), Strain.easy);
+    expect(strainFor(null, was: Strain.hard), Strain.push);
+  });
+
   test('pace follows how long it has worked', () {
     final now = DateTime.utc(2026, 11, 30, 12);
     final s = now.millisecondsSinceEpoch ~/ 1000;
@@ -33,7 +44,7 @@ void main() {
   test('workingLineFor: only a working program on an up session', () {
     final now = DateTime.utc(2026, 11, 30, 12);
     expect(
-      workingLineFor(const TermPs('working', progress: 40), up: true, headroom: 10, now: now),
+      workingLineFor(const TermPs('working', progress: 40), up: true, strain: Strain.hard, now: now),
       const WorkingLine(strain: Strain.hard, pace: Duration(milliseconds: 2800), progress: 0.4),
     );
     expect(workingLineFor(const TermPs('working'), up: false, now: now), isNull);
@@ -65,10 +76,22 @@ void main() {
   testWidgets('thickness by strain', (tester) async {
     await tester.pumpWidget(bar(hard));
     expect(tester.getSize(find.byKey(const Key('working-line'))).height, 3);
+    await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(bar(easy));
     expect(tester.getSize(find.byKey(const Key('working-line'))).height, 2);
     expect(find.ancestor(of: find.byKey(const Key('working-line')), matching: find.byType(RepaintBoundary)),
         findsWidgets);
+  });
+
+  testWidgets('a new strain waits for the next trip', (tester) async {
+    await tester.pumpWidget(bar(hard));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(bar(easy));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getSize(find.byKey(const Key('working-line'))).height, 3);
+    await tester.pump(const Duration(milliseconds: 2400));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getSize(find.byKey(const Key('working-line'))).height, 2);
   });
 
   testWidgets('reduced motion: nothing runs', (tester) async {
@@ -111,6 +134,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 320));
     final tr = tester.widget<Transform>(find.descendant(of: find.byType(PantingLamp), matching: find.byType(Transform)));
     expect(tr.transform.getMaxScaleOnAxis(), closeTo(1.22, 0.01));
+  });
+
+  double scaleOf(WidgetTester tester) => tester
+      .widget<Transform>(find.descendant(of: find.byType(PantingLamp), matching: find.byType(Transform)))
+      .transform
+      .getMaxScaleOnAxis();
+
+  testWidgets('an inactive lamp holds still, and stopping finishes the breath', (tester) async {
+    Widget lamp(bool active) => wrap(PantingLamp(
+        active: active, pace: const Duration(milliseconds: 2400), child: const SizedBox.square(dimension: 10)));
+    await tester.pumpWidget(lamp(false));
+    await tester.pump();
+    expect(scaleOf(tester), 1);
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'inactive from the start');
+    await tester.pumpWidget(lamp(true));
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(scaleOf(tester), closeTo(1.22, 0.01));
+    await tester.pumpWidget(lamp(false));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(scaleOf(tester), greaterThan(1.1));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(scaleOf(tester), 1);
+    await tester.pump(const Duration(milliseconds: 400)); // and it does not breathe again
+    expect(scaleOf(tester), 1);
   });
 
   testWidgets('the lamp does not pant under reduced motion', (tester) async {

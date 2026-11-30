@@ -484,7 +484,7 @@ class _Column extends StatelessWidget {
               child: LocalTerms(
                 rows: MainState.localTermRows(monitor!.localTerms),
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
-                headroom: load?.headroom,
+                strain: state.strainOf(state.localLoadId ?? '', load?.headroom),
                 now: state.now(),
                 onFront: (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows)
                     ? state.frontLocalTerm

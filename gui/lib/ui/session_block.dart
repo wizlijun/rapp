@@ -233,7 +233,7 @@ class SessionCard extends StatelessWidget {
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final w = working;
     Widget lamp = StatusLamp(this.lamp);
-    if (w != null && w.strain == Strain.hard) lamp = PantingLamp(pace: w.pace, child: lamp);
+    if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
     final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
     const wrapPad = 6.0;
@@ -505,7 +505,7 @@ class SessionBlock extends StatelessWidget {
         working: _program == null
             ? null
             : workingLineFor(entry.ps,
-                up: true, headroom: state.deviceLoad(entry.id)?.headroom, now: state.now()),
+                up: true, strain: state.deviceStrain(entry.id), now: state.now()),
       ),
     );
   }

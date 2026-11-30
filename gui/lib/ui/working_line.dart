@@ -9,13 +9,18 @@ import 'tokens.dart';
 /// on a thicker line while the lamp pants.
 enum Strain { easy, push, hard }
 
-/// 余力 ≥ 50 轻松, 20–49 使劲, < 20 吃力; unknown counts as 使劲.
-Strain strainFor(int? headroom) => switch (headroom) {
-  null => Strain.push,
-  >= 50 => Strain.easy,
-  >= 20 => Strain.push,
-  _ => Strain.hard,
-};
+/// How far 余力 must clear a threshold before a device's strain changes, so a reading that hovers near it (every 5 s)
+/// does not flip the line back and forth.
+const strainBand = 5;
+
+/// 余力 ≥ 50 轻松, 20–49 使劲, < 20 吃力; unknown counts as 使劲. With the strain it [was], 吃力 holds below 20 + [strainBand]
+/// and 轻松 holds from 50 − [strainBand].
+Strain strainFor(int? headroom, {Strain? was}) {
+  if (headroom == null) return Strain.push;
+  if (was == Strain.hard && headroom < 20 + strainBand) return Strain.hard;
+  if (was == Strain.easy && headroom >= 50 - strainBand) return Strain.easy;
+  return headroom >= 50 ? Strain.easy : (headroom >= 20 ? Strain.push : Strain.hard);
+}
 
 /// One trip of the line: the longer the program has worked ([since], Unix seconds; 0 unknown), the quicker.
 Duration paceFor(int since, DateTime now) {
@@ -47,11 +52,11 @@ class WorkingLine {
 }
 
 /// The line of a card whose program is [ps], or null when it is not working or the session is not [up].
-WorkingLine? workingLineFor(TermPs? ps, {required bool up, int? headroom, required DateTime now}) {
+WorkingLine? workingLineFor(TermPs? ps, {required bool up, Strain strain = Strain.push, required DateTime now}) {
   if (!up || ps == null || ps.state != 'working') return null;
   final p = ps.progress;
   return WorkingLine(
-    strain: strainFor(headroom),
+    strain: strain,
     pace: paceFor(ps.since, now),
     progress: p == null ? null : (p / 100).clamp(0.0, 1.0),
   );
@@ -98,7 +103,8 @@ double strokeAt(double t) {
 }
 
 /// The line itself, as wide as its parent and [lineThickness] tall. It runs while it is on screen ([TickerMode]),
-/// the program has no progress, and motion is not reduced; otherwise it stands still.
+/// the program has no progress, and motion is not reduced; otherwise it stands still. While it runs, a new strain or
+/// pace waits for the trip under way to end, so the segment never jumps.
 class WorkingLineBar extends StatefulWidget {
   const WorkingLineBar(this.line, {super.key});
   final WorkingLine line;
@@ -112,10 +118,13 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
     ..addStatusListener(_onStatus);
   var _still = false;
 
-  // A new pace waits for the trip under way to end, so the segment never jumps.
+  // The look of the trip under way.
+  late WorkingLine _trip = widget.line;
+
   void _onStatus(AnimationStatus s) {
     if (s != AnimationStatus.completed || !_runs) return;
-    _c.duration = widget.line.pace;
+    setState(() => _trip = widget.line);
+    _c.duration = _trip.pace;
     _c.forward(from: 0);
   }
 
@@ -123,10 +132,12 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
 
   void _sync() {
     if (_runs && !_c.isAnimating) {
-      _c.duration = widget.line.pace;
+      _trip = widget.line;
+      _c.duration = _trip.pace;
       _c.forward(from: 0);
-    } else if (!_runs && _c.isAnimating) {
-      _c.stop();
+    } else if (!_runs) {
+      _trip = widget.line;
+      if (_c.isAnimating) _c.stop();
     }
   }
 
@@ -151,7 +162,7 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
 
   /// Where the flowing segment's left end is, as a share of the width (negative: still coming in).
   @visibleForTesting
-  double get segmentStart => _start(widget.line.strain, _c.value);
+  double get segmentStart => _start(_trip.strain, _c.value);
 
   static double _start(Strain s, double t) {
     final w = _segWidth(s);
@@ -162,7 +173,7 @@ class WorkingLineBarState extends State<WorkingLineBar> with SingleTickerProvide
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final l = widget.line;
+    final l = _trip;
     return RepaintBoundary(
       child: SizedBox(
         key: const Key('working-line'),
@@ -219,10 +230,12 @@ class _LinePainter extends CustomPainter {
       old.color != color || old.strain != strain || old.progress != progress || old.still != still || old.anim != anim;
 }
 
-/// The lamp of a 吃力 card: it swells and settles, a breath every third of a trip ([pace]). Still under reduced
-/// motion.
+/// The lamp of a working card. While [active] (吃力) it swells and settles, a breath every third of a trip ([pace]);
+/// turned off, it finishes the breath under way and holds still. It stays in the tree either way, so the lamp inside
+/// is never rebuilt when the strain changes. Still under reduced motion.
 class PantingLamp extends StatefulWidget {
-  const PantingLamp({super.key, required this.pace, required this.child});
+  const PantingLamp({super.key, this.active = true, required this.pace, required this.child});
+  final bool active;
   final Duration pace;
   final Widget child;
 
@@ -233,12 +246,19 @@ class PantingLamp extends StatefulWidget {
 class _PantingLampState extends State<PantingLamp> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: widget.pace ~/ 3);
   var _still = false;
+  var _panting = false;
 
   void _sync() {
     if (_still) {
+      _panting = false;
       _c.stop();
-    } else if (!_c.isAnimating) {
+    } else if (widget.active && !_panting) {
+      _panting = true;
+      if (_c.value >= 1) _c.value = 0;
       _c.repeat();
+    } else if (!widget.active && _panting) {
+      _panting = false;
+      _c.animateTo(1); // the rest of this breath; 1 is at rest
     }
   }
 
@@ -254,8 +274,9 @@ class _PantingLampState extends State<PantingLamp> with SingleTickerProviderStat
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pace != widget.pace) {
       _c.duration = widget.pace ~/ 3;
-      if (!_still) _c.repeat();
+      if (_panting) _c.repeat();
     }
+    _sync();
   }
 
   @override

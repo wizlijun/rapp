@@ -9,14 +9,14 @@ import 'main_state.dart' show MainState;
 import 'session_block.dart' show SessionCard;
 import 'term_status.dart' show programWord;
 import 'tokens.dart';
-import 'working_line.dart' show workingLineFor;
+import 'working_line.dart' show Strain, workingLineFor;
 
 class LocalTerms extends StatelessWidget {
-  const LocalTerms({super.key, required this.rows, required this.onNew, required this.onFront, this.headroom, this.now});
+  const LocalTerms({super.key, required this.rows, required this.onNew, required this.onFront, this.strain = Strain.push, this.now});
   final List<TermRow> rows;
 
-  /// This machine's 余力, for how hard a working row's line works; null unknown.
-  final int? headroom;
+  /// How hard this machine is pushed, for a working row's line.
+  final Strain strain;
 
   /// The time a working row's pace counts from; null: the clock.
   final DateTime? now;
@@ -65,7 +65,7 @@ class LocalTerms extends StatelessWidget {
           ? null
           : Padding(padding: const EdgeInsets.only(right: 8), child: Text(watching, style: muted)),
       onTap: front == null ? null : () => front(r.id),
-      working: workingLineFor(ps, up: !r.dead, headroom: headroom, now: now ?? DateTime.now()),
+      working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
     );
   }
 }
