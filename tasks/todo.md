@@ -2213,3 +2213,16 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - 直打时打开「命令▾」「常用语▾」、长按常用语，关掉以后键盘和直打还在。
 - Claude Code（隐藏光标）的输入行在键盘弹起时被推上来。
 - 直打时从「常用语▾」「命令▾」点「设置…」：进设置页后直打结束、键盘收起，在设置页打字不会发到远端。
+
+## Windows `0.15.78` macOS 变更对齐核查与 Phase H（非语音/非内置输入法，2026-11-30）
+
+核查 `0.15.67` → `0.15.78`（含 `e087a89e..61badd85`）非语音/非内置输入法变更与 Plan H 任务（排除 `rapp-speech.exe` 语音输入与内置/Sumi 输入法 G3，Windows 上保持 `PlatformCaps.speechReady = false` 且 `winpkg::REQUIRED` 不含 `rapp-speech.exe`）：
+
+- [x] **「不锁屏」（`no_lock` / `stay-awake`）**：在 `rust/host-windows/src/win/{lock,mod}.rs` 实现 `rapp-host stay-awake [--json]`（Win32 `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` 保持唤醒至 stdin EOF 并恢复 `ES_CONTINUOUS`，`unsafe` 严格保留在 `src/win/`）；在 `rust/service/src/no_lock.rs` 开启 Windows 支持并调用 `rapp-host.exe stay-awake --json`；补充 `win_platform`、`no_lock` 与 `overview_test`（`TargetPlatform.windows`）测试。
+- [x] **`rapp emit`、`RAPP_TERM`、`reply` 能力与 `term_front`**：确认 `RAPP_TERM` 已由 ConPTY `holder.rs` 注入且 `rapp emit` 已接入；将 `rust/service/src/workers.rs` 中 `reply_capable` 扩展至 `cfg!(any(unix, windows))`；在 `rust/term/src/pty/{console_win,launch}.rs` 实现 Windows `term_front`（记录 `hwnd:0x...` 并将控制台或 Windows Terminal 提至前台），在 `gui/lib/ui/{overview,local_terms}.dart` 开启 Windows 本机终端点击切前台。
+- [x] **`0.15.75–0.15.78` 共享特性与 Windows runner / 安装器对齐**：审计 `lan-first-launch`、`WorkerSessionPort`/`SessionHost`、`dropTextures`、`direct-keyboard`、`hub` pause/quiet、`logs` backoff、`open app` focus；确认均已兼容 Windows；在 `gui/windows/runner/desktop_channel.cpp` 补齐 `rapp/windows` 的 `init` 方法返回 `true`（避免 `MissingPluginException`）；在 `installer/windows/rapp.iss` 将 `RunCaptured` 的 `WorkingDir` 设为 `ExtractFileDir(Exe)`（避免 `take-over` 占用 Inno 临时目录）。
+- [x] **Plan H Task 3（任务栏 `AppUserModel.ID`）**：在 `rust/svc-windows/src/shortcut.rs` 通过 `IPropertyStore` 为开始菜单 `.lnk` 写入 `System.AppUserModel.ID = com.rapp.gui`，并添加回读测试验证。
+- [x] **Plan H Task 4（`gui/lib/**` 文案审计）**：全量审计 `Mac`/`macOS`/`访达`/`终端`/`⌘`/`⌥`/`系统设置`/`钥匙串`/`菜单栏`/`Dock`/`launchd`/`.app`/`pkg`，修正 `local_section.dart` 非 macOS 自动锁屏副标题（`这台电脑`）及 `voice_hotkey.dart`/`side_panel.dart` Windows 快捷键修饰键文案（`Alt`/`Ctrl`/`Shift`/`Win`），保持 macOS 文案逐字不变，且 `gui/lib/` 新增零处 `Platform.isWindows`。
+- [x] **Plan H Task 7 Step 2（官网下载与 README）**：更新 `website/releases.mjs`（匹配 `rapp-*-windows-x64-setup.exe`）、`website/app.js`（Windows x64 按钮与未签名三语提示）、`website/releases.test.mjs`（13/13 通过），以及 `README.md`、`README.zh-CN.md`（Windows 11 / Server 2022 x64 双模式安装、§7.7 五项代价、静默参数、§15.9 已知限制与 ConPTY 致谢）；未改动 `website/releases.json` 或发布。
+- [x] **修复 Windows 门禁残余测试失败**：`rust/testkit/tests/service.rs`（自动锁屏用例在 Windows 使用 `Resident::System` 对齐 §6.9）、`rust/wire/src/identity.rs`（`take_over_stale` 唯一序号与 Windows 重命名短暂重试）、`rust/testkit/tests/{forward,host_session}.rs`（适配 Windows 15.625ms 时钟粒度与调试模式量化耗时）、`gui/test/{phone/assistant,android_update,permissions_panel,local_section}_test.dart`（清理异步磁盘句柄、Windows `attrib +R/-R` 与并发回环等待）。
+- 验证：`cargo clippy --workspace --all-targets --exclude ... -- -D warnings` 0 警告；`cargo test --workspace --exclude ... --no-fail-fast` 148 套件 1,884 通过 / 0 失败（含全部 `boundary` 测试）；`flutter analyze` 0 问题；`flutter test` 4,805 通过 / 0 失败 / 51 跳过；`node --test website/releases.test.mjs` 13/13 通过；`flutter build windows --release` 构建 `rapp-gui.exe` 成功；`CRLF_COUNT=0`、`gui/lib/` 零 `Platform.isWindows`。
