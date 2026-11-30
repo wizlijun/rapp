@@ -17,9 +17,24 @@
         "size": 27189104
       },
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.87/rapp-0.15.87-omarchy-x86_64-SHA256SUMS",
+        "name": "rapp-0.15.87-omarchy-x86_64-SHA256SUMS",
+        "size": 209
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.87/rapp-0.15.87-omarchy-x86_64.tar.gz",
+        "name": "rapp-0.15.87-omarchy-x86_64.tar.gz",
+        "size": 28833229
+      },
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.87/rapp-0.15.87.pkg",
         "name": "rapp-0.15.87.pkg",
         "size": 27172195
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.87/rapp-omarchy-0.15.87-1-x86_64.pkg.tar.zst",
+        "name": "rapp-omarchy-0.15.87-1-x86_64.pkg.tar.zst",
+        "size": 27394758
       }
     ],
     "draft": false,
