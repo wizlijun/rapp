@@ -1312,6 +1312,17 @@ void main() {
       expect(fake.calls, isNot(contains('typeLetters(x)')));
     });
 
+    androidTest('a send before the caret came takes the held letters with it', (tester) async {
+      await tester.pumpWidget(_host(ed));
+      ed.typeLetters('ab');
+      expect(ed.isEmpty, isFalse, reason: 'held letters are part of the draft');
+      expect(await ed.take(), 'ab');
+      ed.focus();
+      await tester.pump();
+      expect(fake.calls, isNot(contains('typeLetters(ab)')), reason: 'not typed again into the next message');
+      expect(ed.text, '');
+    });
+
     androidTest('not owning the keys: letters go straight in', (tester) async {
       fake.set(enabled: false);
       await tester.pumpWidget(_host(ed));

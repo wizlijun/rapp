@@ -520,6 +520,13 @@ void main() {
     expect(openAtCall, [false]);
   });
 
+  test('a typed letter with the panel not allowed here lands as text, not held for an editor that never comes', () {
+    final rs = RemoteSession(1, 'x');
+    rs.setProfile(const ResolvedProfile(name: 'X', composer: false));
+    rs.apply(ComposerInsertEvent(1, const PasteResult(text: 'n'), letter: true));
+    expect(rs.composer.draftText, 'n');
+  });
+
   test('compose_key does nothing when the panel is not allowed (the tab just became noComposer)', () {
     final rs = RemoteSession(1, 'x');
     rs.setProfile(const ResolvedProfile(name: 'X', composer: false));

@@ -568,10 +568,12 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   final _readers = <Completer<String>>[];
 
   @override
-  bool get isEmpty => _controller.text.isEmpty && _pending.isEmpty;
+  bool get isEmpty => _controller.text.isEmpty && _pending.isEmpty && _typed.isEmpty;
 
   @override
   Future<String> take() {
+    // Letters still waiting for the caret (sent before the field took it) go with this send, not the next.
+    _typedAsText();
     if (!_composing) return SynchronousFuture(_takeNow());
     // Android keyboards keep the word being typed composing (underlined for suggestions) until a space or a
     // pick: that never ends on its own, so the send takes it as typed. The text is cleared below, and the

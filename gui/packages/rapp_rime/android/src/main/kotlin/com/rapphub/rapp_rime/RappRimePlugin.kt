@@ -53,6 +53,8 @@ class RappRimePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     channel?.setMethodCallHandler(null)
     channel = null
     if (shared === this) shared = null
+    engine?.close()
+    engine = null
   }
 
   private fun version(): String = runCatching { RimeNative.version() }.getOrElse { "unavailable (${it.message})" }
@@ -224,13 +226,15 @@ class RappRimePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     val live = active && keyboard && e.ready
     when (event.action) {
       KeyEvent.ACTION_UP -> {
-        // Shift's release reaches the engine too: that is how Rime toggles 中/英.
-        if (live) {
+        // The release follows its press: to the engine when the press went there. Modifiers always reach it too
+        // (Shift's release is how Rime toggles 中/英; their presses go to the engine and on to Flutter).
+        val way = route.released(code)
+        if (live && (way == Way.ENGINE || RimeKeys.isModifier(code))) {
           rimeKey(event)?.let { k ->
             if (e.process(k.keysym, k.mask or RimeKeys.RELEASE) || e.ascii != lastAscii) push()
           }
         }
-        return when (route.released(code)) {
+        return when (way) {
           Way.ENGINE -> true
           Way.FLUTTER -> {
             view.dispatchKeyEvent(event)
