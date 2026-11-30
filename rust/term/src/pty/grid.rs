@@ -359,6 +359,22 @@ mod tests {
         assert_eq!(e.screen(), before);
     }
 
+    fn ten(prefix: &str) -> String {
+        (1..=10).map(|i| format!("{prefix}{i}\r\n")).collect()
+    }
+
+    #[test]
+    fn clear_and_reprint_keeps_history_size_but_changes_rows() {
+        let mut e = Emu::new(20, 3);
+        e.feed(ten("l").as_bytes());
+        let h0 = e.screen().hist;
+        let top0 = e.history(0, 1).lines;
+        e.feed(format!("\x1b[2J\x1b[3J\x1b[H{}", ten("m")).as_bytes());
+        let h1 = e.screen().hist;
+        assert!(h0.abs_diff(h1) <= 3, "hist {h0} -> {h1}");
+        assert_ne!(e.history(0, 1).lines, top0);
+    }
+
     #[test]
     fn modes_follow_the_program() {
         let mut e = Emu::new(10, 2);
