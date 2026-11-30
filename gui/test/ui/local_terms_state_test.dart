@@ -130,7 +130,7 @@ void main() {
   test('macOS refused rApp control of Terminal: says where to turn it on', () async {
     mon.frontError = ServiceException(termFrontDenied);
     await s.frontLocalTerm('term:pty:a');
-    expect(s.hint, '没有控制「终端」的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」');
+    expect(s.hint, '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」');
   });
 
   test('Terminal not answering on this Mac is said in Chinese, about this Mac', () async {
