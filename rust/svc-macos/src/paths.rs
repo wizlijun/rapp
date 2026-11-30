@@ -26,7 +26,10 @@ pub const SPAWN_HOST_CONCURRENCY: usize = 4;
 
 /// The daemon socket; tests override it with `RAPP_DAEMON_SOCK`.
 pub fn sock_path() -> PathBuf {
-    std::env::var_os(SOCK_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(SOCK))
+    std::env::var_os(SOCK_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(SOCK))
 }
 
 #[cfg(test)]

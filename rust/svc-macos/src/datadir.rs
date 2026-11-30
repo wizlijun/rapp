@@ -17,13 +17,20 @@ mod tests {
     #[test]
     fn pointer_wins() {
         let read = |p: &Path| {
-            (p == Path::new("/Users/b/Library/Application Support/rapp/data-root")).then(|| "/Volumes/x/rapp\n".to_string())
+            (p == Path::new("/Users/b/Library/Application Support/rapp/data-root"))
+                .then(|| "/Volumes/x/rapp\n".to_string())
         };
-        assert_eq!(owner_data_root(Path::new("/Users/b"), &read), Path::new("/Volumes/x/rapp"));
+        assert_eq!(
+            owner_data_root(Path::new("/Users/b"), &read),
+            Path::new("/Volumes/x/rapp")
+        );
     }
     #[test]
     fn default_home_rapp_ignores_env() {
         std::env::set_var("RAPP_HOME", "/nope");
-        assert_eq!(owner_data_root(Path::new("/Users/b"), &|_| None), Path::new("/Users/b/rapp"));
+        assert_eq!(
+            owner_data_root(Path::new("/Users/b"), &|_| None),
+            Path::new("/Users/b/rapp")
+        );
     }
 }

@@ -27,10 +27,18 @@ pub struct Response {
 
 impl Response {
     pub fn ok() -> Self {
-        Response { ok: true, error: None, extra: Map::new() }
+        Response {
+            ok: true,
+            error: None,
+            extra: Map::new(),
+        }
     }
     pub fn err(msg: impl Into<String>) -> Self {
-        Response { ok: false, error: Some(msg.into()), extra: Map::new() }
+        Response {
+            ok: false,
+            error: Some(msg.into()),
+            extra: Map::new(),
+        }
     }
     pub fn with(mut self, key: &str, v: Value) -> Self {
         self.extra.insert(key.to_string(), v);
@@ -55,16 +63,29 @@ mod tests {
     #[test]
     fn spawn_host_roundtrip() {
         let r: Request = decode_line(r#"{"cmd":"spawn-host","args":["x"]}"#).unwrap();
-        assert_eq!(r, Request::SpawnHost { args: vec!["x".into()] });
-        assert_eq!(serde_json::to_string(&r).unwrap(), r#"{"cmd":"spawn-host","args":["x"]}"#);
+        assert_eq!(
+            r,
+            Request::SpawnHost {
+                args: vec!["x".into()]
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&r).unwrap(),
+            r#"{"cmd":"spawn-host","args":["x"]}"#
+        );
     }
 
     #[test]
     fn unit_variants_and_names() {
-        assert_eq!(decode_line::<Request>(r#"{"cmd":"register-hand"}"#).unwrap(), Request::RegisterHand);
+        assert_eq!(
+            decode_line::<Request>(r#"{"cmd":"register-hand"}"#).unwrap(),
+            Request::RegisterHand
+        );
         assert_eq!(
             decode_line::<Request>(r#"{"cmd":"fetch-update","version":"1.2"}"#).unwrap(),
-            Request::FetchUpdate { version: "1.2".into() }
+            Request::FetchUpdate {
+                version: "1.2".into()
+            }
         );
         assert!(decode_line::<Request>(r#"{"cmd":"nope"}"#).is_err());
     }

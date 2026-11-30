@@ -33,7 +33,10 @@ mod tests {
     #[test]
     fn want_table() {
         use Console::*;
-        assert_eq!(want(false, LoginWindow, true), Want::Prelogin { occupied: false });
+        assert_eq!(
+            want(false, LoginWindow, true),
+            Want::Prelogin { occupied: false }
+        );
         assert_eq!(want(false, Other, true), Want::Prelogin { occupied: true });
         assert_eq!(want(true, Owner, true), Want::Off);
         assert_eq!(want(true, LoginWindow, true), Want::Off);

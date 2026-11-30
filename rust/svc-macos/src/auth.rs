@@ -24,7 +24,8 @@ fn is_owner(peer: Peer, ctx: &AuthCtx) -> bool {
 }
 
 fn valid_version(v: &str) -> bool {
-    !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    v.split('.')
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub fn allowed(req: &Request, peer: Peer, ctx: &AuthCtx) -> Result<(), &'static str> {
@@ -65,16 +66,26 @@ mod tests {
     use super::*;
 
     fn ctx(spawn: SpawnAuth) -> AuthCtx {
-        AuthCtx { owner_uid: Some(501), prelogin_pid: Some(77), root_uid: 0, spawn }
+        AuthCtx {
+            owner_uid: Some(501),
+            prelogin_pid: Some(77),
+            root_uid: 0,
+            spawn,
+        }
     }
     fn p(uid: u32, pid: i32) -> Peer {
         Peer { uid, pid }
     }
     fn spawn(args: &[&str]) -> Request {
-        Request::SpawnHost { args: args.iter().map(|s| s.to_string()).collect() }
+        Request::SpawnHost {
+            args: args.iter().map(|s| s.to_string()).collect(),
+        }
     }
     fn ver(v: &str) -> (Request, Request) {
-        (Request::FetchUpdate { version: v.into() }, Request::ApplyUpdate { version: v.into() })
+        (
+            Request::FetchUpdate { version: v.into() },
+            Request::ApplyUpdate { version: v.into() },
+        )
     }
 
     #[test]
@@ -86,15 +97,31 @@ mod tests {
         assert!(allowed(&Request::Hello, p(501, 1), &c).is_ok());
         assert!(allowed(&Request::Hello, p(502, 1), &c).is_err());
         assert!(allowed(&Request::Hello, p(0, 1), &c).is_err());
-        let no_owner = AuthCtx { owner_uid: None, ..ctx(SpawnAuth::PreloginPid) };
+        let no_owner = AuthCtx {
+            owner_uid: None,
+            ..ctx(SpawnAuth::PreloginPid)
+        };
         assert!(allowed(&Request::Hello, p(501, 1), &no_owner).is_err());
-        assert!(allowed(&Request::FetchUpdate { version: "1".into() }, p(501, 1), &no_owner).is_err());
+        assert!(allowed(
+            &Request::FetchUpdate {
+                version: "1".into()
+            },
+            p(501, 1),
+            &no_owner
+        )
+        .is_err());
         // RegisterHand / SetOwner: root only
-        for r in [Request::RegisterHand, Request::SetOwner { name: "a".into() }] {
+        for r in [
+            Request::RegisterHand,
+            Request::SetOwner { name: "a".into() },
+        ] {
             assert!(allowed(&r, p(0, 1), &c).is_ok());
             assert!(allowed(&r, p(501, 1), &c).is_err());
         }
-        let c2 = AuthCtx { root_uid: 1234, ..ctx(SpawnAuth::PreloginPid) };
+        let c2 = AuthCtx {
+            root_uid: 1234,
+            ..ctx(SpawnAuth::PreloginPid)
+        };
         assert!(allowed(&Request::RegisterHand, p(1234, 1), &c2).is_ok());
         assert!(allowed(&Request::RegisterHand, p(0, 1), &c2).is_err());
         // Updates: owner only, version [0-9.]+
@@ -106,7 +133,9 @@ mod tests {
                 assert!(allowed(r, p(0, 77), &c).is_err());
             }
         }
-        for v in ["", "1.2-x", "../1", "1 2", "v1", "1\n"] {
+        for v in [
+            "", ".", "..", "1..2", ".1", "1.", "1.2-x", "../1", "1 2", "v1", "1\n",
+        ] {
             let (f, a) = ver(v);
             assert!(allowed(&f, p(501, 1), &c).is_err(), "{v:?}");
             assert!(allowed(&a, p(501, 1), &c).is_err(), "{v:?}");
@@ -121,7 +150,10 @@ mod tests {
         assert!(allowed(&spawn(&["x"]), p(0, 77), &c).is_ok());
         assert!(allowed(&spawn(&["x"]), p(0, 78), &c).is_err());
         assert!(allowed(&spawn(&["x"]), p(501, 77), &c).is_ok()); // pid is the gate
-        let none = AuthCtx { prelogin_pid: None, ..ctx(SpawnAuth::PreloginPid) };
+        let none = AuthCtx {
+            prelogin_pid: None,
+            ..ctx(SpawnAuth::PreloginPid)
+        };
         assert!(allowed(&spawn(&["x"]), p(0, 77), &none).is_err());
         for bad in ["secure-helper", "daemon", "agent"] {
             assert!(allowed(&spawn(&[bad, "y"]), p(0, 77), &c).is_err());

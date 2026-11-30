@@ -17,7 +17,10 @@ pub fn parse_owner(text: &str) -> Option<Owner> {
             _ => {}
         }
     }
-    Some(Owner { uid: uid?, name: name? })
+    Some(Owner {
+        uid: uid?,
+        name: name?,
+    })
 }
 
 pub fn format_owner(o: &Owner) -> String {
@@ -36,12 +39,22 @@ pub fn home_of(uid: u32) -> Option<std::path::PathBuf> {
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buf = vec![0u8; 16 * 1024];
     let mut out: *mut libc::passwd = std::ptr::null_mut();
-    let rc = unsafe { libc::getpwuid_r(uid as libc::uid_t, &mut pw, buf.as_mut_ptr().cast(), buf.len(), &mut out) };
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid as libc::uid_t,
+            &mut pw,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            &mut out,
+        )
+    };
     if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
         return None;
     }
     let dir = unsafe { CStr::from_ptr(pw.pw_dir) };
-    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+        dir.to_bytes(),
+    )))
 }
 
 #[cfg(test)]
@@ -50,7 +63,13 @@ mod tests {
     #[test]
     fn parse_and_roundtrip() {
         let o = parse_owner("uid=501\nname=bruce\nextra=1\n").unwrap();
-        assert_eq!(o, Owner { uid: 501, name: "bruce".into() });
+        assert_eq!(
+            o,
+            Owner {
+                uid: 501,
+                name: "bruce".into()
+            }
+        );
         assert_eq!(parse_owner(&format_owner(&o)), Some(o));
         assert_eq!(parse_owner("uid=x\nname=a"), None);
         assert_eq!(parse_owner(""), None);
