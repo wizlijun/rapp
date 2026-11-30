@@ -24,7 +24,7 @@ final composerZoomMax = composerZoomScales.length - 1;
 class UiPrefs {
   UiPrefs({
     this.theme = RappTheme.matrix,
-    this.startFullscreen = true,
+    this.startFullscreen = false,
     this.autoSaveTraffic = true,
     this.inputHistory = true,
     this.keyBarMore = false,
@@ -206,7 +206,7 @@ class UiPrefs {
           (t) => t.name == name,
           orElse: () => RappTheme.matrix,
         ),
-        startFullscreen: fs is bool ? fs : true,
+        startFullscreen: fs is bool ? fs : false,
         autoSaveTraffic: save is bool ? save : true,
         inputHistory: ih is bool ? ih : true,
         keyBarMore: j['key_bar_more'] == true,

@@ -239,8 +239,8 @@ void main() {
     expect(find.text('启动时全屏'), findsOneWidget);
     await tester.tap(find.byKey(const Key('start-fullscreen')));
     await tester.pump();
-    expect(s.prefs.startFullscreen, false);
-    expect(UiPrefs.load('${tmp.path}/devices/dev1').startFullscreen, false);
+    expect(s.prefs.startFullscreen, true);
+    expect(UiPrefs.load('${tmp.path}/devices/dev1').startFullscreen, true);
   });
 
   testWidgets('auto save traffic switch is on by default and saves', (tester) async {
@@ -693,7 +693,7 @@ void main() {
     await tester.pumpWidget(wrap(SidePanel(state: bad, devicesTab: const SizedBox())));
     await tester.tap(find.byKey(const Key('start-fullscreen')));
     await tester.pump();
-    expect(bad.prefs.startFullscreen, false);
+    expect(bad.prefs.startFullscreen, true);
     expect(bad.hint, startsWith('偏好没有保存：'));
   });
 

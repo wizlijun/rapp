@@ -51,7 +51,14 @@ void main() {
   test('defaults when file missing', () {
     final p = UiPrefs.load(tmp.path);
     expect(p.theme, RappTheme.matrix);
-    expect(p.startFullscreen, isTrue);
+    expect(p.startFullscreen, isFalse);
+  });
+  test('启动时全屏 is off at first, also in a bare UiPrefs', () {
+    expect(UiPrefs().startFullscreen, isFalse);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"theme":"matrix"}');
+    expect(UiPrefs.load(tmp.path).startFullscreen, isFalse);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"start_fullscreen":true}');
+    expect(UiPrefs.load(tmp.path).startFullscreen, isTrue);
   });
   test('round-trips theme and start_fullscreen', () {
     UiPrefs(theme: RappTheme.westworld, startFullscreen: false).save(tmp.path);
@@ -158,7 +165,7 @@ void main() {
     File('${tmp.path}/gui.json').writeAsStringSync('{nope');
     final p = UiPrefs.load(tmp.path);
     expect(p.theme, RappTheme.matrix);
-    expect(p.startFullscreen, isTrue);
+    expect(p.startFullscreen, isFalse);
   });
   test('unknown theme name gives matrix', () {
     File(
