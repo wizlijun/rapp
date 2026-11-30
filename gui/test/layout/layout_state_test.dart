@@ -287,6 +287,40 @@ void main() {
         expect(st.currentKey, '111/a');
         expect(st.currentRemote!.detached, isTrue);
         expect(port.calls.where((c) => c.$1 == 'attach'), isEmpty);
+        // The member can still be put back: 「放回主窗口」 and ⌃⌘D attach it.
+        expect(st.canToggleDetach, isTrue);
+        st.toggleDetach();
+        expect(port.calls.where((c) => c.$1 == 'attach').single.$2['sid'], 1);
+        st.dispose();
+      });
+    });
+
+    // §6.7a: 已经分离出去的会话放进格子：先放回主窗口，再进格子.
+    test('placing a detached session into a cell attaches it', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(const DetachedEvent(1, true));
+        st.select('111/aa');
+        st.newLayout(LayoutPreset.leftRight);
+        expect(refOf(st, 1), '111/aa');
+        // 111/aa is on the stage: nothing to put back.
+        expect(port.calls.where((c) => c.$1 == 'attach'), isEmpty);
+        st.placeInCell(2, '111/a');
+        expect(refOf(st, 2), '111/a');
+        expect(port.calls.where((c) => c.$1 == 'attach').single.$2['sid'], 1);
+        st.dispose();
+      });
+    });
+
+    test('newLayout with a detached current session attaches it', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(const DetachedEvent(1, true));
+        st.select('111/a');
+        port.calls.clear();
+        st.newLayout(LayoutPreset.leftRight);
+        expect(refOf(st, 1), '111/a');
+        expect(port.calls.where((c) => c.$1 == 'attach').single.$2['sid'], 1);
         st.dispose();
       });
     });
@@ -359,6 +393,23 @@ void main() {
         st.toggleDetach();
         a.flushMicrotasks();
         unawaited(st.detach());
+        a.flushMicrotasks();
+        expect(port.calls.where((c) => c.$1 == 'detach'), isEmpty);
+        expect(st.currentRemote!.detached, isFalse);
+        st.dispose();
+      });
+    });
+
+    test('a detach in flight is dropped when the session goes into a cell', () {
+      fakeAsync((a) {
+        final (_, port, st) = embedded(a);
+        port.emit(WindowsEvent(1, [rw(7)]));
+        st.select('111/a');
+        port.calls.clear();
+        // The detach starts outside any layout, then waits on the draft read.
+        st.toggleDetach();
+        st.newLayout(LayoutPreset.leftRight);
+        expect(refOf(st, 1), '111/a');
         a.flushMicrotasks();
         expect(port.calls.where((c) => c.$1 == 'detach'), isEmpty);
         expect(st.currentRemote!.detached, isFalse);

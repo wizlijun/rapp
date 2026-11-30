@@ -1686,7 +1686,9 @@ class MainState extends ChangeNotifier {
     try {
       final inline = portOf(rs.sid)?.supportsInlineNativeComposer == true;
       final text = await rs.composer.readDraft(inline: inline);
-      if (identical(remote[rs.sid], rs) && _liveSid(rs.sid) && !rs.detached) {
+      // Put into a layout cell while the draft was read: it stays on the stage (§6.7a).
+      final inCell = _layout.keys.contains(_recordOfSid(rs.sid)?.key);
+      if (identical(remote[rs.sid], rs) && _liveSid(rs.sid) && !rs.detached && !inCell) {
         await portOf(rs.sid)?.detach(rs.sid, text: text, blocks: inline ? rs.composer.nativeBlocks : List.of(rs.composer.blocks));
       } else {
         rs.composer.handoff(false);
@@ -1698,6 +1700,15 @@ class MainState extends ChangeNotifier {
     } finally {
       _detaching.remove(rs.sid);
     }
+  }
+
+  /// §6.7a: a detached session put into a layout cell comes back to the main window first. Loading a layout does
+  /// not call this: a member detached before the load keeps its 「已分离」 placeholder.
+  void _attachForCell(String key) {
+    final r = _records[key];
+    final rs = r == null ? null : _stageRemote(r);
+    if (rs == null || !rs.detached || !_liveSid(rs.sid)) return;
+    portOf(rs.sid)?.attach(rs.sid);
   }
 
   /// Puts the current session back on the stage.
@@ -5739,6 +5750,7 @@ class MainState extends ChangeNotifier {
     final k = currentKey;
     final id = _layout.create(p, first: k == null ? null : _cellRef(k));
     loadLayout(id);
+    if (k != null) _attachForCell(k);
     return id;
   }
 
@@ -5807,6 +5819,7 @@ class MainState extends ChangeNotifier {
   void placeInCell(int n, String key) {
     final wasCurrent = key == currentKey;
     if (!_layout.place(n, _cellRef(key))) return;
+    _attachForCell(key);
     if (wasCurrent) {
       _focusCell(n);
     } else if (_layout.peekKey == null) {
