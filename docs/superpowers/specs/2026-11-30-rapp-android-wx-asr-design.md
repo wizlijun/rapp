@@ -14,6 +14,8 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 1. **先自己验证。** 做一个微信版 APK，只装在用户自己的设备上。正式 APK 不变，模型从不分发。
 2. **直接替换正式版。** 微信版用同一个包名（`com.rapphub.rapp`），用发版密钥签名，可以直接装在正式版上面，设备和设置都留着。微信版里关掉自动更新，不然下一次发版就会把它换掉。想回到正式版，就等下一个版本，或者手动重装。
 3. 沿用 wx 设计里的 W4：**只用微信的模型和它的做法**，不调它的参数。分段、出中间结果的节奏、最后整段重解码，都用 `rust/speech-wx` 里现成的。
+4. **多照搬 voicekey，少自己写**（用户 2026-11-30）。voicekey 的安卓版（`android/`，Apache-2.0，`rust/speech-wx` 就是从它拷来的）已经把这件事做完了：录音（`Recorder.kt`）、JNI 加识别线程（`android/rust/src/lib.rs` 的 `start`/`push`/`finish`/`free` 和 `Listener.onEvent`）、app 里下载官方语音包（`WtOffline.kt`）。这三块照它的写法拷过来，只改包名、接口名和接进 `rapp/speech` 的那一层。拷来的文件开头写明出处和 Apache-2.0，跟 `rust/speech-wx` 一样。
+5. **模型在 app 里下载**（用户 2026-11-30，照 voicekey）：没有模型时按语音键，就从微信的地址下载官方语音包（约 100 MB），核对 MD5 后解包。不用连电脑。这一条改了 wx 设计 W6 里「解包只在命令行工具里」：解包代码进微信版 APK，正式版照旧没有。
 
 ## 3. 目标、不做的、做坏了算什么
 
@@ -23,7 +25,8 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 
 不做：
 - 不进正式 APK，不进发版流程，也不进 `latest.json`。
-- app 里没有「导入模型」。模型用 adb 推进去，有一个一条命令的脚本。
+- 不做下载进度条、设置页里的「下载模型」按钮。下载中按语音键提示「正在准备语音识别，请稍后再试」（现成的 `preparing`）。
+- 不做 adb 推模型的脚本（改成 app 里下载了）。
 - 不回退到系统识别。微信版只用微信模型，跟 iOS 一样。
 - 不做热词。这个模型是纯 CTC，热词收下了也不用。
 
@@ -31,7 +34,7 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 - 正式构建（不带开关）里出现任何 wx 代码、wx 的 `.so` 或模型文件。
 - 微信版 APK 跟正式 APK 重名，或者能被 `scripts/package-macos.sh` 当成正式 APK 打进发版。
 - 没有 dotprod 的手机一按语音键就崩（SIGILL）。这种手机要提示，不能崩。
-- 模型、词表出现在仓库、APK 或者任何 release 里。
+- 模型、词表出现在仓库、APK 或者任何 release 里（app 运行时从微信的地址下载，不算）。
 
 ## 4. 现状（读代码得到的）
 
@@ -67,15 +70,17 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 
 - 新 crate `rapp-android-speech-wx`，`crate-type = ["cdylib"]`，lib 名 `rapp_speech_wx`。依赖 `rapp-speech-wx` 和 `jni`。
 - 跟 `android-ffi` 一样只给非 Windows 编（`#![cfg(not(windows))]`），这样 `cargo test --workspace` 和 clippy 在 Mac 上照常过。要编进 workspace 的 members（我定的；也可以不进 workspace、单独编，交给写计划的人，但必须保证 workspace 的门禁不坏）。
-- JNI 函数挂在 Kotlin 的 `com.rapphub.rapp.WxNative` 对象上，一一对应 C 接口，句柄用 `Long`（0 表示空）：
-  - `load(dir: String): Long`，失败返回 0；失败原因另外用 `lastError(): String?` 取，或者打 logcat，由写计划的人定；
-  - `modelFree(m: Long)`
-  - `streamNew(m: Long): Long`
-  - `push(s: Long, pcm: ShortArray, n: Int)`
-  - `partial(s: Long): String?`
-  - `finish(s: Long): String?`，同时释放这次录音
-  - `streamFree(s: Long)`
-- 字符串用 `wx_string_free` 释放，Kotlin 那边不用管。每个 JNI 函数都要 `catch_unwind`，panic 不能穿过 JNI。
+- **照 voicekey 的 `android/rust/src/lib.rs`**，只留微信离线这一条路（去掉它的登录、云端引擎、tokio）。JNI 函数挂在 Kotlin 的 `com.rapphub.rapp.WxNative` 对象上：
+  - `prepare(dir: String): String?`：加载模型，成功回 null，失败回原因。模型按目录缓存，跟 voicekey 的 `wtlocal::load` 的 `CACHE` 一样，只加载一次；
+  - `start(dir: String, listener: WxNative.Listener): Long`：开一次录音，0 表示失败。Rust 里开一条工作线程，照 voicekey `LocalEngine::run` 的循环：阻塞收一块音频，把排着的都收完，`push`，然后问 `Session::partial()`，有新的就回调 `onEvent(PARTIAL, text)`；音频通道关了就 `finish`，回调 `onEvent(FINAL, text)`；加载或识别出错回调 `onEvent(ERROR, 原因)`；
+  - `push(h: Long, pcm: FloatArray, n: Int)`：照 voicekey，收 16 kHz 单声道 float，Rust 里用它的 `to_i16`（夹到 ±1 再乘 32767）转成 i16，送进通道；
+  - `finish(h: Long)`：关音频通道，识别线程收尾后发 FINAL；
+  - `free(h: Long)`：没 finish 先 finish，再释放句柄；回调仍会来，Kotlin 用 `gen` 丢掉过期的；
+  - `ready(dir: String): Boolean`、`unpack(apk: String, dir: String): String?`、`info(): String`（URL、大小、MD5 三行，取自 `pack.rs`），照 voicekey 的 `wtoffline*` 三个。
+  - `Listener.onEvent(kind: Int, text: String)`：PARTIAL=0、FINAL=1、ERROR=2，在 Rust 线程上调。`JavaVM` 在 `JNI_OnLoad` 里存下，回调线程用 `attach_current_thread_as_daemon`，跟 voicekey 的 `Sink` 一样。
+- 工作线程用 `std::thread` 加 `std::sync::mpsc`，不引 tokio（我定的：voicekey 用 tokio 是因为它还有云端引擎）。
+- 解包要 `pack` 模块：`rapp-speech-wx` 把现在的 `tool` 拆成 `pack = ["dep:zip"]` 和 `tool = ["pack", "dep:hound"]`，这个 crate 只开 `pack`。
+- 每个 JNI 函数都 `catch_unwind`，panic 不能穿过 JNI。
 - 编的时候只给这个 crate 开 `-C target-feature=+dotprod`：单独跑一次 `cargo ndk … -p rapp-android-speech-wx`，`RUSTFLAGS` 只在这一次里设（`CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS`）。主库那一次不带。注意两次共用 `target/` 时 rustflags 不同会重编依赖，这可以接受。
 - 跟主库一样，LOAD 段按 16 KB 对齐。
 
@@ -99,24 +104,27 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
   3. 回 `{name: "wx", final_wait_ms: 5100, denied: "需要麦克风权限", unavailable: <文案>}`。文案：
      - 没有 dotprod：「这台手机跑不了离线语音模型」；
      - 库加载失败：「离线语音模型加载失败」；
-     - 没有模型：「没有找到离线语音模型，要放在 <目录>」，目录写完整路径。
-- **模型目录**：`getExternalFilesDir(null)/wx-asr`，也就是 `/sdcard/Android/data/com.rapphub.rapp/files/wx-asr/`。release 签名的包不能 `run-as`，只有这个目录 adb 不用 root 也能推进去。Dart 传来的 `local_dir` 不用（我定的）。目录里放的跟 iOS 一样：一个 `.xnet` 和 `dict.decoder.utf8.txt`。
+     - 其他（下载失败、解包失败、模型加载失败）：「离线语音模型没准备好，连上网再按一次」。
+- **模型目录**：`filesDir/wx-asr`（app 自己的内部目录，跟 voicekey 的 `wtoffline` 一样）。Dart 传来的 `local_dir` 不用（我定的）。里面是解包出来的一个 `.xnet` 和 `dict.decoder.utf8.txt`。
+- **下载**（照 voicekey 的 `WtOffline.kt` 拷）：
+  - 按语音键时目录不在（`WxNative.ready` 是 false），就开一条线程下载，`start` 回 `preparing`；下载中再按也回 `preparing`；
+  - `HttpURLConnection` 读 `WxNative.info()` 给的 URL，写到 `filesDir/wx-asr.part`，边下边算 MD5；不是 200、MD5 不对，删掉 `.part` 算失败；对了就 `WxNative.unpack`，删 `.part`；
+  - 失败了记日志「voice wx: download failed: <原因>」，下一次按语音键重新下（不续传，我定的：voicekey 也不续传）；这一次 `start` 回 `unavailable`；
+  - 日志「voice wx: downloading <大小>」「voice wx: model ready in Ns」；
+  - 第一次按才下，不在启动时下（我定的：100 MB 不在用户没按的时候花）。
 - **加载**：
-  - 只加载一次，在引擎自己的串行线程上（`HandlerThread` 或单线程 executor）；
-  - 加载期间来的 `start` 排队等加载结果；
-  - 失败了，下一次按的时候再试，这样模型后推进去不用重启 app；
-  - 日志「voice wx: model loaded in Nms from <dir>」或者「no model in <dir>: <原因>」。
-- **录音**：
-  - `AudioRecord`，`MediaRecorder.AudioSource.VOICE_RECOGNITION`，16 kHz、单声道、PCM 16 位；
-  - 一个读线程按块读（比如 100 ms 一块），每块交给引擎线程：`push`，然后 `partial`，有新的就回主线程发 `partial`，跟现有的 `emit` 一样；
-  - 识别不在读线程上做。
-  - 设备不支持 16 kHz（`getMinBufferSize` 出错或者 `AudioRecord` 初始化失败）：`start` 回 `unavailable`（我定的：先不做重采样。安卓规定所有设备都要支持 16 kHz 单声道录音，碰到不行的再说）。
-- **松手（`stop`）**：
-  - 停录音，读线程把剩下的推完；
-  - 引擎线程 `finish`，回主线程发 `final`；结果是空就照现在空结果的处理；
-  - 日志「voice wx: X.Xs of audio, final decoded in Nms」。
-  - Kotlin 这边 5 s 等不到就用最后一次的中间结果，跟 Apple 版的 `finalGrace` 一样；Dart 那边等 5.1 s。
-- **取消、打断**（`cancel`，以及现有的 `interrupt`，比如来电或切走）：停录音，在引擎线程上 `streamFree`，不发 `final`。
+  - 只加载一次，在一条单线程 executor 上调 `WxNative.prepare`；下载完、或者 `engine` 时目录已在，就先加载；
+  - 加载期间来的 `start` 排队等加载结果；失败了下一次按的时候再试；
+  - 日志「voice wx: model loaded in Nms」或者「voice wx: load failed: <原因>」。
+- **录音**（照 voicekey 的 `Recorder.kt` 拷）：
+  - `AudioRecord`，`VOICE_RECOGNITION`，16 kHz、单声道、`ENCODING_PCM_FLOAT`，每次读 320 个样本（20 ms），读线程 `rapp-mic` 阻塞读，读到就 `WxNative.push`；
+  - 识别在 Rust 的工作线程上，不在读线程上；
+  - 它算的音量（-50..-10 dB 映到 0..1）照 `SpeechHost` 的格式发 `level`；
+  - 它的「全是 0」检测（后台被限制录音）：整段都是 0 就记日志，不另做提示；
+  - `AudioRecord` 初始化失败：`start` 回 `unavailable`。
+- **回调**：`Listener.onEvent` 在 Rust 线程上来，切回主线程（`Handler(mainLooper)`），只认当前这一次（`gen`）：PARTIAL 发 `partial`，FINAL 发 `timing` 再发 `final`，ERROR 发 `error {code:"failed"}`。
+- **松手（`stop`）**：停录音，`WxNative.finish`，等 FINAL；结果是空就照现在空结果的处理；日志「voice wx: X.Xs of audio, final decoded in Nms」。Kotlin 这边 5 s 等不到就用最后一次的中间结果，跟 Apple 版的 `finalGrace` 一样；Dart 那边等 5.1 s。
+- **取消、打断**（`cancel`，以及现有的 `interrupt`）：停录音，`WxNative.free`，不发 `final`。
 - **一次只有一个录音**：新的一次按下，先取消上一次，跟现有的 `gen` 规则一样。所有回调都要检查还是不是当前这一次（`live`）。
 - 热词：`start` 带来的 `hotwords` 收下不用。
 
@@ -145,22 +153,13 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 
 ### 5.5a 合并
 
-这个分支照常合并进本机 `main`（我定的）。正式版只多了 Gradle 选目录、`SpeechSelect` 这一层和打包脚本里的检查，语音行为不变。发版 session 会因为改了 `gui/android/` 出一个补丁版本，内容上用户看不出变化，CLAUDE.md 对只改安卓的情况本来就是这么处理的。合并以后随时能从 `main` 打出同版本号的微信版，不用每次发版后再对齐版本号。`tasks/todo.md` 写一句：正式版语音没变，微信版怎么打、怎么推模型。
-
-### 5.6 推模型的脚本
-
-`scripts/android-wx-model.sh <serial> [模型目录]`：
-- 模型目录默认是 `local/wx-asr`（跟 iOS 一样，在仓库外，`local/` 已经被忽略）；
-- 核对目录里有一个 `.xnet` 和 `dict.decoder.utf8.txt`；
-- `adb -s <serial> shell mkdir -p` 建目标目录，再 `adb push` 两个文件，最后列出对方目录里的文件和大小；
-- 不打印设备序列号以外的东西；序列号是用户自己传的，脚本也不用 `adb devices`。
-- app 已经在跑，也不用重启：下一次按的时候会重新加载（§5.3）。
+这个分支照常合并进本机 `main`（我定的）。正式版只多了 Gradle 选目录、`SpeechSelect` 这一层和打包脚本里的检查，语音行为不变。发版 session 会因为改了 `gui/android/` 出一个补丁版本，内容上用户看不出变化，CLAUDE.md 对只改安卓的情况本来就是这么处理的。合并以后随时能从 `main` 打出同版本号的微信版，不用每次发版后再对齐版本号。`tasks/todo.md` 写一句：正式版语音没变，微信版怎么打；模型在 app 里第一次按语音键时下载。
 
 ## 6. 怎么算做完
 
 模拟器 emulator-5562 上（用 debug 或 release 的 wx 包都行）：
-1. 不推模型，按语音键：提示「没有找到离线语音模型，要放在 /sdcard/Android/data/com.rapphub.rapp/files/wx-asr」，不崩。
-2. 用脚本推模型，不重启 app，再按：中文出来，有中间结果，松手出最终结果；logcat 里有加载耗时和最终解码耗时。
+1. 刚装好，按语音键：提示「正在准备语音识别，请稍后再试」，logcat 里开始下载；不崩。
+2. 下载完，不重启 app，再按：中文出来，有中间结果，松手出最终结果；logcat 里有加载耗时和最终解码耗时。
 3. 按住没说完就取消（拖出去或者切走）：不发出文字，下一次照常。
 4. 连按几次、快速按放：不串、不卡、不漏放引擎句柄（看日志，没有报错）。
 5. 「全局设置」里没有「版本与升级」。
@@ -172,9 +171,9 @@ iOS 已经有一个用微信输入法离线模型识别的编译选项（`RAPP_S
 
 ## 7. 留给写计划的人
 
-- `jni` crate 用哪个版本，JNI 函数怎么组织，失败原因用 `lastError` 取还是打日志。
+- `jni` 跟 voicekey 一样用 0.21。
 - `SpeechSelect` 的函数名和签名；`SpeechHostWx` 内部怎么分（录音、引擎线程、按键状态）。`SpeechHost.kt` 不动。
-- 读线程每块多大、线程怎么停，引擎线程用什么实现。
+- 拷来的 voicekey 代码里跟这里无关的部分（登录、云端、Compose 状态）删掉，其余尽量不改。
 - 新 crate 进不进 workspace members（进的话 Mac 上要编得过，比如 `jni` 在非安卓平台也能编）。
 - Dart 测试：wx 的 `engine` 回复覆盖等待时间和文案；name 是 wx 时语言提示换掉；wx 时不建升级器。
 - todo：`tasks/todo.md` 里「微信离线语音的安卓版：先不做…」这一行改成已在做，指向本文；加一节实机检查（真机速度、发热、内存，以及没有 dotprod 的手机）。
