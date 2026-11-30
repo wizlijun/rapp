@@ -7,13 +7,17 @@ publish.workspace = true
 
 [lib]
 name = "rapp_speech_wx"
-# staticlib: linked into the macOS Runner when built with RAPP_SPEECH=wx. iOS takes it inside
-# rapp-hub-ffi instead (its `speech-wx` feature): two Rust static libraries in one app clash (design §5.6, P0).
+# staticlib: linked into the macOS Runner (gui/Speech.xcconfig; the default build since the official design,
+# docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md). iOS takes it inside rapp-hub-ffi instead (its
+# `speech-wx` feature): two Rust static libraries in one app clash (wx design §5.6, P0).
+# Built without +dotprod: the one sdot kernel enables it itself and runs only on a CPU that has it.
 crate-type = ["staticlib", "rlib"]
 
 [features]
-# The command-line tool: unpacking the official speech pack and reading wav files. Never in the app.
+default = ["pack"]
+# Unpacking the official speech pack: the app does it after its in-app download (wx_unpack), as does the tool.
 pack = ["dep:zip"]
+# The command-line tool: also reads wav files. Never in the app.
 tool = ["pack", "dep:hound"]
 
 [dependencies]
@@ -22,6 +26,9 @@ memmap2 = "0.9"
 rayon = "1"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 hound = { version = "3", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [[bin]]
 name = "wxasr"

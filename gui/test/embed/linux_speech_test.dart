@@ -119,6 +119,38 @@ void main() {
     );
   }
 
+  for (final invalid in [false, true]) {
+    test('「语音识别」 status and 下载 for the Whisper model (invalid=$invalid)', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((r) async {
+        r.response.add(invalid ? List.filled(data.length, 0) : data);
+        await r.response.close();
+      });
+      final m = model(source: Uri.parse('http://127.0.0.1:${server.port}/model'));
+      final ch = LinuxSpeechChannel(model: m, executable: '/nonexistent');
+      final events = <Map>[];
+      ch.setMethodCallHandler((c) async {
+        if (c.method == 'status') events.add(c.arguments as Map);
+      });
+      try {
+        expect(await ch.invokeMethod<Map>('status'), {'engine': 'whisper', 'size': data.length, 'model': 'missing'});
+        await ch.invokeMethod<void>('download');
+        expect((await ch.invokeMethod<Map>('status'))!['model'], 'downloading');
+        await m.pending;
+        await Future<void>.delayed(Duration.zero);
+        final end = await ch.invokeMethod<Map>('status');
+        expect(end!['model'], invalid ? 'failed' : 'ready');
+        if (invalid) expect(end['error'], 'check');
+        expect(events.first['model'], 'downloading');
+        expect(events.last['model'], invalid ? 'failed' : 'ready');
+        expect(VoiceEngineStatus.fromMap(events.last)!.canDownload, invalid);
+      } finally {
+        ch.setMethodCallHandler(null);
+        await server.close(force: true);
+      }
+    });
+  }
+
   test('disposing during download leaves no model or partial files', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final started = Completer<void>();

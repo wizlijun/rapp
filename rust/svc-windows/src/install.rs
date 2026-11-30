@@ -592,6 +592,20 @@ pub fn check(sys: &dyn System, plan: &Plan, item: Item) -> bool {
     }
 }
 
+/// Removes user-mode startup, user PATH, and user Start Menu shortcut leftovers
+/// (idempotent; safe to call both from elevated `install --mode system` and from
+/// `claim-owner` running as the original interactive user).
+pub fn cleanup_user_mode_leftovers(sys: &mut dyn System) {
+    if let Some(RegValue::Sz(run_cmd)) = sys.reg_get(RUN_KEY, "rapp") {
+        let placeholder = Path::new("");
+        let _ = undo(sys, Mode::User, placeholder, Item::RunValue);
+        if let Some(user_install) = install_dir_from_cmd(&run_cmd) {
+            let _ = undo(sys, Mode::User, &user_install, Item::Path);
+        }
+        let _ = undo(sys, Mode::User, placeholder, Item::Shortcut);
+    }
+}
+
 /// Installs or updates all items of `plan.mode`.
 /// - User mode refuses if the system service exists.
 /// - System mode cleans up user-mode leftovers (`RunValue`, user `Path`, user `Shortcut`).
@@ -622,13 +636,7 @@ pub fn install_with_report(
             }
         }
         Mode::System => {
-            if let Some(RegValue::Sz(run_cmd)) = sys.reg_get(RUN_KEY, "rapp") {
-                let _ = undo(sys, Mode::User, &plan.install, Item::RunValue);
-                if let Some(user_install) = install_dir_from_cmd(&run_cmd) {
-                    let _ = undo(sys, Mode::User, &user_install, Item::Path);
-                }
-                let _ = undo(sys, Mode::User, &plan.install, Item::Shortcut);
-            }
+            cleanup_user_mode_leftovers(sys);
         }
     }
 

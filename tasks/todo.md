@@ -1918,6 +1918,25 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] Mac wx 版挪走 `local/wx-asr`：按住提示「没有找到离线语音模型，要放在 …」；拷回去，再按就能用，不用重启
 - [ ] iPhone wx 版（`RAPP_SPEECH=wx scripts/build-ios.sh device --install <udid>`，装包前和发版 session 打招呼）：模型拷进 app 的 `Application Support/rapp/local/wx-asr`；同上几条，另记 10 秒、30 秒各一段的定稿等待、内存峰值、连续说 5 分钟后是否发烫
 - [ ] A12 及更早的 iPhone 跑不了 wx 版（`sdot`），只有验证用，暂不处理
+- 2026-12-01 起正式版两个引擎都编进去（分支 `feat/wx-official`），上面「默认版」「挪走模型提示」两条不再适用；实机检查改看下面「正式版微信语音实机检查」
+
+## 正式版微信语音实机检查（分支 `feat/wx-official`，设计 `docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md`）
+
+正式版带微信引擎、不带模型：第一次按住说话时从微信的地址后台下载（约 103 MB，解包后约 129 MB），没就绪前一直用系统识别。日志关键字 `voice wx:`。Mac 上已有 `~/rapp/local/wx-asr` 的，装上就直接用微信；要测首次下载，先把它挪走（测完挪回）。
+
+- [ ] Mac 首次：挪走 `~/rapp/local/wx-asr`，装新包，第一次按住立刻能说（系统识别，权限提示和以前一样），日志有 `voice wx: downloading the speech pack`；没有任何「准备中」或错误提示
+- [ ] Mac 下载期间再按几次：都用系统识别，日志不再出现第二次 downloading
+- [ ] Mac 下载完：日志 `speech pack downloaded and unpacked`、`model loaded`；`~/rapp/local` 里只有 `wx-asr`，没有 `.part`、`.tmp`；下一次按住走微信（日志 `voice wx: … final decoded`），关 Wi-Fi 也能识别
+- [ ] Mac 断网时第一次按住：系统识别照常（或报系统自己的错），日志 `download failed … the next press tries again`；联网后再按一次就开始下载
+- [ ] Mac 下载中退出 app：重开后 `.part` 被清掉，下次按住重新下
+- [ ] Duo（iPhone）首次：装新包后第一次按住立刻能说（系统识别）；在 Wi-Fi 下几十秒内下完，再按走微信；记定稿等待、内存峰值
+- [ ] Duo 只开蜂窝（关 Wi-Fi）首次按住：不下载（日志 download failed），系统识别照常；连上 Wi-Fi 再按就下载
+- [ ] Duo 低数据模式的 Wi-Fi：同上，不下载
+- [ ] Duo 空间不够（剩余少于约 310 MB）：不下载，日志 `too little free space`，系统识别照常
+- [ ] Duo 设置 → 通用 → iPhone 储存空间：rApp 的「文稿与数据」多了约 129 MB；iCloud 备份不含 `wx-asr`
+- [ ] 老 iPhone（A12 及更早，如 XS/XR；有的话）：装上不崩，按住说话一直用系统识别，日志 `this device cannot run the offline model`，不下载
+- [ ] 用微信时拒掉「语音识别」权限：仍能说（微信只要麦克风）；模型没就绪时拒掉，提示和以前一样
+- [ ] 安卓正式版这次没动，仍用系统识别；要不要也换成微信（安卓多数机器没有系统中文识别）以后再定
 
 ## 不锁屏 实机检查（分支 `feat/no-lock`，规格 `docs/superpowers/specs/2026-11-28-rapp-no-lock-design.md` §9）
 
@@ -2461,6 +2480,18 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 对齐 `0.15.94`（`cac19d2e` `ComposerModel.attach()` 在写作版/舞台重建时先释放旧编辑器并读回最后 1 秒草稿防止丢字，以及 `465ca6bb` / `9be12454` 安卓内置雾凇修复在 Linux 侧零干扰隔离）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,133 项测试全部通过。
 - [x] `v0.15.94`（源码 `6ed9c9d3`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.94` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01594-parity.md`。
 
+## Linux 0.15.95 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.95](https://github.com/wizlijun/rapp/releases/tag/v0.15.95) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.95`（`8f9bda0f` 布局区 `新建布局 ▾` / `不用布局` 挪到「布局」标题行右侧、无布局时卡片位显示虚线「＋ 新建布局 ▾」、去掉临时查看舞台顶部条并将 `放进格子` / `回到布局` 放入会话 `⋯` 菜单最上方「布局」组）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明并修复 `scripts/test-linux-bundle.py` 中 `cli('center') == cli('state')` 在后台发件箱首包心跳到达时的竞态；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,140 项测试全部通过。
+- [x] `v0.15.95`（源码 `f873891f`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.95` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01595-parity.md`。
+
+## Linux 0.15.96 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.96](https://github.com/wizlijun/rapp/releases/tag/v0.15.96) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记；`v0.15.97` 为 Windows-only 安装包发布）。
+- [x] 对齐 `0.15.96`（`a9ef58bf` 设备面板与「打开应用」菜单改为「终端」排第一、「桌面」排第二，总览每台远端设备列固定以「终端」和「桌面」两张默认卡开头并在默认「桌面」卡保留 Linux/Hyprland `不锁屏` 开关）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,142 项测试全部通过。
+- [x] `v0.15.96`（源码 `cef60198`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.97` Windows 及 `v0.15.96` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01596-parity.md`。
+
 ## 终端卡在备用画面、滚轮不动（fix/term-mouse-wheel，2026-12-01）
 
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
@@ -2519,3 +2550,19 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 没设机主时本机页显示「数据放的位置开机后读不到」：`owner: null` 应当当作未知
 
 Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13 与上面追加项全过、Windows/Linux 跟进项做完。然后才改 `SYSTEM_MODE=1`、`INSTALL_LEVEL=2`，随发版 session 发出。
+
+## 「语音识别」行：引擎和模型进度（feat/wx-status，叠在 feat/wx-official 上，2026-12-01）
+
+规格 `docs/superpowers/specs/2026-12-01-rapp-voice-engine-status-design.md`。全局设置语音组最上面一行写下一次按住说话用哪个引擎，下面一行写模型状态（未下载有「下载」、失败有「重试」、下载中有进度条）。macOS/iOS、安卓正式版和微信版、Linux 都接了；单测、flutter test、swift test、macOS wx 包、安卓正式 debug 包已过。
+
+- [x] 合并：用户 2026-12-01 决定和 feat/wx-official 一起合进 main（f063a759、aa37d9d7），不再等发版 session 先验收。
+- [ ] 实机 macOS：删掉数据目录 `local/wx-asr` 后重开 rApp，打开全局设置，看到「系统识别 / 微信模型未下载（约 98 MB）[下载]」；点下载后百分比和进度条走动，解压、加载后变「微信离线识别 / 微信模型已就绪」。
+- [ ] 实机 iOS（Duo）：蜂窝网络下点「下载」得到「只在 Wi-Fi 下下载」和「重试」；连上 Wi-Fi 点重试能下完。
+- [ ] 实机安卓微信版（平板）：没模型时引擎写「暂不可用」，点下载后有进度，加载完变「微信离线识别」；正式版写「系统识别」或「暂不可用 · 本机没有可用的中文语音识别」。
+- [ ] Linux：没 Whisper 模型时「下载」能下完，变「Whisper 本地识别 / Whisper 模型已就绪」。
+
+## Linux 0.15.99 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），合并对齐 `0.15.98`–`0.15.99`，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.99](https://github.com/wizlijun/rapp/releases/tag/v0.15.99) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.98`–`0.15.99`（`b7cacf40` 新装默认窗口启动 `startFullscreen: false`、`a5a6478a` 会话下拉中布局卡片与新建布局瓦片全宽对齐会话卡片、`88a5f8a9` Unix `rapp-term` 在全屏程序异常退出回到 shell 后连续两次前台探测自动关闭残留 alt screen 与鼠标上报并恢复滚轮翻历史）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-term` 全部单测与集成测试通过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,143 项测试全部一次通过。
+- [x] `v0.15.99`（源码 `1930f471`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.99` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01599-parity.md`。

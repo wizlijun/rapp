@@ -13,9 +13,11 @@ import FlutterMacOS
 /// `denied` / `unavailable` / `preparing`, or `cancelled` when a cancel, another start or an interruption overtook
 /// it while it set up), `stop` and `cancel`; this side sends `partial` / `final` {text} and `error` {code},
 /// `timing` {first_partial_ms, final_ms} (milliseconds, or null) just before each `final`, and `log` {line}.
+/// 全局设置's 「语音识别」 row calls `status` (the engine's map) and `download`; this side sends `status` {map}
+/// whenever it changes.
 /// Everything runs on the main thread except the audio tap, which only hands buffers to the recogniser. On iOS
 /// this plugin owns the app's AVAudioSession; macOS has no shared session, so it only owns its audio engine.
-/// The recogniser is the one `SpeechEngine` compiled in (SpeechEngine.swift); this file knows none by name.
+/// The recogniser is the `SpeechEngine` compiled in (SpeechEngine.swift); this file knows none by name.
 final class SpeechPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private let recognizer: SpeechEngine
@@ -81,6 +83,11 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
         "denied": recognizer.deniedText,
         "unavailable": recognizer.unavailableText,
       ])
+    case "status":
+      result(recognizer.status())
+    case "download":
+      recognizer.downloadModel()
+      result(nil)
     case "start":
       // Words to expect (the gateway's hotwords): names and products said often and heard wrong.
       let words = ((call.arguments as? [String: Any])?["hotwords"] as? [String])?.filter { !$0.isEmpty } ?? []
@@ -104,6 +111,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     generation += 1
     let gen = generation
     end()  // A second start cancels the first, silently: Dart has already moved on.
+    recognizer.pressed()
     switch access() {
     case .denied:
       return result("denied")
@@ -162,6 +170,11 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       "final_ms": Self.ms(from: run.stoppedAt, to: at),
     ])
     channel.invokeMethod("final", arguments: ["text": text])
+  }
+
+  /// The engine's status changed: 「语音识别」 follows it.
+  func statusChanged() {
+    channel.invokeMethod("status", arguments: recognizer.status())
   }
 
   /// A line for the app's log.

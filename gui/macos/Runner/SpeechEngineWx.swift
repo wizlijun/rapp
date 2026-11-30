@@ -1,14 +1,12 @@
 #if RAPP_SPEECH_WX
 import AVFoundation
 
-func makeSpeechEngine() -> SpeechEngine { SpeechEngineWx() }
-
-/// WeChat IME's offline model through rust/speech-wx (wx offline ASR design §5.3). The microphone is converted
-/// to 16 kHz mono 16-bit and handed to one serial queue, which pushes it, asks for partials after each push
-/// (the library paces them, §5.2) and decodes the final; nothing is recognised on the audio thread. The model
-/// lives in `<data root>/local/wx-asr` on this machine only and is loaded once, in the background, when Dart
-/// first asks `engine`. No model: starts reply `unavailable`; there is no fallback to the system recognisers.
-/// Hotwords are taken and not used: the model is plain CTC.
+/// WeChat IME's offline model through rust/speech-wx (wx offline ASR design §5.3), used by SpeechEngineAuto once
+/// the model is loaded (official design §4). The microphone is converted to 16 kHz mono 16-bit and handed to one
+/// serial queue, which pushes it, asks for partials after each push (the library paces them, §5.2) and decodes
+/// the final; nothing is recognised on the audio thread. The model lives in `<data root>/local/wx-asr` on this
+/// machine only; SpeechEngineAuto says when to load it (`load`). Hotwords are taken and not used: the model is
+/// plain CTC.
 final class SpeechEngineWx: SpeechEngine {
   weak var plugin: SpeechPlugin?
   let name = "wx"
@@ -16,7 +14,7 @@ final class SpeechEngineWx: SpeechEngine {
   let finalGrace: TimeInterval = 5
   let dartWait: TimeInterval = 5.1
   let deniedText = "需要麦克风权限"
-  var unavailableText: String { "没有找到离线语音模型，要放在 \(dir ?? "数据目录的 local/wx-asr")" }
+  let unavailableText = "没有离线语音模型"
 
   /// Everything that touches the library: loading, pushing, partials, finals and frees, in order.
   private let queue = DispatchQueue(label: "rapp.speech.wx", qos: .userInitiated)
@@ -26,11 +24,19 @@ final class SpeechEngineWx: SpeechEngine {
   /// Starts waiting for a load under way (main thread); nil = no load running.
   private var waiting: [(OpaquePointer?) -> Void]?
 
+  var isLoaded: Bool { model != nil }
+  var isLoading: Bool { waiting != nil }
+  /// Main thread, after each load: whether it worked.
+  var loadEnded: (Bool) -> Void = { _ in }
+
+  /// Only says where the model is: SpeechEngineAuto decides when it is read.
   func prepare(localDir: String?) {
     guard let localDir, dir == nil else { return }
     dir = (localDir as NSString).appendingPathComponent("wx-asr")
-    withModel { _ in }
   }
+
+  /// Reads the model in the background unless it is loaded or loading.
+  func load() { withModel { _ in } }
 
   /// The microphone is the plugin's; this engine needs nothing else.
   func access() -> SpeechAccess { .granted }
@@ -44,8 +50,9 @@ final class SpeechEngineWx: SpeechEngine {
     }
   }
 
-  /// Calls `use` on the main thread with the model, loading it first if needed (again after a failed load, so
-  /// files copied in later are found at the next press); nil when there is none.
+  /// Calls `use` on the main thread with the model, loading it first if needed; nil when there is none. Files
+  /// that are there and do not load never will: they are deleted, so the next press downloads them again (as on
+  /// Android).
   private func withModel(_ use: @escaping (OpaquePointer?) -> Void) {
     if let model { return use(model) }
     if waiting != nil {
@@ -61,16 +68,19 @@ final class SpeechEngineWx: SpeechEngine {
       let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
       let why = err.map { String(cString: $0) } ?? ""
       wx_string_free(err)
+      let dropped = loaded == nil && wx_supported() && FileManager.default.fileExists(atPath: dir)
+      if dropped { try? FileManager.default.removeItem(atPath: dir) }
       DispatchQueue.main.async {
         guard let self else { return wx_model_free(loaded) }
         if let loaded {
           self.model = loaded
           self.plugin?.log("voice wx: model loaded in \(ms)ms from \(dir)")
         } else {
-          self.plugin?.log("voice wx: no model in \(dir) (\(ms)ms): \(why)")
+          self.plugin?.log("voice wx: no model in \(dir) (\(ms)ms): \(why)\(dropped ? "; files deleted" : "")")
         }
         let waiters = self.waiting ?? []
         self.waiting = nil
+        self.loadEnded(loaded != nil)
         for use in waiters { use(loaded) }
       }
     }
@@ -128,7 +138,7 @@ final class SpeechEngineWx: SpeechEngine {
   }
 
   /// The library's string as a Swift one, freeing it; nil for NULL.
-  private static func take(_ s: UnsafeMutablePointer<CChar>?) -> String? {
+  static func take(_ s: UnsafeMutablePointer<CChar>?) -> String? {
     guard let s else { return nil }
     defer { wx_string_free(s) }
     return String(cString: s)

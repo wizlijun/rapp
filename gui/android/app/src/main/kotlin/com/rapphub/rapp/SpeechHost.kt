@@ -67,6 +67,8 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "available" -> available(result)
+            // 「语音识别」: the system's recogniser, found by the last `available`; no model to download here.
+            "status" -> result.success(mapOf("engine" to if (mode != null) "system" else "none"))
             "start" -> start(call, result)
             "stop" -> {
                 stop()
