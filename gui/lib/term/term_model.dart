@@ -212,13 +212,8 @@ class TermModel extends ChangeNotifier {
       if (alt) offset = 0;
       offset = offset.clamp(0, scrollMax).toDouble();
       if (offset == 0) _leave();
-    } else {
-      // Not reading (offset set from outside): the view follows the shift.
-      if (offset > 0) {
-        offset = (offset + d).clamp(0, scrollMax).toDouble();
-        if (changed) newOutput = true;
-      }
-      if (d > 0) onShift?.call(d);
+    } else if (d > 0) {
+      onShift?.call(d);
     }
     if (offset == 0) newOutput = false;
     notifyListeners();

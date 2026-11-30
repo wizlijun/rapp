@@ -377,6 +377,29 @@ void main() {
       expect(m.wantHistory()?.before, 5);
     });
 
+    test('an unknown line in view is asked for at its model index', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 20, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(3), hist: 20)); // indices 0..2
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 4, lines: hl(2, 'g'), hist: 20)); // 4..5; 3 unknown
+      m.scrollBy(5); // reading indices 2..4 in view
+      m.apply(scr(['c', 'd', 'e'], rev: 2, hist: 22, limit: 2000)); // d = 2
+      expect(m.lineAt(-4), isNull); // reading index 3
+      expect(m.wantHistory(), (before: 3 + 2, lines: 1));
+    });
+
+    test('prefetch counts the shift since entering', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 20, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(6), hist: 20));
+      m.scrollBy(1);
+      m.apply(scr(['c', 'd', 'e'], rev: 2, hist: 22, limit: 2000)); // d = 2: 8 cached, 8 < 1 + 2 + 2 * 3
+      expect(m.wantHistory(), (before: 8, lines: 500));
+    });
+
     test('back at the bottom shows the latest', () {
       final m = TermModel()..expect('%1');
       m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 10, limit: 2000));
@@ -488,6 +511,13 @@ void main() {
       expect(o.atEarliest, isFalse);
       m.scrollBy(5);
       expect(m.atEarliest, isTrue);
+      final k = TermModel()..expect('%1');
+      k.apply(scr(['s'], rev: 1, hist: 5, limit: 2000));
+      k.wantHistory();
+      k.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(3), hist: 5));
+      k.scrollBy(5);
+      expect(k.offset, 5.0);
+      expect(k.atEarliest, isFalse); // hist 已知，顶上那行还没取到
     });
   });
 }
