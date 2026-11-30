@@ -5804,6 +5804,33 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 「左右切开」/「上下切开」 on cell [n]: the new half takes the lowest free number, is empty and takes the focus.
+  void splitCell(int n, SplitDir dir) {
+    final m = _layout.split(n, dir);
+    if (m == null) return;
+    _focusCell(m);
+    notifyListeners();
+  }
+
+  /// 「和旁边合并」: cell [n] and the cell beside it in the split become one, which keeps the lower number and its
+  /// session (the other's stays open). The focus, when it was in either, goes there. A sibling that is itself split
+  /// is not merged with.
+  void mergeCell(int n) {
+    final l = _layout.loaded;
+    final sib = l == null ? null : siblingOf(l.root, n);
+    if (sib is! Cell) return;
+    final f = _layout.focus;
+    if (!_layout.merge(n)) return;
+    if (f == n || f == sib.n) _focusCell(math.min(n, sib.n));
+    notifyListeners();
+  }
+
+  /// A divider let go: the split at [path] keeps ratio [r] (held to 0.1–0.9).
+  void setLayoutRatio(List<int> path, double r) {
+    if (!_layout.setRatio(path, r)) return;
+    notifyListeners();
+  }
+
   CellRef _cellRef(String key) {
     final i = key.indexOf('/');
     final device = i < 0 ? key : key.substring(0, i), bundle = i < 0 ? '' : key.substring(i + 1);

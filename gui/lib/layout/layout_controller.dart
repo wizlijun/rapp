@@ -160,6 +160,44 @@ class LayoutControl {
     return true;
   }
 
+  /// Cuts cell [n] of the loaded layout in two; returns the new cell's number, null when nothing changed (no such
+  /// cell, or already [maxCells]).
+  int? split(int n, SplitDir dir) {
+    final l = loaded;
+    if (l == null) return null;
+    final before = {for (final c in cellsOf(l.root)) c.n};
+    final after = l.split(n, dir, now());
+    if (identical(after, l)) return null;
+    _replace(after);
+    return cellsOf(after.root).firstWhere((c) => !before.contains(c.n)).n;
+  }
+
+  /// Merges cell [n] of the loaded layout with its sibling; false when nothing changed.
+  bool merge(int n) {
+    final l = loaded;
+    if (l == null) return false;
+    final after = l.merge(n, now());
+    if (identical(after, l)) return false;
+    _replace(after);
+    return true;
+  }
+
+  /// Sets the ratio of the split at [path] in the loaded layout; false when there is none there.
+  bool setRatio(List<int> path, double r) {
+    final l = loaded;
+    if (l == null) return false;
+    final after = l.setRatio(path, r, now());
+    if (identical(after, l)) return false;
+    _replace(after);
+    return true;
+  }
+
+  void _replace(Layout l) {
+    final i = panes.layouts.indexWhere((x) => x.id == l.id);
+    panes.layouts[i] = l;
+    _savePanes();
+  }
+
   void _saveView() {
     _viewTimer?.cancel();
     _viewTimer = Timer(saveDelay, _writeView);

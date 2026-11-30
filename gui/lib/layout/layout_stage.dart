@@ -1,9 +1,11 @@
 // The stage while a layout is loaded (design §6.3–§6.6, D14/D16/D23): one cell per number, each with a thin title
 // strip over its session's body. The focus cell has the accent frame; the others are dimmed, and their first press
-// only moves the focus. Narrow, or zoomed, only the focus cell is drawn, over the whole stage.
+// only moves the focus. Narrow, or zoomed, only the focus cell is drawn, over the whole stage. The grid's dividers drag
+// (§6.8): live while held, stored when let go.
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/material.dart' hide Split;
 
 import '../embed/geometry.dart' show contentSize;
 import '../term/term_id.dart';
@@ -15,11 +17,12 @@ import '../ui/main_state.dart';
 import '../ui/stage.dart' show keyboardLift, stageOverlays;
 import '../ui/tokens.dart';
 import 'cell_body.dart';
+import 'cell_menu.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
 import 'session_picker.dart';
 
-class LayoutStage extends StatelessWidget {
+class LayoutStage extends StatefulWidget {
   /// [onReopen] is 「重开」 on a cell whose terminal ended; null: the button shows, disabled.
   const LayoutStage(this.state, {super.key, this.onReopen, this.fullscreen = false});
   final MainState state;
@@ -29,31 +32,60 @@ class LayoutStage extends StatelessWidget {
   final bool fullscreen;
 
   @override
+  State<LayoutStage> createState() => _LayoutStageState();
+}
+
+class _LayoutStageState extends State<LayoutStage> {
+  /// The divider being dragged and where it is: drawn, not stored until it is let go.
+  ({List<int> path, double ratio})? _drag;
+
+  MainState get state => widget.state;
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: state,
         builder: (context, _) {
           final l = state.loadedLayout;
           if (l == null) return const SizedBox.shrink();
+          final drag = _drag;
+          final root = drag == null ? l.root : l.setRatio(drag.path, drag.ratio, l.shapeAt).root;
           return LayoutBuilder(builder: (context, c) {
             final size = c.biggest;
             final focus = state.focusCell;
             final one = state.layoutZoom || narrowStage(size);
-            final rects = one ? {focus: Offset.zero & size} : cellRects(l.root, size);
+            final rects = one ? {focus: Offset.zero & size} : cellRects(root, size);
             // The input dock, offline bar, lock banner and host notice stand over the whole stage, as on the single
             // stage, for the focus cell's session (currentKey); none of them changes a cell's size.
-            final view = CellBody.resolve(context, state, state.currentKey, fullscreen: fullscreen);
+            final view = CellBody.resolve(context, state, state.currentKey, fullscreen: widget.fullscreen);
             final overlays = stageOverlays(context,
                 state: state, rec: view.rec, rs: view.rs, term: view.term, picture: view.picture, full: view.full,
-                keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen));
+                keyboard: keyboardLift(MediaQuery.of(context), fullscreen: widget.fullscreen));
             return Stack(children: [
-              for (final cell in cellsOf(l.root))
+              for (final cell in cellsOf(root))
                 if (rects[cell.n] case final r?)
                   Positioned.fromRect(
                     key: ValueKey(cell.n),
                     // A stage smaller than the gaps gives negative sides.
                     rect: Rect.fromLTWH(r.left, r.top, math.max(0, r.width), math.max(0, r.height)),
                     child: _CellView(
-                        state: state, cell: cell, focused: cell.n == focus, framed: !one, onReopen: onReopen),
+                        state: state, cell: cell, focused: cell.n == focus, framed: !one, onReopen: widget.onReopen),
+                  ),
+              // Only the grid has dividers: one cell alone on the stage has none to drag.
+              if (!one)
+                for (final d in dividers(root, size))
+                  Positioned.fromRect(
+                    key: ValueKey(('divider', d.path.join('-'))),
+                    rect: d.hit,
+                    child: _DividerHandle(
+                      divider: d,
+                      ratio: _ratioAt(root, d.path),
+                      onDrag: (r) => setState(() => _drag = (path: d.path, ratio: r)),
+                      onDone: (r) {
+                        state.setLayoutRatio(d.path, r);
+                        setState(() => _drag = null);
+                      },
+                      onCancel: () => setState(() => _drag = null),
+                    ),
                   ),
               // §6.5: zoomed, the layout in small in a corner, clear of the cell's title strip.
               if (state.layoutZoom && size.width >= 4 * _mapWidth && size.height >= 2 * _strip + _mapWidth)
@@ -67,6 +99,75 @@ class LayoutStage extends StatelessWidget {
           });
         },
       );
+}
+
+/// The ratio of the split at [path] (as [Layout.setRatio] takes it).
+double _ratioAt(LayoutNode root, List<int> path) {
+  var x = root;
+  for (final p in path) {
+    if (x is! Split) break;
+    x = p == 0 ? x.a : x.b;
+  }
+  return x is Split ? x.ratio : .5;
+}
+
+/// A divider's touch strip: a drag moves it (each move to [onDrag], the last to [onDone], held to 0.1–0.9; a drag
+/// the system takes away to [onCancel]); a double tap or double click puts it back in the middle.
+class _DividerHandle extends StatefulWidget {
+  const _DividerHandle(
+      {required this.divider, required this.ratio, required this.onDrag, required this.onDone, required this.onCancel});
+  final LayoutDivider divider;
+  final double ratio;
+  final ValueChanged<double> onDrag, onDone;
+  final VoidCallback onCancel;
+
+  @override
+  State<_DividerHandle> createState() => _DividerHandleState();
+}
+
+class _DividerHandleState extends State<_DividerHandle> {
+  double _from = .5, _moved = 0;
+
+  bool get _row => widget.divider.dir == SplitDir.row;
+
+  double get _ratio {
+    final box = widget.divider.box;
+    final length = _row ? box.width : box.height;
+    return length <= 0 ? _from : (_from + _moved / length).clamp(.1, .9).toDouble();
+  }
+
+  void _start(DragStartDetails _) {
+    _from = widget.ratio;
+    _moved = 0;
+  }
+
+  void _update(DragUpdateDetails d) {
+    _moved += d.primaryDelta ?? 0;
+    widget.onDrag(_ratio);
+  }
+
+  void _end(DragEndDetails _) => widget.onDone(_ratio);
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: _row ? SystemMouseCursors.resizeColumn : SystemMouseCursors.resizeRow,
+      child: GestureDetector(
+        key: Key('divider-${widget.divider.path.isEmpty ? 'root' : widget.divider.path.join('-')}'),
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onDoubleTap: () => widget.onDone(.5),
+        onHorizontalDragStart: _row ? _start : null,
+        onHorizontalDragUpdate: _row ? _update : null,
+        onHorizontalDragEnd: _row ? _end : null,
+        onHorizontalDragCancel: _row ? widget.onCancel : null,
+        onVerticalDragStart: _row ? null : _start,
+        onVerticalDragUpdate: _row ? null : _update,
+        onVerticalDragEnd: _row ? null : _end,
+        onVerticalDragCancel: _row ? null : widget.onCancel,
+      ),
+    );
+  }
 }
 
 /// The title strip's height; a cell too small for it and some body shows the body alone.
@@ -173,7 +274,7 @@ class _CellView extends StatelessWidget {
         final strip = c.maxWidth >= 80 && c.maxHeight >= 2 * _strip;
         final box = Size(c.maxWidth, math.max(0, c.maxHeight - (strip ? _strip : 0)));
         return Column(children: [
-          if (strip) _TitleStrip(state: state, cell: cell, focused: focused, onWake: _wake),
+          if (strip) _TitleStrip(state: state, cell: cell, focused: focused, edit: framed, onWake: _wake),
           Expanded(child: _body(context, box)),
         ]);
       }),
@@ -260,26 +361,17 @@ double? _scaleOf(BuildContext context, MainState s, String key, Size box) {
 }
 
 class _TitleStrip extends StatelessWidget {
-  const _TitleStrip({required this.state, required this.cell, required this.focused, required this.onWake});
+  const _TitleStrip(
+      {required this.state, required this.cell, required this.focused, required this.edit, required this.onWake});
   final MainState state;
   final Cell cell;
   final bool focused;
+
+  /// ⋯ has the split and merge items: the grid is on show.
+  final bool edit;
   final VoidCallback onWake;
 
   int get n => cell.n;
-
-  Future<void> _menu(BuildContext context, Offset at) async {
-    final pick = await showRappMenu<String>(
-      context,
-      position: menuAt(context, at),
-      items: [
-        const RappMenuItem(key: Key('cell-swap'), value: 'swap', label: '换一个'),
-        RappMenuItem(key: const Key('cell-clear'), value: 'clear', label: '清空', enabled: cell.ref != null),
-      ],
-    );
-    if (pick == 'clear') state.clearCell(n);
-    if (pick == 'swap' && context.mounted) await pickIntoCell(context, state, n);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -320,7 +412,7 @@ class _TitleStrip extends StatelessWidget {
             child: GestureDetector(
               key: const Key('cell-more'),
               behavior: HitTestBehavior.opaque,
-              onTapUp: (d) => _menu(context, d.globalPosition),
+              onTapUp: (d) => showCellMenu(context, state, n, d.globalPosition, edit: edit),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: ExcludeSemantics(child: Text('⋯', style: TextStyle(color: t.muted))),
