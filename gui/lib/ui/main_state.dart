@@ -1514,6 +1514,18 @@ class MainState extends ChangeNotifier {
     if (currentRecord?.frozen != true) currentRemote?.policy.stage(s);
   }
 
+  /// What each layout cell reported as its size, by session key. Only the focus cell's size ever reaches a
+  /// resize policy (D13); the others wait here for their turn at the focus.
+  final Map<String, Size> _cellSizes = {};
+
+  /// The cell holding [key] is [s] big now. Remembered; given to the resize policy only when [key] is current.
+  void cellSize(String key, Size s) {
+    _cellSizes[key] = s;
+    if (key != currentKey) return;
+    _lastStage = s;
+    if (currentRecord?.frozen != true) currentRemote?.policy.stage(s);
+  }
+
   /// A tab was picked on the current session.
   void selectWindow(int id) {
     currentRemote?.selectWindow(id);
@@ -1555,7 +1567,7 @@ class MainState extends ChangeNotifier {
     }
     if (!identical(rs, _syncedRs)) {
       _syncedRs = rs;
-      final s = _lastStage;
+      final s = _cellSizes[currentKey] ?? _lastStage;
       if (s != null) rs.policy.stage(s);
     }
     // Detached, the stage is not A's window: nothing is judged until it is back (then at once).
@@ -1572,7 +1584,29 @@ class MainState extends ChangeNotifier {
 
   /// Under 「智能」 A is asked for the focus region: not for a desktop session, and not for an app
   /// whose profile turned the focus pane off.
-  bool _wantsFocus(RemoteSession rs, SessionRecord r) => rs.choice.smart && !isDesktopApp(r.app) && rs.profile.focusPane;
+  /// In a layout only the focus cell asks (D17).
+  bool _wantsFocus(RemoteSession rs, SessionRecord r) =>
+      rs.choice.smart && !isDesktopApp(r.app) && rs.profile.focusPane && (_layout.loaded == null || tierOf(r.key) == CellTier.focus);
+
+  /// The record whose picture is on the stage now; null when none is (overview, logs, hidden window, phone home).
+  SessionRecord? get _onStageRecord =>
+      overview || logs || !_mainVisible || (phoneForm && !phoneInSession) ? null : currentRecord;
+
+  /// How [key] shows (D17). Without a layout: the current session is [CellTier.focus], the rest hidden. With
+  /// one: the current session (the focus cell, or the peek) is focus; while a peek or the zoom covers the
+  /// stage the other cells are hidden; else the other cells are visible; a session in no cell is hidden.
+  /// A detached session is judged by its own window.
+  CellTier tierOf(String key) {
+    final r = _records[key];
+    if (r == null) return CellTier.hidden;
+    final rs = r.sid == null ? null : remote[r.sid];
+    if (rs != null && rs.detached) return rs.windowVisible ? CellTier.focus : CellTier.hidden;
+    final onStage = _onStageRecord;
+    if (onStage == null) return CellTier.hidden;
+    if (identical(r, onStage)) return CellTier.focus;
+    if (_layout.loaded == null || _layout.peekKey != null || _layout.view.zoom) return CellTier.hidden;
+    return _layout.keys.contains(key) ? CellTier.visible : CellTier.hidden;
+  }
 
   /// Whether the main window can be seen: false when it is minimized, hidden, fully covered or on
   /// another Space (macOS), or minimized (Linux). Its stage session then pauses too.
@@ -1592,15 +1626,16 @@ class MainState extends ChangeNotifier {
     if (p == null) return;
     _sentFps.removeWhere((sid, _) => !remote.containsKey(sid));
     // In overview no picture is on stage: every session runs at its off-stage rate (C4).
-    final onStage = overview || logs || !_mainVisible || (phoneForm && !phoneInSession) ? null : currentRecord;
     for (final rs in remote.values) {
       final last = _sentFps[rs.sid];
       if (last == null) continue; // not started yet: its start carries the rate
       final r = _recordOfSid(rs.sid);
       if (r == null || !_reachable(r)) continue; // a dead sid never reaches the runner (R12)
+      final tier = tierOf(r.key);
       final c = rs.choice;
-      final shown = rs.detached ? rs.windowVisible : onStage != null && identical(r, onStage);
-      final fps = effectiveFps(c, shown: shown, sawFrame: rs.sawFrame);
+      final sent = cellChoice(c, tier);
+      final fps = effectiveFps(c, shown: tier != CellTier.hidden, sawFrame: rs.sawFrame,
+          cap: tier == CellTier.visible ? visibleCellFps : null);
       // Pinned when the global traffic preference pins it. For a non-desktop session a
       // manual pick is only a ceiling (not a pin); desktop screens, however, share a
       // manual choice across siblings, so there a manual pin does pin the stream.
@@ -1608,10 +1643,10 @@ class MainState extends ChangeNotifier {
       final pin = !c.smart && (_pinned || (isDesktopApp(r.app) && rs.streamPinned));
       final focus = _wantsFocus(rs, r);
       rs.focusWanted = focus;
-      final now = (c.mode, fps, c.density, pin, focus);
+      final now = (sent.mode, fps, sent.density, pin, focus);
       if (now == last) continue;
       _sentFps[rs.sid] = now;
-      portOf(rs.sid)!.setStream(rs.sid, c.mode, fps, c.density, pinned: pin, focus: focus);
+      portOf(rs.sid)!.setStream(rs.sid, sent.mode, fps, sent.density, pinned: pin, focus: focus);
     }
   }
 
