@@ -73,11 +73,15 @@ mod hand_impl {
         let mut delay = opts.backoff_first;
         loop {
             match UnixStream::connect(sock).await {
-                Ok(s) => match session(s, host_exe, &opts).await {
-                    Ok(true) => delay = opts.backoff_first,
-                    Ok(false) => {}
-                    Err(e) => eprintln!("rapp-daemon hand: {e:#}"),
-                },
+                Ok(s) => {
+                    let (registered, res) = session(s, host_exe, &opts).await;
+                    if registered {
+                        delay = opts.backoff_first;
+                    }
+                    if let Err(e) = res {
+                        eprintln!("rapp-daemon hand: {e:#}");
+                    }
+                }
                 Err(e) => eprintln!("rapp-daemon hand: connect: {e}"),
             }
             tokio::time::sleep(delay).await;
@@ -121,15 +125,24 @@ mod hand_impl {
         }
     }
 
-    type Kills = Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>;
+    /// Every child that has not been reaped yet; the sender is taken when a kill is requested.
+    /// An entry lives until its task has reaped the child, so `len()` is the live count.
+    type Kills = Arc<Mutex<HashMap<u64, Option<oneshot::Sender<()>>>>>;
 
-    /// Returns whether registration succeeded. Children are all dead when this returns.
-    async fn session(s: UnixStream, host_exe: &Path, opts: &HandOpts) -> anyhow::Result<bool> {
+    /// Returns whether registration succeeded, and how the session ended. Children are all dead
+    /// when this returns.
+    async fn session(
+        s: UnixStream,
+        host_exe: &Path,
+        opts: &HandOpts,
+    ) -> (bool, anyhow::Result<()>) {
         let conn = Arc::new(Conn {
             s,
             write_lock: tokio::sync::Mutex::new(()),
         });
-        conn.send(&encode_line(&Request::RegisterHand), &[]).await?;
+        if let Err(e) = conn.send(&encode_line(&Request::RegisterHand), &[]).await {
+            return (false, Err(e.into()));
+        }
         let kills: Kills = Arc::new(Mutex::new(HashMap::new()));
         let mut tasks: JoinSet<()> = JoinSet::new();
         let mut registered = false;
@@ -146,11 +159,13 @@ mod hand_impl {
         .await;
         // Connection lost: the daemon has told the requesters `exited null`, so nothing we
         // started may outlive it.
-        for (_, k) in kills.lock().unwrap().drain() {
-            let _ = k.send(());
+        for k in kills.lock().unwrap().values_mut() {
+            if let Some(k) = k.take() {
+                let _ = k.send(());
+            }
         }
         while tasks.join_next().await.is_some() {}
-        res.map(|()| registered)
+        (registered, res)
     }
 
     async fn read_loop(
@@ -187,7 +202,7 @@ mod hand_impl {
                         .unwrap_or_default();
                     start(conn, host_exe, opts, kills, tasks, id, args).await?;
                 } else if let Some(id) = v["kill"].as_u64() {
-                    if let Some(k) = kills.lock().unwrap().remove(&id) {
+                    if let Some(k) = kills.lock().unwrap().get_mut(&id).and_then(Option::take) {
                         let _ = k.send(());
                     }
                 }
@@ -225,8 +240,18 @@ mod hand_impl {
         args: Vec<String>,
     ) -> anyhow::Result<()> {
         let fail = |msg: String| encode_line(&json!({"spawned": id, "error": msg}));
-        if kills.lock().unwrap().len() >= SPAWN_HOST_CONCURRENCY {
-            conn.send(&fail("too many".into()), &[]).await?;
+        let refuse = {
+            let live = kills.lock().unwrap();
+            if live.contains_key(&id) {
+                Some("duplicate id")
+            } else if live.len() >= SPAWN_HOST_CONCURRENCY {
+                Some("too many")
+            } else {
+                None
+            }
+        };
+        if let Some(why) = refuse {
+            conn.send(&fail(why.into()), &[]).await?;
             return Ok(());
         }
         let spawned = Command::new(host_exe)
@@ -243,7 +268,12 @@ mod hand_impl {
                 return Ok(());
             }
         };
-        let pid = child.id().unwrap_or(0);
+        let Some(pid) = child.id().filter(|p| *p > 0) else {
+            // Already gone: nothing to signal, nothing to hand over.
+            let _ = child.wait().await;
+            conn.send(&fail("spawn failed: no pid".into()), &[]).await?;
+            return Ok(());
+        };
         let fds = (|| -> std::io::Result<[OwnedFd; 3]> {
             let missing = || std::io::Error::other("missing pipe");
             Ok([
@@ -272,12 +302,13 @@ mod hand_impl {
         }
         eprintln!("rapp-daemon hand: spawn {id} pid {pid}");
         let (ktx, krx) = oneshot::channel();
-        kills.lock().unwrap().insert(id, ktx);
+        kills.lock().unwrap().insert(id, Some(ktx));
         let (conn, kills, grace) = (conn.clone(), kills.clone(), opts.kill_grace);
         tasks.spawn(async move {
             let status = tokio::select! {
                 s = child.wait() => s,
-                _ = krx => {
+                // A dropped sender means "no kill", not a kill.
+                _ = async { if krx.await.is_err() { std::future::pending::<()>().await } } => {
                     // SAFETY: plain signal to our own, not yet reaped, child.
                     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
                     match tokio::time::timeout(grace, child.wait()).await {
