@@ -2,6 +2,30 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/SHA256SUMS",
+        "name": "SHA256SUMS",
+        "size": 196
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/rapp-0.15.97-windows-x64-setup.exe",
+        "name": "rapp-0.15.97-windows-x64-setup.exe",
+        "size": 21984488
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/rapp-0.15.97-windows-x64.zip",
+        "name": "rapp-0.15.97-windows-x64.zip",
+        "size": 30863066
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.97",
+    "prerelease": false,
+    "published_at": "2026-11-30T16:15:57Z",
+    "tag_name": "v0.15.97"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.96/latest.json",
         "name": "latest.json",
         "size": 1032
@@ -17,9 +41,24 @@
         "size": 27268555
       },
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.96/rapp-0.15.96-omarchy-x86_64-SHA256SUMS",
+        "name": "rapp-0.15.96-omarchy-x86_64-SHA256SUMS",
+        "size": 209
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.96/rapp-0.15.96-omarchy-x86_64.tar.gz",
+        "name": "rapp-0.15.96-omarchy-x86_64.tar.gz",
+        "size": 28918925
+      },
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.96/rapp-0.15.96.pkg",
         "name": "rapp-0.15.96.pkg",
         "size": 27249884
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.96/rapp-omarchy-0.15.96-1-x86_64.pkg.tar.zst",
+        "name": "rapp-omarchy-0.15.96-1-x86_64.pkg.tar.zst",
+        "size": 27428936
       }
     ],
     "draft": false,
