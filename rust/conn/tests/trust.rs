@@ -13,7 +13,7 @@ const PW: &str = "pw";
 
 /// A's door: password `PW`, no stall on a miss.
 fn door(tries: &Tries) -> Door<'_> {
-    Door { password: PW, tries, wrong_delay: Duration::ZERO }
+    Door { password: PW, tries, wrong_delay: Duration::ZERO, generation: 0 }
 }
 
 struct Rig {
@@ -236,6 +236,45 @@ mod password {
         let e = run(&mut r, None, Some("pw"), &key, &paired).await.err().unwrap();
         assert_eq!(e.to_string(), "not trusted");
         assert!(!paired.contains(&r.b.fp));
+    }
+
+    /// The password was checked as it stood when the door was made, but the list has been cleared
+    /// since (the password changed): the right old password adds nothing.
+    #[tokio::test]
+    async fn password_checked_before_a_clear_adds_nothing() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let tries = Tries::new();
+        let stale = Door { generation: paired.generation(), ..door(&tries) };
+        paired.clear().unwrap();
+        send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
+        let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &stale).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    /// The miss that locks the door says so to A (once); B sees the same `bad password`.
+    #[tokio::test]
+    async fn the_locking_miss_is_told_apart() {
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let tries = Tries::new();
+        let mut locks = 0;
+        for _ in 0..rapp_conn::TRY_MAX + 2 {
+            let mut r = rig().await;
+            send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some("nope")).await.unwrap();
+            let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&tries)).await.err().unwrap();
+            assert_eq!(e.to_string(), "bad password");
+            locks += usize::from(e.is::<rapp_conn::LockStarted>());
+            let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+            assert_eq!(e.to_string(), "bad password");
+        }
+        assert_eq!(locks, 1);
     }
 
     #[tokio::test]

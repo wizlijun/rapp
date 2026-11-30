@@ -359,7 +359,7 @@ fn fails_after_hello(id: String, key: rapp_wire::Key) -> (std::net::SocketAddr, 
             let mut pipe: Pipe = Box::new(rapp_net::quic::bi(pair));
             let facts = rapp_conn::quic_facts(&conn, &me.fp, rapp_conn::Role::Server).unwrap();
             let hello = rapp_conn::Me { id: &id, name: "fake-a", key: Some(&key) };
-            rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO }).await.unwrap();
+            rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO, generation: 0 }).await.unwrap();
             assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "ping");
             rapp_net::line::write_json(&mut pipe, &json!({"ok": true})).await.unwrap();
             pipe.shutdown().await.unwrap();
@@ -1656,7 +1656,7 @@ impl FakeA {
         let home = tempfile::tempdir().unwrap();
         let hello = rapp_conn::Me { id: &self.id, name: "fake-a", key: Some(&self.key) };
         let paired = rapp_conn::Paired::broken(home.path());
-        rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO }).await.unwrap();
+        rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO, generation: 0 }).await.unwrap();
         assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "mux");
         pipe
     }

@@ -255,7 +255,9 @@ fn update(state: &State, f: impl FnOnce(&mut crate::config::Config)) -> Value {
 /// A new device password (device-password spec §5.3): the devices that logged in with the old
 /// one are forgotten and every device connection ends. The same password again changes nothing.
 fn set_password(state: &State, password: &str) -> Value {
-    {
+    // The list is cleared under the config lock that `greet` reads the password under, so a hello
+    // checked against the old password finds the list's generation moved on and adds nothing.
+    let (cleared, unwritten) = {
         let mut cfg = state.cfg.lock().unwrap();
         if cfg.password == password {
             return ok(json!({}));
@@ -265,19 +267,20 @@ fn set_password(state: &State, password: &str) -> Value {
             cfg.password = old;
             return err(&format!("save config: {e:#}"));
         }
-    }
-    let cleared = state.paired.list().len();
-    let cleared = match state.paired.clear() {
-        Ok(()) => cleared,
-        Err(e) => {
-            state.log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
-            0
-        }
+        let cleared = state.paired.list().len();
+        // Forgotten in memory either way; only the file may keep the old list.
+        (cleared, state.paired.clear().err())
     };
+    if let Some(e) = &unwritten {
+        state.log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
+    }
     let closed = state.conns.close_all();
     state.log.event(Lvl::Info, "password_changed", json!({"closed": closed, "cleared": cleared}));
     state.notify();
-    ok(json!({}))
+    match unwritten {
+        None => ok(json!({})),
+        Some(_) => err("password saved, but the list of logged-in devices could not be cleared on disk"),
+    }
 }
 
 /// `host:port` with a numeric port 1-65535; no resolution here.

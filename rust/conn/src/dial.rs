@@ -804,7 +804,7 @@ mod tests {
 
     /// A fake device's door: its list stands broken, so B's key alone lets it in.
     fn door(tries: &Tries) -> Door<'_> {
-        Door { password: "", tries, wrong_delay: Duration::ZERO }
+        Door { password: "", tries, wrong_delay: Duration::ZERO, generation: 0 }
     }
     use rapp_net::line::ok;
     use rapp_wire::tls::device_server_config;

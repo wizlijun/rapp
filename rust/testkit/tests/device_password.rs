@@ -230,6 +230,24 @@ async fn password_change_kicks_and_clears() {
     assert_eq!(r["ok"], true, "{r}");
 }
 
+/// `paired.json` cannot be written: the change still forgets every device and kicks it, and says
+/// the list on disk was left behind.
+#[tokio::test]
+async fn password_change_with_an_unwritable_list_still_kicks() {
+    let (a, key) = keyed_service().await;
+    let (_bd, b) = device();
+    let conn = logged_in(&a, &b, &key).await;
+    // The temporary file the write needs is a directory, so writing `[]` fails.
+    std::fs::create_dir(a.home.path().join("paired.tmp")).unwrap();
+    let r = set_password(&a, NEW_PASSWORD).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["error"].as_str().unwrap().starts_with("password saved"), "{r}");
+    assert!(closed_reason(&conn).await.contains("password changed"));
+    let e = ask2(&a, &b, &key, None, json!({"op":"list_apps"})).await.unwrap_err();
+    assert!(e.to_string().contains("password required"), "{e:#}");
+    assert_eq!(events(a.home.path(), "paired_error").len(), 1);
+}
+
 #[tokio::test]
 async fn password_change_ends_relayed_channel() {
     let rig = RelayRig::start().await;
@@ -284,6 +302,46 @@ async fn lockout_spares_paired_devices() {
     let r = ask2(&a, &b, &key, None, json!({"op":"list_apps"})).await.unwrap();
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(paired_fps(a.home.path()), [b.fp.to_string()]);
+    // One Warn for the lock, not one per refused try.
+    let locked = events(a.home.path(), "password_locked");
+    assert_eq!(locked.len(), 1, "{locked:?}");
+    assert_eq!((&locked[0]["lvl"], &locked[0]["fp"]), (&json!("warn"), &json!(c.fp.to_string())), "{locked:?}");
+}
+
+/// A hello begun before the password changes and finished after it, carrying the old password:
+/// A must not let it in on the password it read at the start, nor keep the connection.
+#[tokio::test]
+async fn hello_held_open_across_a_password_change_is_refused() {
+    use tokio::io::AsyncReadExt;
+    let (a, key) = keyed_service().await;
+    let (_bd, b) = device();
+    let conn = dial2(a_addr(&a.svc), &b).await;
+    let facts = rapp_conn::quic_facts(&conn, &b.fp, rapp_conn::Role::Client).unwrap();
+    // The hello as B would write it, with the old password, split so A has started on it.
+    let (x, mut y) = tokio::io::duplex(64 * 1024);
+    let mut sink: rapp_conn::Pipe = Box::new(x);
+    rapp_conn::send_hello_with(&mut sink, &facts, &rapp_conn::Me { id: "", name: "test-b", key: Some(&key) }, Some(PASSWORD)).await.unwrap();
+    drop(sink);
+    let mut hello = Vec::new();
+    y.read_to_end(&mut hello).await.unwrap();
+    let (mut send, recv) = conn.open_bi().await.unwrap();
+    send.write_all(&hello[..1]).await.unwrap();
+    // A accepts the stream and reads its settings while the rest of the hello is still on its way.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(set_password(&a, NEW_PASSWORD).await["ok"], true);
+    send.write_all(&hello[1..]).await.unwrap();
+    send.write_all(b"{\"op\":\"list_apps\"}\n").await.unwrap();
+    let mut pipe: rapp_conn::Pipe = Box::new(rapp_net::quic::bi((send, recv)));
+    let welcome = tokio::time::timeout(WAIT, rapp_conn::read_welcome(&mut pipe, &facts, Some(&key), &a.id, None)).await.unwrap();
+    if welcome.is_ok() {
+        // Let in on the hello: the connection must still be cut, and the request not served.
+        let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap();
+        assert!(r.is_err() || r.as_ref().unwrap()["ok"] != true, "served after the change: {r:?}");
+    }
+    let _ = tokio::time::timeout(WAIT, conn.closed()).await.expect("A closes the connection");
+    assert!(paired_fps(a.home.path()).is_empty(), "{:?}", paired_fps(a.home.path()));
+    let e = ask2(&a, &b, &key, None, json!({"op":"ping"})).await.unwrap_err();
+    assert!(e.to_string().contains("password required"), "{e:#}");
 }
 
 #[tokio::test]

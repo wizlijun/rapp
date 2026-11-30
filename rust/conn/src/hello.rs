@@ -82,12 +82,28 @@ pub async fn read_welcome<R: AsyncRead + Unpin>(
     })
 }
 
-/// What A needs to check a password: the password, the guess limiter, and how long to stall a miss.
+/// What A needs to check a password: the password, the guess limiter, how long to stall a miss,
+/// and the `Paired::generation` read together with the password (a login is added only while
+/// the list has not been cleared since, so a password changed meanwhile lets nobody in).
 pub struct Door<'a> {
     pub password: &'a str,
     pub tries: &'a Tries,
     pub wrong_delay: Duration,
+    pub generation: u64,
 }
+
+/// The `bad password` refusal given by the miss that locked the door; `downcast_ref` tells the
+/// caller to log the lock. Its text is the same `bad password` B is sent.
+#[derive(Debug)]
+pub struct LockStarted;
+
+impl std::fmt::Display for LockStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("bad password")
+    }
+}
+
+impl std::error::Error for LockStarted {}
 
 /// A reads B's hello and answers; a device not yet paired must also give the password.
 /// On failure it has already replied with the same text as the error.
@@ -113,11 +129,21 @@ pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired,
                 Some(p) if !p.is_empty() => p,
                 _ => return refuse(s, "password required").await,
             };
-            if door.tries.judge(given, door.password, Instant::now()) == Pass::Wrong {
-                tokio::time::sleep(door.wrong_delay).await;
+            match door.tries.judge(given, door.password, Instant::now()) {
+                Pass::Ok => {}
+                miss => {
+                    tokio::time::sleep(door.wrong_delay).await;
+                    let _ = write_json(s, &err("bad password")).await;
+                    if miss == Pass::Locked {
+                        return Err(LockStarted.into());
+                    }
+                    bail!("bad password");
+                }
+            }
+            // The password checked may be one changed since: then it no longer opens the door.
+            if !paired.add_since(&f.peer, &name, door.generation)? {
                 return refuse(s, "bad password").await;
             }
-            paired.add(&f.peer, &name)?;
             (newly, logged_in) = (true, true);
         }
     }

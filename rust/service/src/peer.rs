@@ -10,7 +10,7 @@ use rapp_net::crypto::ct_eq;
 use rapp_net::line::{err, ok, read_json, write_json};
 use rapp_net::log::{clean_name, Lvl};
 use rapp_net::msg::Op;
-use rapp_conn::{hello_server, quic_facts, Door, Facts, Me, Pipe, Role};
+use rapp_conn::{hello_server, quic_facts, Door, Facts, LockStarted, Me, Pipe, Role};
 use rapp_net::quic::{bi, splice_metered, Meter};
 use rapp_wire::tls::{alpn, ALPN_DEVICE};
 use rapp_wire::Key;
@@ -42,6 +42,8 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
     let remote = conn.remote_address();
     let private = is_private(remote.ip());
     let mut peer = Peer { addr: remote.to_string(), name: None, path: if private { "lan" } else { "direct" }, fp: None };
+    // Registered before any check, so a password change while B is still saying hello closes it.
+    state.conns.add_quic(&conn);
     if alpn(&conn).as_deref() == Some(ALPN_DEVICE) {
         return serve_device(state, conn, peer).await;
     }
@@ -62,7 +64,6 @@ async fn serve_conn(state: Arc<State>, conn: Connection) {
         conn.close(1u32.into(), b"auth failed");
         return;
     }
-    state.conns.add_quic(&conn);
     while let Ok(pair) = conn.accept_bi().await {
         let (state, peer) = (state.clone(), peer.clone());
         tokio::spawn(async move {
@@ -108,7 +109,6 @@ async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
             return;
         }
     };
-    state.conns.add_quic(&conn);
     let serve = |pipe: Pipe, state: Arc<State>, peer: Peer, conn: Connection| {
         tokio::spawn(async move {
             // A stream cut off by the connection closing is not worth a line.
@@ -129,14 +129,25 @@ async fn serve_device(state: Arc<State>, conn: Connection, mut peer: Peer) {
 /// prove the key and give the device password (spec §5.1). Sets `peer.name` and logs the `trust`
 /// line; on failure `hello_server` has already replied why.
 pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &mut Peer) -> Result<()> {
-    let (id, name, key, password) = {
+    // The generation is read under the same lock as the password: `set_password` clears the list
+    // under it too, so a login checked against a password since changed is not added.
+    let (id, name, key, password, generation) = {
         let cfg = state.cfg.lock().unwrap();
         let key = cfg.key.as_deref().and_then(|k| k.parse::<Key>().ok());
-        (cfg.id.clone().unwrap_or_default(), cfg.name.clone(), key, cfg.password.clone())
+        (cfg.id.clone().unwrap_or_default(), cfg.name.clone(), key, cfg.password.clone(), state.paired.generation())
     };
     let me = Me { id: &id, name: &name, key: key.as_ref() };
-    let door = Door { password: &password, tries: &state.tries, wrong_delay: WRONG_DELAY };
-    let greeted = hello_server(pipe, facts, &me, &state.paired, &door).await?;
+    let door = Door { password: &password, tries: &state.tries, wrong_delay: WRONG_DELAY, generation };
+    let greeted = match hello_server(pipe, facts, &me, &state.paired, &door).await {
+        Ok(g) => g,
+        Err(e) => {
+            if e.is::<LockStarted>() {
+                let lock = rapp_conn::TRY_LOCK.as_secs();
+                state.log.event(Lvl::Warn, "password_locked", peer.fields(json!({"fp": facts.peer.to_string(), "misses": rapp_conn::TRY_MAX, "lock_secs": lock})));
+            }
+            return Err(e);
+        }
+    };
     peer.name = Some(clean_name(&greeted.name)).filter(|n| !n.is_empty());
     let result = if greeted.logged_in { "logged_in" } else { "known" };
     state.log.event(Lvl::Info, "trust", peer.fields(json!({"fp": greeted.fp.to_string(), "result": result})));

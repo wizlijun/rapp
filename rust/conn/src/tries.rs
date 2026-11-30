@@ -14,6 +14,8 @@ pub const TRY_LOCK: Duration = Duration::from_secs(10 * 60);
 pub enum Pass {
     Ok,
     Wrong,
+    /// Wrong, and this miss started the lock: the caller logs it, once per lock.
+    Locked,
 }
 
 #[derive(Default)]
@@ -28,7 +30,8 @@ impl Tries {
     }
 
     /// Compares `given` with `want`. While locked it answers `Wrong` without comparing.
-    /// Only misses are recorded; the `TRY_MAX`th miss within `TRY_WINDOW` starts the lock.
+    /// Only misses are recorded; the `TRY_MAX`th miss within `TRY_WINDOW` starts the lock and
+    /// answers `Locked`.
     pub fn judge(&self, given: &str, want: &str, now: Instant) -> Pass {
         let mut st = self.state.lock().unwrap();
         let (misses, locked) = &mut *st;
@@ -47,6 +50,7 @@ impl Tries {
         if misses.len() >= TRY_MAX {
             misses.clear();
             *locked = Some(now + TRY_LOCK);
+            return Pass::Locked;
         }
         Pass::Wrong
     }
@@ -61,11 +65,14 @@ mod tests {
         let t = Tries::new();
         let t0 = Instant::now();
         assert_eq!(t.judge("pw", "pw", t0), Pass::Ok);
-        for i in 0..TRY_MAX {
+        for i in 0..TRY_MAX - 1 {
             assert_eq!(t.judge("x", "pw", t0 + Duration::from_secs(i as u64)), Pass::Wrong);
         }
-        // locked: even the right password is Wrong
+        // the last miss starts the lock, and says so once
+        assert_eq!(t.judge("x", "pw", t0 + Duration::from_secs(TRY_MAX as u64)), Pass::Locked);
+        // locked: even the right password is Wrong, and a miss is plain Wrong
         assert_eq!(t.judge("pw", "pw", t0 + Duration::from_secs(60)), Pass::Wrong);
+        assert_eq!(t.judge("x", "pw", t0 + Duration::from_secs(61)), Pass::Wrong);
         assert_eq!(t.judge("pw", "pw", t0 + TRY_LOCK + Duration::from_secs(10)), Pass::Ok);
     }
 
@@ -78,5 +85,14 @@ mod tests {
         }
         assert_eq!(t.judge("x", "pw", t0 + TRY_WINDOW + Duration::from_secs(1)), Pass::Wrong);
         assert_eq!(t.judge("pw", "pw", t0 + TRY_WINDOW + Duration::from_secs(2)), Pass::Ok);
+    }
+
+    #[test]
+    fn a_second_lock_is_signalled_again() {
+        let t = Tries::new();
+        let t0 = Instant::now();
+        let lock = |at: Instant| (0..TRY_MAX).map(|_| t.judge("x", "pw", at)).last().unwrap();
+        assert_eq!(lock(t0), Pass::Locked);
+        assert_eq!(lock(t0 + TRY_LOCK + Duration::from_secs(1)), Pass::Locked);
     }
 }
