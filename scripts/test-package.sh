@@ -386,8 +386,9 @@ check "system/nobody: install level written" test -f "$SUP/install-level"
 
 # A failed bootstrap: the level must not be written.
 mkroot
+mkdir -p "$SUP" && echo 1 >"$SUP/install-level"
 check "system postinstall fails when launchd refuses" not sys_run alice FAKE_BOOTSTRAP_RC=5
-check "system/failed: no install level" test ! -e "$SUP/install-level"
+check "system/failed: earlier install level removed" test ! -e "$SUP/install-level"
 
 # A support dir that is a symlink is replaced by a real directory (the daemon refuses symlinks).
 mkroot

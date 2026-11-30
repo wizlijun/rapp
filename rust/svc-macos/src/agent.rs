@@ -57,6 +57,66 @@ pub fn hand_log_to_stderr(dir: &std::path::Path) -> std::io::Result<()> {
     dup_onto(&open_hand_log(dir)?, libc::STDERR_FILENO)
 }
 
+/// The owner's `rapp-service` log that launchd wrote in user mode (`StandardOutPath`/`StandardErrorPath`):
+/// `rapp-service` trims it at start and the log screen tails it. The system agent plist names no log, so the
+/// agent opens it itself before it execs the service.
+pub const SERVICE_LOG_DIR: &str = "Library/Logs/rapp";
+pub const SERVICE_LOG: &str = "launchd.log";
+
+/// The home directory of `uid` from the user database (not `$HOME`, which launchd may not set).
+#[cfg(unix)]
+pub fn home_of(uid: libc::uid_t) -> Option<std::path::PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: zeroed passwd is a valid out-parameter; getpwuid_r fills it with pointers into `buf`.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call and `buf.len()` is its size.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pw.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: pw_dir points into `buf`, NUL-terminated by getpwuid_r.
+    let dir = unsafe { CStr::from_ptr(pw.pw_dir) };
+    if dir.to_bytes().is_empty() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(
+        dir.to_bytes(),
+    )))
+}
+
+/// Open `<home>/Library/Logs/rapp/launchd.log` for appending, making the directory if needed. Created 0600,
+/// the mode `rapp-service` gives it anyway; never opened through a symlink.
+#[cfg(unix)]
+pub fn open_service_log(home: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = home.join(SERVICE_LOG_DIR);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(dir.join(SERVICE_LOG))
+}
+
+/// Before exec'ing `rapp-service` as the owner: stdout and stderr go to the owner's `launchd.log`. On
+/// failure both stay as launchd left them, and the error is the caller's to report there.
+#[cfg(unix)]
+pub fn service_log_to_stdio(uid: libc::uid_t) -> std::io::Result<()> {
+    let home = home_of(uid).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("no home for uid {uid}"),
+        )
+    })?;
+    let f = open_service_log(&home)?;
+    dup_onto(&f, libc::STDOUT_FILENO)?;
+    dup_onto(&f, libc::STDERR_FILENO)
+}
+
 #[cfg(unix)]
 pub use hand_impl::{hand, hand_with, HandOpts};
 
@@ -434,6 +494,48 @@ mod tests {
             "via the fd\n"
         );
         assert_eq!(std::fs::read_to_string(d.path().join("other")).unwrap(), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn service_log_made_under_the_home_0600_appending() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        open_service_log(home.path())
+            .unwrap()
+            .write_all(b"one\n")
+            .unwrap();
+        open_service_log(home.path())
+            .unwrap()
+            .write_all(b"two\n")
+            .unwrap();
+        let path = home.path().join(SERVICE_LOG_DIR).join(SERVICE_LOG);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn service_log_refuses_a_symlink() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(SERVICE_LOG_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = home.path().join("elsewhere");
+        std::fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(SERVICE_LOG)).unwrap();
+        assert!(open_service_log(home.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn home_of_current_uid_is_a_dir() {
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        assert!(home_of(uid).unwrap().is_dir());
+        assert!(home_of(u32::MAX - 7).is_none());
     }
 
     #[test]

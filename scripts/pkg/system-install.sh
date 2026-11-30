@@ -84,6 +84,8 @@ esac
 
 # Support dir first: the owner and the level live there.
 root_dir "$SUPPORT"
+# A level left by an earlier install would tell the GUI all is well if this run fails part-way.
+rm -f "$SUPPORT/install-level"
 
 # §9 step 2: the app belongs to root and nobody else can write it (§8: the daemon runs programs from it).
 chown -R root:wheel "$APP"

@@ -71,6 +71,10 @@ fn agent() -> i32 {
             }
         }
         Role::Service => {
+            // The plist names no log; keep the owner's launchd.log as user mode had it. Never block on it.
+            if let Err(e) = rapp_svc_macos::agent::service_log_to_stdio(uid) {
+                eprintln!("rapp-daemon agent: launchd.log: {e}");
+            }
             let exe = Path::new(APP).join("Contents/MacOS/rapp-service");
             let err = std::process::Command::new(&exe)
                 .arg0("rapp-service")
