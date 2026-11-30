@@ -31,6 +31,10 @@ class ServiceException implements Exception {
   String toString() => message;
 }
 
+/// `set_password` saved the new password but could not clear the logged-in list on disk: not a failure to the
+/// person (device-password spec §5.3).
+bool passwordSavedAnyway(Object e) => e is ServiceException && e.message.startsWith('password saved');
+
 class ServiceSession {
   const ServiceSession(this.sid, this.peer, this.app, this.path, this.since, {this.name, this.side = false});
   final Object sid;
@@ -72,6 +76,7 @@ class ServiceStatus {
     this.fp,
     this.capabilities,
     this.port = 22028,
+    this.pairedUnreadable = false,
   });
 
   final String? id;
@@ -120,6 +125,9 @@ class ServiceStatus {
   /// Actual QUIC listener, distinct from the localhost IPC port.
   final int port;
 
+  /// The logged-in devices' record could not be read: for now any device with the key gets in.
+  final bool pairedUnreadable;
+
   /// The relay can be used: an address and a valid key (an address alone, e.g. with 0.5.5's key, is not).
   bool get relaySet => hasKey && relayAddr != null;
 
@@ -153,6 +161,7 @@ class ServiceStatus {
       fp: m['fp']?.toString(),
       capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
       port: _serviceUdpPort(m),
+      pairedUnreadable: m['paired_unreadable'] == true,
       sessions: (m['sessions'] as List? ?? const [])
           .whereType<Map>()
           .map((s) => ServiceSession(s['sid'] as Object, '${s['peer'] ?? ''}', '${s['app'] ?? ''}',
@@ -607,7 +616,17 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   ServiceConnection _need() => _cmd ?? (throw ServiceException('service not running'));
 
   Future<void> setPassword(String pw) async {
-    await _need().setPassword(pw);
+    try {
+      await _need().setPassword(pw);
+    } catch (e) {
+      // Saved anyway: the page shows the new password. A failed re-read must not hide why.
+      if (passwordSavedAnyway(e)) {
+        try {
+          await refresh();
+        } catch (_) {}
+      }
+      rethrow;
+    }
     await refresh();
   }
 

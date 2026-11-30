@@ -235,6 +235,7 @@ async fn outbound_reaches_a_device_on_the_lan_address() {
     let rig = RelayRig::start().await;
     let a = a_on_relay(&rig, Some(vec![])).await;
     let b = tempfile::tempdir().unwrap();
+    login(&a, b.path()).await;
     let out = outbound(b.path());
     let lan = [a_addr(&a.svc).to_string()];
     let to = Target { id: &a.id, lan: &lan, known: None };
@@ -251,6 +252,7 @@ async fn outbound_goes_through_the_relay_when_there_is_no_address() {
     let rig = RelayRig::start().await;
     let a = a_on_relay(&rig, Some(vec![])).await;
     let b = tempfile::tempdir().unwrap();
+    login(&a, b.path()).await;
     let out = outbound(b.path());
     let before = rig.streams();
     let to = Target { id: &a.id, lan: &[], known: None };
@@ -276,6 +278,7 @@ async fn a_second_request_reuses_the_direct_connection() {
     let a = a_on_relay(&rig, Some(vec![])).await;
     let b = tempfile::tempdir().unwrap();
     let b_fp = rapp_wire::Identity::load_or_create(b.path(), "device").unwrap().fp.to_string();
+    login(&a, b.path()).await;
     let out = outbound(b.path());
     let lan = [a_addr(&a.svc).to_string()];
     let to = Target { id: &a.id, lan: &lan, known: None };
@@ -285,7 +288,9 @@ async fn a_second_request_reuses_the_direct_connection() {
         assert_eq!((&sent.reply["ok"], sent.path), (&json!(true), "lan"), "{}", sent.reply);
     }
     wait_log(a.home.path(), "trust", |v| v["fp"] == b_fp).await;
-    let trusts = log_events(a.home.path()).into_iter().filter(|v| v["ev"] == "trust" && v["fp"] == b_fp).count();
+    // The login made the first line; the two requests made one more between them.
+    wait_log(a.home.path(), "trust", |v| v["fp"] == b_fp && v["result"] == "known").await;
+    let trusts = log_events(a.home.path()).into_iter().filter(|v| v["ev"] == "trust" && v["fp"] == b_fp && v["result"] == "known").count();
     assert_eq!(trusts, 1, "{:?}", log_events(a.home.path()));
     out.close();
 }
@@ -295,6 +300,7 @@ async fn an_id_the_relay_does_not_know_and_one_that_is_offline() {
     let rig = RelayRig::start().await;
     let a = a_on_relay(&rig, Some(vec![])).await;
     let b = tempfile::tempdir().unwrap();
+    login(&a, b.path()).await;
     let out = outbound(b.path());
     let via = Via { relay: Some(&rig.addr), key: &rig.key };
     let e = out.request(&via, &Target { id: "999999999", lan: &[], known: None }, &Op::Ping).await.err().unwrap();
@@ -345,7 +351,7 @@ fn fails_after_hello(id: String, key: rapp_wire::Key) -> (std::net::SocketAddr, 
     let me = rapp_wire::Identity::generate().unwrap();
     let cfg = rapp_wire::tls::device_server_config(&me, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
     let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let (addr, server, paired) = (ep.local_addr().unwrap(), ep.clone(), rapp_conn::Paired::empty(home.path()));
+    let (addr, server, paired) = (ep.local_addr().unwrap(), ep.clone(), rapp_conn::Paired::broken(home.path()));
     tokio::spawn(async move {
         while let Some(incoming) = server.accept().await {
             let Ok(conn) = incoming.await else { continue };
@@ -353,7 +359,7 @@ fn fails_after_hello(id: String, key: rapp_wire::Key) -> (std::net::SocketAddr, 
             let mut pipe: Pipe = Box::new(rapp_net::quic::bi(pair));
             let facts = rapp_conn::quic_facts(&conn, &me.fp, rapp_conn::Role::Server).unwrap();
             let hello = rapp_conn::Me { id: &id, name: "fake-a", key: Some(&key) };
-            rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired).await.unwrap();
+            rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO, generation: 0 }).await.unwrap();
             assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "ping");
             rapp_net::line::write_json(&mut pipe, &json!({"ok": true})).await.unwrap();
             pipe.shutdown().await.unwrap();
@@ -371,6 +377,7 @@ async fn a_lan_link_whose_request_fails_gives_way_to_the_relay() {
     let key = rapp_wire::Key { relay: rig.key.relay, root: rig.key.root };
     let (fake, _ep, _home) = fails_after_hello(a.id.clone(), key);
     let b = tempfile::tempdir().unwrap();
+    login(&a, b.path()).await;
     let out = outbound(b.path());
     let lan = [fake.to_string()];
     let to = Target { id: &a.id, lan: &lan, known: None };
@@ -398,6 +405,7 @@ async fn silent_lan_addresses_cost_one_wait_and_the_relay_still_answers() {
     let (_socks, lan) = silent_addrs(3);
 
     let dir = tempfile::tempdir().unwrap();
+    login(&a, dir.path()).await;
     let out = outbound(dir.path());
     let to = Target { id: &a.id, lan: &lan, known: None };
     let began = std::time::Instant::now();
@@ -411,6 +419,7 @@ async fn silent_lan_addresses_cost_one_wait_and_the_relay_still_answers() {
 
     // The same through a service: its `hosts` lists what A offers, not `offline`.
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let hosts = json!([{"id": a.id, "name": "a", "lan": lan}]);
     std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
     let r = without_local(ipc_once(&b.svc, b.home.path(), json!({"cmd":"hosts"})).await);
@@ -422,6 +431,7 @@ async fn relayed_requests_in_a_row_ask_the_relay_where_the_device_is_once() {
     let rig = RelayRig::start().await;
     let a = a_on_relay(&rig, Some(vec![])).await;
     let dir = tempfile::tempdir().unwrap();
+    login(&a, dir.path()).await;
     let out = outbound(dir.path());
     let via = Via { relay: Some(&rig.addr), key: &rig.key };
     // One LAN address that is dead: the first request waits for it, the next ones do not try it again.
@@ -715,6 +725,7 @@ async fn pipe_carries_the_port_and_bytes_right_behind_the_command() {
     let a = a_on_relay(&rig, Some(vec![])).await;
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
     // The token line, the pipe command and the first bytes in one write.
@@ -815,6 +826,7 @@ async fn over_relay_on(rig: RelayRig) -> OverRelay {
     let a = a_on_relay(&rig, Some(vec![])).await;
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     assert!(!b.home.path().join("hosts.json").exists());
     OverRelay { rig, a, b, port, _echo: echo }
 }
@@ -946,6 +958,7 @@ async fn pipe_errors() {
     let to_a = format!("{}.rapp", a.id);
     // B starts with no key in its service.json.
     let b = service().await;
+    login(&a, b.home.path()).await;
     let mut c = ipc(&b).await;
     let pipe_to = |to: &str, port: u16| json!({"cmd":"pipe","to":to,"port":port});
     let error = |e: &str| json!({"ok":false,"error":e});
@@ -1007,6 +1020,7 @@ async fn hosts_lists_what_each_device_offers_this_one() {
     let prefix = other.id.fp.to_string()[..8].to_string();
     assert_eq!(a_ipc.call(json!({"cmd":"share","ports":[q],"allow":[prefix]})).await["ok"], true);
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let made_up = "999999999";
     let hosts = json!([{"id": a.id, "name": "a"}, {"id": made_up, "name": "ghost"}]);
     std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
@@ -1198,6 +1212,7 @@ async fn opening_over_the_channel_costs_one_round_trip() {
         assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
         let through = rapp_testkit::weaknet::spawn_proxy(rig.addr.parse().unwrap(), p.clone()).await;
         let b = service_on_relay_with(&through.to_string(), &rig.key, Some(vec![]), |_| {}).await;
+        login(&a, b.home.path()).await;
         wait_status(&mut Ipc::open(&b.svc, b.home.path()).await, |s| s["relay"] == "connected").await;
         let (token, to) = (token_of(b.home.path()), format!("{}.rapp", a.id));
         // The first forward builds the channel (or finds out that A is an old sharer).
@@ -1381,7 +1396,7 @@ async fn hello_then_close_logs_one_trust_line() {
     let stream = conn.relay_to(&a.id).await.unwrap();
     let (mut pipe, facts) = rapp_conn::e2e_connect(stream, &b.id).await.unwrap();
     let me = rapp_conn::Me { id: "", name: "test-b", key: Some(&rig.key) };
-    rapp_conn::send_hello(&mut pipe, &facts, &me).await.unwrap();
+    rapp_conn::send_hello_with(&mut pipe, &facts, &me, Some(PASSWORD)).await.unwrap();
     pipe.shutdown().await.unwrap();
     drop(pipe);
     wait_log(a.home.path(), "trust", |_| true).await;
@@ -1402,10 +1417,14 @@ async fn say_hi(tcp: &mut tokio::net::TcpStream) {
 }
 
 /// How many `ev` lines the service in `home` has logged, counting the `repeat` lines the log
-/// writes in place of the same line again.
+/// writes in place of the same line again. The `trust` line of a test's `login` is not counted.
 fn count(home: &Path, ev: &str) -> usize {
     let (mut n, mut last) = (0, String::new());
     for v in log_events(home) {
+        if v["ev"] == "trust" && v["result"] == "logged_in" {
+            last.clear();
+            continue;
+        }
         match v["ev"].as_str().unwrap_or("") {
             "repeat" if last == ev => n += v["repeat"].as_u64().unwrap_or(0) as usize,
             "repeat" => {}
@@ -1528,6 +1547,7 @@ async fn unshare_cuts_only_that_port() {
     let a = a_on_relay(&rig, Some(vec![])).await;
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[p1, p2]})).await["ok"], true);
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let (token, to) = (token_of(b.home.path()), format!("{}.rapp", a.id));
     let (r, mut one) = pipe(b.svc.ipc_port, &token, &to, p1).await;
     assert_eq!(r, json!({"ok":true,"path":"relay"}));
@@ -1557,6 +1577,7 @@ async fn an_old_sharer_falls_back_once() {
     wait_status(&mut Ipc::open(&a.svc, a.home.path()).await, |s| s["relay"] == "connected").await;
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let (token, to) = (token_of(b.home.path()), format!("{}.rapp", a.id));
     for _ in 0..2 {
         let (r, mut tcp) = pipe(b.svc.ipc_port, &token, &to, port).await;
@@ -1637,7 +1658,8 @@ impl FakeA {
         let (mut pipe, facts) = rapp_conn::e2e_accept(stream, &self.me).await.unwrap();
         let home = tempfile::tempdir().unwrap();
         let hello = rapp_conn::Me { id: &self.id, name: "fake-a", key: Some(&self.key) };
-        rapp_conn::hello_server(&mut pipe, &facts, &hello, &rapp_conn::Paired::empty(home.path())).await.unwrap();
+        let paired = rapp_conn::Paired::broken(home.path());
+        rapp_conn::hello_server(&mut pipe, &facts, &hello, &paired, &rapp_conn::Door { password: "", tries: &rapp_conn::Tries::new(), wrong_delay: std::time::Duration::ZERO, generation: 0 }).await.unwrap();
         assert_eq!(read_json(&mut pipe).await.unwrap()["op"], "mux");
         pipe
     }
@@ -1767,6 +1789,7 @@ async fn pacing_pair(pacing: bool, port: u16) -> (RelayRig, TestService, TestSer
     wait_status(&mut Ipc::open(&a.svc, a.home.path()).await, |s| s["relay"] == "connected").await;
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"share","ports":[port]})).await["ok"], true);
     let b = service_on_relay_with(&rig.addr, &rig.key, Some(vec![]), |_| {}).await;
+    login(&a, b.home.path()).await;
     wait_status(&mut Ipc::open(&b.svc, b.home.path()).await, |s| s["relay"] == "connected").await;
     (rig, a, b)
 }

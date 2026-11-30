@@ -19,10 +19,13 @@ async fn start_on(first: u16, key: &rapp_wire::Key, shares: Option<Value>) -> Te
     start_sharing_opts(prepare, (first, 10), true, Some(key.to_string().parse().unwrap())).await.0
 }
 
-/// `a`'s `hosts.json` lists `others`.
-fn knows(a: &TestService, others: &[&TestService]) {
+/// `a`'s `hosts.json` lists `others`, and `a` has logged in to each of them.
+async fn knows(a: &TestService, others: &[&TestService]) {
     let hosts: Vec<Value> = others.iter().map(|o| json!({"id": o.id, "name": o.id, "lan": [a_addr(&o.svc).to_string()]})).collect();
     std::fs::write(a.home.path().join("hosts.json"), Value::Array(hosts).to_string()).unwrap();
+    for o in others {
+        login(o, a.home.path()).await;
+    }
 }
 
 async fn ipc(s: &TestService, cmd: Value) -> Value {
@@ -62,7 +65,7 @@ async fn three(first: u16) -> (TestService, TestService, TestService) {
     let a = start_on(first, &key, None).await;
     let b = start_on(first + 10, &key, Some(state_share(first + 15))).await;
     let c = start_on(first + 20, &key, None).await;
-    knows(&a, &[&b, &c]);
+    knows(&a, &[&b, &c]).await;
     (a, b, c)
 }
 
@@ -106,7 +109,7 @@ async fn two_sinks_pick_the_same_one() {
     let a = start_on(29260, &key, None).await;
     let b = start_on(29270, &key, Some(state_share(29275))).await;
     let c = start_on(29280, &key, Some(state_share(29285))).await;
-    knows(&a, &[&b, &c]);
+    knows(&a, &[&b, &c]).await;
     ipc(&a, json!({"cmd":"hosts"})).await;
     wait_sinks(&a, &[&b.id, &c.id]).await;
     wait_sinks(&b, &[&c.id]).await;
@@ -125,7 +128,7 @@ async fn no_sink_no_notice() {
     let a = start_on(29100, &key, None).await;
     let b = start_on(29110, &key, Some(json!([{"port": 8102, "local": 29115}]))).await;
     let c = start_on(29120, &key, None).await;
-    knows(&a, &[&b, &c]);
+    knows(&a, &[&b, &c]).await;
     let r = ipc(&a, json!({"cmd":"hosts"})).await;
     assert_eq!(r["hosts"][0]["shares"][0]["port"], 8102, "{r}");
     tokio::time::sleep(Duration::from_secs(3)).await;

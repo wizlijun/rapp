@@ -22,12 +22,13 @@ async fn a_sharing_echo(first: u16) -> (TestService, rapp_wire::Key, u16, tokio:
     (a, key, port, echo)
 }
 
-/// A hub home that knows `a` (its id and LAN address) and has its key.
-fn hub_home_knowing(a: &TestService, key: &rapp_wire::Key) -> tempfile::TempDir {
+/// A hub home that knows `a` (its id and LAN address), has its key and has logged in to it.
+async fn hub_home_knowing(a: &TestService, key: &rapp_wire::Key) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(home.path().join("hosts.json"), hosts.to_string()).unwrap();
     hub_relay(home.path(), "", key);
+    login(a, home.path()).await;
     home
 }
 
@@ -82,7 +83,7 @@ fn the_map(id: &str, port: u16, local: u16) -> Value {
 #[tokio::test]
 async fn a_hub_with_map_ports_reaches_a_share_on_its_number() {
     let (a, key, port, _echo) = a_sharing_echo(29410).await;
-    let home = hub_home_knowing(&a, &key);
+    let home = hub_home_knowing(&a, &key).await;
     let mut hub = Hub::start_with_ports(home.path(), a.bins.path(), (29410, 10));
     hub.wait_event("ports", WAIT, |v| v["maps"] == the_map(&a.id, port, 29410)).await;
     assert_eq!(through(29410, b"hello").await, b"hello");
@@ -94,7 +95,7 @@ async fn a_hub_with_map_ports_reaches_a_share_on_its_number() {
 #[tokio::test]
 async fn a_desktop_hub_opens_no_ports() {
     let (a, key, _port, _echo) = a_sharing_echo(29420).await;
-    let home = hub_home_knowing(&a, &key);
+    let home = hub_home_knowing(&a, &key).await;
     let mut hub = Hub::start(home.path(), a.bins.path());
     hub.send(json!({"cmd":"hosts"})).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -108,7 +109,7 @@ async fn a_desktop_hub_opens_no_ports() {
 #[tokio::test]
 async fn net_changed_relistens_and_still_carries() {
     let (a, key, port, _echo) = a_sharing_echo(29440).await;
-    let home = hub_home_knowing(&a, &key);
+    let home = hub_home_knowing(&a, &key).await;
     let mut hub = Hub::start_with_ports(home.path(), a.bins.path(), (29440, 10));
     hub.wait_event("ports", WAIT, |v| v["maps"] == the_map(&a.id, port, 29440)).await;
     assert_eq!(through(29440, b"hello").await, b"hello");

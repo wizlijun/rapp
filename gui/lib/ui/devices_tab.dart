@@ -13,6 +13,7 @@ import 'inline_edit.dart';
 import 'lamp.dart';
 import 'lifecycle.dart';
 import 'main_state.dart';
+import 'password_prompt.dart';
 import 'session_model.dart';
 import 'tab_chip.dart';
 import 'term_restore_dialog.dart';
@@ -305,6 +306,20 @@ class _DevicesTabState extends State<DevicesTab> {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(disconnectWord(p!.error), style: TextStyle(color: t.accent)),
+        ),
+      if (needsPassword(p?.error))
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: RappButton.secondary(
+              key: const Key('enter-password'),
+              label: '输入密码',
+              onPressed: state.hubUsable
+                  ? () => askDevicePassword(context, device: name, login: (pw) => state.loginDevice(id, pw))
+                  : null,
+            ),
+          ),
         ),
       if (missing.isNotEmpty)
         Padding(

@@ -1,5 +1,7 @@
 //! The first line on a device connection: who is asking, and the proof that both hold the same key.
 
+use std::time::{Duration, Instant};
+
 use anyhow::{bail, Result};
 use tokio::io::AsyncRead;
 use rapp_net::line::{check as reply_ok, err, ok, read_json, write_json};
@@ -7,6 +9,7 @@ use rapp_wire::{Fp, Key};
 use serde_json::{json, Value};
 
 use crate::proof::{check, proof, Facts};
+use crate::tries::{Pass, Tries};
 use crate::{Paired, Pipe};
 
 /// Who we are, as told to the other side.
@@ -27,15 +30,25 @@ pub struct Accepted {
 pub struct Greeted {
     pub name: String,
     pub fp: Fp,
-    /// The device was not in `paired.json` and was added on the strength of the proof.
+    /// The device was not in `paired.json` and has just been added to it.
     pub newly: bool,
+    /// This time the device got in with the password.
+    pub logged_in: bool,
 }
 
 /// B's first line. Written without waiting for the reply, so the request can follow at once.
 pub async fn send_hello(s: &mut Pipe, f: &Facts, me: &Me<'_>) -> Result<()> {
+    send_hello_with(s, f, me, None).await
+}
+
+/// `send_hello` that also carries the password of the controlled computer, if one is given.
+pub async fn send_hello_with(s: &mut Pipe, f: &Facts, me: &Me<'_>, password: Option<&str>) -> Result<()> {
     let mut v = json!({"op": "hello", "name": me.name});
     if let Some(k) = me.key {
         v["proof"] = proof(&k.trust(), f).into();
+    }
+    if let Some(p) = password {
+        v["password"] = p.into();
     }
     write_json(s, &v).await
 }
@@ -69,27 +82,80 @@ pub async fn read_welcome<R: AsyncRead + Unpin>(
     })
 }
 
-/// A reads B's hello and answers. On failure it has already replied `not trusted`.
-pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired) -> Result<Greeted> {
+/// What A needs to check a password: the password, the guess limiter, how long to stall a miss,
+/// and the `Paired::generation` read together with the password (a login is added only while
+/// the list has not been cleared since, so a password changed meanwhile lets nobody in).
+pub struct Door<'a> {
+    pub password: &'a str,
+    pub tries: &'a Tries,
+    pub wrong_delay: Duration,
+    pub generation: u64,
+}
+
+/// The `bad password` refusal given by the miss that locked the door; `downcast_ref` tells the
+/// caller to log the lock. Its text is the same `bad password` B is sent.
+#[derive(Debug)]
+pub struct LockStarted;
+
+impl std::fmt::Display for LockStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("bad password")
+    }
+}
+
+impl std::error::Error for LockStarted {}
+
+/// A reads B's hello and answers; a device not yet paired must also give the password.
+/// On failure it has already replied with the same text as the error.
+pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired, door: &Door<'_>) -> Result<Greeted> {
     let v = read_json(s).await?;
-    let known = paired.contains(&f.peer);
+    if v["op"] != "hello" {
+        return refuse(s, "not trusted").await;
+    }
+    let known = paired.contains(&f.peer) || f.peer == f.me;
     let proof_ok = match (me.key, v["proof"].as_str()) {
         (Some(k), Some(p)) => check(&k.trust(), f, p),
         _ => false,
     };
-    if v["op"] != "hello" || !(known || proof_ok) {
-        let _ = write_json(s, &err("not trusted")).await;
-        bail!("not trusted");
-    }
     let name = v["name"].as_str().unwrap_or("").to_string();
-    let newly = !known;
-    if newly {
-        paired.add(&f.peer, &name)?;
+    let (mut newly, mut logged_in) = (false, false);
+    if !known {
+        if !proof_ok {
+            return refuse(s, "not trusted").await;
+        }
+        // An unreadable list cannot be added to: the key alone has to do.
+        if !paired.is_broken() {
+            let given = match v["password"].as_str() {
+                Some(p) if !p.is_empty() => p,
+                _ => return refuse(s, "password required").await,
+            };
+            match door.tries.judge(given, door.password, Instant::now()) {
+                Pass::Ok => {}
+                miss => {
+                    tokio::time::sleep(door.wrong_delay).await;
+                    let _ = write_json(s, &err("bad password")).await;
+                    if miss == Pass::Locked {
+                        return Err(LockStarted.into());
+                    }
+                    bail!("bad password");
+                }
+            }
+            // The password checked may be one changed since: then it no longer opens the door.
+            if !paired.add_since(&f.peer, &name, door.generation)? {
+                return refuse(s, "bad password").await;
+            }
+            (newly, logged_in) = (true, true);
+        }
     }
     let mut reply = json!({"id": me.id, "name": me.name});
     if let Some(k) = me.key {
         reply["proof"] = Value::String(proof(&k.trust(), f));
     }
     write_json(s, &ok(reply)).await?;
-    Ok(Greeted { name, fp: f.peer, newly })
+    Ok(Greeted { name, fp: f.peer, newly, logged_in })
+}
+
+async fn refuse(s: &mut Pipe, why: &'static str) -> Result<Greeted> {
+    let _ = write_json(s, &err(why)).await;
+    bail!(why)
 }
