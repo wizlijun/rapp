@@ -197,6 +197,10 @@ Map<String, Object?> historyReq(String pane, int before, int lines) =>
 String keysMsg(String pane, List<String> keys) => jsonEncode({'t': 'keys', 'pane': pane, 'keys': keys});
 String typeMsg(String pane, String text) => jsonEncode({'t': 'type', 'pane': pane, 'text': text});
 
+/// The wheel turned [lines] (positive: up) over cell ([x], [y]) of a full-screen program (proto 3).
+String wheelMsg(String pane, int x, int y, int lines) =>
+    jsonEncode({'t': 'wheel', 'pane': pane, 'x': x, 'y': y, 'lines': lines});
+
 /// Raw UTF-8 bytes of paste text in one `text` line.
 const int pasteChunk = 16384;
 

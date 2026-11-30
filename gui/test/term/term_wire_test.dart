@@ -76,6 +76,9 @@ void main() {
     expect(parseTermOut({'t': 'window_opened', 'pane': '%7'}), isNull);
     expect((parseTermOut({'t': 'hello', 'v': 2, 'backend': 'tmux'}) as TermHello).v, 2);
   });
+  test('a wheel line carries the cell and the lines (up is positive)', () {
+    expect(jsonDecode(wheelMsg('%1', 3, 4, -2)), {'t': 'wheel', 'pane': '%1', 'x': 3, 'y': 4, 'lines': -2});
+  });
   test('a short paste is one text line with more false', () {
     final m = textMsgs('%1', 'ls', enter: true);
     expect(m.map(jsonDecode), [

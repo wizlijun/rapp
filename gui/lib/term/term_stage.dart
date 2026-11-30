@@ -159,6 +159,18 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   FrictionSimulation? _sim;
   VelocityTracker? _velocity;
 
+  /// A fling in the alternate screen runs from a virtual 0: how far it has gone so far, in rows.
+  bool _flingAlt = false;
+  double _flingAt = 0;
+
+  // The wheel to a full-screen program (alternate screen): rows not yet a whole line, whole lines not yet sent
+  // (one `wheel` a frame at most), and the cell they turn over.
+  bool _wasAlt = false;
+  double _wheelAcc = 0;
+  int _wheelLines = 0;
+  TermPoint? _wheelAt;
+  bool _wheelQueued = false;
+
   // Selection (C1).
   TermSelection? _sel;
   TermPoint? _anchor;
@@ -318,6 +330,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _anchor = null;
     _wasReading = m?.reading ?? false;
     _readGen = m?.hgen;
+    _wasAlt = m?.alt ?? false;
+    _dropWheel();
     _endWait();
     // The port drops a view for a session it has no model of yet: send again now there is one.
     _sent = null;
@@ -378,7 +392,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final s = _sel;
     // A refresh keeps the selection unless one of its rows changed (C4).
     if (s != null) _sel = shifted(s, 0, m.lineAt);
-    if (m.alt) _stopFling();
+    // Into or out of the alternate screen: a fling (and wheel not yet sent) was the other screen's. A new screen of
+    // the same one keeps a full-screen program's fling going.
+    if (m.alt != _wasAlt) {
+      _wasAlt = m.alt;
+      _stopFling();
+      _dropWheel();
+    }
     // K6: a new screen came; whatever it shows, the input is no longer unanswered.
     if (_echoFrom != null && !identical(m.screen, _echoFrom)) _endWait();
     _takeNote(m);
@@ -543,10 +563,47 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   // ---- scrolling (H1, H2) ----
 
-  void _scroll(double rows) {
+  /// [rows] down (positive: back into history, as fingers moving down). In the alternate screen there is no
+  /// history here: the rows turn the program's wheel over the cell under [at] (stage coordinates; a fling keeps the
+  /// last one).
+  void _scroll(double rows, {Offset? at}) {
     final m = _model;
-    if (m == null || m.alt || m.screen.isEmpty || rows == 0 || !rows.isFinite) return;
-    m.scrollBy(rows);
+    if (m == null || m.screen.isEmpty || rows == 0 || !rows.isFinite) return;
+    if (!m.alt) return m.scrollBy(rows);
+    if (at != null) _wheelAt = _wheelCell(at) ?? _wheelAt;
+    _wheelAcc += rows;
+    // A hair off a whole row (2.5 rows of pixels over the cell height) still counts as that row.
+    final whole = (_wheelAcc + (_wheelAcc < 0 ? -1e-6 : 1e-6)).truncate();
+    _wheelAcc -= whole;
+    _wheelLines += whole;
+    if (_wheelLines == 0 || _wheelQueued) return;
+    _wheelQueued = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) => _flushWheel());
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  /// The frame's whole lines go out as one `wheel`.
+  void _flushWheel() {
+    _wheelQueued = false;
+    final n = _wheelLines, at = _wheelAt;
+    _wheelLines = 0;
+    if (!mounted || n == 0 || at == null || widget.frozen || _model?.alt != true) return;
+    widget.port.wheel(widget.session.sid, at.x, at.y, n);
+  }
+
+  void _dropWheel() {
+    _wheelAcc = 0;
+    _wheelLines = 0;
+  }
+
+  /// The screen cell under [local] (stage coordinates), as [_cellAt] but clamped into the screen, never history.
+  TermPoint? _wheelCell(Offset local) {
+    final m = _model, c = _zoomed;
+    if (m == null || m.screen.isEmpty || c.cellW <= 0 || c.cellH <= 0) return null;
+    final at = local - _zfit.topLeft;
+    final int y = (at.dy / c.cellH).floor().clamp(0, math.max(0, m.rows - 1));
+    final int x = (at.dx / c.cellW).floor().clamp(0, math.max(0, m.cols - 1));
+    return TermPoint(y, x);
   }
 
   /// The key bar's PgUp / PgDn ([RemoteSession.termPage]): the rows seen less one, so a line carries over. The
@@ -580,7 +637,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (_gateOn) _gateFeed(VoiceGateInput.scroll);
     GestureBinding.instance.pointerSignalResolver.register(e, (ev) {
       _stopFling();
-      _scroll(-(ev as PointerScrollEvent).scrollDelta.dy / _zoomed.cellH);
+      _scroll(-(ev as PointerScrollEvent).scrollDelta.dy / _zoomed.cellH, at: ev.localPosition);
     });
   }
 
@@ -594,7 +651,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _onPanUpdate(PointerPanZoomUpdateEvent e) {
     _touch.panZoomUpdate(e);
     _velocity?.addPosition(e.timeStamp, e.pan);
-    _scroll(e.panDelta.dy / _zoomed.cellH);
+    _scroll(e.panDelta.dy / _zoomed.cellH, at: e.localPosition);
   }
 
   void _onPanEnd(PointerPanZoomEndEvent e) {
@@ -604,14 +661,17 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (vt != null) _flingFrom(vt.getVelocity().pixelsPerSecond.dy);
   }
 
-  /// A trackpad pan or a two-finger scroll let go at [dy] px/s: the history keeps scrolling and slows down.
+  /// A trackpad pan or a two-finger scroll let go at [dy] px/s: the history (in the alternate screen, the
+  /// program's wheel) keeps scrolling and slows down.
   void _flingFrom(double dy) {
     final m = _model;
-    if (m == null || m.alt) return;
+    if (m == null) return;
     final v = dy / _zoomed.cellH;
     if (v.abs() < 1 || !v.isFinite) return;
     _stopFling();
-    _sim = FrictionSimulation(0.135, m.offset, v);
+    _flingAlt = m.alt;
+    _flingAt = 0;
+    _sim = FrictionSimulation(0.135, _flingAlt ? 0 : m.offset, v);
     _fling.start();
   }
 
@@ -619,6 +679,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final m = _model, sim = _sim;
     if (m == null || sim == null) return _stopFling();
     final t = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
+    if (_flingAlt) {
+      // No history to hit an end of: the program's wheel turns until the fling is spent.
+      final x = sim.x(t);
+      _scroll(x - _flingAt);
+      _flingAt = x;
+      if (sim.isDone(t)) _stopFling();
+      return;
+    }
     final before = m.offset;
     _scroll(sim.x(t) - before);
     final stuck = m.offset == before && (m.offset == 0 || m.offset >= m.scrollMax);
@@ -735,7 +803,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _edgeTimer = null;
     } else {
       _edgeTimer ??= Timer.periodic(_edgeEvery, (_) {
-        if (!mounted) return;
+        // A full-screen program's selection does not turn its wheel.
+        if (!mounted || _model?.alt == true) return;
         _scroll(_dragAt.dy < _edgeTop ? 1 : -1);
         _extendTo(_dragAt);
       });
@@ -775,11 +844,12 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   @override
   void release(Offset at, PointerEvent e) => _release(e.pointer);
 
-  /// Two fingers scroll the history as a trackpad does.
+  /// Two fingers scroll the history as a trackpad does; in the alternate screen they turn the program's wheel over
+  /// the cell between them.
   @override
-  void scroll(Offset centre, Offset delta) => _scroll(delta.dy / _zoomed.cellH);
+  void scroll(Offset centre, Offset delta) => _scroll(delta.dy / _zoomed.cellH, at: centre);
 
-  /// The fingers lifted while moving: the history keeps going, as a trackpad's does.
+  /// The fingers lifted while moving: the history (or the program's wheel) keeps going, as a trackpad's does.
   @override
   void scrollEnd(Offset velocity) => _flingFrom(velocity.dy);
 
