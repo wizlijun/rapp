@@ -436,15 +436,20 @@ pub fn load_identity(home: &std::path::Path) -> Result<rapp_wire::Identity> {
     rapp_wire::Identity::from_parts(crt, key).with_context(|| format!("load {}", home.join("device.crt").display()))
 }
 
-/// The owner's data root (`home`'s parent) and `home` (its `local/`) must be real directories:
-/// the root-run prelogin instance treats a symlink at either as an unreadable data root.
+/// The owner's data root (`home`'s parent) and `home` (its `local/`) must be real directories,
+/// and no directory above them may be a symlink that root does not own: the root-run prelogin
+/// instance treats any of these as an unreadable data root.
 #[cfg(unix)]
 pub fn check_no_symlinks(home: &std::path::Path) -> Result<()> {
     use anyhow::{anyhow, bail};
-    let root = home.parent().filter(|p| !p.as_os_str().is_empty());
-    for dir in root.into_iter().chain([home]) {
+    use std::os::unix::fs::MetadataExt;
+    // home (`local/`), the data root, then every directory above it. Prelogin reads only files
+    // directly in `local/`. Above the root, a symlink root owns is part of the system layout
+    // (`/var` → `/private/var`); any other one could have been planted by the owner.
+    let dirs = home.ancestors().filter(|p| !p.as_os_str().is_empty());
+    for (i, dir) in dirs.enumerate() {
         let m = std::fs::symlink_metadata(dir).map_err(|e| anyhow!("stat {}: {e}", dir.display()))?;
-        if m.file_type().is_symlink() {
+        if m.file_type().is_symlink() && (i < 2 || m.uid() != 0) {
             bail!("data root unreadable: {} is a symlink", dir.display());
         }
     }

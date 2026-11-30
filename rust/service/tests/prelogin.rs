@@ -525,6 +525,23 @@ async fn prelogin_refuses_a_symlinked_local_dir() {
 }
 
 #[cfg(unix)]
+/// F6: a symlink above the data root (here its parent) is refused too, unless root owns it.
+#[cfg(unix)]
+#[tokio::test]
+async fn prelogin_refuses_a_symlink_above_the_data_root() {
+    let top = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let real = top.path().join("real");
+    std::fs::create_dir_all(real.join("rapp/local")).unwrap();
+    seed_keyed_root(&real.join("rapp/local"));
+    let link = top.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let opts = base_opts(link.join("rapp/local"), logs.path().to_path_buf(), None, None);
+    let r = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await;
+    let e = r.err().expect("started under a symlinked parent");
+    assert!(format!("{e:#}").contains("symlink"), "{e:#}");
+}
+
 #[tokio::test]
 async fn prelogin_refuses_a_symlinked_data_root() {
     let top = tempfile::tempdir().unwrap();
