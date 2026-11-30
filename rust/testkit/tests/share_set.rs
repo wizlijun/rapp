@@ -205,6 +205,7 @@ async fn a_and_b_key() -> (TestService, TestService, String, rapp_wire::Key) {
     assert_eq!(r["ok"], true, "{r}");
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, b.home.path()).await;
     let me = ipc_once(&b.svc, b.home.path(), json!({"cmd":"status"})).await["fp"].as_str().unwrap().to_string();
     (a, b, me, key)
 }
@@ -352,6 +353,7 @@ async fn set_through_the_relay() {
     // Neither registers a LAN address and B has no hosts.json: B can only reach A through the relay.
     let a = a_on_relay_ports(&rig, Some(vec![]), (0, 0)).await;
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     assert!(!b.home.path().join("hosts.json").exists());
     let before = rig.streams();
     let r = b_ipc(&b, json!({"cmd":"shares","to":a.id})).await;

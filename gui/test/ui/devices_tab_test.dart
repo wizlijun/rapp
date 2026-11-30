@@ -27,6 +27,7 @@ void main() {
   Map<String, dynamic>? capabilities;
   String? openError;
   bool offline = false;
+  var offlineError = 'connect timed out';
   bool holdApps = false;
   var termsOff = false;
   String? openTermError;
@@ -43,6 +44,7 @@ void main() {
     capabilities = null;
     openError = null;
     offline = false;
+    offlineError = 'connect timed out';
     holdApps = false;
     termsOff = false;
     openTermError = null;
@@ -70,13 +72,17 @@ void main() {
             hosts.add({'id': cmd['id'], 'name': 'new-mac'});
             t.emit({'event': 'host_added', 'req': req, 'id': cmd['id'], 'name': 'new-mac'});
           }
+        case 'login_host':
+          if (cmd['password'] != 'right') return t.emit({'event': 'error', 'req': req, 'error': 'bad password'});
+          offline = false;
+          t.emit({'event': 'logged_in', 'req': req, 'id': cmd['id'], 'name': 'mini'});
         case 'remove_host':
           hosts.removeWhere((h) => h['id'] == cmd['id']);
           t.emit({'event': 'hosts', 'req': req, 'hosts': hosts});
         case 'apps':
           if (holdApps) return;
           if (offline && cmd['id'] == '111') {
-            return t.emit({'event': 'error', 'req': req, 'error': 'connect timed out'});
+            return t.emit({'event': 'error', 'req': req, 'error': offlineError});
           }
           t.emit({
             'event': 'apps',
@@ -514,6 +520,49 @@ void main() {
     expect(find.text('离线'), findsWidgets);
     expect(find.text('连接超时'), findsOneWidget);
     expect(find.textContaining('connect timed out'), findsNothing);
+  });
+
+  testWidgets('a device that wants its password offers 输入密码; logging in reads it again', (tester) async {
+    offline = true;
+    offlineError = 'password required';
+    await pumpTab(tester);
+    await selectMini(tester);
+    expect(find.text('需要密码'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('enter-password')));
+    await tester.pumpAndSettle();
+    expect(find.text('输入 mini 的密码'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('device-password')), 'nope');
+    await tester.pump();
+    await tester.tap(find.text('确定'));
+    await tester.runAsync(flush);
+    await tester.pumpAndSettle();
+    expect(find.text('密码不对'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    int n() => t.sent.where((m) => m['cmd'] == 'apps').length;
+    final before = n();
+    await tester.enterText(find.byKey(const Key('device-password')), 'right');
+    await tester.pump();
+    await tester.tap(find.text('确定'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 3; i++) {
+        await flush();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(t.sent.where((m) => m['cmd'] == 'login_host').map((m) => m['password']), ['nope', 'right']);
+    expect(n(), before + 1);
+    expect(s.probes['111']!.lamp, Lamp.active);
+    expect(find.byKey(const Key('enter-password')), findsNothing);
+  });
+
+  testWidgets('a device that is just offline has no 输入密码', (tester) async {
+    offline = true;
+    await pumpTab(tester);
+    await selectMini(tester);
+    expect(find.byKey(const Key('enter-password')), findsNothing);
   });
 
   testWidgets('route toggle shows only with a relay', (tester) async {

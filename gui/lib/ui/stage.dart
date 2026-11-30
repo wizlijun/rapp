@@ -21,6 +21,7 @@ import 'lifecycle.dart';
 import 'lamp.dart';
 import 'main_state.dart';
 import 'offline_bar.dart';
+import 'password_prompt.dart';
 import 'session_model.dart';
 import 'tokens.dart';
 import 'unlock.dart';
@@ -152,6 +153,7 @@ class Stage extends StatelessWidget {
             onStop: state.stopReconnectCurrent,
             onEnd: state.endCurrent,
             sessionKey: rec.key,
+            onEnterPassword: enterPasswordFor(context, state, rec),
           );
         } else if (rs != null && !rs.detached && win != null) {
           picture = true;

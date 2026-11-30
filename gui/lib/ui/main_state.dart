@@ -109,7 +109,7 @@ enum NeedKind { session, device, terminal, app, resource }
 /// item). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
-      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord});
+      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord, this.password = false});
   final String reconnectWord;
   final String? device, title;
 
@@ -118,6 +118,10 @@ class NeedItem {
 
   /// Why it cannot be followed (设备离线 / 已断开); null when it can. A grey row is counted but does nothing.
   final String? greyWord;
+
+  /// A device need whose device turned this one away for its password, or a session need that dropped for it:
+  /// 「输入密码」 follows it.
+  final bool password;
   final NeedKind kind;
   final String target;
   final String text;
@@ -1779,11 +1783,11 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.phase == Phase.disconnected)
           NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
-              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}')),
+              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
-          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} 离线', _offlineSince[h.id]!,
-              at: _firstSeen('dev\n${h.id}')),
+          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} ${_wantsPassword(h.id) ? '需要密码' : '离线'}',
+              _offlineSince[h.id]!, at: _firstSeen('dev\n${h.id}'), password: _wantsPassword(h.id)),
       // A device that dropped keeps its last list; its terminals cannot be opened, so they are not asks.
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
@@ -1833,6 +1837,9 @@ class MainState extends ChangeNotifier {
   }
 
   int get needCount => needs.length;
+
+  /// Offline because it wants its password (需要密码 / 密码不对 / 对方改了密码).
+  bool _wantsPassword(String id) => needsPassword(probes[id]?.error);
 
   /// The result of a probe or a presence event, for the lamp and the needs.
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
@@ -4795,6 +4802,18 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     notifyListeners();
+  }
+
+  /// 「输入密码」 for [id]: logs in with [password], reconnects every session on it that dropped for its password
+  /// (whichever 「输入密码」 was tapped), then reads the device again as 「查看」 does. A refusal is thrown for the
+  /// dialog to show.
+  Future<void> loginDevice(String id, String password) async {
+    if (!hubUsable) throw HubException(hubProblem ?? 'rapp-hub exited');
+    await hub!.loginHost(id, password);
+    for (final r in _records.values.toList()) {
+      if (r.id == id && r.phase == Phase.disconnected && needsPassword(r.reason)) unawaited(reconnect(r.key));
+    }
+    await probe(id);
   }
 
   /// Loads the saved devices from the hub, then probes each one.

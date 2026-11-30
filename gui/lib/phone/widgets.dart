@@ -138,6 +138,7 @@ String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.goLook => '进去看',
       HomeButton.reconnect => '重连',
       HomeButton.gotIt => '知道了',
+      HomeButton.enterPassword => '输入密码',
     };
 
 /// A compact list row: lamp, `what · program · device`, then the line.

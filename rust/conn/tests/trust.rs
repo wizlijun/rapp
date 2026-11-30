@@ -1,12 +1,20 @@
 use std::sync::Arc;
 
-use rapp_conn::{e2e_accept, e2e_connect, hello_server, read_welcome, send_hello, Facts, Me, Paired, Pipe};
+use rapp_conn::{e2e_accept, e2e_connect, hello_server, read_welcome, send_hello, send_hello_with, Door, Facts, Me, Paired, Pipe, Tries};
 use rapp_net::line::{read_json, read_line, write_json};
 use rapp_wire::{Fp, Identity, Key};
 use serde_json::json;
+use std::time::Duration;
 use tokio::io::{duplex, AsyncWriteExt};
 
 const A_ID: &str = "123456789";
+/// A's password in these tests.
+const PW: &str = "pw";
+
+/// A's door: password `PW`, no stall on a miss.
+fn door(tries: &Tries) -> Door<'_> {
+    Door { password: PW, tries, wrong_delay: Duration::ZERO, generation: 0 }
+}
 
 struct Rig {
     a: Identity,
@@ -37,9 +45,9 @@ async fn same_key_trusts_and_pairs() {
     let key = Key::new_local();
     let home = tempfile::tempdir().unwrap();
     let paired = Paired::load(home.path()).unwrap();
-    send_hello(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
+    send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
     write_json(&mut r.bp, &json!({"op": "ping"})).await.unwrap();
-    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired).await.unwrap();
+    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
     assert!(g.newly);
     assert_eq!((g.name.as_str(), g.fp), ("bee", r.b.fp));
     assert_eq!(read_json(&mut r.ap).await.unwrap()["op"], "ping");
@@ -56,8 +64,8 @@ async fn different_keys_refuse() {
     let (ka, kb) = (Key::new_local(), Key::new_local());
     let home = tempfile::tempdir().unwrap();
     let paired = Paired::load(home.path()).unwrap();
-    send_hello(&mut r.bp, &r.bf, &me("", "bee", Some(&kb))).await.unwrap();
-    let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&ka)), &paired).await.err().unwrap();
+    send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&kb)), Some(PW)).await.unwrap();
+    let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&ka)), &paired, &door(&Tries::new())).await.err().unwrap();
     assert_eq!(e.to_string(), "not trusted");
     let e = read_welcome(&mut r.bp, &r.bf, Some(&kb), A_ID, None).await.err().unwrap();
     assert_eq!(e.to_string(), "not trusted");
@@ -72,7 +80,7 @@ async fn known_fp_needs_no_key() {
     let paired = Paired::load(home.path()).unwrap();
     paired.add(&r.b.fp, "bee").unwrap();
     send_hello(&mut r.bp, &r.bf, &me("", "bee", None)).await.unwrap();
-    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", None), &paired).await.unwrap();
+    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", None), &paired, &door(&Tries::new())).await.unwrap();
     assert!(!g.newly);
     let acc = read_welcome(&mut r.bp, &r.bf, None, A_ID, Some(&r.a.fp)).await.unwrap();
     assert!(!acc.changed);
@@ -95,7 +103,7 @@ async fn mitm_cannot_forward_proofs() {
 
     let home = tempfile::tempdir().unwrap();
     let paired = Paired::load(home.path()).unwrap();
-    send_hello(&mut bp, &bf, &me("", "bee", Some(&key))).await.unwrap();
+    send_hello_with(&mut bp, &bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
     // the man in the middle forwards every line unchanged
     let fwd = async {
         let hello = read_line(&mut m_b).await.unwrap().unwrap();
@@ -106,8 +114,9 @@ async fn mitm_cannot_forward_proofs() {
             m_b.flush().await.unwrap();
         }
     };
-    let a_me = me(A_ID, "ay", Some(&key));
-    let (e, _) = tokio::join!(hello_server(&mut ap, &af, &a_me, &paired), fwd);
+    let (a_me, tries) = (me(A_ID, "ay", Some(&key)), Tries::new());
+    let a_door = door(&tries);
+    let (e, _) = tokio::join!(hello_server(&mut ap, &af, &a_me, &paired, &a_door), fwd);
     assert_eq!(e.err().unwrap().to_string(), "not trusted");
     let e = read_welcome(&mut bp, &bf, Some(&key), A_ID, None).await.err().unwrap();
     assert_eq!(e.to_string(), "not trusted");
@@ -122,8 +131,8 @@ async fn same_hello_passes_without_a_man_in_the_middle() {
     let key = Key::new_local();
     let home = tempfile::tempdir().unwrap();
     let paired = Paired::load(home.path()).unwrap();
-    send_hello(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
-    assert!(hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired).await.is_ok());
+    send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
+    assert!(hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.is_ok());
 }
 
 #[tokio::test]
@@ -132,8 +141,8 @@ async fn wrong_id_is_refused() {
     let key = Key::new_local();
     let home = tempfile::tempdir().unwrap();
     let paired = Paired::load(home.path()).unwrap();
-    send_hello(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
-    hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired).await.unwrap();
+    send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
+    hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
     let e = read_welcome(&mut r.bp, &r.bf, Some(&key), "987654321", None).await.err().unwrap();
     assert_eq!(e.to_string(), "not trusted");
 }
@@ -147,8 +156,8 @@ async fn changed_fp_with_good_proof() {
         let home = tempfile::tempdir().unwrap();
         let paired = Paired::load(home.path()).unwrap();
         let bk = with_key.then_some(&key);
-        send_hello(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
-        hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired).await.unwrap();
+        send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
+        hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
         let res = read_welcome(&mut r.bp, &r.bf, bk, A_ID, Some(&other)).await;
         if with_key {
             let acc = res.unwrap();
@@ -157,5 +166,125 @@ async fn changed_fp_with_good_proof() {
         } else {
             assert_eq!(res.err().unwrap().to_string(), "host key mismatch");
         }
+    }
+}
+
+mod password {
+    use super::*;
+    
+    async fn run(r: &mut Rig, key_b: Option<&Key>, pw: Option<&str>, key_a: &Key, paired: &Paired) -> anyhow::Result<rapp_conn::Greeted> {
+        let tries = Tries::new();
+        send_hello_with(&mut r.bp, &r.bf, &me("", "bee", key_b), pw).await.unwrap();
+        hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(key_a)), paired, &door(&tries)).await
+    }
+
+    #[tokio::test]
+    async fn key_without_password_is_asked_for_it() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, Some(&key), None, &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "password required");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "password required");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    #[tokio::test]
+    async fn wrong_password_is_refused() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, Some(&key), Some("nope"), &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    #[tokio::test]
+    async fn right_password_pairs() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let g = run(&mut r, Some(&key), Some("pw"), &key, &paired).await.unwrap();
+        assert!(g.newly && g.logged_in);
+        assert!(paired.contains(&r.b.fp));
+        read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn known_device_needs_no_password() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        paired.add(&r.b.fp, "bee").unwrap();
+        let g = run(&mut r, None, None, &key, &paired).await.unwrap();
+        assert!(!g.newly && !g.logged_in);
+    }
+
+    #[tokio::test]
+    async fn password_without_key_is_not_trusted() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, None, Some("pw"), &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "not trusted");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    /// The password was checked as it stood when the door was made, but the list has been cleared
+    /// since (the password changed): the right old password adds nothing.
+    #[tokio::test]
+    async fn password_checked_before_a_clear_adds_nothing() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let tries = Tries::new();
+        let stale = Door { generation: paired.generation(), ..door(&tries) };
+        paired.clear().unwrap();
+        send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some(PW)).await.unwrap();
+        let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &stale).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    /// The miss that locks the door says so to A (once); B sees the same `bad password`.
+    #[tokio::test]
+    async fn the_locking_miss_is_told_apart() {
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let tries = Tries::new();
+        let mut locks = 0;
+        for _ in 0..rapp_conn::TRY_MAX + 2 {
+            let mut r = rig().await;
+            send_hello_with(&mut r.bp, &r.bf, &me("", "bee", Some(&key)), Some("nope")).await.unwrap();
+            let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&tries)).await.err().unwrap();
+            assert_eq!(e.to_string(), "bad password");
+            locks += usize::from(e.is::<rapp_conn::LockStarted>());
+            let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+            assert_eq!(e.to_string(), "bad password");
+        }
+        assert_eq!(locks, 1);
+    }
+
+    #[tokio::test]
+    async fn broken_list_falls_back_to_key() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::broken(home.path());
+        let g = run(&mut r, Some(&key), None, &key, &paired).await.unwrap();
+        assert!(!g.newly && !g.logged_in);
+        assert!(!home.path().join("paired.json").exists());
     }
 }

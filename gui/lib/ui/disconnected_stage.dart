@@ -24,6 +24,7 @@ class DisconnectedStage extends StatefulWidget {
     this.onStop,
     this.onEnd,
     this.sessionKey,
+    this.onEnterPassword,
   });
 
   /// The session whose last frame stays under the stripes; null if it never showed one.
@@ -56,6 +57,9 @@ class DisconnectedStage extends StatefulWidget {
 
   /// Keys the end button per session: an armed confirm never carries over to the next one.
   final Object? sessionKey;
+
+  /// 「输入密码」 under the reason: the device wants its password (`needsPassword`); null hides it.
+  final VoidCallback? onEnterPassword;
 
   @override
   State<DisconnectedStage> createState() => _DisconnectedStageState();
@@ -130,6 +134,11 @@ class _DisconnectedStageState extends State<DisconnectedStage> {
                         ),
                         const SizedBox(height: 12),
                         Text(widget.waiting ?? widget.reason, key: const Key('disconnect-reason'), style: TextStyle(color: t.text)),
+                        if (widget.onEnterPassword != null) ...[
+                          const SizedBox(height: 8),
+                          RappButton.secondary(
+                              key: const Key('enter-password'), label: '输入密码', onPressed: widget.onEnterPassword),
+                        ],
                         if (widget.retrying && widget.waiting == null) ...[
                           const SizedBox(height: 4),
                           Text('正在重连…', key: const Key('retrying-note'), style: TextStyle(color: t.text)),

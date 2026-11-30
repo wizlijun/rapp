@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../hub_client.dart';
+import 'controls.dart';
 import 'device_apps.dart';
 import 'lamp.dart';
-import 'lifecycle.dart' show disconnectWord;
+import 'lifecycle.dart' show disconnectWord, needsPassword;
+import 'password_prompt.dart';
 import 'main_state.dart';
 import 'session_model.dart';
 import 'tokens.dart';
@@ -231,6 +233,21 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                             child: Text(n, style: small),
+                          ),
+                        if (p?.lamp == Lamp.offline && needsPassword(p?.error))
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: RappButton.secondary(
+                                key: const Key('enter-password'),
+                                label: '输入密码',
+                                onPressed: state.hubUsable
+                                    ? () => askDevicePassword(context,
+                                        device: state.deviceName(id), login: (pw) => state.loginDevice(id, pw))
+                                    : null,
+                              ),
+                            ),
                           ),
                         for (final g in shown) ...[
                           Padding(

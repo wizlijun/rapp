@@ -205,6 +205,40 @@ void main() {
     expect(btn().onPressed, isNotNull);
   });
 
+  testWidgets('a session that dropped for the password: its card asks for it, and logging in reconnects it', (tester) async {
+    await boot(tester);
+    final inner = t.onSend!;
+    t.onSend = (m) => m['cmd'] == 'login_host'
+        ? t.emit({'event': 'logged_in', 'req': m['req'], 'id': m['id'], 'name': 'mini'})
+        : inner(m);
+    await tester.runAsync(() async {
+      s.openOrSwitch('m1', 'Safari', 'Safari');
+      for (var i = 0; i < 6; i++) {
+        await flush();
+      }
+    });
+    port.emit(const DisconnectedEvent(1, 'password changed'));
+    await tester.pump();
+    expect(find.widgetWithText(PhoneButton, '重连'), findsNothing);
+    await tester.tap(find.widgetWithText(PhoneButton, '输入密码'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('输入 mini 的密码'), findsOneWidget);
+    final opens = t.sent.where((m) => m['cmd'] == 'open').length;
+    await tester.enterText(find.byKey(const Key('device-password')), 'right');
+    await tester.pump();
+    await tester.tap(find.text('确定'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 6; i++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(t.sent.where((m) => m['cmd'] == 'login_host').map((m) => m['id']), ['m1']);
+    expect(t.sent.where((m) => m['cmd'] == 'open').length, opens + 1);
+  });
+
   testWidgets('goLook enters the session', (tester) async {
     await boot(tester, termPort: true);
     await terms(tester, blocked(1));
@@ -361,6 +395,45 @@ void main() {
     await tester.pump();
     expect(sync.handled, ['e1']);
     expect(find.text('hi'), findsNothing);
+  });
+
+  testWidgets('a device that wants its password: the card says so and its button asks for it', (tester) async {
+    await boot(tester);
+    final inner = t.onSend!;
+    t.onSend = (m) => m['cmd'] == 'login_host'
+        ? t.emit({'event': 'logged_in', 'req': m['req'], 'id': m['id'], 'name': 'mini'})
+        : inner(m);
+    await emit(tester, {'event': 'presence', 'id': 'm1', 'online': true});
+    await emit(tester, {'event': 'presence', 'id': 'm1', 'online': false, 'error': 'password required'});
+    final need = s.needs.singleWhere((n) => n.kind == NeedKind.device);
+    expect(need.text, 'mini 需要密码');
+    expect(find.text('mini 需要密码'), findsOneWidget);
+    expect(find.widgetWithText(PhoneButton, '知道了'), findsNothing);
+    await tester.tap(find.widgetWithText(PhoneButton, '输入密码'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('输入 mini 的密码'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('device-password')), 'right');
+    await tester.pump();
+    await tester.tap(find.text('确定'));
+    await tester.runAsync(() async {
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(t.sent.where((m) => m['cmd'] == 'login_host').map((m) => (m['id'], m['password'])), [('m1', 'right')]);
+  });
+
+  testWidgets('a device that is just offline keeps 离线 and 知道了', (tester) async {
+    await boot(tester);
+    await emit(tester, {'event': 'presence', 'id': 'm1', 'online': true});
+    await emit(tester, {'event': 'presence', 'id': 'm1', 'online': false, 'error': 'connect timed out'});
+    expect(s.needs.singleWhere((n) => n.kind == NeedKind.device).text, 'mini 离线');
+    expect(find.widgetWithText(PhoneButton, '知道了'), findsOneWidget);
+    expect(find.widgetWithText(PhoneButton, '输入密码'), findsNothing);
   });
 
   testWidgets('got it on a resource snoozes it', (tester) async {

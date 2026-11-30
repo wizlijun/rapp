@@ -97,6 +97,11 @@ pub(crate) struct Hub {
     close_why: Mutex<HashMap<u64, String>>,
     /// Hosts the presence probe stopped trying after an auth-type failure, until the user acts on them.
     probe_halt: Mutex<std::collections::HashSet<String>>,
+    /// Hosts whose A asked for its password (spec §5.5 「需要密码」): id → its refusal (`password
+    /// required`, `bad password`), heard on any hello (a session, a relayed request, a probe). A
+    /// probe answers with it instead of asking, so presence shows the host offline and why even
+    /// where its probe sends no hello (the relay's lookup); a hello that gets in clears it.
+    needs_password: Mutex<HashMap<String, String>>,
     /// What the relay said about a host in this run: true = found it, false = `unknown id`.
     /// Probes look a host up only when that is worth a lookup (the relay counts `unknown id`).
     relay_seen: Mutex<HashMap<String, bool>>,
@@ -225,6 +230,7 @@ where
         next_sid: AtomicU64::new(sid_seed()),
         close_why: Default::default(),
         probe_halt: Default::default(),
+        needs_password: Default::default(),
         relay_seen: Default::default(),
         relay_lan: Default::default(),
         schedule: Mutex::new(upgrade::Schedule::new(opts.upgrade)),
@@ -280,6 +286,7 @@ impl Hub {
         }
         self.links.lock().unwrap().clear();
         self.probe_halt.lock().unwrap().clear();
+        self.needs_password.lock().unwrap().clear();
         self.relay_seen.lock().unwrap().clear();
         self.relay_lan.lock().unwrap().clear();
         self.schedule.lock().unwrap().clear();
@@ -341,10 +348,17 @@ impl Hub {
                 self.poke_ports();
                 ev
             }
+            Some("login_host") => {
+                let ev = self.login_host(s("id")?, s("password")?).await?;
+                // Shares to the host may get through now.
+                self.poke_ports();
+                ev
+            }
             Some("remove_host") => {
                 let id = s("id")?;
                 self.hosts.remove(id)?;
                 self.forget(id);
+                self.needs_password.lock().unwrap().remove(id);
                 // Its LAN tries go too, even one held after a failed move (`forget` keeps those).
                 self.schedule.lock().unwrap().remove(id);
                 self.poke_ports();

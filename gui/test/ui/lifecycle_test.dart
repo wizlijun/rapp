@@ -77,6 +77,25 @@ void main() {
     }
   });
 
+  test('password words', () {
+    expect(disconnectWord('password required'), '需要密码');
+    expect(disconnectWord('bad password'), '密码不对');
+    expect(disconnectWord('connection lost: password changed'), '对方改了密码，请重新输入');
+    expect(needsPassword('hello: password required'), isTrue);
+    expect(needsPassword('offline'), isFalse);
+    expect(connectionFailureHint('password required'), '要输入对方电脑的密码（在那台电脑的「本机」页）');
+  });
+
+  test('a password refusal stops automatic tries and asks for the password', () {
+    for (final raw in ['password required', 'bad password', 'connection lost: password changed']) {
+      expect(needsPassword(raw), isTrue, reason: raw);
+      expect(stopsAutoReconnect(raw), isTrue, reason: raw);
+      expect(autoReconnects(raw), isFalse, reason: raw);
+    }
+    expect(needsPassword(null), isFalse);
+    expect(needsPassword('not trusted'), isFalse);
+  });
+
   test('disconnect words', () {
     expect(disconnectWord('user'), '你断开了');
     expect(disconnectWord('host says: Calculator quit'), '远端关闭了 app');
