@@ -3867,7 +3867,7 @@ class MainState extends ChangeNotifier {
   /// user sees it: 终端 for Terminal. Null when it names none.
   @visibleForTesting
   static String? consentApp(String message) {
-    final m = RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )(\w+)').firstMatch(message);
+    final m = RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )([^\s:]+)').firstMatch(message);
     final app = m?.group(1);
     return app == 'Terminal' ? '终端' : app;
   }
@@ -3930,10 +3930,10 @@ class MainState extends ChangeNotifier {
 
   /// The local consent prompt is on this screen: the words say what to click, not where.
   static String localConsentWords(String message) =>
-      'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
+      'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端”或“Ghostty'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
 
   /// Terminal needs two prompts (Terminal and System Events), the other apps one.
-  static String _twoPrompts(String message) => (consentApp(message) ?? '终端') == '终端' ? '（可能连着两个）' : '';
+  static String _twoPrompts(String message) => consentApp(message) == '终端' ? '（可能连着两个）' : '';
 
   /// What the hint says when a 新建 or a front of this machine's terminal failed with [e].
   static String localTermWords(Object e) => switch (e) {

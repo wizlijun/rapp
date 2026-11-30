@@ -118,7 +118,8 @@ void main() {
   test('macOS asking shows the local consent words', () async {
     mon.frontError = ServiceException(termFrontConsent);
     await s.frontLocalTerm('term:pty:a');
-    expect(s.hint, _consent);
+    expect(s.hint, 'macOS 弹出了授权框「“rApp”想要控制“终端”或“Ghostty”」：点「允许」，点完再试一次');
+    expect(s.hint, isNot(contains('可能连着两个')));
     mon.onOpen = () => Future.error(ServiceException('macOS is asking whether rApp may control Terminal'));
     await s.newLocalTerm();
     expect(s.hint, _consent);
