@@ -759,6 +759,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   @override
   void scroll(Offset centre, Offset delta) => _scroll(delta.dy / _zoomed.cellH);
 
+  @override
+  void scrollEnd(Offset velocity) {}
+
   /// The terminal has no right click.
   @override
   void rightTap(Offset at) {}
