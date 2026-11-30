@@ -161,6 +161,37 @@ void main() {
     expect([refOf(st, 1), refOf(st, 2)], ['111/a', '111/b']);
   });
 
+  test('focusing a cell outside the current project keeps the project and 自由区', () async {
+    final st = await withThree();
+    final p = st.createProject('P')!;
+    st.addMember(p.id, AppRef('111', 'a', 'a'));
+    st.select('111/a');
+    st.newLayout(LayoutPreset.leftRight);
+    st.placeInCell(2, '111/b');
+    st.switchProject(p.id);
+    st.focusCellN(2);
+    expect(st.currentKey, '111/b');
+    expect(st.currentProject, p.id);
+    st.step(1);
+    st.select('111/b'); // back to the cell outside P by the dropdown
+    expect(st.currentProject, p.id);
+    st.select('111/c'); // a peek outside P
+    expect(st.peekKey, '111/c');
+    expect(st.currentProject, p.id);
+    // The member's focus is still remembered for P.
+    st.select('111/a');
+    expect(st.positions.of(p.id).last, '111/a');
+    // 自由区: focusing a cell whose session is in a project stays in 自由区.
+    st.focusCellN(2);
+    st.switchFreeZone();
+    expect(st.freeZone, isTrue);
+    st.focusCellN(1);
+    expect(st.currentKey, '111/a');
+    expect(st.freeZone, isTrue);
+    st.step(1);
+    expect(st.freeZone, isTrue);
+  });
+
   test('ended focus session leaves the cell, no jump', () async {
     final st = await withThree();
     st.select('111/a');

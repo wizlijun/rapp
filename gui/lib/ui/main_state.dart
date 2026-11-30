@@ -5733,8 +5733,10 @@ class MainState extends ChangeNotifier {
   /// there when the open fails (it retries), so they leave at once.
   void _followCurrentKey() {
     final id = currentProject, k = currentKey;
+    // A loaded layout mixes projects: its focus and peeks never change the filter (D3).
+    final inLayout = _layout.loaded != null;
     // A session in a project takes 自由区 back to 全部.
-    if (freeZone && k != null && !_pending.containsKey(k) && projects.any((p) => p.members.any((m) => m.key == k))) {
+    if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && projects.any((p) => p.members.any((m) => m.key == k))) {
       freeZone = false;
       return;
     }
@@ -5746,7 +5748,7 @@ class MainState extends ChangeNotifier {
       pos.last = k;
       _positionsTimer?.cancel();
       _positionsTimer = Timer(positionsSaveDelay, _savePositions);
-    } else if (!_pending.containsKey(k)) {
+    } else if (!inLayout && !_pending.containsKey(k)) {
       _leave();
     }
   }
