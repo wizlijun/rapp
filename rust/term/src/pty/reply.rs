@@ -117,6 +117,7 @@ mod tests {
             seq_ms: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
+            term_program: None,
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

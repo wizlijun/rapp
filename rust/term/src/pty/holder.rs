@@ -188,6 +188,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         seq_ms: AtomicU64::new(0),
         dirty: watch::channel(0).0,
         tty: tty_name(),
+        term_program: term_program(),
         end: tokio::sync::Notify::new(),
         prompted: tokio::sync::Notify::new(),
     });
@@ -393,6 +394,11 @@ fn marker_name(tty: &str) -> Option<String> {
 fn tty_name() -> Option<String> {
     let p = unsafe { libc::ttyname(0) };
     (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
+}
+
+/// The holder's `TERM_PROGRAM`, read once: the app its window is in. Empty is none.
+fn term_program() -> Option<String> {
+    std::env::var("TERM_PROGRAM").ok().filter(|v| !v.is_empty())
 }
 
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
@@ -1142,6 +1148,7 @@ mod tests {
             seq_ms: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
+            term_program: None,
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

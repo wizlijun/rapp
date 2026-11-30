@@ -1207,15 +1207,15 @@ async fn open_with_shell_and_from_uses_request_shell_and_source_cwd() {
     w.stop().await;
 }
 
-/// A worker whose launcher, asked `--front <tty>`, writes the tty to `front.txt` and fails while `front-fail` is
-/// there.
+/// A worker whose launcher, asked `--front <tty>`, writes the tty to `front.txt` (and its argument count to
+/// `argc.txt`) and fails while `front-fail` is there.
 async fn front_worker() -> (Worker, std::path::PathBuf) {
     let dir = short_dir();
     let log = dir.path().join("log");
     std::fs::create_dir(&log).unwrap();
     let script = dir.path().join("launch.sh");
     let body = format!(
-        "#!/bin/sh\nd='{}'\n[ \"$1\" = --front ] || exit 1\nprintf '%s' \"$2\" > \"$d/front.txt\"\n\
+        "#!/bin/sh\nd='{}'\n[ \"$1\" = --front ] || exit 1\nprintf '%s' \"$2\" > \"$d/front.txt\"\nprintf '%s' \"$#\" > \"$d/argc.txt\"\n\
          [ -e \"$d/front-fail\" ] && exit 1\nexit 0\n",
         log.display()
     );
@@ -1232,6 +1232,19 @@ async fn front_raises_the_holders_tty() {
     assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"ok": true})]);
     let tty = pty::wait_status(&w.pty_dir(), "t").await.tty.expect("a window has a tty");
     assert_eq!(std::fs::read_to_string(log.join("front.txt")).unwrap(), tty);
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn front_of_a_ghostty_tab_still_asks_the_test_launcher_for_its_tty() {
+    let (w, log) = front_worker().await;
+    let _win = Window::start_env(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    let st = pty::wait_status(&w.pty_dir(), "t").await;
+    assert_eq!(st.term_program.as_deref(), Some("ghostty"));
+    assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"ok": true})]);
+    assert_eq!(std::fs::read_to_string(log.join("front.txt")).unwrap(), st.tty.expect("a window has a tty"));
+    assert_eq!(std::fs::read_to_string(log.join("argc.txt")).unwrap(), "2", "exactly `--front <tty>`");
     w.stop().await;
 }
 

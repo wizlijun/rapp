@@ -343,14 +343,29 @@ const TERMINAL_FRONT: &str = r#"on run argv
 end run
 "#;
 
+/// Bring the Ghostty terminal on the tty in item 1 to the front: `focus` raises its window and selects its tab, then
+/// Ghostty is made active. Answers `front` when it found the terminal; anything else means there is none.
+const GHOSTTY_FRONT: &str = r#"on run argv
+	set wanted to item 1 of argv
+	if not (application "Ghostty" is running) then return "none"
+	tell application "Ghostty"
+		set found to every terminal whose tty is wanted
+		if found is {} then return "none"
+		focus (item 1 of found)
+		activate
+		return "front"
+	end tell
+end run
+"#;
+
 /// Why [`front`] did not bring a tab forward.
 #[derive(Debug, PartialEq)]
 pub enum FrontRefused {
-    /// No Terminal tab is on that tty (another terminal app, or Terminal is not running).
+    /// No tab of the holder's app is on that tty (an app rapp cannot drive, or it is not running).
     NotFound,
-    /// macOS is asking whether rApp may control Terminal.
+    /// macOS is asking whether rApp may control the app (Terminal or Ghostty).
     Consent,
-    /// The user refused rApp control of Terminal (系统设置 › 隐私与安全性 › 自动化 turns it back on).
+    /// The user refused rApp control of the app (系统设置 › 隐私与安全性 › 自动化 turns it back on).
     Denied,
     /// This platform cannot bring a window forward.
     Unsupported,
@@ -367,9 +382,9 @@ impl FrontRefused {
     }
 }
 
-/// Bring the Terminal tab on `tty` to the front. A test launcher is run as `<launch_with> --front <tty>`: it
-/// succeeding means found.
-pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
+/// Bring the tab on `tty` to the front, in Ghostty when `app` (the holder's `TERM_PROGRAM`) is `ghostty`, else in
+/// Terminal. A test launcher is run as `<launch_with> --front <tty>`: it succeeding means found.
+pub fn front(tty: &str, app: Option<&str>, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
     let limit = Duration::from_secs(10);
     if let Some(p) = launch_with {
         let mut c = Command::new(p);
@@ -379,15 +394,17 @@ pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> 
     if !cfg!(target_os = "macos") {
         return Err(FrontRefused::Unsupported);
     }
-    // Asked first, about Terminal alone (the script talks to nothing else): it would only hang on the prompt, and
+    let (bundle, script) =
+        if app == Some("ghostty") { (GHOSTTY_BUNDLE, GHOSTTY_FRONT) } else { (super::consent::TERMINAL, TERMINAL_FRONT) };
+    // Asked first, about that app alone (the script talks to nothing else): it would only hang on the prompt, and
     // when the user refused, fail as if there were no such tab.
-    match super::consent::front() {
+    match super::consent::front_of(bundle) {
         super::consent::Front::Ask => return Err(FrontRefused::Consent),
         super::consent::Front::Denied => return Err(FrontRefused::Denied),
         super::consent::Front::Go => {}
     }
     let mut c = Command::new("osascript");
-    c.arg("-e").arg(TERMINAL_FRONT).arg(tty);
+    c.arg("-e").arg(script).arg(tty);
     match bounded_command(&mut c, limit) {
         Ok(out) if String::from_utf8_lossy(&out).trim() == "front" => Ok(()),
         _ => Err(FrontRefused::NotFound),
@@ -710,6 +727,18 @@ mod tests {
         assert!(status.success());
     }
 
+    /// Like the open script: checks nothing without Ghostty.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ghostty_front_script_compiles() {
+        if !Path::new("/Applications/Ghostty.app").is_dir() { return; }
+        let out = std::env::temp_dir().join(format!("rapp-ghostty-front-{}.scpt", std::process::id()));
+        let status = Command::new("osacompile").arg("-o").arg(&out).arg("-e").arg(GHOSTTY_FRONT)
+            .stdout(Stdio::null()).stderr(Stdio::inherit()).status().unwrap();
+        let _ = std::fs::remove_file(&out);
+        assert!(status.success());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn the_terminal_front_script_compiles() {
@@ -722,7 +751,10 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_cannot_front() { assert_eq!(front("/dev/pts/1", None), Err(FrontRefused::Unsupported)); }
+    fn linux_cannot_front() {
+        assert_eq!(front("/dev/pts/1", None, None), Err(FrontRefused::Unsupported));
+        assert_eq!(front("/dev/pts/1", Some("ghostty"), None), Err(FrontRefused::Unsupported));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

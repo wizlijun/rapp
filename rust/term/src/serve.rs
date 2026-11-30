@@ -684,10 +684,12 @@ impl Worker {
         let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
         let Some(id) = id else { return Err(launch::FrontRefused::NotFound) };
         let statuses = self.pty_statuses().await;
-        let tty = statuses.iter().find(|s| is_session(s, &id.name)).and_then(|s| s.tty.clone()).filter(|t| !t.is_empty());
+        let st = statuses.iter().find(|s| is_session(s, &id.name));
+        let tty = st.and_then(|s| s.tty.clone()).filter(|t| !t.is_empty());
         let Some(tty) = tty else { return Err(launch::FrontRefused::NotFound) };
+        let app = st.and_then(|s| s.term_program.clone());
         let with = self.opts.launch_with.clone();
-        tokio::task::spawn_blocking(move || launch::front(&tty, with.as_deref()))
+        tokio::task::spawn_blocking(move || launch::front(&tty, app.as_deref(), with.as_deref()))
             .await
             .unwrap_or(Err(launch::FrontRefused::NotFound))
     }
@@ -1316,6 +1318,7 @@ mod tests {
             cwd: None,
             shell: None,
             tty: None,
+            term_program: None,
             input: 0,
             reply: false,
         }
