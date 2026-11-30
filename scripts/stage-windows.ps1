@@ -50,6 +50,7 @@ $programs = @(
     @{ Package = 'rapp-client-core'; Built = 'rapp-session.exe';  Staged = 'rapp-session.exe' },
     @{ Package = 'rapp-cli';         Built = 'rapp-cli.exe';      Staged = 'rapp-cli.exe' },
     @{ Package = 'rapp-term';        Built = 'rapp-term.exe';     Staged = 'rapp-term.exe' },
+    @{ Package = 'rapp-center';      Built = 'rapp-center.exe';   Staged = 'rapp-center.exe' },
     @{ Package = 'rapp-svc-windows';  Built = 'rapp-svc.exe';          Staged = 'rapp-svc.exe' },
     @{ Package = 'rapp-host-windows'; Built = 'rapp-host-windows.exe'; Staged = 'rapp-host.exe' }
     # Not staged yet:
