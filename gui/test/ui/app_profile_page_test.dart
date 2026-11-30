@@ -103,7 +103,7 @@ void main() {
     expect(File('${dir.path}/apps.json').readAsStringSync(), contains('"focusPane": false'));
   });
 
-  testWidgets('the built-in IME switch is only on iOS; there it is on and dim until set, and saves', (tester) async {
+  testWidgets('the built-in IME switch is only on iOS and Android; there it is on and dim until set, and saves', (tester) async {
     final store = storeWith();
     await open(tester, store, appId: _chrome);
     expect(find.byKey(const Key('rime-profile-switch')), findsNothing);
@@ -128,7 +128,7 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('常用语条 is only on iOS; off for Chrome until set, and saves', (tester) async {
     final store = storeWith();
@@ -153,11 +153,11 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('android: 常用语条 is there as on iOS, the built-in input method switch is not', (tester) async {
+  testWidgets('android: 常用语条 and the built-in input method switch are there as on iOS', (tester) async {
     final store = storeWith();
     await open(tester, store, appId: _chrome);
     expect(find.byKey(const Key('phrases-profile-switch')), findsOneWidget);
-    expect(find.byKey(const Key('rime-profile-switch')), findsNothing);
+    expect(find.byKey(const Key('rime-profile-switch')), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('panel place row: default, then a saved place, then 回到默认', (tester) async {
@@ -279,7 +279,7 @@ void main() {
       expect(find.text('状态规则'), findsOneWidget);
       expect(find.textContaining('claude-desktop'), findsOneWidget);
       expect(find.textContaining('修订 1'), findsOneWidget);
-      expect(find.textContaining('内置'), findsOneWidget);
+      expect(find.text('用的包：claude-desktop · 修订 1 · 内置'), findsOneWidget);
       expect(find.textContaining('验过 1 · 见过 2 · 有人报过 0 · 未验 3'), findsOneWidget);
       expect(find.textContaining('正常'), findsOneWidget);
       expect(find.textContaining('app 版本：7.1'), findsOneWidget);

@@ -14,6 +14,8 @@ class FakeLink extends ChangeNotifier implements RimeLink {
   @override
   void detach(Object owner) {}
   @override
+  Future<String> typeLetters(Object owner, String text) async => text;
+  @override
   Future<void> setActive(Object owner, bool on) async {}
   @override
   Future<void> select(int index) async => selects.add(index);

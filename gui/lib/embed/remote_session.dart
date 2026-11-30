@@ -465,8 +465,13 @@ class RemoteSession extends ChangeNotifier {
         }
         if (e.drop != null) composer.removeBlock(e.drop!);
       case ComposerInsertEvent():
-        // A clip's 「插入」: into the draft, which opens to show it.
-        composer.apply(e.insert);
+        // A clip's 「插入」: into the draft, which opens to show it. Type-to-compose letters go to the built-in
+        // input method when the editor has one in use (Android with a hardware keyboard).
+        if (e.letter) {
+          composer.typeLetters(e.insert.text ?? '');
+        } else {
+          composer.apply(e.insert);
+        }
         composer.open = true;
         if (e.letter) composer.keepImeOnFocus = true;
         composer.wantFocus();

@@ -1224,4 +1224,99 @@ void main() {
       expect(fake.calls, isNot(contains('flush')));
     });
   });
+
+  // Android built-in IME §5.5/§5.6: with the hardware keys owned the system input method is told there is nothing to
+  // type in, and type-to-compose letters wait for the caret, then go to the engine with the activation.
+  group('rime on Android', () {
+    late FakeRimeLink fake;
+    const ready = RimeStatus(state: RimeState.ready, keyboard: true);
+
+    setUp(() {
+      ed.dispose();
+      fake = FakeRimeLink(status: ready);
+      ed = FlutterEditor(rime: fake);
+      ed.handlers = log.handlers;
+    });
+
+    void androidTest(String name, Future<void> Function(WidgetTester) body) => testWidgets(name, (tester) async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
+          lastHardwareKey = null;
+          try {
+            await body(tester);
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        });
+
+    TextInputType? type(WidgetTester tester) =>
+        tester.widget<TextField>(find.byKey(const Key('composer-field'))).keyboardType;
+
+    androidTest('owning the keys: no system input method; giving them up: the usual type again', (tester) async {
+      await tester.pumpWidget(_host(ed));
+      ed.focus();
+      await tester.pump();
+      expect(type(tester), TextInputType.none);
+      expect(tester.testTextInput.setClientArgs?['inputType']?['name'], 'TextInputType.none');
+      fake.set(status: const RimeStatus(state: RimeState.ready)); // keyboard unplugged
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byKey(const Key('composer-field'))).readOnly, isTrue,
+          reason: 'one read-only frame reopens the connection with the new type');
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byKey(const Key('composer-field'))).readOnly, isFalse);
+      expect(type(tester), TextInputType.text);
+      expect(tester.testTextInput.setClientArgs?['inputType']?['name'], 'TextInputType.text');
+    });
+
+    androidTest('not ready, 「系」 or switched off: the usual type', (tester) async {
+      for (final f in <void Function()>[
+        () => fake.set(status: const RimeStatus(state: RimeState.starting, keyboard: true)),
+        () => fake.set(status: ready, builtin: false),
+        () => fake.set(builtin: true, enabled: false),
+      ]) {
+        f();
+        await tester.pumpWidget(_host(ed));
+        expect(type(tester), TextInputType.text);
+      }
+    });
+
+    androidTest('typed letters wait for the caret, then go with the activation', (tester) async {
+      await tester.pumpWidget(_host(ed));
+      fake.calls.clear();
+      ed.typeLetters('n');
+      ed.typeLetters('i');
+      expect(fake.calls, isEmpty);
+      expect(ed.text, '');
+      ed.focus();
+      await tester.pump();
+      expect(fake.calls, ['typeLetters(ni)']);
+      expect(ed.text, '', reason: 'the engine took them');
+    });
+
+    androidTest('what the engine leaves goes in as text', (tester) async {
+      fake.lettersLeft = (t) => t;
+      await tester.pumpWidget(_host(ed));
+      ed.focus();
+      await tester.pump();
+      ed.typeLetters('ab');
+      await tester.pump();
+      expect(fake.calls.last, 'typeLetters(ab)');
+      expect(ed.text, 'ab');
+    });
+
+    androidTest('letters held when the keys are given up go in as text', (tester) async {
+      await tester.pumpWidget(_host(ed));
+      ed.typeLetters('x');
+      fake.set(status: const RimeStatus(state: RimeState.ready));
+      await tester.pump();
+      expect(ed.text, 'x');
+      expect(fake.calls, isNot(contains('typeLetters(x)')));
+    });
+
+    androidTest('not owning the keys: letters go straight in', (tester) async {
+      fake.set(enabled: false);
+      await tester.pumpWidget(_host(ed));
+      ed.typeLetters('q');
+      expect(ed.text, 'q');
+    });
+  });
 }

@@ -69,6 +69,12 @@ class _GatedFailEditor extends FakeEditor {
   }
 }
 
+class _LetterEditor extends FakeEditor implements LetterEditor {
+  final typed = <String>[];
+  @override
+  void typeLetters(String text) => typed.add(text);
+}
+
 void main() {
   late ComposerModel m;
   late FakeEditor ed;
@@ -1292,6 +1298,44 @@ void main() {
       c.endDirect();
       expect(n, 1, reason: 'not direct: no notify');
       c.dispose();
+    });
+  });
+
+  // Android built-in IME §5.6: type-to-compose letters reach the editor's own input method, in order.
+  group('typeLetters', () {
+    test('an editor with a built-in input method gets the letters', () {
+      final le = _LetterEditor();
+      m.attach(le);
+      m.typeLetters('n');
+      m.typeLetters('i');
+      expect(le.typed, ['n', 'i']);
+      expect(le.inserted, isEmpty);
+    });
+
+    test('any other editor inserts them as text', () {
+      m.typeLetters('ab');
+      expect(ed.inserted, ['ab']);
+    });
+
+    test('held with no editor, handed to the next one', () async {
+      await m.detach(ed);
+      m.typeLetters('h');
+      m.typeLetters('a');
+      final le = _LetterEditor();
+      await m.attach(le);
+      expect(le.typed, ['ha']);
+    });
+
+    test('closed before any editor came: the letters stay in the draft', () async {
+      await m.detach(ed);
+      m.open = true;
+      m.typeLetters('ok');
+      m.open = false;
+      expect(m.draft, 'ok');
+      final le = _LetterEditor();
+      await m.attach(le);
+      expect(le.typed, isEmpty, reason: 'not typed twice');
+      expect(le.value, 'ok');
     });
   });
 }
