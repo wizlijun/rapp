@@ -134,13 +134,26 @@ class LayoutControl {
     _saveView();
   }
 
-  /// A new layout from [p], last in the order; not loaded. [first] goes into cell 1.
-  String create(LayoutPreset p, {CellRef? first}) {
+  /// The layouts in the user's order; any the order misses go last.
+  List<Layout> get ordered {
+    final byId = {for (final l in panes.layouts) l.id: l};
+    final out = [for (final id in panes.order) ?byId.remove(id)];
+    return [...out, ...byId.values];
+  }
+
+  /// 8 random letters and digits, used by no layout and by no deleted one.
+  String _newId() {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     String id;
     do {
       id = String.fromCharCodes([for (var i = 0; i < 8; i++) chars.codeUnitAt(_random.nextInt(chars.length))]);
     } while (_byId(id) != null || panes.gone.containsKey(id));
+    return id;
+  }
+
+  /// A new layout from [p], last in the order; not loaded. [first] goes into cell 1.
+  String create(LayoutPreset p, {CellRef? first}) {
+    final id = _newId();
     final t = now();
     var l = Layout.preset(p, id: id, now: t);
     if (first != null) l = l.place(1, first, t);
@@ -189,6 +202,69 @@ class LayoutControl {
     final after = l.setRatio(path, r, now());
     if (identical(after, l)) return false;
     _replace(after);
+    return true;
+  }
+
+  /// Gives layout [id] its own title and note ('' and '': back to the rule-made name); false when there is none.
+  bool rename(String id, String title, String note) {
+    final l = _byId(id);
+    if (l == null) return false;
+    _replace(Layout(
+      id: l.id,
+      title: title,
+      note: note,
+      root: l.root,
+      projects: l.projects,
+      shapeAt: l.shapeAt,
+      labelAt: now(),
+      extra: l.extra,
+    ));
+    return true;
+  }
+
+  /// A copy of layout [id] titled [title], right after it in the order, its cells holding the same sessions; not
+  /// loaded. Null when there is no such layout.
+  String? copy(String id, String title) {
+    final l = _byId(id);
+    if (l == null) return null;
+    final t = now();
+    final c = Layout(
+      id: _newId(),
+      title: title,
+      note: l.note,
+      root: l.root,
+      projects: l.projects,
+      shapeAt: t,
+      labelAt: t,
+      extra: l.extra,
+    );
+    final order = [for (final x in ordered) x.id];
+    panes.order = order..insert(order.indexOf(id) + 1, c.id);
+    panes.layouts.insert(panes.layouts.indexOf(l) + 1, c);
+    _savePanes();
+    return c.id;
+  }
+
+  /// Deletes layout [id] (the caller unloads it first). It is kept in `gone` from no earlier than its last change,
+  /// so a merge with a copy from before the delete does not bring it back.
+  bool delete(String id) {
+    final l = _byId(id);
+    if (l == null) return false;
+    panes.layouts.remove(l);
+    panes.order = [for (final x in ordered) x.id];
+    panes.gone[id] = max(now(), latestAt(l));
+    if (view.focusOf.remove(id) != null) _saveView();
+    _savePanes();
+    return true;
+  }
+
+  /// Moves layout [id] to place [to] in the order (held to the list); false when there is none.
+  bool move(String id, int to) {
+    final order = [for (final x in ordered) x.id];
+    if (!order.remove(id)) return false;
+    order.insert(to.clamp(0, order.length), id);
+    panes.order = order;
+    _savePanes();
     return true;
   }
 

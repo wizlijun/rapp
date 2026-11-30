@@ -5733,6 +5733,47 @@ class MainState extends ChangeNotifier {
     return id;
   }
 
+  /// The layouts in the user's order (§6.10); any the order misses go last.
+  List<Layout> get layoutsInOrder => _layout.ordered;
+
+  /// The rule-made title (D22) of [l], the [index]-th layout in the order.
+  String layoutAutoName(Layout l, int index) =>
+      autoName(l, dirOf: (r) => projectsOf(r.key).firstOrNull?.name ?? '', index: index);
+
+  /// [l]'s title: the one the user gave, else [layoutAutoName].
+  String layoutName(Layout l, int index) => l.title.isNotEmpty ? l.title : layoutAutoName(l, index);
+
+  /// 「改标题和备注」 on layout [id]; '' and '' is 「还原」 (back to the rule-made name).
+  void renameLayout(String id, String title, String note) {
+    if (!_layout.rename(id, title, note)) return;
+    notifyListeners();
+  }
+
+  /// 「复制一份」: a copy right after layout [id], titled the name it shows plus 「 副本」, its cells holding the same
+  /// sessions; not loaded. Returns the copy's id ('' when there is no such layout).
+  String copyLayout(String id) {
+    final ls = layoutsInOrder;
+    final i = ls.indexWhere((l) => l.id == id);
+    if (i < 0) return '';
+    final c = _layout.copy(id, '${layoutName(ls[i], i)} 副本')!;
+    notifyListeners();
+    return c;
+  }
+
+  /// 「删除」: layout [id] is gone, here and (through `gone`) from every synced copy; when it was loaded, the stage
+  /// is the single one again. Its sessions stay open.
+  void deleteLayout(String id) {
+    if (_layout.loaded?.id == id) unloadLayout();
+    if (!_layout.delete(id)) return;
+    notifyListeners();
+  }
+
+  /// A card dragged in the layout area: layout [id] takes place [to] in the order.
+  void moveLayout(String id, int to) {
+    if (!_layout.move(id, to)) return;
+    notifyListeners();
+  }
+
   void focusCellN(int n) {
     if (_layout.loaded == null) return;
     _focusCell(n);

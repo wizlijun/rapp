@@ -91,7 +91,7 @@ PanesDoc mergePanes(PanesDoc mine, PanesDoc theirs) {
     final a = mineBy[id], b = theirsBy[id];
     final l = a == null ? b! : (b == null ? a : _mergeLayout(a, b));
     final del = gone[id];
-    if (del != null && del >= _latestAt(l)) continue;
+    if (del != null && del >= latestAt(l)) continue;
     merged[id] = l;
   }
 
@@ -107,7 +107,8 @@ PanesDoc mergePanes(PanesDoc mine, PanesDoc theirs) {
   );
 }
 
-int _latestAt(Layout l) {
+/// The time of [l]'s last change: its shape, its label or any cell.
+int latestAt(Layout l) {
   var m = l.shapeAt > l.labelAt ? l.shapeAt : l.labelAt;
   for (final c in cellsOf(l.root)) {
     if (c.at > m) m = c.at;
