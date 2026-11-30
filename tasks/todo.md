@@ -2555,6 +2555,9 @@ Task 10 开关前还要做：
 - [ ] 占用态 prelogin 有远程客户端但没有 host 时算「安静」，自动更新可能在有人连着时换版本：daemon 要知道 prelogin 有没有客户端
 - [ ] 自动换版本后的 kickstart：实机检查；失败时重试，或者在 status 里报出来
 - [ ] 换了一个屏幕前用户重装时，要不要替换机主：定下来
+- [ ] prelogin 数据根上面的路径检查：root 拥有的符号链接可以被普通用户硬链接到自己的目录里绕过（`prelogin.rs` `check_no_symlinks` 允许 uid 0 的链接）；改成只允许父目录是 `/` 的链接或要求 `nlink == 1`，并定数据根是否必须归机主所有；检查到打开之间仍有竞争
+- [ ] `hand.log`、`prelogin.log` 只在打开时轮换，长时间运行会超过 5 MiB
+- [ ] Windows 机器上跑一次 `scripts/check-windows.ps1`（共用的 `spawn_host` 改成了 `spawn_blocking`，prelogin 的 shares/labels/maps/sinks 改成只读加载）；Linux 上 `cargo check --workspace`
 
 以后再说：
 - [ ] svc-macos 测试里的 `set_var`：改成不碰进程环境变量
