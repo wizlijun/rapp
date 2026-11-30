@@ -610,8 +610,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     try {
       await _need().setPassword(pw);
     } catch (e) {
-      // Saved anyway: the page shows the new password.
-      if (passwordSavedAnyway(e)) await refresh();
+      // Saved anyway: the page shows the new password. A failed re-read must not hide why.
+      if (passwordSavedAnyway(e)) {
+        try {
+          await refresh();
+        } catch (_) {}
+      }
       rethrow;
     }
     await refresh();

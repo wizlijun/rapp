@@ -1444,6 +1444,43 @@ void main() {
         });
       });
 
+      test('a direct session kicked by a password change keeps its words and does not retry', () {
+        env((a, t, port, st, hints) {
+          final n = opens(t);
+          port.emit(const DisconnectedEvent(1, 'password changed'));
+          a.elapse(const Duration(seconds: 60));
+          expect(opens(t), n);
+          expect(st.currentRecord!.retry, isNull);
+          expect(disconnectWord(st.currentRecord!.reason!), '对方改了密码，请重新输入');
+        });
+      });
+
+      test('logging in reconnects every session on the device that dropped for the password', () {
+        env(sessions: 3, (a, t, port, st, hints) {
+          final send = t.onSend!;
+          t.onSend = (m) {
+            if (m['cmd'] == 'login_host') {
+              t.emit({'event': 'logged_in', 'id': m['id'], 'name': 'mini', 'req': m['req']});
+            } else {
+              send(m);
+            }
+          };
+          port.emit(const DisconnectedEvent(1, 'password required'));
+          port.emit(const DisconnectedEvent(2, 'password changed'));
+          port.emit(const DisconnectedEvent(3, 'user'));
+          a.elapse(const Duration(seconds: 60));
+          final n = opens(t);
+          st.loginDevice('111', 'pw');
+          a.flushMicrotasks();
+          final again = t.sent.skip(t.sent.indexWhere((m) => m['cmd'] == 'login_host')).where((m) => m['cmd'] == 'open');
+          expect(again.map((m) => m['app']).toSet(), {'a', 'aa'}, reason: 'the one the user closed stays closed');
+          expect(opens(t), n + 2);
+          expect(st.recordFor('111/a')!.phase, Phase.live);
+          expect(st.recordFor('111/aa')!.phase, Phase.live);
+          expect(st.recordFor('111/aaa')!.phase, Phase.disconnected);
+        });
+      });
+
       test('stop cancels', () {
         env((a, t, port, st, hints) {
           failOpens(t);

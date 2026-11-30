@@ -119,7 +119,8 @@ class NeedItem {
   /// Why it cannot be followed (设备离线 / 已断开); null when it can. A grey row is counted but does nothing.
   final String? greyWord;
 
-  /// A device need whose device turned this one away for its password: 「输入密码」 follows it.
+  /// A device need whose device turned this one away for its password, or a session need that dropped for it:
+  /// 「输入密码」 follows it.
   final bool password;
   final NeedKind kind;
   final String target;
@@ -1768,7 +1769,7 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.phase == Phase.disconnected)
           NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
-              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}')),
+              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
           NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} ${_wantsPassword(h.id) ? '需要密码' : '离线'}',
@@ -1823,10 +1824,10 @@ class MainState extends ChangeNotifier {
 
   int get needCount => needs.length;
 
-  /// The result of a probe or a presence event, for the lamp and the needs.
   /// Offline because it wants its password (需要密码 / 密码不对 / 对方改了密码).
   bool _wantsPassword(String id) => needsPassword(probes[id]?.error);
 
+  /// The result of a probe or a presence event, for the lamp and the needs.
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
     final old = probes[id];
     if (online) {
@@ -4762,11 +4763,15 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 「输入密码」 for [id]: logs in with [password], then reads the device again as 「查看」 does. A refusal is
-  /// thrown for the dialog to show.
+  /// 「输入密码」 for [id]: logs in with [password], reconnects every session on it that dropped for its password
+  /// (whichever 「输入密码」 was tapped), then reads the device again as 「查看」 does. A refusal is thrown for the
+  /// dialog to show.
   Future<void> loginDevice(String id, String password) async {
     if (!hubUsable) throw HubException(hubProblem ?? 'rapp-hub exited');
     await hub!.loginHost(id, password);
+    for (final r in _records.values.toList()) {
+      if (r.id == id && r.phase == Phase.disconnected && needsPassword(r.reason)) unawaited(reconnect(r.key));
+    }
     await probe(id);
   }
 

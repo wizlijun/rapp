@@ -299,7 +299,8 @@ HomeModel buildHome({
             since: n.at,
             sessionKey: n.target,
             need: n,
-            button: HomeButton.reconnect,
+            // Reconnecting would only be turned away again: the password first.
+            button: n.password ? HomeButton.enterPassword : HomeButton.reconnect,
           ),
           3,
         );

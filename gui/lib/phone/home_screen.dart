@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../ui/access_setup.dart' show openAccessPage;
 import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
-import '../ui/password_prompt.dart' show enterDevicePassword;
+import '../ui/password_prompt.dart' show enterDevicePassword, enterPasswordFor;
 import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
@@ -143,6 +143,10 @@ class _HomeScreenState extends State<HomeScreen> {
       case HomeButton.enterPassword:
         final need = item.need;
         if (_offline || need == null) return null;
+        if (need.kind == NeedKind.session) {
+          final rec = _s.recordFor(need.target);
+          return rec == null ? null : enterPasswordFor(context, _s, rec);
+        }
         return enterDevicePassword(context, _s, need.target);
     }
   }
