@@ -68,6 +68,18 @@ int? cellOfKey(Layout l, String key) {
   return null;
 }
 
+/// What sits beside cell [n] in its split: a cell or a split; null when [n] is the root or not there.
+LayoutNode? siblingOf(LayoutNode root, int n) {
+  LayoutNode? walk(LayoutNode x) {
+    if (x is! Split) return null;
+    if (x.a case Cell(n: final m) when m == n) return x.b;
+    if (x.b case Cell(n: final m) when m == n) return x.a;
+    return walk(x.a) ?? walk(x.b);
+  }
+
+  return walk(root);
+}
+
 class Layout {
   const Layout({
     required this.id,
@@ -165,6 +177,7 @@ class Layout {
 
   /// [path]: 0 = a, 1 = b, from the root down to the split to change.
   Layout setRatio(List<int> path, double r, int now) {
+    if (!r.isFinite) return this; // a drag over a zero-sized split: no ratio to keep
     LayoutNode? walk(LayoutNode x, int i) {
       if (x is! Split) return null;
       if (i == path.length) return Split(x.dir, _clamp(r), x.a, x.b, x.extra);

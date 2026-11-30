@@ -8,6 +8,7 @@ import 'package:rapp/embed/stream_choice.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 
@@ -15,6 +16,7 @@ import '../fakes.dart';
 
 void main() {
   late Directory tmp;
+  late FakeTransport tr;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('layout_fps_test');
@@ -28,7 +30,7 @@ void main() {
   /// Two embedded sessions: 111/a (sid 1) and 111/aa (sid 2); 111/aa is current. Both have a first frame.
   void env(void Function(FakeAsync a, FakeSessionPort port, MainState st) body) {
     fakeAsync((a) {
-      final t = FakeTransport();
+      final t = tr = FakeTransport();
       final hub = HubClient(t);
       final port = FakeSessionPort();
       final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port);
@@ -162,6 +164,70 @@ void main() {
       });
     });
 
+    test('the focus cell session ends: the other cell keeps its visible rate', () {
+      env((a, port, st) {
+        twoCells(st);
+        expect(sets(port, 2).last['fps'], visibleCellFps);
+        port.emit(const ClosedEvent(1, 'closed'));
+        a.flushMicrotasks();
+        expect((st.focusCell, st.currentKey), (1, null));
+        expect(st.tierOf('111/aa'), CellTier.visible);
+        expect(sets(port, 2).last['fps'], visibleCellFps);
+        // The overview covers the stage: then it pauses, as before.
+        st.overview = true;
+        st.focusCellN(1);
+        expect(st.tierOf('111/aa'), CellTier.hidden);
+        expect(sets(port, 2).last['fps'], 0);
+      });
+    });
+
+    test('a focus cell whose session is not open leaves the other cells visible', () {
+      env((a, port, st) {
+        twoCells(st);
+        // 222 is no device this app knows: its session cannot be open.
+        st.placeInCell(1, '222/x');
+        expect((st.focusCell, st.currentKey, st.currentRecord), (1, '222/x', null));
+        expect(st.tierOf('111/aa'), CellTier.visible);
+        expect(sets(port, 2).last['fps'], visibleCellFps);
+        expect(st.tierOf('111/a'), CellTier.hidden);
+        expect(sets(port, 1).last['fps'], 0);
+      });
+    });
+
+    test('the focus session opens after a load and becomes current', () {
+      env((a, port, st) {
+        // 111 answers its probe: it is online.
+        final answer = tr.onSend!;
+        tr.onSend = (m) {
+          if (m['cmd'] == 'apps') {
+            tr.emit({'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': []});
+          } else {
+            answer(m);
+          }
+        };
+        st.probe('111');
+        a.flushMicrotasks();
+        expect(st.probes['111']?.lamp, Lamp.active);
+        twoCells(st);
+        final id = st.loadedLayout!.id;
+        // 111/a (cell 1, the focus) ends; away from the layout, the stage shows 111/aa.
+        st.endSession('111/a');
+        port.emit(const ClosedEvent(1, 'closed'));
+        a.flushMicrotasks();
+        st.unloadLayout();
+        st.select('111/aa');
+        expect(st.recordFor('111/a'), isNull);
+        st.loadLayout(id);
+        a.flushMicrotasks();
+        expect(tr.sent.where((m) => m['cmd'] == 'open' && m['app'] == 'a'), hasLength(2));
+        expect((st.focusCell, st.currentKey, st.peekKey), (1, '111/a', null));
+        expect(st.currentRecord, isNotNull);
+        expect(st.tierOf('111/a'), CellTier.focus);
+        expect(st.tierOf('111/aa'), CellTier.visible);
+        expect(sets(port, 2).last['fps'], visibleCellFps);
+      });
+    });
+
     test('a smart session in a visible cell asks for no focus region, in focus it does', () {
       env((a, port, st) {
         st.remote[1]!.setChoice(presetSmart);
@@ -202,6 +268,23 @@ void main() {
         st.focusCellN(2);
         a.elapse(const Duration(seconds: 1));
         expect(resizes(port).last, {'sid': 2, 'window': 8, 'w': 500, 'h': 400});
+      });
+    });
+
+    test('after 不用布局 a cell size no longer reaches the policy', () {
+      env((a, port, st) {
+        port.emit(WindowsEvent(1, [rw(7)]));
+        port.emit(WindowsEvent(2, [rw(8)]));
+        twoCells(st);
+        st.cellSize('111/a', const Size(800, 600));
+        st.cellSize('111/aa', const Size(500, 400));
+        a.elapse(const Duration(seconds: 1));
+        st.unloadLayout();
+        st.stageSize(const Size(700, 500));
+        a.elapse(const Duration(seconds: 1));
+        st.select('111/aa');
+        a.elapse(const Duration(seconds: 1));
+        expect(resizes(port).last, {'sid': 2, 'window': 8, 'w': 700, 'h': 500});
       });
     });
 

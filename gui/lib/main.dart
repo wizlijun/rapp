@@ -370,7 +370,9 @@ class _Shell with WindowListener, TrayListener {
 
   /// ⌘Q or the Dock's 退出: asks like the tray's 退出, then lets the native side terminate.
   Future<void> _dockQuit() async {
-    if (await _askQuit()) await _dock?.confirmQuit();
+    if (!await _askQuit()) return;
+    await state.flushLayout(); // the native side ends the process: a layout edit of the last second goes first
+    await _dock?.confirmQuit();
   }
 
   @override
@@ -442,6 +444,7 @@ class _Shell with WindowListener, TrayListener {
   Future<void> _quitNow() async {
     if (_quitting) return;
     _quitting = true;
+    await state.flushLayout(); // exit(0) skips dispose: write the layout saves still waiting
     port?.dispose();
     state.termPort?.dispose();
     await hub?.shutdown(); // hub closes its clients on stdin EOF

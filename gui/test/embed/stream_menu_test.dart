@@ -31,7 +31,7 @@ void main() {
       port.calls.any((c) => c.$1 == name && const DeepCollectionEquality().equals(c.$2, args));
 
   Future<void> open(WidgetTester tester,
-      {VoidCallback? onDetach, bool disconnected = false, bool reconnecting = false, bool hub = true, String status = '活动', String reconnectWord = '重连',
+      {VoidCallback? onDetach, String? detachNote, bool disconnected = false, bool reconnecting = false, bool hub = true, String status = '活动', String reconnectWord = '重连',
       List<int> seed = const [], Object seedSid = 1, int? other, int grey = -1, Set<MenuPart> parts = allMenuParts,
       bool? forcedRelay, bool route = true, String path = 'lan', NetStatus? net, List<SessionEvent> events = const []}) async {
     shellOpen = false;
@@ -73,6 +73,7 @@ void main() {
         onReconnect: hub ? () => reconnects++ : null,
         onEnd: () => ended++,
         onToggleDetach: onDetach,
+        detachNote: detachNote,
         onRememberStream: () => remembered++,
         onOpenProfile: () => profileOpened++,
         forcedRelay: forcedRelay,
@@ -406,6 +407,22 @@ void main() {
     await tester.pump();
     expect(n, 1);
     expect(find.text(preset), findsNothing);
+  });
+
+  testWidgets('detach item greyed with its note for a session in a layout', (tester) async {
+    await open(tester, detachNote: '在布局里，不能分离');
+    await tester.ensureVisible(find.text('分离成独立窗口'));
+    expect(find.text('在布局里，不能分离'), findsOneWidget);
+    await tester.tap(find.text('分离成独立窗口'), warnIfMissed: false);
+    await tester.pump();
+    // Greyed: the menu stays open.
+    expect(find.text('在布局里，不能分离'), findsOneWidget);
+  });
+
+  testWidgets('no detach note by default', (tester) async {
+    await open(tester, onDetach: () {});
+    await tester.ensureVisible(find.text('分离成独立窗口'));
+    expect(find.text('在布局里，不能分离'), findsNothing);
   });
 
   testWidgets('stream menu offers detach or attach by state', (tester) async {

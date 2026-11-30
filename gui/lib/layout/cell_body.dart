@@ -109,7 +109,7 @@ class CellBody extends StatelessWidget {
     if (problem != null) {
       body = Text(problem, textAlign: TextAlign.center);
     } else if (cur == null) {
-      body = Column(
+      body = ShrinkToFit(Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text('打开左侧面板，选一个会话或到设备里打开 app',
@@ -117,7 +117,7 @@ class CellBody extends StatelessWidget {
           const SizedBox(height: 12),
           RappButton.secondary(label: '打开面板', onPressed: state.togglePanel),
         ],
-      );
+      ));
     } else if (rec != null && rec.frozen && rs != null && !rs.detached && win != null &&
         state.termPort?.owns(rs.sid) != true) {
       // A network drop: the same Picture, frozen, under the offline bar (never input, never a resize).
@@ -164,18 +164,18 @@ class CellBody extends StatelessWidget {
           keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen),
           asleep: !focused, onWake: onWake);
     } else if (!(rs != null && rs.detached) && (cur.lamp == Lamp.connecting || rs != null)) {
-      body = Row(
+      body = ShrinkToFit(wraps: false, Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           StatusLamp(cur.lamp),
           const SizedBox(width: 8),
           const Text('正在连接'),
         ],
-      );
+      ));
     } else {
       final word = routeWord(cur.path, forced: state.forcedRelay(cur.id));
       final path = word.isEmpty ? null : word;
-      body = CustomPaint(
+      body = ShrinkToFit(CustomPaint(
         foregroundPainter: _DashedBorder(t.line),
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -233,7 +233,7 @@ class CellBody extends StatelessWidget {
             ],
           ),
         ),
-      );
+      ));
     }
     if (!focused && !live) {
       // Not the focus and nothing that gates its own press: a press only wakes the cell, the body's buttons
@@ -246,6 +246,23 @@ class CellBody extends StatelessWidget {
     }
     return CellView(body: body, picture: picture, full: full, term: term, rec: rec, rs: rs);
   }
+}
+
+/// A body that is not a picture or a terminal, shrunk to fit a cell too small for it (never grown). [wraps]: its
+/// text wraps at the width it is given, as it did before, and only what is still too tall is shrunk; else it is one
+/// line, shrunk when too wide.
+class ShrinkToFit extends StatelessWidget {
+  const ShrinkToFit(this.child, {super.key, this.wraps = true});
+  final Widget child;
+  final bool wraps;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, c) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: wraps && c.hasBoundedWidth ? ConstrainedBox(constraints: BoxConstraints(maxWidth: c.maxWidth), child: child) : child,
+        ),
+      );
 }
 
 class _DashedBorder extends CustomPainter {

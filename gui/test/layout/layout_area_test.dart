@@ -2,12 +2,15 @@
 // while one is loaded, 「不用布局」.
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kLongPressTimeout, kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_card.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/layout/layout_stage.dart';
+import 'package:rapp/layout/layout_store.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -213,5 +216,235 @@ void main() {
     // The layout stays, so the dropdown still opens to load it again.
     await openList(tester);
     expect(find.byType(LayoutCard), findsOneWidget);
+  });
+
+  /// Opens card [id]'s ⋯ menu.
+  Future<void> more(WidgetTester tester, String id) async {
+    await tester.tap(find.byKey(Key('layout-more-$id')));
+    await tester.pumpAndSettle();
+  }
+
+  List<String> cardIds(WidgetTester tester) =>
+      tester.widgetList<LayoutCard>(find.byType(LayoutCard)).map((c) => c.layout.id).toList();
+
+  testArea('rename through the shared label dialog', (tester) async {
+    await four(tester);
+    final id = s.newLayout(LayoutPreset.leftRight);
+    await tester.pump();
+    await openList(tester);
+    // Right-click opens the same menu as ⋯, with no 还原 while the layout has no title of its own.
+    await tester.tap(find.byKey(Key('layout-$id')), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    for (final w in ['改标题和备注…', '复制一份', '删除']) {
+      expect(find.text(w), findsOneWidget);
+    }
+    expect(find.byKey(const Key('label-reset')), findsNothing);
+    expect(find.text('加入项目'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+    expect(s.corner, Corner.sessions);
+
+    await more(tester, id);
+    await tester.tap(find.byKey(const Key('label-edit')));
+    await tester.pumpAndSettle();
+    // The session cards' own dialog, its default being the rule-made name.
+    expect(find.byType(LabelDialog), findsOneWidget);
+    expect(find.text('留空用默认：布局 1'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('label-title')), '前端调试');
+    await tester.enterText(find.byKey(const Key('label-note')), '看日志');
+    await tester.tap(find.byKey(const Key('label-save')));
+    await tester.pumpAndSettle();
+    expect(find.byType(LabelDialog), findsNothing);
+    final l = s.panes.layouts.single;
+    expect((l.title, l.note), ('前端调试', '看日志'));
+    expect(cardOf(tester, id).title, '前端调试');
+    expect(cardOf(tester, id).note, '看日志');
+
+    // Named now, so 还原 is offered; it goes back to the rule-made name.
+    await more(tester, id);
+    await tester.tap(find.byKey(const Key('label-reset')));
+    await tester.pumpAndSettle();
+    expect((s.panes.layouts.single.title, s.panes.layouts.single.note), ('', ''));
+    expect(cardOf(tester, id).title, '布局 1');
+    expect(s.hint, '已还原，标题回到 布局 1');
+  });
+
+  testArea('copy adds 副本 after the original', (tester) async {
+    await four(tester);
+    final a = s.newLayout(LayoutPreset.leftRight);
+    s.placeInCell(2, '222/Notes');
+    s.select('333/Maps');
+    final b = s.newLayout(LayoutPreset.topBottom);
+    await tester.pump();
+    await openList(tester);
+    await more(tester, a);
+    await tester.tap(find.text('复制一份'));
+    await tester.pumpAndSettle();
+
+    final ids = cardIds(tester);
+    expect(ids.length, 3);
+    expect(ids.first, a);
+    expect(ids.last, b);
+    final copy = ids[1];
+    expect(copy, isNot(anyOf(a, b)));
+    expect(copy, matches(RegExp(r'^[A-Za-z0-9]{8}$')));
+    expect(s.panes.order, ids);
+    // Its title is the name the original showed, then 副本; the same sessions in the same cells; not loaded.
+    expect(cardOf(tester, copy).title, '布局 1 副本');
+    final c = s.panes.layouts.firstWhere((l) => l.id == copy);
+    expect(c.title, '布局 1 副本');
+    expect([for (final x in cellsOf(c.root)) (x.n, x.ref?.key)], [(1, '111/Mail'), (2, '222/Notes')]);
+    expect(s.loadedLayout!.id, b);
+
+    // A named one keeps its name.
+    s.renameLayout(b, '发版', '');
+    final bCopy = s.copyLayout(b);
+    expect(s.panes.layouts.firstWhere((l) => l.id == bCopy).title, '发版 副本');
+    expect(s.panes.order, [a, copy, b, bCopy]);
+  });
+
+  testArea('delete the loaded layout unloads it', (tester) async {
+    await four(tester);
+    final keep = s.newLayout(LayoutPreset.one);
+    final id = s.newLayout(LayoutPreset.leftRight);
+    s.renameLayout(id, '前端调试', '');
+    s.placeInCell(2, '222/Notes');
+    final old = s.panes.layouts.firstWhere((l) => l.id == id);
+    final open = s.sessionCount;
+    await tester.pump();
+    await openList(tester);
+
+    // 取消 keeps it.
+    await more(tester, id);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除布局「前端调试」？'), findsOneWidget);
+    expect(find.text('里面的会话不会关掉'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('layout-delete-cancel')));
+    await tester.pumpAndSettle();
+    expect(cardIds(tester), [keep, id]);
+    expect(s.loadedLayout!.id, id);
+
+    await more(tester, id);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('layout-delete-ok')));
+    await tester.pumpAndSettle();
+    expect(cardIds(tester), [keep]);
+    expect(s.panes.layouts.map((l) => l.id), [keep]);
+    expect(s.panes.order, [keep]);
+    expect(s.panes.gone.keys, [id]);
+    // Back on the single stage; its sessions stay open.
+    expect(s.loadedLayout, isNull);
+    expect(find.byKey(const Key('cell-1')), findsNothing);
+    expect(s.sessionCount, open);
+    // A copy of it from elsewhere, from before the delete, does not bring it back.
+    final merged = mergePanes(s.panes, PanesDoc(layouts: [old], order: [keep, id]));
+    expect(merged.layouts.map((l) => l.id), [keep]);
+    expect(merged.order, [keep]);
+  });
+
+  testArea('a long-press on touch opens the card menu, and does not drag', (tester) async {
+    await four(tester); // the tests' platform is Android: a finger
+    final a = s.newLayout(LayoutPreset.one);
+    final b = s.newLayout(LayoutPreset.leftRight);
+    await tester.pump();
+    await openList(tester);
+    expect(find.byWidgetPredicate((w) => w is Draggable), findsNothing); // no drag of any kind under a finger
+
+    // Held still: the menu, as on the session cards.
+    await tester.longPress(find.byKey(Key('layout-$b')));
+    await tester.pumpAndSettle();
+    for (final w in ['改标题和备注…', '复制一份', '删除']) {
+      expect(find.text(w), findsOneWidget);
+    }
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    // Held, then moved onto the other card: still no reorder, and nothing is loaded by it.
+    final g = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$b'))));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+    await g.moveTo(tester.getCenter(find.byKey(Key('layout-$a'))));
+    await tester.pump();
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(cardIds(tester), [a, b]);
+    expect(s.panes.order, [a, b]);
+    expect(s.loadedLayout!.id, b);
+  });
+
+  /// [body] with a mouse's platform (the desktop), the stage built under it.
+  Future<void> onDesktop(WidgetTester tester, Future<void> Function() body) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await four(tester);
+      await body();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  }
+
+  testArea('a mouse click that moves a few pixels still loads the layout', (tester) async {
+    await onDesktop(tester, () async {
+      final a = s.newLayout(LayoutPreset.one);
+      final b = s.newLayout(LayoutPreset.leftRight);
+      await tester.pump();
+      await openList(tester);
+      expect(s.loadedLayout!.id, b);
+      final m = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$a'))), kind: PointerDeviceKind.mouse);
+      await m.moveBy(const Offset(3, 0));
+      await tester.pump();
+      await m.up();
+      await tester.pumpAndSettle();
+      expect(s.loadedLayout!.id, a);
+      expect(s.panes.order, [a, b]);
+
+      // Its ⋯ too: a jittered click opens the menu.
+      await openList(tester);
+      final more = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-more-$b'))),
+          kind: PointerDeviceKind.mouse);
+      await more.moveBy(const Offset(0, 3));
+      await tester.pump();
+      await more.up();
+      await tester.pumpAndSettle();
+      expect(find.text('复制一份'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+    });
+  });
+
+  testArea('reorder persists across restart', (tester) async {
+    late String a, b, c;
+    await onDesktop(tester, () async {
+      a = s.newLayout(LayoutPreset.one);
+      b = s.newLayout(LayoutPreset.leftRight);
+      c = s.newLayout(LayoutPreset.topBottom);
+      await tester.pump();
+      await openList(tester);
+      expect(cardIds(tester), [a, b, c]);
+
+      // With a mouse a press-and-move past the slop drags: the last card onto the first takes its place.
+      final m = await tester.startGesture(tester.getCenter(find.byKey(Key('layout-$c'))), kind: PointerDeviceKind.mouse);
+      await m.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await m.moveTo(tester.getCenter(find.byKey(Key('layout-$a'))));
+      await tester.pump();
+      await m.up();
+      await tester.pumpAndSettle();
+      expect(cardIds(tester), [c, a, b]);
+      expect(s.panes.order, [c, a, b]);
+      // A drag does not load what it moves.
+      expect(s.loadedLayout!.id, c);
+    });
+
+    s.moveLayout(a, 2);
+    expect(s.panes.order, [c, b, a]);
+
+    // A fresh state on the same files (tearDown disposes it).
+    await tester.pumpWidget(const SizedBox());
+    s.dispose(); // writes the waiting saves
+    s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs());
+    expect(s.panes.order, [c, b, a]);
+    expect(s.panes.layouts.map((l) => l.id).toSet(), {a, b, c});
   });
 }
