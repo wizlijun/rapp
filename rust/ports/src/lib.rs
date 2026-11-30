@@ -8,4 +8,4 @@ mod maps;
 
 pub use ask::{known_hosts, known_ids, open, reply_err, request, shares_of, KnownHost, PipeErr, Way};
 pub use carry::{ensure_all, number, numbers, serve, wants, Carrier, OnDead, RELISTEN_AFTER};
-pub use maps::{free, listen, Map, Maps, Serve, COUNT, FIRST};
+pub use maps::{bind_error_reason, free, is_reserved_port_error, listen, Map, Maps, Serve, COUNT, FIRST, WSAEACCES};

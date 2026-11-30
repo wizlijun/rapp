@@ -38,12 +38,14 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     this.host, {
     Future<void> Function()? framePresented,
     this.sink = const ImageFrameSink(),
+    this.stopGrace = const Duration(seconds: 2),
   }) : _framePresented =
            framePresented ?? (() => SchedulerBinding.instance.endOfFrame);
   final Future<void> Function() _framePresented;
   final SessionLinks links;
   final SessionHost host;
   final FrameSink sink;
+  final Duration stopGrace;
   final _events = StreamController<SessionEvent>.broadcast();
   final _sessions = <Object, _Session>{};
   final _starting = <Object>{};
@@ -160,7 +162,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
 
   Future<Object?> _nativeEvent(MethodCall call) async {
     final args = Map<String, Object?>.from(call.arguments as Map? ?? {});
-    final sid = args['sid'] ?? _dropSid;
+    final sid = args['sid'] ?? _dropSid ?? _focused;
     final s = _sessions[sid];
     if (s == null || s.closed) return null;
     args['sid'] = sid;
@@ -200,11 +202,12 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     } else if (call.method == 'drop_files' ||
         call.method == 'composer_paste' ||
         call.method == 'composer_attach') {
+      final dropped = args['files'] ?? args['paths'];
       final result = call.method == 'drop_files'
           ? await s.insert(
               SessionCopy(
                 'files',
-                files: List<String>.from(args['files'] as List),
+                files: List<String>.from(dropped as List? ?? const []),
               ),
             )
           : await invoke(call.method, args) as Map<String, Object?>?;
@@ -329,7 +332,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final s = _sessions[sid];
     if (s == null || s.closed || s.disconnected) return false;
     final keyboard = HardwareKeyboard.instance;
-    // Super belongs to the Linux desktop. Ctrl maps to the remote Mac's Command.
+    // Super / Win belongs to the local desktop.
     if (keyboard.isMetaPressed) return false;
     // Ctrl+Enter is rApp's (the writing panel), whatever the remote Command would have done.
     if ((event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
@@ -338,12 +341,28 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         !keyboard.isAltPressed) {
       return false;
     }
-    // type-to-compose: a plain letter goes into the draft, not to A (its repeats and release too).
+    // type-to-compose: a plain letter (or AltGr-composed character) goes into the draft, not to A.
     if (_swallowed.contains(event.physicalKey)) {
       if (event is KeyUpEvent) _swallowed.remove(event.physicalKey);
       return true;
     }
     final ch = event.character;
+    // AltGr on Windows/Linux is reported as altGraph (often alongside Ctrl+Alt). Never send it as
+    // a raw Command+Option shortcut; let printable characters go through the composer path instead.
+    if (event.logicalKey == LogicalKeyboardKey.altGraph) return false;
+    if (keyboard.logicalKeysPressed.contains(LogicalKeyboardKey.altGraph)) {
+      if (_compose &&
+          !s.secure &&
+          event is KeyDownEvent &&
+          ch != null &&
+          _printable.hasMatch(ch)) {
+        _composing = true;
+        _swallowed.add(event.physicalKey);
+        _emit(ComposerInsertEvent(sid, PasteResult(text: ch), letter: true));
+        return true;
+      }
+      return false;
+    }
     // Never in a password field on A (v13 secure_focus): the keys go straight there.
     if (_compose &&
         !s.secure &&
@@ -550,6 +569,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         args['token'] as String,
         host,
         sink,
+        stopGrace: stopGrace,
       );
       s.stream = {
         'mode': args['mode'],
@@ -820,8 +840,9 @@ class _Session {
     this.port,
     this.token,
     this.host,
-    this.sink,
-  ) {
+    this.sink, {
+    this.stopGrace = const Duration(seconds: 2),
+  }) {
     transfers = LinuxTransfers(
       port,
       token,
@@ -859,6 +880,7 @@ class _Session {
   }
   late final LinuxTransfers transfers;
   final SessionHost host;
+  final Duration stopGrace;
   bool detached = false;
   bool windowVisible = true;
   Map<String, Object?> composerOptions = {};
@@ -1085,7 +1107,7 @@ class _Session {
             item: item,
             kind: copy.kind,
             uti: copy.uti,
-            name: copy.files.isEmpty ? '' : copy.files.single.split('/').last,
+            name: copy.files.isEmpty ? '' : copy.files.single.split(RegExp(r'[\\/]')).last,
             bytes: bytes,
             file: copy.files.firstOrNull,
           );
@@ -1204,7 +1226,7 @@ class _Session {
       blocks[n] = value;
       final label = switch (value.kind) {
         'text' => '[贴入文字 #$n +${'\n'.allMatches(value.text!).length + 1} 行]',
-        'files' => '[文件 ${value.files.single.split('/').last}]',
+        'files' => '[文件 ${value.files.single.split(RegExp(r'[\\/]')).last}]',
         'image' => '[图片 #$n]',
         _ => '[数据 #$n ${value.uti}]',
       };
@@ -1448,7 +1470,7 @@ class _Session {
     unawaited(link.close().catchError((Object _) {}));
     // EOF wakes the worker even if the host stopped producing frames.
     final timer = Timer(
-      const Duration(seconds: 2),
+      stopGrace,
       () => link.kill(),
     );
     unawaited(link.exitCode.then((_) => timer.cancel()));

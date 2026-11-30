@@ -140,13 +140,13 @@ if [ -n "${APK_STASH-}" ]; then
     mv "$APK_STASH" "$APK"
     write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
         "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
         "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
     APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
 else
     write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
         "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
 plutil -convert xml1 -o /dev/null "$DIST/latest.json"
 echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"

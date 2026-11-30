@@ -1,7 +1,7 @@
 //! Fetching the manifest and downloading the asset into the cache, resumably.
 
-use crate::runner::{Runner, CURL, DF};
-use crate::{canonical_version, parse_manifest, Manifest};
+use crate::runner::{curl, Runner};
+use crate::{canonical_version, parse_manifest_for, Manifest, PLATFORM};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -56,6 +56,16 @@ fn curl_reason(o: &crate::runner::Out) -> String {
 
 /// `Ok(None)`: the manifest has no asset for this platform. Errors never carry the URL.
 pub fn fetch_manifest(r: &dyn Runner, url: &str, cache_dir: &Path) -> Result<Option<Manifest>, String> {
+    fetch_manifest_for(r, url, cache_dir, PLATFORM)
+}
+
+/// `Ok(None)`: the manifest has no asset for `platform`. Errors never carry the URL.
+pub fn fetch_manifest_for(
+    r: &dyn Runner,
+    url: &str,
+    cache_dir: &Path,
+    platform: &str,
+) -> Result<Option<Manifest>, String> {
     std::fs::create_dir_all(cache_dir).map_err(|_| "建不了缓存目录".to_string())?;
     let tmp = cache_dir.join("latest.json.tmp");
     let _ = std::fs::remove_file(&tmp);
@@ -64,7 +74,8 @@ pub fn fetch_manifest(r: &dyn Runner, url: &str, cache_dir: &Path) -> Result<Opt
         .map(|a| a.to_string())
         .chain([s(&tmp), url.to_string()])
         .collect();
-    let out = r.run(CURL, &args).map_err(|_| "无法运行 curl".to_string());
+    let curl_prog = curl();
+    let out = r.run(&curl_prog, &args).map_err(|_| "无法运行 curl".to_string());
     let bytes = match out {
         Ok(o) if o.code == 0 => std::fs::read(&tmp).map_err(|_| "读不到 manifest".to_string()),
         Ok(o) if http_status(&o.stderr) == Some(404) => Err("最新的 Release 里没有 latest.json（404）".to_string()),
@@ -72,14 +83,12 @@ pub fn fetch_manifest(r: &dyn Runner, url: &str, cache_dir: &Path) -> Result<Opt
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&tmp);
-    parse_manifest(&bytes?)
+    parse_manifest_for(&bytes?, platform)
 }
 
-/// Available bytes on `dir`'s volume: column 4 of the last line of `df -k`.
+/// Available bytes on `dir`'s volume (`df -k` on Unix; `GetDiskFreeSpaceExW` on Windows `SystemRunner`).
 pub fn free_bytes(r: &dyn Runner, dir: &Path) -> Option<u64> {
-    let o = r.run(DF, &["-k".to_string(), s(dir)]).ok().filter(|o| o.code == 0)?;
-    let line = o.stdout.lines().rev().find(|l| !l.trim().is_empty())?;
-    line.split_whitespace().nth(3)?.parse::<u64>().ok()?.checked_mul(1024)
+    r.free_bytes(dir)
 }
 
 /// File names use the canonical `x.y.z`; anything unparseable becomes `invalid`, never a path.
@@ -161,7 +170,8 @@ pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u6
         .map(|a| a.to_string())
         .chain([s(&part), a.url.clone()])
         .collect();
-        let o = r.run(CURL, &args).map_err(|_| fail(d, "无法运行 curl"))?;
+        let curl_prog = curl();
+        let o = r.run(&curl_prog, &args).map_err(|_| fail(d, "无法运行 curl"))?;
         if o.code != 0 {
             if o.code == 33 {
                 let _ = std::fs::remove_file(&part);
@@ -188,7 +198,7 @@ pub fn download(r: &dyn Runner, dir: &Path, m: &Manifest) -> Result<(PathBuf, u6
 mod tests {
     use super::*;
     use crate::fake::{arg_after, FakeRunner};
-    use crate::runner::{Out, SystemRunner, CURL, DF};
+    use crate::runner::{curl, Out, SystemRunner, DF};
     use crate::{Asset, Manifest};
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
@@ -196,6 +206,8 @@ mod tests {
 
     const SAMPLE: &str = r#"{"version":"0.5.0","published_at":"2026-11-20T08:00:00Z","notes":"一句话说明，GUI 原样显示",
       "assets":{"macos-arm64":{"url":"https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-macos-arm64.zip",
+      "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":31457280},
+      "windows-x64":{"url":"https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-windows-x64.zip",
       "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":31457280}}}"#;
     const DF_PLENTY: &str =
         "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1000000 50 900000 1% /\n";
@@ -222,12 +234,13 @@ mod tests {
     }
 
     fn curl_calls(r: &FakeRunner) -> Vec<Vec<String>> {
-        r.calls().into_iter().filter(|(p, _)| p == CURL).map(|(_, a)| a).collect()
+        let c = curl();
+        r.calls().into_iter().filter(|(p, _)| p == &c).map(|(_, a)| a).collect()
     }
 
     /// A fake curl that appends `body` to its `-o` file, after `check` sees the args.
     fn appending_curl(body: Vec<u8>, check: impl Fn(&[String]) + Send + Sync + 'static) -> FakeRunner {
-        FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(CURL, move |a| {
+        FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), move |a| {
             check(a);
             let mut f =
                 std::fs::OpenOptions::new().create(true).append(true).open(arg_after(a, "-o").unwrap()).unwrap();
@@ -239,7 +252,7 @@ mod tests {
     #[test]
     fn fetch_manifest_uses_fixed_flags() {
         let d = tempfile::tempdir().unwrap();
-        let r = FakeRunner::new().on(CURL, |a| {
+        let r = FakeRunner::new().on(&curl(), |a| {
             std::fs::write(arg_after(a, "-o").unwrap(), SAMPLE).unwrap();
             Out::ok("")
         });
@@ -261,7 +274,7 @@ mod tests {
     fn fetch_failure_reason_has_no_url() {
         let d = tempfile::tempdir().unwrap();
         let r = FakeRunner::new()
-            .on(CURL, |_| Out::fail(22, "The requested URL returned error: 404 https://x/latest.json?token=1"));
+            .on(&curl(), |_| Out::fail(22, "The requested URL returned error: 404 https://x/latest.json?token=1"));
         let e = fetch_manifest(&r, "https://x/latest.json?token=1", d.path()).unwrap_err();
         assert_eq!(e, "最新的 Release 里没有 latest.json（404）");
         assert!(!e.contains("http"));
@@ -270,7 +283,7 @@ mod tests {
     #[test]
     fn curl_56_with_http_404_reads_as_missing_manifest() {
         let d = tempfile::tempdir().unwrap();
-        let r = FakeRunner::new().on(CURL, |_| Out::fail(56, "curl: (56) The requested URL returned error: 404"));
+        let r = FakeRunner::new().on(&curl(), |_| Out::fail(56, "curl: (56) The requested URL returned error: 404"));
         let e = fetch_manifest(&r, "https://x/latest.json", d.path()).unwrap_err();
         assert_eq!(e, "最新的 Release 里没有 latest.json（404）");
     }
@@ -278,7 +291,7 @@ mod tests {
     #[test]
     fn other_http_error_names_the_status_only() {
         let d = tempfile::tempdir().unwrap();
-        let r = FakeRunner::new().on(CURL, |_| Out::fail(56, "curl: (56) The requested URL returned error: 503 https://x/"));
+        let r = FakeRunner::new().on(&curl(), |_| Out::fail(56, "curl: (56) The requested URL returned error: 503 https://x/"));
         let e = fetch_manifest(&r, "https://x/latest.json", d.path()).unwrap_err();
         assert_eq!(e, "升级源返回 HTTP 503");
     }
@@ -289,7 +302,7 @@ mod tests {
         let body = data();
         let r = FakeRunner::new()
             .on(DF, |_| Out::ok(DF_PLENTY))
-            .on(CURL, |_| Out::fail(56, "curl: (56) The requested URL returned error: 404 https://x/a.zip"));
+            .on(&curl(), |_| Out::fail(56, "curl: (56) The requested URL returned error: 404 https://x/a.zip"));
         let f = download(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body)).unwrap_err();
         assert_eq!(f.reason, "升级源返回 HTTP 404");
     }
@@ -393,7 +406,7 @@ mod tests {
         let body = data();
         let part = part_path(d.path(), "0.5.0");
         std::fs::write(&part, &body[..10]).unwrap();
-        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(CURL, |_| Out::fail(33, "range"));
+        let r = FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), |_| Out::fail(33, "range"));
         let f = download(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body)).unwrap_err();
         assert_eq!(f, Failure { stage: Stage::Download, reason: "curl 退出码 33".into() });
         assert!(!part.exists());
@@ -406,7 +419,7 @@ mod tests {
         let part = part_path(d.path(), "0.5.0");
         std::fs::write(&part, &body[..10]).unwrap();
         let r =
-            FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(CURL, |_| Out::fail(28, "https://x/a.zip timed out"));
+            FakeRunner::new().on(DF, |_| Out::ok(DF_PLENTY)).on(&curl(), |_| Out::fail(28, "https://x/a.zip timed out"));
         let f = download(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body)).unwrap_err();
         assert_eq!(f.reason, "curl 退出码 28");
         assert!(part.exists());
@@ -420,7 +433,7 @@ mod tests {
             .on(DF, |_| {
                 Out::ok("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 100 50 10 50% /")
             })
-            .on(CURL, |_| Out::ok(""));
+            .on(&curl(), |_| Out::ok(""));
         let f = download(&r, d.path(), &manifest("0.5.0", "https://x/a.zip", &body)).unwrap_err();
         assert_eq!(f.stage, Stage::Download);
         assert!(f.reason.starts_with("可用空间不够"), "{}", f.reason);
@@ -493,8 +506,9 @@ mod tests {
 
     #[test]
     fn real_curl_resumes_from_local_server() {
-        if !Path::new(CURL).exists() {
-            eprintln!("skip: {CURL} not found");
+        let curl_prog = curl();
+        if !Path::new(&curl_prog).exists() {
+            eprintln!("skip: {curl_prog} not found");
             return;
         }
         let d = tempfile::tempdir().unwrap();
@@ -502,7 +516,18 @@ mod tests {
         std::fs::write(part_path(d.path(), "0.5.0"), &body[..1000]).unwrap();
         let (port, rx) = serve(body.clone());
         let m = manifest("0.5.0", &format!("http://127.0.0.1:{port}/a.zip"), &body);
-        let (zip, bytes) = download(&SystemRunner, d.path(), &m).unwrap();
+        struct DirectLocalhost;
+        impl Runner for DirectLocalhost {
+            fn run(&self, prog: &str, args: &[String]) -> io::Result<Out> {
+                let mut a = vec!["--noproxy".to_string(), "127.0.0.1".to_string()];
+                a.extend_from_slice(args);
+                SystemRunner.run(prog, &a)
+            }
+            fn free_bytes(&self, dir: &Path) -> Option<u64> {
+                SystemRunner.free_bytes(dir)
+            }
+        }
+        let (zip, bytes) = download(&DirectLocalhost, d.path(), &m).unwrap();
         assert_eq!(bytes, 3000);
         assert_eq!(sha256_file(&zip).unwrap(), hex(&body));
         let range = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();

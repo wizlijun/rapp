@@ -1736,6 +1736,33 @@ void main() {
       expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
       expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
     });
+
+    testWidgets('Windows desktop: 本机 column shows clickable LocalTerms and NoLockCard without macOS lid line',
+        variant: TargetPlatformVariant.only(TargetPlatform.windows), (tester) async {
+      final m = _Mon();
+      await boot(tester, localOs: DeviceOs.windows, monitor: m);
+      await showPc(tester, m);
+      m.load = DeviceLoad.fromJson(noLockLine('local', true));
+      m.notifyListeners();
+      await tester.pump();
+      // Folded strip shows the no-lock indicator when no sessions/terminals are open.
+      expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
+
+      // A local rapp terminal auto-opens the 本机 column with clickable rows on Windows and NoLockCard without the Mac lid line.
+      m.setTerms(terms([('term:pty:win1', null)]));
+      await tester.pump();
+      expect(find.byKey(const Key('local-terms')), findsOneWidget);
+      final row = find.byKey(const Key('local-term-term:pty:win1'));
+      expect(row, findsOneWidget);
+      expect(find.byKey(const Key('no-lock-card-local')), findsOneWidget);
+      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
+      expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
+
+      await tester.tap(row);
+      await tester.pump();
+      expect(m.fronted, ['term:pty:win1']);
+    });
   });
 }
 
@@ -1760,11 +1787,17 @@ class _Mon extends ServiceMonitor {
 
   var opens = 0;
   final gate = Completer<String>();
+  final fronted = <String>[];
 
   @override
   Future<String> termOpen({String? shell, required String app, String? from}) {
     opens++;
     return gate.future;
+  }
+
+  @override
+  Future<void> termFront(String term) async {
+    fronted.add(term);
   }
 }
 

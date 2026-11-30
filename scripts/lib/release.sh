@@ -26,11 +26,32 @@ json_escape() {
     printf '%s' "$out"
 }
 
-# write_manifest <out> <version> <url> <sha256> <size> <notes> <published_at> [<apk_url> <apk_sha256> <apk_size>]
+# write_manifest <out> <version> <url> <sha256> <size> <notes> [<platform>] <published_at> [<apk_url> <apk_sha256> <apk_size>]
 # The three apk arguments come together or not at all.
 write_manifest() {
-    local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 at=$7
-    local apk_url=${8-} apk_sha=${9-} apk_size=${10-} apk_item=""
+    local out=$1 version=$2 url=$3 sha=$4 size=$5 notes=$6 platform at
+    local apk_url="" apk_sha="" apk_size="" apk_item=""
+    case "${7-}" in
+    [0-9][0-9][0-9][0-9]-*)
+        platform="macos-arm64"
+        at=$7
+        apk_url=${8-}
+        apk_sha=${9-}
+        apk_size=${10-}
+        ;;
+    *)
+        if [ "$#" -ge 8 ]; then
+            platform=$7
+            at=$8
+            apk_url=${9-}
+            apk_sha=${10-}
+            apk_size=${11-}
+        else
+            platform="macos-arm64"
+            at=${7-}
+        fi
+        ;;
+    esac
     if [ -n "$apk_url$apk_sha$apk_size" ]; then
         if [ -z "$apk_url" ] || [ -z "$apk_sha" ] || [ -z "$apk_size" ]; then
             echo "write_manifest: apk 的地址、哈希、大小要一起给" >&2
@@ -44,7 +65,7 @@ write_manifest() {
   "published_at": "$(json_escape "$at")",
   "notes": "$(json_escape "$notes")",
   "assets": {
-    "macos-arm64": {
+    "$(json_escape "$platform")": {
       "url": "$(json_escape "$url")",
       "sha256": "$(json_escape "$sha")",
       "size": $size

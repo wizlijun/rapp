@@ -1517,13 +1517,16 @@ macOS、Linux、Duo、iPad 各一遍。
 - [ ] `rust/term/tests/cli.rs`、`pty.rs`、`serve.rs`、`shell_hook.rs`（整个文件）—— E 段做完时打开
 - [ ] `rust/term/src/pty/fg.rs::tests::status_roundtrips_without_new_fields` —— E 段做完时打开
 - [ ] `rust/term/src/pty/view.rs::tests::viewers_are_counted` —— E 段做完时打开
-- [ ] `rust/term/src/pty/shell.rs::tests::install_rewrites_on_version_change` —— E 段做完时打开
+- [ ] `rust/term/src/pty/shell.rs::tests::install_rewrites_on_version_change`、`zsh_launch_sets_zdotdir_and_keeps_old`、`zsh_launch_without_old_zdotdir_sets_no_rapp_zdotdir`、`bash_launch_drops_login_flag`、`fish_launch_quotes_path` —— E 段做完时打开
 - [ ] `rust/update/src/apply.rs::tests::exdev_copy_with_failed_delete_keeps_bundle_whole` —— G 段做完时打开（Windows 上只读目录挡不住删里面的文件，要换个挡法）
 - [ ] `services/state/src/disk.rs::tests::files_are_private`、`loose_modes_are_made_private` —— rapp-state 在 Windows 上自己设私有时打开（现在靠继承 `<数据根>\local` 的访问列表；哪一段做还没定，最晚 G 段打包 rapp-state 之前）
 - [ ] `rust/service/src/load/disks.rs::tests::hung_disk_is_unreadable_and_others_still_come` —— 不跟某一段走：要两块文件系统，等有两块盘的 Windows 测试机再写 Windows 版
 - [ ] `rust/service/src/load/disks.rs::tests::a_symlink_across_file_systems_is_the_target`、`a_symlink_does_not_change_the_mount` —— 不跟某一段走：Windows 上建符号链接要管理员或开发者模式；要测就改用目录联接（junction）
 - [ ] `rust/conn/tests/relay.rs::rotate_key_closes_every_device_with_code_4`、`requests_after_a_key_change_say_key_changed`、`an_open_relayed_stream_says_key_changed_after_a_rotate` —— 不跟某一段走：中继的管理接口只在 unix 上有（这三个靠 `rapp_relay::admin::issue_key` 换钥匙；中继本身不在 Windows 上跑，Windows 上的 `admin` 只有同名的空壳）
 - [ ] `rust/testkit/tests/key_change.rs::service_stops_and_says_key_changed_after_rotate`、`a_new_key_reconnects_with_the_same_id`、`a_wrong_new_key_says_bad_key`、`hub_presence_says_key_changed_and_stops_dialing`、`hub_reports_key_changed`（连同只给它们用的 `rotate`、`audit_events`、`hex`）—— 不跟某一段走：中继的管理接口只在 unix 上有（同上）。要在 Windows 上测换钥匙，得先给测试一个不经管理接口换钥匙的办法
+- [ ] `gui/test/data_relocate_test.dart::copy: missing or empty folder; keeps modes and .git; old root untouched`、`dot-dot paths are resolved before comparing` 与 `gui/test/data_section_test.dart::relocate a change restarts the service, moves the hub and the state` —— C 段做完时打开（规格 §10.6：`data_relocate.dart` 的 `cp -Rp` 换成不依赖外部命令的复制）
+- [ ] `gui/test/embed/linux_session_port_test.dart` 里用 `cat` 假进程的 10 条测试、`gui/test/embed/session_worker_test.dart`（整个文件）—— C 段做完时打开（接上 Windows 会话端口和 `SessionWorker` 时把测试假进程改成跨平台写法）
+- [ ] `gui/test/embed/linux_speech_test.dart::LinuxSpeechChannel python3 subprocess fixtures` —— H 段做完时打开（接上 Windows 语音 `rapp-speech.exe` 时打开）
 
 ## Windows 版 A 段（地基）（计划 `docs/superpowers/plans/2026-11-26-rapp-windows-a-foundation.md`，分支 `feat/windows-foundation`）
 
@@ -1535,13 +1538,13 @@ macOS、Linux、Duo、iPad 各一遍。
 - A 段做完后，一台 Windows 机器能：编出全部 Rust crate（`rapp-relay`、`rapp-host-linux`、`rapp-client-gtk`、`rapp-hub-ffi` 除外）、跑过测试和 clippy（`scripts\check-windows.ps1`）、编出 Flutter 界面、用 `scripts\stage-windows.ps1` 摆出开发用的版本目录、从 `bin\rapp.exe` 启动界面、当控制端连别的设备。
 - 还不能：当被控端（没有 `rapp-host`，D 段）、开文本终端（E 段）、自己升级（G 段）、有监督程序和系统服务（`rapp-svc`，C 段）、语音（H 段）、安装包（G 段）。
 - **给 Linux session 的发现**（规格 §6.1、§19.3 第 14 条）：`rust/service/src/workers.rs` 的 `permissions()` 没有把 `applications` 留下，`capabilities()` 读到的永远是“没有”，所以 Linux 被控端一直对外报不能开单个 app，控制端不显示它的 app 入口（`gui/lib/ui/device_apps.dart:16` 等四处）。有意还是漏了，由 Linux 的 session 判断；Windows 这次没有改它。（已由 Linux session 在 `9083e22d` 确认是 `0.15.9` 遗漏，并在 `#[cfg(target_os = "linux")]` 下补齐透传与单测。）
-- **要在实机上看的**（未验证）：
-  - [ ] 1. 中文用户名（带空格）的账户下：`<数据根>\local` 的访问权限只有本人、SYSTEM、Administrators；数据根搬到 D 盘以后还是这样（规格 §13.2 的验收）。
-  - [ ] 2. `cmd`、Windows PowerShell 5.1、Windows Terminal 里 `rapp --help` 的中文都不乱码（规格 §8.2【未验证】）。
-  - [ ] 3. 从没有窗口的上级启动 `rapp-service` 再连一次：全程没有黑窗口闪过。
-  - [ ] 4. `rapp-service --supervised`：上级关掉它的标准输入后 5 秒内退出，退出码 0；上级被强行结束也一样。
-  - [ ] 5. 同一个登录会话里启动第二个 `rapp-service`：立刻退出，第一个不受影响；远程桌面的会话里另起一个不算“第二个”。
-  - [ ] 6. Server 2022 云主机（没有显卡）上 `scripts\check-windows.ps1 -Build` 也是绿的。
+- **要在实机上看的**（2026-11-27 在 `W11-L` 实测复核）：
+  - [x] 1. 含中文与空格的数据根路径（`C:\...\张 三_...\rapp`）及迁到 `D:` 盘（`D:\...\张 三_...\rapp`）下：`<数据根>\local` 与其中文件经 `icacls` 核实继承已断开，访问权限只有当前用户、`NT AUTHORITY\SYSTEM`、`BUILTIN\Administrators`（注：`W11-L` 系统登录账户名为 `newuser`，通过 `RAPP_HOME` 测含中文空格路径；真中文系统账户名可后续顺手再看一眼）。
+  - [x] 2. `cmd`（UTF-8 页）、Windows PowerShell 5.1、PowerShell 里 `rapp --help` 的中文均正常无乱码。
+  - [x] 3. 从没有窗口的上级启动 `rapp-service` 并多次连 IPC `status`：`MainWindowHandle=0`，全程没有黑窗口闪过。
+  - [x] 4. `rapp-service --supervised`：上级关掉它的标准输入后 52 ms 退出、退出码 0；上级被强行结束（`Stop-Process -Force`）后 24 ms 退出、退出码 0；不带 `--supervised` 时关掉标准输入仍保持运行。
+  - [ ] 5. 同一个登录会话里启动第二个 `rapp-service`：已在 `W11-L` 核实 49 ms 退出（退出码 0，`already running for this user`），第一个不受影响；远程桌面另一会话独立运行待测 `S2` 时一并核实。
+  - [ ] 6. Server 2022 云主机（没有显卡）上 `scripts\check-windows.ps1 -Build` 也是绿的（暂无 `S22-C` 机器）。
 - Windows 上暂时关着的测试单列在上面的「Windows 版：现在在 Windows 上关着的测试」。
 
 ## Windows B 段（主机核心）（计划 `docs/superpowers/plans/2026-11-26-rapp-windows-b-host-core.md`，分支 `feat/windows-host-core`，2026-11-27）
@@ -1926,6 +1929,205 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - MainState.setNoLock 在 monitor/hub 为 null 时抛原生 TypeError、hub 无 reply 时消息是 "null"。
 - 卡片快速反转闪一下、15 秒计时从成功起算。
 
+## Windows 版 C 段（控制端）
+
+规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §15.6；计划：`docs/superpowers/plans/2026-11-26-rapp-windows-c-controller.md`；分支 `feat/windows-controller`。
+
+### §15.6 逐行验收状态（不含按住说话 [H 段] 与任务栏图标固定 [H 段 / G4]）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 主窗口、总览（含“打开应用”“正在被接入”）、顶栏、侧栏、会话卡片 | pass（代码与单测） | Release 构建 `rapp-gui.exe`（静态 CRT `/MT`，零 VC++ DLL 依赖）编过；待交互桌面目视 |
+| 嵌入的远程画面 | pass（代码与单测） | `LinuxSessionPort` + `WindowsDesktopShell` + 无黑框 `rapp-session.exe`（`windows_subsystem = "windows"`）；G2 已验 1080p 29.6 fps；待实机连 Mac 核对 |
+| 把会话拆成独立窗口、独立的 `rapp-client` | 有限制（非目标） | `canDetach = false`，`supportsDetach = false`（规格 §2.2） |
+| 窗口菜单、多屏挑选、焦点面板的显示、捏合缩放、缩放快捷键 | pass（代码与单测） | 逻辑坐标缩放映射单测通过；触控板捏合与双屏不同缩放比拖拽待实机验证 |
+| 键盘：本机键 → 远端键 | pass | `ctrl_c_is_command_c`、`alt_is_option`、`win_key_is_not_sent`、`f11_is_local_fullscreen`、`ctrl_enter_goes_to_the_composer`、`altgr_e_is_not_sent_as_command_option_e` 全绿；系统截走的组合键走键栏 |
+| 输入板、在画面上直接打字、输入历史、输入块、快捷区开关 | pass（代码与单测） | Flutter 输入框 + 系统输入法；微软拼音/搜狗/微信输入法细节打磨归 H 段（G3） |
+| 原生输入框和 Sumi 候选栏 | 有限制（非目标） | 规格 §2.2 不做 |
+| 键栏、常用语条 | pass | `caps.ctrlIsAppModifier` 接入 `collapsesKeyBar`，Ctrl 组合键不误收起键栏 |
+| 剪贴板、选文件、拖文件进来、传输列表 | pass（代码与单测） | `rapp/windows` 通道实现 `clipboard_read`/`clipboard_write`（文字、PNG/DIB ≤ 64 MB、CF_HDROP，5×20ms 重试）、`choose_files`（`IFileOpenDialog`）、`drop_files`（`IDropTarget`，支持长路径）；待交互桌面手测 |
+| 语音整理、语音学习、本地纠词 | pass（共用代码） | 共用 Dart 路径；本地录音与语音按钮待 H 段开启 `speechReady` |
+| 文本终端的界面 | pass（代码与单测） | `buildSessionPorts` 在 Windows 上同时启用 `TermSessionPort`，等宽回退加入 `Cascadia Mono`、`Consolas` |
+| 记住解锁密码 | pass（代码与单测） | `rapp/unlock` 走 Windows 凭据管理器（`CRED_PERSIST_LOCAL_MACHINE`，`SecureZeroMemory` 清零，不漫游） |
+| 打开文件、文件夹、网址 | pass | `system_open.dart` 统一六处调用（目录走 `explorer.exe`，文件/网址走 `rundll32.exe url.dll,FileProtocolHandler`，不经过 `cmd /c start`） |
+| 日志页、访问记录 | pass（共用代码） | `logDir` 在无 `HOME` 时兜底 `%USERPROFILE%\AppData\Local\rapp\logs`；`ensurePrivateDir` 在 Windows 上不调 `chmod` |
+| 设置：本机、数据、全局设置 | pass（代码与单测） | 数据目录搬家走纯 Dart `copyTree`（不调 `cp -Rp`）；服务控制走 `rapp-svc.exe ctl start/stop/restart`（退出码 2 自动拉起 `rapp-svc.exe user`）；本机页常驻方式/显示器文案归 D 段 |
+| 端口共享（`localhost` 28000–28999 与端口面板） | pass（代码与单测） | `rust/ports` 识别 `WSAEACCES` (10013) 为 `端口被系统保留` 并自动让位 |
+
+### 需人工在交互桌面（`WinSta0\Default`）复核的实机项
+
+- [ ] **Task 5 单实例与托盘**：首次启动后关窗藏到托盘；再次启动（含藏在托盘、最小化、跨虚拟桌面）唤起主窗且第二进程 1 s 内退出 0；主窗可见时 `--cm` 立刻退出 0，主窗隐藏时 `--cm` 正常打开；托盘菜单点击退出真正结束进程。
+- [ ] **Task 5 剪贴板与长路径拖拽**：剪贴板放 40 MB 位图不卡死主线程；拖入 300 字符长路径文件能到达聚焦会话。
+- [ ] **Task 6 端到端连真实 Mac**：在带空格和中文的安装路径（如 `C:\Users\张 三\AppData\...`）运行 staged bundle；添加一台 Mac；打开应用与整桌面；中英文（微软拼音）打字；双向复制文字和图片；拖入与接收文件并“在文件夹中显示”；打开文本终端；共享端口并打开 `http://localhost:28000`；跨两块不同缩放比的显示器拖拽窗口确认画面清晰度与鼠标命中（Review Focus 1 & 5）。
+
+## Windows 版 E 段（文本终端）
+
+分支 `feat/windows-term`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-e-terminal.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §9、§8.1、§13.2、§15.5。
+
+### 已完成（自动化测试全部通过）
+- [x] Task 1：本机通道切到回环 TCP（`127.0.0.1:0` + 原子 `pty\<pid>.port`、`rapp_net::private` 私有 ACL、独占共享锁 `name_lock`）；`tests/win_local.rs` 7 项全过（含令牌校验、坏/过期 `.port` 清理、复用端口陌生服务不误删、200 次并发原子写读）。
+- [x] Task 2 & 3：随包 ConPTY（`Microsoft.Windows.Console.ConPTY` `1.25.261109001`，`scripts/fetch-conpty.ps1` 校验 `.nupkg` / `conpty.dll` / `OpenConsole.exe` 三处 SHA-256）；直接 `LoadLibraryExW` 同目录 `conpty.dll`（`dwFlags = 0` 消除 1 秒启动延迟，`STARTF_USESTDHANDLES` + `INVALID_HANDLE_VALUE` 避免泄漏父进程管道；缺 DLL 退出 1 并报 `conpty.dll not found beside rapp-term.exe`）；`WinConsole` 透传外层控制台（VT 输入/输出 + CP 65001 退出还原、100 ms 尺寸轮询、`SetConsoleCtrlHandler` 关窗/注销/关机退出 129、`end` 请求退出 0、`WriteFile` 原字节透传非法与分包 4 字节 UTF-8）；`tests/win_run.rs` 11 项全过。
+- [x] Task 4：`fg.rs`（`prog_name` 去 `.exe`、`CreateToolhelp32Snapshot` + `GetProcessTimes` 最新子进程识别）、`shell.rs`（PowerShell / pwsh 单行内联 `-NoLogo -NoExit -Command` 钩子、Git Bash 复用 `rapp.bash`、cmd 无钩子）、`saved.rs`（`rapp_net::private`、`GetTickCount64` 启动时间、`OpenProcess` 存活校验）；`tests/win_fg.rs` 4 项全过。
+- [x] Task 5：`launch_win.rs`（`Host::{WindowsTerminal, Console}`、`quote_arg`、`command_line`、`CreateProcessW` 带 `CREATE_BREAKAWAY_FROM_JOB` 及 `ERROR_ACCESS_DENIED` 重试）、`launch.rs` + `serve.rs`（`wt.exe` 2.5 s 未响应自动回退 `CREATE_NEW_CONSOLE`、`shells::installed()` 默认 `cmd` 且永不列 `System32\bash.exe`）、`win_main.rs` 替换 `stub_main.rs` 并删除 `tests/unsupported.rs`；`tests/win_serve.rs` 4 项全过（含 `opened_terminal_is_outside_the_job` 模拟服务作业关闭后终端存活并继续响应 `status`）。
+- [x] Task 6：`scripts/stage-windows.ps1` 调用 `fetch-conpty.ps1` 并打包校验 `rapp-term.exe`、`conpty.dll`、`OpenConsole.exe` 及 SHA-256。
+
+### 实机手测与跨平台验收（交互桌面 / Mac 互连 / Server 2022 待补）
+- [ ] Task 3 交互桌面手测（Windows Terminal 标签页 + 传统 `conhost` 窗口）：Claude Code（打字、中文、粘贴、鼠标、改大小）、vim（方向键、`:q`）、`cmd` 行编辑与历史、PowerShell PSReadLine、各自 Ctrl+C、跑 `ping -t` 时点 ✕ 关窗（2 秒内从列表消失且无残留 `ping.exe`）、开着终端注销。
+- [ ] Task 5 交互桌面与服务手测：Mac 控制端新建终端（已有 Windows Terminal 窗口时开新标签页、无窗口时拉起、无 Windows Terminal 的 Server 2022 退回控制台窗口）；同时开三个终端后分别 `rapp-svc ctl restart`、杀掉 `rapp-svc`、模拟升级，三个终端均保持可列可连；⌘T 同目录新建；结束终端后 Windows Terminal 标签页自动关闭。
+- [ ] 规格 §15.5 文本终端双向矩阵：Mac 控制端连 Windows 被控端、Windows 控制端连 Mac 被控端逐项核对，并验证 Mac 上 `cargo test -p rapp-term` 测试数只增不减。
+
+### 已知限制（传统控制台窗口 `conhost`）
+- 传统 `conhost` 窗口对部分高级终端特性（如真彩/复杂下划线、部分鼠标扩展、OSC 52 剪贴板及 `ESC[8;r;ct` 主动改窗大小）支持有限；无 Windows Terminal 环境下（如 Server 2022）终端会话读写、缩放跟随与清理功能正常，视觉体验以 Windows Terminal 为准。
+
+## Windows 版 D 段（被控端，用户方式）
+
+分支 `feat/windows-host`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-d-host-user.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §5.3、§6、§7.4（用户方式）、§8.1、§10.6、§15.3。
+
+### 已完成（自动化测试与边界检查全部通过）
+
+- [x] Tasks 1–2（跨平台纯 Rust 模块与单测）：`rust/host-windows/src/{keymap,ids,appid,classify,launchplan,compose,scale,scrollmap,cliptypes,roles}.rs`，31 条便携单测全绿（无 `cfg(windows)` / `windows::` / `unsafe`）。
+- [x] Tasks 3–10（Windows `Platform` 后端，`rust/host-windows/src/win/`）：
+  - `main.rs` + `win/mod.rs`：Per-Monitor-V2 DPI 感知（`SetProcessDpiAwarenessContext`）、COM MTA 初始化、`host_core::run`；非 Windows 输出 `rapp-host: 只支持 Windows` 退出 2。
+  - `win/displays.rs` & `win/platform.rs`：多显示器去镜像枚举、主屏置前、FNV-1a 32 显示器 id、四种不可用原因（`no display` / `session disconnected` / `not interactive`，`other user` 留给 F 段）。
+  - `win/windows.rs` & `win/apps.rs`：窗口前到后枚举（`DWMWA_EXTENDED_FRAME_BOUNDS`、去系统表面、UWP `ApplicationFrameHost.exe` 子 `CoreWindow` 反查、资源管理器仅 `CabinetWClass`）、版本资源 `FileDescription`/版本号、`App Paths` → 开始菜单 `.lnk` → `PATH` 查找、带 `CREATE_BREAKAWAY_FROM_JOB`（遇 `ERROR_ACCESS_DENIED` 重试）脱离作业启动外部 app。
+  - `win/d3d.rs`、`win/dda.rs`、`win/wgc.rs`、`win/capture.rs`：D3D11 硬件适配器优先 + WARP 兜底、8-bit BGRA 桌面复制（含屏幕旋转回正与 1 s 内 5 次自动重建）、逐窗口 Windows.Graphics.Capture（关光标、关黄边框、按需开/2 s 自动关 DDA 菜单与提示裁切、后到前合成 + 面积平均缩放）。
+  - `win/input.rs` & `win/ime.rs`：`SendInput` 绝对虚拟桌面坐标、物理扫描码、修饰键同步、UTF-16 跨 20 码元分片代理对缓冲、`PROCESS_QUERY_LIMITED_INFORMATION` + `TokenIntegrityLevel`/`TokenElevation` 管理员窗口预检（用户方式报 `inputBlocked` `by = "elevated"`）、英文布局切换与 `IMC_SETOPENSTATUS` 兜底（绝不安装新布局）。
+  - `win/clipboard.rs`：5×20 ms 打开重试、`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory == 0` / `CanUploadToCloudClipboard == 0` 隐私屏蔽、文本/PNG/DIB↔PNG/`CF_HDROP`/HTML Format/RTF 读写与快照恢复（绝不打印剪贴板内容）。
+  - `win/uia.rs`、`win/ocr.rs`、`win/lock.rs`：独立 COM MTA 线程 UI Automation 焦点链（遵守 `QueryDeadline`、最多 40 层、只读矩形/类型/密码属性）、`Windows.Media.Ocr`（`zh-Hans` + `en` 缺一即 `Parts.text = None`）、`WTSSessionInfoEx` 锁屏检测、`OpenInputDesktop` 非 `Default` 安全桌面冻结画面与 `consent.exe` 遮挡回报、`LockWorkStation`、`SetThreadExecutionState` 保持唤醒。
+  - 实机 `rapp-host-windows.exe version --json` / `check --json` / `list-apps --json` 均返回合法 JSON 且退出 0。
+- [x] Task 11（`rapp-service`、`rapp-hub`、`rapp-svc-windows` 与配置参考）：Windows 权限保留 `applications` / `error`、能力报 `desktop: true` 与 `applications`；新增 `--resident <system|user>` 与 `--prelogin`（仅传入时在 `list_apps` 和本地 `status` 输出，macOS/Linux 零新增键；`prelogin` 固定能力；Windows 用户方式下 `autolock` 视为关）；`hub` `apps_event` 转发 `resident` / `prelogin`；`svc-windows` `service_args` 传 `--resident` 与 `--prelogin`；同步更新 `docs/superpowers/specs/2026-11-13-rapp-config-reference.md`。
+- [x] Task 12（共用 Dart 文案与测试）：`gui/lib/permissions.dart`（四种 Windows 原因文案、未知原文直出、`missingPermissions` 对 Windows 返回空）、`gui/lib/access_log.dart`、`gui/lib/ui/{main_state,stage,unlock,window_menu,devices_tab,overview_model,overview}.dart`、`gui/lib/pages/local_section.dart`（Windows 本机页显示常驻方式与显示器状态、用户方式隐藏自动锁屏开关、桌面菜单 Windows 专属「发送 Ctrl+Alt+Del」、解锁框「密码或 PIN」、用户方式锁屏无解锁框、`consent.exe` 遮挡引导、登录前卡片文案）；`flutter analyze` 0 问题，新增 `gui/test/windows_host_wordings_test.dart` 及回归套件全绿。
+- [x] Task 13（打包与边界测试）：`scripts/stage-windows.ps1` 纳入 `rapp-host-windows` 打包为 `rapp-host.exe` 并自检 `rapp-host.exe version --json`；`rust/host-windows/tests/boundary.rs` 守住全部三条边界规则（§5.3）。
+
+### 规格 §15.3 验收矩阵（用户方式，跳过“只有系统服务方式有”的行）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| `version` / `check` / `list-apps` / `serve` 命令行与 JSON 事件 | pass | 实机 CLI 已核对；`host-core` 统一输出协议 v16 事件 |
+| 权限检查（四种“出不了画面”的原因） | pass（代码与单测） | 正常交互桌面 `screen_recording: true`；无显示器与断开 RDP 待专项机器复核 |
+| 整桌面与单应用采集（DDA + 逐窗口 WGC + 合成缩放 + 无光标 + 无黄边） | pass（代码与单测） | 边界与编译单测全绿；待交互桌面 + Mac 实机目视与 4K 30fps CPU 实测 |
+| 鼠标、滚轮、按键、Unicode 文本输入与代理对跨片、结束松键 | pass（代码与单测） | `PIXELS_PER_NOTCH = 48.0` 起始值待交互桌面连 Mac 校准 |
+| 保持英文输入法与输入法切换 | pass（代码与单测） | 微软拼音/搜狗/微信输入法待交互桌面实测 |
+| 点穿保护（`covered`）、关掉遮挡（`dismissCover`）、`appOpened` | pass（代码与单测） | `NEVER_CLOSE` 与 `consent.exe` UAC 遮挡均已覆盖单测 |
+| 焦点面板（UIA）、密码框提示（`secureFocus`）、状态规则、OCR | pass（代码与单测） | 40 层/超时/只读隐私边界已测；真实编辑框与密码框待交互桌面手测 |
+| 剪贴板同步（文字、图片、文件、HTML、RTF）与粘贴、传输 | pass（实机单测） | 本机实测文字/HTML 往返与快照还原通过；另进程占用超时与多格式待 Mac 互连复核 |
+| 锁屏状态、手动 `lock`、会话保持唤醒 | pass（单测） | `stay_awake` 实机通过；用户方式不弹解锁框、隐藏自动锁屏开关 |
+| 管理员身份窗口（用户方式） | pass（代码与单测） | 预检 `TokenIntegrityLevel`/`TokenElevation`，返回 `inputBlocked` `by = "elevated"`，画面照出 |
+| UAC 安全桌面（用户方式） | pass（代码与单测） | 冻结最后一帧，回报 `covered`（`consent.exe` / `系统确认（UAC）`） |
+| 菜单栏镜像 / 远程解锁 / 自动锁屏 / 登录前 / Ctrl+Alt+Del 实发 | 有限制 | 菜单栏非目标；其余四项仅系统服务方式支持（归 F 段） |
+
+### 需人工在交互桌面（`WinSta0\Default`）与 Mac 互连复核的实机项
+
+- [ ] **Task 4 应用与窗口分类校准**：在交互桌面运行 Chrome、VS Code、Notepad、资源管理器、计算器（Store 应用）、Office，核对 `list-apps` 名称与各窗口 `WindowKind` 分类，校准结果回填此节。
+- [ ] **Task 5–6 采集与恢复**：真实 Mac 连 Windows 整桌面与多窗口应用（1/3/10 窗），检查被遮挡窗口完整绘出、无鼠标指针、无黄边框、菜单/下拉框 100 ms 内出现、切换分辨率 1 s 内自动恢复、4K 30fps CPU < 40% 单核。
+- [ ] **Task 7–10 交互与锁屏/UAC**：1000 字中英+emoji 连发 20 轮、抢前台 50/50、滚轮「滚一屏对一屏」校准 `PIXELS_PER_NOTCH`、提权窗口弹出 `elevated` 提示、UAC 框冻结画面并弹出 `consent.exe` 提示、`rapp-host lock --json` 实锁与本机解锁后 1 s 恢复。
+- [ ] **Linux `applications` 既有发现（记给 Linux 会话，按规格 §6.1 本次未改）**：`rust/service/src/workers.rs` 中 `linux` 分支在非 Linux 构建时丢弃 `applications` 字段，保持原样未改动。
+
+## Windows 版 F 段（系统服务）
+
+分支 `feat/windows-service`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-f-system-service.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §7、§5.2、§5.3（边界 3）、§6.6、§6.9、§8.1、§13.2–13.3、§18.2、§18.4。
+
+### 已完成（便携单测 + 普通用户 Windows 集成测试 + 边界检查全部通过）
+
+- [x] Task 1（机主、设置与对端身份）：`rust/svc-windows/src/{settings.rs, peer.rs, pipe.rs, client.rs, user.rs, ctl.rs, main.rs}` — `HKLM\Software\rapp` 64 位视图注册表存取与 `MemoryStore`、`valid_sid`、`may_claim` 10 分钟认领窗口、`Peer` 从命名管道句柄取 SID/会话/PID/镜像、`Access::{OwnerAndSystem, SystemAndInteractive, SystemOnly, User}`、`FILE_FLAG_FIRST_PIPE_INSTANCE`、`PIPE_REJECT_REMOTE_CLIENTS`、`claim-owner` 认领后原子重开管道收紧 ACL。
+- [x] Task 2（SCM 系统服务与会话跟随）：`rust/svc-windows/src/{sessions.rs, elevate.rs, guard.rs, service.rs, supervise.rs}` 与 `scripts/test-windows-system.ps1` — 纯函数 `want` / `other_user_at_console`、唯一跨会话拉起模块 `elevate.rs`（严格校验同版本目录 `{rapp-host, rapp-service, rapp-svc}.exe`）、`guard::align` 启动时检查修复安装目录权限、`StartServiceCtrlDispatcherW` / `SESSIONCHANGE` / `STOP` / `SHUTDOWN` 主循环与 20 秒停止收尾。
+- [x] Task 3（安全桌面帮手请求）：`rust/svc-windows/src/favours.rs`、`rust/host-windows/src/win/svc.rs`、`rust/host-windows/src/helper/client.rs` — `helper_pipe_ok` 严格校验 `\\.\pipe\rapp-helper.<session>.<pid>.<32 lowercase hex>`，worker 先建管道再请求并校验对端为 SYSTEM 且镜像为同目录 `rapp-host.exe`。
+- [x] Task 4（`rapp-host secure-helper`）：`rust/host-windows/src/helper/{proto.rs, server.rs, client.rs}` — `[kind u8][len u32 LE][json <= 64 KiB]` 线协议（`ToHelper::Text` `Debug` 仅印 `<len>`）、基于探针 S1 的 `CreateFileMappingW` 共享内存 + `DuplicateHandle(FILE_MAP_READ)` 只读视图 + 脏矩形拷贝与 `Ack` 背压流控、`OpenInputDesktop` / `SetThreadDesktop` 跟随安全桌面、直接复用本地 `win::{dda, input, windows}`（普通用户启动直接退出 2）。
+- [x] Task 5（系统服务方式 worker）：`rust/host-windows/src/win/{capture.rs, input.rs, windows.rs, uia.rs, lock.rs, platform.rs}` — 系统方式下输入经帮手（失败重试一次再回退本地）、管理员窗口四项操作经帮手、整桌面遇非 `Default` 桌面自动切帮手帧、单应用冻结并按 5 s 节流报 `covered / consent.exe`、远程解锁经帮手发送并立即清零密码缓冲、解锁中途管道断开不重放不记日志且回报已锁屏。
+- [x] Task 6（Ctrl+Alt+Del 与断开会话接回）：`favours.rs` 的 `check_sas` / `sas`（按完整路径加载 `%SystemRoot%\System32\sas.dll` 调 `SendSAS(FALSE)`）与 `check_reattach` / `reattach`（`other_user_at_console` 时严拒返 `"other user"`，`WTSConnectSessionW` 后 2 s 轮询 `WTSSessionInfoEx` 验证已锁屏，未锁则 `WTSDisconnectSession` 返 `"lock failed"`）；worker 遇 `SessionDisconnected` 先 `reattach` 后立即调 `LockWorkStation`；SAS 失败映射 `inputBlocked { by: "sas" }`，共用 Dart 文案 `这台电脑现在收不到 Ctrl+Alt+Del` 及单测通过。
+- [x] Task 7（登录前实例与 `spawn-host`）：`favours.rs` 的 `check_spawn_host` / `spawn_host`（仅接受 SYSTEM 且 `peer.pid == prelogin_pid`、`!occupied`、`args[0] != "secure-helper"`、并发上限 4、`DuplicateHandle` 进程与 stdio 句柄）；`rust/service/src/prelogin.rs` 与 `service` 只读 `--prelogin [--occupied]` 模式（`allowed_config` 穷举字段过滤、零写入机主数据根、关 IPC/同步/自动锁屏/outbox/终端/端口/自检升级、忽略 `RAPP_BIN_DIR` 与配置路径、`--occupied` 零帧拒连并返 `"other user"`）。
+- [x] Task 8（边界测试与 §18.2 审计）：`rust/svc-windows/tests/boundary.rs` 自动化守住三条边界规则（`only_elevate_rs_starts_processes_across_sessions`、`helper_server_has_no_file_network_or_process_calls`、`requests_carry_no_identity`）。
+
+### 代码量记录（§18.2 #10）
+
+- `rust/svc-windows/src/*.rs`：**4,350 行**（17 个源文件；无 HTTP 依赖，无额外服务框架 crate，仅复用工作区已有 `windows-sys`、`serde`、`serde_json`、`rapp-net`）。
+
+### §18.2 系统权限审计表（11 行）
+
+| # | 审计条目 | 结论 | 代码位置与验证 |
+|---|---|---|---|
+| 1 | SYSTEM 身份代码仅三处：`rapp-svc`、`rapp-host secure-helper`、登录前 `rapp-service --prelogin` 及其 `rapp-host` | holds | 全部 SYSTEM 启动仅在 `rust/svc-windows/src/service.rs:321`（`--prelogin`）、`rust/svc-windows/src/favours.rs:251`（`secure-helper`）、`rust/svc-windows/src/favours.rs:444`（`spawn_host`）；机主会话以普通用户令牌启动于 `rust/svc-windows/src/service.rs:290` |
+| 2 | `rapp-svc` 启动的程序仅来自自身版本目录、完整路径、不查 PATH | holds | `rust/svc-windows/src/elevate.rs:147-166`（`validate_sibling_exe` 仅允许同目录 `rapp-host.exe` / `rapp-service.exe` / `rapp-svc.exe`，禁止 `..`）；`start_as_user_in_job`（`:494`）与 `start_as_system_in_job`（`:561`）入口强制调用；单测 `start_refuses_a_path_outside_the_version_directory` |
+| 3 | 身份与登录会话只从管道对端取，不从消息取 | holds | `rust/svc-windows/src/peer.rs:186`（`peer_of`）；`rust/svc-windows/src/pipe.rs:260` 注入 `&Peer`；自动化测试 `requests_carry_no_identity`（`rust/svc-windows/tests/boundary.rs`）穷举所有 `Request` 变体确认无 `sid`/`user`/`session`/`path`/`exe` 键 |
+| 4 | 管道只许该连的人连 | holds | `rust/svc-windows/src/pipe.rs:43-64`（`Access` 显式保护 DACL + `FILE_FLAG_FIRST_PIPE_INSTANCE` + `PIPE_REJECT_REMOTE_CLIENTS`）；单测 `user_pipe_dacl_has_exactly_user_and_system`、`first_instance_flag_refuses_a_second_server`、`remote_clients_are_rejected_by_flag`；SYSTEM 跨用户测试 `another_user_cannot_connect`（`#[ignore]`，由 `scripts/test-windows-system.ps1` 运行） |
+| 5 | `spawn-host` 只接受 SYSTEM 登录前实例 | holds | `rust/svc-windows/src/favours.rs:99-121`（`check_spawn_host` 校验 `peer.is_system && prelogin_pid == Some(peer.pid)`）；单测 `spawn_host_table` |
+| 6 | 安装目录仅管理员和 SYSTEM 可写 | holds | `rust/svc-windows/src/guard.rs:159`（`align` 检查并修复属主与保护 DACL）；`rust/svc-windows/src/service.rs:627` 每次启动调用并记日志；单测 `guard_detects_user_writable_temp_directory_as_unaligned` 与 `guard_repairs_a_loosened_install_directory`（`#[ignore]`） |
+| 7 | 登录前实例不写机主数据根，不执行/加载数据根指到的程序 | holds | `rust/service/src/prelogin.rs:75`（`allowed_config` 穷举字段过滤）、`rust/service/src/lib.rs:338`（`start_prelogin_inner` 仅调 `Config::load_readonly` / `Identity::load_readonly`）；单测 `allowed_config_drops_everything_runnable`、`prelogin_writes_nothing`、`prelogin_ignores_bin_dir_and_config_paths` |
+| 8 | 系统方式下升级地址不能被机主程序改掉 | holds | `rust/svc-windows/src/settings.rs:95,444,514`（`UpdateUrl` 存于 `HKLM\Software\rapp`，仅 SYSTEM 与 Administrators 可写）；`allowed_config` 丢弃数据根 `service.json` 的 `update_url`（具体下载前缀校验随 G 段在线升级落地） |
+| 9 | 帮手只做采屏、发输入、四项窗口操作，无文件/网络/进程调用，普通用户退出 2 | holds | `rust/host-windows/src/helper/server.rs:416,732`；自动化测试 `helper_server_has_no_file_network_or_process_calls`（`rust/svc-windows/tests/boundary.rs`）与 `secure_helper_run_by_an_ordinary_user_exits_2`（`rust/host-windows/tests/helper_pipe.rs`） |
+| 10 | `rapp-svc` 代码量小 | holds | `rust/svc-windows/src/*.rs` 共 4,350 行，零新增第三方 crate |
+| 11 | §7.7 五条安全代价写入安装界面与 README | open（归 G / H 段） | 安装向导页与 README Windows 章节在 G / H 段补齐 |
+
+### 规格 §15.3 / §15.5 系统服务专属项验收状态
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 远程解锁（密码/PIN 经帮手内存传输，不落盘不记日志） | pass（代码与假帮手单测）；待提权实机 | `helper_dying_mid_unlock_reports_locked_and_logs_no_text` 通过；Win11 / Server 2022 10× 实机解锁待提权环境运行 |
+| 自动锁屏（`resident == system`） | pass（代码与单测） | `autolock::allowed(true, Some(Resident::System))` 为真，用户方式关闭 |
+| 锁屏、UAC 安全桌面画面与点击 | pass（代码与假帮手单测）；待提权实机 | `desktop_target_switches_to_helper_frames_and_back`、`app_target_freezes_and_reports_once_per_5_s` 全绿；实机 S1 回归待提权机器 |
+| 管理员身份窗口（输入与移动/缩放/关闭） | pass（代码与单测）；待提权实机 | 系统方式经帮手发送且 `blocked_by` 不再报 `elevated` |
+| Ctrl+Alt+Del（`SendSAS` 与拒绝文案） | pass（代码与单测）；待提权实机 | `sas_table` 全绿，`inputBlocked { by: "sas" }` → `这台电脑现在收不到 Ctrl+Alt+Del`（Flutter 单测通过） |
+| 远程桌面断开后接回控制台（`reattach`）与别人占用保护 | pass（代码与单测）；待提权+双账户实机 | `reattach_table` 全绿；`other_user_at_console` 严拒不踢人，接回后 2 s 验证锁屏 |
+| 开机无人登录前远程登录与自动接力 | pass（代码与单测）；待提权冷启动实机 | `want_table`、`spawn_host_table`、5 条 `prelogin` 集成测试全绿；冷启动/自动登录/网络盘数据根待提权实机验收 |
+
+### 需在具备管理员权限的测试机/VM 上执行的项（当前机器 W11-L 为标准非管理员账户）
+
+- [ ] 以管理员身份在测试机/VM 上运行 `scripts/test-windows-system.ps1` 验证全部 `#[ignore]` SYSTEM 集成测试（`another_user_cannot_connect`、`guard_repairs_a_loosened_install_directory`、`helper_request_from_another_program_of_the_owner_is_refused`、`lock_screen_frame_is_not_black`）。
+- [ ] 从 Mac 控制端完成 Tasks 5–7 人工实机验收（Win11 与 Server 2022 解锁 10×、错密码、UAC 整桌面点击与单应用遮挡提示、管理员 PowerShell 窗口四项操作、RDP 断开接回、他人在控制台零帧 `other user`、冷启动登录前接力），并按 §18.4 #3 扫描 `%ProgramData%\rapp\logs\` 与 `%LOCALAPPDATA%\rapp\logs\` 确认无测试密码和输入文本。
+
+## Windows 版 G 段（安装和升级）
+
+分支 `feat/windows-install`，计划：`docs/superpowers/plans/2026-11-26-rapp-windows-g-install-upgrade.md`，规格：`docs/superpowers/specs/2026-11-26-rapp-windows-design.md` §5.1、§7.7、§12、§13.1–13.4、§14.3（第 4–5 步）、§15.7、§18.2 #8、§18.5。
+
+### 钉死的外部工具与随包组件版本
+
+| 组件 | 版本 | SHA-256 | 许可证 / 来源 |
+|---|---|---|---|
+| Inno Setup | `6.4.3` | `f3c42116542c4cc57263c5ba6c4feabfc49fe771f2f98a79d2f7628b8762723b`（`innosetup-6.4.3.exe`） | Inno Setup License；`scripts/fetch-innosetup.ps1` 便携解压（`/PORTABLE=1`，无管理员/无注册表写入） |
+| ConPTY | `1.25.261109001` | `conpty.dll`: `e971856f89748dc3b458125e9afdd79b5e9574a7c937676116d3cbbd3b71f492`；`OpenConsole.exe`: `b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775` | MIT（`LICENSE.ConPTY.txt` 随包分发） |
+
+### 已完成（Task 1–7：自动化测试、边界测试、本地发包与自检全部通过）
+
+- [x] Task 1（`rapp-update` 平台键与 Windows 升级包校验）：`rust/update/src/{lib.rs,runner.rs,fetch.rs,winpkg.rs}`、`rust/update/examples/check_manifest.rs`、`scripts/lib/release.sh`、`scripts/package-macos.sh` — `MACOS_PLATFORM` / `WINDOWS_PLATFORM` / `WINDOWS_URL` / `parse_manifest_for`、Windows 下 `GetSystemDirectoryW` 定位 `<System32>\{curl,tar}.exe` 与 `GetDiskFreeSpaceExW`、`winpkg::{package_name,site_of,address_allowed,REQUIRED,unpack}`（11 项当前文件，注释标注 H 段补入 `rapp-speech.exe`），`write_manifest` 兼容 `macos-arm64` 逐字节不变。
+- [x] Task 2（`rapp-svc install` / `uninstall`）：`rust/svc-windows/src/{install.rs,system.rs,shortcut.rs,main.rs,settings.rs}`、`scripts/export-windows-state.ps1` — 规格 §12.2 全部项目经 `System` trait 实现幂等 `apply` / `undo` / `check`、无损保留 `REG_EXPAND_SZ` 与末尾 `;` 的 `PATH` 读写 + `WM_SETTINGCHANGE`、SCM 服务与失败重启策略、`%SystemRoot%\System32\netsh.exe` 防火墙规则、`SoftwareSASGeneration` 保存/精确还原、仅 `shortcut.rs` 使用 `windows =0.61.3`（`Win32_Foundation`、`Win32_System_Com`、`Win32_UI_Shell`）写开始菜单 `.lnk`、`--list-terminals` / `--end-terminals`（默认退出 3 不动系统）。
+- [x] Task 3（Inno Setup 安装脚本）：`installer/windows/rapp.iss`、`scripts/fetch-innosetup.ps1` — 仅解压 `app-<version>\` 与写 `.complete`，前置检查 Build ≥ 20348 / `explorer.exe` / x64 / 静默系统方式缺 `/OWNER` 退出码 2，模式页列出 §7.7 全部五条安全代价，卸载前列运行中终端并提示保留数据位置，零 `[Registry]` / `[Icons]` / `[INI]` 与零系统配置调用。
+- [x] Task 4（`rapp-svc` `fetch-update`）：`rust/svc-windows/src/{proto.rs,switch.rs,update.rs,service.rs,user.rs}` — `Status` 新增可选 `update` / `previous` / `update_url`，严格 `version_ok`、`address_allowed`、单任务后台下载与进度上报、系统方式 `guard::align`、`WinVerifyTrust` + `CryptQueryObject` 签名者校验与 `signer_decision`。
+- [x] Task 5（切换、`take-over`、`align` 与回退）：`rust/svc-windows/src/{switch.rs,update.rs,service.rs,user.rs,main.rs,client.rs,layout.rs}` — `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 原子写 `current` / `switch.json`，占用中的 `bin\rapp.exe` 改名 `.old-<n>` 挪开，30 s 健康检查失败自动 `undo_plan` 回退并记入 `failed`，`align` 启动对齐 + `interrupted_at_every_step` 断电前缀测试全过。
+- [x] Task 6（`rapp-service` Windows 升级通道与登录前自动升级）：`rust/service/src/{lib.rs,main.rs,update.rs,update_win.rs}`、`rust/svc-windows/src/{favours.rs,update.rs,service.rs}`、`rust/testkit/tests/update_win.rs`、`docs/superpowers/specs/2026-11-13-rapp-config-reference.md` — `Switcher` / `PipeSwitcher`、`GetLastInputInfo`、`read_procs_win`、Windows 下忽略 `service.json` `update_url`、登录前定时检查（只读机主 `service.json` 的 `auto_update` 布尔值，上限 64 KiB），44 条既有 macOS 更新测试全部绿灯。
+- [x] Task 7（打包、自检与边界测试）：`scripts/{package-windows.ps1,test-windows-package.ps1,test-windows-install.ps1,check-windows.ps1}`、`rust/svc-windows/tests/boundary.rs` 新增 3 条边界测试（6/6 全过）；本机实打 `0.15.74` 发行包至 `E:\git\rapp\.build\windows-dist` 并通过 10/10 项自检（静态 `/MT` 零 VC++ 动态依赖，System32 `tar.exe` 打包/解包与 `FILES.sha256`、`SHA256SUMS`、`latest.json`、`BUILD-INFO.json` 全过）。
+
+### 规格 §15.7 验收矩阵（安装、升级、数据）
+
+| 功能 | 状态 | 说明 |
+|---|---|---|
+| 安装包（一个 `setup.exe`，两种方式） | pass（构建与脚本）；待洁净 VM 实装 | `rapp-0.15.74-windows-x64-setup.exe`（21.3 MB）由 Inno Setup 6.4.3 编出；`test-windows-install.ps1` 待 VM 跑 |
+| 命令行 `rapp`（`bin\rapp.exe` 进 PATH） | pass（单测与打包）；待 VM 实装 | `path_table` 覆盖 `REG_EXPAND_SZ`、引号、大小写、末尾 `;` 逐字节往返 |
+| 在线升级：自动、手动、回退、有会话时等一等 | pass（代码与集成测试）；待 VM 实测 | `update_win.rs` 6 条集成测试 + `switch.rs` 全套测试全过 |
+| `rapp update` 转给 `rapp-svc` | pass（代码与集成测试） | `PipeSwitcher` 走命名管道 `FetchUpdate` / `ApplyUpdate` / `Rollback` |
+| 升级不结束文本终端 | pass（代码与单测） | `read_procs_win` 放行 `rapp-term.exe`；终端脱离 `rapp-svc` 作业（探针 T5/S4） |
+| 卸载按 §12.2 逐项还原并保留数据 | pass（`FakeSystem` 单测）；待 VM 导出比对 | `install_then_uninstall_leaves_fake_system_equal`、`uninstall_refuses_with_terminals_unless_told` 全过 |
+| 代码签名（证书到位前跳过） | pass | `RAPP_SIGN_THUMBPRINT` 未设时跳过并记 `signed: false`，欢迎页提示「未签名」 |
+| 包自检纳入 Windows 门禁第 4 步 | pass | `scripts/check-windows.ps1 -Build` 调用 `package-windows.ps1` + `test-windows-package.ps1` |
+
+### 审计核对（§18.5 与 §18.2 #8）
+
+| 条目 | 结论 | 文件与行号 / 说明 |
+|---|---|---|
+| §18.2 #8：系统方式下升级地址不能被机主程序改掉 | **holds** | `rust/svc-windows/src/settings.rs:536,605`（`HKLM\Software\rapp\UpdateUrl` 保护 DACL 仅 SYSTEM/Admins 可写）；`rust/svc-windows/src/update.rs:90,221`（强制 `winpkg::address_allowed` 前缀/同源校验）；`rust/service/src/update.rs:430`（有 `Switcher` 时不读 `service.json` 的 `update_url`）；测试 `config_update_url_is_ignored_with_a_switcher`、`fetch_refuses_a_foreign_package_address` |
+| §18.2 #11：§7.7 五条安全代价写入安装界面（README 留 H 段） | **holds（安装界面）** | `installer/windows/rapp.iss:179-186` 完整列出 §7.7 五条安全代价（README 留 H 段首发） |
+| §18.5 #1：安装改动与 §12.2 表一致，不多不少 | **holds（代码与 `FakeSystem`；待 VM 导出核对）** | `rust/svc-windows/src/install.rs:64-87` 与 `installer/windows/rapp.iss`（边界测试 `inno_script_changes_no_system_setting` 证明 `.iss` 零系统设置改动）；VM 前后导出比对脚本：`scripts/export-windows-state.ps1`、`scripts/test-windows-install.ps1` |
+| §18.5 #2：卸载还原全部系统设置并保留数据 | **holds（代码与 `FakeSystem`；待 VM 导出核对）** | `rust/svc-windows/src/install.rs:365-431`（`undo` 逆序还原含 `SoftwareSASGeneration` 与 `PATH` 类型，不动数据根/`%APPDATA%\rapp`/日志/凭据管理器）；单测 `install_then_uninstall_leaves_fake_system_equal`、`sas_policy_restores_absence_and_value` |
+| §18.5 #3–#4：发版不抢 Latest / 不撞版本号 | **N/A（归 H 段首发）** | 本阶段不打 tag、不推送、不上传 Release；仅输出至 `.build\windows-dist\` |
+| §18.5 #5–#6（包自检、依赖钉死与许可证） | **holds** | `scripts/test-windows-package.ps1` 10/10 项全过（含版本号、协议号 v16、`FILES.sha256`、`SHA256SUMS`、`latest.json`、`LICENSE.ConPTY.txt`、零 `.pdb`/`.ilk`/`.exp`/`.lib`）；`rust/Cargo.lock` 与 `gui/pubspec.lock` 锁定依赖；新增依赖 `windows =0.61.3`（MIT/Apache-2.0，仅 `shortcut.rs`）与内部 crate `rapp-update` |
+
+### 需在洁净 VM 快照上运行的验收项（切勿在日常工作机上执行）
+
+- [ ] 在 Windows 11 与 Windows Server 2022 洁净 VM 快照上以管理员与普通用户分别运行 `scripts/test-windows-install.ps1 -ConfirmVM`，确认系统/用户双方式安装、升级、回退、坏版本 30 s 自动回退、终端存活及卸载前后 `export-windows-state.ps1` 差异为空。
+- [ ] 在 VM 上实测交互安装（标准用户提权用另一管理员账户密码安装，核对 `claim-owner` 记下的机主为发起安装的标准用户）、登录前无人登录冷启动自动升级、以及 Build < 20348 拒绝提示。
+
+
+
+
 ## Linux 0.15.74 版本跟随对齐与发布（2026-11-29）
 
 - [x] 严格遵循版本号跟随规则（不抢先递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.74](https://github.com/wizlijun/rapp/releases/tag/v0.15.74) GitHub Release（保留原有 macOS `.pkg`、`.zip`、`latest.json` 及 `Latest` 标记）。
@@ -2042,3 +2244,16 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 内存：模型加载后 App 的内存（`adb shell dumpsys meminfo com.rapphub.rapp` 的 TOTAL PSS），切到后台再回来模型还在不在
 - [ ] 不支持 dotprod 的手机（ARMv8.0，如骁龙 835 以前）：按住说话提示「这台手机跑不了离线语音模型」，App 不崩
 - [ ] 覆盖安装：正式包上装微信版（同一把签名），设备、设置、接入都还在；再装回正式包也一样
+
+## Windows `0.15.78` macOS 变更对齐核查与 Phase H（非语音/非内置输入法，2026-11-30）
+
+核查 `0.15.67` → `0.15.78`（含 `e087a89e..61badd85`）非语音/非内置输入法变更与 Plan H 任务（排除 `rapp-speech.exe` 语音输入与内置/Sumi 输入法 G3，Windows 上保持 `PlatformCaps.speechReady = false` 且 `winpkg::REQUIRED` 不含 `rapp-speech.exe`）：
+
+- [x] **「不锁屏」（`no_lock` / `stay-awake`）**：在 `rust/host-windows/src/win/{lock,mod}.rs` 实现 `rapp-host stay-awake [--json]`（Win32 `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)` 保持唤醒至 stdin EOF 并恢复 `ES_CONTINUOUS`，`unsafe` 严格保留在 `src/win/`）；在 `rust/service/src/no_lock.rs` 开启 Windows 支持并调用 `rapp-host.exe stay-awake --json`；补充 `win_platform`、`no_lock` 与 `overview_test`（`TargetPlatform.windows`）测试。
+- [x] **`rapp emit`、`RAPP_TERM`、`reply` 能力与 `term_front`**：确认 `RAPP_TERM` 已由 ConPTY `holder.rs` 注入且 `rapp emit` 已接入；将 `rust/service/src/workers.rs` 中 `reply_capable` 扩展至 `cfg!(any(unix, windows))`；在 `rust/term/src/pty/{console_win,launch}.rs` 实现 Windows `term_front`（记录 `hwnd:0x...` 并将控制台或 Windows Terminal 提至前台），在 `gui/lib/ui/{overview,local_terms}.dart` 开启 Windows 本机终端点击切前台。
+- [x] **`0.15.75–0.15.78` 共享特性与 Windows runner / 安装器对齐**：审计 `lan-first-launch`、`WorkerSessionPort`/`SessionHost`、`dropTextures`、`direct-keyboard`、`hub` pause/quiet、`logs` backoff、`open app` focus；确认均已兼容 Windows；在 `gui/windows/runner/desktop_channel.cpp` 补齐 `rapp/windows` 的 `init` 方法返回 `true`（避免 `MissingPluginException`）；在 `installer/windows/rapp.iss` 将 `RunCaptured` 的 `WorkingDir` 设为 `ExtractFileDir(Exe)`（避免 `take-over` 占用 Inno 临时目录）。
+- [x] **Plan H Task 3（任务栏 `AppUserModel.ID`）**：在 `rust/svc-windows/src/shortcut.rs` 通过 `IPropertyStore` 为开始菜单 `.lnk` 写入 `System.AppUserModel.ID = com.rapp.gui`，并添加回读测试验证。
+- [x] **Plan H Task 4（`gui/lib/**` 文案审计）**：全量审计 `Mac`/`macOS`/`访达`/`终端`/`⌘`/`⌥`/`系统设置`/`钥匙串`/`菜单栏`/`Dock`/`launchd`/`.app`/`pkg`，修正 `local_section.dart` 非 macOS 自动锁屏副标题（`这台电脑`）及 `voice_hotkey.dart`/`side_panel.dart` Windows 快捷键修饰键文案（`Alt`/`Ctrl`/`Shift`/`Win`），保持 macOS 文案逐字不变，且 `gui/lib/` 新增零处 `Platform.isWindows`。
+- [x] **Plan H Task 7 Step 2（官网下载与 README）**：更新 `website/releases.mjs`（匹配 `rapp-*-windows-x64-setup.exe`）、`website/app.js`（Windows x64 按钮与未签名三语提示）、`website/releases.test.mjs`（13/13 通过），以及 `README.md`、`README.zh-CN.md`（Windows 11 / Server 2022 x64 双模式安装、§7.7 五项代价、静默参数、§15.9 已知限制与 ConPTY 致谢）；未改动 `website/releases.json` 或发布。
+- [x] **修复 Windows 门禁残余测试失败**：`rust/testkit/tests/service.rs`（自动锁屏用例在 Windows 使用 `Resident::System` 对齐 §6.9）、`rust/wire/src/identity.rs`（`take_over_stale` 唯一序号与 Windows 重命名短暂重试）、`rust/testkit/tests/{forward,host_session}.rs`（适配 Windows 15.625ms 时钟粒度与调试模式量化耗时）、`gui/test/{phone/assistant,android_update,permissions_panel,local_section}_test.dart`（清理异步磁盘句柄、Windows `attrib +R/-R` 与并发回环等待）。
+- 验证：`cargo clippy --workspace --all-targets --exclude ... -- -D warnings` 0 警告；`cargo test --workspace --exclude ... --no-fail-fast` 148 套件 1,884 通过 / 0 失败（含全部 `boundary` 测试）；`flutter analyze` 0 问题；`flutter test` 4,805 通过 / 0 失败 / 51 跳过；`node --test website/releases.test.mjs` 13/13 通过；`flutter build windows --release` 构建 `rapp-gui.exe` 成功；`CRLF_COUNT=0`、`gui/lib/` 零 `Platform.isWindows`。

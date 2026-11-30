@@ -15,6 +15,7 @@ import '../term/end_term_dialog.dart';
 import '../term/term_id.dart';
 import '../term/term_stage.dart';
 import 'controls.dart';
+import 'device_os.dart';
 import 'disconnected_stage.dart';
 import 'lifecycle.dart';
 import 'lamp.dart';
@@ -26,8 +27,14 @@ import 'unlock.dart';
 
 /// The password dialog for [device]; a password sent goes through [MainState.unlock].
 Future<void> requestUnlock(BuildContext context, MainState state, String device) async {
+  if (state.deviceResident(device) == 'user') return;
   state.blurPicture();
-  final request = await showUnlockDialog(context, store: state.unlockStore, device: device);
+  final request = await showUnlockDialog(
+    context,
+    store: state.unlockStore,
+    device: device,
+    windows: state.deviceOs(device) == DeviceOs.windows,
+  );
   if (request != null) {
     await state.unlock(device, request.password, remember: request.remember, auto: request.auto);
   }
@@ -295,11 +302,12 @@ List<Widget> stageOverlays(
                   child: Row(children: [
                     Expanded(child: Text(banner.text, style: const TextStyle(color: Colors.black87))),
                     // Raw TextButton on purpose: it sits on the yellow banner, so its ink is fixed black.
-                    TextButton(
-                      style: TextButton.styleFrom(foregroundColor: Colors.black87),
-                      onPressed: () => requestUnlock(context, state, rec!.id),
-                      child: Text(banner.action),
-                    ),
+                    if (banner.action.isNotEmpty)
+                      TextButton(
+                        style: TextButton.styleFrom(foregroundColor: Colors.black87),
+                        onPressed: () => requestUnlock(context, state, rec!.id),
+                        child: Text(banner.action),
+                      ),
                   ]),
                 ),
               ),

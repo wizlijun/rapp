@@ -23,6 +23,7 @@ import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import '../service_control.dart';
+import '../system_open.dart';
 import '../update.dart';
 import 'backdrop.dart';
 import 'devices_tab.dart';
@@ -56,11 +57,10 @@ Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.o
       }
     : null;
 
-/// iOS / Android: the share sheet (no file manager to open a folder in).
+/// Opens [dir] in the platform's file manager (iOS / Android: the share sheet).
 Future<void> _openFolder(String dir) async {
   if (caps.systemOpen) return mobileChannel.share(dir);
-  final c = openFolderCommand(dir, Platform.operatingSystem);
-  await Process.run(c.exe, c.args);
+  if (!await openWithSystem(dir, OpenKind.folder)) throw const FileSystemException('打不开这个文件夹');
 }
 
 class MainWindow extends StatefulWidget {

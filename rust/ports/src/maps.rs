@@ -318,8 +318,28 @@ pub fn free(local: u16) -> bool {
     ![v4, v6].iter().any(|a| std::net::TcpStream::connect_timeout(a, TAKEN_WAIT).is_ok())
 }
 
+/// Windows `WSAEACCES` (10013): port excluded/reserved by the system (Hyper-V / WSL / WinNAT).
+pub const WSAEACCES: i32 = 10013;
+
+/// True when `e` indicates a Windows system-reserved port range (`WSAEACCES`, 10013).
+pub fn is_reserved_port_error(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(WSAEACCES)
+}
+
+/// Short human-readable reason for a local bind failure (probe N1).
+pub fn bind_error_reason(e: &std::io::Error) -> &'static str {
+    if is_reserved_port_error(e) {
+        "端口被系统保留"
+    } else if e.kind() == ErrorKind::AddrInUse {
+        "端口已被占用"
+    } else {
+        "无法监听端口"
+    }
+}
+
 /// Listeners on `local` of both loopback addresses (`localhost` may mean either). None when
-/// the port is not free: another program answers on it, or holds it on one of the two.
+/// the port is not free: another program answers on it, holds it on one of the two, or the OS
+/// reserved it (`WSAEACCES`, 10013).
 pub fn listen(local: u16) -> Option<Vec<TcpListener>> {
     if !free(local) {
         return None;
@@ -329,7 +349,7 @@ pub fn listen(local: u16) -> Option<Vec<TcpListener>> {
     let mut out = vec![bind(v4).ok()?];
     match bind(v6) {
         Ok(l) => out.push(l),
-        Err(e) if e.kind() == ErrorKind::AddrInUse => return None,
+        Err(e) if e.kind() == ErrorKind::AddrInUse || is_reserved_port_error(&e) => return None,
         // No IPv6 loopback on this machine.
         Err(_) => {}
     }
@@ -694,5 +714,16 @@ mod tests {
         assert_eq!(maps.ensure("111111111", 8000, Some(5432), &[], &[], &serve), Some(29580));
         assert_eq!(maps.ensure("111111111", 8001, Some(0), &[], &[], &serve), Some(29581));
         assert_eq!(saved(home.path()), vec![map("111111111", 8000, 29580), map("111111111", 8001, 29581)]);
+    }
+
+    #[test]
+    fn windows_reserved_port_error_is_reported_as_reserved() {
+        let reserved = std::io::Error::from_raw_os_error(WSAEACCES);
+        assert!(is_reserved_port_error(&reserved));
+        assert_eq!(bind_error_reason(&reserved), "端口被系统保留");
+
+        let in_use = std::io::Error::new(ErrorKind::AddrInUse, "in use");
+        assert!(!is_reserved_port_error(&in_use));
+        assert_eq!(bind_error_reason(&in_use), "端口已被占用");
     }
 }

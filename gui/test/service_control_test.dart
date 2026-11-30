@@ -89,9 +89,10 @@ void main() {
       expect(await controller().run(ServiceAction.start), isNull);
       expect(calls, ['systemctl --user daemon-reload', 'systemctl --user enable --now rapp-service.service']);
       final unit = File(linuxServiceUnitPath(env)).readAsStringSync();
+      final escapedTmp = tmp.path.replaceAll(r'\', r'\\');
       expect(unit, contains('ExecStart=:/usr/bin/env -- "/portable/rapp-service"'));
-      expect(unit, contains('Environment="RAPP_HOME=${tmp.path}/custom data"'));
-      expect(unit, contains('Environment="XDG_CONFIG_HOME=${tmp.path}/config"'));
+      expect(unit, contains('Environment="RAPP_HOME=$escapedTmp/custom data"'));
+      expect(unit, contains('Environment="XDG_CONFIG_HOME=$escapedTmp/config"'));
       expect(unit, contains('UMask=0077'));
       expect(unit, contains('WantedBy=default.target'));
     });
@@ -158,42 +159,48 @@ void main() {
   });
 
   group('windows', () {
-    const exe = r'C:\rapp\rapp-service.exe';
+    const exe = r'C:\rapp\app-0.1.0\rapp-service.exe';
+    const svcExe = r'C:\rapp\app-0.1.0\rapp-svc.exe';
     List<ShellCommand> cmd(ServiceAction a) =>
         serviceCommands(a, os: 'windows', uid: 0, home: r'C:\Users\u', serviceExe: exe);
 
-    test('start registers Run key and launches detached', () {
-      final c = cmd(ServiceAction.start);
-      expect(c.first.exe, 'reg');
-      expect(c.first.args, [
-        'add',
-        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
-        '/v',
-        'rapp-service',
-        '/t',
-        'REG_SZ',
-        '/d',
-        '"$exe"',
-        '/f',
-      ]);
-      expect(c.last.exe, exe);
-      expect(c.last.detached, isTrue);
+    test('windows_service_commands_use_rapp_svc_ctl', () {
+      for (final a in ServiceAction.values) {
+        final c = cmd(a);
+        expect(c.single.exe, svcExe);
+        expect(c.single.args, ['ctl', a.name]);
+        expect(c.single.detached, isFalse);
+      }
     });
-    test('stop uses taskkill', () {
-      expect(cmd(ServiceAction.stop).single.toString(), 'taskkill /IM rapp-service.exe /F');
-    });
-    test('restart is stop then launch', () {
-      final c = cmd(ServiceAction.restart);
-      expect(c.first.exe, 'taskkill');
-      expect(c.last.exe, exe);
-      expect(c.last.detached, isTrue);
+
+    test('start launches rapp-svc user detached and retries once when ctl exits 2', () async {
+      final calls = <String>[];
+      final detached = <String>[];
+      var attempt = 0;
+      final ctrl = ServiceController(
+        serviceExe: exe,
+        env: const {'USERPROFILE': r'C:\Users\u'},
+        os: 'windows',
+        supervisorStartDelay: Duration.zero,
+        runProcess: (e, a) async {
+          calls.add('$e ${a.join(' ')}');
+          attempt++;
+          return ProcessResult(0, attempt == 1 ? 2 : 0, '', '');
+        },
+        startDetached: (e, a) async {
+          detached.add('$e ${a.join(' ')}');
+        },
+      );
+      expect(await ctrl.run(ServiceAction.start), isNull);
+      expect(calls, ['$svcExe ctl start', '$svcExe ctl start']);
+      expect(detached, ['$svcExe user']);
     });
   });
 
   group('openFolderCommand', () {
-    test('open on macOS, explorer on Windows, xdg-open elsewhere', () {
+    test('open on macOS, explorer.exe on Windows, xdg-open elsewhere', () {
       expect('${openFolderCommand('/l', 'macos')}', 'open /l');
-      expect('${openFolderCommand(r'C:\l', 'windows')}', r'explorer C:\l');
+      expect('${openFolderCommand(r'C:\l', 'windows')}', r'explorer.exe C:\l');
       expect('${openFolderCommand('/l', 'linux')}', 'xdg-open /l');
     });
   });
@@ -254,5 +261,23 @@ void main() {
     Process.runSync('chmod', ['755', open.path]);
     ensurePrivateDir(open.path);
     expect(mode(open.path), '700');
+  });
+
+  test('private_dir_is_a_no_op_on_windows', () {
+    final tmp = Directory.systemTemp.createTempSync('rapp-logs-win');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final fresh = '${tmp.path}${Platform.pathSeparator}nested${Platform.pathSeparator}logs';
+    final ran = <String>[];
+    final out = ensurePrivateDir(
+      fresh,
+      os: 'windows',
+      runSync: (exe, args) {
+        ran.add('$exe ${args.join(' ')}');
+        return ProcessResult(0, 0, '', '');
+      },
+    );
+    expect(out, fresh);
+    expect(Directory(fresh).existsSync(), isTrue);
+    expect(ran, isEmpty);
   });
 }

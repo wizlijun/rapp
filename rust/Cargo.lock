@@ -452,6 +452,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fdeflate"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+dependencies = [
+ "simd-adler32",
+]
+
+[[package]]
 name = "field-offset"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -485,7 +494,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide",
+ "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
 
@@ -640,7 +649,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
  "rustix",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1204,7 +1213,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1280,6 +1289,16 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
 
 [[package]]
 name = "miniz_oxide"
@@ -1426,7 +1445,7 @@ dependencies = [
  "libc",
  "redox_syscall",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1457,6 +1476,19 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "png"
+version = "0.17.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
+dependencies = [
+ "bitflags 1.3.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
+]
 
 [[package]]
 name = "polling"
@@ -1688,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-android-ffi"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "flate2",
  "libc",
@@ -1707,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-center"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "http-body-util",
@@ -1721,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-cli"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "rapp-net",
@@ -1732,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-core"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1743,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-gtk"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -1754,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-conn"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -1773,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-core"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -1789,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-linux"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -1813,11 +1845,21 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-windows"
-version = "0.15.79"
+version = "0.15.80"
+dependencies = [
+ "png",
+ "rapp-host-core",
+ "rapp-net",
+ "rapp-svc-windows",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows",
+]
 
 [[package]]
 name = "rapp-hub"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "quinn",
@@ -1836,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-hub-ffi"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "rapp-hub",
  "rapp-net",
@@ -1848,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-net"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "if-addrs",
@@ -1869,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-ports"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "rapp-conn",
  "rapp-net",
@@ -1882,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-relay"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -1899,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-service"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "http-body-util",
@@ -1911,6 +1953,7 @@ dependencies = [
  "rapp-conn",
  "rapp-net",
  "rapp-ports",
+ "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
  "rapp-wire",
@@ -1919,11 +1962,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rapp-speech-linux"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "libc",
@@ -1933,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-wx"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "hound",
@@ -1944,27 +1988,38 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-windows"
-version = "0.15.79"
+version = "0.15.80"
+dependencies = [
+ "rapp-net",
+ "rapp-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "rapp-term"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
  "base64",
  "libc",
  "portable-pty",
+ "rand 0.9.5",
  "rapp-net",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rapp-testkit"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "quinn",
@@ -1989,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-update"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "rapp-net",
@@ -1997,11 +2052,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rapp-wire"
-version = "0.15.79"
+version = "0.15.80"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2972,10 +3028,112 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
+name = "windows"
+version = "0.61.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893"
+dependencies = [
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-link 0.1.3",
+ "windows-numerics",
+]
+
+[[package]]
+name = "windows-collections"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8"
+dependencies = [
+ "windows-core",
+]
+
+[[package]]
+name = "windows-core"
+version = "0.61.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0fdd3ddb90610c7638aa2b3a3ab2904fb9e5cdbecc643ddb3647212781c4ae3"
+dependencies = [
+ "windows-implement",
+ "windows-interface",
+ "windows-link 0.1.3",
+ "windows-result",
+ "windows-strings",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e"
+dependencies = [
+ "windows-core",
+ "windows-link 0.1.3",
+ "windows-threading",
+]
+
+[[package]]
+name = "windows-implement"
+version = "0.60.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "windows-interface"
+version = "0.59.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "windows-link"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e6ad25900d524eaabdbbb96d20b4311e1e7ae1699af4fb28c17ae66c80d798a"
+
+[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
+
+[[package]]
+name = "windows-numerics"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1"
+dependencies = [
+ "windows-core",
+ "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-result"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6"
+dependencies = [
+ "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57"
+dependencies = [
+ "windows-link 0.1.3",
+]
 
 [[package]]
 name = "windows-sys"
@@ -3010,7 +3168,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3042,6 +3200,15 @@ dependencies = [
  "windows_x86_64_gnu 0.52.6",
  "windows_x86_64_gnullvm 0.52.6",
  "windows_x86_64_msvc 0.52.6",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6"
+dependencies = [
+ "windows-link 0.1.3",
 ]
 
 [[package]]

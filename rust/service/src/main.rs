@@ -22,7 +22,7 @@ async fn main() {
     };
     // Claim ownership before migration, identity/token writes, or worker startup.
     // Keep it until process exit, including service shutdown and child cleanup.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(target_os = "linux")]
     let _instance = match instance::acquire() {
         Ok(Some(guard)) => guard,
         Ok(None) => {
@@ -34,17 +34,31 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(windows)]
+    let _instance = match instance::acquire(args.prelogin) {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            eprintln!("rapp-service: already running for this user");
+            return;
+        }
+        Err(e) => {
+            eprintln!("rapp-service: single-instance guard: {e}");
+            std::process::exit(1);
+        }
+    };
     let root = rapp_net::config::home();
-    if let Err(e) = rapp_net::datadir::prepare(&root, &rapp_net::config::legacy_dir()) {
-        eprintln!("rapp-service: 数据目录 {}: {e:#}", root.display());
-        std::process::exit(1);
+    if !args.prelogin {
+        if let Err(e) = rapp_net::datadir::prepare(&root, &rapp_net::config::legacy_dir()) {
+            eprintln!("rapp-service: 数据目录 {}: {e:#}", root.display());
+            std::process::exit(1);
+        }
     }
     let home = rapp_net::config::local(&root);
-    let data = Some(DataOpts::system(root));
+    let data = if args.prelogin { None } else { Some(DataOpts::system(root)) };
     let opts = Opts {
         home,
-        bin_dir: rapp_net::bins::bin_dir_from_env(),
-        gui: std::env::var_os("RAPP_GUI").map(Into::into),
+        bin_dir: if args.prelogin { None } else { rapp_net::bins::bin_dir_from_env() },
+        gui: if args.prelogin { None } else { std::env::var_os("RAPP_GUI").map(Into::into) },
         worker_idle: WORKER_IDLE,
         lock_grace: autolock::GRACE,
         log_dir: rapp_net::log::log_dir(),
@@ -57,15 +71,34 @@ async fn main() {
         channels: true,
         pacing: true,
         map_ports: rapp_service::MAP_PORTS,
-        own_ports: true,
-        load: Some(LoadOpts::system()),
+        own_ports: !args.prelogin,
+        load: if args.prelogin { None } else { Some(LoadOpts::system()) },
+        resident: args.resident,
+        prelogin: args.prelogin,
         #[cfg(unix)]
         update: std::env::current_exe().ok().and_then(|e| rapp_update::bundle_of(&e)).map(UpdateOpts::system),
-        // phase G turns this on (spec §12.3)
         #[cfg(windows)]
-        update: None::<UpdateOpts>,
+        update: if args.prelogin {
+            None
+        } else {
+            std::env::current_exe().ok().and_then(|e| {
+                let dir = e.parent()?;
+                let name = dir.file_name()?.to_str()?;
+                if name.starts_with("app-") {
+                    let system_mode = args.resident == Some(rapp_service::Resident::System);
+                    Some(UpdateOpts::windows(dir.to_path_buf(), args.supervised, system_mode))
+                } else {
+                    None
+                }
+            })
+        },
     };
-    match Service::start(opts).await {
+    let start_res = if args.prelogin {
+        Service::start_prelogin(opts, rapp_service::Prelogin { occupied: args.occupied }, None).await
+    } else {
+        Service::start(opts).await
+    };
+    match start_res {
         Ok(svc) => {
             // Ports and id are in service.log (`service_start`).
             let restart = tokio::select! {
