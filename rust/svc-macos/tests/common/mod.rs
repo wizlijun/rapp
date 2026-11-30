@@ -106,6 +106,7 @@ pub struct Setup {
     pub update_tick: Duration,
     /// The owner logs in while the update unpacks (between fetch and apply).
     pub login_during_fetch: bool,
+    pub first_line_timeout: Duration,
 }
 
 impl Default for Setup {
@@ -123,6 +124,7 @@ impl Default for Setup {
             auto_update: None,
             update_tick: Duration::from_secs(3600),
             login_during_fetch: false,
+            first_line_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -299,6 +301,7 @@ impl H {
             support_dir: support.clone(),
             runner: runner.clone(),
             update_tick: s.update_tick,
+            first_line_timeout: s.first_line_timeout,
         };
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

@@ -26,9 +26,13 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 use watch::Sup;
 
-/// The first line of every connection must arrive within this long and fit in this many bytes.
+/// The first line of every connection must arrive within this long (production) and fit in this
+/// many bytes.
 const FIRST_LINE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_LINE: usize = 64 * 1024;
+/// Connections that have not sent their first line yet. The socket is 0666: past this many,
+/// new ones are closed at once instead of each holding an fd for the first-line timeout.
+const MAX_PENDING: usize = 64;
 
 pub struct DaemonOpts {
     pub sock: PathBuf,
@@ -60,6 +64,8 @@ pub struct DaemonOpts {
     pub runner: Arc<dyn rapp_update::runner::Runner>,
     /// How often the no-login update check runs (production 1 h).
     pub update_tick: Duration,
+    /// How long a new connection may take to send its first line (production 10 s).
+    pub first_line_timeout: Duration,
 }
 
 impl DaemonOpts {
@@ -81,6 +87,7 @@ impl DaemonOpts {
             support_dir: PathBuf::from(paths::SUPPORT_DIR),
             runner: Arc::new(rapp_update::SystemRunner),
             update_tick: Duration::from_secs(3600),
+            first_line_timeout: FIRST_LINE_TIMEOUT,
         }
     }
 }
@@ -238,11 +245,25 @@ fn bind(sock: &Path) -> anyhow::Result<UnixListener> {
 }
 
 async fn accept_loop(sh: Arc<Shared>, listener: UnixListener) -> anyhow::Result<()> {
+    let pending = Arc::new(tokio::sync::Semaphore::new(MAX_PENDING));
+    let mut refused: u64 = 0;
     loop {
         match listener.accept().await {
-            Ok((s, _)) => {
-                tokio::spawn(serve(sh.clone(), s));
-            }
+            Ok((s, _)) => match pending.clone().try_acquire_owned() {
+                Ok(permit) => {
+                    tokio::spawn(serve(sh.clone(), s, permit));
+                }
+                Err(_) => {
+                    drop(s);
+                    refused += 1;
+                    sh.log.noisy(
+                        "full",
+                        &format!(
+                            "too many connections without a first line ({MAX_PENDING}): closed one, {refused} so far"
+                        ),
+                    );
+                }
+            },
             Err(e) => {
                 sh.log.line(&format!("accept failed: {e}"));
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -273,7 +294,7 @@ async fn write_line<T: serde::Serialize>(s: &mut UnixStream, v: &T) -> std::io::
 }
 
 /// The first line, plus any bytes that came after it. Plain `read`: never `recv_fds` before auth.
-async fn first_line(s: &mut UnixStream) -> Option<(String, Vec<u8>)> {
+async fn first_line(s: &mut UnixStream, within: Duration) -> Option<(String, Vec<u8>)> {
     let mut buf = Vec::new();
     let read = async {
         let mut chunk = [0u8; 1024];
@@ -293,7 +314,7 @@ async fn first_line(s: &mut UnixStream) -> Option<(String, Vec<u8>)> {
             }
         }
     };
-    tokio::time::timeout(FIRST_LINE_TIMEOUT, read)
+    tokio::time::timeout(within, read)
         .await
         .ok()
         .flatten()
@@ -309,7 +330,9 @@ async fn until_closed(s: &mut UnixStream) {
     }
 }
 
-async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
+/// `pending` is one of the [`MAX_PENDING`] slots; it is given back once the first line is in,
+/// so long-lived connections (hello, register-hand, spawn-host) never hold one.
+async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSemaphorePermit) {
     let peer = match peer_of(s.as_raw_fd()) {
         Ok(p) => p,
         Err(e) => {
@@ -317,7 +340,9 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
             return;
         }
     };
-    let Some((line, rest)) = first_line(&mut s).await else {
+    let got = first_line(&mut s, sh.opts.first_line_timeout).await;
+    drop(pending);
+    let Some((line, rest)) = got else {
         return;
     };
     let req: Request = match decode_line(&line) {

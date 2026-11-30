@@ -3,6 +3,7 @@
 
 use common::*;
 use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -243,6 +244,50 @@ fn bad_requests_are_logged_once_per_window() {
         assert_eq!(v["ok"], json!(false));
     }
     assert_eq!(h.log().matches("bad request from").count(), 1, "{}", h.log());
+}
+
+/// A connection the daemon closed on its own: EOF (or reset) well before the first-line timeout.
+fn closed_soon(s: &mut std::os::unix::net::UnixStream) -> bool {
+    use std::io::Read;
+    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    match s.read(&mut [0u8; 16]) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+    }
+}
+
+/// F1: at most 64 connections may sit without a first line; more are closed at once, and an
+/// authenticated long-lived connection (hello) does not use one of the 64.
+#[test]
+fn idle_connections_are_capped() {
+    let first_line = Duration::from_secs(2);
+    let h = H::start(Setup {
+        first_line_timeout: first_line,
+        ..Setup::default()
+    });
+    let (v, _hello) = h.ask(json!({"cmd":"hello"}));
+    assert_eq!(v, json!({"ok":true}));
+    let started = Instant::now();
+    let mut idle: Vec<_> = (0..64).map(|_| h.connect()).collect();
+    let mut extra = h.connect();
+    assert!(closed_soon(&mut extra), "the 65th idle connection was kept");
+    assert!(!closed_soon(idle.last_mut().unwrap()), "the 64th idle connection was closed");
+    assert!(started.elapsed() < first_line, "too slow to tell the cap from the timeout");
+    // Once the idle ones time out, ordinary requests are answered again.
+    let deadline = Instant::now() + first_line + Duration::from_secs(5);
+    loop {
+        let mut s = h.connect();
+        s.write_all(b"{\"cmd\":\"status\"}\n").unwrap();
+        let mut line = String::new();
+        let _ = BufReader::new(s).read_line(&mut line);
+        if line.contains("\"ok\":true") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "status never answered after the flood");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(h.log().contains("too many connections"), "{}", h.log());
 }
 
 #[test]
