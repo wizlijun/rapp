@@ -2466,3 +2466,56 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
 - [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
 - [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+
+## macOS 系统级服务（分支 `feat/macos-daemon`，规格 `docs/superpowers/specs/2026-12-01-rapp-macos-system-service-design.md`，2026-12-01）
+
+状态：Task 0–8 已做完（root LaunchDaemon `rapp-daemon` + LoginWindow/Aqua LaunchAgent），开关关着：`scripts/pkg/postinstall` 里 `SYSTEM_MODE=0`、`rapp_update::INSTALL_LEVEL` 仍为 1。探针没跑，实机检查没做。
+
+用户要做的事（代理做不了）：
+- [ ] 1. 关 FileVault。开着时登录前是预启动屏，rapp 跑不起来。
+- [ ] 2. `sudo scripts/probe-loginwindow/install.sh`，在登录窗口跑探针 P1–P7。P1（抓屏）或 P2（键鼠）不过，设计要先重想。
+- [ ] 3. `RAPP_PKG_SYSTEM=1 scripts/package-macos.sh` 打测试包，装 `dist/rapp-<ver>-system-test.pkg`。
+- [ ] 4. `sudo rapp owner <name>`（只在安装时屏幕前没人的情况下需要）。
+- [ ] 5. 重启前让发版 session 停在两次发版之间。
+- [ ] 6. 按下面 1–13 逐条做实机检查。
+- [ ] 7. Task 10 开关：全部检查通过之后才做。
+
+探针（设计 §12，未跑，结果见规格表）：
+- [ ] P1 登录窗口 root 进程抓屏（ScreenCaptureKit；不行再试别的接口），30 fps 整屏，无 TCC 弹框/黑屏
+- [ ] P2 同一进程发键鼠（`CGEventPost`），能点能打字
+- [ ] P3 用 `UnlockTyper` 的办法在登录窗口登录（用户列表、用户名+密码两种样子）
+- [ ] P4 交接：LoginWindow agent 被杀、Aqua agent 起来的秒数
+- [ ] P5 Aqua 换成系统级 agent 后，屏幕录制、辅助功能授权还在；app 改 root 所有无影响
+- [ ] P6 冷启动：daemon 读机主数据根、上 relay 的秒数；关掉「登录项」后台项后确实不跑
+- [ ] P7 `SCM_RIGHTS` 跨会话传标准输入输出后，`rapp-host` 读写正常
+
+实机检查（设计 §14）：
+- [ ] 1. 装 pkg：弹后台项目提示，两项都归在 rApp 名下；界面、终端、应用会话照常
+- [ ] 2. 重启 A（FileVault 关）：不登录，B 上 A 在线，卡片写「未登录，只能打开桌面」
+- [ ] 3. B 打开桌面看到登录窗口；用解锁框登录；断一下后自动接回，看到机主桌面，没被立刻锁上（或锁上后自动输入解开）
+- [ ] 4. 机主注销：B 上 A 回到第 2 条
+- [ ] 5. 另一个用户在屏幕前登录：B 显示「别的用户正在使用这台电脑」，桌面零帧；他注销后回到第 2 条
+- [ ] 6. 机主快速切换到后台：终端、端口照常，桌面报断开
+- [ ] 7. 没人登录时发新版：A 自己升级，升级后还能连上登录窗口
+- [ ] 8. 登录后发新版：A 自己升级；回到上一版也能用
+- [ ] 9. 「登录项」里关掉 rApp 后台项目：本机页提示；打开后恢复
+- [ ] 10. FileVault 开着时，本机页提示
+- [ ] 11. 老用户从上一版自动升级：界面提醒重装；重装后 `~/Library/LaunchAgents/com.rapp.service.plist` 没了，没有两份服务同时跑
+- [ ] 12. 卸载脚本跑完：两个 plist、`owner`、daemon 都没了，数据根还在
+- [ ] 13. 翻 `/Library/Logs/rapp/`，没有密码和输入的文字
+
+追加的实机检查：
+- [ ] 卸载时登录窗口 agent 是 `pkill rapp-daemon` 停的，不是 launchctl bootout：卸载后登录窗口没有残留进程
+- [ ] daemon 应用更新时真实的 `/Applications` 交换 + kickstart；`apply::install` 连续失败两次时 `APP` 可能缺失，确认能恢复
+- [ ] 系统级安装失败会非零退出，Installer 显示失败：确认文案可接受
+- [ ] 当前屏幕用户在已有系统级安装上覆盖安装时，机主变成该用户（pkg 要管理员权限）：确认这是想要的
+
+后续跟进：
+- [ ] Windows 机器跑 `scripts/check-windows.ps1`：`spawn_host` 现在在 `spawn_blocking` 线程里调 `SvcHostSpawner::spawn`，这段是共用代码
+- [ ] Linux 机器跑 `cargo check --workspace`：`rapp-service --prelogin`（退出码 2）、`rapp owner`、`client`/`secure`（`cfg(unix)`）的 Linux 构建只读代码核对过
+- [ ] DisplayStreamCapture 兜底：P1 里 ScreenCaptureKit 在登录窗口不行时要有备选抓屏
+- [ ] `rapp-daemon` 重启后机主服务不会重新 hello；`owner_session` 仍把 prelogin 关着，只影响边角情况，要重新挂上
+- [ ] 登录着旧机主时 `sudo rapp owner <new>`：旧机主的 hello 连接会让新机主的 prelogin 一直关到旧机主注销；改法：换机主时丢掉或按 uid 计数 hello 连接
+- [ ] 没设机主时本机页显示「数据放的位置开机后读不到」：`owner: null` 应当当作未知
+
+Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13 与上面追加项全过、Windows/Linux 跟进项做完。然后才改 `SYSTEM_MODE=1`、`INSTALL_LEVEL=2`，随发版 session 发出。
