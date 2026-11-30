@@ -40,7 +40,7 @@ class LayoutControl {
 
   /// Writes what waits, then reads both files again from [panesDir] / [viewDir] (after a relocate).
   void reload() {
-    flush();
+    unawaited(flush()); // the store writes synchronously: on disk before the read below
     _read();
   }
 
@@ -276,36 +276,53 @@ class LayoutControl {
 
   void _saveView() {
     _viewTimer?.cancel();
+    _viewTimer = null;
+    // Closed: no timer is left behind that nobody flushes; the edit is written now.
+    if (_closed) {
+      unawaited(_writeView());
+      return;
+    }
     _viewTimer = Timer(saveDelay, _writeView);
   }
 
   void _savePanes() {
     _panesTimer?.cancel();
+    _panesTimer = null;
+    if (_closed) {
+      unawaited(_writePanes());
+      return;
+    }
     _panesTimer = Timer(saveDelay, _writePanes);
   }
 
-  void _writeView() {
+  Future<void> _writeView() {
     _viewTimer?.cancel();
     _viewTimer = null;
-    _write(() => view.save(viewDir()), '布局视图');
+    return _write(() => view.save(viewDir()), '布局视图');
   }
 
-  void _writePanes() {
+  Future<void> _writePanes() {
     _panesTimer?.cancel();
     _panesTimer = null;
-    _write(() => panes.save(panesDir()), '布局');
+    return _write(() => panes.save(panesDir()), '布局');
   }
 
-  // The store writes synchronously inside its future; a failure comes back through it.
-  void _write(Future<void> Function() save, String what) {
-    unawaited(save().catchError((Object e) {
-      log('rapp: $what没有保存：${e is FileSystemException ? e.message : e}');
-    }));
-  }
+  // The store writes synchronously inside its future; a failure comes back through it (logged, never thrown).
+  Future<void> _write(Future<void> Function() save, String what) => save().catchError((Object e) {
+        log('rapp: $what没有保存：${e is FileSystemException ? e.message : e}');
+      });
 
-  /// Writes the saves still waiting for [saveDelay].
-  void flush() {
-    if (_panesTimer != null) _writePanes();
-    if (_viewTimer != null) _writeView();
+  bool _closed = false;
+
+  /// Writes the saves still waiting for [saveDelay]; done once they are on disk.
+  Future<void> flush() => Future.wait([
+        if (_panesTimer != null) _writePanes(),
+        if (_viewTimer != null) _writeView(),
+      ]);
+
+  /// [flush], and from now on every save is written at once (the owner is gone: no timer may outlive it).
+  Future<void> close() {
+    _closed = true;
+    return flush();
   }
 }

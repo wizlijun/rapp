@@ -18,6 +18,22 @@ Object? _readJson(String path) {
   }
 }
 
+/// A file at [path] that is there but cannot be read as a doc goes to `<path>.bad` (copied when it cannot be
+/// moved), so the first save does not overwrite what the user had. Nothing there: nothing done.
+void _keepBad(String path) {
+  final f = File(path);
+  try {
+    if (!f.existsSync()) return;
+    try {
+      f.renameSync('$path.bad');
+    } on FileSystemException {
+      f.copySync('$path.bad');
+    }
+  } catch (_) {
+    // Kept or not, the app starts with no layouts.
+  }
+}
+
 Future<void> _write(String path, Object json) async => writePrivate(path, utf8.encode(jsonEncode(json)));
 
 /// The `panes.json` document. [gone]: id of a deleted layout -> time of the delete.
@@ -40,8 +56,12 @@ class PanesDoc {
     final out = PanesDoc();
     if (dir == null) return out;
     try {
-      final j = _readJson('$dir/$panesFile');
-      if (j is! Map) return out;
+      final path = '$dir/$panesFile';
+      final j = _readJson(path);
+      if (j is! Map) {
+        _keepBad(path);
+        return out;
+      }
       final ls = j['layouts'];
       if (ls is List) {
         final seen = <String>{};

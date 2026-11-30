@@ -216,6 +216,132 @@ void main() {
     expect(refOf(st, 1), '111/a');
   });
 
+  test('the focus session coming back while nothing is current becomes current', () async {
+    final st = await withThree();
+    st.select('111/a');
+    st.newLayout(LayoutPreset.leftRight);
+    st.placeInCell(2, '111/b');
+    st.focusCellN(2);
+    t.emit({'event': 'closed', 'sid': 2});
+    await pump();
+    expect(st.currentKey, isNull);
+    // The same session opens again (by another path, unrouted): it is the focus cell's, so it is current.
+    t.emit(opened(5, '111', 'b'));
+    await pump();
+    expect((st.focusCell, st.currentKey, st.peekKey), (2, '111/b', null));
+  });
+
+  group('opening the cells (§6.3)', () {
+    List<Map<String, dynamic>> opens(FakeTransport tr) => [for (final m in tr.sent) if (m['cmd'] == 'open') m];
+
+    test('load opens a not-open cell session on an online device, once, without selecting it', () async {
+      final st = await withThree();
+      st.select('111/a');
+      final id = st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/x');
+      st.unloadLayout();
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      // Not loaded: nothing opens.
+      expect(opens(t), isEmpty);
+      st.loadLayout(id);
+      expect(opens(t).map((m) => (m['id'], m['app'])), [('111', 'x')]);
+      expect((st.focusCell, st.currentKey, st.peekKey), (1, '111/a', null));
+      // More hub news while it opens: no second open.
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      st.loadLayout(id);
+      await pump();
+      expect(opens(t), hasLength(1));
+    });
+
+    test('a live terminal opens, an ended one keeps 已结束 · 重开', () async {
+      final st = await withThree();
+      hub.termLists['111'] = TermList('111', terms: [
+        const TermRow('term:pty:live', 'zsh', 'zsh', null, 1, 0, 0, false, false),
+      ], hosts: [TermHost(null, launchers: const ['Terminal'])]);
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      st.select('111/a');
+      final id = st.newLayout(LayoutPreset.quad);
+      st.placeInCell(2, '111/term:pty:live');
+      st.placeInCell(3, '111/term:pty:old');
+      st.unloadLayout();
+      st.loadLayout(id);
+      expect(opens(t).map((m) => m['app']), ['term:pty:live']);
+    });
+
+    test('a cell session that ended is not opened again', () async {
+      final st = await withThree();
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      st.select('111/a');
+      st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/b');
+      t.emit({'event': 'closed', 'sid': 2});
+      await pump();
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      expect(opens(t), isEmpty);
+    });
+
+    test('an offline device is not opened', () async {
+      final st = await withThree();
+      st.select('111/a');
+      final id = st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/x');
+      st.unloadLayout();
+      t.emit({'event': 'presence', 'id': '111', 'online': false, 'error': 'relay unreachable'});
+      await pump();
+      st.loadLayout(id);
+      await pump();
+      expect(opens(t), isEmpty);
+      // It comes back: now the cell opens, once.
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      expect(opens(t).map((m) => m['app']), ['x']);
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      expect(opens(t), hasLength(1));
+    });
+
+    test('startup with a loaded layout opens the cells once hosts arrive', () async {
+      final first = MainState(hub: hub, data: data, prefs: UiPrefs());
+      first.newLayout(LayoutPreset.leftRight);
+      first.placeInCell(1, '222/x');
+      first.placeInCell(2, '222/y');
+      first.focusCellN(1);
+      first.dispose();
+      final t2 = FakeTransport();
+      // The device list and the device's apps answer as a hub does: the probe finds 222 online.
+      t2.onSend = (m) {
+        if (m['cmd'] == 'hosts') {
+          t2.emit({
+            'event': 'hosts',
+            'req': m['req'],
+            'hosts': [
+              {'id': '222', 'name': 'box'},
+            ],
+          });
+        } else if (m['cmd'] == 'apps') {
+          t2.emit({'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': []});
+        }
+      };
+      final hub2 = HubClient(t2);
+      final st = MainState(hub: hub2, data: data, prefs: UiPrefs());
+      addTearDown(st.dispose);
+      expect(st.loadedLayout, isNotNull);
+      expect(st.currentKey, '222/x');
+      await pump();
+      expect(opens(t2).map((m) => m['app']).toSet(), {'x', 'y'});
+      expect(opens(t2), hasLength(2));
+      expect((st.focusCell, st.currentKey, st.peekKey), (1, '222/x', null));
+      t2.emit({'event': 'presence', 'id': '222', 'online': true});
+      await pump();
+      expect(opens(t2), hasLength(2));
+    });
+  });
+
   group('embedded', () {
     /// Inside fakeAsync: an embedded MainState with 111/a and 111/aa (sids 1, 2) open.
     (FakeTransport, FakeSessionPort, MainState) embedded(FakeAsync a) {
@@ -464,6 +590,28 @@ void main() {
       final v = jsonDecode(view.readAsStringSync()) as Map;
       expect(v['focus'], 2);
       st.dispose();
+    });
+  });
+
+  test('flushLayout writes the waiting saves at once (quit); after dispose an edit starts no timer', () {
+    fakeAsync((a) {
+      final st = MainState(hub: hub, data: data, prefs: UiPrefs());
+      final panes = File('${data.deviceDir('dev1')}/$panesFile');
+      final view = File('${data.localDir}/$layoutViewFile');
+      st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/x');
+      st.focusCellN(2);
+      var done = false;
+      st.flushLayout().then((_) => done = true);
+      a.flushMicrotasks();
+      expect(done, isTrue);
+      expect(panes.existsSync(), isTrue);
+      expect((jsonDecode(view.readAsStringSync()) as Map)['focus'], 2);
+      st.dispose();
+      // A late edit (a callback after dispose) writes at once instead of arming a timer nobody flushes.
+      st.focusCellN(1);
+      expect(a.pendingTimers.where((t) => t.duration == const Duration(seconds: 1)), isEmpty);
+      expect((jsonDecode(view.readAsStringSync()) as Map)['focus'], 1);
     });
   });
 
