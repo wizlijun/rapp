@@ -2449,3 +2449,9 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.94](https://github.com/wizlijun/rapp/releases/tag/v0.15.94) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.94`（`cac19d2e` `ComposerModel.attach()` 在写作版/舞台重建时先释放旧编辑器并读回最后 1 秒草稿防止丢字，以及 `465ca6bb` / `9be12454` 安卓内置雾凇修复在 Linux 侧零干扰隔离）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,133 项测试全部通过。
 - [x] `v0.15.94`（源码 `6ed9c9d3`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.94` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01594-parity.md`。
+
+## Linux 0.15.95 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.95](https://github.com/wizlijun/rapp/releases/tag/v0.15.95) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.95`（`8f9bda0f` 布局区 `新建布局 ▾` / `不用布局` 挪到「布局」标题行右侧、无布局时卡片位显示虚线「＋ 新建布局 ▾」、去掉临时查看舞台顶部条并将 `放进格子` / `回到布局` 放入会话 `⋯` 菜单最上方「布局」组）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明并修复 `scripts/test-linux-bundle.py` 中 `cli('center') == cli('state')` 在后台发件箱首包心跳到达时的竞态；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,140 项测试全部通过。
+- [x] `v0.15.95`（源码 `f873891f`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.95` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01595-parity.md`。
