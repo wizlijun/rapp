@@ -59,7 +59,8 @@ fn read_pointer(p: &Path, owner_uid: u32) -> Option<String> {
     Some(s)
 }
 
-fn gather(sys: &dyn System, owner_file: &Path, skip_session: bool) -> Inputs {
+/// `online_uids`: uids with a live hello; the owner's session check is skipped when theirs is one.
+fn gather(sys: &dyn System, owner_file: &Path, online_uids: &[u32]) -> Inputs {
     let owner = read_owner(owner_file);
     let home = owner.as_ref().and_then(|o| sys.home(o.uid));
     let data_root = match (&home, &owner) {
@@ -70,7 +71,7 @@ fn gather(sys: &dyn System, owner_file: &Path, skip_session: bool) -> Inputs {
     let (console, session) = match &owner {
         Some(o) => (
             sys.console(o.uid),
-            !skip_session && sys.owner_session(o.uid),
+            !online_uids.contains(&o.uid) && sys.owner_session(o.uid),
         ),
         None => (Console::LoginWindow, false),
     };
@@ -99,9 +100,9 @@ pub(super) async fn main_loop(sh: Arc<Shared>, mut next: Instant) {
 pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     let sys = sh.opts.sys.clone();
     let owner_file = sh.opts.owner_file.clone();
-    let online_now = sh.st().hello_conns > 0;
+    let online_uids = sh.st().hello_uids();
     let inp =
-        match tokio::task::spawn_blocking(move || gather(&*sys, &owner_file, online_now)).await {
+        match tokio::task::spawn_blocking(move || gather(&*sys, &owner_file, &online_uids)).await {
             Ok(i) => i,
             Err(e) => {
                 sh.log.line(&format!("state read failed: {e}"));
@@ -114,12 +115,16 @@ pub(super) async fn tick(sh: &Arc<Shared>) -> Instant {
     // Read hello state inside the supervisor lock: hello bumps it before taking the lock.
     let (online, grace_end) = {
         let mut st = sh.st();
+        if inp.owner.is_some() && st.owner != inp.owner {
+            st.owner = inp.owner.clone();
+            st.kick_foreign_hellos();
+        }
         st.owner = inp.owner.clone();
         st.data_root = inp.data_root.clone();
         st.data_readable = inp.readable;
         st.owner_session = inp.session;
         (
-            st.hello_conns > 0,
+            st.owner_online(),
             st.last_disconnect
                 .map(|t| t + sh.opts.grace)
                 .filter(|end| *end > now),

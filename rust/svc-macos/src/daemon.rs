@@ -100,7 +100,9 @@ struct State {
     data_readable: bool,
     /// (pid, occupied) of the live prelogin child.
     prelogin: Option<(i32, bool)>,
-    hello_conns: usize,
+    /// Live hello connections: id → (peer uid, kick). Only the current owner's count as online.
+    hellos: HashMap<u64, (u32, Arc<Notify>)>,
+    next_hello: u64,
     last_disconnect: Option<Instant>,
     hand: Option<HandSlot>,
     next_hand_gen: u64,
@@ -116,7 +118,28 @@ impl State {
     /// Nobody would notice a swap now: nobody logged in, the owner's service is not connected
     /// and no host is live (a `spawn-host` entry lasts until its prelogin connection ends).
     fn quiet(&self) -> bool {
-        self.want_prelogin && !self.owner_session && self.hello_conns == 0 && self.spawns.is_empty()
+        self.want_prelogin && !self.owner_session && !self.owner_online() && self.spawns.is_empty()
+    }
+
+    /// The current owner's service holds a hello connection.
+    fn owner_online(&self) -> bool {
+        self.owner
+            .as_ref()
+            .is_some_and(|o| self.hellos.values().any(|(uid, _)| *uid == o.uid))
+    }
+
+    fn hello_uids(&self) -> Vec<u32> {
+        self.hellos.values().map(|(uid, _)| *uid).collect()
+    }
+
+    /// The owner changed: close the hello connections of anyone else (their service sees EOF).
+    fn kick_foreign_hellos(&self) {
+        let Some(o) = &self.owner else { return };
+        for (uid, kick) in self.hellos.values() {
+            if *uid != o.uid {
+                kick.notify_one();
+            }
+        }
     }
 }
 
@@ -373,7 +396,7 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream, pending: tokio::sync::OwnedSe
         Request::Status => {
             let _ = write_line(&mut s, &status(&sh).await).await;
         }
-        Request::Hello => hello(&sh, s).await,
+        Request::Hello => hello(&sh, s, peer.uid).await,
         Request::RegisterHand => hand::serve_hand(sh, s, rest).await,
         Request::SpawnHost { args } => hand::serve_spawn(sh, s, args).await,
         Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
@@ -414,7 +437,11 @@ async fn set_owner(sh: &Arc<Shared>, name: String) -> Response {
         sh.log.line(&format!("set-owner {} failed: {e}", o.name));
         return Response::err(e);
     }
-    sh.st().owner = Some(o.clone());
+    {
+        let mut st = sh.st();
+        st.owner = Some(o.clone());
+        st.kick_foreign_hellos();
+    }
     sh.log
         .line(&format!("owner is now {} (uid {})", o.name, o.uid));
     sh.wake.notify_one();
@@ -454,7 +481,7 @@ fn status_base(sh: &Shared) -> Response {
             json!({"running": running, "pid": pid, "occupied": occupied}),
         )
         .with("hand", Value::from(st.hand.is_some()))
-        .with("owner_online", Value::from(st.hello_conns > 0))
+        .with("owner_online", Value::from(st.owner_online()))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -560,7 +587,7 @@ async fn update_loop(sh: Arc<Shared>) {
                     st.owner
                         .as_ref()
                         .map(|o| o.uid)
-                        .filter(|_| st.owner_session || st.hello_conns > 0)
+                        .filter(|_| st.owner_session || st.owner_online())
                 };
                 if let Some(uid) = owner {
                     kickstart(&sh, uid).await;
@@ -581,31 +608,56 @@ async fn update_loop(sh: Arc<Shared>) {
 }
 
 /// Marks the owner's service offline (with a fresh grace) when its hello connection ends.
-struct HelloGuard<'a>(&'a Shared);
+struct HelloGuard<'a> {
+    sh: &'a Shared,
+    id: u64,
+}
 
 impl Drop for HelloGuard<'_> {
     fn drop(&mut self) {
-        {
-            let mut st = self.0.st();
-            st.hello_conns -= 1;
-            if st.hello_conns == 0 {
+        let (uid, was_owner, owner_left) = {
+            let mut st = self.sh.st();
+            let uid = st.hellos.remove(&self.id).map_or(0, |(uid, _)| uid);
+            let was_owner = st.owner.as_ref().is_some_and(|o| o.uid == uid);
+            let owner_left = was_owner && !st.owner_online();
+            if owner_left {
                 st.last_disconnect = Some(Instant::now());
             }
+            (uid, was_owner, owner_left)
+        };
+        if owner_left {
+            self.sh.log.line("owner service disconnected");
+        } else if !was_owner {
+            self.sh
+                .log
+                .line(&format!("hello of uid {uid} (not the owner) closed"));
         }
-        self.0.log.line("owner service disconnected");
-        self.0.wake.notify_one();
+        self.sh.wake.notify_one();
     }
 }
 
-/// §5.3 handoff: owner online → prelogin stopped and reaped → `ok`; hold until the service leaves.
-async fn hello(sh: &Shared, mut s: UnixStream) {
-    sh.st().hello_conns += 1;
-    let _guard = HelloGuard(sh);
+/// §5.3 handoff: owner online → prelogin stopped and reaped → `ok`; hold until the service leaves,
+/// or until the owner changes to someone else (then the connection is closed).
+async fn hello(sh: &Shared, mut s: UnixStream, uid: u32) {
+    let kick = Arc::new(Notify::new());
+    let id = {
+        let mut st = sh.st();
+        let id = st.next_hello;
+        st.next_hello += 1;
+        st.hellos.insert(id, (uid, kick.clone()));
+        id
+    };
+    let _guard = HelloGuard { sh, id };
     watch::stop_for_owner(sh).await;
     if write_line(&mut s, &Response::ok()).await.is_err() {
         return;
     }
-    until_closed(&mut s).await;
+    tokio::select! {
+        () = until_closed(&mut s) => {}
+        () = kick.notified() => {
+            sh.log.line(&format!("closing the hello of uid {uid}: no longer the owner"));
+        }
+    }
 }
 
 #[cfg(test)]

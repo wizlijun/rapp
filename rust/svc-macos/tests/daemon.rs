@@ -596,6 +596,36 @@ fn set_owner_writes_the_file_and_moves_prelogin() {
     });
 }
 
+/// F4: the old owner is still logged in (their service holds a hello) when `rapp owner` names
+/// someone else. Only the new owner's hello counts: prelogin for the new owner starts on the
+/// next tick, and the old owner's hello is closed.
+#[test]
+fn set_owner_while_the_old_owner_is_online() {
+    use std::io::Read;
+    let h = H::start(Setup {
+        console: Console::Other,
+        ..Setup::default()
+    });
+    h.wait_launches(1, Duration::from_secs(5));
+    let (v, mut old_hello) = h.ask(json!({"cmd":"hello"}));
+    assert_eq!(v, json!({"ok":true}));
+    assert_eq!(h.status()["owner_online"], json!(true));
+    let home2 = h.dir.path().join("home2");
+    std::fs::create_dir_all(&home2).unwrap();
+    h.set(|s| {
+        s.users.push(("other".into(), 600, "other".into()));
+        s.homes.insert(600, home2.clone());
+    });
+    let (v, _) = h.ask(json!({"cmd":"set-owner","name":"other"}));
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let l = h.wait_launches(2, Duration::from_secs(3));
+    assert_eq!(Path::new(&l[1].rapp_home), home2.join("rapp"));
+    assert_eq!(h.status()["owner_online"], json!(false));
+    // (connect() set a 5 s read timeout.)
+    assert_eq!(old_hello.read(&mut [0u8; 8]).unwrap(), 0, "the old owner's hello stayed open");
+    assert!(h.log().contains("no longer the owner"), "{}", h.log());
+}
+
 #[test]
 fn set_owner_refuses_unknown_and_system_users() {
     let h = H::start(Setup::default());
