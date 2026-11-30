@@ -97,7 +97,10 @@ void main() {
     final title = tester.getRect(find.text('布局'));
     final tile = tester.getRect(find.byKey(const Key('layout-new')));
     expect(tile.top, greaterThanOrEqualTo(title.bottom));
-    expect(tile.width, 240);
+    // As wide as the session cards under it (user 2026-11-30).
+    final session = tester.getRect(find.byKey(const ValueKey('switch-111/Mail')));
+    expect(tile.left, session.left);
+    expect(tile.width, session.width);
     expect(tile.height, lessThanOrEqualTo(48));
     // The sessions are still listed under it.
     expect(find.byKey(const ValueKey('switch-111/Mail')), findsOneWidget);
@@ -129,6 +132,10 @@ void main() {
     final card = cardOf(tester, l.id);
     expect(card.selected, isTrue);
     expect(card.title, '布局 1');
+    // The layout card and the session cards share one width and one left edge.
+    final box = tester.getRect(find.byKey(Key('layout-${l.id}')));
+    final session = tester.getRect(find.byKey(const ValueKey('switch-111/Mail')));
+    expect((box.left, box.width), (session.left, session.width));
     expect(find.descendant(of: find.byKey(Key('layout-${l.id}')), matching: find.text('4 格 · mini')), findsOneWidget);
     // The thumbnail is the layout's own grid: four cells, two by two.
     Rect cell(int n) => tester.getRect(find.byKey(Key('layout-thumb-${l.id}-$n')));
