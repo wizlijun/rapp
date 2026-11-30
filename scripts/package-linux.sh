@@ -163,8 +163,10 @@ indicators on active session cards and Local `终端` rows (adapting pace to
 duration, thickness/lamp pulse to device headroom, progress fill when reported,
 and reduced-motion compliance), direct loopback HTTP connections bypassing
 `HTTP_PROXY`/`HTTPS_PROXY` for local `rapp-center` and port-mapped services,
-writing-panel draft preservation across stage/panel rebuilds, and
-remote macOS Ghostty / Terminal consent hints share the macOS 0.15.95 layout and
+writing-panel draft preservation across stage/panel rebuilds, 终端-first /
+桌面-second ordering across the Devices tab, 打开应用 menu, and two fixed
+default cards per remote overview device column (`ov-default`), and
+remote macOS Ghostty / Terminal consent hints share the macOS 0.15.96 layout and
 rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
