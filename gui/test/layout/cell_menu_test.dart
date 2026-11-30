@@ -10,6 +10,7 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/ui/backdrop.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/session_switcher.dart';
 import 'package:rapp/ui/tokens.dart';
 
@@ -67,11 +68,13 @@ void main() {
     return s;
   }
 
-  /// The stage at [size], in a window as big: the cells are big enough for the hub-only body.
-  Future<void> show(WidgetTester tester, MainState s, {Size size = const Size(1600, 1200)}) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  /// The stage at [size]: the test window (800×600) unless [size] is bigger, when the window grows to it.
+  Future<void> show(WidgetTester tester, MainState s, {Size size = const Size(800, 600)}) async {
+    if (size.width > 800 || size.height > 600) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
     await tester.pumpWidget(wrap(SizedBox(
       width: size.width,
       height: size.height,
@@ -141,7 +144,7 @@ void main() {
     await show(tester, s);
     // 1's sibling is a split (2 over 3): merging there is greyed.
     await openMenu(tester, 1);
-    expect(find.text('和旁边合并'), findsOneWidget);
+    expect(find.text('合并到旁边'), findsOneWidget);
     expect(enabled(tester, 'cell-merge'), isFalse);
     await tester.tapAt(Offset.zero);
     await tester.pumpAndSettle();
@@ -150,7 +153,7 @@ void main() {
     await tester.pump();
     await openMenu(tester, 3);
     expect(enabled(tester, 'cell-merge'), isTrue);
-    await tester.tap(find.text('和旁边合并'));
+    await tester.tap(find.text('合并到旁边'));
     await tester.pumpAndSettle();
     final l = s.loadedLayout!;
     expect([for (final c in cellsOf(l.root)) c.n], [1, 2]);
@@ -159,7 +162,7 @@ void main() {
     expect(s.currentKey, '111/b');
     expect(find.byKey(const Key('cell-3')), findsNothing);
     // Cell 2 takes the whole right half.
-    expect(tester.getSize(find.byKey(const Key('cell-2'))).height, 1200);
+    expect(tester.getSize(find.byKey(const Key('cell-2'))).height, 600);
   });
 
   testMenu('drag divider then release saves the ratio', (tester) async {
@@ -169,21 +172,21 @@ void main() {
     expect(divider, findsOneWidget);
     final w0 = tester.getSize(find.byKey(const Key('cell-1'))).width;
     final g = await tester.startGesture(tester.getCenter(divider));
-    await g.moveBy(const Offset(40, 0));
-    await g.moveBy(const Offset(120, 0));
-    await g.moveBy(const Offset(160, 0));
+    await g.moveBy(const Offset(20, 0));
+    await g.moveBy(const Offset(60, 0));
+    await g.moveBy(const Offset(80, 0));
     await tester.pump();
     // Live: the cells follow, nothing is stored yet.
-    expect(tester.getSize(find.byKey(const Key('cell-1'))).width, closeTo(w0 + 320, 1));
+    expect(tester.getSize(find.byKey(const Key('cell-1'))).width, closeTo(w0 + 160, 1));
     expect((s.loadedLayout!.root as Split).ratio, .5);
     await g.up();
     await tester.pump();
     expect((s.loadedLayout!.root as Split).ratio, closeTo(.7, .001));
-    expect(tester.getSize(find.byKey(const Key('cell-1'))).width, closeTo(w0 + 320, 1));
+    expect(tester.getSize(find.byKey(const Key('cell-1'))).width, closeTo(w0 + 160, 1));
     // Past the edge it stops at 0.9.
     final g2 = await tester.startGesture(tester.getCenter(divider));
-    await g2.moveBy(const Offset(100, 0));
-    await g2.moveBy(const Offset(800, 0));
+    await g2.moveBy(const Offset(50, 0));
+    await g2.moveBy(const Offset(400, 0));
     await g2.up();
     await tester.pump();
     expect((s.loadedLayout!.root as Split).ratio, closeTo(.9, .001));
@@ -198,13 +201,13 @@ void main() {
     s.setLayoutRatio(const [], .3);
     await show(tester, s);
     final divider = find.byKey(const Key('divider-root'));
-    expect(tester.getSize(find.byKey(const Key('cell-1'))).height, closeTo(1200 * .3 - 2, 1));
+    expect(tester.getSize(find.byKey(const Key('cell-1'))).height, closeTo(600 * .3 - 2, 1));
     await tester.tap(divider);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(divider);
     await tester.pumpAndSettle();
     expect((s.loadedLayout!.root as Split).ratio, .5);
-    expect(tester.getSize(find.byKey(const Key('cell-1'))).height, closeTo(598, 1));
+    expect(tester.getSize(find.byKey(const Key('cell-1'))).height, closeTo(298, 1));
     await tester.pump(const Duration(seconds: 2));
     final saved = PanesDoc.load(data.prefsDir() ?? data.localDir).layouts.single;
     expect((saved.root as Split).ratio, .5);
@@ -216,9 +219,9 @@ void main() {
     expect(find.byKey(const Key('divider-root')), findsNothing);
     await openMenu(tester, 1);
     expect(find.text('换一个…'), findsOneWidget);
-    expect(find.text('清空这一格'), findsOneWidget);
+    expect(find.text('清空这格'), findsOneWidget);
     expect(find.text('左右切开'), findsNothing);
-    expect(find.text('和旁边合并'), findsNothing);
+    expect(find.text('合并到旁边'), findsNothing);
   });
 
   testMenu('picker reuses the dropdown list', (tester) async {
@@ -245,5 +248,56 @@ void main() {
     expect(s.focusCell, 2);
     expect(s.currentKey, '111/c');
     expect(s.layoutKeys, {'111/a', '111/c'});
+  });
+
+  testMenu('picking a labelled session that is not open opens it into the cell', (tester) async {
+    final s = await layout(tester, LayoutPreset.leftRight, apps: const ['a', 'b']);
+    await tester.runAsync(() async {
+      t.emit({
+        'event': 'labels',
+        'id': '111',
+        'rev': 1,
+        'labels': {
+          'e': {'title': '查资料', 'note': ''},
+        },
+      });
+      await flush();
+    });
+    expect(s.standbyEntries.single.key, '111/e');
+    expect(s.standbyEntries.single.standby, Standby.open);
+    await show(tester, s);
+    await openMenu(tester, 2);
+    await tester.tap(find.text('换一个…'));
+    await tester.pumpAndSettle();
+    t.sent.clear();
+    await tester.tap(find.byKey(const Key('pick-111/e')));
+    await tester.pump();
+    // It is asked for, and cell 2 holds it from the pick on (never peeked at, never put by the open's routing).
+    expect(t.sent.where((m) => m['cmd'] == 'open' && m['id'] == '111' && m['app'] == 'e'), hasLength(1));
+    expect(cellOf(s.loadedLayout!, 2)?.ref?.key, '111/e');
+    await tester.runAsync(() async {
+      t.emit({'event': 'opened', 'sid': 9, 'id': '111', 'app': 'e', 'path': 'lan'});
+      await flush();
+    });
+    await tester.pump();
+    expect(cellOf(s.loadedLayout!, 2)?.ref?.key, '111/e');
+    expect(s.layoutKeys, {'111/a', '111/e'});
+    expect(s.focusCell, 2);
+    expect(s.currentKey, '111/e');
+  });
+
+  testMenu('a small cell shrinks its placeholder instead of overflowing', (tester) async {
+    // Four cells in the 800×600 test window, the bottom row a quarter of it high and cell 4 a quarter wide: ~200×150.
+    final s = await layout(tester, LayoutPreset.quad);
+    s.setLayoutRatio(const [], .75);
+    s.setLayoutRatio(const [1], .75);
+    await show(tester, s);
+    expect(tester.getSize(find.byKey(const Key('cell-4'))), within(distance: 8, from: const Size(200, 150)));
+    // The hub-only body (在单独的窗口里 with its buttons) and an empty cell both fit.
+    s.clearCell(3);
+    await tester.pump();
+    expect(inCell(3, find.text('放一个会话')), findsOneWidget);
+    expect(inCell(4, find.textContaining('在单独的窗口里')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

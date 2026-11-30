@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ui/main_state.dart';
 import '../ui/session_switcher.dart';
+import 'layout_model.dart';
 
 /// Asks for a session; its key, or null on a tap outside. [title] heads the dialog.
 Future<String?> showSessionPicker(BuildContext context, MainState state, {String? title}) => showDialog<String>(
@@ -23,8 +24,13 @@ Future<String?> showSessionPicker(BuildContext context, MainState state, {String
       ),
     );
 
-/// 「放进第 N 格」: picks a session and puts it in cell [n].
+/// 「放进第 N 格」: picks a session and puts it in cell [n]. A card that is not open (a labelled one) opens into the
+/// cell, as 「重开」 does: the cell takes it while it is still as it was when picked.
 Future<void> pickIntoCell(BuildContext context, MainState state, int n) async {
   final key = await showSessionPicker(context, state, title: '放进第 $n 格');
-  if (key != null) state.placeInCell(n, key);
+  if (key == null) return;
+  final l = state.loadedLayout;
+  final standby = state.standbyEntries.where((e) => e.key == key).firstOrNull;
+  if (l == null || standby == null) return state.placeInCell(n, key);
+  await state.openStandby(standby, into: (layout: l.id, n: n, was: cellOf(l, n)?.ref?.key));
 }

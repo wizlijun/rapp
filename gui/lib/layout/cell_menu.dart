@@ -1,4 +1,4 @@
-// A cell's ⋯ menu (§6.8): 「换一个…」, 「左右切开」「上下切开」, 「和旁边合并」, 「清空这一格」. An item that cannot be
+// A cell's ⋯ menu (§6.8): 「换一个…」, 「左右切开」「上下切开」, 「合并到旁边」, 「清空这格」. An item that cannot be
 // used is greyed, never hidden: both splits at [maxCells] cells, the merge with one cell or beside a split.
 import 'package:flutter/material.dart';
 
@@ -22,9 +22,9 @@ Future<void> showCellMenu(BuildContext context, MainState state, int n, Offset a
       if (edit) ...[
         RappMenuItem(key: const Key('cell-split-row'), value: 'row', label: '左右切开', enabled: !full),
         RappMenuItem(key: const Key('cell-split-col'), value: 'col', label: '上下切开', enabled: !full),
-        RappMenuItem(key: const Key('cell-merge'), value: 'merge', label: '和旁边合并', enabled: siblingOf(l.root, n) is Cell),
+        RappMenuItem(key: const Key('cell-merge'), value: 'merge', label: '合并到旁边', enabled: siblingOf(l.root, n) is Cell),
       ],
-      RappMenuItem(key: const Key('cell-clear'), value: 'clear', label: '清空这一格', enabled: cell.ref != null),
+      RappMenuItem(key: const Key('cell-clear'), value: 'clear', label: '清空这格', enabled: cell.ref != null),
     ],
   );
   switch (pick) {

@@ -207,8 +207,9 @@ const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过�
 /// hint to show, or null when it went.
 typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
 
-/// Where 「重开」 puts its new terminal: cell [n] of layout [layout], while that cell still holds [was].
-typedef ReopenSlot = ({String layout, int n, String was});
+/// Where 「重开」 (or a pick from the cell's session picker) puts what it opens: cell [n] of layout [layout], while that
+/// cell still holds [was] (null: still empty).
+typedef ReopenSlot = ({String layout, int n, String? was});
 
 class MainState extends ChangeNotifier {
   MainState({
@@ -2083,8 +2084,12 @@ class MainState extends ChangeNotifier {
   /// A tap on a card in [standby]: 「打开」 opens the session; 「启动」 opens a new terminal on its device that takes the
   /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [into]: 「重开」 of that
   /// cell, which the new terminal takes before it opens (so it is never peeked at) while the cell is still as it was.
+  /// An 「打开」 card keeps its key when it opens: it takes [into]'s cell at once, on the same terms.
   Future<void> openStandby(SessionEntry e, {ReopenSlot? into}) async {
-    if (e.standby != Standby.stopped) return openOrSwitch(e.id, e.app, e.appName);
+    if (e.standby != Standby.stopped) {
+      if (into != null) _placeReopened(into, e.key);
+      return openOrSwitch(e.id, e.app, e.appName);
+    }
     if (!hubUsable) return;
     try {
       final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
@@ -5789,8 +5794,8 @@ class MainState extends ChangeNotifier {
   /// The ended terminals (keys) a 「重开」 is waiting for.
   final Set<String> _reopening = {};
 
-  /// Puts a reopened terminal [key] into [s]'s cell, only while that layout is loaded and the cell still holds the
-  /// ended one.
+  /// Puts a reopened terminal (or a picked session that is opening) [key] into [s]'s cell, only while that layout is
+  /// loaded and the cell still holds what it held when asked ([ReopenSlot.was]).
   void _placeReopened(ReopenSlot s, String key) {
     final l = _layout.loaded;
     if (l == null || l.id != s.layout || cellOf(l, s.n)?.ref?.key != s.was) return;
@@ -5812,7 +5817,7 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 「和旁边合并」: cell [n] and the cell beside it in the split become one, which keeps the lower number and its
+  /// 「合并到旁边」: cell [n] and the cell beside it in the split become one, which keeps the lower number and its
   /// session (the other's stays open). The focus, when it was in either, goes there. A sibling that is itself split
   /// is not merged with.
   void mergeCell(int n) {

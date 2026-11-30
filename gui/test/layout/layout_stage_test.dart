@@ -322,7 +322,7 @@ void main() {
     expect(find.byKey(const Key('cell-1')), findsOneWidget);
   });
 
-  testStage('an ended terminal shows 已结束 · 重开, and ⋯ 清空这一格 empties the cell', (tester) async {
+  testStage('an ended terminal shows 已结束 · 重开, and ⋯ 清空这格 empties the cell', (tester) async {
     final s = await quad(tester, apps: const ['a', 'term:pty:b']);
     await tester.runAsync(() async {
       t.emit({'event': 'closed', 'sid': 2});
@@ -339,7 +339,7 @@ void main() {
     expect(cellOf(s.loadedLayout!, 2)?.ref?.key, '111/term:pty:b');
     await tester.tap(inCell(2, find.byKey(const Key('cell-more'))));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('清空这一格'));
+    await tester.tap(find.text('清空这格'));
     await tester.pumpAndSettle();
     expect(cellOf(s.loadedLayout!, 2)?.ref, isNull);
     expect(inCell(2, find.text('放一个会话')), findsOneWidget);

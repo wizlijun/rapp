@@ -438,14 +438,14 @@ class _Empty extends StatelessWidget {
         key: const Key('cell-place'),
         onTap: onPlace,
         borderRadius: BorderRadius.circular(8),
-        child: Padding(
+        child: ShrinkToFit(wraps: false, Padding(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text('＋', style: TextStyle(fontSize: 28, color: t.muted)),
             const SizedBox(height: 4),
             Text('放一个会话', style: TextStyle(color: t.text)),
           ]),
-        ),
+        )),
       ),
     );
   }
@@ -458,7 +458,7 @@ class _Note extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Center(child: Text(text, style: TextStyle(color: RappTokens.of(context).muted)));
+      Center(child: ShrinkToFit(Text(text, textAlign: TextAlign.center, style: TextStyle(color: RappTokens.of(context).muted))));
 }
 
 /// A cell whose terminal ended: 「已结束 · 重开」.
@@ -470,10 +470,10 @@ class _Ended extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return Center(
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
+      child: ShrinkToFit(wraps: false, Row(mainAxisSize: MainAxisSize.min, children: [
         Text('已结束 · ', style: TextStyle(color: t.muted)),
         RappButton.secondary(key: const Key('cell-reopen'), label: '重开', onPressed: onReopen),
-      ]),
+      ])),
     );
   }
 }
