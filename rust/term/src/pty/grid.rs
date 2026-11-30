@@ -45,13 +45,14 @@ pub struct Emu {
     /// The history generation: moves on whenever rows the peer may hold stop being where it read them (scrollback
     /// cleared, the screen resized, the emulator rebuilt), so it drops what it cached.
     hgen: u32,
-    /// A `CSI 3 J` with scrollback to clear came, not yet applied (a synchronized update holds it back).
+    /// A `CSI 3 J` or `ESC c` with scrollback to clear came, not yet applied (a synchronized update holds it back).
     clear_seen: bool,
-    /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen.
+    /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen; 1 is also a
+    /// lone `ESC`, the start of `ESC c`.
     tail: u8,
 }
 
-/// Erase the scrollback: `CSI 3 J`.
+/// Erase the scrollback: `CSI 3 J`. `ESC c` (RIS, full reset) erases it too, on both screens.
 const CLEAR_HISTORY: &[u8] = b"\x1b[3J";
 
 impl Emu {
@@ -78,9 +79,15 @@ impl Emu {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        // `CSI 3 J` clears the shown screen's scrollback; RIS clears both, and the main screen's may be hidden
+        // behind the alt screen (which has none of its own).
         let had = self.term.grid().history_size() > 0;
+        let had_any = had || self.term.mode().contains(TermMode::ALT_SCREEN);
         for &b in bytes {
-            if b == CLEAR_HISTORY[self.tail as usize] {
+            if self.tail == 1 && b == b'c' {
+                self.tail = 0;
+                self.clear_seen |= had_any;
+            } else if b == CLEAR_HISTORY[self.tail as usize] {
                 self.tail += 1;
                 if self.tail as usize == CLEAR_HISTORY.len() {
                     self.tail = 0;
@@ -454,6 +461,60 @@ mod tests {
         let mut e = with_history();
         e.feed(format!("\x1b[2J\x1b[3J\x1b[H{}", ten("m")).as_bytes());
         assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1bc");
+        assert_eq!(e.screen().hist, 0, "RIS wipes the scrollback");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_split_across_feeds_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b");
+        e.feed(b"c");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn reset_and_reprint_in_one_feed_bumps_hgen() {
+        let mut e = with_history();
+        let h0 = e.screen().hist;
+        e.feed(format!("\x1bc{}", ten("m")).as_bytes());
+        assert_eq!(e.screen().hist, h0, "the reprint fills the same number of rows");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_on_the_alt_screen_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.screen().hist, 0, "the alt screen has no scrollback of its own");
+        e.feed(b"\x1bc");
+        let s = e.screen();
+        assert!(!s.alt);
+        assert_eq!(s.hist, 0, "RIS wiped the main screen's scrollback too");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_inside_a_sync_update_bumps_when_applied() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?2026h\x1bc");
+        assert!(e.sync_pending());
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[?2026l");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_of_empty_history_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.feed(b"\x1bc");
+        assert_eq!(e.hgen(), 0);
     }
 
     #[test]
