@@ -3,6 +3,8 @@
 
 pub mod agent;
 pub mod auth;
+#[cfg(unix)]
+pub mod client;
 #[cfg(target_os = "macos")]
 pub mod console;
 #[cfg(target_os = "macos")]
@@ -17,5 +19,7 @@ pub mod policy;
 #[cfg(target_os = "macos")]
 pub mod prelogin_child;
 pub mod proto;
+#[cfg(unix)]
+pub mod secure;
 #[cfg(target_os = "macos")]
 pub mod update;

@@ -354,10 +354,46 @@ async fn serve(sh: Arc<Shared>, mut s: UnixStream) {
         Request::FetchUpdate { version } => fetch_update(&sh, &mut s, version).await,
         Request::ApplyUpdate { version } => swap(&sh, &mut s, Some(version)).await,
         Request::Rollback => swap(&sh, &mut s, None).await,
-        Request::SetOwner { .. } => {
-            let _ = write_line(&mut s, &Response::err("not supported yet")).await;
+        Request::SetOwner { name } => {
+            let r = set_owner(&sh, name).await;
+            let _ = write_line(&mut s, &r).await;
         }
     }
+}
+
+/// §5.2 `sudo rapp owner <name>`: a person's account (uid ≥ 501) becomes the owner. The file is
+/// replaced atomically; the next tick moves prelogin onto the new owner's data root.
+async fn set_owner(sh: &Arc<Shared>, name: String) -> Response {
+    let found = if crate::owner::plausible_name(&name) {
+        let sys = sh.opts.sys.clone();
+        let n = name.clone();
+        tokio::task::spawn_blocking(move || sys.user(&n))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let Some((uid, canon)) = found.filter(|(uid, _)| *uid >= crate::owner::FIRST_PERSON_UID) else {
+        sh.log.line(&format!("set-owner {name:?}: no such user"));
+        return Response::err("no such user");
+    };
+    let o = Owner { uid, name: canon };
+    let path = sh.opts.owner_file.clone();
+    let dir_uid = sh.opts.root_uid;
+    let o2 = o.clone();
+    let wrote = tokio::task::spawn_blocking(move || crate::owner::write_owner(&path, &o2, dir_uid))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    if let Err(e) = wrote {
+        sh.log.line(&format!("set-owner {} failed: {e}", o.name));
+        return Response::err(e);
+    }
+    sh.st().owner = Some(o.clone());
+    sh.log
+        .line(&format!("owner is now {} (uid {})", o.name, o.uid));
+    sh.wake.notify_one();
+    Response::ok().with("owner", serde_json::json!({"uid": o.uid, "name": o.name}))
 }
 
 async fn status(sh: &Shared) -> Response {

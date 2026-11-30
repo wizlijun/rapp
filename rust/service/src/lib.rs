@@ -32,6 +32,7 @@ mod shares;
 mod sink;
 mod state;
 pub mod supervise;
+pub mod system_checks;
 mod term;
 mod update;
 #[cfg(target_os = "macos")]
@@ -388,6 +389,7 @@ impl Service {
             prelogin: false,
             prelogin_mode: None,
             prelogin_spawner: None,
+            system_checks: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -432,6 +434,10 @@ impl Service {
         }
         if let Some(load) = opts.load {
             tasks.push(tokio::spawn(load::task::run(state.clone(), load)));
+        }
+        #[cfg(target_os = "macos")]
+        if opts.resident == Some(Resident::System) {
+            tasks.push(system_checks::spawn(state.clone()));
         }
         Ok(Service { port, ipc_port, state, tasks, stopped: Default::default() })
     }
@@ -539,6 +545,7 @@ impl Service {
             prelogin: true,
             prelogin_mode: Some(pre),
             prelogin_spawner: effective_spawner,
+            system_checks: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");

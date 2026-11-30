@@ -489,3 +489,88 @@ fn status_reads_previous_version_once() {
     }
     assert_eq!(plutil(), after_first, "cached");
 }
+
+// ---------------------------------------------------------------------------------------------
+// set-owner (design §5.2)
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn set_owner_writes_the_file_and_moves_prelogin() {
+    let h = H::start(Setup::default());
+    let l = h.wait_launches(1, Duration::from_secs(5));
+    assert_eq!(Path::new(&l[0].rapp_home), h.home.join("rapp"));
+    let home2 = h.dir.path().join("home2");
+    std::fs::create_dir_all(&home2).unwrap();
+    h.set(|s| {
+        // Looked up case-insensitively, like the directory service: the canonical name is kept.
+        s.users.push(("Other".into(), 600, "other".into()));
+        s.homes.insert(600, home2.clone());
+    });
+    let (v, _) = h.ask(json!({"cmd":"set-owner","name":"Other"}));
+    assert_eq!(
+        v,
+        json!({"ok": true, "owner": {"uid": 600, "name": "other"}})
+    );
+    let owner_file = h.dir.path().join("owner");
+    assert_eq!(
+        std::fs::read_to_string(&owner_file).unwrap(),
+        "uid=600\nname=other\n"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&owner_file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o644);
+    // No temp file left beside it.
+    let names: Vec<String> = std::fs::read_dir(h.dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("owner"))
+        .collect();
+    assert_eq!(names, ["owner"]);
+    // The owner is the new one at once (auth reads it), and prelogin restarts on their data root.
+    assert_eq!(h.status()["owner"], json!({"uid": 600, "name": "other"}));
+    let l = h.wait_launches(2, Duration::from_secs(5));
+    assert_eq!(Path::new(&l[1].rapp_home), home2.join("rapp"));
+    assert!(
+        !alive(l[0].pid),
+        "the old owner's prelogin is still running"
+    );
+    h.wait_status("on the new data root", |st| {
+        st["data_root"] == json!(home2.join("rapp").display().to_string())
+            && st["prelogin"]["running"] == json!(true)
+    });
+}
+
+#[test]
+fn set_owner_refuses_unknown_and_system_users() {
+    let h = H::start(Setup::default());
+    h.set(|s| {
+        s.users.push(("daemon".into(), 1, "daemon".into()));
+        s.users.push(("svc".into(), 500, "svc".into()));
+    });
+    for name in ["nobody-here", "daemon", "svc", "", "a\nuid=0", "../x"] {
+        let (v, _) = h.ask(json!({"cmd":"set-owner","name":name}));
+        assert_eq!(v, json!({"ok":false,"error":"no such user"}), "{name:?}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(h.dir.path().join("owner")).unwrap(),
+        format!("uid={}\nname=me\n", my_uid())
+    );
+    assert_eq!(h.status()["owner"]["name"], json!("me"));
+}
+
+#[test]
+fn set_owner_refuses_a_writable_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = H::start(Setup::default());
+    h.set(|s| s.users.push(("other".into(), 600, "other".into())));
+    let d = h.dir.path();
+    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let (v, _) = h.ask(json!({"cmd":"set-owner","name":"other"}));
+    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(v["error"].as_str().unwrap().contains("别人能写"), "{v}");
+    assert_eq!(
+        std::fs::read_to_string(d.join("owner")).unwrap(),
+        format!("uid={}\nname=me\n", my_uid())
+    );
+}

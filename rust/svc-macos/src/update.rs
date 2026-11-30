@@ -4,12 +4,13 @@
 //! goes through the injected [`Runner`], so tests never run the real `curl`/`codesign`/`launchctl`.
 
 use crate::proto::Response;
+use crate::secure::trusted_dir;
 use rapp_update::runner::Runner;
 use rapp_update::{apply, canonical_version, fetch, is_newer, Manifest, MACOS_PLATFORM};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 use std::io::Read;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -67,29 +68,6 @@ pub fn auto_update_on(service_json: &Path) -> bool {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.get("auto_update").and_then(Value::as_bool))
         .unwrap_or(true)
-}
-
-/// `dir` is a real directory (a symlink is not followed) owned by `uid` that neither group nor
-/// others can write.
-fn trusted_dir(dir: &Path, uid: u32) -> Result<(), String> {
-    let m = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    if !m.file_type().is_dir() {
-        return Err(format!(
-            "{} 不是目录（可能是符号链接），不用它",
-            dir.display()
-        ));
-    }
-    if m.uid() != uid {
-        return Err(format!(
-            "{} 的属主是 uid {}，不用它",
-            dir.display(),
-            m.uid()
-        ));
-    }
-    if m.mode() & 0o022 != 0 {
-        return Err(format!("{} 别人能写，不用它", dir.display()));
-    }
-    Ok(())
 }
 
 /// The update cache `support/cache/update`. `support` must already be a [`trusted_dir`]; the
@@ -507,6 +485,7 @@ fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
     #[test]
     fn update_url_file() {

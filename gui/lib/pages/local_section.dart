@@ -45,6 +45,19 @@ Future<void> openInstallerPage(String page) async {
   if (!await openWithSystem(page, OpenKind.url)) throw const FileSystemException('无法打开浏览器');
 }
 
+/// macOS system service: what stands between a reboot and reaching this Mac, bad ones only.
+/// With the background service down, whether the data can be read is unknown: no line for it.
+List<String> systemCheckLines(Map<String, bool>? c) {
+  if (c == null) return const [];
+  final daemonUp = c['daemon'] != false;
+  return [
+    if (c['filevault'] == true) 'FileVault 开着：重启后要先在这台 Mac 上解锁磁盘，远程连不上',
+    if (!daemonUp) '后台服务没在运行：到 系统设置 → 通用 → 登录项 里打开 rApp',
+    if (daemonUp && c['data_readable'] == false) '数据放的位置开机后读不到：没登录时连不上这台 Mac',
+    if (c['autorestart'] == false) '停电后不会自动开机：可以在 系统设置 → 能源 里打开',
+  ];
+}
+
 class LocalSection extends StatefulWidget {
   const LocalSection({
     super.key,
@@ -512,6 +525,11 @@ class _LocalSectionState extends State<LocalSection> {
           _row('服务', st == null ? '未运行（${m.error ?? '连接中'}）' : '运行中'),
           Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: buttons),
           if (st != null) ...[
+            for (final line in systemCheckLines(st.systemChecks))
+              Padding(
+                padding: const EdgeInsets.only(left: 72, bottom: 2),
+                child: Text(line, style: TextStyle(color: RappTokens.of(context).accent)),
+              ),
             ..._idRows(st),
             _row('名称', st.name),
             _passwordRow(st.password),

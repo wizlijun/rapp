@@ -43,6 +43,10 @@ pub struct FakeState {
     pub home: Option<PathBuf>,
     /// Makes every state read this slow (`home` is the first thing a tick asks).
     pub slow: Duration,
+    /// What `set-owner` can resolve: login name → (uid, canonical name).
+    pub users: Vec<(String, u32, String)>,
+    /// Homes of other uids; any uid not here gets `home`.
+    pub homes: std::collections::HashMap<u32, PathBuf>,
 }
 
 pub struct FakeSys(pub Mutex<FakeState>);
@@ -57,13 +61,20 @@ impl System for FakeSys {
     fn readable(&self, _root: &Path) -> bool {
         self.0.lock().unwrap().readable
     }
-    fn home(&self, _uid: u32) -> Option<PathBuf> {
+    fn home(&self, uid: u32) -> Option<PathBuf> {
         let (home, slow) = {
             let st = self.0.lock().unwrap();
-            (st.home.clone(), st.slow)
+            (st.homes.get(&uid).cloned().or(st.home.clone()), st.slow)
         };
         std::thread::sleep(slow);
         home
+    }
+    fn user(&self, name: &str) -> Option<(u32, String)> {
+        let st = self.0.lock().unwrap();
+        st.users
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, uid, canon)| (*uid, canon.clone()))
     }
 }
 
@@ -250,6 +261,8 @@ impl H {
             readable: s.readable,
             home: s.has_home.then(|| home.clone()),
             slow: s.slow_gather,
+            users: Vec::new(),
+            homes: std::collections::HashMap::new(),
         })));
         let sock = d.join("run").join("d.sock");
         let app = d.join("Applications/rapp.app");

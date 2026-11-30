@@ -2642,7 +2642,7 @@ class MainState extends ChangeNotifier {
       }
       if (!e.locked) _autoUnconfirmed.remove(r.id);
       if (_unlockSeen.add(e.sid) && _countsForUnlock(r.app) && e.locked &&
-          deviceResident(r.id) != 'user' &&
+          !windowsUserMode(r.id) &&
           !_manualLock.contains(r.id) && !_unlockBusy.containsKey(r.id)) {
         final start = _starts[e.sid];
         if (start != null) unawaited(_autoUnlock(r, start, _lockEpoch[e.sid]!));
@@ -4875,6 +4875,10 @@ class MainState extends ChangeNotifier {
 
   String? deviceResident(String id) => probes[id]?.apps?.resident;
 
+  /// A Windows host without the system service: its lock screen can't be typed into from here.
+  /// macOS hosts may report `user` too (no rapp-daemon), and still unlock as they always did.
+  bool windowsUserMode(String id) => deviceResident(id) == 'user' && deviceOs(id) == DeviceOs.windows;
+
   bool devicePrelogin(String id) => probes[id]?.apps?.prelogin == true;
 
   /// Windows desktop sessions offer 「发送 Ctrl+Alt+Del」 in the top bar's session menu (spec §7.5).
@@ -4895,7 +4899,7 @@ class MainState extends ChangeNotifier {
     final r = currentRecord;
     // Terminals never report lock state, so every session that gets here can take the password.
     if (r == null || r.phase != Phase.live || r.ending || remote[r.sid]?.screenLocked != true) return null;
-    if (deviceResident(r.id) == 'user') return const LockBanner(userModeLockText, '');
+    if (windowsUserMode(r.id)) return const LockBanner(userModeLockText, '');
     return const LockBanner(desktopLockText, '输入系统密码');
   }
 

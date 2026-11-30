@@ -80,26 +80,7 @@ async fn exchange(mut s: UnixStream) -> HelloOutcome {
     }
 }
 
-/// A reply to [`request`] longer than this is not the daemon's (a status reply is well under it).
-const MAX_REPLY: u64 = 64 * 1024;
-
-/// One blocking request/reply on a fresh connection (updates, status). Each read and write gives
-/// up after `timeout`. Errors are short Chinese phrases for the update screen.
-pub fn request(sock: &Path, req: &Request, timeout: Duration) -> Result<Response, String> {
-    use std::io::{BufRead, Read, Write};
-    let mut s = std::os::unix::net::UnixStream::connect(sock).map_err(|_| "连不上 rapp-daemon".to_string())?;
-    let _ = s.set_read_timeout(Some(timeout));
-    let _ = s.set_write_timeout(Some(timeout));
-    s.write_all(encode_line(req).as_bytes()).map_err(|_| "发不出请求给 rapp-daemon".to_string())?;
-    let mut line = Vec::new();
-    std::io::BufReader::new(s.take(MAX_REPLY + 1))
-        .read_until(b'\n', &mut line)
-        .map_err(|_| "rapp-daemon 没有回应".to_string())?;
-    if line.last() != Some(&b'\n') {
-        return Err("rapp-daemon 的回应不完整".into());
-    }
-    decode_line::<Response>(&String::from_utf8_lossy(&line)).map_err(|_| "rapp-daemon 的回应看不懂".to_string())
-}
+pub use rapp_svc_macos::client::request;
 
 #[cfg(test)]
 mod tests {

@@ -1756,7 +1756,9 @@ name = "rapp-cli"
 version = "0.15.94"
 dependencies = [
  "anyhow",
+ "libc",
  "rapp-net",
+ "rapp-svc-macos",
  "serde_json",
  "tempfile",
  "tokio",

@@ -10,6 +10,9 @@ mod gui;
 mod ipc;
 mod load;
 mod out;
+// Pure; called on macOS only, its tests run everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod owner;
 mod say;
 mod update;
 
@@ -159,7 +162,38 @@ async fn main() {
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
+        Cmd::Owner { name } => owner_cmd(name),
     }
+}
+
+/// `rapp owner [名字]`: asks `rapp-daemon` directly (the service is not involved).
+#[cfg(target_os = "macos")]
+fn owner_cmd(name: Option<String>) {
+    use rapp_svc_macos::{client, paths, proto::Request};
+    use std::time::Duration;
+    let ask = |req: &Request, wait: Duration| {
+        client::request(&paths::sock_path(), req, wait).map(|r| serde_json::to_value(r).unwrap_or_default())
+    };
+    let said = match name {
+        None => owner::show(ask(&Request::Status, Duration::from_secs(3))),
+        Some(n) => {
+            // SAFETY: geteuid has no preconditions.
+            let euid = unsafe { libc::geteuid() };
+            owner::set(&n, euid, |n| ask(&Request::SetOwner { name: n.to_string() }, Duration::from_secs(10)))
+        }
+    };
+    if said.err {
+        eprintln!("{}", said.line);
+    } else {
+        println!("{}", said.line);
+    }
+    std::process::exit(said.code);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn owner_cmd(_name: Option<String>) {
+    eprintln!("rapp owner 只用于 macOS");
+    std::process::exit(2);
 }
 
 /// `rapp term restore`: always sends explicit keys, resolved from one `term_saved` call, so what is restored is

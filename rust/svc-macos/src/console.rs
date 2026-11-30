@@ -9,6 +9,8 @@ pub trait System: Send + Sync {
     fn owner_session(&self, owner_uid: u32) -> bool;
     fn readable(&self, root: &Path) -> bool;
     fn home(&self, uid: u32) -> Option<PathBuf>;
+    /// The uid and canonical login name for a login name (`set-owner`).
+    fn user(&self, name: &str) -> Option<(u32, String)>;
 }
 
 /// Who holds the console, from the owner of `/dev/console` (`None` when it can't be read).
@@ -52,6 +54,10 @@ impl System for MacSystem {
 
     fn home(&self, uid: u32) -> Option<PathBuf> {
         crate::owner::home_of(uid)
+    }
+
+    fn user(&self, name: &str) -> Option<(u32, String)> {
+        crate::owner::user_by_name(name)
     }
 }
 

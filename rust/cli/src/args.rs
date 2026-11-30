@@ -17,7 +17,9 @@ rapp center                                     看中心服务
 rapp center on|off                              在这台上开、关中心服务
 rapp load [设备…] [--top] [--json]   各设备的余力、各项数值、警告；不写设备名就列出全部，含本机
 rapp load pick [--json]              推荐一台设备，并说明原因
-rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json]   把一句话告诉中心服务";
+rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json]   把一句话告诉中心服务
+rapp owner                           看这台 Mac 的机主（macOS）
+sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -36,6 +38,8 @@ pub enum Cmd {
     LoadPick { json: bool },
     /// `rapp emit <level> <text> [--key k] [--json]`: the program tells the center service.
     Emit { level: String, text: String, key: Option<String>, json: bool },
+    /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
+    Owner { name: Option<String> },
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -89,6 +93,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         "load" => load(rest),
         "emit" => emit(rest),
+        "owner" => match rest {
+            [] => Ok(Cmd::Owner { name: None }),
+            [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),
+            [n] => Ok(Cmd::Owner { name: Some(n.clone()) }),
+            [_, extra, ..] => Err(format!("多写了：{extra}")),
+        },
         other => Err(format!("不认识的命令：{other}")),
     }
 }
@@ -228,6 +238,15 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn owner_commands() {
+        assert_eq!(p("owner"), Ok(Cmd::Owner { name: None }));
+        assert_eq!(p("owner bob"), Ok(Cmd::Owner { name: Some("bob".into()) }));
+        assert_eq!(p("owner bob x"), Err("多写了：x".into()));
+        assert_eq!(p("owner --json"), Err("不认识的选项：--json".into()));
+        assert!(USAGE.contains("sudo rapp owner <名字>"));
     }
 
     #[test]

@@ -140,6 +140,8 @@ pub struct State {
     pub prelogin_mode: Option<crate::prelogin::Prelogin>,
     /// Spawner used by `--prelogin` to launch console `rapp-host` workers via `spawn-host`.
     pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
+    /// macOS system mode: the last [`crate::system_checks`] result, `None` until the first.
+    pub system_checks: Mutex<Option<Value>>,
 }
 
 impl State {
@@ -293,6 +295,7 @@ impl State {
         if self.prelogin {
             out["prelogin"] = json!(true);
         }
+        crate::system_checks::insert(&mut out, self.resident, self.system_checks.lock().unwrap().as_ref());
         out
     }
 }
