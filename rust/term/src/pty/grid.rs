@@ -42,17 +42,64 @@ impl Dimensions for Size {
 pub struct Emu {
     term: Term<VoidListener>,
     parser: Processor,
+    /// The history generation: moves on whenever rows the peer may hold stop being where it read them (scrollback
+    /// cleared, the screen resized, the emulator rebuilt), so it drops what it cached.
+    hgen: u32,
+    /// A `CSI 3 J` with scrollback to clear came, not yet applied (a synchronized update holds it back).
+    clear_seen: bool,
+    /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen.
+    tail: u8,
 }
+
+/// Erase the scrollback: `CSI 3 J`.
+const CLEAR_HISTORY: &[u8] = b"\x1b[3J";
 
 impl Emu {
     pub fn new(cols: u16, rows: u16) -> Emu {
         let size = Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize };
         let config = Config { scrolling_history: HISTORY, ..Config::default() };
-        Emu { term: Term::new(config, &size, VoidListener), parser: Processor::new() }
+        Emu {
+            term: Term::new(config, &size, VoidListener),
+            parser: Processor::new(),
+            hgen: 0,
+            clear_seen: false,
+            tail: 0,
+        }
+    }
+
+    /// A blank emulator of `cols` × `rows` in the next history generation, to replace this one.
+    pub fn reborn(&self, cols: u16, rows: u16) -> Emu {
+        Emu { hgen: self.hgen.wrapping_add(1), ..Emu::new(cols, rows) }
+    }
+
+    /// The history generation (see the field).
+    pub fn hgen(&self) -> u32 {
+        self.hgen
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        let had = self.term.grid().history_size() > 0;
+        for &b in bytes {
+            if b == CLEAR_HISTORY[self.tail as usize] {
+                self.tail += 1;
+                if self.tail as usize == CLEAR_HISTORY.len() {
+                    self.tail = 0;
+                    self.clear_seen |= had;
+                }
+            } else {
+                self.tail = u8::from(b == CLEAR_HISTORY[0]);
+            }
+        }
         self.parser.advance(&mut self.term, bytes);
+        self.settle_clear();
+    }
+
+    /// Move to the next generation once a seen clear has reached the screen.
+    fn settle_clear(&mut self) {
+        if self.clear_seen && !self.sync_pending() {
+            self.clear_seen = false;
+            self.hgen = self.hgen.wrapping_add(1);
+        }
     }
 
     /// Is a synchronized update (`CSI ? 2026 h`) open, its bytes held back until the matching end?
@@ -66,6 +113,7 @@ impl Emu {
         if self.parser.sync_timeout().sync_timeout().is_some_and(|t| std::time::Instant::now() >= t) {
             self.parser.stop_sync(&mut self.term);
         }
+        self.settle_clear();
     }
 
     /// Columns and rows.
@@ -75,6 +123,7 @@ impl Emu {
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.term.resize(Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize });
+        self.hgen = self.hgen.wrapping_add(1);
     }
 
     pub fn screen(&self) -> Screen {
@@ -110,6 +159,7 @@ impl Emu {
             alt: self.term.mode().contains(TermMode::ALT_SCREEN),
             hist: g.history_size() as u32,
             limit: HISTORY as u32,
+            hgen: self.hgen,
             shape: shape.to_string(),
             wrapped,
             lines,
@@ -122,7 +172,7 @@ impl Emu {
         let g = self.term.grid();
         let size = g.history_size() as u32;
         if lines == 0 || before >= size {
-            return HistoryRows { size, ..HistoryRows::default() };
+            return HistoryRows { size, hgen: self.hgen, ..HistoryRows::default() };
         }
         let lines = lines.min(MAX_HISTORY).min(size - before);
         let cols = g.columns();
@@ -136,7 +186,7 @@ impl Emu {
                 wrapped.push(k);
             }
         }
-        HistoryRows { lines: out, wrapped, size }
+        HistoryRows { lines: out, wrapped, size, hgen: self.hgen }
     }
 
     pub fn modes(&self) -> Modes {
@@ -373,6 +423,80 @@ mod tests {
         let h1 = e.screen().hist;
         assert!(h0.abs_diff(h1) <= 3, "hist {h0} -> {h1}");
         assert_ne!(e.history(0, 1).lines, top0);
+    }
+
+    /// An emulator with rows of scrollback.
+    fn with_history() -> Emu {
+        let mut e = Emu::new(20, 3);
+        e.feed(ten("l").as_bytes());
+        assert!(e.screen().hist > 0);
+        e
+    }
+
+    #[test]
+    fn a_clear_of_history_bumps_hgen() {
+        let mut e = with_history();
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_clear_split_across_feeds_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[");
+        e.feed(b"3J");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn clear_and_reprint_in_one_feed_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(format!("\x1b[2J\x1b[3J\x1b[H{}", ten("m")).as_bytes());
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_clear_of_empty_history_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.hgen(), 0);
+    }
+
+    #[test]
+    fn clear_inside_a_sync_update_bumps_when_applied() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?2026h\x1b[3J");
+        assert!(e.sync_pending());
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[?2026l");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn resize_bumps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(30, 3);
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn reborn_continues_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(30, 3);
+        e.resize(20, 3);
+        assert_eq!(e.hgen(), 2);
+        let r = e.reborn(20, 3);
+        assert_eq!(r.hgen(), 3);
+        assert_eq!(r.size(), (20, 3));
+    }
+
+    #[test]
+    fn screen_and_history_carry_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.screen().hgen, 1);
+        assert_eq!(e.history(0, 5).hgen, 1);
     }
 
     #[test]

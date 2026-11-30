@@ -12,6 +12,8 @@ pub struct Screen {
     /// Rows of scrollback above the screen, and the most it can hold.
     pub hist: u32,
     pub limit: u32,
+    /// The history generation: a new one means scrollback rows read before may no longer be there.
+    pub hgen: u32,
     /// The cursor shape the program asked for: `block`, `underline` or `bar`; empty is the terminal's own.
     pub shape: String,
     /// The rows whose next row is their own text wrapped, not a new line.
@@ -80,6 +82,7 @@ mod tests {
             alt: false,
             hist: 0,
             limit: 2000,
+            hgen: 0,
             shape: String::new(),
             wrapped: Vec::new(),
             lines: lines.iter().map(|l| l.to_string()).collect(),
