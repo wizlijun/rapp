@@ -972,6 +972,112 @@ void main() {
       });
     });
 
+    testWidgets('leaving the alternate screen mid-flick stops it: no more wheel, no history scrolled', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        expect(wheels(), isNotEmpty);
+        final sent = wheels().length;
+        // The program quits: the shell's screen, with history to scroll.
+        model.apply(scr([for (var i = 0; i < 10; i++) 'sh $i'], rev: 2, hist: 200, limit: 2000));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
+        expect(model.offset, 0);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+        // Back in a full-screen program: nothing resumes by itself.
+        model.apply(scr([for (var i = 0; i < 10; i++) 'vi $i'], rev: 3, hist: 200, limit: 2000, alt: true));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
+      });
+    });
+
+    testWidgets('a new model mid-flick stops it: the other screen is not scrolled nor wheeled', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        expect(wheels(), isNotEmpty);
+        final sent = wheels().length;
+        // A reconnect: the session's model is a new one, on the main screen with history.
+        final other = TermModel()..expect('%3');
+        other.apply(scr([for (var i = 0; i < 10; i++) 'sh $i'], hist: 200, limit: 2000));
+        port.models[1] = other;
+        session.apply(WindowsEvent(1, [pane(3)]));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(other.offset, 0);
+        expect(wheels().length, sent);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+      });
+    });
+
+    testWidgets('each two-finger scroll starts clean: part rows do not carry into the next', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        final h = painter(t).metrics.cellH;
+        final b = t.binding;
+        // Down, moved 0.6 rows a second later, rested a second, lifted: no speed left to fling.
+        Future<void> slow(Duration at) async {
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerDownEvent(
+                pointer: p, kind: PointerDeviceKind.touch, position: Offset(p == 11 ? 300 : 400, 100), timeStamp: at));
+          }
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerMoveEvent(
+                pointer: p,
+                kind: PointerDeviceKind.touch,
+                position: Offset(p == 11 ? 300 : 400, 100 + 0.6 * h),
+                timeStamp: at + const Duration(seconds: 1)));
+          }
+          await Future<void>.value();
+          await t.pump();
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerUpEvent(
+                pointer: p,
+                kind: PointerDeviceKind.touch,
+                position: Offset(p == 11 ? 300 : 400, 100 + 0.6 * h),
+                timeStamp: at + const Duration(seconds: 2)));
+          }
+          await t.pump(const Duration(seconds: 1));
+        }
+
+        await slow(const Duration(seconds: 10));
+        await slow(const Duration(seconds: 20));
+        expect(wheels(), isEmpty);
+      });
+    });
+
+    testWidgets('a new model mid-flick in a full-screen program sends it no wheel', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        final sent = wheels().length;
+        expect(sent, greaterThan(0));
+        final other = TermModel()..expect('%3');
+        other.apply(scr([for (var i = 0; i < 10; i++) 'vi $i'], hist: 200, limit: 2000, alt: true));
+        port.models[1] = other;
+        session.apply(WindowsEvent(1, [pane(3)]));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
+      });
+    });
+
     testWidgets('one finger held 150 ms then dragged still selects', (t) async {
       await onIOS(() async {
         model.apply(scr(['abcdefghij', 'klmnop'], cols: 10));

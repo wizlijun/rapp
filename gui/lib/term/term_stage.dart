@@ -330,8 +330,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _anchor = null;
     _wasReading = m?.reading ?? false;
     _readGen = m?.hgen;
+    // A fling, and wheel not yet sent, were the old model's screen's: never the new one's.
     _wasAlt = m?.alt ?? false;
+    _stopFling();
     _dropWheel();
+    _wheelAt = null;
     _endWait();
     // The port drops a view for a session it has no model of yet: send again now there is one.
     _sent = null;
@@ -644,6 +647,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   // A trackpad's pinch is the recognizer's (the zoom); its pan scrolls, as ever.
   void _onPanStart(PointerPanZoomStartEvent e) {
     _stopFling();
+    _wheelAcc = 0;
     _touch.panZoomStart(e);
     _velocity = VelocityTracker.withKind(PointerDeviceKind.trackpad);
   }
@@ -680,6 +684,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (m == null || sim == null) return _stopFling();
     final t = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
     if (_flingAlt) {
+      // Out of the alternate screen: the history is not this fling's.
+      if (!m.alt) return _stopFling();
       // No history to hit an end of: the program's wheel turns until the fling is spent.
       final x = sim.x(t);
       _scroll(x - _flingAt);
@@ -731,6 +737,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _takeFocus();
     widget.state.blurPicture();
     _stopFling();
+    // A new gesture: part of a row left by the last one is not this one's.
+    _wheelAcc = 0;
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
     if (e.buttons != kPrimaryButton) return;
     _pressAt(e.localPosition, e.timeStamp, e.pointer);
