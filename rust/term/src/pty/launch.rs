@@ -154,9 +154,39 @@ fn has_desktop(env: &BTreeMap<String, String>) -> bool {
     ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| env.get(*k).is_some_and(|v| !v.is_empty()))
 }
 
+/// The macOS id of Ghostty (Linux uses the lowercase executable name in `LINUX_APPS`).
+pub const GHOSTTY: &str = "Ghostty";
+/// Ghostty's bundle identifier.
+pub const GHOSTTY_BUNDLE: &str = "com.mitchellh.ghostty";
+
+/// Ghostty 1.4 is the first with AppleScript support.
+fn ghostty_new_enough(version: &str) -> bool {
+    fn num(s: &str) -> Option<u32> {
+        let d: String = s.chars().take_while(char::is_ascii_digit).collect();
+        d.parse().ok()
+    }
+    let mut parts = version.trim().split('.');
+    match (parts.next().and_then(num), parts.next().and_then(num)) {
+        (Some(major), Some(minor)) => (major, minor) >= (1, 4),
+        _ => false,
+    }
+}
+
+/// The installed Ghostty.app, when it is new enough.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn ghostty_app() -> Option<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications/Ghostty.app")];
+    if let Some(home) = std::env::var_os("HOME") { dirs.push(Path::new(&home).join("Applications/Ghostty.app")); }
+    let app = dirs.into_iter().find(|p| p.is_dir())?;
+    let mut c = Command::new("plutil");
+    c.args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist"));
+    let out = bounded_command(&mut c, Duration::from_secs(2)).ok()?;
+    ghostty_new_enough(&String::from_utf8_lossy(&out)).then_some(app)
+}
+
 /// Known IDs are a platform allowlist, never an executable supplied by a peer.
 pub fn known(app: &str) -> bool {
-    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm"].contains(&app) }
+    if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
 }
 
 /// The terminal programs this machine can open a window with right now.
@@ -172,6 +202,7 @@ pub fn launchers() -> Vec<String> {
     let iterm = Command::new("open").args(["-Ra", "iTerm"])
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
+    if ghostty_app().is_some() { v.push(GHOSTTY.into()); }
     v
 }
 
@@ -568,4 +599,29 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+
+    #[test]
+    fn ghostty_needs_1_4() {
+        for v in ["1.4.0", "1.4", "1.10.2", "2.0.0", "1.4.0-dev"] { assert!(ghostty_new_enough(v), "{v}"); }
+        for v in ["1.3.1", "1.2.0", "0.9", "", "x.y"] { assert!(!ghostty_new_enough(v), "{v}"); }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ghostty_is_known_on_macos_only_by_its_mac_id() {
+        assert!(known("Ghostty"));
+        assert!(!known("ghostty"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_keeps_lowercase_ghostty() {
+        assert!(known("ghostty"));
+        assert!(!known("Ghostty"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[ignore]
+    #[test]
+    fn this_mac_lists_ghostty() { assert!(launchers().contains(&"Ghostty".into())); }
 }
