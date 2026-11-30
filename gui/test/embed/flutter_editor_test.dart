@@ -503,6 +503,29 @@ void main() {
     }
   });
 
+  // 同文输入法 (Trime) writes its pinyin into the box with a caret mark, U+2038 ‸ ("ni hao‸"). Taken as typed,
+  // the mark went out to the terminal. The send drops it from the composition, and only there.
+  testWidgets('Android: a composition taken as typed loses the input method\'s caret mark', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      ed.dispose();
+      ed = FlutterEditor()..handlers = log.handlers;
+      await tester.pumpWidget(_host(ed));
+      ed.focus();
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+          text: 'a‸ ni‸ hao‸', selection: TextSelection.collapsed(offset: 11), composing: TextRange(start: 3, end: 11)));
+      await tester.pump();
+      String? got;
+      ed.take().then((s) => got = s);
+      await tester.pump();
+      expect(got, 'a‸ ni hao');
+      expect(await ed.read(), '');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   // 常用语 taps and attachment marks insert while Gboard is composing: the insert waits in line. A send takes
   // the composition and everything queued behind it, in order, and leaves the box empty.
   testWidgets('Android: take after a pending insert takes both', (tester) async {
@@ -661,6 +684,29 @@ void main() {
         expect(log.enter, 1);
         expect(ed.text, '你好', reason: 'no newline went in');
         expect(tester.testTextInput.isVisible, isTrue, reason: 'the keyboard stays up for the next line');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    // 微信输入法 and 豆包 keep unpicked pinyin in their own bar: the box stays empty, and their 发送 used to go out as
+    // a bare Return (blank lines in the terminal). An empty box's 发送 does nothing; the key bar's ⏎ still sends one.
+    testWidgets('Android: the input method 发送 on an empty box sends nothing', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      lastHardwareKey = null;
+      try {
+        await tester.pumpWidget(_host(ed));
+        ed.focus();
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        expect(log.enter, 0);
+        tester.testTextInput.updateEditingValue(
+            const TextEditingValue(text: 'a', selection: TextSelection.collapsed(offset: 1)));
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        expect(log.enter, 1);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
