@@ -3,6 +3,7 @@
 
 Does not launch the GUI, install a service, contact a relay or use saved devices.
 """
+import base64
 import http.client
 import json
 import os
@@ -85,8 +86,10 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
     with socket.socket() as reserve:
         reserve.bind(('127.0.0.1', 0))
         ipc_port = reserve.getsockname()[1]
+    bundle_key = 'rapp' + base64.b32encode(os.urandom(16)).decode('ascii').lower().rstrip('=')
     (local / 'service.json').write_text(json.dumps({
         'id': '987654321', 'name': 'Linux bundle test', 'password': 'test-only',
+        'key': bundle_key,
         'port': 0, 'ipc_port': ipc_port, 'auto_lock': False, 'check_updates': False,
     }))
     env = {**os.environ, 'RAPP_HOME': str(root), 'RAPP_LOCAL': str(local),
@@ -133,6 +136,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 # capability/OS advertisement, and live Linux desktop capture when screen_recording is ready.
                 # Only capture is requested: no input, clipboard operation or screen lock.
                 visitor = root / 'visitor'
+                (visitor / 'local').mkdir(parents=True, mode=0o700)
+                (visitor / 'local' / 'service.json').write_text(json.dumps({'key': bundle_key}))
                 hub_env = {**env, 'RAPP_HOME': str(visitor), 'RAPP_LOCAL': str(visitor / 'local')}
                 hub = subprocess.Popen([bundle / 'rapp-hub'], env=hub_env, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=log, text=True)
@@ -173,6 +178,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                             hello = bytes([int(protocol[1])]) + string(opened['token']) + string('') + struct.pack('<BBf', 2, 5, 1.)
                             view.sendall(bytes([1]) + struct.pack('<I', len(hello)) + hello)
                             stream = view.makefile('rb')
+                            saw_ready = False
+                            locked = False
                             for _ in range(20):
                                 header = stream.read(5)
                                 assert len(header) == 5, 'desktop worker disconnected'
@@ -181,6 +188,12 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                                 payload = stream.read(size)
                                 assert len(payload) == size
                                 assert kind != 3, payload
+                                if kind == 2:
+                                    saw_ready = True
+                                if kind == 34 and payload == b'\x01':
+                                    assert saw_ready, 'screen lock arrived before Ready'
+                                    locked = True
+                                    break
                                 if kind == 4:
                                     assert payload[21] & 7 == 7, 'first picture must be a full frame'
                                     tiles = zlib.decompressobj().decompress(payload[22:])
@@ -188,7 +201,10 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                                     break
                             else:
                                 raise AssertionError('no desktop frame through the hub/service')
-                        print('PASS bundled hub -> service -> desktop capture over QUIC')
+                        if locked:
+                            print('PASS bundled hub -> service -> desktop worker over QUIC (screen locked; frame withheld)')
+                        else:
+                            print('PASS bundled hub -> service -> desktop capture over QUIC')
                     # Rotating the host password clears paired.json and requires login_host with the new password.
                     assert ipc({'cmd': 'set_password', 'password': 'rotated-pw'}).get('ok') is True
                     refused = ask({'cmd': 'apps', 'id': host}, expect_error=True)
