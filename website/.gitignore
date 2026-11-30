@@ -1,2 +1,4 @@
 dist/
 .wrangler/
+node_modules/
+.cloudflare/
