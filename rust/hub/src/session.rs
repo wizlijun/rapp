@@ -143,7 +143,7 @@ impl Hub {
         self.log_opened(sid, id, app, path, reconnect, false);
         self.emit(json!({"event":"opened","sid":sid,"id":id,"app":app,"path":path,"port":port,"token":token}), req)
             .await;
-        tokio::spawn(self.clone().run_embedded(sid, listener, stream, host, app.to_string(), Instant::now(), rx));
+        tokio::spawn(self.clone().run_embedded(sid, listener, stream, host, path, app.to_string(), Instant::now(), rx));
         Ok(())
     }
 
@@ -154,6 +154,7 @@ impl Hub {
         listener: TcpListener,
         mut stream: Pipe,
         host: Host,
+        path: &'static str,
         app: String,
         since: Instant,
         mut rx: tokio::sync::mpsc::UnboundedReceiver<String>,
@@ -187,7 +188,10 @@ impl Hub {
                 let _ = tcp.set_nodelay(true);
                 let side = self.accept_sides(listener, host, app);
                 let reason = tokio::select! {
-                    r = splice(&mut tcp, &mut stream) => splice_end(&r),
+                    r = splice(&mut tcp, &mut stream) => {
+                        self.splice_ended(&id, path, &r);
+                        splice_end(&r)
+                    }
                     _ = async { while rx.recv().await.is_some() {} } => self.take_why(sid),
                     _ = &mut killed => "quit".to_string(),
                 };
@@ -341,6 +345,19 @@ impl Hub {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         true
+    }
+}
+
+impl Hub {
+    /// An embedded session's splice to `id`, which went `path`, ended by itself with `r` (not closed
+    /// by the GUI or the hub): A closing the direct connection for a password change is `kicked`; a
+    /// relayed stream that just ended has A asked once (`recheck`).
+    fn splice_ended(self: &Arc<Self>, id: &str, path: &str, r: &std::io::Result<()>) {
+        match r {
+            Err(e) if rapp_conn::kicked_by_password(e) => self.kicked(id),
+            _ if path == "relay" => self.recheck(id),
+            _ => {}
+        }
     }
 }
 

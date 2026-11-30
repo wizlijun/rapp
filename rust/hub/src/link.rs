@@ -36,6 +36,9 @@ const REPLY_WAIT: Duration = Duration::from_secs(20);
 const OPEN_TERM_WAIT: Duration = Duration::from_secs(45);
 /// The relay lookup of a connect: a hung relay must not hang the connect.
 const RELAY_WAIT: Duration = Duration::from_secs(5);
+/// After a relayed stream to a host ended, the host is asked at once (`Hub::recheck`) at most this
+/// often, and the ask is given up after it.
+const RECHECK_GAP: Duration = Duration::from_secs(10);
 
 tokio::task_local! {
     /// Set around presence probes: they must leave hub.log alone (no `route`, no `reconnecting`).
@@ -247,8 +250,15 @@ fn is_refusal(e: &anyhow::Error) -> bool {
 }
 
 /// A's refusal of a hello for its password: the user must type it, and no old way gets around that.
+/// `password changed` is A closing a direct connection for that (`Hub::kicked`), never a hello's answer.
 fn wants_password(e: &anyhow::Error) -> bool {
-    matches!(e.to_string().as_str(), "password required" | "bad password")
+    matches!(e.to_string().as_str(), "password required" | "bad password" | rapp_conn::PASSWORD_CHANGED)
+}
+
+/// Whether `e` (a read or write on a stream to a host) is A closing the direct connection because its
+/// password changed.
+pub(crate) fn kicked(e: &anyhow::Error) -> bool {
+    e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(rapp_conn::kicked_by_password)
 }
 
 /// Whether a failed `rapp/2` connect is the answer, without falling back to `rapp/1`: always for a
@@ -495,6 +505,7 @@ impl Hub {
         if host.forced_relay() {
             return self.establish_forced(host).await;
         }
+        let since = self.generation(&host.id);
         // Read on every connect: the user may have set a key since the last one.
         let key = rapp_conn::settings::load(&self.at_home().0).key.map(Arc::new);
         // The relay lookup (its `connect` also tells A somebody is coming, and may name more addresses)
@@ -541,7 +552,8 @@ impl Hub {
                     // restarting host (no reply, reset) is not a refusal and keeps being probed. A host
                     // that is not settled may still take its password below, unless A asked for its
                     // password: only the user can answer that.
-                    if quiet() && is_refusal(&e) {
+                    // A login since this connect started answered it already.
+                    if quiet() && is_refusal(&e) && self.generation(&host.id) == since {
                         self.probe_halt.lock().unwrap().insert(host.id.clone());
                     }
                     return Err(e);
@@ -579,6 +591,7 @@ impl Hub {
         key: Option<Arc<Key>>,
         password: Option<&str>,
     ) -> Result<Option<(Link, Accepted)>> {
+        let since = self.generation(&host.id);
         let dialer = self.dialer(key, password);
         let mut attempts = tokio::task::JoinSet::new();
         for a in addrs {
@@ -598,7 +611,7 @@ impl Hub {
                 Ok((conn, accepted, sock)) => {
                     let path = direct_path(&sock);
                     self.route(&host.id, path, Some(&addr), Ok(()));
-                    self.heard(&host.id, None);
+                    self.heard(&host.id, since, None);
                     self.remember_fp(host, &accepted).await;
                     return Ok(Some((Link::Quic { conn, path }, accepted)));
                 }
@@ -608,7 +621,7 @@ impl Hub {
                         self.route(&host.id, direct_path(&sock), Some(&addr), Err(format!("{e:#}")));
                     }
                     if !unreachable {
-                        self.heard(&host.id, Some(&e));
+                        self.heard(&host.id, since, Some(&e));
                         refused.get_or_insert(e);
                     }
                 }
@@ -741,6 +754,7 @@ impl Hub {
         op: &Op,
         password: Option<&str>,
     ) -> Result<(Pipe, Value, Accepted)> {
+        let since = self.generation(&host.id);
         let known = self.hosts.get(&host.id).map_or(host.fp, |h| h.fp);
         let stream = relay.relay_to(&host.id).await?;
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of this first read.
@@ -756,24 +770,83 @@ impl Hub {
         };
         let welcomed = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply")).and_then(|r| r);
         if let Err(e) = &welcomed {
-            self.heard(&host.id, Some(e));
+            self.heard(&host.id, since, Some(e));
         }
         let (r, accepted) = welcomed?;
-        self.heard(&host.id, None);
+        self.heard(&host.id, since, None);
         self.remember_fp(host, &accepted).await;
         Ok((pipe, r, accepted))
     }
 
-    /// What a hello to `id` came to: a welcome (`None`) clears the host's 「需要密码」; A asking for
-    /// its password (`password required`, `bad password`) sets it. Other failures say nothing about
-    /// the password and leave it as it was.
-    fn heard(&self, id: &str, refused: Option<&anyhow::Error>) {
-        let mut need = self.needs_password.lock().unwrap();
-        match refused {
-            None => drop(need.remove(id)),
-            Some(e) if wants_password(e) => drop(need.insert(id.to_string(), e.to_string())),
-            Some(_) => {}
+    /// `id`'s login generation: a hello takes it at its start, for `heard`.
+    fn generation(&self, id: &str) -> u64 {
+        self.refusals.lock().unwrap().generation(id)
+    }
+
+    /// What a hello to `id`, started at generation `since`, came to: a welcome (`None`) clears the
+    /// host's 「需要密码」; A asking for its password (`password required`, `bad password`) sets it,
+    /// unless a login got in after the hello started. Other failures say nothing about the password
+    /// and leave it as it was. A change is reported by presence at once.
+    fn heard(&self, id: &str, since: u64, refused: Option<&anyhow::Error>) {
+        let changed = {
+            let mut r = self.refusals.lock().unwrap();
+            match refused {
+                None => r.heard(id, since, None),
+                Some(e) if wants_password(e) => r.heard(id, since, Some(&e.to_string())),
+                Some(_) => false,
+            }
+        };
+        if changed {
+            self.presence_now(id);
         }
+    }
+
+    /// A closed `id`'s direct connection because its password changed (seen on a stream on it): the
+    /// host needs its password, `password changed`, reported by presence at once.
+    pub(crate) fn kicked(&self, id: &str) {
+        if self.hosts.get(id).is_none() {
+            return;
+        }
+        if self.refusals.lock().unwrap().kicked(id, rapp_conn::PASSWORD_CHANGED) {
+            self.presence_now(id);
+        }
+    }
+
+    /// A watch's stream to `id` that went `path` ended with `e`. A direct connection A closed for a
+    /// password change is `kicked`; a relayed stream that ended says nothing (A just cuts those), so A
+    /// is asked once (`recheck`).
+    pub(crate) fn stream_ended(self: &Arc<Self>, id: &str, path: &str, e: &anyhow::Error) {
+        if kicked(e) {
+            self.kicked(id);
+        } else if path == "relay" {
+            self.recheck(id);
+        }
+    }
+
+    /// One relayed `ping` hello to `id` now, so a password change on A that cut the stream is heard
+    /// (`heard`) without waiting for the next request. At most one per host per `RECHECK_GAP`, none
+    /// while the app is in the background; a welcome or any other failure changes nothing.
+    pub(crate) fn recheck(self: &Arc<Self>, id: &str) {
+        if self.paused() {
+            return;
+        }
+        let Some(host) = self.hosts.get(id) else { return };
+        {
+            let now = Instant::now();
+            let mut last = self.rechecked.lock().unwrap();
+            if last.get(id).is_some_and(|t| now.duration_since(*t) < RECHECK_GAP) {
+                return;
+            }
+            last.insert(id.to_string(), now);
+        }
+        let hub = self.clone();
+        tokio::spawn(async move {
+            let ask = async {
+                let Some((relay, key)) = hub.relay().await? else { return Ok(()) };
+                hub.relay_hello(&relay, &key, &host, &Op::Ping, legacy_password(&host)).await.map(drop)
+            };
+            let _ = tokio::time::timeout(RECHECK_GAP, QUIET.scope(true, hub.unless_quiet(ask))).await;
+        });
     }
 
     /// `login_host`: a hello with the password the user typed to a saved host, on its saved LAN
@@ -801,8 +874,11 @@ impl Hub {
             }
         }
         self.probe_halt.lock().unwrap().remove(id);
-        self.heard(id, None);
+        // Hellos sent before this one no longer count: their refusal cannot come back.
+        self.refusals.lock().unwrap().logged_in(id);
         self.uncache(id);
+        // Presence says it is back now, not at its next round.
+        self.presence_now(id);
         Ok(json!({"event":"logged_in","id":id,"name":host.name}))
     }
 
@@ -810,8 +886,10 @@ impl Hub {
         let ev = json!({"event":"host_added","id":host.id,"name":host.name});
         self.hosts.upsert(host.clone())?;
         self.forget(&host.id);
-        // Added: A let this device in, whatever it asked before.
-        self.heard(&host.id, None);
+        // Added: A let this device in, whatever it asked before, or a hello sent before.
+        if self.refusals.lock().unwrap().logged_in(&host.id) {
+            self.presence_now(&host.id);
+        }
         Ok(ev)
     }
 
@@ -980,7 +1058,7 @@ impl Hub {
     }
 
     async fn probe_now(&self, host: &Host) -> Result<()> {
-        if let Some(e) = self.needs_password.lock().unwrap().get(&host.id).cloned() {
+        if let Some(e) = self.refusals.lock().unwrap().get(&host.id).cloned() {
             return Err(anyhow!(e));
         }
         let cached = self.links.lock().unwrap().get(&host.id).cloned();

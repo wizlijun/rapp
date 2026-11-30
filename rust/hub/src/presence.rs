@@ -2,8 +2,10 @@
 //! Quiet by design: no `route`/`reconnecting` lines, and hub.log gets one `presence` line only when
 //! a host's state changes. A host whose probe fails on auth (bad password) is left alone, shown
 //! offline, until the user acts on it, so probes never pile up `auth_fail` lines on A. A host whose
-//! A asked for its password on any hello (`Hub::needs_password`) is reported offline with that
-//! answer, without asking, until a hello gets in (`login_host`). A host that
+//! A asked for its password on any hello (`Hub::refusals`), or whose direct connection A closed for a
+//! password change, is reported offline with that answer, without asking, until a hello gets in
+//! (`login_host`); such a refusal, and its end, are reported at once (`Hub::presence_now`), not at
+//! the next round. A host that
 //! does not answer, or has no saved address, is offline, not a halt, so it is seen when it comes back.
 //! A does not log pings either. A host reached through the relay is probed with the relay's `connect`
 //! (online iff it answers ok), never with a relayed stream. The relay counts `unknown id` against
@@ -16,9 +18,10 @@ use crate::{load, terms};
 use crate::Hub;
 use rapp_net::log::Lvl;
 use serde_json::json;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::time::{interval, MissedTickBehavior};
 
 /// Online = A answered, or an older A said "unknown op" (it is there, it just predates `ping`).
@@ -26,6 +29,33 @@ pub(crate) fn online<T>(r: &anyhow::Result<T>) -> bool {
     match r {
         Ok(_) => true,
         Err(e) => e.to_string() == "unknown op",
+    }
+}
+
+/// Hosts to report at once, out of the round: a refusal heard or cleared, a connection A closed for
+/// its password (`Hub::presence_now`). One pending entry per host however often it is asked for.
+#[derive(Default)]
+pub(crate) struct Now {
+    ids: Mutex<HashSet<String>>,
+    wake: Notify,
+}
+
+impl Now {
+    pub(crate) fn ask(&self, id: &str) {
+        self.ids.lock().unwrap().insert(id.to_string());
+        self.wake.notify_one();
+    }
+
+    fn take(&self) -> HashSet<String> {
+        std::mem::take(&mut *self.ids.lock().unwrap())
+    }
+}
+
+impl Hub {
+    /// Presence reports `id` now rather than at its next round (when presence runs at all). The
+    /// report is the round's own, so it keeps the round's log line and watches in step.
+    pub(crate) fn presence_now(&self, id: &str) {
+        self.presence_now.ask(id);
     }
 }
 
@@ -37,19 +67,27 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
     let mut pause = hub.pause_watch();
     loop {
         // The network changed (`Hub::rebind`), or a quiet pause ended: a round now, and the next one
-        // `every` after it.
-        tokio::select! {
-            _ = tick.tick() => {}
-            _ = wake.changed() => tick.reset(),
-            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => tick.reset(),
-        }
+        // `every` after it. A host asked for out of the round (`Hub::presence_now`): that host now, and
+        // the round as it was.
+        let only = tokio::select! {
+            _ = tick.tick() => None,
+            _ = wake.changed() => { tick.reset(); None }
+            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => { tick.reset(); None }
+            _ = hub.presence_now.wake.notified() => Some(hub.presence_now.take()),
+        };
         if hub.paused() {
+            // The resume starts a round, which reports every host.
             continue;
         }
-        let hosts = hub.hosts.all();
-        terms::stop_gone(&hub, &hosts);
-        crate::labels::stop_gone(&hub, &hosts);
-        load::stop_gone(&hub, &hosts).await;
+        let mut hosts = hub.hosts.all();
+        match &only {
+            None => {
+                terms::stop_gone(&hub, &hosts);
+                crate::labels::stop_gone(&hub, &hosts);
+                load::stop_gone(&hub, &hosts).await;
+            }
+            Some(ids) => hosts.retain(|h| ids.contains(&h.id)),
+        }
         for host in hosts {
             // Paused in the middle of the round: the rest wait for the round the resume starts, and the
             // host being probed is not reported (its probe was given up, which says nothing about it).
