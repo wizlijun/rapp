@@ -173,6 +173,29 @@ void main() {
     expect(s.layoutZoom, isFalse);
   });
 
+  testKeys('ctrl-alt-shift-enter toggles zoom on linux', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final s = await state(tester);
+    expect(s.layoutZoom, isFalse);
+    expect(await chord(tester, s, _pc, PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter), (true, true));
+    expect(s.layoutZoom, isTrue);
+    // Mac chord does nothing on Linux.
+    expect(await chord(tester, s, _mac, PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter), (false, false));
+    expect(s.layoutZoom, isTrue);
+    // Held chord toggles once on Linux too; repeats are consumed.
+    for (final m in _pc) {
+      await tester.sendKeyDownEvent(m);
+    }
+    const enter = (PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter);
+    expect(layoutShortcut(KeyDownEvent(physicalKey: enter.$1, logicalKey: enter.$2, timeStamp: Duration.zero), s), isTrue);
+    expect(layoutShortcut(KeyRepeatEvent(physicalKey: enter.$1, logicalKey: enter.$2, timeStamp: Duration.zero), s), isTrue);
+    expect(layoutShortcut(KeyUpEvent(physicalKey: enter.$1, logicalKey: enter.$2, timeStamp: Duration.zero), s), isTrue);
+    for (final m in _pc.reversed) {
+      await tester.sendKeyUpEvent(m);
+    }
+    expect(s.layoutZoom, isFalse);
+  });
+
   testKeys('keys do nothing without a layout', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final s = await state(tester, layout: false);
