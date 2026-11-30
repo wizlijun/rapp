@@ -5,12 +5,13 @@ import 'layout_model.dart';
 
 /// A draggable divider. [path] is the 0=a / 1=b path from the root to the Split,
 /// the same one `Layout.setRatio` takes. [span] is the visible gap strip;
-/// [hit] is the touch target, 4 px each side of the divider's centre line.
+/// [hit] is the touch target, 4 px each side of the divider's centre line. [box] is the whole split's rect: the
+/// ratio is the centre line's place along it.
 class LayoutDivider {
-  const LayoutDivider(this.path, this.dir, this.hit, this.span);
+  const LayoutDivider(this.path, this.dir, this.hit, this.span, this.box);
   final List<int> path;
   final SplitDir dir;
-  final Rect hit, span;
+  final Rect hit, span, box;
 }
 
 const _hitHalf = 4.0;
@@ -51,7 +52,7 @@ void _walk(LayoutNode node, Rect r, double gap, List<int> path, void Function(in
         span = Rect.fromLTRB(r.left, y - h, r.right, y + h);
         hit = Rect.fromLTRB(r.left, y - _hitHalf, r.right, y + _hitHalf);
       }
-      onDivider?.call(LayoutDivider(path, node.dir, hit, span));
+      onDivider?.call(LayoutDivider(path, node.dir, hit, span, r));
       _walk(node.a, a, gap, [...path, 0], onCell, onDivider);
       _walk(node.b, b, gap, [...path, 1], onCell, onDivider);
   }

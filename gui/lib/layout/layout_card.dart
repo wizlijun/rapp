@@ -1,20 +1,19 @@
 // A layout as the session dropdown lists it (design §6.10): the one session card frame ([SessionCard]) with the
-// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it.
+// layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. Its ⋯, a right-click and a
+// long-press open the session cards' label menu (D11: 「改标题和备注…」, 「还原」 once it is named), with 「复制一份」
+// and 「删除」 after.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../labels.dart';
+import '../ui/controls.dart' show RappButton;
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 import '../ui/session_block.dart';
 import '../ui/tokens.dart';
 import 'layout_geometry.dart';
 import 'layout_model.dart';
-
-/// [l]'s title: the one the user gave, else the rule-made one (D22) for the [index]-th layout.
-String layoutTitle(MainState state, Layout l, int index) => l.title.isNotEmpty
-    ? l.title
-    : autoName(l, dirOf: (r) => state.projectsOf(r.key).firstOrNull?.name ?? '', index: index);
 
 /// 「k 格 · 设备名…」: the cell count, then the devices of its sessions in cell order, … after two.
 String layoutSecondLine(MainState state, Layout l) {
@@ -39,11 +38,42 @@ class LayoutCard extends StatelessWidget {
   /// What a tap does besides loading it (the dropdown closes itself).
   final VoidCallback? onTap;
 
+  /// The label menu: the session cards' own (D11), the layout's label in place of a session's.
+  LabelEdit get _labels {
+    final named = layout.title.isNotEmpty || layout.note.isNotEmpty;
+    return LabelEdit(
+      label: named ? SessionLabel(title: layout.title, note: layout.note) : null,
+      defaultTitle: state.layoutAutoName(layout, index),
+      save: (title, note) async => state.renameLayout(layout.id, title, note),
+      reset: () async => state.renameLayout(layout.id, '', ''),
+      say: state.say,
+    );
+  }
+
+  /// 复制一份 and 删除, after the label's items.
+  List<LabelMenuExtra> _extras(BuildContext context, String title) => [
+        LabelMenuExtra(
+          key: const Key('layout-copy'),
+          label: '复制一份',
+          onPick: () async => state.copyLayout(layout.id),
+        ),
+        LabelMenuExtra(
+          key: const Key('layout-delete'),
+          label: '删除',
+          onPick: () async {
+            final yes =
+                await showDialog<bool>(context: context, builder: (_) => DeleteLayoutDialog(name: title)) == true;
+            if (yes) state.deleteLayout(layout.id);
+          },
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final title = layoutTitle(state, layout, index);
+    final title = state.layoutName(layout, index);
     final second = layoutSecondLine(state, layout);
+    final labels = _labels, extras = _extras(context, title);
     return SessionCard(
       frameKey: Key('frame-layout-${layout.id}'),
       lamp: Lamp.idle,
@@ -60,8 +90,70 @@ class LayoutCard extends StatelessWidget {
         state.loadLayout(layout.id);
         onTap?.call();
       },
+      // Right-click and long-press open the same menu as ⋯.
+      labels: labels,
+      menuExtras: extras,
+      trailing: Semantics(
+        button: true,
+        label: '布局 $title 的菜单',
+        child: GestureDetector(
+          key: Key('layout-more-${layout.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) => showLabelMenu(context, d.globalPosition, labels, extras: extras),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            child: ExcludeSemantics(child: Text('⋯', style: TextStyle(color: t.muted))),
+          ),
+        ),
+      ),
     );
   }
+}
+
+/// 「删除布局「<名字>」？」: its sessions stay open. The focus starts on 取消, so Return keeps the layout.
+class DeleteLayoutDialog extends StatefulWidget {
+  const DeleteLayoutDialog({super.key, required this.name});
+  final String name;
+
+  @override
+  State<DeleteLayoutDialog> createState() => _DeleteLayoutDialogState();
+}
+
+class _DeleteLayoutDialogState extends State<DeleteLayoutDialog> {
+  final _cancel = FocusNode(debugLabel: 'layout-delete-cancel');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _cancel.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _cancel.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text('删除布局「${widget.name}」？'),
+        content: const Text('里面的会话不会关掉'),
+        actions: [
+          RappButton.quiet(
+            key: const Key('layout-delete-cancel'),
+            label: '取消',
+            focusNode: _cancel,
+            onPressed: () => Navigator.pop(context, false),
+          ),
+          RappButton.danger(
+            key: const Key('layout-delete-ok'),
+            label: '删除',
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      );
 }
 
 /// The layout's grid in small: each cell where it is; a cell with a session is filled.

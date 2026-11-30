@@ -34,6 +34,26 @@ void main() {
     expect(PanesDoc.load(tmp.path).layouts, isEmpty);
   });
 
+  test('a corrupt file is kept as panes.json.bad before anything is saved over it', () async {
+    File('${tmp.path}/panes.json').writeAsStringSync('{not json');
+    final d = PanesDoc.load(tmp.path);
+    expect(File('${tmp.path}/panes.json.bad').readAsStringSync(), '{not json');
+    await d.save(tmp.path);
+    expect(File('${tmp.path}/panes.json.bad').readAsStringSync(), '{not json');
+    // Not a map either.
+    File('${tmp.path}/panes.json').writeAsStringSync('[1,2]');
+    PanesDoc.load(tmp.path);
+    expect(File('${tmp.path}/panes.json.bad').readAsStringSync(), '[1,2]');
+    // A good file and a missing one are left alone.
+    File('${tmp.path}/panes.json.bad').deleteSync();
+    await doc([lay('aaaa', 1)]).save(tmp.path);
+    PanesDoc.load(tmp.path);
+    expect(File('${tmp.path}/panes.json.bad').existsSync(), isFalse);
+    File('${tmp.path}/panes.json').deleteSync();
+    PanesDoc.load(tmp.path);
+    expect(File('${tmp.path}/panes.json.bad').existsSync(), isFalse);
+  });
+
   test('save then load round-trips', () async {
     final l = lay('aaaa', 3).place(1, r('d', 'b'), 4);
     await doc([l], gone: {'zzzz': 9}).save(tmp.path);
