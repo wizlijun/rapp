@@ -15,6 +15,7 @@ import 'embed/worker_session_port.dart';
 import 'embed/session_link.dart';
 import 'embed/linux_session_host.dart';
 import 'hub_client.dart';
+import 'loopback_http.dart';
 import 'platform_caps.dart';
 import 'update.dart';
 import 'pages/local_section.dart';
@@ -69,6 +70,7 @@ import 'ui/controls.dart';
 }
 
 Future<void> main(List<String> args) async {
+  HttpOverrides.global = LoopbackDirectHttpOverrides();
   if (Platform.isIOS) return mainIos();
   if (Platform.isAndroid) return mainAndroid();
   WidgetsFlutterBinding.ensureInitialized();
