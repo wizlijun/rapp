@@ -2038,8 +2038,17 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 1. 「终端 app」里出现 Ghostty（装了 1.4 才有；1.3 不出现）。
 - [ ] 2. 选 Ghostty，新建：Ghostty 开一个窗口，主控台直接是它。
 - [ ] 3. ⌘T：在同一个 Ghostty 窗口开标签页。
-- [ ] 4. 「在被控端打开」：Ghostty 那个标签页到最前。
+- [ ] 4. 「在被控端打开」：Ghostty 那个标签页到最前；窗口最小化时也能调回来。
 - [ ] 5. 第一次控制 Ghostty：Mac 上立刻弹授权，主控台提示去 Mac 上点；拒绝后提示去「系统设置 › 隐私与安全性 › 自动化」。
 - [ ] 6. 重启被控端后恢复：多个终端开成 Ghostty 标签页，没有重复。
 - [ ] 7. Terminal 照旧：新建、⌘T、front、授权都不变。
 - [ ] 8. 「在被控端打开」/新建 后 Ghostty 成为最前面的 app（后台调用 activate 时 macOS 可能不交焦点；2026-11-30 本机冒烟时从后台 serve 调，标签页切对了，但 Ghostty 的 `frontmost` 一直是 false）。
+- [ ] 9. Ghostty 没在跑时新建：只出现 rApp 的一个窗口，而且看得见（不是隐藏启动）。
+
+### Ghostty 后续
+
+- 本机「在被控端打开」授权/拒绝提示里写「终端」或「Ghostty」，没装 Ghostty 的 Mac 上可以只写「终端」。
+- 命令行 `rapp term restore` 不带 app，总是恢复到 Terminal（iTerm 一样，早就如此）。
+- 拒绝授权后 Ghostty 留在后台运行、没有窗口（无害）。
+- GHOSTTY_FRONT 不取消最小化（Terminal 的会）——实机 4 不过就补。
+- 如果实机 8 不过：开好后 `open -b com.mitchellh.ghostty` 把它带到最前（只在已有可见窗口时，免得多开一个）。
