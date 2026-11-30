@@ -1,0 +1,322 @@
+//! `rapp-daemon agent`: what a LaunchAgent does in one session, by uid.
+//!
+//! - root (the login-window "hand"): registers with the daemon and starts `rapp-host` on request.
+//! - the owner: becomes `rapp-service`.
+//! - anyone else: exits.
+
+use crate::owner::Owner;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Hand,
+    Service,
+    Other,
+}
+
+pub fn role(uid: u32, owner: Option<&Owner>) -> Role {
+    if uid == 0 {
+        Role::Hand
+    } else if owner.is_some_and(|o| o.uid == uid) {
+        Role::Service
+    } else {
+        Role::Other
+    }
+}
+
+#[cfg(unix)]
+pub use hand_impl::{hand, hand_with, HandOpts};
+
+#[cfg(unix)]
+mod hand_impl {
+    use crate::fdpass::send_fds;
+    use crate::paths::{BACKOFF_FIRST, BACKOFF_MAX, SPAWN_HOST_CONCURRENCY};
+    use crate::proto::{encode_line, Request};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+    use std::path::Path;
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::Interest;
+    use tokio::net::UnixStream;
+    use tokio::process::Command;
+    use tokio::sync::oneshot;
+    use tokio::task::JoinSet;
+
+    const MAX_LINE: usize = 1024 * 1024;
+
+    #[derive(Debug, Clone, Copy)]
+    pub struct HandOpts {
+        pub backoff_first: Duration,
+        pub backoff_max: Duration,
+        /// SIGTERM to SIGKILL.
+        pub kill_grace: Duration,
+    }
+
+    impl HandOpts {
+        pub fn production() -> Self {
+            HandOpts {
+                backoff_first: BACKOFF_FIRST,
+                backoff_max: BACKOFF_MAX,
+                kill_grace: Duration::from_secs(2),
+            }
+        }
+    }
+
+    /// Never returns on its own: connect, serve, and on loss kill every child, then reconnect.
+    pub async fn hand(sock: &Path, host_exe: &Path) -> anyhow::Result<()> {
+        hand_with(sock, host_exe, HandOpts::production()).await
+    }
+
+    pub async fn hand_with(sock: &Path, host_exe: &Path, opts: HandOpts) -> anyhow::Result<()> {
+        let mut delay = opts.backoff_first;
+        loop {
+            match UnixStream::connect(sock).await {
+                Ok(s) => match session(s, host_exe, &opts).await {
+                    Ok(true) => delay = opts.backoff_first,
+                    Ok(false) => {}
+                    Err(e) => eprintln!("rapp-daemon hand: {e:#}"),
+                },
+                Err(e) => eprintln!("rapp-daemon hand: connect: {e}"),
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(opts.backoff_max);
+        }
+    }
+
+    struct Conn {
+        s: UnixStream,
+        write_lock: tokio::sync::Mutex<()>,
+    }
+
+    impl Conn {
+        async fn send(&self, line: &str, fds: &[RawFd]) -> std::io::Result<()> {
+            let _g = self.write_lock.lock().await;
+            let mut bytes = line.as_bytes();
+            let mut fds = fds;
+            while !bytes.is_empty() {
+                self.s.writable().await?;
+                let r = self.s.try_io(Interest::WRITABLE, || {
+                    if fds.is_empty() {
+                        let n = self.s.try_write(bytes)?;
+                        Ok(n)
+                    } else {
+                        // The fds ride the first sendmsg; send_fds errors on a short write, so
+                        // the fd-carrying message must go whole (it is a few dozen bytes).
+                        send_fds(self.s.as_raw_fd(), bytes, fds)?;
+                        Ok(bytes.len())
+                    }
+                });
+                match r {
+                    Ok(n) => {
+                        bytes = &bytes[n..];
+                        fds = &[];
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(())
+        }
+    }
+
+    type Kills = Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>;
+
+    /// Returns whether registration succeeded. Children are all dead when this returns.
+    async fn session(s: UnixStream, host_exe: &Path, opts: &HandOpts) -> anyhow::Result<bool> {
+        let conn = Arc::new(Conn {
+            s,
+            write_lock: tokio::sync::Mutex::new(()),
+        });
+        conn.send(&encode_line(&Request::RegisterHand), &[]).await?;
+        let kills: Kills = Arc::new(Mutex::new(HashMap::new()));
+        let mut tasks: JoinSet<()> = JoinSet::new();
+        let mut registered = false;
+        let mut buf: Vec<u8> = Vec::new();
+        let res = read_loop(
+            &conn,
+            host_exe,
+            opts,
+            &kills,
+            &mut tasks,
+            &mut registered,
+            &mut buf,
+        )
+        .await;
+        // Connection lost: the daemon has told the requesters `exited null`, so nothing we
+        // started may outlive it.
+        for (_, k) in kills.lock().unwrap().drain() {
+            let _ = k.send(());
+        }
+        while tasks.join_next().await.is_some() {}
+        res.map(|()| registered)
+    }
+
+    async fn read_loop(
+        conn: &Arc<Conn>,
+        host_exe: &Path,
+        opts: &HandOpts,
+        kills: &Kills,
+        tasks: &mut JoinSet<()>,
+        registered: &mut bool,
+        buf: &mut Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let mut chunk = [0u8; 4096];
+        loop {
+            while let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=nl).collect();
+                let v: Value = match serde_json::from_slice(&line) {
+                    Ok(v) => v,
+                    Err(_) => continue,
+                };
+                if !*registered {
+                    anyhow::ensure!(v["ok"] == json!(true), "register refused: {v}");
+                    *registered = true;
+                    eprintln!("rapp-daemon hand: registered");
+                    continue;
+                }
+                if let Some(id) = v["spawn"].as_u64() {
+                    let args: Vec<String> = v["args"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    start(conn, host_exe, opts, kills, tasks, id, args).await?;
+                } else if let Some(id) = v["kill"].as_u64() {
+                    if let Some(k) = kills.lock().unwrap().remove(&id) {
+                        let _ = k.send(());
+                    }
+                }
+            }
+            conn.s.readable().await?;
+            match conn.s.try_read(&mut chunk) {
+                Ok(0) => anyhow::bail!("daemon closed the connection"),
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    anyhow::ensure!(buf.len() <= MAX_LINE, "line too long");
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    fn blocking(fd: &OwnedFd) {
+        // SAFETY: fcntl on an fd we own; clears O_NONBLOCK so the receiver sees a plain pipe.
+        unsafe {
+            let fl = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+            if fl >= 0 {
+                libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, fl & !libc::O_NONBLOCK);
+            }
+        }
+    }
+
+    async fn start(
+        conn: &Arc<Conn>,
+        host_exe: &Path,
+        opts: &HandOpts,
+        kills: &Kills,
+        tasks: &mut JoinSet<()>,
+        id: u64,
+        args: Vec<String>,
+    ) -> anyhow::Result<()> {
+        let fail = |msg: String| encode_line(&json!({"spawned": id, "error": msg}));
+        if kills.lock().unwrap().len() >= SPAWN_HOST_CONCURRENCY {
+            conn.send(&fail("too many".into()), &[]).await?;
+            return Ok(());
+        }
+        let spawned = Command::new(host_exe)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("rapp-daemon hand: spawn {id} failed: {e}");
+                conn.send(&fail(format!("spawn failed: {e}")), &[]).await?;
+                return Ok(());
+            }
+        };
+        let pid = child.id().unwrap_or(0);
+        let fds = (|| -> std::io::Result<[OwnedFd; 3]> {
+            let missing = || std::io::Error::other("missing pipe");
+            Ok([
+                child.stdin.take().ok_or_else(missing)?.into_owned_fd()?,
+                child.stdout.take().ok_or_else(missing)?.into_owned_fd()?,
+                child.stderr.take().ok_or_else(missing)?.into_owned_fd()?,
+            ])
+        })();
+        let fds = match fds {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = child.kill().await;
+                conn.send(&fail(format!("spawn failed: {e}")), &[]).await?;
+                return Ok(());
+            }
+        };
+        fds.iter().for_each(blocking);
+        let raw: Vec<RawFd> = fds.iter().map(|f| f.as_raw_fd()).collect();
+        let sent = conn
+            .send(&encode_line(&json!({"spawned": id, "pid": pid})), &raw)
+            .await;
+        drop(fds); // the daemon holds its own copies now
+        if let Err(e) = sent {
+            let _ = child.kill().await;
+            return Err(e.into());
+        }
+        eprintln!("rapp-daemon hand: spawn {id} pid {pid}");
+        let (ktx, krx) = oneshot::channel();
+        kills.lock().unwrap().insert(id, ktx);
+        let (conn, kills, grace) = (conn.clone(), kills.clone(), opts.kill_grace);
+        tasks.spawn(async move {
+            let status = tokio::select! {
+                s = child.wait() => s,
+                _ = krx => {
+                    // SAFETY: plain signal to our own, not yet reaped, child.
+                    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                    match tokio::time::timeout(grace, child.wait()).await {
+                        Ok(s) => s,
+                        Err(_) => match child.kill().await {
+                            Ok(()) => child.wait().await,
+                            Err(e) => Err(e),
+                        },
+                    }
+                }
+            };
+            kills.lock().unwrap().remove(&id);
+            let code = status.ok().and_then(|s| s.code());
+            eprintln!("rapp-daemon hand: exited {id} code {code:?}");
+            let _ = conn
+                .send(&encode_line(&json!({"exited": id, "code": code})), &[])
+                .await;
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn o(uid: u32) -> Owner {
+        Owner {
+            uid,
+            name: "x".into(),
+        }
+    }
+
+    #[test]
+    fn role_table() {
+        assert_eq!(role(0, Some(&o(501))), Role::Hand);
+        assert_eq!(role(0, None), Role::Hand);
+        assert_eq!(role(501, Some(&o(501))), Role::Service);
+        assert_eq!(role(502, Some(&o(501))), Role::Other);
+        assert_eq!(role(501, None), Role::Other);
+    }
+}

@@ -1,6 +1,7 @@
 //! macOS system service (`rapp-daemon`): a root LaunchDaemon plus a per-session agent.
 //! Pure modules compile and test everywhere; macOS-only syscalls sit behind `cfg(target_os = "macos")`.
 
+pub mod agent;
 pub mod auth;
 #[cfg(target_os = "macos")]
 pub mod console;
