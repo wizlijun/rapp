@@ -39,6 +39,10 @@ pub struct DesktopCapture {
     last_pixels: Option<Pixels>,
 }
 
+fn is_access_denied(err: &str) -> bool {
+    err.contains("0x80070005")
+}
+
 impl DesktopCapture {
     pub fn open(display_id: u32) -> Result<Self, String> {
         Self::open_with_helper(display_id, None)
@@ -48,10 +52,31 @@ impl DesktopCapture {
         display_id: u32,
         helper: Option<Arc<HelperSlot>>,
     ) -> Result<Self, String> {
-        let source = ScreenSource::open(display_id)?;
+        if find_monitor(Some(display_id)).is_none() {
+            return Err(format!("display {display_id} not found"));
+        }
+        // On a locked or secure desktop (e.g. Winlogon/UAC), DXGI `DuplicateOutput` from a user
+        // process always returns `E_ACCESSDENIED (0x80070005)`. Defer opening local DDA so `frame()`
+        // can hand off to `secure-helper` in system mode, or report `screenLocked(true)` cleanly in
+        // user mode and lazily rebuild once unlocked.
+        let source = if lock::is_locked() || lock::is_secure_desktop_not_locked() {
+            None
+        } else {
+            match ScreenSource::open(display_id) {
+                Ok(src) => Some(src),
+                Err(e)
+                    if is_access_denied(&e)
+                        || lock::is_locked()
+                        || lock::is_secure_desktop_not_locked() =>
+                {
+                    None
+                }
+                Err(e) => return Err(e),
+            }
+        };
         Ok(Self {
             display_id,
-            local: LocalDesktopSource::Dda(Some(source)),
+            local: LocalDesktopSource::Dda(source),
             helper,
             helper_capturing: false,
             helper_seq: 0,
@@ -81,15 +106,24 @@ impl DesktopCapture {
     }
 
     fn rebuild(&mut self) -> Result<(), String> {
+        let secure_now = self.wants_helper_frames()
+            || lock::is_locked()
+            || lock::is_secure_desktop_not_locked();
         let LocalDesktopSource::Dda(ref mut slot) = self.local else {
             return Ok(());
         };
         *slot = None;
+        if secure_now {
+            return Ok(());
+        }
         let mut last_err = String::from("monitor unavailable");
         // Plan D Task 5: reopen up to 1 s, 5 tries.
         for attempt in 0..5 {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(200));
+            }
+            if lock::is_locked() || lock::is_secure_desktop_not_locked() {
+                return Ok(());
             }
             match ScreenSource::open(self.display_id) {
                 Ok(src) => {
@@ -97,6 +131,11 @@ impl DesktopCapture {
                     return Ok(());
                 }
                 Err(e) => {
+                    if is_access_denied(&e) {
+                        // Transitioning into a lock/UAC desktop: leave slot empty so the next tick
+                        // switches to helper frames (system mode) or freezes cleanly (user mode).
+                        return Ok(());
+                    }
                     last_err = e;
                 }
             }
@@ -213,34 +252,36 @@ impl Capture for DesktopCapture {
                 if matches!(self.local, LocalDesktopSource::Dda(None)) {
                     self.rebuild()?;
                 }
-                loop {
-                    let LocalDesktopSource::Dda(ref mut slot) = self.local else {
-                        unreachable!()
-                    };
-                    let Some(src) = slot.as_mut() else {
-                        self.rebuild()?;
-                        continue;
-                    };
+                let LocalDesktopSource::Dda(ref mut slot) = self.local else {
+                    unreachable!()
+                };
+                if let Some(src) = slot.as_mut() {
                     match src.next(wait) {
                         Ok(Some(px)) => {
                             self.last_pixels = Some(px.clone());
-                            break true;
+                            true
                         }
-                        Ok(None) => break false,
+                        Ok(None) => false,
                         Err(Lost::Rebuild) => {
                             self.rebuild()?;
                             if let LocalDesktopSource::Dda(Some(ref mut src2)) = self.local {
                                 if let Ok(Some(px)) = src2.next(Duration::from_millis(50)) {
                                     self.last_pixels = Some(px.clone());
-                                    break true;
+                                    true
+                                } else {
+                                    false
                                 }
+                            } else {
+                                false
                             }
-                            break false;
                         }
                         Err(Lost::Gone(reason)) => {
                             return Err(format!("capture stopped: {reason}"));
                         }
                     }
+                } else {
+                    // Still locked or on a secure desktop: wait cleanly without ending the session.
+                    false
                 }
             }
         };
