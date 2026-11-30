@@ -58,7 +58,8 @@ type Told = HashMap<String, Vec<Say>>;
 
 /// The sinks this device knows.
 pub struct Sinks {
-    path: PathBuf,
+    /// None: `load_readonly`, nothing is ever written.
+    path: Option<PathBuf>,
     inner: Mutex<Inner>,
     changed: watch::Sender<u64>,
 }
@@ -67,8 +68,19 @@ impl Sinks {
     /// Reads `<home>/state-sinks.json` (`[{"id","port"}]`). A missing file is no sinks; so is an
     /// unreadable one, and the second value then says why (the next change overwrites it).
     pub fn load(home: &Path) -> (Sinks, Option<String>) {
+        Sinks::load_with(home, false)
+    }
+
+    /// `load` for a reader that must not write the owner's data root (the macOS prelogin
+    /// instance runs as root): the file is read without following a symlink, and changes stay in
+    /// memory only.
+    pub fn load_readonly(home: &Path) -> (Sinks, Option<String>) {
+        Sinks::load_with(home, true)
+    }
+
+    fn load_with(home: &Path, readonly: bool) -> (Sinks, Option<String>) {
         let path = home.join(FILE);
-        let (remote, why) = match std::fs::read(&path) {
+        let (remote, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
             Ok(b) => match serde_json::from_slice::<Vec<Saved>>(&b) {
                 Ok(v) => (v.into_iter().map(|s| (s.id, s.port)).collect(), None),
                 Err(e) => (BTreeMap::new(), Some(e.to_string())),
@@ -77,7 +89,7 @@ impl Sinks {
             Err(e) => (BTreeMap::new(), Some(e.to_string())),
         };
         let inner = Inner { remote, ..Default::default() };
-        (Sinks { path, inner: Mutex::new(inner), changed: watch::channel(0).0 }, why)
+        (Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0 }, why)
     }
 
     /// Sets this device's own sink (None: there is none). True when it changed.
@@ -117,7 +129,9 @@ impl Sinks {
         inner.heard.extend(heard);
         let saved: Vec<Saved> = inner.remote.iter().map(|(id, port)| Saved { id: id.clone(), port: *port }).collect();
         // A failed write keeps the table in memory; the next change writes it again.
-        let _ = rapp_net::config::write_json(&self.path, &saved);
+        if let Some(path) = &self.path {
+            let _ = rapp_net::config::write_json(path, &saved);
+        }
         drop(inner);
         self.bump();
         port.or(was)

@@ -153,9 +153,9 @@ async fn main() {
 /// daemon still keeps prelogin off while the owner has a login session.
 #[cfg(target_os = "macos")]
 async fn say_hello() -> Option<rapp_service::daemon_link::HelloLink> {
-    use rapp_service::daemon_link::{hello, HelloOutcome};
+    use rapp_service::daemon_link::{hello, HelloOutcome, HELLO_REPLY_WAIT};
     use rapp_svc_macos::paths::{sock_path, HELLO_CONNECT_TIMEOUT};
-    match hello(&sock_path(), HELLO_CONNECT_TIMEOUT).await {
+    match hello(&sock_path(), HELLO_CONNECT_TIMEOUT, HELLO_REPLY_WAIT).await {
         HelloOutcome::Ready(link) => Some(link),
         HelloOutcome::Absent => {
             eprintln!("rapp-service: no rapp-daemon to report to; starting on our own");

@@ -51,6 +51,8 @@ impl Prelogin {
         json!({
             "screen_recording": false,
             "accessibility": true,
+            // A "fixed-reason host" tag, not the OS: macOS prelogin answers with it too, so the
+            // GUI shows `error` instead of the macOS permission steps.
             "platform": "windows",
             "applications": false,
             "error": REASON_OCCUPIED,
@@ -126,6 +128,16 @@ pub trait HostSpawner: Send + Sync {
 }
 
 pub type SharedHostSpawner = Arc<dyn HostSpawner>;
+
+/// Calls `spawner.spawn` on a blocking thread: the macOS one waits on the daemon socket and the
+/// Windows one on a named pipe, so neither may hold up a runtime worker. Blocking threads still
+/// carry the runtime handle, which both use to set up their async pipes.
+pub(crate) async fn spawn_host(spawner: &SharedHostSpawner, args: Vec<String>) -> Result<SpawnedHost> {
+    let spawner = spawner.clone();
+    tokio::task::spawn_blocking(move || spawner.spawn(&args))
+        .await
+        .map_err(|e| anyhow::anyhow!("spawn-host task: {e}"))?
+}
 
 /// Windows production spawner using `rapp-svc` `Request::SpawnHost` over `\\.\pipe\rapp-svc`.
 #[cfg(windows)]
@@ -424,11 +436,25 @@ pub fn load_identity(home: &std::path::Path) -> Result<rapp_wire::Identity> {
     rapp_wire::Identity::from_parts(crt, key).with_context(|| format!("load {}", home.join("device.crt").display()))
 }
 
-#[cfg(test)]
+/// The owner's data root (`home`'s parent) and `home` (its `local/`) must be real directories:
+/// the root-run prelogin instance treats a symlink at either as an unreadable data root.
+#[cfg(unix)]
+pub fn check_no_symlinks(home: &std::path::Path) -> Result<()> {
+    use anyhow::{anyhow, bail};
+    let root = home.parent().filter(|p| !p.as_os_str().is_empty());
+    for dir in root.into_iter().chain([home]) {
+        let m = std::fs::symlink_metadata(dir).map_err(|e| anyhow!("stat {}: {e}", dir.display()))?;
+        if m.file_type().is_symlink() {
+            bail!("data root unreadable: {} is a symlink", dir.display());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn prelogin_reads_do_not_follow_symlinks() {
         let d = tempfile::tempdir().unwrap();
@@ -437,10 +463,7 @@ mod tests {
         let elsewhere = d.path().join("elsewhere.json");
         std::fs::write(&elsewhere, r#"{"name":"from-the-link-target","password":"p"}"#).unwrap();
         std::os::unix::fs::symlink(&elsewhere, home.join("service.json")).unwrap();
-        match Config::load_readonly(&home) {
-            Err(_) => {}
-            Ok(cfg) => assert_ne!(cfg.name, "from-the-link-target", "followed the symlink"),
-        }
+        assert!(Config::load_readonly(&home).is_err(), "followed the symlink");
         // A plain file still reads.
         std::fs::remove_file(home.join("service.json")).unwrap();
         std::fs::copy(&elsewhere, home.join("service.json")).unwrap();
@@ -450,7 +473,6 @@ mod tests {
         assert_eq!(Config::load_readonly(&home).unwrap().name, "");
     }
 
-    #[cfg(unix)]
     #[test]
     fn prelogin_identity_does_not_follow_symlinks() {
         let d = tempfile::tempdir().unwrap();

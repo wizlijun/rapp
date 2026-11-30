@@ -28,23 +28,32 @@ pub enum HelloOutcome {
     Refused(String),
 }
 
+/// How long to wait for the daemon's answer once connected: it answers only after prelogin has
+/// stopped, which can take its 2 s SIGTERM grace plus up to 5 s after SIGKILL.
+pub const HELLO_REPLY_WAIT: Duration = Duration::from_secs(10);
+
 /// No socket, nobody listening, or the connection gone before any answer: `Absent` at once.
-/// No answer within `timeout` (connect and reply together): `Absent`, with a line on stderr.
-pub async fn hello(sock: &Path, timeout: Duration) -> HelloOutcome {
-    match tokio::time::timeout(timeout, exchange(sock)).await {
+/// Not connected within `connect`, or connected but no answer within `reply`: `Absent`, with a
+/// line on stderr.
+pub async fn hello(sock: &Path, connect: Duration, reply: Duration) -> HelloOutcome {
+    let s = match tokio::time::timeout(connect, UnixStream::connect(sock)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(_)) => return HelloOutcome::Absent,
+        Err(_) => {
+            eprintln!("rapp-service: could not connect to rapp-daemon within {connect:?}; going on without it");
+            return HelloOutcome::Absent;
+        }
+    };
+    match tokio::time::timeout(reply, exchange(s)).await {
         Ok(out) => out,
         Err(_) => {
-            eprintln!("rapp-service: rapp-daemon did not answer hello within {timeout:?}; going on without it");
+            eprintln!("rapp-service: rapp-daemon did not answer hello within {reply:?}; going on without it");
             HelloOutcome::Absent
         }
     }
 }
 
-async fn exchange(sock: &Path) -> HelloOutcome {
-    let mut s = match UnixStream::connect(sock).await {
-        Ok(s) => s,
-        Err(_) => return HelloOutcome::Absent,
-    };
+async fn exchange(mut s: UnixStream) -> HelloOutcome {
     // A send or read that fails, or EOF before any answer, is "nobody there" too: a connect can
     // race a listener that is just closing and then fail on the first write (EPIPE).
     if s.write_all(encode_line(&Request::Hello).as_bytes()).await.is_err() {
@@ -82,7 +91,7 @@ mod tests {
     async fn hello_absent_socket_is_immediate() {
         let d = tempfile::tempdir().unwrap();
         let t = Instant::now();
-        let out = hello(&d.path().join("none.sock"), Duration::from_secs(2)).await;
+        let out = hello(&d.path().join("none.sock"), Duration::from_secs(2), Duration::from_secs(10)).await;
         assert!(matches!(out, HelloOutcome::Absent));
         assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
     }
@@ -94,7 +103,7 @@ mod tests {
         let p = d.path().join("d.sock");
         drop(std::os::unix::net::UnixListener::bind(&p).unwrap());
         let t = Instant::now();
-        assert!(matches!(hello(&p, Duration::from_secs(2)).await, HelloOutcome::Absent));
+        assert!(matches!(hello(&p, Duration::from_secs(2), Duration::from_secs(10)).await, HelloOutcome::Absent));
         assert!(t.elapsed() < Duration::from_millis(100));
     }
 
@@ -114,7 +123,7 @@ mod tests {
             let mut rest = Vec::new();
             r.read_to_end(&mut rest).await.unwrap();
         });
-        let link = match hello(&p, Duration::from_secs(2)).await {
+        let link = match hello(&p, Duration::from_secs(2), Duration::from_secs(10)).await {
             HelloOutcome::Ready(link) => link,
             HelloOutcome::Absent => panic!("absent"),
             HelloOutcome::Refused(e) => panic!("refused: {e}"),
@@ -135,7 +144,7 @@ mod tests {
             s.write_all(b"{\"ok\":false,\"error\":\"owner only\"}\n").await.unwrap();
             tokio::time::sleep(Duration::from_secs(5)).await;
         });
-        match hello(&p, Duration::from_secs(2)).await {
+        match hello(&p, Duration::from_secs(2), Duration::from_secs(10)).await {
             HelloOutcome::Refused(e) => assert_eq!(e, "owner only"),
             _ => panic!("expected Refused"),
         }
@@ -150,9 +159,37 @@ mod tests {
             let (_s, _) = l.accept().await.unwrap();
             tokio::time::sleep(Duration::from_secs(10)).await;
         });
+        // Connected, then no answer: give up after the reply wait, not the connect timeout.
         let t = Instant::now();
-        assert!(matches!(hello(&p, Duration::from_secs(2)).await, HelloOutcome::Absent));
+        assert!(matches!(hello(&p, Duration::from_secs(1), Duration::from_secs(3)).await, HelloOutcome::Absent));
         let e = t.elapsed();
-        assert!(e >= Duration::from_secs(2) && e < Duration::from_secs(3), "{e:?}");
+        assert!(e >= Duration::from_secs(3) && e < Duration::from_secs(8), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn hello_waits_past_connect_timeout_for_reply() {
+        // The daemon answers only once prelogin is stopped, which can take longer than connecting.
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("d.sock");
+        let l = UnixListener::bind(&p).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            s.write_all(b"{\"ok\":true}\n").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        match hello(&p, Duration::from_secs(1), Duration::from_secs(10)).await {
+            HelloOutcome::Ready(_) => {}
+            HelloOutcome::Absent => panic!("gave up at the connect timeout"),
+            HelloOutcome::Refused(e) => panic!("refused: {e}"),
+        }
+    }
+
+    #[test]
+    fn reply_wait_covers_the_daemon_stopping_prelogin() {
+        // `rapp-daemon` stops prelogin with a 2 s grace, then waits up to KILL_WAIT after SIGKILL.
+        let stop = Duration::from_secs(2) + rapp_svc_macos::prelogin_child::KILL_WAIT;
+        assert!(HELLO_REPLY_WAIT > stop, "{HELLO_REPLY_WAIT:?} <= {stop:?}");
+        assert_eq!(rapp_svc_macos::daemon::DaemonOpts::production().stop_grace, Duration::from_secs(2));
     }
 }

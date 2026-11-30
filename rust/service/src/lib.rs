@@ -413,18 +413,39 @@ impl Service {
         spawner: Option<SharedHostSpawner>,
     ) -> Result<Service> {
         let log = Log::file(&opts.log_dir, LOG_FILE);
+        // On unix this instance is root (macOS system mode) reading the owner's data root: a
+        // symlinked root or `local/` makes it unreadable, like any other read failure below, so
+        // the start fails and the daemon runs no prelogin (design §5.6).
+        #[cfg(unix)]
+        if let Err(e) = prelogin::check_no_symlinks(&opts.home) {
+            log.event(Lvl::Warn, "data_root_unreadable", json!({"err": format!("{e:#}")}));
+            return Err(e);
+        }
         let raw_cfg = Config::load_readonly(&opts.home)?;
         let cfg = prelogin::allowed_config(&raw_cfg);
         let port = cfg.port.unwrap_or(DEFAULT_PORT);
         let identity = Arc::new(prelogin::load_identity(&opts.home)?);
+        // unix: a password login admits the device for this process only; nothing is written to
+        // the owner's data root, and a symlinked `paired.json` is not followed.
+        #[cfg(unix)]
+        let paired = {
+            let (paired, why) = rapp_conn::Paired::load_readonly(&opts.home);
+            if let Some(err) = why {
+                log.event(Lvl::Warn, "paired_error", json!({"err": err}));
+            }
+            paired
+        };
+        #[cfg(not(unix))]
         let paired = rapp_conn::Paired::load(&opts.home).unwrap_or_else(|e| {
             log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
             rapp_conn::Paired::empty(&opts.home)
         });
-        let (shares, _) = shares::Shares::load(&opts.home);
-        let (labels, _) = labels::Labels::load(&opts.home);
-        let (maps, _) = maps::Maps::load(&opts.home, opts.map_ports.0, opts.map_ports.1);
-        let (sinks, _) = sink::Sinks::load(&opts.home);
+        // Read without following links and never saved: prelogin serves none of the requests
+        // that change them.
+        let (shares, _) = shares::Shares::load_readonly(&opts.home);
+        let (labels, _) = labels::Labels::load_readonly(&opts.home);
+        let (maps, _) = maps::Maps::load_readonly(&opts.home, opts.map_ports.0, opts.map_ports.1);
+        let (sinks, _) = sink::Sinks::load_readonly(&opts.home);
 
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
         let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into())
@@ -499,6 +520,7 @@ impl Service {
         } else {
             workers::check(&state, false)
                 .await
+                // "platform":"windows" is the "fixed-reason host" tag, also used by macOS prelogin.
                 .unwrap_or_else(|| json!({"screen_recording": false, "accessibility": true, "platform": "windows", "applications": false}))
         };
         state.set_permissions(checked);

@@ -23,6 +23,8 @@ pub struct Paired {
     broken: AtomicBool,
     /// Bumped by every `clear`: an `add_since` checked against an older one is too late.
     generation: AtomicU64,
+    /// False for `load_readonly`: changes stay in memory, the file is never written.
+    persist: bool,
 }
 
 impl Paired {
@@ -35,18 +37,44 @@ impl Paired {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
         };
-        Ok(Paired { path, list: Mutex::new(list), broken: AtomicBool::new(false), generation: AtomicU64::new(0) })
+        Ok(Paired::new(path, list, false, true))
+    }
+
+    /// For a reader that must not write the owner's data root (the macOS prelogin instance runs
+    /// as root): read without following a symlink (`O_NOFOLLOW` on unix), and keep every later
+    /// `add` / `clear` in memory only, for this process's life. A file that cannot be read is an
+    /// empty list, and the second value says why.
+    pub fn load_readonly(home: &Path) -> (Paired, Option<String>) {
+        let path = home.join("paired.json");
+        let (list, why) = match rapp_net::config::read_nofollow(&path) {
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(list) => (list, None),
+                Err(e) => (Vec::new(), Some(format!("parse {}: {e}", path.display()))),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+            Err(e) => (Vec::new(), Some(format!("read {} (symlinks are not followed): {e}", path.display()))),
+        };
+        (Paired::new(path, list, false, false), why)
+    }
+
+    fn new(path: PathBuf, list: Vec<Entry>, broken: bool, persist: bool) -> Paired {
+        Paired { path, list: Mutex::new(list), broken: AtomicBool::new(broken), generation: AtomicU64::new(0), persist }
+    }
+
+    /// Whether changes are written to `paired.json` (false after `load_readonly`).
+    pub fn persists(&self) -> bool {
+        self.persist
     }
 
     /// No devices, for when the file is unreadable; the next `add` replaces it.
     pub fn empty(home: &Path) -> Paired {
-        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(false), generation: AtomicU64::new(0) }
+        Paired::new(home.join("paired.json"), Vec::new(), false, true)
     }
 
     /// An empty list for a file that exists but cannot be read: `add` refuses to overwrite it
     /// until `clear` replaces it.
     pub fn broken(home: &Path) -> Paired {
-        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(true), generation: AtomicU64::new(0) }
+        Paired::new(home.join("paired.json"), Vec::new(), true, true)
     }
 
     pub fn is_broken(&self) -> bool {
@@ -59,7 +87,9 @@ impl Paired {
         let mut list = self.list.lock().unwrap();
         list.clear();
         self.generation.fetch_add(1, Ordering::SeqCst);
-        rapp_net::config::write_private(&self.path, b"[]")?;
+        if self.persist {
+            rapp_net::config::write_private(&self.path, b"[]")?;
+        }
         self.broken.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -95,7 +125,8 @@ impl Paired {
         self.list.lock().unwrap().iter().map(|e| (e.fp, e.name.clone())).collect()
     }
 
-    /// Adds the device, or updates the name of one already there; writes the file.
+    /// Adds the device, or updates the name of one already there; writes the file (unless
+    /// `load_readonly`).
     pub fn add(&self, fp: &Fp, name: &str) -> Result<()> {
         self.add_inner(fp, name, None).map(|_| ())
     }
@@ -117,7 +148,9 @@ impl Paired {
             Some(e) => e.name = name.to_string(),
             None => next.push(Entry { fp: *fp, name: name.to_string(), since: now_rfc3339() }),
         }
-        rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
+        if self.persist {
+            rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
+        }
         *list = next;
         Ok(true)
     }
@@ -285,6 +318,47 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("paired.json")).unwrap().trim(), "[]");
         assert!(p.add_since(&Fp([2; 32]), "y", p.generation()).unwrap());
         assert!(p.contains(&Fp([2; 32])));
+    }
+
+    #[test]
+    fn readonly_adds_in_memory_and_never_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        Paired::empty(dir.path()).add(&Fp([1; 32]), "old").unwrap();
+        let before = std::fs::read(dir.path().join("paired.json")).unwrap();
+        let (p, why) = Paired::load_readonly(dir.path());
+        assert!(why.is_none() && !p.persists());
+        assert!(p.contains(&Fp([1; 32])));
+        // A planted temporary file must not be written through either.
+        std::fs::write(dir.path().join("paired.tmp"), b"planted").unwrap();
+        assert!(p.add_since(&Fp([2; 32]), "new", p.generation()).unwrap());
+        assert!(p.contains(&Fp([2; 32])));
+        p.clear().unwrap();
+        assert!(!p.contains(&Fp([1; 32])));
+        assert_eq!(std::fs::read(dir.path().join("paired.json")).unwrap(), before);
+        assert_eq!(std::fs::read(dir.path().join("paired.tmp")).unwrap(), b"planted");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn readonly_missing_is_empty_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, why) = Paired::load_readonly(dir.path());
+        assert!(why.is_none());
+        p.add(&Fp([3; 32]), "x").unwrap();
+        assert!(p.contains(&Fp([3; 32])));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn readonly_does_not_follow_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        Paired::empty(elsewhere.path()).add(&Fp([4; 32]), "x").unwrap();
+        std::os::unix::fs::symlink(elsewhere.path().join("paired.json"), dir.path().join("paired.json")).unwrap();
+        let (p, why) = Paired::load_readonly(dir.path());
+        assert!(why.is_some_and(|w| w.contains("symlinks are not followed")));
+        assert!(!p.contains(&Fp([4; 32])));
     }
 
     #[test]

@@ -144,7 +144,8 @@ pub struct Shared {
 
 /// The shares of this device, kept in `local/shares.json` as a JSON array.
 pub struct Shares {
-    path: PathBuf,
+    /// None: `load_readonly`, nothing is ever written.
+    path: Option<PathBuf>,
     /// The table, and whether the file on disk is one `load` could not read (kept until the first write).
     items: Mutex<(Vec<Share>, bool)>,
 }
@@ -154,8 +155,19 @@ impl Shares {
     /// the second field then carries why, so the caller can log it. The file is left as it was
     /// until the first write, which first moves it to `shares.json.bad`.
     pub fn load(home: &Path) -> (Shares, Option<String>) {
+        Shares::load_with(home, false)
+    }
+
+    /// `load` for a reader that must not write the owner's data root (the macOS prelogin
+    /// instance runs as root): the file is read without following a symlink, and changes stay in
+    /// memory only.
+    pub fn load_readonly(home: &Path) -> (Shares, Option<String>) {
+        Shares::load_with(home, true)
+    }
+
+    fn load_with(home: &Path, readonly: bool) -> (Shares, Option<String>) {
         let path = home.join(FILE);
-        let (items, why) = match std::fs::read(&path) {
+        let (items, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
             Ok(b) => match serde_json::from_slice::<Vec<Share>>(&b) {
                 Ok(v) => (v, None),
                 Err(e) => (Vec::new(), Some(e.to_string())),
@@ -164,7 +176,7 @@ impl Shares {
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         let bad = why.is_some();
-        (Shares { path, items: Mutex::new((items, bad)) }, why)
+        (Shares { path: (!readonly).then_some(path), items: Mutex::new((items, bad)) }, why)
     }
 
     /// Sorted by port.
@@ -330,13 +342,15 @@ impl Shares {
     /// Writes `next` and makes it the table. An unreadable file is first kept as `shares.json.bad`
     /// (replacing an older one), so the user's content is not lost.
     fn save(&self, items: &mut (Vec<Share>, bool), next: Vec<Share>) -> Result<()> {
-        if items.1 {
-            match std::fs::rename(&self.path, self.path.with_file_name(BAD)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => items.1 = false,
+        if let Some(path) = &self.path {
+            if items.1 {
+                match std::fs::rename(path, path.with_file_name(BAD)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => items.1 = false,
+                }
             }
+            write_json(path, &next)?;
         }
-        write_json(&self.path, &next)?;
         items.0 = next;
         Ok(())
     }
