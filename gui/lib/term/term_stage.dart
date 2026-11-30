@@ -82,6 +82,8 @@ class TermStage extends StatefulWidget {
     this.frozen = false,
     this.keyboard = 0,
     this.fit,
+    this.asleep = false,
+    this.onWake,
   });
 
   final MainState state;
@@ -97,6 +99,11 @@ class TermStage extends StatefulWidget {
 
   /// Overrides `prefs.termFit` for what this view asks of the window (null: follow the pref). The phone passes false.
   final bool? fit;
+
+  /// A layout cell that is not the focus: the first press only calls [onWake], no selection starts. Wheel and
+  /// hover go through as usual (D16).
+  final bool asleep;
+  final VoidCallback? onWake;
 
   @override
   State<TermStage> createState() => _TermStageState();
@@ -638,7 +645,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
+  int? _wakePointer;
+
   void _onDown(PointerDownEvent e) {
+    if (widget.asleep) {
+      _wakePointer = e.pointer;
+      widget.onWake?.call();
+      return;
+    }
     if (_gateOn) _gateFeed(VoiceGateInput.pointer);
     _takeFocus();
     widget.state.blurPicture();
@@ -695,6 +709,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 
   void _onMove(PointerMoveEvent e) {
+    if (e.pointer == _wakePointer) return;
     if (e.kind == PointerDeviceKind.touch) return _touch.move(e);
     _dragTo(e.localPosition, e.pointer);
   }
@@ -733,6 +748,10 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 
   void _onUp(PointerEvent e) {
+    if (e.pointer == _wakePointer) {
+      _wakePointer = null;
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.up(e);
     _release(e.pointer);
   }

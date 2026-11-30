@@ -33,6 +33,8 @@ class Picture extends StatefulWidget {
     required this.window,
     this.frozen = false,
     this.keyboard = 0,
+    this.asleep = false,
+    this.onWake,
   });
 
   /// Where focus and input go: `state.port`, `state.focusPicture`.
@@ -46,6 +48,11 @@ class Picture extends StatefulWidget {
   /// How far the soft keyboard reaches up over the stage's bottom: a zoomed view can go up over it, and
   /// what it covers is not seen.
   final double keyboard;
+
+  /// A layout cell that is not the focus: the first press only calls [onWake]; nothing of it (down, drag, up)
+  /// reaches A. Wheel and hover go through as usual (D16).
+  final bool asleep;
+  final VoidCallback? onWake;
 
   @override
   State<Picture> createState() => _PictureState();
@@ -131,7 +138,15 @@ class _PictureState extends State<Picture> implements TouchSink {
     widget.state.port?.scroll(_sid, t.win.id, p.dx, p.dy, d.dx, d.dy);
   }
 
+  /// The pointer whose press woke an asleep cell: its move and up are swallowed too, so A never sees a stray up.
+  int? _wakePointer;
+
   void _down(PointerDownEvent e) {
+    if (widget.asleep) {
+      _wakePointer = e.pointer;
+      widget.onWake?.call();
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
     _press(e);
   }
@@ -181,6 +196,7 @@ class _PictureState extends State<Picture> implements TouchSink {
   }
 
   void _move(PointerMoveEvent e) {
+    if (e.pointer == _wakePointer) return;
     if (e.kind == PointerDeviceKind.touch) return _touch.move(e);
     drag(e);
   }
@@ -193,6 +209,10 @@ class _PictureState extends State<Picture> implements TouchSink {
   }
 
   void _up(PointerEvent e) {
+    if (e.pointer == _wakePointer) {
+      _wakePointer = null;
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.up(e);
     release(e.localPosition, e);
   }

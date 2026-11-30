@@ -713,6 +713,9 @@ class MainState extends ChangeNotifier {
     return r == null ? null : _stageRemote(r);
   }
 
+  /// What the stage shows of the record [r] (a layout cell's session needs not be the current one).
+  RemoteSession? remoteOfRecord(SessionRecord r) => _stageRemote(r);
+
   SessionRecord? _recordOfSid(Object sid) {
     for (final r in _records.values) {
       if (r.sid == sid) return r;
@@ -2091,11 +2094,14 @@ class MainState extends ChangeNotifier {
   /// The session rows in order (what the panel and the overview show).
   List<SessionEntry> get entries => List.unmodifiable(_entries);
 
-  SessionEntry? get current {
-    final r = currentRecord;
+  SessionEntry? get current => currentKey == null ? null : entryOfKey(currentKey!);
+
+  /// The row of session [key]: the live record's, else the one the device list has.
+  SessionEntry? entryOfKey(String key) {
+    final r = _records[key];
     if (r != null) return _entryOf(r);
     for (final e in _entries) {
-      if (e.key == currentKey) return e;
+      if (e.key == key) return e;
     }
     return null;
   }
