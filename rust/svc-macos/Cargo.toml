@@ -1,0 +1,16 @@
+[package]
+name = "rapp-svc-macos"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rapp-daemon"
+path = "src/main.rs"
+
+[dependencies]
+rapp-net = { workspace = true }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = { workspace = true }

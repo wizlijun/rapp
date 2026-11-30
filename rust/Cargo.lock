@@ -1987,6 +1987,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapp-svc-macos"
+version = "0.15.94"
+dependencies = [
+ "libc",
+ "rapp-net",
+ "tempfile",
+]
+
+[[package]]
 name = "rapp-svc-windows"
 version = "0.15.94"
 dependencies = [
