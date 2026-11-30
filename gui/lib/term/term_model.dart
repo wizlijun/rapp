@@ -11,6 +11,25 @@ const int historyBatch = 500;
 /// After a failed history read, how long until history is asked for again.
 const Duration historyRetryAfter = Duration(seconds: 3);
 
+/// Reading history (design §5.2): the screen as it was when the user scrolled up from the bottom, so what is in view
+/// does not move while new output arrives.
+class _Reading {
+  _Reading(this.screen, this.wrapped);
+
+  final List<TermLine> screen;
+  final Set<int> wrapped;
+
+  /// Lines moved into history since entering (same generation only): reading history line i is model line i + d.
+  int d = 0;
+
+  /// After a new generation: the old cache from model line [d] on, kept for reading; null while the generation holds.
+  List<TermLine?>? hist;
+  List<bool>? histWrap;
+
+  /// Rows of [hist] one can scroll up: down to its first unknown line (the ones past it are never shown).
+  int histMax = 0;
+}
+
 /// The grid of one terminal pane: the screen, the local scrollback and the scroll position (design H1, H2).
 ///
 /// Row coordinate y: y >= 0 is screen row y; y < 0 is history, -1 being the line right above the screen.
@@ -61,8 +80,22 @@ class TermModel extends ChangeNotifier {
   bool _dropNext = false;
   // A history read failed: none is asked for before this.
   DateTime? _retryAt;
+  _Reading? _reading;
 
+  /// The latest screen (not the frozen one while reading history).
   List<TermLine> get screen => _screen;
+
+  /// Reading history: the view is frozen as it was when scrolled up from the bottom.
+  bool get reading => _reading != null;
+
+  /// Reading history at its top, with nothing more above to fetch.
+  bool get atEarliest {
+    final r = _reading;
+    if (r == null || offset < scrollMax) return false;
+    if (r.hist != null || historyTop) return true;
+    final h = hist;
+    return h != null && _hist.length >= h && (h == 0 || _hist[h - 1] != null);
+  }
 
   /// Screen rows the next row continues.
   Set<int> get wrapped => Set.unmodifiable(_wrapped);
@@ -117,14 +150,23 @@ class TermModel extends ChangeNotifier {
     for (var i = 0; !changed && i < raw.length; i++) {
       changed = raw[i] != oldRaw[i];
     }
-    final wasReading = offset > 0;
+    final r = _reading;
 
     var d = 0;
     final newGen = m.hgen != null && hgen != null && m.hgen != hgen;
-    if (resized) {
+    if (resized || (r != null && !had)) {
+      // A new size, or reading began before any screen (an empty snapshot): back to the latest.
       _clearHistory();
     } else if (newGen) {
-      _clearHistory();
+      // Reading: the old cache stays in view (cut where the reading view's line 0 is) until back at the bottom.
+      if (r != null && r.hist == null) {
+        final from = math.min(r.d, _hist.length);
+        r.hist = _hist.sublist(from);
+        r.histWrap = _histWrap.sublist(from);
+        final n = r.hist!.indexOf(null);
+        r.histMax = n < 0 ? r.hist!.length : n;
+      }
+      _clearHistory(keepView: r != null);
     } else if (had && !alt && !m.alt) {
       final oh = hist, nh = m.hist;
       if (oh == null && nh == null) {
@@ -164,12 +206,21 @@ class TermModel extends ChangeNotifier {
       _histWrap.length = h;
     }
     if (h != null && _hist.length < h) historyTop = false;
-    if (wasReading) {
-      offset = (offset + d).clamp(0, scrollMax).toDouble();
+    if (_reading case final r?) {
+      if (r.hist == null) r.d += d;
       if (changed) newOutput = true;
+      if (alt) offset = 0;
+      offset = offset.clamp(0, scrollMax).toDouble();
+      if (offset == 0) _leave();
+    } else {
+      // Not reading (offset set from outside): the view follows the shift.
+      if (offset > 0) {
+        offset = (offset + d).clamp(0, scrollMax).toDouble();
+        if (changed) newOutput = true;
+      }
+      if (d > 0) onShift?.call(d);
     }
     if (offset == 0) newOutput = false;
-    if (d > 0) onShift?.call(d);
     notifyListeners();
   }
 
@@ -195,11 +246,24 @@ class TermModel extends ChangeNotifier {
     return true;
   }
 
-  void _clearHistory() {
+  /// Back to the latest from reading history: lines moved since entering are passed on to [onShift] (same
+  /// generation only; after a new one the rows read are gone).
+  void _leave() {
+    final r = _reading;
+    if (r == null) return;
+    _reading = null;
+    if (r.hist == null && r.d > 0) onShift?.call(r.d);
+  }
+
+  /// [keepView]: the reading view and the offset stay (it holds the old cache by itself).
+  void _clearHistory({bool keepView = false}) {
     _hist.clear();
     _histWrap.clear();
-    offset = 0;
-    newOutput = false;
+    if (!keepView) {
+      _reading = null;
+      offset = 0;
+      newOutput = false;
+    }
     historyTop = false;
     // A reply still on its way was cut for the old history: drop it.
     if (_inFlight) _dropNext = true;
@@ -263,9 +327,14 @@ class TermModel extends ChangeNotifier {
       if (_clock().isBefore(retry)) return null;
       _retryAt = null;
     }
+    final r = _reading;
+    // After a new generation the reading view holds the old cache: the new history is not in view.
+    if (r != null && r.hist != null) return null;
+    // Reading history line i is model line i + dr.
+    final dr = r?.d ?? 0;
     // An unknown line in view first: from the one nearest the screen, the run of unknown lines.
-    final lo = (offset.floor() - rows).clamp(0, _hist.length);
-    final hi = offset.ceil().clamp(0, _hist.length);
+    final lo = (offset.floor() - rows + dr).clamp(0, _hist.length);
+    final hi = (offset.ceil() + dr).clamp(0, _hist.length);
     for (var i = lo; i < hi; i++) {
       if (_hist[i] != null) continue;
       var n = 0;
@@ -276,39 +345,63 @@ class TermModel extends ChangeNotifier {
       return (before: i, lines: n);
     }
     final h = hist;
-    if (!historyTop && (h == null || _hist.length < h) && _hist.length < offset + rows) {
+    // A screen ahead of the top of the view.
+    if (!historyTop && (h == null || _hist.length < h) && _hist.length < offset + dr + 2 * rows) {
       _inFlight = true;
       return (before: _hist.length, lines: historyBatch);
     }
     return null;
   }
 
-  /// Null for history not fetched yet.
+  /// Null for history not fetched yet. While reading history: the reading view's lines.
   TermLine? lineAt(int y) {
-    if (y >= 0) return y < _screen.length ? _screen[y] : null;
+    final r = _reading;
+    if (y >= 0) {
+      final s = r?.screen ?? _screen;
+      return y < s.length ? s[y] : null;
+    }
     final i = -1 - y;
-    return i < _hist.length ? _hist[i] : null;
+    final old = r?.hist;
+    if (old != null) return i < old.length ? old[i] : null;
+    final j = i + (r?.d ?? 0);
+    return j < _hist.length ? _hist[j] : null;
   }
 
   /// Whether line y + 1 continues line y.
   bool wrappedAt(int y) {
-    if (y >= 0) return _wrapped.contains(y);
+    final r = _reading;
+    if (y >= 0) return (r?.wrapped ?? _wrapped).contains(y);
     final i = -1 - y;
-    return i < _histWrap.length && _histWrap[i];
+    final old = r?.histWrap;
+    if (old != null) return i < old.length && old[i];
+    final j = i + (r?.d ?? 0);
+    return j < _histWrap.length && _histWrap[j];
   }
 
-  /// Rows one can scroll up: `hist`; old devices: the known history, plus 1 until the top.
-  int get scrollMax => hist ?? _hist.length + (historyTop ? 0 : 1);
+  /// Rows one can scroll up: `hist`; old devices: the known history, plus 1 until the top. While reading history:
+  /// less the lines moved in since entering; after a new generation, the old cache down to its first unknown line.
+  int get scrollMax {
+    final r = _reading;
+    if (r != null && r.hist != null) return r.histMax;
+    final all = hist ?? _hist.length + (historyTop ? 0 : 1);
+    return math.max(0, all - (r?.d ?? 0));
+  }
 
   void scrollBy(double rows) {
     offset = (offset + rows).clamp(0, scrollMax).toDouble();
-    if (offset == 0) newOutput = false;
+    if (offset > 0) {
+      _reading ??= _Reading(_screen, _wrapped);
+    } else {
+      newOutput = false;
+      _leave();
+    }
     notifyListeners();
   }
 
   void toBottom() {
     offset = 0;
     newOutput = false;
+    _leave();
     notifyListeners();
   }
 }
