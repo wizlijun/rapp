@@ -2310,3 +2310,16 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.86](https://github.com/wizlijun/rapp/releases/tag/v0.15.86) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.75`–`0.15.86`（共享 `WorkerSessionPort` / `LinuxSessionHost` / `rapp-client-core` 会话库重构与 `dropTextures`、`host says:` 接管提示、LAN 首次启动、`rapp/2` 被控端密码登录与 `0600` `local/paired.json`、改密码断开与 `输入密码` 重连、`rapp-term` Unix/Windows 拆分与 Ghostty 远程授权文案、以及 23 crate 全工作区编译）：修复 Linux 宿主门禁回归——`rust/service/src/workers.rs` 中 `client_only_linux` 绕开 `prelogin_spawner`、`gui/lib/ui/main_state.dart` 补齐 `482f0df1` 遗漏的 Linux `caps.speechWorker` 目标平台守卫、`gui/lib/embed/linux_speech.dart` 惰性求值 `windowManager.isFocused`、`gui/lib/embed/linux_transfer.dart` 修复 Dart 3.14 `unawaited_return_in_try_block` 警告、`gui/analysis_options.yaml` 排除 `android/**`；扩充 `gui/test/embed/linux_session_host_test.dart` 与 `scripts/test-linux-bundle.py`（无条件验证 `rapp/2` 设备密码配对、轮换与 `login_host`，并兼容锁屏时桌面画面按设计不发的 `ScreenLocked(true)` 握手）；全工作区 23 crate `clippy -- -D warnings` 0 警告、`prelogin` 5/5、`device_password` 17/17、`host_session` 71/71、`service` 61/61、`flutter analyze --no-fatal-infos` 0 警告、Flutter 4,897 项测试全部通过。
 - [x] `v0.15.86`（源码 `f944ec01`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对/轮换与锁屏下 Hyprland QUIC 桌面 worker 握手）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.86` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01586-parity.md`。
+
+## 终端（GUI）改名、不锁屏并进桌面卡、按键图标缩小 实机检查（分支 `feat/term-gui-name-nolock`）
+
+- [ ] 1. 设备面板「终端」里，Terminal / iTerm2 / Ghostty 画面应用显示成「终端（GUI）」「iTerm2（GUI）」「Ghostty（GUI）」；文本终端入口仍是「终端」。
+- [ ] 2. 打开一个画面 Terminal：顶栏列表、总览卡片、「打开应用」菜单里都叫「终端（GUI）」；以前收进「常用」的也一样。
+- [ ] 3. 远端 Mac 的「常用」里有桌面（或桌面开着）：卡片中间一行里有「不锁屏」开关，卡片没变高。其他卡片、没有桌面卡的电脑都没有。
+- [ ] 4. 点「不锁屏」字或开关：切换，不会打开桌面；长按显示说明（Mac 多一句合盖）；鼠标悬停也显示。
+- [ ] 5. 不锁屏没保持住时，「不锁屏」三个字是警告色，长按显示「没能保持唤醒，正在重试」。
+- [ ] 6. 手机「设备」页：只有桌面卡片上有开关，设备标题下面不再有单独的卡片。
+- [ ] 7. 快捷区 ⏎ ↑ ↓ ← → 和 ⌫、Tab、PgUp 一样大小，不再显得偏大（iPhone、Mac、Android 各看一眼）。
+
+后续：
+- (a) 本机栏没有桌面卡，所以本机的「不锁屏」在本机总览里改不了了（折起的竖条上仍有「不锁屏开着」标记）；要在本机改，只能从别的设备的桌面卡片上改。用户要的话可以在本机设置页加一个开关。

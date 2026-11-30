@@ -16,11 +16,13 @@ KeyGlyph? keyGlyphOf(String label) => switch (label) {
       _ => null,
     };
 
-/// The glyph's box, in logical pixels.
-const keyGlyphSize = 23.0;
+/// The glyph's box, in logical pixels. 17 puts the arrow's shaft (15 of the 24 grid) at about 10.6 px, the height
+/// of a 14 pt word's capitals and of the 19 pt ⌫ beside it; 23 drew them a size bigger than every other face.
+const keyGlyphSize = 17.0;
 
-/// Line width on the glyph's 24×24 grid (the user picked 「粗线箭头」).
-const keyGlyphStroke = 2.8;
+/// Line width on the glyph's 24×24 grid (the user picked 「粗线箭头」): about 1.8 px at 17, the weight of the w500
+/// words beside it.
+const keyGlyphStroke = 2.6;
 
 class KeyGlyphIcon extends StatelessWidget {
   const KeyGlyphIcon({super.key, required this.glyph, required this.color, this.size = keyGlyphSize});
