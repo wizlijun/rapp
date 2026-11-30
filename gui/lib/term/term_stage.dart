@@ -486,7 +486,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   /// Not while 直打 holds the soft keyboard on its catcher: a tap here must not take the focus off it.
   void _takeFocus() {
-    if (!widget.session.composer.direct) _focus.requestFocus();
+    if (!widget.asleep && !widget.session.composer.direct) _focus.requestFocus();
   }
 
   // ---- size (Z1) ----
@@ -1146,6 +1146,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       final note = _note;
       return KeepFocus(child: Focus(
         focusNode: _focus,
+        canRequestFocus: !widget.asleep,
         onKeyEvent: _onKey,
         child: ColoredBox(
           color: _palette.bg,

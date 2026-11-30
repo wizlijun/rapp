@@ -157,7 +157,7 @@ class _PictureState extends State<Picture> implements TouchSink {
   /// Flutter's focus to the picture, except while 直打 holds it: the catcher keeps the soft keyboard up, and the
   /// remote still gets the keys through [MainState.focusPicture].
   void _takeFocus() {
-    if (!widget.session.composer.direct) _focus.requestFocus();
+    if (!widget.asleep && !widget.session.composer.direct) _focus.requestFocus();
   }
 
   bool _press(PointerDownEvent e) {
@@ -528,7 +528,7 @@ class _PictureState extends State<Picture> implements TouchSink {
         _popups = popups;
         return KeepFocus(child: Focus(
           focusNode: _focus,
-          canRequestFocus: !widget.frozen,
+          canRequestFocus: !widget.frozen && !widget.asleep,
           onKeyEvent: (_, event) => widget.frozen
               ? KeyEventResult.ignored
               : widget.state.port?.handleKeyEvent(_sid, event) == true
@@ -617,7 +617,8 @@ class _PictureState extends State<Picture> implements TouchSink {
                 ),
               ),
               // Above the Listener, not in it: a press on a × never reaches A as a click.
-              if (!widget.frozen)
+              // An asleep cell has no ×: a press there would close a window of the focus session.
+              if (!widget.frozen && !widget.asleep)
                 for (final p in _popups)
                   if (p.win.kind == WindowKind.sheet || p.win.kind == WindowKind.popover)
                   _popupClose(t, p, c.biggest),

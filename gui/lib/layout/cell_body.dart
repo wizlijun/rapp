@@ -95,6 +95,7 @@ class CellBody extends StatelessWidget {
     Widget body;
     var picture = false;
     var full = false; // the body fills the stage: no padding
+    var live = false; // a live Picture or TermStage: it gates its own first press
     var term = false; // a live terminal: the composer floats over it
     final rec = key == null ? null : state.recordFor(key);
     final rs = rec == null ? null : state.remoteOfRecord(rec);
@@ -127,6 +128,7 @@ class CellBody extends StatelessWidget {
       // A terminal (live, or frozen by a network drop): its box lines need whole device pixels.
       full = true;
       term = true;
+      live = true;
       body = PixelSnap(child: TermStage(
           state: state,
           session: rs,
@@ -155,6 +157,7 @@ class CellBody extends StatelessWidget {
       );
     } else if (rs != null && !rs.detached && win != null) {
       picture = true;
+      live = true;
       body = Picture(state: state, session: rs, window: win,
           keyboard: keyboardLift(MediaQuery.of(context), fullscreen: fullscreen),
           asleep: !focused, onWake: onWake);
@@ -228,6 +231,15 @@ class CellBody extends StatelessWidget {
             ],
           ),
         ),
+      );
+    }
+    if (!focused && !live) {
+      // Not the focus and nothing that gates its own press: a press only wakes the cell, the body's buttons
+      // (重连, 结束会话 ...) act on the focus session and are absorbed.
+      body = Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => onWake?.call(),
+        child: AbsorbPointer(child: body),
       );
     }
     return CellView(body: body, picture: picture, full: full, term: term, rec: rec, rs: rs);

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -12,6 +13,7 @@ import 'package:rapp/term/term_model.dart';
 import 'package:rapp/term/term_painter.dart';
 import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/ui/backdrop.dart';
+import 'package:rapp/ui/disconnected_stage.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
@@ -117,6 +119,46 @@ void main() {
     await tester.sendEventToBinding(PointerScrollEvent(position: at, scrollDelta: const Offset(0, 40)));
     await tester.pump();
     expect(port.calls.where((c) => c.$1 == 'scroll'), isNotEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('asleep Disconnected cell: a tap wakes, 重连 does not run', (tester) async {
+    var woke = 0;
+    await openPicture(tester, () => CellBody(s, s.currentKey!, focused: false, onWake: () => woke++));
+    port.emit(const DisconnectedEvent(1, 'user'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(DisconnectedStage), findsOneWidget);
+    t.sent.clear();
+    await tester.tap(find.byKey(const Key('reconnect-button')), warnIfMissed: false);
+    await tester.pump();
+    expect(woke, 1);
+    expect(t.sent.where((m) => m['cmd'] == 'open' || m['cmd'] == 'close'), isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('asleep frozen picture: a tap wakes', (tester) async {
+    var woke = 0;
+    await openPicture(tester, () => CellBody(s, s.currentKey!, focused: false, onWake: () => woke++));
+    port.emit(const DisconnectedEvent(1, 'connection closed'));
+    await tester.pump();
+    expect(find.byType(Picture), findsOneWidget);
+    port.calls.clear();
+    await tester.tap(find.byKey(const Key('stage')));
+    await tester.pump();
+    expect(woke, 1);
+    expect(mice(), isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('asleep picture does not take keyboard focus', (tester) async {
+    await openPicture(tester, () => CellBody(s, s.currentKey!, focused: false, onWake: () {}));
+    s.focusPicture(1);
+    await tester.pump();
+    await tester.pump();
+    final nodes = tester.widgetList<Focus>(find.descendant(of: find.byType(Picture), matching: find.byType(Focus)));
+    expect(nodes.where((f) => f.focusNode?.hasFocus ?? false), isEmpty);
+    expect(nodes.where((f) => f.canRequestFocus && f.focusNode != null && f.focusNode!.canRequestFocus), isEmpty);
     await tester.pump(const Duration(seconds: 1));
   });
 

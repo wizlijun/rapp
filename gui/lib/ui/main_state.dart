@@ -1510,7 +1510,8 @@ class MainState extends ChangeNotifier {
   Size? _lastStage;
   RemoteSession? _syncedRs;
 
-  /// The stage is [s] big now. Remembered, and given to the current session's resize policy.
+  /// The stage is [s] big now. Only the single stage calls this; a layout's grid must not (it reports through
+  /// [cellSize], via CellBody), so the size is not reported twice. Remembered, and given to the current session's resize policy.
   void stageSize(Size s) {
     _lastStage = s;
     // Frozen (offline): A never hears of it; the next session gets the latest size.
