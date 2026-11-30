@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../loopback_http.dart';
 import '../quick/quick_prefs.dart';
 
 /// A failed call. [status] is the HTTP status; 0 for a network error, a timeout, bad JSON or a closed link.
@@ -32,7 +33,9 @@ class StateLink {
 
   HttpClient _client() {
     if (_closed) throw const StateLinkError(0);
-    final c = HttpClient()..connectionTimeout = connect;
+    final c = HttpClient()
+      ..connectionTimeout = connect
+      ..findProxy = findProxyBypassLoopback;
     _open.add(c);
     return c;
   }

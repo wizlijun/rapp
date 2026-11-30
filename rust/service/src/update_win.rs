@@ -8,8 +8,10 @@ use std::path::Path;
 use crate::update::Procs;
 
 /// Windows programs under `<install>` that never block an upgrade switch (spec §12.3).
-const NEVER_BLOCK_WIN: [&str; 4] = [
+/// `openconsole.exe` is ConPTY's host process spawned alongside `rapp-term.exe`.
+const NEVER_BLOCK_WIN: [&str; 5] = [
     "rapp-term.exe",
+    "openconsole.exe",
     "rapp-cli.exe",
     "rapp.exe",
     "rapp-svc.exe",
@@ -68,6 +70,12 @@ pub fn read_procs_win(list: &[(u32, u32, String)], me: u32, install: &str) -> Op
         false
     };
 
+    let svc_pid: Option<u32> = parent.get(&me).copied().filter(|pp| {
+        entries.iter().any(|(pid, _, img)| {
+            *pid == *pp && img.starts_with(&prefix) && basename_win(img) == "rapp-svc.exe"
+        })
+    });
+
     let mut p = Procs {
         blocking: false,
         gui: false,
@@ -79,6 +87,11 @@ pub fn read_procs_win(list: &[(u32, u32, String)], me: u32, install: &str) -> Op
         }
         let name = basename_win(img);
         if NEVER_BLOCK_WIN.contains(&name) {
+            continue;
+        }
+        // `rapp-host.exe` started by our supervisor `rapp-svc.exe` (e.g. `secure-helper` or
+        // prelogin host) is terminated by `take-over` alongside the old service.
+        if name == "rapp-host.exe" && svc_pid == Some(*ppid) {
             continue;
         }
         let is_gui = name == "rapp-gui.exe";
@@ -304,14 +317,17 @@ mod tests {
     fn read_procs_win_table() {
         let install = r"C:\Program Files\rapp";
         let base = vec![
-            (10, 4, format!(r"{install}\app-0.16.0\rapp-service.exe")),
+            (10, 5, format!(r"{install}\app-0.16.0\rapp-service.exe")),
             (11, 10, format!(r"{install}\app-0.16.0\rapp-host.exe")),
             (5, 1, format!(r"{install}\app-0.16.0\rapp-svc.exe")),
         ];
 
-        // 1. Only rapp-term.exe, bin\rapp.exe, rapp-cli.exe, and outside processes -> nothing blocking.
+        // 1. Only rapp-term.exe, OpenConsole.exe, bin\rapp.exe, rapp-cli.exe, supervisor's
+        //    rapp-host.exe (secure-helper), and outside processes -> nothing blocking.
         let mut quiet = base.clone();
         quiet.push((20, 1, format!(r"{install}\app-0.16.0\rapp-term.exe")));
+        quiet.push((24, 20, format!(r"{install}\app-0.16.0\OpenConsole.exe")));
+        quiet.push((25, 5, format!(r"{install}\app-0.16.0\rapp-host.exe")));
         quiet.push((21, 1, format!(r"{install}\bin\rapp.exe")));
         quiet.push((22, 1, format!(r"{install}\app-0.16.0\rapp-cli.exe")));
         quiet.push((23, 1, r"C:\Windows\System32\notepad.exe".into()));
