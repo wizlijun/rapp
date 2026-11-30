@@ -89,10 +89,14 @@ pub(crate) async fn stop_gone(hub: &Hub, hosts: &[Host]) {
 /// One watch: each line it brings is a `load` event; how it ended decides what follows. Quiet like the presence probe.
 async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
     let id = host.id.as_str();
-    let mut streamed = false;
-    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut streamed)).await;
+    let (mut streamed, mut path) = (false, "");
+    let Err(e) = QUIET.scope(true, follow(&hub, &host, &mut streamed, &mut path)).await;
     if hub.hosts.get(id).is_none() {
         return; // removed meanwhile: nothing more about it
+    }
+    if !path.is_empty() {
+        // The stream was up: A may have cut it for a password change.
+        hub.stream_ended(id, path, &e);
     }
     let error = format!("{e:#}");
     // `load` has no off switch: anything but `unknown op` is a failure to wait out.
@@ -107,8 +111,9 @@ async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
 }
 
 /// Emits every line on the watch until it ends, setting `streamed` at the first; only ever returns how it ended.
-async fn follow(hub: &Hub, host: &Host, streamed: &mut bool) -> Result<std::convert::Infallible> {
-    let (mut s, mut r, _) = hub.request(host, &Op::WatchLoad).await?;
+async fn follow(hub: &Hub, host: &Host, streamed: &mut bool, path: &mut &'static str) -> Result<std::convert::Infallible> {
+    let (mut s, mut r, went) = hub.request(host, &Op::WatchLoad).await?;
+    *path = went;
     loop {
         *streamed = true;
         hub.emit(event(&host.id, r), &None).await;
