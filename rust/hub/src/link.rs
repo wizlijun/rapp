@@ -251,6 +251,14 @@ fn wants_password(e: &anyhow::Error) -> bool {
     matches!(e.to_string().as_str(), "password required" | "bad password")
 }
 
+/// Whether a failed `rapp/2` connect is the answer, without falling back to `rapp/1`: always for a
+/// settled host; for one saved the old way, when A asked for its password. Only a new A says that, and
+/// it would refuse the stored password over `rapp/1` too, so the fallback would only cost A another
+/// failed try and hide the answer the app shows (「需要密码」/「密码不对」).
+fn answer_stands(settled: bool, e: &anyhow::Error) -> bool {
+    settled || wants_password(e)
+}
+
 /// The password a host saved the old way (`rapp/1`, no fingerprint yet) carries into its `rapp/2` hello.
 fn legacy_password(host: &Host) -> Option<&str> {
     Some(host.password.as_str()).filter(|p| host.fp.is_none() && !p.is_empty())
@@ -528,10 +536,11 @@ impl Hub {
             }
             match raced {
                 Ok(Some((link, _))) => return Ok(link),
-                Err(e) if settled => {
+                Err(e) if answer_stands(settled, &e) => {
                     // A probe must not keep knocking on a host that refuses this device; a slow or
                     // restarting host (no reply, reset) is not a refusal and keeps being probed. A host
-                    // that is not settled may still take its password below.
+                    // that is not settled may still take its password below, unless A asked for its
+                    // password: only the user can answer that.
                     if quiet() && is_refusal(&e) {
                         self.probe_halt.lock().unwrap().insert(host.id.clone());
                     }
@@ -1081,7 +1090,8 @@ fn must_forget(repeatable: bool, closed: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable, reply_wait, unreached};
+    use super::{answer_stands, cacheable, finish, dial_order, is_refusal, must_forget, probe_asks_relay, repeatable};
+    use super::{reply_wait, unreached};
     use super::{OPEN_TERM_WAIT, REPLY_WAIT};
     use rapp_net::msg::Op;
     use super::{link_kept, reply_limit};
@@ -1190,6 +1200,18 @@ mod tests {
         assert!(is_refusal(&anyhow!("bad password")));
         for transient in ["no reply", "stream closed", "stream closed mid-line", "connection lost", "unknown op"] {
             assert!(!is_refusal(&anyhow!(transient)), "{transient}");
+        }
+    }
+
+    #[test]
+    fn a_password_refusal_stands_even_for_a_legacy_host() {
+        for e in ["password required", "bad password", "not trusted", "no reply"] {
+            assert!(answer_stands(true, &anyhow!(e)), "settled: {e}");
+        }
+        assert!(answer_stands(false, &anyhow!("password required")));
+        assert!(answer_stands(false, &anyhow!("bad password")));
+        for e in ["not trusted", "host key mismatch", "no reply", "connection lost"] {
+            assert!(!answer_stands(false, &anyhow!(e)), "a legacy host may still take rapp/1: {e}");
         }
     }
 
