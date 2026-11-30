@@ -196,7 +196,11 @@ class RappRimePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   /// The Activity's configuration changed: a hardware keyboard may have come or gone.
   fun configChanged(config: Configuration) {
     keyboard = hasKeyboard(config)
-    if (!keyboard) route.clear() // a key held while the keyboard went away never comes up
+    if (!keyboard) {
+      route.clear() // a key held while the keyboard went away never comes up
+      // The soft keyboard can't reach the engine: what was being composed goes in as typed.
+      if (engine?.ready == true && engine?.input?.isNotEmpty() == true) flush()
+    }
     latch()
     reconcile()
     pushStatus()
@@ -216,7 +220,8 @@ class RappRimePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     if (event.isSystem) return false // BACK, HOME, volume, media
     val code = event.keyCode
     val e = engine ?: return false
-    val live = active && e.ready
+    // Same rule as Dart's "who owns the keys": no QWERTY keyboard, no engine.
+    val live = active && keyboard && e.ready
     when (event.action) {
       KeyEvent.ACTION_UP -> {
         // Shift's release reaches the engine too: that is how Rime toggles 中/英.
@@ -270,10 +275,11 @@ class RappRimePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       return true
     }
     if (k == null) {
-      // Unmapped (F-keys, accented letters): the normal path, after telling a held Shift or Ctrl.
+      // Unmapped (F-keys, accented letters): straight to Flutter, past the system IME.
       chord(event)
-      route.pressed(code, Way.SYSTEM)
-      return false
+      route.pressed(code, Way.FLUTTER)
+      view.dispatchKeyEvent(event)
+      return true
     }
     if (send(k, RimeKeys.typedText(event.metaState, unicode(event)))) {
       route.pressed(code, Way.ENGINE)
