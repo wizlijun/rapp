@@ -751,12 +751,13 @@ async fn exchange(conn: &Connection, op: &Op) -> Result<(Pipe, Value)> {
 
 /// A definite answer of the device (or of the known fingerprint) that retrying cannot change
 /// (the hub's `is_refusal`): kept in place of `offline`. A timeout or a lost connection is not one.
+/// `password required` and `bad password` are A asking for its password: only the user can answer.
 fn is_refusal(e: &anyhow::Error) -> bool {
     refuses(&e.to_string())
 }
 
 fn refuses(text: &str) -> bool {
-    matches!(text, "not trusted" | "host key mismatch")
+    matches!(text, "not trusted" | "host key mismatch" | "password required" | "bad password")
 }
 
 /// The relay's `offline` and `unknown id` as `NotReached`; any other error as it is.
@@ -1019,7 +1020,7 @@ mod tests {
 
     #[test]
     fn only_definite_answers_are_refusals() {
-        for e in ["not trusted", "host key mismatch"] {
+        for e in ["not trusted", "host key mismatch", "password required", "bad password"] {
             assert!(is_refusal(&anyhow!(e)), "{e}");
         }
         for e in ["no reply", "timed out", "connection lost", "bad reply"] {

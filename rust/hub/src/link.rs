@@ -1,11 +1,13 @@
 //! Reaching a host. A host with a stored fingerprint, or any host when B has a key, is reached over
 //! `rapp/2` (the saved LAN addresses tried together, 500 ms each, first to answer wins); a host that
 //! never showed a fingerprint may fall back to `rapp/1` and its password. A host with a stored
-//! fingerprint never falls back. When no address answers and B has a relay and key, the host is reached
-//! through the relay: one relayed stream per request. A host forced onto the relay (`route`) is reached
-//! through the relay only, never on its LAN. One connection per host is cached, and each one cached is
-//! announced with a `path` event; a lost connection triggers one fresh connect. A cached link off the
-//! LAN is moved to the LAN when it answers (`upgrade`).
+//! fingerprint never falls back. A host's password goes in the `rapp/2` hello only on the attempt the
+//! user typed it for (`add_host`, `login_host`), and for a host saved the old way, whose stored password
+//! is dropped once it is reached over `rapp/2`. When no address answers and B has a relay and key, the
+//! host is reached through the relay: one relayed stream per request. A host forced onto the relay
+//! (`route`) is reached through the relay only, never on its LAN. One connection per host is cached, and
+//! each one cached is announced with a `path` event; a lost connection triggers one fresh connect. A
+//! cached link off the LAN is moved to the LAN when it answers (`upgrade`).
 
 use crate::hosts::Host;
 use crate::pause::is_background;
@@ -13,7 +15,7 @@ use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
 use rapp_conn::relay::{refused_key, Found, RelayConn};
-use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello, Accepted, Me, Pipe, Role};
+use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
 use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, HISTORY_LINE, MAX_LINE};
 use rapp_net::log::Lvl;
@@ -187,6 +189,8 @@ struct Dialer {
     identity: Arc<Identity>,
     name: String,
     key: Option<Arc<Key>>,
+    /// A's password, in the hello of this attempt only; never stored for a host added over `rapp/2`.
+    password: Option<Arc<str>>,
     /// The endpoint is dual-stack: an IPv4 address goes out v4-mapped.
     dual: bool,
 }
@@ -222,7 +226,7 @@ impl Dialer {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
         let me = Me { id: "", name: &self.name, key: self.key.as_deref() };
-        send_hello(&mut pipe, &facts, &me).await?;
+        send_hello_with(&mut pipe, &facts, &me, self.password.as_deref()).await?;
         write_json(&mut pipe, &Op::Ping).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, self.key.as_deref(), want_id, known.as_ref()).await?;
@@ -237,8 +241,19 @@ impl Dialer {
 }
 
 /// A definite answer of the host (or of the stored fingerprint) that retrying cannot change.
+/// `password required` and `bad password` are A asking for its password: only the user can answer.
 fn is_refusal(e: &anyhow::Error) -> bool {
-    matches!(e.to_string().as_str(), "not trusted" | "host key mismatch")
+    matches!(e.to_string().as_str(), "not trusted" | "host key mismatch" | "password required" | "bad password")
+}
+
+/// A's refusal of a hello for its password: the user must type it, and no old way gets around that.
+fn wants_password(e: &anyhow::Error) -> bool {
+    matches!(e.to_string().as_str(), "password required" | "bad password")
+}
+
+/// The password a host saved the old way (`rapp/1`, no fingerprint yet) carries into its `rapp/2` hello.
+fn legacy_password(host: &Host) -> Option<&str> {
+    Some(host.password.as_str()).filter(|p| host.fp.is_none() && !p.is_empty())
 }
 
 /// The relay itself did not answer (as opposed to the relay answering for the host).
@@ -292,8 +307,9 @@ fn dial_order(lan: &[String]) -> Vec<&String> {
 }
 
 impl Hub {
-    fn dialer(&self, key: Option<Arc<Key>>) -> Dialer {
-        Dialer { ep: self.ep.clone(), identity: self.at_home().1, name: self.name.clone(), key, dual: self.dual_stack }
+    fn dialer(&self, key: Option<Arc<Key>>, password: Option<&str>) -> Dialer {
+        let (ep, identity, name, dual) = (self.ep.clone(), self.at_home().1, self.name.clone(), self.dual_stack);
+        Dialer { ep, identity, name, key, password: password.map(Arc::from), dual }
     }
 
     /// The connection to the relay for the settings as they are now, dialed when there is none, it has
@@ -484,7 +500,7 @@ impl Hub {
             // Seen with a key before, or nothing to fall back on: the answer stands.
             let settled = host.fp.is_some() || host.password.is_empty();
             let order = dial_order(&host.lan);
-            let stored = self.first_v2(host, &order, key.clone());
+            let stored = self.first_v2(host, &order, key.clone(), legacy_password(host));
             tokio::pin!(stored);
             let mut raced = None;
             while raced.is_none() {
@@ -507,7 +523,7 @@ impl Hub {
                 let extra: Vec<String> =
                     found.iter().flat_map(|f| &f.lan).filter(|a| !host.lan.contains(a)).cloned().collect();
                 if !extra.is_empty() {
-                    raced = self.first_v2(host, &dial_order(&extra), key).await;
+                    raced = self.first_v2(host, &dial_order(&extra), key, legacy_password(host)).await;
                 }
             }
             match raced {
@@ -552,8 +568,9 @@ impl Hub {
         host: &Host,
         addrs: &[&String],
         key: Option<Arc<Key>>,
+        password: Option<&str>,
     ) -> Result<Option<(Link, Accepted)>> {
-        let dialer = self.dialer(key);
+        let dialer = self.dialer(key, password);
         let mut attempts = tokio::task::JoinSet::new();
         for a in addrs {
             let (dialer, addr, id, known) = (dialer.clone(), a.to_string(), host.id.clone(), host.fp);
@@ -590,43 +607,46 @@ impl Hub {
     }
 
     /// Saves the fingerprint a host showed, logging a change (hex only, never key material). A saved change
-    /// goes out as a `hosts` event, so the app sees the device's new (or first) fingerprint.
+    /// goes out as a `hosts` event, so the app sees the device's new (or first) fingerprint. A host reached
+    /// over `rapp/2` never falls back to `rapp/1`: a password saved for it the old way is dropped.
     async fn remember_fp(&self, host: &Host, accepted: &Accepted) {
-        if host.fp == Some(accepted.fp) {
-            return;
-        }
-        match self.hosts.set_fp(&host.id, accepted.fp) {
-            Ok(true) => {
-                if let Some(old) = host.fp.filter(|_| accepted.changed) {
-                    let (old, new) = (old.to_string(), accepted.fp.to_string());
-                    self.log.event(Lvl::Warn, "host_key_changed", json!({"id": host.id, "old": old, "new": new}));
+        if host.fp != Some(accepted.fp) {
+            match self.hosts.set_fp(&host.id, accepted.fp) {
+                Ok(true) => {
+                    if let Some(old) = host.fp.filter(|_| accepted.changed) {
+                        let (old, new) = (old.to_string(), accepted.fp.to_string());
+                        self.log.event(Lvl::Warn, "host_key_changed", json!({"id": host.id, "old": old, "new": new}));
+                    }
+                    self.emit(self.hosts_event(), &None).await;
                 }
-                self.emit(self.hosts_event(), &None).await;
+                Ok(false) => {}
+                Err(e) => self.log.msg(Lvl::Warn, format_args!("{}: cannot save host fingerprint: {e:#}", host.id)),
             }
-            Ok(false) => {}
-            Err(e) => self.log.msg(Lvl::Warn, format_args!("{}: cannot save host fingerprint: {e:#}", host.id)),
+        }
+        if let Err(e) = self.hosts.clear_password(&host.id) {
+            self.log.msg(Lvl::Warn, format_args!("{}: cannot drop the saved password: {e:#}", host.id));
         }
     }
 
-    /// `add_host`: a host reached over `rapp/2` is saved with its fingerprint and no password; one
-    /// that only the password gets into is saved the old way.
+    /// `add_host`: a host reached over `rapp/2` (its password in the hello) is saved with its fingerprint
+    /// and no password; one that only the password gets into over `rapp/1` is saved the old way.
     pub(crate) async fn add_host(&self, host_ref: &str, password: Option<&str>) -> Result<Value> {
         self.unless_away(self.add_host_now(host_ref, password)).await
     }
 
     async fn add_host_now(&self, host_ref: &str, password: Option<&str>) -> Result<Value> {
         let (id, addr) = split_host_ref(host_ref)?;
-        let Some(addr) = addr else { return self.add_by_id(id).await };
+        let password = password.filter(|p| !p.is_empty());
+        let Some(addr) = addr else { return self.add_by_id(id, password).await };
         let sock: SocketAddr = addr.parse().with_context(|| format!("bad address {addr}"))?;
         let key = rapp_conn::settings::load(&self.at_home().0).key.map(Arc::new);
         let saved = self.hosts.get(&id);
         let known = saved.as_ref().and_then(|h| h.fp);
         // Added again, a host forced onto the relay stays forced.
         let route = saved.as_ref().and_then(|h| h.route.clone());
-        let password = password.filter(|p| !p.is_empty());
         let mut refused = None;
         if key.is_some() {
-            match self.dialer(key).dial(sock, &id, known, LAN_WAIT).await {
+            match self.dialer(key, password).dial(sock, &id, known, LAN_WAIT).await {
                 Ok((conn, accepted)) => {
                     conn.close(0u32.into(), b"host added");
                     if let Some(saved) = &saved {
@@ -637,7 +657,7 @@ impl Hub {
                     let host = Host {
                         id,
                         name,
-                        password: password.unwrap_or("").into(),
+                        password: String::new(),
                         lan: vec![addr],
                         fp: Some(accepted.fp),
                         route,
@@ -645,6 +665,8 @@ impl Hub {
                     };
                     return self.save_host(host);
                 }
+                // A asked for its password: the old way would only store it in clear (spec §5.7).
+                Err(e) if wants_password(&e) => return Err(e),
                 Err(e) => refused = Some(e),
             }
         }
@@ -664,8 +686,9 @@ impl Hub {
     }
 
     /// `add_host` by bare ID: found through the relay, reached on the addresses it reports or else
-    /// through the relay itself. Saved with those addresses, the fingerprint it showed and no password.
-    async fn add_by_id(&self, id: String) -> Result<Value> {
+    /// through the relay itself, `password` in the hello. Saved with those addresses, the fingerprint it
+    /// showed and no password.
+    async fn add_by_id(&self, id: String, password: Option<&str>) -> Result<Value> {
         let Some((relay, key)) = self.relay().await? else { bail!("relay not set: add the host as id@ip") };
         let found = self.relay_connect(&relay, &id).await?;
         let saved = self.hosts.get(&id);
@@ -679,13 +702,13 @@ impl Hub {
             route: saved.as_ref().and_then(|h| h.route.clone()),
             os: saved.and_then(|h| h.os),
         };
-        let accepted = match self.first_v2(&host, &dial_order(&host.lan), Some(key.clone())).await? {
+        let accepted = match self.first_v2(&host, &dial_order(&host.lan), Some(key.clone()), password).await? {
             Some((link, accepted)) => {
                 link.close(b"host added");
                 accepted
             }
             None => {
-                let (_, r, accepted) = self.relay_hello(&relay, &key, &host, &Op::Ping).await?;
+                let (_, r, accepted) = self.relay_hello(&relay, &key, &host, &Op::Ping, password).await?;
                 if r["ok"] != true {
                     bail!(error_of(&r));
                 }
@@ -697,16 +720,23 @@ impl Hub {
         self.save_host(host)
     }
 
-    /// One relayed stream to `host`: end-to-end TLS, hello and `op` in one flight, then A's welcome.
-    /// Returns the stream positioned after the reply to `op`, which is read too.
-    async fn relay_hello(&self, relay: &RelayConn, key: &Key, host: &Host, op: &Op) -> Result<(Pipe, Value, Accepted)> {
+    /// One relayed stream to `host`: end-to-end TLS, hello (with `password`, when given) and `op` in one
+    /// flight, then A's welcome. Returns the stream positioned after the reply to `op`, which is read too.
+    async fn relay_hello(
+        &self,
+        relay: &RelayConn,
+        key: &Key,
+        host: &Host,
+        op: &Op,
+        password: Option<&str>,
+    ) -> Result<(Pipe, Value, Accepted)> {
         let known = self.hosts.get(&host.id).map_or(host.fp, |h| h.fp);
         let stream = relay.relay_to(&host.id).await?;
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of this first read.
         let identity = self.at_home().1;
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(relay_failure)?;
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }).await?;
+        send_hello_with(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }, password).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), &host.id, known.as_ref()).await?;
@@ -716,6 +746,35 @@ impl Hub {
         let (r, accepted) = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply"))??;
         self.remember_fp(host, &accepted).await;
         Ok((pipe, r, accepted))
+    }
+
+    /// `login_host`: a hello with the password the user typed to a saved host, on its saved LAN
+    /// addresses first and then through the relay (a host forced onto the relay: the relay only). A
+    /// welcome lets presence probe it again and drops the cached link, so the next request connects anew.
+    pub(crate) async fn login_host(&self, id: &str, password: &str) -> Result<Value> {
+        self.unless_away(self.login_host_now(id, password)).await
+    }
+
+    async fn login_host_now(&self, id: &str, password: &str) -> Result<Value> {
+        let host = self.host(id)?;
+        let key = rapp_conn::settings::load(&self.at_home().0).key.map(Arc::new);
+        let on_lan = match host.forced_relay() {
+            true => None,
+            false => self.first_v2(&host, &dial_order(&host.lan), key, Some(password)).await?,
+        };
+        match on_lan {
+            Some((link, _)) => link.close(b"logged in"),
+            None => {
+                let Some((relay, key)) = self.relay().await? else { return Err(unreached(&host, None)) };
+                let (_, r, _) = self.relay_hello(&relay, &key, &host, &Op::Ping, Some(password)).await?;
+                if r["ok"] != true {
+                    bail!(error_of(&r));
+                }
+            }
+        }
+        self.probe_halt.lock().unwrap().remove(id);
+        self.uncache(id);
+        Ok(json!({"event":"logged_in","id":id,"name":host.name}))
     }
 
     fn save_host(&self, host: Host) -> Result<Value> {
@@ -730,7 +789,7 @@ impl Hub {
             Link::Quic { conn, .. } => exchange(conn, &[op]).await,
             Link::Relay => {
                 let Some((relay, key)) = self.relay().await? else { bail!("relay not set: add the host as id@ip") };
-                let (pipe, r, _) = self.relay_hello(&relay, &key, host, op).await?;
+                let (pipe, r, _) = self.relay_hello(&relay, &key, host, op, legacy_password(host)).await?;
                 Ok((pipe, r))
             }
         }
@@ -849,7 +908,7 @@ impl Hub {
             return Ok(None);
         }
         let key = rapp_conn::settings::load(&self.at_home().0).key.map(Arc::new);
-        match QUIET.scope(true, self.first_v2(host, &addrs, key)).await? {
+        match QUIET.scope(true, self.first_v2(host, &addrs, key, legacy_password(host))).await? {
             Some((link, accepted)) if link.path() == "lan" && host.fp == Some(accepted.fp) => Ok(Some(link)),
             Some((link, _)) => {
                 link.close(b"not this host");
@@ -1127,6 +1186,8 @@ mod tests {
     fn only_definite_refusals_halt_probes() {
         assert!(is_refusal(&anyhow!("not trusted")));
         assert!(is_refusal(&anyhow!("host key mismatch")));
+        assert!(is_refusal(&anyhow!("password required")));
+        assert!(is_refusal(&anyhow!("bad password")));
         for transient in ["no reply", "stream closed", "stream closed mid-line", "connection lost", "unknown op"] {
             assert!(!is_refusal(&anyhow!(transient)), "{transient}");
         }

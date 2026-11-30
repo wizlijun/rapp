@@ -386,7 +386,8 @@ async fn re_adding_a_forced_host_keeps_its_route() {
 }
 
 /// An old password host, never seen with a key (no fingerprint), forced onto the relay: it is reached
-/// through the relay (the password is not used there) and its fingerprint is saved then.
+/// through the relay (its password in the relayed hello), its fingerprint is saved then and the password
+/// dropped (spec 2026-11-30-rapp-device-password §5.4).
 #[tokio::test]
 async fn a_forced_password_host_without_a_fingerprint_goes_over_the_relay() {
     let rig = RelayRig::start().await;
@@ -407,6 +408,6 @@ async fn a_forced_password_host_without_a_fingerprint_goes_over_the_relay() {
     }
     let now = saved_hosts(home.path());
     assert!(now[0]["fp"].is_string(), "fingerprint not saved: {now}");
-    assert_eq!((&now[0]["route"], &now[0]["password"]), (&json!("relay"), &json!(PASSWORD)), "{now}");
+    assert_eq!((&now[0]["route"], &now[0]["password"]), (&json!("relay"), &json!("")), "{now}");
     hub.finish().await;
 }

@@ -341,6 +341,12 @@ impl Hub {
                 self.poke_ports();
                 ev
             }
+            Some("login_host") => {
+                let ev = self.login_host(s("id")?, s("password")?).await?;
+                // Shares to the host may get through now.
+                self.poke_ports();
+                ev
+            }
             Some("remove_host") => {
                 let id = s("id")?;
                 self.hosts.remove(id)?;
