@@ -86,3 +86,17 @@ apk_badging_check() {
         return 1
     fi
 }
+
+# apk_no_wx_check <apk>: the APK does not carry the WeChat offline speech library (the wx build, never released).
+# An APK unzip cannot list fails too.
+apk_no_wx_check() {
+    local apk=$1 list
+    if ! list=$(unzip -l "$apk" 2>&1); then
+        echo "看不了 APK 里的文件：$apk" >&2
+        return 1
+    fi
+    if printf '%s\n' "$list" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_wx\.so'; then
+        echo "APK 里有微信离线语音，不能发：$apk" >&2
+        return 1
+    fi
+}

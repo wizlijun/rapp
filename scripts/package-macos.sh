@@ -13,7 +13,7 @@
 # designated requirement stays stable. An ad-hoc result (cdhash requirement)
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
-# (name, versionName, versionCode against pubspec), then shipped in dist/ and latest.json.
+# (name, versionName, versionCode against pubspec, no wx speech library), then shipped in dist/ and latest.json.
 # RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
 # files are never packaged.
 set -euo pipefail
@@ -59,6 +59,7 @@ if [ -n "$APK_ARG" ]; then
     AAPT2=${AAPT2:-$HOME/Library/Android/sdk/build-tools/36.0.0/aapt2}
     [ -x "$AAPT2" ] || { echo "找不到 aapt2：$AAPT2" >&2; exit 1; }
     apk_asset_check "$APK_STASH" "$VERSION" || exit 1
+    apk_no_wx_check "$APK_STASH" || exit 1
     apk_badging_check "$("$AAPT2" dump badging "$APK_STASH" | head -1)" "$VERSION" "$CODE" || exit 1
 fi
 rm -rf "$DIST" && mkdir -p "$DIST"

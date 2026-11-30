@@ -2,6 +2,9 @@
 # Android build. Usage: build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
 #   debug    debug-signed  -> gui/build/app/outputs/flutter-apk/app-debug.apk (last line: its path)
 #   release  release-signed -> dist/rapp-<version>-android-arm64.apk (last lines: sha256, size, path); key from scripts/android-keygen.sh
+# RAPP_SPEECH=wx: the WeChat offline speech build (wx offline ASR design §5.5), never released: adds
+#   librapp_speech_wx.so and the wx Kotlin sources, no in-app updater; release output dist/wx/rapp-<version>-wx-android-arm64.apk.
+#   Unset or anything else: the official build, checked to carry none of it.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 usage() {
@@ -22,6 +25,8 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
+wx=0
+[ "${RAPP_SPEECH:-}" = wx ] && wx=1
 override=()
 if [ -n "$name$number" ]; then
   [ -n "$name" ] && [ -n "$number" ] || usage
@@ -113,11 +118,73 @@ if [ "$bad" != 0 ]; then
   exit 1
 fi
 
+# A wx library left from an earlier wx build must never reach the official APK.
+rm -f "$dst/librapp_speech_wx.so"
+speech=()
+if [ "$wx" = 1 ]; then
+  # +dotprod only here: the model's int8 kernels need it, librapp_android.so must run on every arm64 phone.
+  (cd "$repo/rust" && CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+dotprod" \
+    "$cargo" ndk -t arm64-v8a -P 34 build --release -p rapp-android-speech-wx)
+  # the crate's lib is rapp_android_speech_wx; its SONAME (and the name Kotlin loads) is librapp_speech_wx.so
+  wso="$dst/librapp_speech_wx.so"
+  cp "$repo/rust/target/aarch64-linux-android/release/librapp_android_speech_wx.so" "$wso"
+  ls -l "$wso"
+  wsyms="$("$llvm/llvm-nm" -D --defined-only "$wso" | awk '{print $3}')"
+  jni="$(printf '%s\n' "$wsyms" | /usr/bin/grep -c '^Java_com_rapphub_rapp_WxNative_' || true)"
+  onload="$(printf '%s\n' "$wsyms" | /usr/bin/grep -cx 'JNI_OnLoad' || true)"
+  echo "wx exports: $jni Java_com_rapphub_rapp_WxNative_*, JNI_OnLoad $onload"
+  if [ "$jni" != 8 ] || [ "$onload" != 1 ]; then
+    echo "FAIL: expected 8 Java_com_rapphub_rapp_WxNative_* exports and JNI_OnLoad" >&2
+    printf '%s\n' "$wsyms" | /usr/bin/grep -E '^(Java_|JNI_)' >&2 || true
+    exit 1
+  fi
+  sdot="$("$llvm/llvm-objdump" -d "$wso" | /usr/bin/grep -c 'sdot' || true)"
+  echo "wx sdot: $sdot"
+  if [ "$sdot" = 0 ]; then
+    echo "FAIL: no sdot in librapp_speech_wx.so (built without +dotprod?)" >&2
+    exit 1
+  fi
+  wloads="$("$llvm/llvm-readelf" -lW "$wso" | /usr/bin/grep -E '^ +LOAD')"
+  wbad="$(printf '%s\n' "$wloads" | awk '$NF != "0x4000"' | /usr/bin/grep -c . || true)"
+  echo "wx LOAD alignment: $(printf '%s\n' "$wloads" | /usr/bin/grep -c .) segments, $wbad not 0x4000"
+  if [ "$wbad" != 0 ]; then
+    echo "FAIL: librapp_speech_wx.so LOAD segment alignment is not 0x4000" >&2
+    exit 1
+  fi
+  speech=(--android-project-arg rapp.speech=wx --dart-define=RAPP_SPEECH=wx)
+fi
+
 status=0
-(cd "$repo/gui" && "$flutter" build apk "--$mode" --target-platform android-arm64 ${override[@]+"${override[@]}"}) || status=$?
+(cd "$repo/gui" && "$flutter" build apk "--$mode" --target-platform android-arm64 ${override[@]+"${override[@]}"} ${speech[@]+"${speech[@]}"}) || status=$?
 (cd "$repo" && git checkout -- gui/pubspec.lock)
 [ "$status" = 0 ] || exit "$status"
 apk="$repo/gui/build/app/outputs/flutter-apk/app-$mode.apk"
+
+# what went into the APK matches the switch
+listing="$(unzip -l "$apk")"
+if [ "$wx" = 1 ]; then
+  if ! printf '%s\n' "$listing" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_wx\.so'; then
+    echo "FAIL: the wx APK has no lib/arm64-v8a/librapp_speech_wx.so" >&2
+    exit 1
+  fi
+  echo "speech: wx"
+else
+  if printf '%s\n' "$listing" | /usr/bin/grep -q 'librapp_speech_wx\.so'; then
+    echo "FAIL: the official APK carries librapp_speech_wx.so" >&2
+    exit 1
+  fi
+  [ -x "$bt/dexdump" ] || { echo "找不到 dexdump：${bt}/dexdump（装 build-tools;36.0.0）" >&2; exit 1; }
+  dex="$("$bt/dexdump" "$apk" 2>&1)" || {
+    echo "FAIL: dexdump failed" >&2
+    printf '%s\n' "$dex" | tail -5 >&2
+    exit 1
+  }
+  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'WxNative|SpeechHostWx'; then
+    echo "FAIL: the official APK's dex has wx classes (WxNative|SpeechHostWx)" >&2
+    exit 1
+  fi
+  echo "speech: system"
+fi
 
 if [ "$mode" = release ]; then
   # signed with the release key, never the debug certificate
@@ -138,8 +205,14 @@ if [ "$mode" = release ]; then
     exit 1
   }
   ver="${name:-$(sed -n 's/^version: \([0-9.]*\).*/\1/p' "$repo/gui/pubspec.yaml")}"
-  mkdir -p "$repo/dist"
-  out="$repo/dist/rapp-$ver-android-arm64.apk"
+  if [ "$wx" = 1 ]; then
+    # not the official name: package-macos.sh only takes dist/rapp-<version>-android-arm64.apk
+    mkdir -p "$repo/dist/wx"
+    out="$repo/dist/wx/rapp-$ver-wx-android-arm64.apk"
+  else
+    mkdir -p "$repo/dist"
+    out="$repo/dist/rapp-$ver-android-arm64.apk"
+  fi
   cp "$apk" "$out"
   apk="$out"
   echo "sha256 $(shasum -a 256 "$apk" | cut -d' ' -f1)"
