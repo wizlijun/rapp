@@ -1,0 +1,231 @@
+// What the iOS and Android entries share: the hub runs in the app over dart:ffi, there is no service, tray or window
+// manager. The relay and key are typed into the app at run time (AccessSetup), never built in. The entry gives the
+// channel and the pieces that differ (hub library, session port, input method, system mark).
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+
+import 'android_update.dart';
+import 'data_dir.dart';
+import 'embed/local_ime.dart';
+import 'embed/rime_glue.dart';
+import 'embed/session_port.dart';
+import 'embed/voice_input.dart';
+import 'embed/state_rules.dart';
+import 'hub_client.dart';
+import 'mobile_channel.dart';
+import 'paths.dart';
+import 'keyboard_attached.dart' show watchKeyboardAttached;
+import 'platform_caps.dart' show watchHardwareKeys;
+import 'term/term_session_port.dart';
+import 'ui/access_setup.dart';
+import 'ui/app_profile_store.dart';
+import 'ui/background.dart';
+import 'ui/device_os.dart';
+import 'ui/fullscreen.dart';
+import 'state/refresh_on.dart';
+import 'state/state_sync.dart';
+import 'ui/main_state.dart';
+import 'ui/main_window.dart';
+import 'quick/quick_prefs.dart';
+import 'quick/quick_sync.dart';
+import 'phone/phone_shell.dart' show phoneFormSwitch;
+import 'phone/phone_nav.dart';
+import 'ui/prefs.dart';
+import 'ui/system_font.dart' show fallbackTextSize;
+import 'ui/tokens.dart';
+
+Future<void> mainMobile({
+  required MobileChannel channel,
+  required String os, // 'ios' | 'android': for ensureDeviceId
+  required void Function(String) log,
+  required HubTransport Function(DataDir data, String root, String name) hub,
+  required Future<(SessionPort, Duration)> Function(DataDir data, String root) port, // the port and the double-click gap
+  required LocalIme localIme,
+  required DeviceOs Function() localOs,
+  RimeGlue Function(MainState state)? rime, // iOS only
+  Widget Function(MainState state)? debugPanel, // Android only
+  Future<void> Function()? onBack, // Android only: the back key's last step
+  bool chmodData = true, // Android passes false
+  Future<VoiceInput?>? voice, // Android: the answer asked at launch; null keeps the platform default (iOS)
+  AndroidUpdate Function(DataDir data, MobilePaths paths, void Function(String) log)? update, // Android only: 全局设置 › 版本与升级
+}) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  watchKeyboardAttached(channel); // 直打 only when the keyboard on screen is the soft one
+  watchHardwareKeys(); // a hardware keyboard's Return sends from the writing panel (spec §8.4)
+  final MobilePaths paths;
+  try {
+    paths = await channel.paths();
+  } catch (e) {
+    runApp(_MobileApp(home: Scaffold(body: Center(child: Text('找不到数据目录：$e')))));
+    return;
+  }
+  final root = paths.dataRoot;
+  try {
+    prepareDataDir(root, null, chmod: chmodData);
+    Directory('$root/logs').createSync(recursive: true);
+  } catch (e) {
+    log('数据目录 $root: $e');
+  }
+  final data = DataDir(root);
+
+  await _waitForNetwork(channel, log);
+
+  var name = '';
+  try {
+    name = await channel.deviceName();
+  } catch (_) {}
+  // No service picks this device's id here: input records and gui.json wait on it. Before the prefs are read.
+  try {
+    ensureDeviceId(root, name: name, os: os);
+  } catch (e) {
+    log('设备 id: $e');
+  }
+  HubClient? hubClient;
+  String? hubError;
+  try {
+    hubClient = HubClient(hub(data, root, name));
+  } catch (e) {
+    hubError = 'hub 起不来：$e';
+  }
+
+  final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
+  // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
+  final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
+  SessionPort? sessionPort;
+  var doubleClick = const Duration(milliseconds: 500);
+  try {
+    final (p, gap) = await port(data, root);
+    doubleClick = gap;
+    sessionPort = p;
+  } catch (e) {
+    log('embedded sessions unavailable: $e');
+  }
+  String? builtin;
+  try {
+    builtin = await rootBundle.loadString('assets/app_profiles.json');
+  } catch (_) {}
+  String? builtinRules;
+  try {
+    builtinRules = await rootBundle.loadString('assets/state_rules.json');
+  } catch (_) {}
+  final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: hubClient?.stateHost);
+  final stateSync = StateSync(
+      localDir: data.localDir, find: () async => stateUrlFromPorts(hubClient?.portMaps ?? const []), quick: quickSync)
+    ..start();
+  // A share that appears is picked up now, not at the next 60 s look.
+  if (hubClient != null) refreshStateOn(hubClient, () => hubClient!.portMaps, stateSync);
+  final state = MainState(
+      stateSync: stateSync,
+      hub: hubClient,
+      hubError: hubError,
+      data: data,
+      prefs: prefs,
+      quick: quick,
+      quickSync: quickSync,
+      port: sessionPort,
+      termPort: TermSessionPort(),
+      doubleClick: doubleClick,
+      profiles: AppProfileStore.load(data.sharedDir, builtin),
+      stateRules: await StateRulesLibrary.load(data, builtinRules),
+      builtinStateRules: builtinRules,
+      localOs: localOs(),
+      localIme: localIme,
+      voice: voice == null ? null : await voice,
+      log: log);
+  state.overview = true;
+  // iOS: the built-in input method follows 全局设置 and the session on the stage. Lives as long as the app.
+  final rimeGlue = rime?.call(state);
+  // Background freezes and closes every session, coming back reconnects them; the screen stays awake while
+  // a session is live (spec §9). Lives as long as the app.
+  BackgroundWatch(state: state, channel: channel);
+
+  // Out of fullscreen the status bar stays and MainWindow keeps the top bar below it and the stage off the home
+  // bar; in it the status bar goes and the picture fills the screen. A folded Duo is never fullscreen; unfolding
+  // brings it back.
+  final fullscreen = FoldFullscreen(MobileFullscreen(channel));
+  try {
+    await fullscreen.start(want: prefs.startFullscreen, size: _windowSize());
+  } catch (e) {
+    log('全屏: $e');
+  }
+  // The updater lives as long as the app. Not waited for: its first check can take the 10 s connect timeout.
+  final androidUpdate = update?.call(data, paths, log);
+  if (androidUpdate != null) {
+    unawaited(androidUpdate.start().catchError((Object e) => log('更新: $e')));
+    AppLifecycleListener(onResume: () => unawaited(androidUpdate.resumed().catchError((Object e) => log('更新: $e'))));
+  }
+  final nav = PhoneNav(state, update: androidUpdate);
+  Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
+      debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
+  runApp(_MobileApp(
+    state: state,
+    // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
+    // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
+    home: phoneFormSwitch(
+        state: state, nav: nav, data: data, onBack: onBack, onForm: (f) => unawaited(fullscreen.formShown(f)), pad: (_) => mainWindow()),
+  ));
+}
+
+/// The app's window in logical points.
+Size _windowSize() {
+  final v = WidgetsBinding.instance.platformDispatcher.views.first;
+  return v.physicalSize / v.devicePixelRatio;
+}
+
+/// China-region devices ask 无线数据 on the first request; until it is allowed nothing gets out. Shows
+/// [AccessNotice] and tries again when the network changes or the app comes back from Settings.
+Future<void> _waitForNetwork(MobileChannel channel, void Function(String) log) async {
+  Future<bool> ok() async {
+    try {
+      final n = await channel.net();
+      if (!n.ok) log('网络检查没通过：status ${n.status} ${n.error}');
+      return !n.blocked;
+    } catch (_) {
+      return true; // No answer from the runner: let the hub try for itself.
+    }
+  }
+
+  if (await ok()) return;
+  final done = Completer<void>();
+  var checking = false;
+  Future<void> retry() async {
+    if (checking || done.isCompleted) return;
+    checking = true;
+    try {
+      if (await ok() && !done.isCompleted) done.complete();
+    } finally {
+      checking = false;
+    }
+  }
+
+  final sub = channel.events.where((e) => e == 'pathChanged').listen((_) => retry());
+  final life = AppLifecycleListener(onResume: retry);
+  runApp(_MobileApp(home: Scaffold(body: AccessNotice(onSettings: () => channel.openSettings()))));
+  await done.future;
+  await sub.cancel();
+  life.dispose();
+}
+
+class _MobileApp extends StatelessWidget {
+  const _MobileApp({required this.home, this.state});
+  final Widget home;
+  final MainState? state;
+
+  MaterialApp _app(RappTheme theme) => MaterialApp(
+        title: 'rApp',
+        debugShowCheckedModeBanner: false,
+        theme: themeDataFor(theme, textSize: fallbackTextSize),
+        themeMode: ThemeMode.dark,
+        home: home,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final st = state;
+    if (st == null) return _app(RappTheme.matrix);
+    return ListenableBuilder(listenable: st, builder: (context, _) => _app(st.prefs.theme));
+  }
+}

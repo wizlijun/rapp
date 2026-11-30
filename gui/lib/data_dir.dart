@@ -63,7 +63,8 @@ const migratedFrom = 'migrated-from';
 /// Makes the layout, writes the texts that are missing, and copies the old config in once.
 /// Returns whether this call migrated. Copies only; [legacy] is never changed. No [legacy] (iOS): nothing to copy.
 /// Throws [FileSystemException] on failure.
-bool prepareDataDir(String root, String? legacy) {
+bool prepareDataDir(String root, String? legacy, {bool chmod = true}) {
+  _noChmod = !chmod;
   for (final d in ['shared', 'shared/state_rules', 'devices', 'agent', 'clipboard', 'files/transfers', 'files/clipboard']) {
     Directory('$root/$d').createSync(recursive: true);
   }
@@ -200,7 +201,11 @@ void writePrivate(String path, List<int> data) {
   tmp.renameSync(path);
 }
 
+/// Set by every [prepareDataDir]: Android's sandbox keeps the data private and it starts no `chmod` process.
+bool _noChmod = false;
+
 void _chmod(String mode, String path) {
+  if (_noChmod) return;
   // iOS starts no processes; Windows relies on rapp-service ACLs (§13.2).
   if (Platform.pathSeparator == '\\' || Platform.isIOS) return;
   final r = Process.runSync('chmod', [mode, path]);

@@ -24,6 +24,7 @@ import 'package:rapp/history/history_list.dart';
 import 'package:rapp/embed/voice_ring.dart' show VoicePick;
 import 'package:rapp/embed/voice_tidy_card.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/keyboard_attached.dart';
 import 'package:rapp/llm_api.dart';
 import 'package:rapp/pages/phrases_page.dart';
 import 'package:rapp/ui/controls.dart';
@@ -219,7 +220,7 @@ void main() {
       await tester.pump();
       final host = rect(tester, 'host');
       final p = rect(tester, 'composer-panel');
-      expect(p.size, const Size(720, 56 + 2)); // one line as tall as ＋/发送 and their 8s, inside a 1 px border
+      expect(p.size, Size(720, controlHeightFor(defaultTargetPlatform) + 8 + 2)); // one line as tall as ＋/发送 and their 8s, inside a 1 px border
       expect(p.center.dx - host.left, 500);
       // Safari's 快捷区 is folded by default, so the panel is the whole block: its bottom on the anchor, a control's
       // height and 20 over the stage's bottom.
@@ -230,7 +231,7 @@ void main() {
       expect(style.fontSize, 15);
       expect(style.height, 22 / 15);
       expect(style.shadows, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('the box is 30% see-through in every theme: the float fill at 0.7 of its alpha', (tester) async {
       big(tester);
@@ -388,7 +389,7 @@ void main() {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
         addTearDown(() => lastHardwareKey = null);
         try {
-          if (hard) lastHardwareKey = DateTime.now();
+          lastHardwareKey = hard ? DateTime.now() : null; // earlier tests may have left a key stamp
           big(tester);
           rs.setProfile(const ResolvedProfile(afterSend: AfterSend.none));
           await tester.pumpWidget(layer());
@@ -543,7 +544,11 @@ void main() {
     });
 
     testWidgets('重试 is off while a send waits for the input method to commit (I1)', (tester) async {
-      await tester.pumpWidget(wrap(panel()));
+      // A composition that ends with the pick (desktop, iOS pinyin); Android takes it as typed (flutter_editor_test).
+      await tester.pumpWidget(wrap(SizedBox(
+          width: 720,
+          child: ComposerPanel(
+              state: es, session: rs, port: port, maxHeight: 300, editor: () => FlutterEditor(takeComposing: false)))));
       await tester.pump();
       await tester.enterText(fieldFinder, 'x');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -1303,7 +1308,7 @@ void main() {
       rs.zoomOf(7).restore();
       await restored(tester);
       expect(find.byKey(const Key('zoom-reset')), findsNothing);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('zoom-reset restores and sends unlimited once', (tester) async {
       await tester.pumpWidget(layerFor(zport));
@@ -1628,7 +1633,7 @@ void main() {
       expect(g.height, greaterThanOrEqualTo(20));
       expect(g.bottom, p.top);
       expect(g.center.dx, 400);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('the grip bar shows with the mouse over the panel, while dragging, and after a touch', (tester) async {
       await showPicture(tester);
@@ -1692,7 +1697,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(panelRect(tester).center.dx, 380);
       await tester.pump(kDoubleTapTimeout);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('double-tap on the grip goes back to the default', (tester) async {
       es.profiles.setComposerAt('Safari', 'Safari', const InputPoint(0.5, 100));
@@ -1708,7 +1713,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - bar());
       expect(panelRect(tester).center.dx, 400);
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a drag keeps the text and the caret', (tester) async {
       await showPicture(tester);
@@ -1719,7 +1724,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(text(tester), 'keep');
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('no dead zone past the edge', (tester) async {
       await showPicture(tester);
@@ -1728,7 +1733,7 @@ void main() {
       await dragGrip(tester, const [Offset(2000, 0), Offset(-50, 0)]);
       expect(panelRect(tester).center.dx, 382);
       expect(panelRect(tester).bottom, home() - bar());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a touch held still on the grip, then moved, still drags (no long-press tooltip)', (tester) async {
       await showPicture(tester);
@@ -1744,7 +1749,7 @@ void main() {
       await tester.pump(kDoubleTapTimeout);
       expect(panelRect(tester).bottom, home() - 200 - bar());
       expect(find.text('拖动；双击回到底部居中'), findsNothing);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     Offset blank(WidgetTester tester) {
       // Under 发送, in its 8 to the border: on the panel, off the text.
@@ -1768,7 +1773,7 @@ void main() {
         expect(panelRect(tester).bottom, home() - 200 - bar());
         expect(panelRect(tester).center.dx, 380);
         expect(es.profiles.resolve('Safari').composerAt, InputPoint.at(Offset(380, home() - 200 - bar()), const Size(800, 600)));
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
     for (final kind in const [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -1788,7 +1793,7 @@ void main() {
         expect(panelRect(tester).bottom, home() - bar());
         expect(es.profiles.resolve('Safari').composerAt, isNull);
         expect(text(tester), 'some text to select');
-      });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
     testWidgets('the picture holds the keys until the panel takes the caret, and gets them back on collapse', (tester) async {
@@ -1827,7 +1832,7 @@ void main() {
       expect(panelRect(tester).center.dx, 380);
       expect(text(tester), 'keep');
       expect(fieldFocused(tester), isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a two-finger trackpad scroll over the grip does not move the panel', (tester) async {
       await showPicture(tester);
@@ -1847,7 +1852,7 @@ void main() {
       await tester.pump(kDoubleTapTimeout);
       expect(panelRect(tester).bottom, home() - bar());
       expect(saves, 0);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('each app has its own place', (tester) async {
       es.profiles.setComposerAt('Safari', 'Safari', const InputPoint(0.25, 100));
@@ -1865,7 +1870,7 @@ void main() {
       await openPanel(tester);
       expect(panelRect(tester).bottom, home() - bar());
       expect(panelRect(tester).center.dx, 400);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a session switch mid-drag saves for neither app', (tester) async {
       await showPicture(tester);
@@ -1892,7 +1897,7 @@ void main() {
       expect(es.profiles.resolve('Notes').composerAt, isNull);
       expect(es.profiles.resolve('Safari').composerAt, isNull);
       expect(panelRect(tester).bottom, home() - bar());
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a drag that ends where it started writes nothing', (tester) async {
       await showPicture(tester);
@@ -1903,7 +1908,7 @@ void main() {
       expect(panelRect(tester).bottom, home() - bar());
       expect(saves, 0);
       expect(es.profiles.mine, isEmpty);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a smaller stage clamps the panel without rewriting its place; it comes back', (tester) async {
       const at = InputPoint(0.5, 500);
@@ -2457,6 +2462,114 @@ void main() {
       final q = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
       expect(q.bottom, tester.getRect(toggle).top - 12);
       expect(cardRect(tester).bottom, q.top - 12);
+    });
+
+    // Android stacks the block as iOS does (touchPlatform).
+    platformTest(TargetPlatform.android, 'tidy card stands 12 above the stack, which stands above the block', (tester) async {
+      await show(tester, quick: true);
+      await tidy(tester);
+      // Folded, the stack is 语音, 输入 and the 快捷区 toggle on top.
+      expect(tester.getRect(toggle).bottom, block().top - 8);
+      final top = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
+      expect(cardRect(tester).bottom, top.top - 12);
+      // Open, the 快捷区 toggle stays on top of 收起 (bar-cmd addendum).
+      s.composer.open = true;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(toggle).bottom, block().top - 8);
+      final q = tester.getRect(find.byKey(const Key('quick-toggle-stack')));
+      expect(q.bottom, tester.getRect(toggle).top - 12);
+      expect(cardRect(tester).bottom, q.top - 12);
+    });
+  });
+
+  group('收起 then 收键盘 (直打)', () {
+    late RemoteSession rs;
+    final toggle = find.byKey(const Key('composer-open'));
+    String label(WidgetTester tester) => tester.widget<RappButton>(toggle).label;
+    IconData? icon(WidgetTester tester) => tester.widget<RappButton>(toggle).icon;
+    bool active(WidgetTester tester) => tester.widget<RappButton>(toggle).active;
+
+    setUp(() {
+      rs = RemoteSession(1, 'Safari');
+      keyboardAttached.value = false;
+    });
+    tearDown(() {
+      keyboardAttached.value = false;
+      rs.dispose();
+    });
+
+    // As the app's scaffolds: the keyboard's inset reaches the stage (a default Scaffold takes it off its body).
+    Widget layer() => MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(
+            resizeToAvoidBottomInset: false,
+            body: SizedBox(
+                width: 1000,
+                height: 700,
+                child: Stack(
+                    children: composerLayer(state: es, session: rs, port: port, keyboard: 300, editor: FlutterEditor.new)))));
+
+    Future<void> softKeyboard(WidgetTester tester) async {
+      // Room for the ＋ menu under the 700 tall stage.
+      tester.view.physicalSize = const Size(1000, 1200);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(layer());
+      rs.composer.open = true;
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(label(tester), '收起');
+      expect(active(tester), isTrue);
+    }
+
+    testWidgets('button reads 收起 then 收键盘 then 输入', (tester) async {
+      await softKeyboard(tester);
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isTrue);
+      expect(rs.composer.open, isFalse);
+      expect(label(tester), '收键盘');
+      expect(icon(tester), Icons.keyboard_hide_outlined);
+      expect(active(tester), isTrue, reason: 'it stays lit while the keyboard types to the remote');
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isFalse);
+      expect(label(tester), '输入');
+      expect(icon(tester), Icons.keyboard_outlined);
+      expect(active(tester), isFalse);
+      expect(tester.testTextInput.isVisible, isFalse, reason: 'the keyboard goes down');
+    });
+
+    testWidgets('with a hardware keyboard one tap is enough', (tester) async {
+      await softKeyboard(tester);
+      keyboardAttached.value = true;
+      await tester.tap(toggle);
+      await tester.pump();
+      await tester.pump(dockMove);
+      expect(rs.composer.direct, isFalse);
+      expect(label(tester), '输入');
+    });
+
+    testWidgets('the ＋ menu\'s 收起 folds to direct too', (tester) async {
+      await softKeyboard(tester);
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('composer-plus-collapse')));
+      await tester.pump();
+      expect(rs.composer.direct, isTrue);
+    });
+
+    testWidgets('composerToggle: the phone bar\'s off word', (tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      }));
+      expect(composerToggle(ctx, rs.composer, off: '打字输入').label, '打字输入');
+      expect(composerToggle(ctx, rs.composer).label, '输入');
     });
   });
 }

@@ -139,6 +139,12 @@ class _PictureState extends State<Picture> implements TouchSink {
   @override
   bool press(PointerDownEvent e) => _press(e);
 
+  /// Flutter's focus to the picture, except while 直打 holds it: the catcher keeps the soft keyboard up, and the
+  /// remote still gets the keys through [MainState.focusPicture].
+  void _takeFocus() {
+    if (!widget.session.composer.direct) _focus.requestFocus();
+  }
+
   bool _press(PointerDownEvent e) {
     final bit = e.buttons & kPrimaryButton != 0
         ? kPrimaryButton
@@ -164,7 +170,7 @@ class _PictureState extends State<Picture> implements TouchSink {
       return false;
     }
     if (bit == 0 || _button != null) return false;
-    _focus.requestFocus();
+    _takeFocus();
     widget.state.focusPicture(_sid);
     _button = bit == kPrimaryButton ? 'left' : 'right';
     _buttonPointer = e.pointer;
@@ -208,7 +214,7 @@ class _PictureState extends State<Picture> implements TouchSink {
   @override
   void twoDown(Offset centre) {
     if (!_inside(centre)) return;
-    _focus.requestFocus();
+    _takeFocus();
     widget.state.focusPicture(_sid);
   }
 
@@ -451,7 +457,7 @@ class _PictureState extends State<Picture> implements TouchSink {
             widget.state.pictureFocused == _sid &&
             !_focus.hasFocus &&
             !widget.session.composer.editorFocused) {
-          _focus.requestFocus();
+          _takeFocus();
         }
       });
     }

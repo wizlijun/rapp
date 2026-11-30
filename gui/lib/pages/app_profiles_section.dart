@@ -11,7 +11,7 @@ import 'section_card.dart';
 class AppProfilesSection extends StatelessWidget {
   const AppProfilesSection({super.key, required this.store, required this.openFolder});
   final AppProfileStore store;
-  final Future<void> Function(String dir) openFolder;
+  final Future<void> Function(String dir)? openFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +24,7 @@ class AppProfilesSection extends StatelessWidget {
           title: 'app 配置',
           action: Wrap(spacing: 8, children: [
             RappButton.quiet(label: '新建', onPressed: () => openAppProfilePage(context, store)),
-            RappButton.quiet(label: '打开配置文件夹', onPressed: () => openFolder(store.dir)),
+            if (openFolder case final open?) RappButton.quiet(label: '打开配置文件夹', onPressed: () => open(store.dir)),
           ]),
           children: [
             if (problem != null)

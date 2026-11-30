@@ -1,0 +1,73 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing key: RAPP_ANDROID_KEY_PROPS, else ~/.rapp/android-release.properties
+// (made by scripts/android-keygen.sh). Read only, never printed.
+val releaseKeyProps = System.getenv("RAPP_ANDROID_KEY_PROPS")
+    ?: "${System.getProperty("user.home")}/.rapp/android-release.properties"
+val releaseKey = Properties().also { p ->
+    val f = file(releaseKeyProps)
+    if (f.isFile) f.inputStream().use(p::load)
+}.takeIf { it.getProperty("storeFile") != null }
+
+android {
+    namespace = "com.rapphub.rapp"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "com.rapphub.rapp"
+        minSdk = 34
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // No fallback to the debug key: debug and release builds must not install over each other.
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+// Second gate for a direct `flutter build apk --release`: no key, no release build.
+gradle.taskGraph.whenReady {
+    if (releaseKey == null && allTasks.any { it.name.contains("Release") }) {
+        throw GradleException("没有发版密钥：$releaseKeyProps（生成见 scripts/android-keygen.sh）")
+    }
+}

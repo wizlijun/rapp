@@ -229,4 +229,28 @@ void main() {
       expect(fb.indexOf('Consolas'), lessThan(fb.indexOf('monospace')), reason: '$theme');
     }
   });
+
+  // Windows 600 tall or more (iPad, macOS, Android tablets) keep Material's dialog spacing; only short ones tighten.
+  testWidgets('short-window dialog spacing changes only under 600 tall', (tester) async {
+    Future<({EdgeInsets inset, EdgeInsets? actions})> at(Size size) async {
+      late ({EdgeInsets inset, EdgeInsets? actions}) got;
+      await tester.pumpWidget(MediaQuery(
+        data: MediaQueryData(size: size),
+        child: Builder(builder: (context) {
+          got = (inset: shortWindowDialogInset(context), actions: shortWindowDialogActions(context));
+          return const SizedBox();
+        }),
+      ));
+      return got;
+    }
+
+    final tall = await at(const Size(1194, 834));
+    expect(tall.inset, const EdgeInsets.symmetric(horizontal: 40, vertical: 24));
+    expect(tall.actions, isNull);
+    final edge = await at(const Size(960, 600));
+    expect(edge.actions, isNull);
+    final short = await at(const Size(780, 360));
+    expect(short.inset, const EdgeInsets.symmetric(horizontal: 40, vertical: 4));
+    expect(short.actions, const EdgeInsets.fromLTRB(24, 0, 24, 8));
+  });
 }

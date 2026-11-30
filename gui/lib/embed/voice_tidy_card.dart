@@ -539,7 +539,7 @@ class _TidyBodyState extends State<_TidyBody> {
     final para = _paragraph();
     if (para == null || !para.attached) return;
     final p = para.globalToLocal(global);
-    final minH = defaultTargetPlatform == TargetPlatform.iOS ? 44.0 : 24.0;
+    final minH = touchPlatform(defaultTargetPlatform) ? 44.0 : 24.0;
     int? best;
     var bestD = double.infinity;
     for (final (i, a, b) in _marked) {

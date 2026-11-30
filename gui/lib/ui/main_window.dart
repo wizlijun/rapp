@@ -6,7 +6,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'back_step.dart';
+import '../android_update.dart';
 import '../pages/access_log_section.dart';
+import '../pages/android_update_section.dart';
 import '../data_relocate.dart';
 import '../embed/rime_glue.dart';
 import '../pages/app_profiles_section.dart';
@@ -16,18 +19,19 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
 import '../service_control.dart';
 import '../system_open.dart';
 import '../update.dart';
-import 'access_setup.dart';
 import 'backdrop.dart';
 import 'devices_tab.dart';
 import 'fullscreen.dart';
 import 'lamp.dart';
 import 'log_model.dart';
 import 'log_screen.dart';
+import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
 import 'overview.dart';
 import 'side_panel.dart';
@@ -38,9 +42,25 @@ import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
 
-/// Opens [dir] in the platform's file manager (iOS: the share sheet).
+/// Where there is nowhere to open a folder (Android), no opener: the widgets hide their button.
+Future<void> Function(String dir)? _folderOpener(BuildContext context) => caps.opensFolders
+    ? (dir) async {
+        try {
+          await _openFolder(dir);
+        } catch (e) {
+          // A failed share (the zip could not be made, no such folder) is shown, not left as an uncaught error.
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('打不开这个文件夹')));
+          }
+          debugPrint('rapp: open folder failed: ${e.runtimeType}');
+        }
+      }
+    : null;
+
+/// Opens [dir] in the platform's file manager (iOS / Android: the share sheet).
 Future<void> _openFolder(String dir) async {
-  await openWithSystem(dir, OpenKind.folder);
+  if (caps.systemOpen) return mobileChannel.share(dir);
+  if (!await openWithSystem(dir, OpenKind.folder)) throw const FileSystemException('打不开这个文件夹');
 }
 
 class MainWindow extends StatefulWidget {
@@ -53,6 +73,10 @@ class MainWindow extends StatefulWidget {
     required this.fullscreen,
     this.hooks,
     this.rime,
+    this.debugPanel,
+    this.onBack,
+    this.androidUpdate,
+    this.formChoice,
   });
 
   final MainState state;
@@ -68,6 +92,18 @@ class MainWindow extends StatefulWidget {
 
   /// The built-in input method's settings (iOS only); null elsewhere.
   final RimeGlue? rime;
+
+  /// Android's 调试 panel (key log, frame rate), shown at the top of the log page; null elsewhere.
+  final Widget? debugPanel;
+
+  /// Android: the back key's last step, the app goes to the back. Null elsewhere: no back key is taken.
+  final Future<void> Function()? onBack;
+
+  /// Android's in-app updater: 全局设置 shows its 版本与升级 and 本机 its dot. Null elsewhere.
+  final AndroidUpdate? androidUpdate;
+
+  /// The manual phone/pad choice (spec §5): the 手机界面 button shows while it says so. Null: no such button.
+  final FormChoice? formChoice;
 
   @override
   State<MainWindow> createState() => _MainWindowState();
@@ -124,18 +160,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
   void _onAccess() {
     final a = state.hub?.lastAccess;
     if (a == null || a == _access || !mounted) return;
-    setState(() => _access = a);
+    final was = _access;
+    _access = a;
     state.setRelaySet(a.hasKey);
+    // A key set just now (本机's 设置接入, the 还没有设备 card): the device list is asked again.
+    if (was != null && !was.hasKey && a.hasKey) state.refreshDevices();
   }
-
-  /// 接入 worked: the overview comes back and the device list is asked again.
-  void _onAccessDone(HubAccess a) {
-    _onAccess();
-    state.refreshDevices();
-  }
-
-  /// The in-process hub has no key yet: the access setup stands where the overview was.
-  bool get _needsAccess => caps.hubInProcess && _access?.hasKey == false;
 
   @override
   void dispose() {
@@ -179,8 +209,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       model: _log!,
       devices: [for (final h in hosts) (h.id, label(h.id), state.probes[h.id]?.lamp ?? Lamp.connecting)],
       onBack: state.closeLogs,
-      openFolder: _openFolder,
+      openFolder: _folderOpener(context),
       logDir: widget.monitor?.status?.logDir ?? '${state.data.root}/logs',
+      top: widget.debugPanel,
     );
   }
 
@@ -202,6 +233,33 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       state.toggleOverview();
     } else if (_full) {
       _setFull(false);
+    }
+  }
+
+  /// The Android back key: one layer per press (see [backStep]).
+  void _back() {
+    switch (backStep(
+      corner: state.corner != null,
+      panel: state.panel != null,
+      logs: state.logs,
+      composer: state.composerOpen,
+      fullscreen: _full,
+      overview: state.overview,
+    )) {
+      case BackStep.closeCorner:
+        state.closeCorner();
+      case BackStep.closePanel:
+        state.closePanel();
+      case BackStep.closeLogs:
+        state.closeLogs();
+      case BackStep.closeComposer:
+        state.closeComposer();
+      case BackStep.leaveFullscreen:
+        _setFull(false);
+      case BackStep.toOverview:
+        state.toggleOverview();
+      case BackStep.toSystem:
+        widget.onBack?.call();
     }
   }
 
@@ -230,14 +288,14 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _openFolder),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),
       ),
       ListenableBuilder(
         listenable: m,
         builder: (context, _) => AccessLogSection(
           load: m.history,
           logDir: m.status?.logDir,
-          openFolder: _openFolder,
+          openFolder: _folderOpener(context),
           reload: m,
           limit: 5,
           onMore: state.hub == null ? null : state.openLogs,
@@ -260,12 +318,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
       ListenableBuilder(
         listenable: widget.state,
-        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _openFolder),
+        builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),
       ),
       AccessLogSection(
         load: () async => const <Map<String, dynamic>>[],
         logDir: '${state.data.root}/logs',
-        openFolder: _openFolder,
+        openFolder: _folderOpener(context),
         limit: 5,
         onMore: state.hub == null ? null : state.openLogs,
       ),
@@ -290,7 +348,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
     final prefixOf = mac
         ? (LogicalKeyboardKey k) => SingleActivator(k, control: true, meta: true)
         : (LogicalKeyboardKey k) => SingleActivator(k, control: true);
-    return CallbackShortcuts(
+    final window = CallbackShortcuts(
       bindings: {
         mac
             ? const SingleActivator(LogicalKeyboardKey.keyF, control: true, meta: true)
@@ -331,6 +389,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                   state: state,
                   fullscreen: _full,
                   onToggleFullscreen: widget.fullscreen is NoFullscreen ? null : _toggleFull,
+                  formChoice: widget.formChoice,
                 )),
               ),
               Padding(padding: sides, child: _Blur(state: state, child: _NarrowHint(state: state))),
@@ -343,9 +402,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                       final open = state.panel != null;
                       return Stack(children: [
                         Positioned.fill(
-                          child: _needsAccess && state.hub != null
-                              ? AccessSetup(key: const Key('access-setup'), hub: state.hub!, onDone: _onAccessDone)
-                              : state.logs
+                          child: state.logs
                                   ? _logScreen()
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)
@@ -374,8 +431,10 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                 state: state,
                                 // 版本升级 and 数据目录 sit in 全局设置, not on 本机 (no service on iOS: neither; the
                                 // built-in input method's 词库, 重新部署 and status instead, while its switch is on:
-                                // none at all leaves no gap under the switch).
-                                settings: !caps.hasService || widget.monitor == null
+                                // none at all leaves no gap under the switch; Android: its own 版本与升级, spec §13.2).
+                                settings: widget.androidUpdate != null
+                                    ? AndroidUpdateSection(update: widget.androidUpdate!)
+                                    : !caps.hasService || widget.monitor == null
                                     ? (widget.rime == null || !state.prefs.rimeEnabled
                                         ? null
                                         : RimeSettingsSection(glue: widget.rime!))
@@ -391,11 +450,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                       ),
                                 // The shell never pops anything up for an update: just the dot (K27).
                                 devicesTab: ListenableBuilder(
-                                  listenable: widget.monitor ?? Listenable.merge(const []),
+                                  listenable: Listenable.merge([widget.monitor, widget.androidUpdate]),
                                   builder: (context, _) => DevicesTab(
                                     state: state,
                                     local: _local(),
-                                    localBadge: caps.onlineUpdate && updateBadge(widget.monitor?.status?.update),
+                                    localBadge: caps.onlineUpdate && updateBadge(widget.monitor?.status?.update) ||
+                                        (widget.androidUpdate?.badge ?? false),
                                     shares: caps.showsPorts ? widget.monitor : null,
                                     serviceSwitch: widget.monitor ?? state.hub,
                                   ),
@@ -414,6 +474,14 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           ),
         ),
       ),
+    );
+    if (widget.onBack == null) return window;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _back();
+      },
+      child: window,
     );
   }
 }

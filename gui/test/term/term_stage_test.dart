@@ -5,7 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/panel_place.dart';
+import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -57,6 +61,29 @@ RemoteWindow pane(int id) => RemoteWindow(
 
 void main() {
   late Directory tmp;
+
+  test('android caps: a link goes to rapp/android openUrl, not to a child process', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('rapp/android');
+    final calls = <MethodCall>[];
+    final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return null;
+    });
+    final savedCaps = caps, savedChannel = mobileChannel;
+    caps = PlatformCaps.forOs('android');
+    mobileChannel = AndroidChannel();
+    addTearDown(() {
+      caps = savedCaps;
+      mobileChannel = savedChannel;
+      m.setMockMethodCallHandler(channel, null);
+    });
+    await openUrl('https://example.com/x');
+    expect(calls.map((c) => c.method), ['openUrl']);
+    expect((calls.single.arguments as Map)['url'], 'https://example.com/x');
+  });
+
   late MainState state;
   late RemoteSession session;
   late FakeTermSessionPort port;
@@ -473,6 +500,56 @@ void main() {
     expect(model.offset, 5, reason: '6 rows seen, less one');
   });
 
+  testWidgets('unzoomed, the cursor row stays above the soft keyboard', (t) async {
+    final rows = [for (var i = 0; i < 24; i++) 'row $i'];
+    model.apply(TermScreen(
+        pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: true, alt: false, full: true, more: false,
+        lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])]));
+    await show(t);
+    final top0 = t.getTopLeft(find.byKey(const Key('term-grid'))).dy;
+    await show(t, keyboard: 300);
+    final ch = painter(t).metrics.cellH;
+    final top = t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0;
+    expect(top + 24 * ch, lessThanOrEqualTo(480 - 300 + 1e-6), reason: 'the last row ends above the keyboard');
+    // A cursor already above it moves nothing.
+    model.apply(TermScreen(
+        pane: '%3', rev: 2, cols: 40, rows: 24, cx: 0, cy: 0, cursor: true, alt: false, full: true, more: false,
+        lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])]));
+    await t.pump();
+    expect(t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0, 0);
+  });
+
+  testWidgets('unzoomed, a hidden hardware cursor (a TUI drawing its own) still slides the grid above the keyboard', (t) async {
+    final rows = [for (var i = 0; i < 24; i++) 'row $i'];
+    model.apply(TermScreen(
+        pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: false, alt: false, full: true, more: false,
+        lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])]));
+    await show(t);
+    final top0 = t.getTopLeft(find.byKey(const Key('term-grid'))).dy;
+    await show(t, keyboard: 300);
+    final ch = painter(t).metrics.cellH;
+    final top = t.getTopLeft(find.byKey(const Key('term-grid'))).dy - top0;
+    expect(top + 24 * ch, lessThanOrEqualTo(480 - 300 + 1e-6));
+  });
+
+  testWidgets('with the cursor on the last row, paging back keeps the grid and the rows seen above the keyboard', (t) async {
+    model.apply(TermScreen(
+        pane: '%3', rev: 1, cols: 40, rows: 24, cx: 0, cy: 23, cursor: true, alt: false, full: true, more: false,
+        hist: 200, limit: 2000, lines: [for (var i = 0; i < 24; i++) (i, 'row $i')]));
+    await show(t, keyboard: 300);
+    final ch = painter(t).metrics.cellH;
+    final seen = ((480 - 300) / ch).floor();
+    expect(session.termPage!(true), isTrue);
+    final o1 = model.offset;
+    expect(o1, seen - 1, reason: 'a page is the rows above the keyboard, less one');
+    await t.pump();
+    expect(session.termPage!(true), isTrue);
+    expect(model.offset, o1 * 2, reason: 'still growing: the grid did not slide off');
+    await t.pump();
+    final top = t.getTopLeft(find.byKey(const Key('term-grid'))).dy - t.getTopLeft(find.byType(TermStage)).dy;
+    expect(top + 24 * ch, greaterThanOrEqualTo(480 - 300 - 1e-6), reason: 'the grid still reaches the keyboard edge');
+  });
+
   testWidgets('termPage pages only the rows seen above the floating input block', (t) async {
     model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 50, limit: 2000));
     await show(t);
@@ -533,6 +610,38 @@ void main() {
     expect(focus.hasFocus, isTrue);
     expect(state.pictureFocused, isNull);
   });
+  Widget withCatcher() => SizedBox(
+        width: 800,
+        height: 480,
+        child: Stack(children: [
+          TermStage(state: state, session: session, port: port, keyboard: 0),
+          DirectKeys(state: state, session: session, port: port, keyboard: 300),
+        ]),
+      );
+
+  testWidgets('a tap while direct keeps the catcher focused', (t) async {
+    model.apply(scr(['a']));
+    session.composer.open = true;
+    session.composer.fold(softKeyboard: true);
+    await t.pumpWidget(wrap(withCatcher()));
+    await t.pump();
+    expect(session.composer.direct, isTrue);
+    final catcher = Focus.of(t.element(find.descendant(of: find.byType(DirectKeys), matching: find.byType(SizedBox))));
+    expect(catcher.hasFocus, isTrue);
+    await t.tap(find.byKey(const Key('term-grid')));
+    await t.pump();
+    expect(catcher.hasFocus, isTrue);
+    expect(session.composer.direct, isTrue);
+  });
+
+  testWidgets('a tap off direct takes the focus', (t) async {
+    model.apply(scr(['a']));
+    await show(t);
+    await t.tap(find.byKey(const Key('term-grid')));
+    await t.pump();
+    expect(Focus.of(t.element(find.byKey(const Key('term-grid')))).hasFocus, isTrue);
+  });
+
   testWidgets('a mouse drag in the strip below a short grid does not scroll', (t) async {
     model.apply(scr(['r0', 'r1', 'r2', 'r3'], hist: 100, limit: 2000));
     await show(t);

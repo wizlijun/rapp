@@ -80,12 +80,14 @@ class LinuxTransfers {
       Duration(seconds: 2),
       Duration(seconds: 4),
     ],
+    required this.landed,
   });
   final int port;
   final String token;
   final String Function() downloads;
   final void Function(LinuxTransferProgress) progress;
   final List<Duration> retryDelays;
+  final Future<String> Function(String path) landed;
   final _jobs = <int, _Job>{};
   final _names = <String, String>{};
   Future<void> _tail = Future.value();
@@ -236,6 +238,15 @@ class LinuxTransfers {
     });
   }
 
+  /// Where a finished file lives now; a platform that cannot move it leaves it where it is.
+  Future<String> _landed(String p) async {
+    try {
+      return await landed(p);
+    } catch (_) {
+      return p;
+    }
+  }
+
   Future<Object> download({
     required int clip,
     required int index,
@@ -314,10 +325,10 @@ class LinuxTransfers {
       if (await File(path!).exists() || await Directory(path).exists()) {
         final fresh = await unusedTransferPath(File(path).parent.path, name);
         await File('$path.rapp-part').rename(fresh);
-        return fresh;
+        return _landed(fresh);
       }
       await File('$path.rapp-part').rename(path);
-      return path;
+      return _landed(path);
     } finally {
       await handle?.close();
     }

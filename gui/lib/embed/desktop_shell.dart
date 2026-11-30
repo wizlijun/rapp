@@ -4,19 +4,21 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../paths.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
-import 'linux_clipboard.dart';
+import 'session_copy.dart';
+import 'session_host.dart';
 import 'session_worker.dart';
 
-/// Platform ties needed by [LinuxSessionPort] and the main window: clipboard, file picker,
+/// Platform ties needed by [WorkerSessionPort] and the main window: clipboard, file picker,
 /// file drop channel, window hide/close, file reveal, graceful worker shutdown, and paths.
 abstract class DesktopShell {
   /// Native channel for clipboard, file picker, file drop and (on Linux) detach; null when absent.
   MethodChannel? get channel;
 
-  Future<LinuxCopy?> readClipboard();
-  Future<bool> writeClipboard(LinuxCopy copy);
+  Future<SessionCopy?> readClipboard();
+  Future<bool> writeClipboard(SessionCopy copy);
   Future<List<String>> chooseFiles();
   Future<void> hideWindow();
   Future<void> closeWindow();
@@ -64,17 +66,17 @@ class LinuxDesktopShell implements DesktopShell {
   MethodChannel get channel => _channel;
 
   @override
-  Future<LinuxCopy?> readClipboard() async {
+  Future<SessionCopy?> readClipboard() async {
     try {
-      return LinuxCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard_read'));
+      return SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard_read'));
     } on MissingPluginException {
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      return text == null ? null : LinuxCopy('text', text: text, uti: 'public.utf8-plain-text');
+      return text == null ? null : SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
     }
   }
 
   @override
-  Future<bool> writeClipboard(LinuxCopy copy) async {
+  Future<bool> writeClipboard(SessionCopy copy) async {
     if (copy.kind == 'text') {
       await Clipboard.setData(ClipboardData(text: copy.text!));
       return true;
@@ -124,17 +126,17 @@ class WindowsDesktopShell implements DesktopShell {
   MethodChannel get channel => _channel;
 
   @override
-  Future<LinuxCopy?> readClipboard() async {
+  Future<SessionCopy?> readClipboard() async {
     try {
-      return LinuxCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard_read'));
+      return SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard_read'));
     } on MissingPluginException {
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      return text == null ? null : LinuxCopy('text', text: text, uti: 'public.utf8-plain-text');
+      return text == null ? null : SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
     }
   }
 
   @override
-  Future<bool> writeClipboard(LinuxCopy copy) async {
+  Future<bool> writeClipboard(SessionCopy copy) async {
     if (copy.kind == 'files') {
       for (final path in copy.files) {
         if (!await File(path).exists()) return false;
@@ -177,4 +179,63 @@ class WindowsDesktopShell implements DesktopShell {
 
   @override
   String join(String a, String b) => (a.endsWith('\\') || a.endsWith('/')) ? '$a$b' : '$a\\$b';
+}
+
+/// [SessionHost] implementation for Windows backed by [WindowsDesktopShell] (`rapp/windows`).
+class WindowsSessionHost implements SessionHost {
+  WindowsSessionHost({WindowsDesktopShell? shell, Map<String, String>? env})
+      : shell = shell ?? WindowsDesktopShell(),
+        env = env ?? Platform.environment;
+
+  final WindowsDesktopShell shell;
+  final Map<String, String> env;
+
+  @override
+  Future<void> init(Future<Object?> Function(MethodCall call) onDetachCall) async {
+    try {
+      await shell.channel.invokeMethod<bool>('init');
+    } on MissingPluginException {
+      // Headless / test runner without native Windows channel handler.
+    }
+    shell.channel.setMethodCallHandler(onDetachCall);
+  }
+
+  @override
+  bool get supportsDetach => false;
+
+  @override
+  bool get supportsInlineNativeComposer => false;
+
+  @override
+  MethodChannel? get detachChannel => null;
+
+  @override
+  String? get traceDir {
+    final d = env['RAPP_STREAM_TRACE_DIR'];
+    return d == null || d.isEmpty ? null : d;
+  }
+
+  @override
+  String downloads() =>
+      env['RAPP_DOWNLOADS'] ??
+      shell.join(shell.join(dataRoot(env, 'windows'), 'files'), 'transfers');
+
+  @override
+  Future<String> landed(String path) async => path;
+
+  @override
+  Future<bool> reveal(String path) async {
+    final file = File(path);
+    if (!await file.exists()) return false;
+    return shell.reveal(file.absolute.parent.path);
+  }
+
+  @override
+  Future<SessionCopy?> readClipboard() => shell.readClipboard();
+
+  @override
+  Future<bool> writeClipboard(SessionCopy copy) => shell.writeClipboard(copy);
+
+  @override
+  Future<List<String>> chooseFiles() => shell.chooseFiles();
 }

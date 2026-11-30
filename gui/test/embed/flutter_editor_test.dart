@@ -436,7 +436,11 @@ void main() {
     await tester.pump();
   }
 
+  // A desktop or iOS composition (pinyin) ends with the pick: the send waits for it. Tests run as Android by
+  // default, where the send takes the composition as typed (below), so these pin the waiting editor.
   testWidgets('take while composing waits for the commit', (tester) async {
+    ed.dispose();
+    ed = FlutterEditor(takeComposing: false)..handlers = log.handlers;
     await composeNi(tester);
     String? got;
     ed.take().then((s) => got = s);
@@ -450,6 +454,8 @@ void main() {
   });
 
   testWidgets('take after a pending insert takes both', (tester) async {
+    ed.dispose();
+    ed = FlutterEditor(takeComposing: false)..handlers = log.handlers;
     await composeNi(tester);
     ed.insert('X');
     String? got;
@@ -461,6 +467,8 @@ void main() {
   });
 
   testWidgets('dispose completes a pending take', (tester) async {
+    ed.dispose();
+    ed = FlutterEditor(takeComposing: false)..handlers = log.handlers;
     await composeNi(tester);
     String? got;
     ed.take().then((s) => got = s);
@@ -468,6 +476,51 @@ void main() {
     ed.dispose();
     await tester.pump();
     expect(got, 'ni');
+  });
+
+  // Android keyboards (Gboard) keep the word being typed composing, underlined for suggestions, until a space or
+  // a pick; that composition never ends on its own. 发送 waiting for it hung until a space was typed.
+  testWidgets('Android: take while a word is composing takes it as typed, at once', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      ed.dispose();
+      ed = FlutterEditor()..handlers = log.handlers; // built as on Android
+      await tester.pumpWidget(_host(ed));
+      ed.focus();
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(const TextEditingValue(
+          text: 't6 hi', selection: TextSelection.collapsed(offset: 5), composing: TextRange(start: 3, end: 5)));
+      await tester.pump();
+      String? got;
+      ed.take().then((s) => got = s);
+      await tester.pump();
+      expect(got, 't6 hi');
+      expect(await ed.read(), '');
+      final c = tester.widget<TextField>(find.byKey(const Key('composer-field'))).controller!;
+      expect(c.value.composing, TextRange.empty);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  // 常用语 taps and attachment marks insert while Gboard is composing: the insert waits in line. A send takes
+  // the composition and everything queued behind it, in order, and leaves the box empty.
+  testWidgets('Android: take after a pending insert takes both', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      ed.dispose();
+      ed = FlutterEditor()..handlers = log.handlers; // built as on Android
+      await composeNi(tester);
+      ed.insert('X');
+      String? got;
+      ed.take().then((s) => got = s);
+      await tester.pump();
+      expect(got, 'niX');
+      expect(await ed.read(), '');
+      expect(ed.isEmpty, isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('one line is 48 high; many lines stop at maxHeight and scroll', (tester) async {
@@ -578,6 +631,7 @@ void main() {
 
     testWidgets('iOS with no hardware key: Return is a newline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      lastHardwareKey = null; // earlier tests may have left a key stamp
       try {
         expect(hardwareKeyboard(), isFalse);
         await tester.pumpWidget(_host(ed));

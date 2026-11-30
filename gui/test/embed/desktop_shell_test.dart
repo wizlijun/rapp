@@ -7,10 +7,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/desktop_shell.dart';
 import 'package:rapp/embed/geometry.dart';
-import 'package:rapp/embed/linux_session_port.dart';
+import 'package:rapp/embed/session_link.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/session_worker.dart';
+import 'package:rapp/embed/worker_session_port.dart';
 import 'package:rapp/platform_caps.dart';
+
+class _FnLinks implements SessionLinks {
+  _FnLinks(this._open);
+  final Future<SessionLink> Function() _open;
+  @override
+  Future<void> check() async {}
+  @override
+  Future<SessionLink> open() => _open();
+}
 
 class _FakeSink implements IOSink {
   _FakeSink(this._onClose);
@@ -120,11 +130,10 @@ void main() {
   test('worker_gets_stdin_closed_then_killed', () async {
     final proc = _FakeProcess(ignoreStdinEof: true);
     final shell = WindowsDesktopShell();
-    final port = LinuxSessionPort(
-      'fake-session.exe',
-      desktop: shell,
+    final port = WorkerSessionPort(
+      _FnLinks(() async => ProcessSessionLink(SessionWorker.fromProcess(proc))),
+      WindowsSessionHost(shell: shell),
       stopGrace: const Duration(milliseconds: 50),
-      startWorker: (_) async => SessionWorker.fromProcess(proc),
       framePresented: () async {},
     );
     final events = <SessionEvent>[];
@@ -158,15 +167,14 @@ void main() {
 
   test('worker_exit_mid_session_ends_the_session', () async {
     final spawned = <_FakeProcess>[];
-    final port = LinuxSessionPort(
-      'fake-session.exe',
-      desktop: WindowsDesktopShell(),
-      stopGrace: const Duration(milliseconds: 30),
-      startWorker: (_) async {
+    final port = WorkerSessionPort(
+      _FnLinks(() async {
         final p = _FakeProcess();
         spawned.add(p);
-        return SessionWorker.fromProcess(p);
-      },
+        return ProcessSessionLink(SessionWorker.fromProcess(p));
+      }),
+      WindowsSessionHost(),
+      stopGrace: const Duration(milliseconds: 30),
       framePresented: () async {},
     );
     final events = <SessionEvent>[];
@@ -215,10 +223,9 @@ void main() {
     );
 
     final proc = _FakeProcess();
-    final port = LinuxSessionPort(
-      'fake-session.exe',
-      desktop: WindowsDesktopShell(channel: ch),
-      startWorker: (_) async => SessionWorker.fromProcess(proc),
+    final port = WorkerSessionPort(
+      _FnLinks(() async => ProcessSessionLink(SessionWorker.fromProcess(proc))),
+      WindowsSessionHost(shell: WindowsDesktopShell(channel: ch)),
       framePresented: () async {},
     );
     await port.init();

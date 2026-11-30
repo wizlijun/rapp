@@ -15,6 +15,7 @@ Recommended: an Omarchy tablet.
 | --- | --- |
 | macOS 14+ · Apple silicon | Download and open the `.pkg`. Supports hosting and controlling apps. |
 | Omarchy / Arch · x86_64 | Install the matching `.pkg.tar.zst` with `sudo pacman -U ./rapp-omarchy-*.pkg.tar.zst`. Controls Mac apps and desktops; also serves text terminals and shared ports. |
+| Android tablet · Android 14+ · arm64 | Download `rapp-<version>-android-arm64.apk` from the releases page and open it. The first time, the system takes you to 「安装未知应用」 (Install unknown apps; on Honor 「安装外部来源应用」). Turn it on for your browser or file manager, then go back to continue. Later, update in 「全局设置 › 版本与升级」 (Global settings › Version and upgrade); the first update needs the same switch turned on for rApp on that page. After installing, rApp returns to the home screen. Tap it again to open. |
 | iPhone Duo · iOS / iPadOS | Works on iPhone Duo. The iOS and iPadOS app is coming soon. |
 
 Install rApp on your Mac host and controlling computer. On the host, allow Screen Recording and Accessibility, and keep it awake. When the last remote app closes, the host locks itself; the next time you open an app, the controlling computer asks for the host's system password (or types the remembered one). Turn this off under This Mac (本机). The login window after a restart and sleep are still not supported. Add the host in rApp, then open an app.

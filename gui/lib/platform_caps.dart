@@ -5,7 +5,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'ui/tokens.dart' show touchPlatform;
+
 enum UnlockBackend { none, system, memory }
+
+/// Where the unlock password lives: nowhere, this run's memory, the system Keychain, the Android Keystore,
+/// or Windows Credential Manager.
+enum SecretStore { none, memory, keychain, keystore, credential }
 
 class PlatformCaps {
   const PlatformCaps({
@@ -18,13 +24,17 @@ class PlatformCaps {
     this.showsPorts = false,
     this.systemOpen = false,
     this.workerSessions = false,
-    this.unlockStore = UnlockBackend.none,
+    this.secretStore = SecretStore.none,
     this.speechWorker = false,
     this.speechReady = false,
     this.relocateData = false,
     this.ctrlIsAppModifier = false,
     this.desktopChannel,
     this.trayIcon = 'assets/tray_icon.png',
+    this.systemLinks = false,
+    this.opensFolders = true,
+    this.fileActions = false,
+    this.sharesDataRoot = true,
   });
 
   /// The hub runs inside the app over dart:ffi (iOS), not as the `rapp-hub` child process.
@@ -44,14 +54,21 @@ class PlatformCaps {
   /// The port-sharing panels.
   final bool showsPorts;
 
-  /// Folders and links open through the system API (`rapp/ios`), not a child process.
+  /// Folder opens hand off to the system through [mobileChannel] (iOS share sheet / Android share), not a child process.
   final bool systemOpen;
 
   /// Remote sessions decode in a headless `rapp-session` worker and paint in Dart.
   final bool workerSessions;
 
+  /// Where the 解锁口令 is kept.
+  final SecretStore secretStore;
+
   /// Where remembered unlock credentials are kept.
-  final UnlockBackend unlockStore;
+  UnlockBackend get unlockStore => switch (secretStore) {
+        SecretStore.none => UnlockBackend.none,
+        SecretStore.memory => UnlockBackend.memory,
+        SecretStore.keychain || SecretStore.keystore || SecretStore.credential => UnlockBackend.system,
+      };
 
   /// Voice recognition runs in a `rapp-speech` worker process rather than a native channel.
   final bool speechWorker;
@@ -71,12 +88,35 @@ class PlatformCaps {
   /// Tray icon asset path (`.ico` on Windows, `.png` elsewhere).
   final String trayIcon;
 
+  /// Links open through the system API ([mobileChannel]), not a child process.
+  final bool systemLinks;
+
+  /// There is somewhere to open a folder (a file manager, or the share sheet); false hides those buttons.
+  final bool opensFolders;
+
+  /// A received file's row has 打开 and 分享.
+  final bool fileActions;
+
+  /// 打开数据目录 is offered. Android shares folders but not the data root (the identity key is in it).
+  final bool sharesDataRoot;
+
   static PlatformCaps forOs(String os) => switch (os) {
         'ios' => const PlatformCaps(
             hubInProcess: true,
             systemOpen: true,
-            unlockStore: UnlockBackend.system,
+            secretStore: SecretStore.keychain,
             speechReady: true,
+            systemLinks: true,
+          ),
+        'android' => const PlatformCaps(
+            hubInProcess: true,
+            systemOpen: true,
+            secretStore: SecretStore.keystore,
+            speechReady: true,
+            ctrlIsAppModifier: true,
+            systemLinks: true,
+            fileActions: true,
+            sharesDataRoot: false,
           ),
         'macos' => const PlatformCaps(
             hasService: true,
@@ -85,7 +125,7 @@ class PlatformCaps {
             canDetach: true,
             onlineUpdate: true,
             showsPorts: true,
-            unlockStore: UnlockBackend.system,
+            secretStore: SecretStore.keychain,
             speechReady: true,
             relocateData: true,
           ),
@@ -96,7 +136,7 @@ class PlatformCaps {
             onlineUpdate: true,
             showsPorts: true,
             workerSessions: true,
-            unlockStore: UnlockBackend.system,
+            secretStore: SecretStore.credential,
             speechWorker: true,
             speechReady: false,
             relocateData: true,
@@ -104,8 +144,7 @@ class PlatformCaps {
             desktopChannel: 'rapp/windows',
             trayIcon: 'assets/tray_icon.ico',
           ),
-        // Linux (and other desktop Unix): worker sessions and memory unlock store.
-        _ => const PlatformCaps(
+        'linux' => const PlatformCaps(
             hasService: true,
             hasTray: true,
             hasWindowManager: true,
@@ -113,12 +152,24 @@ class PlatformCaps {
             onlineUpdate: true,
             showsPorts: true,
             workerSessions: true,
-            unlockStore: UnlockBackend.memory,
+            secretStore: SecretStore.memory,
             speechWorker: true,
             speechReady: true,
             relocateData: true,
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/linux',
+          ),
+        // Other desktop OSes: macOS-like desktop defaults.
+        _ => const PlatformCaps(
+            hasService: true,
+            hasTray: true,
+            hasWindowManager: true,
+            canDetach: true,
+            onlineUpdate: true,
+            showsPorts: true,
+            secretStore: SecretStore.keychain,
+            speechReady: true,
+            relocateData: true,
           ),
       };
 }
@@ -127,6 +178,7 @@ PlatformCaps? _capsOverride;
 
 String get _effectiveOs => switch (debugDefaultTargetPlatformOverride) {
       TargetPlatform.iOS => 'ios',
+      TargetPlatform.android => 'android',
       TargetPlatform.macOS => 'macos',
       TargetPlatform.linux => 'linux',
       TargetPlatform.windows => 'windows',
@@ -138,9 +190,16 @@ PlatformCaps get caps => _capsOverride ?? PlatformCaps.forOs(_effectiveOs);
 set caps(PlatformCaps value) =>
     _capsOverride = identical(value, PlatformCaps.forOs(_effectiveOs)) ? null : value;
 
+/// What the UI calls the secret store: 系统密钥库 on Android, 凭据管理器 on Windows, 钥匙串 elsewhere.
+String get secretStoreName => switch (caps.secretStore) {
+      SecretStore.keystore => '系统密钥库',
+      SecretStore.credential => '凭据管理器',
+      _ => '钥匙串',
+    };
+
 /// Fingers and a trackpad's pinch zoom the picture and the terminal (pinch-zoom spec §6.2): iOS only, so macOS and
 /// Linux never zoom.
-bool get pinchZoom => defaultTargetPlatform == TargetPlatform.iOS;
+bool get pinchZoom => touchPlatform(defaultTargetPlatform);
 
 /// When the last hardware key event arrived (iOS: a keyboard is attached); null for never.
 DateTime? lastHardwareKey;
@@ -163,7 +222,7 @@ void watchHardwareKeys() {
 /// A hardware keyboard is there: always on macOS, Linux and Windows; on iOS a key is down now or a key event came in
 /// the last [hardwareKeyFresh] ([lastHardwareKey]). Without one the writing panel's Return is a newline (spec §8.4).
 bool hardwareKeyboard({DateTime? now}) {
-  if (defaultTargetPlatform != TargetPlatform.iOS) return true;
+  if (!touchPlatform(defaultTargetPlatform)) return true;
   watchHardwareKeys();
   if (HardwareKeyboard.instance.physicalKeysPressed.isNotEmpty) return true;
   final last = lastHardwareKey;

@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
-import 'package:rapp/embed/voice_button.dart' show voiceBlank;
+import 'package:rapp/android_voice.dart';
+import 'package:rapp/embed/voice_button.dart' show voiceBlank, voiceLanguageHint;
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/lamp.dart';
@@ -124,6 +125,40 @@ void main() {
     expect(sent, isEmpty);
     expect(find.text(voiceBlank), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  group('first-use language hint', () {
+    Future<void> sayHello(WidgetTester tester) async {
+      await tester.pumpWidget(host(voiceOf(s, send: (text, v) {
+        replies.say(_id, _t, text);
+        return null;
+      })));
+      await say(tester, '你好');
+    }
+
+    testWidgets('an engine with its own hint (Android) shows it once, for 6 s', (tester) async {
+      await boot(tester);
+      voice.languageHint = androidVoiceLanguageHint;
+      await sayHello(tester);
+      expect(find.text(androidVoiceLanguageHint), findsOneWidget);
+      expect(s.prefs.voiceLanguageHintShown, isTrue);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.text(androidVoiceLanguageHint), findsOneWidget, reason: 'still there after 5 s');
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text(androidVoiceLanguageHint), findsNothing);
+      await say(tester, '再说一句');
+      expect(find.text(androidVoiceLanguageHint), findsNothing, reason: 'once only');
+      await tester.pump(const Duration(seconds: 7));
+    });
+
+    testWidgets('the system engine (iOS) shows none on the phone', (tester) async {
+      await boot(tester);
+      await sayHello(tester);
+      expect(find.text(androidVoiceLanguageHint), findsNothing);
+      expect(find.text(voiceLanguageHint), findsNothing);
+      expect(s.prefs.voiceLanguageHintShown, isFalse);
+      await tester.pump(const Duration(seconds: 7));
+    });
   });
 
   testWidgets('replies refuse blank text and report whether they sent', (tester) async {

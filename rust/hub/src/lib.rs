@@ -8,6 +8,7 @@ mod hosts;
 mod labels;
 mod link;
 mod netmon;
+mod pause;
 mod ports;
 mod presence;
 mod services;
@@ -26,7 +27,7 @@ use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 pub use upgrade::UpgradeTimes;
@@ -54,6 +55,10 @@ pub struct Opts {
     /// The local ports of other devices' shares, listened on by this hub (first, how many): an
     /// app with no service (iOS). None: the service on this machine has them (a PC).
     pub map_ports: Option<(u16, u16)>,
+    /// While `presence` is paused (the app is in the background), the hub holds no connection and
+    /// dials none (Android spec §2.3): every loop waits, the cached links, the relay and the share
+    /// connections are closed, and the host watches stop. Off: only the presence probe skips its ticks.
+    pub quiet_paused: bool,
 }
 
 /// One open session. `tx` is the writer of the client's stdin (None once closed).
@@ -108,8 +113,13 @@ pub(crate) struct Hub {
     embed_only: bool,
     log_dir: Option<PathBuf>,
     dual_stack: bool,
-    /// `presence` with `paused`: the probe skips its ticks.
-    presence_paused: AtomicBool,
+    /// `presence` with `paused`: the probe skips its ticks (and, with `quiet_paused`, all goes quiet).
+    paused: tokio::sync::watch::Sender<bool>,
+    quiet_paused: bool,
+    /// Quiet and past the grace after the pause (`pause`): nothing dials, nothing stays connected.
+    hushed: tokio::sync::watch::Sender<bool>,
+    /// Bumped on each pause and resume, under this lock: a sweep acts only for the pause it was started by.
+    pause_epoch: Mutex<u64>,
     /// One terminal-session watch per online host.
     terms: terms::Watches,
     /// host id → its `watch_labels`.
@@ -131,54 +141,26 @@ where
 {
     opts.log.event(Lvl::Info, "hub_start", json!({"version": env!("CARGO_PKG_VERSION")}));
     rapp_net::log::forward_lib_warnings(opts.log.clone());
-    let identity = Arc::new(rapp_wire::Identity::load_or_create(&opts.home, "device").context("device key")?);
-    let hub = Arc::new(Hub {
-        at: RwLock::new(HomeState { home: opts.home.clone(), identity }),
-        ep: if opts.dual_stack {
-            rapp_net::quic::client_endpoint_dual()?
-        } else {
-            rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?
-        },
-        links: Default::default(),
-        relay: Default::default(),
-        hosts: Hosts::load(&opts.home)?,
-        out: tokio::sync::Mutex::new(Box::new(output)),
-        sessions: Default::default(),
-        next_sid: AtomicU64::new(sid_seed()),
-        close_why: Default::default(),
-        probe_halt: Default::default(),
-        relay_seen: Default::default(),
-        relay_lan: Default::default(),
-        schedule: Mutex::new(upgrade::Schedule::new(opts.upgrade)),
-        times: opts.upgrade,
-        kill: tokio::sync::watch::channel(false).0,
-        bin_dir: opts.bin_dir,
-        log: opts.log,
-        name: opts.name.clone().unwrap_or_else(rapp_net::config::hostname),
-        owns_access: opts.owns_access,
-        embed_only: opts.embed_only,
-        log_dir: opts.log_dir,
-        dual_stack: opts.dual_stack,
-        presence_paused: AtomicBool::new(false),
-        terms: Default::default(),
-        labels: Default::default(),
-        load: Default::default(),
-        net: Default::default(),
-        watches: Default::default(),
-        ports: Default::default(),
-    });
-    let maps = opts.map_ports.map(|range| {
+    let (map_ports, presence_every) = (opts.map_ports, opts.presence_every);
+    let hub = build(opts, output)?;
+    let maps = map_ports.map(|range| {
         let p = ports::start(&hub, range);
         let _ = hub.ports.set(p.clone());
         tokio::spawn(ports::run(hub.clone(), p))
     });
-    let probe = opts.presence_every.map(|every| tokio::spawn(presence::run(hub.clone(), every)));
+    let probe = presence_every.map(|every| tokio::spawn(presence::run(hub.clone(), every)));
     let upgrade = tokio::spawn(upgrade::run(hub.clone()));
     let netmon = tokio::spawn(netmon::run(hub.clone()));
     let mut lines = BufReader::new(input).lines();
     let read = async {
         while let Some(line) = lines.next_line().await? {
             if line.trim().is_empty() {
+                continue;
+            }
+            // A pause or resume takes effect before the next line is read, so every command after it sees
+            // it (the app reopens its sessions right after `presence false`). It never waits on anything.
+            if let Some(paused) = presence_paused(&line) {
+                hub.set_paused(paused);
                 continue;
             }
             let hub = hub.clone();
@@ -210,6 +192,62 @@ where
     hub.ep.close(0u32.into(), b"hub exit");
     let _ = hub.out.lock().await.shutdown().await;
     Ok(())
+}
+
+/// `{"cmd":"presence","paused":bool}`'s `paused`; None for any other line (a malformed `presence` too, which
+/// `dispatch` then answers with its error).
+fn presence_paused(line: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    if v.get("cmd")?.as_str()? != "presence" {
+        return None;
+    }
+    v.get("paused")?.as_bool()
+}
+
+/// The hub's state, before any of its loops runs.
+fn build<W>(opts: Opts, output: W) -> Result<Arc<Hub>>
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let identity = Arc::new(rapp_wire::Identity::load_or_create(&opts.home, "device").context("device key")?);
+    Ok(Arc::new(Hub {
+        at: RwLock::new(HomeState { home: opts.home.clone(), identity }),
+        ep: if opts.dual_stack {
+            rapp_net::quic::client_endpoint_dual()?
+        } else {
+            rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?
+        },
+        links: Default::default(),
+        relay: Default::default(),
+        hosts: Hosts::load(&opts.home)?,
+        out: tokio::sync::Mutex::new(Box::new(output)),
+        sessions: Default::default(),
+        next_sid: AtomicU64::new(sid_seed()),
+        close_why: Default::default(),
+        probe_halt: Default::default(),
+        relay_seen: Default::default(),
+        relay_lan: Default::default(),
+        schedule: Mutex::new(upgrade::Schedule::new(opts.upgrade)),
+        times: opts.upgrade,
+        kill: tokio::sync::watch::channel(false).0,
+        bin_dir: opts.bin_dir,
+        log: opts.log,
+        name: opts.name.clone().unwrap_or_else(rapp_net::config::hostname),
+        owns_access: opts.owns_access,
+        embed_only: opts.embed_only,
+        log_dir: opts.log_dir,
+        dual_stack: opts.dual_stack,
+        paused: tokio::sync::watch::channel(false).0,
+        quiet_paused: opts.quiet_paused,
+        hushed: tokio::sync::watch::channel(false).0,
+        pause_epoch: Mutex::new(0),
+        terms: Default::default(),
+        labels: Default::default(),
+        load: Default::default(),
+        net: Default::default(),
+        watches: Default::default(),
+        ports: Default::default(),
+    }))
 }
 
 impl Hub {
@@ -430,7 +468,7 @@ impl Hub {
             }
             Some("presence") => {
                 let paused = v.get("paused").and_then(Value::as_bool).context("missing paused")?;
-                self.presence_paused.store(paused, Ordering::Relaxed);
+                self.set_paused(paused);
                 return Ok(None);
             }
             Some("net") => self.net_event(),

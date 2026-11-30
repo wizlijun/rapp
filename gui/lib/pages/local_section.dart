@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../mobile_channel.dart';
 import '../permissions.dart';
+import '../platform_caps.dart';
 import '../service_client.dart';
 import '../system_open.dart';
 import '../ui/controls.dart';
@@ -39,6 +41,7 @@ class UpdateHooks {
 Future<void> openInstallerPage(String page) async {
   final uri = Uri.tryParse(page);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) throw const FormatException('安装包地址无效');
+  if (caps.systemLinks) return mobileChannel.openUrl(page);
   if (!await openWithSystem(page, OpenKind.url)) throw const FileSystemException('无法打开浏览器');
 }
 

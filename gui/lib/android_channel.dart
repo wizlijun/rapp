@@ -1,0 +1,184 @@
+// The `rapp/android` channel (RappApplication.kt). Native-to-Dart events arrive as method calls (`pathChanged`,
+// `memoryWarning`, `installResult`).
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+
+import 'embed/session_copy.dart';
+import 'mobile_channel.dart';
+
+/// `files` is the app's private files folder, `cache` its cache folder.
+class AndroidPaths implements MobilePaths {
+  const AndroidPaths(this.files, this.cache);
+  final String files, cache;
+
+  @override
+  String get dataRoot => '$files/rapp';
+}
+
+class AndroidChannel with SystemUiScope implements MobileChannel {
+  AndroidChannel([MethodChannel? channel]) : _channel = channel ?? const MethodChannel('rapp/android');
+
+  final MethodChannel _channel;
+
+  /// These calls return as soon as the system screen is launched, while it stays up: keep counting them
+  /// as long as BackgroundWatch's cap (2 minutes).
+  static const _held = Duration(minutes: 2);
+  StreamController<String>? _events;
+  StreamController<InstallResult>? _installResults;
+
+  @override
+  Future<MobilePaths> paths() async {
+    final m = await _channel.invokeMapMethod<String, Object?>('paths') ?? const {};
+    return AndroidPaths('${m['files'] ?? ''}', '${m['cache'] ?? ''}');
+  }
+
+  @override
+  Future<String> deviceName() async => await _channel.invokeMethod<String>('deviceName') ?? '';
+
+  /// versionName: `x.y.z`, no build number.
+  @override
+  Future<String> version() async => await _channel.invokeMethod<String>('version') ?? '';
+
+  /// Android has no per-app network prompt: never blocked, nothing to ask.
+  @override
+  Future<MobileNet> net() async => const MobileNet(ok: true);
+
+  @override
+  Future<void> openSettings() => _channel.invokeMethod<void>('openSettings');
+
+  @override
+  Future<void> keepAwake(bool on) => _channel.invokeMethod<void>('keepAwake', {'on': on});
+
+  @override
+  Future<void> sessionActive(bool on) async {}
+
+  @override
+  Future<void> fullscreen(bool on) => _channel.invokeMethod<void>('fullscreen', {'on': on});
+
+  @override
+  Future<void> beginBackground() async {}
+
+  @override
+  Future<void> endBackground() async {}
+
+  @override
+  Future<void> openUrl(String url) =>
+      withSystemUi(() => _channel.invokeMethod<void>('openUrl', {'url': url}), hold: _held);
+
+  /// The share sheet for [path]; a folder goes as a zip.
+  @override
+  Future<void> share(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('share', {'path': path}), hold: _held);
+
+  /// [path] in an app that can open it; none: PlatformException(code: 'no_app').
+  @override
+  Future<void> openFile(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('openFile', {'path': path}), hold: _held);
+
+  /// The system Downloads list.
+  Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);
+
+  /// [path] (in the app's transfers folder) into Download/rApp/ through MediaStore; the app's copy is deleted.
+  /// Gives the published path, named as MediaStore named it. Failure: PlatformException(code: 'publish_failed').
+  Future<String> publishDownload(String path) async {
+    final out = await _channel.invokeMethod<String>('publishDownload', {'path': path});
+    if (out == null) throw StateError('publishDownload answered null');
+    return out;
+  }
+
+  /// The image on the system clipboard as PNG, read now (only when the user pastes); no image: null.
+  Future<SessionCopy?> clipboardRead() async =>
+      SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboardRead'));
+
+  /// [png] becomes the one image on the system clipboard; the platform answering null counts as false.
+  Future<bool> clipboardWrite(Uint8List png) async =>
+      await _channel.invokeMethod<bool>('clipboardWrite', {'bytes': png}) ?? false;
+
+  /// The system file picker (several files); each is copied to the cache folder, these are the copies.
+  /// Cancelled, or the platform answering null: []. A second picker while one is open: PlatformException(code: 'busy').
+  Future<List<String>> pickFiles() => withSystemUi(
+    () async => List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []),
+  );
+
+  /// Whether a hardware keyboard is attached now.
+  @override
+  Future<bool> hardwareKeyboardAttached() async {
+    try {
+      return await _channel.invokeMethod<bool>('hardwareKeyboard') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> moveToBack() => _channel.invokeMethod<void>('moveToBack');
+
+  /// Whether the user let this app install packages (the "install unknown apps" switch).
+  Future<bool> canInstall() async => await _channel.invokeMethod<bool>('canInstall') ?? false;
+
+  /// This app's "install unknown apps" page in the system settings.
+  Future<void> openInstallSettings() =>
+      withSystemUi(() => _channel.invokeMethod<void>('openInstallSettings'), hold: _held);
+
+  /// Hands [path] (under the cache folder's `update/`) to the system installer; returns once the session is
+  /// committed. The outcome comes later on [installResults]. Not under `update/`: PlatformException(code: 'bad_path');
+  /// the copy failing: PlatformException(code: 'install_failed').
+  Future<void> installApk(String path) =>
+      withSystemUi(() => _channel.invokeMethod<void>('installApk', {'path': path}), hold: _held);
+
+  /// This package's versionCode.
+  Future<int> versionCode() async => await _channel.invokeMethod<int>('versionCode') ?? 0;
+
+  /// Debug builds only: the first line of `files/rapp-update-test`, if that file is there; otherwise null.
+  Future<String?> updateTestUrl() => _channel.invokeMethod<String>('updateTestUrl');
+
+  /// `pathChanged` and `memoryWarning`, as RappApplication calls them.
+  @override
+  Stream<String> get events {
+    _listen();
+    return _events!.stream;
+  }
+
+  /// The installer's answers (`installResult`), and only those.
+  Stream<InstallResult> get installResults {
+    _listen();
+    return _installResults!.stream;
+  }
+
+  /// One handler for both streams, set on the first listen to either.
+  void _listen() {
+    if (_events != null) return;
+    final events = _events = StreamController<String>.broadcast();
+    final installs = _installResults = StreamController<InstallResult>.broadcast();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'installResult') {
+        final args = call.arguments;
+        installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
+      } else {
+        events.add(call.method);
+      }
+      return null;
+    });
+  }
+}
+
+enum InstallOutcome { success, cancelled, failed }
+
+/// One answer from the system installer: PackageInstaller's status 0 is success, 3 (aborted) is the user
+/// cancelling, anything else failed. [message] is the installer's status message ('' when none).
+class InstallResult {
+  const InstallResult(this.outcome, this.message);
+
+  factory InstallResult.fromMap(Map<Object?, Object?> m) => InstallResult(
+    switch (m['status']) {
+      0 => InstallOutcome.success,
+      3 => InstallOutcome.cancelled,
+      _ => InstallOutcome.failed,
+    },
+    '${m['message'] ?? ''}',
+  );
+
+  final InstallOutcome outcome;
+  final String message;
+}

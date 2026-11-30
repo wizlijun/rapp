@@ -3,11 +3,14 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../ui/access_setup.dart' show openAccessPage;
+import '../ui/lan_start.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
 import 'enter_when_open.dart';
+import 'form_button.dart';
 import 'home_model.dart';
 import 'phone_nav.dart';
 import 'phone_voice.dart';
@@ -179,15 +182,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: () => showPhoneSheet(context, _nav),
-          child: Container(
-            height: phoneTap,
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('rapp ▾', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+        Row(children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => showPhoneSheet(context, _nav),
+              child: Container(
+                height: phoneTap,
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text('rapp ▾', style: style.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+              ),
+            ),
           ),
-        ),
+          PadFormButton(choice: _nav.form),
+        ]),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -201,6 +209,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         const TextSpan(text: ' 件等你'),
                       ])),
               ),
+              if (_s.noDevicesYet)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: LanStart(
+                    phone: true,
+                    onAdd: () {
+                      _s.askAddDevice();
+                      _nav.open(PhoneView.devices);
+                    },
+                    onAccess: _s.relaySet || _s.hub == null ? null : () => openAccessPage(context, _s.hub!),
+                  ),
+                ),
               // One column, so the switcher keeps its place when the lines above it come and go.
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -274,12 +294,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (done.isNotEmpty) _done(done, style, t),
                   ],
                 ),
-              if (empty) ...[
+              // No devices yet: the 还没有设备 card above stands in for an empty list.
+              if (empty && !_s.noDevicesYet) ...[
                 Padding(
                   padding: const EdgeInsets.only(top: 16, bottom: 8),
                   child: Text('我的设备', style: style.copyWith(color: t.muted)),
                 ),
-                SizedBox(height: 480, child: DeviceList(state: _s, nav: _nav)),
+                SizedBox(height: 480, child: DeviceList(state: _s, nav: _nav, takesAsks: false)),
               ],
             ],
           ),

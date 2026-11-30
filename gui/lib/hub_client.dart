@@ -396,6 +396,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   List<HubHost> hosts = const [];
 
+  /// A `hosts` list has come: an empty [hosts] means no devices, not one not asked yet.
+  bool hostsKnown = false;
+
   /// This app's own fingerprint and device name, from the last `hosts` event that carried them.
   String? meFp;
   String? meName;
@@ -721,6 +724,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final event = m['event'];
     switch (event) {
       case 'hosts':
+        hostsKnown = true;
         version = _word(m['version']);
         meFp = _word(m['me']) ?? meFp;
         meName = _word(m['name']) ?? meName;

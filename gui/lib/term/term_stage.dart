@@ -12,13 +12,16 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../embed/direct_input.dart';
 import '../embed/key_bar.dart' show sendLatchedLetter, termWire;
+import '../embed/key_bar_keys.dart' show barKeys;
 import '../embed/modifier_latch.dart';
 import '../embed/panel_place.dart';
 import '../embed/remote_session.dart';
 import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
+import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
 import '../ui/keep_focus.dart';
@@ -45,7 +48,15 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
 
 /// Opens [url] in this computer's browser.
 Future<void> openUrl(String url) async {
-  await openWithSystem(url, OpenKind.url);
+  try {
+    if (caps.systemLinks) {
+      await mobileChannel.openUrl(url);
+    } else {
+      await openWithSystem(url, OpenKind.url);
+    }
+  } catch (_) {
+    // No opener: nothing to do.
+  }
 }
 
 /// Test probe: every key event the terminal's own key handling is given, in order (the gate's flush included).
@@ -213,6 +224,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termCommand = _command;
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
+    widget.session.termDirect = _direct;
     _focus.addListener(_onFocus);
     HardwareKeyboard.instance.addHandler(_onKeys);
     _focusSeen = widget.state.termFocusTick;
@@ -245,6 +257,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termPage = _page;
       if (old.session.termSent == _sentInput) old.session.termSent = null;
       widget.session.termSent = _sentInput;
+      if (old.session.termDirect == _direct) old.session.termDirect = null;
+      widget.session.termDirect = _direct;
       _focusIfWanted();
       // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
       _gateTimer?.cancel();
@@ -272,6 +286,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termCommand == _command) widget.session.termCommand = null;
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
+    if (widget.session.termDirect == _direct) widget.session.termDirect = null;
     widget.state.removeListener(_onState);
     HardwareKeyboard.instance.removeHandler(_onKeys);
     _voiceEnds?.cancel();
@@ -458,8 +473,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _focusIfWanted() {
     if (widget.state.termFocusSid != widget.session.sid) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.state.termFocusSid == widget.session.sid) _focus.requestFocus();
+      if (mounted && widget.state.termFocusSid == widget.session.sid) _takeFocus();
     });
+  }
+
+  /// Not while 直打 holds the soft keyboard on its catcher: a tap here must not take the focus off it.
+  void _takeFocus() {
+    if (!widget.session.composer.direct) _focus.requestFocus();
   }
 
   // ---- size (Z1) ----
@@ -620,7 +640,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   void _onDown(PointerDownEvent e) {
     if (_gateOn) _gateFeed(VoiceGateInput.pointer);
-    _focus.requestFocus();
+    _takeFocus();
     widget.state.blurPicture();
     _stopFling();
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
@@ -745,7 +765,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   /// T7: a second finger takes the keys.
   @override
-  void twoDown(Offset centre) => _focus.requestFocus();
+  void twoDown(Offset centre) => _takeFocus();
 
   @override
   void pan(Offset delta) {
@@ -838,6 +858,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (input case TermAction(action: final a) when a == TermShortcut.newTerm || a == TermShortcut.closeTerm) {
       return e is KeyRepeatEvent ? _repeatOf(a) : _termShortcut(a);
     }
+    return _sendInput(input, repeat: e is KeyRepeatEvent);
+  }
+
+  /// [input] to the pane, with the key bar's sticky modifiers: what a hardware key and a direct stroke share.
+  KeyEventResult _sendInput(TermInput? input, {bool repeat = false}) {
     // An exited pane (T4) takes nothing: nothing is sent or kept, and the window's own keys
     // (Esc, Ctrl+[ / ], Ctrl+O, F11) are the window's again.
     if (!_canInput || widget.frozen) return KeyEventResult.ignored;
@@ -846,7 +871,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final latch = widget.session.keyLatch;
     if (latch.flags & (latchCtrl | latchOpt | latchCmd) != 0 && input != null) {
       // A held letter under ⌘ is one shortcut (as hardware ⌘T): its repeats do nothing.
-      if (e is KeyRepeatEvent && latch.flags & latchCmd != 0 && input is TermText) return KeyEventResult.handled;
+      if (repeat && latch.flags & latchCmd != 0 && input is TermText) return KeyEventResult.handled;
       if (input case TermText(:final text) when RegExp(r'^[a-zA-Z]$').hasMatch(text)) {
         if (sendLatchedLetter(widget.state, widget.session, widget.port, text)) {
           _sentInput();
@@ -876,6 +901,18 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
     // A key the live terminal would take is never the window's.
     return KeyEventResult.handled;
+  }
+
+  /// A direct-typing stroke from the soft keyboard: the same path as a hardware key (latch, exited pane, frozen).
+  void _direct(DirectStroke stroke) {
+    final input = switch (stroke) {
+      DirectChar(:final ch) => TermText(ch),
+      DirectText(:final text) => TermText(text),
+      DirectBack() => TermKeys(['Backspace']),
+      DirectEnter() => TermKeys(['Enter']),
+      DirectKey(:final id) => TermKeys([barKeys[id]!.wire!]),
+    };
+    _sendInput(input);
   }
 
   /// A repeat of a held ⌘T / ⌘W: taken (never typed), but only where the press itself was ours.
@@ -1018,6 +1055,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       _fit = shown ? Rect.fromLTWH(0, 0, m.cols * _drawn.cellW, m.rows * _drawn.cellH) : Rect.zero;
       final zoom = _zoom;
       _zfit = zoom == null || !shown ? _fit : zoom.zfit(_fit, _stage, keyboard: widget.keyboard);
+      // Unzoomed the grid fills the stage, so the soft keyboard covers its last rows: slide it up until the cursor
+      // row is above the keyboard (the zoomed view pans there by itself). Not counting the history offset: the
+      // shift stays within what the grid has below the keyboard, so scrolled-back rows never push it off.
+      if (shown && widget.keyboard > 0 && zoom?.zoomed != true && m.cy >= 0 && m.cy < m.rows) {
+        final under = (m.cy + 1) * _drawn.cellH - (h - widget.keyboard);
+        if (under > 0) _zfit = _zfit.shift(Offset(0, -math.min(under, _fit.height)));
+      }
       final z = shown ? zoom?.z ?? 1.0 : 1.0;
       // The same object while neither changes: the painter repaints on a new one.
       if (!identical(_zoomedFrom, _drawn) || _zoomedZ != z) {

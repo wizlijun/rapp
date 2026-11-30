@@ -238,6 +238,14 @@ void main() {
       expect(apps.last.displays, isEmpty);
     });
 
+    test('hostsKnown: false until a hosts list came, then true even for an empty one', () async {
+      expect(hub.hostsKnown, isFalse);
+      expect(hub.hosts, isEmpty);
+      t.emit({'event': 'hosts', 'hosts': []});
+      await Future<void>.delayed(Duration.zero);
+      expect(hub.hostsKnown, isTrue);
+    });
+
     test('the hosts event carries the hub version; an empty one is none', () async {
       t.emit({'event': 'hosts', 'hosts': [], 'version': '0.14.8'});
       await Future<void>.delayed(Duration.zero);

@@ -1,0 +1,56 @@
+package com.rapphub.rapp
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import io.flutter.embedding.android.FlutterActivity
+
+/**
+ * Shows the process's one engine ([RappApplication]); destroying this Activity leaves the engine, its
+ * isolate and the hub running, and the next Activity attaches to them. The `rapp/android` channel is
+ * [AndroidHost]'s, which this Activity only lends its window to.
+ */
+class MainActivity : FlutterActivity() {
+    private val host get() = (application as RappApplication).host
+    private val speech get() = (application as RappApplication).speech
+
+    // The cached-engine path (not provideFlutterEngine): with it Flutter also carries the framework's back
+    // handling across a rebuilt Activity.
+    override fun getCachedEngineId(): String = RappApplication.ENGINE
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        host.attach(this)
+        speech.attach(this)
+    }
+
+    // The manifest lists keyboard|keyboardHidden in configChanges, so a keyboard coming or going lands here.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        host.configChanged(newConfig)
+    }
+
+    override fun onPause() {
+        speech.interrupt()
+        super.onPause()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        host.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        speech.onRequestPermissionsResult(requestCode, grantResults)
+    }
+
+    override fun onDestroy() {
+        host.detach(this)
+        speech.detach(this)
+        super.onDestroy()
+    }
+}

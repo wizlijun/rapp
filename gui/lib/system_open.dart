@@ -1,15 +1,15 @@
 // Open a file, folder or URL with the platform's own program (spec §10.1).
 import 'dart:io';
 
-import 'ios_channel.dart';
+import 'mobile_channel.dart';
 import 'platform_caps.dart';
 import 'service_control.dart' show ShellCommand;
 
 enum OpenKind { folder, file, url }
 
-/// The command that opens [target]; null on iOS (the caller goes through `rapp/ios`).
+/// The command that opens [target]; null on iOS / Android (the caller goes through [mobileChannel]).
 ShellCommand? systemOpenCommand(String target, OpenKind kind, String os) => switch (os) {
-      'ios' => null,
+      'ios' || 'android' => null,
       'macos' => ShellCommand('open', [target]),
       'windows' => switch (kind) {
           OpenKind.folder => ShellCommand('explorer.exe', [target], check: false),
@@ -26,12 +26,12 @@ Future<bool> openWithSystem(
   Future<ProcessResult> Function(String, List<String>)? runProcess,
   Future<Process> Function(String, List<String>, {ProcessStartMode mode})? startProcess,
 }) async {
-  if (caps.systemOpen) {
+  if (kind == OpenKind.url ? caps.systemLinks : caps.systemOpen) {
     try {
       if (kind == OpenKind.url) {
-        await iosChannel.openUrl(target);
+        await mobileChannel.openUrl(target);
       } else {
-        await iosChannel.share(target);
+        await mobileChannel.share(target);
       }
       return true;
     } catch (_) {

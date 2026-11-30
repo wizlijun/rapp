@@ -23,6 +23,28 @@ void main() {
 
   Future<Object?> ok(MethodCall c) async => c.method == 'start' ? 'ok' : null;
 
+  Future<Object?> noResponse(MethodCall c) async => c.method == 'start' ? 'noresponse' : null;
+
+  test('noresponse from start is VoiceStart.noResponse and leaves it idle', () async {
+    mock(noResponse);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    expect(await v.start(), VoiceStart.noResponse);
+    expect(v.phase, VoicePhase.idle);
+  });
+
+  test('events after noresponse are ignored', () async {
+    mock(noResponse);
+    final v = VoiceInput();
+    addTearDown(v.dispose);
+    await v.start();
+    var notified = 0;
+    v.addListener(() => notified++);
+    v.handle(const MethodCall('partial', {'text': '晚了'}));
+    expect(v.text, isEmpty);
+    expect(notified, 0);
+  });
+
   test('start hands the hotwords to native, none when there are none', () async {
     final args = <Object?>[];
     messenger.setMockMethodCallHandler(channel, (c) async {
@@ -349,5 +371,31 @@ void main() {
     expect(v.lastTiming, isNotNull);
     await v.start();
     expect(v.lastTiming, isNull);
+  });
+
+  group('voiceAvailable', () {
+    const speech = MethodChannel('test/speech');
+    tearDown(() => messenger.setMockMethodCallHandler(speech, null));
+
+    test('voiceAvailable is what the channel says', () async {
+      final asked = <String>[];
+      messenger.setMockMethodCallHandler(speech, (c) async {
+        asked.add(c.method);
+        return true;
+      });
+      expect(await voiceAvailable(speech), isTrue);
+      messenger.setMockMethodCallHandler(speech, (c) async => false);
+      expect(await voiceAvailable(speech), isFalse);
+      expect(asked, ['available']);
+    });
+
+    test('voiceAvailable is false on an error, a null or no implementation', () async {
+      messenger.setMockMethodCallHandler(speech, (c) async => throw PlatformException(code: 'x'));
+      expect(await voiceAvailable(speech), isFalse);
+      messenger.setMockMethodCallHandler(speech, (c) async => null);
+      expect(await voiceAvailable(speech), isFalse);
+      messenger.setMockMethodCallHandler(speech, null); // MissingPluginException
+      expect(await voiceAvailable(speech), isFalse);
+    });
   });
 }

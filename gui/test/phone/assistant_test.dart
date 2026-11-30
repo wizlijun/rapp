@@ -240,4 +240,18 @@ void main() {
     expect(find.text('存下'), findsOneWidget);
     expect(sent, isEmpty);
   });
+
+  testWidgets('the input and 存下 stand above the soft keyboard', (tester) async {
+    // The shell's pages do not resize for the keyboard (it covers the content, S4); the input is the one thing on
+    // this page the keyboard is up for, so it must stay in sight.
+    await boot(tester);
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpWidget(host(AssistantPage(store: nav.assistant, nav: nav)));
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const Key('assistant-input'))).bottom, lessThanOrEqualTo(640 - 300));
+    expect(tester.getRect(find.text('存下')).bottom, lessThanOrEqualTo(640 - 300));
+  });
 }

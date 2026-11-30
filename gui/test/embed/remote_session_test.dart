@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,9 @@ RemoteWindow win(int id, WindowKind kind) => RemoteWindow(
     );
 
 void main() {
+  // flutter_test's default target is Android, a touch platform; these tests mean the desktop unless they say iOS.
+  setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.linux);
+  tearDown(() => debugDefaultTargetPlatformOverride = null);
   group('zoom', () {
     test('a window gone from the table loses its zoom', () {
       final rs = RemoteSession(1, 'Calc');

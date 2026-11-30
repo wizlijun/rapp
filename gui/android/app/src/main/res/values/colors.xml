@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Midpoint of the iOS icon's background gradient (gui/ios/Runner/AppIcon.icon/icon.json). -->
+    <color name="ic_launcher_background">#10304A</color>
+    <!-- The iOS launch screen's colour (gui/ios/Runner/Base.lproj/LaunchScreen.storyboard), the matrix theme's bg. -->
+    <color name="launch_background">#020A04</color>
+</resources>

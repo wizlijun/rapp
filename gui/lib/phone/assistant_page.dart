@@ -131,8 +131,10 @@ class _AssistantPageState extends State<AssistantPage> {
                   ],
                 ),
               ),
+              // The shell does not resize for the soft keyboard (it covers the content); the input is what the
+              // keyboard is up for, so it stands on the keyboard.
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 12 + MediaQuery.viewInsetsOf(context).bottom),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   Expanded(
                     child: TextField(

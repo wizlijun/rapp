@@ -8,9 +8,12 @@ import 'package:window_manager/window_manager.dart';
 
 import 'cm_page.dart';
 import 'embed/desktop_shell.dart';
+import 'embed/session_host.dart';
 import 'embed/session_port.dart';
 import 'embed/state_rules.dart';
-import 'embed/linux_session_port.dart';
+import 'embed/worker_session_port.dart';
+import 'embed/session_link.dart';
+import 'embed/linux_session_host.dart';
 import 'hub_client.dart';
 import 'platform_caps.dart';
 import 'update.dart';
@@ -34,6 +37,7 @@ import 'quick/quick_prefs.dart';
 import 'quick/quick_sync.dart';
 import 'ui/prefs.dart';
 import 'ui/system_font.dart';
+import 'main_android.dart';
 import 'main_ios.dart';
 import 'phone/form.dart' show phoneFormWanted;
 import 'phone/phone_nav.dart';
@@ -51,8 +55,10 @@ import 'ui/controls.dart';
     final shell = DesktopShell.forCaps(platformCaps);
     final sessionExe = findBinary('rapp-session', bin, os) ??
         shell.join(bin, os == 'windows' ? 'rapp-session.exe' : 'rapp-session');
+    final SessionHost host =
+        shell is WindowsDesktopShell ? WindowsSessionHost(shell: shell) : LinuxSessionHost();
     return (
-      port: LinuxSessionPort(sessionExe, desktop: shell),
+      port: WorkerSessionPort(ProcessSessionLinks(sessionExe), host),
       termPort: TermSessionPort(),
     );
   }
@@ -64,6 +70,7 @@ import 'ui/controls.dart';
 
 Future<void> main(List<String> args) async {
   if (Platform.isIOS) return mainIos();
+  if (Platform.isAndroid) return mainAndroid();
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
   final env = Platform.environment;
@@ -187,7 +194,9 @@ Future<void> main(List<String> args) async {
   reportWindows();
 
   // Built once: a MainWindow per build would make a WindowManagerFullscreen (a windowManager listener) per unfold.
+  final phoneNav = phoneFormWanted(env) ? PhoneNav(state) : null;
   final mainWindow = MainWindow(
+    formChoice: phoneNav?.form,
     state: state,
     monitor: monitor,
     control: control,
@@ -211,7 +220,7 @@ Future<void> main(List<String> args) async {
     state: state,
     // Off by default; RAPP_PHONE_FORM=1 puts the form switch in MaterialApp.home (R25), under the root Navigator.
     home: phoneFormWanted(env)
-        ? phoneFormSwitch(state: state, nav: PhoneNav(state), data: state.data, pad: (_) => mainWindow)
+        ? phoneFormSwitch(state: state, nav: phoneNav!, data: state.data, pad: (_) => mainWindow)
         : mainWindow,
   ));
 }

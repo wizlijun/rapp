@@ -79,14 +79,16 @@ async fn watch(hub: &Arc<Hub>, id: &str) {
     let start = Instant::now();
     let mut limited = false;
     let mut wake = hub.net.wake.subscribe();
+    let mut pause = hub.pause_watch();
     loop {
-        // The network changed: ask now rather than at the end of a wait of up to 30 s.
+        // The network changed, or a quiet pause ended: ask now rather than at the end of a wait of up to 30 s.
         tokio::select! {
             _ = tokio::time::sleep(next_wait(start.elapsed(), limited)) => {}
             _ = wake.changed() => {}
+            _ = crate::pause::resumed(hub.quiet_paused, &mut pause) => {}
         }
         limited = false;
-        if hub.net_level() == Some(Level::Down) {
+        if hub.net_level() == Some(Level::Down) || hub.quiet() {
             continue;
         }
         let Some(host) = hub.hosts.get(id) else { return };

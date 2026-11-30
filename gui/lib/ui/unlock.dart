@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../platform_caps.dart';
 import 'controls.dart';
 import 'secure_text_field.dart';
+import 'tokens.dart' show shortWindowDialogActions, shortWindowDialogInset;
 
 class UnlockCredential {
   const UnlockCredential(this.password, {required this.auto});
@@ -13,13 +14,14 @@ class UnlockCredential {
   final bool auto;
 }
 
-/// The macOS, iOS and Windows runners store both fields in a local, non-syncing system credential store.
-/// Linux keeps them in memory for this run only; other platforms have no backend.
+/// The macOS, iOS and Windows runners keep both fields in a local, non-syncing system credential store, the Android
+/// shell in a file sealed with an AndroidKeyStore key. Linux keeps them in memory for this run only; other platforms
+/// have no backend.
 class UnlockStore {
   UnlockStore({bool? supported, MethodChannel? channel, bool? memory})
-    : memory = memory ?? (caps.unlockStore == UnlockBackend.memory),
+    : memory = memory ?? caps.secretStore == SecretStore.memory,
       _channel = channel ?? const MethodChannel('rapp/unlock') {
-    this.supported = supported ?? (this.memory || caps.unlockStore == UnlockBackend.system);
+    this.supported = supported ?? caps.secretStore != SecretStore.none;
   }
   late final bool supported;
 
@@ -40,7 +42,7 @@ class UnlockStore {
     if (password is! String ||
         auto is! bool ||
         utf8.encode(password).length > 1024) {
-      throw const FormatException('钥匙串中的密码记录无效');
+      throw FormatException('$secretStoreName中的密码记录无效');
     }
     return UnlockCredential(password, auto: auto);
   }
@@ -143,7 +145,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
       }
     } catch (_) {
       if (!mounted) return;
-      _error = '无法读取钥匙串；可以手动输入密码';
+      _error = '无法读取$secretStoreName；可以手动输入密码';
     }
     if (!mounted) return;
     setState(() => _loading = false);
@@ -171,7 +173,7 @@ class _UnlockDialogState extends State<UnlockDialog> {
       _error = null;
     } catch (_) {
       if (!mounted) return;
-      _error = '未能从钥匙串删除密码，请重试';
+      _error = '未能从$secretStoreName删除密码，请重试';
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -202,6 +204,10 @@ class _UnlockDialogState extends State<UnlockDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('输入系统密码'),
+    // Short windows with the keyboard up: the content scrolls rather than overflowing.
+    scrollable: true,
+    insetPadding: shortWindowDialogInset(context),
+    actionsPadding: shortWindowDialogActions(context),
     content: SizedBox(
       width: 360,
       child: Column(

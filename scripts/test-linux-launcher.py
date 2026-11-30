@@ -39,7 +39,9 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['state', 'off'], 'rapp-cli'),
                          (['load'], 'rapp-cli'),
                          (['load', '--top', '--json'], 'rapp-cli'),
-                         (['load', 'pick', '--json'], 'rapp-cli')]:
+                         (['load', 'pick', '--json'], 'rapp-cli'),
+                         (['emit', 'done', 'build ok', '--key', 'k1', '--json'], 'rapp-cli'),
+                         (['emit', 'clear', '', '--key', 'k1', '--json'], 'rapp-cli')]:
         out = json.loads(subprocess.check_output([entry, *args], text=True))
         assert out == [str(bundle / binary), *args], out
 print('PASS packaged GUI/CLI dispatch and literal argument preservation')

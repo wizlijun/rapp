@@ -1,4 +1,5 @@
 import Flutter
+import GameController
 import Network
 import UIKit
 
@@ -15,6 +16,9 @@ final class IosPlugin: NSObject, FlutterPlugin {
     NotificationCenter.default.addObserver(
       self, selector: #selector(memoryWarning),
       name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    for name in [Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect] {
+      NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged), name: name, object: nil)
+    }
     pathMonitor.pathUpdateHandler = { [weak self] path in
       DispatchQueue.main.async { self?.pathUpdated(path) }
     }
@@ -54,6 +58,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
       case .phone: result("phone")
       default: result("")  // anything else reads as unknown, not as a phone
       }
+    case "hardwareKeyboard":
+      result(GCKeyboard.coalesced != nil)
     case "version":
       result(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
     case "net":
@@ -162,6 +168,10 @@ final class IosPlugin: NSObject, FlutterPlugin {
     }
     (top.presentedViewController ?? top).present(sheet, animated: true)
     return true
+  }
+
+  @objc private func keyboardChanged() {
+    channel.invokeMethod("keyboardChanged", arguments: nil)
   }
 
   @objc private func memoryWarning() {

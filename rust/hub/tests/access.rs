@@ -24,6 +24,7 @@ fn opts(home: &Path) -> Opts {
         dual_stack: false,
         log_dir: None,
         map_ports: None,
+        quiet_paused: false,
     }
 }
 

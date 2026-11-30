@@ -31,6 +31,18 @@ void main() {
     )));
   }
 
+  testWidgets('android: no 打开配置文件夹 button when there is nowhere to open a folder', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    store = AppProfileStore(dir.path, builtin: const [], mine: const []);
+    await tester.pumpWidget(wrap(SingleChildScrollView(child: AppProfilesSection(store: store, openFolder: null))));
+    expect(find.text('新建'), findsOneWidget);
+    expect(find.text('打开配置文件夹'), findsNothing);
+    await show(tester);
+    expect(find.text('打开配置文件夹'), findsOneWidget);
+  });
+
   testWidgets('rows show source, 未实测 and duplicates', (tester) async {
     await show(tester);
     expect(find.text('内置'), findsOneWidget);

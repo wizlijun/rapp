@@ -6,7 +6,7 @@ import 'dart:isolate';
 import 'package:flutter/material.dart';
 
 import '../hub_client.dart';
-import '../ios_channel.dart';
+import '../mobile_channel.dart';
 import '../paths.dart';
 import '../ui/access_setup.dart';
 import '../ui/controls.dart';
@@ -72,7 +72,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
     dirBytesOffThread(widget.data.filesDir).then((n) {
       if (mounted) setState(() => _bytes = n);
     });
-    (widget.version ?? iosChannel.version)().then((v) {
+    (widget.version ?? mobileChannel.version)().then((v) {
       if (mounted) setState(() => _version = v);
     }, onError: (_) {});
   }
@@ -96,12 +96,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
     widget.onPrefs();
   }
 
-  Future<void> _editAccess() => Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (ctx) => Scaffold(
-          appBar: AppBar(title: const Text('修改接入')),
-          body: AccessSetup(hub: widget.hub, onDone: (_) => Navigator.of(ctx).pop()),
-        ),
-      ));
+  Future<void> _editAccess() => openAccessPage(context, widget.hub);
 
   Widget _row(String label, Widget value, {Widget? trailing}) => ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
@@ -158,7 +153,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
         alignment: Alignment.centerLeft,
         child: RappButton.secondary(
           key: const Key('edit-access'),
-          label: '修改接入',
+          label: widget.hub.lastAccess?.hasKey == true ? '修改接入' : '设置接入',
           onPressed: _editAccess,
         ),
       ),

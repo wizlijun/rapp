@@ -5,13 +5,23 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/desktop_shell.dart';
-import 'package:rapp/embed/linux_session_port.dart';
 import 'package:rapp/embed/modifier_latch.dart';
+import 'package:rapp/embed/session_link.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/session_worker.dart';
+import 'package:rapp/embed/worker_session_port.dart';
 import 'package:rapp/main.dart' show buildSessionPorts;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/term_session_port.dart';
+
+class _FnLinks implements SessionLinks {
+  _FnLinks(this._open);
+  final Future<SessionLink> Function() _open;
+  @override
+  Future<void> check() async {}
+  @override
+  Future<SessionLink> open() => _open();
+}
 
 class _RecordingSink implements IOSink {
   final lines = <String>[];
@@ -81,26 +91,25 @@ void main() {
   test('windows_gets_a_worker_port_and_terminals', () {
     final winCaps = PlatformCaps.forOs('windows');
     final built = buildSessionPorts(platformCaps: winCaps, bin: r'C:\rapp\app-0.1.0', os: 'windows');
-    expect(built.port, isA<LinuxSessionPort>());
-    final lp = built.port as LinuxSessionPort;
-    expect(lp.desktop, isA<WindowsDesktopShell>());
-    expect(lp.executable, r'C:\rapp\app-0.1.0\rapp-session.exe');
+    expect(built.port, isA<WorkerSessionPort>());
+    final wp = built.port as WorkerSessionPort;
+    expect(wp.host, isA<WindowsSessionHost>());
+    expect((wp.links as ProcessSessionLinks).executable, r'C:\rapp\app-0.1.0\rapp-session.exe');
     expect(built.termPort, isA<TermSessionPort>());
   });
 
   group('Windows keyboard mapping', () {
     late PlatformCaps prevCaps;
     late _RecordingProcess proc;
-    late LinuxSessionPort port;
+    late WorkerSessionPort port;
 
     setUp(() async {
       prevCaps = caps;
       caps = PlatformCaps.forOs('windows');
       proc = _RecordingProcess();
-      port = LinuxSessionPort(
-        'fake-session.exe',
-        desktop: WindowsDesktopShell(),
-        startWorker: (_) async => SessionWorker.fromProcess(proc),
+      port = WorkerSessionPort(
+        _FnLinks(() async => ProcessSessionLink(SessionWorker.fromProcess(proc))),
+        WindowsSessionHost(),
         framePresented: () async {},
       );
       await port.invoke('start', {

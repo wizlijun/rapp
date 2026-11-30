@@ -2,21 +2,28 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/android_channel.dart';
+import 'package:rapp/android_update.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/pages/android_update_section.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/phone_shell.dart';
 import 'package:rapp/phone/session_view.dart';
+import 'package:rapp/phone/settings_page.dart';
 import 'package:rapp/phone/sheet.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/access_setup.dart';
+import 'package:rapp/ui/add_device_form.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/main_window.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/fullscreen.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
@@ -58,7 +65,13 @@ void main() {
   }
 
   /// A pad (MainWindow) with the terminals [open] opened, [rows] listed; returns after the first frame.
-  Future<void> boot(WidgetTester tester, {List<String> open = const [], List<Map<String, Object?>> rows = const [], Size at = const Size(1194, 834)}) async {
+  Future<void> boot(WidgetTester tester,
+      {List<String> open = const [],
+      List<Map<String, Object?>> rows = const [],
+      Size at = const Size(1194, 834),
+      Future<void> Function()? onBack,
+      AndroidUpdate? update,
+      FoldFullscreen? fullscreen}) async {
     size(tester, at.width, at.height);
     addTearDown(tester.view.reset);
     t = FakeTransport();
@@ -71,7 +84,7 @@ void main() {
     };
     await tester.runAsync(flush);
     s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port = FakeSessionPort(), unlockStore: UnlockStore(supported: false, memory: false), termPort: FakeTermSessionPort());
-    nav = PhoneNav(s);
+    nav = PhoneNav(s, update: update);
     t.emit({'event': 'terms', 'id': 'm1', 'path': 'lan', 'terms': rows, 'hosts': []});
     await tester.runAsync(() async {
       for (final k in open) {
@@ -87,7 +100,9 @@ void main() {
         state: s,
         nav: nav,
         data: DataDir(tmp.path),
-        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: FakeFullscreen()),
+        onBack: onBack,
+        onForm: fullscreen == null ? null : (f) => unawaited(fullscreen.formShown(f)),
+        pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: fullscreen ?? FakeFullscreen(), onBack: onBack, formChoice: nav.form),
       ),
     ));
     await tester.pump();
@@ -298,11 +313,21 @@ void main() {
     });
     tearDown(() => caps = was);
 
-    testWidgets('new user sees access setup', (tester) async {
+    testWidgets('new user lands on home with 还没有设备, and 设置接入点和 key opens the access page', (tester) async {
       await boot(tester, at: const Size(844, 390));
       t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      t.emit({'event': 'hosts', 'hosts': []});
       await tester.runAsync(flush);
       await tester.pump();
+      expect(find.byType(AccessSetup), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byKey(const Key('lan-start')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('lan-start-access')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('lan-start-access')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('设置接入'), findsOneWidget);
       expect(find.byType(AccessSetup), findsOneWidget);
       // The inner column, not the outer Center: one column, at most 480 wide, even on a wide phone (landscape).
       final fields = find.byType(TextField);
@@ -311,6 +336,35 @@ void main() {
       expect(tester.getSize(fields.at(0)).width, lessThanOrEqualTo(480));
       expect(tester.getSize(find.descendant(of: find.byType(AccessSetup), matching: find.byType(ConstrainedBox)).first).width, lessThanOrEqualTo(480));
       expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('添加设备 on 还没有设备 opens the device list with its form', (tester) async {
+      await boot(tester, at: phoneSize);
+      t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      t.emit({'event': 'hosts', 'hosts': []});
+      await tester.runAsync(flush);
+      await tester.pump();
+      // The card stands in for home's empty device list: one 添加设备, not two.
+      expect(find.text('我的设备'), findsNothing);
+      await tester.tap(find.byKey(const Key('lan-start-add')));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(nav.now, PhoneView.devices);
+      expect(find.byType(AddDeviceForm), findsOneWidget);
+      expect(find.text('对方的 ID@IP'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a device already added: no 还没有设备 card', (tester) async {
+      await boot(tester, at: phoneSize);
+      t.emit({'event': 'access', 'relay': null, 'has_key': false, 'name': 'iPhone'});
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(find.byKey(const Key('lan-start')), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
     });
 
     // The hub answered `access` before the shell came up: the shell takes it on its first frame, and the relay
@@ -337,6 +391,233 @@ void main() {
       await tester.pump();
       expect(s.relaySet, isTrue);
       expect(find.byType(AccessSetup), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('Android back key on the phone', () {
+    testWidgets('a page goes home, home goes to the back; the app is never popped', (tester) async {
+      var system = 0;
+      await boot(tester, rows: [term('y', 'blocked')], onBack: () async => system++);
+      await resize(tester, phoneSize);
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 1);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    });
+
+    testWidgets('in a session the writing panel closes first, then home', (tester) async {
+      var system = 0;
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], onBack: () async => system++);
+      await resize(tester, phoneSize);
+      expect(nav.now, PhoneView.session);
+      s.currentRemote!.composer.open = true;
+      await tester.pump();
+      expect(s.composerOpen, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(s.composerOpen, isFalse);
+      expect(nav.now, PhoneView.session);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(nav.now, PhoneView.home);
+      expect(system, 0);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('Android updater on the phone', () {
+    late AndroidUpdate update;
+    setUp(() {
+      update = AndroidUpdate(
+        channel: AndroidChannel(const MethodChannel('test/phone-android-update')),
+        cacheDir: '${tmp.path}/cache',
+        stateFile: '${tmp.path}/android-update.json',
+      );
+    });
+    tearDown(() => update.dispose());
+
+    testWidgets('设置 has 版本与升级 and its sheet row a dot while a new version waits', (tester) async {
+      const rel = AndroidRelease(version: '0.0.2', url: 'https://x/a.apk', sha256: '', size: 12345678);
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.available, current: '0.0.1', latest: rel));
+      await boot(tester, rows: [term('y', 'blocked')], update: update);
+      await resize(tester, phoneSize);
+      unawaited(showPhoneSheet(tester.element(find.byType(HomeScreen)), nav));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('update-dot')), findsOneWidget);
+      update.debugSetStatus(const AndroidUpdateStatus(AndroidUpdateState.upToDate, current: '0.0.1'));
+      await tester.pump();
+      expect(find.byKey(const Key('update-dot')), findsNothing);
+      Navigator.of(tester.element(find.text('设置'))).pop();
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AndroidUpdateSection), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('iOS shape (no updater): no section, no dot', (tester) async {
+      await boot(tester, rows: [term('y', 'blocked')]);
+      await resize(tester, phoneSize);
+      unawaited(showPhoneSheet(tester.element(find.byType(HomeScreen)), nav));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('update-dot')), findsNothing);
+      Navigator.of(tester.element(find.text('设置'))).pop();
+      nav.open(PhoneView.settings);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AndroidUpdateSection), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+  group('manual form switch buttons', () {
+    const wide = Size(844, 390);
+    final padBtn = find.byKey(const Key('pad-form-button'));
+    final phoneBtn = find.byKey(const Key('phone-form-button'));
+
+    Future<void> tapAndSettle(WidgetTester tester, Finder f) async {
+      await tester.tap(f);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('pad button shows only on a wide phone window', (tester) async {
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: const Size(390, 844));
+      nav.home();
+      await tester.pump();
+      expect(padBtn, findsNothing);
+      await resize(tester, wide);
+      expect(padBtn, findsOneWidget);
+      nav.enter('m1/term:pty:x');
+      await tester.pump();
+      expect(padBtn, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('pad button opens the pad, phone button comes back', (tester) async {
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide);
+      nav.home();
+      await tester.pump();
+      await tapAndSettle(tester, padBtn);
+      expect(find.byType(MainWindow), findsOneWidget);
+      expect(s.overview, isTrue);
+      expect(phoneBtn, findsOneWidget);
+      await tapAndSettle(tester, phoneBtn);
+      expect(find.byType(MainWindow), findsNothing);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('pad button from a session opens its window', (tester) async {
+      await boot(tester, open: ['x', 'y'], rows: [term('x', 'working'), term('y', 'working')], at: wide);
+      nav.enter('m1/term:pty:x');
+      await tester.pump();
+      await tapAndSettle(tester, padBtn);
+      expect(find.byType(MainWindow), findsOneWidget);
+      expect(s.overview, isFalse);
+      expect(s.currentKey, 'm1/term:pty:x');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('pad button from home after a visit goes to the overview', (tester) async {
+      await boot(tester, open: ['x', 'y'], rows: [term('x', 'working'), term('y', 'working')], at: wide);
+      nav.enter('m1/term:pty:y');
+      await tester.pump();
+      nav.home();
+      await tester.pump();
+      await tapAndSettle(tester, padBtn);
+      expect(s.overview, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('back to phone after the session ended lands home', (tester) async {
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide);
+      nav.enter('m1/term:pty:x');
+      await tester.pump();
+      await tapAndSettle(tester, padBtn);
+      expect(find.byType(MainWindow), findsOneWidget);
+      port.emit(ClosedEvent(s.currentRemote!.sid, 'closed')); // X ends under the Pad
+      await tester.pump();
+      expect(s.entries.any((e) => e.key == 'm1/term:pty:x'), isFalse, reason: 'X is really gone');
+      await tapAndSettle(tester, phoneBtn);
+      expect(tester.takeException(), isNull);
+      expect(nav.now, PhoneView.home);
+      expect(find.byType(MainWindow), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('phone button closes pad menus', (tester) async {
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide);
+      await tapAndSettle(tester, padBtn);
+      expect(find.byType(MainWindow), findsOneWidget);
+      // A modal route covers the buttons, so the swap is asked the way the button asks it.
+      unawaited(showDialog<void>(context: tester.element(find.byType(MainWindow)), builder: (_) => const AlertDialog(title: Text('菜单在'))));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('菜单在'), findsOneWidget);
+      nav.form.wantPhone();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('菜单在'), findsNothing);
+      expect(find.byType(MainWindow), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('no form buttons on a natural pad', (tester) async {
+      for (final z in const [Size(1194, 834), Size(673, 841), Size(600, 800)]) {
+        await boot(tester, rows: [term('x', 'working')], at: z);
+        expect(phoneBtn, findsNothing, reason: '$z');
+        expect(padBtn, findsNothing, reason: '$z');
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpWidget(const SizedBox());
+        nav.dispose();
+        s.dispose();
+      }
+      nav = PhoneNav(s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), unlockStore: UnlockStore(supported: false, memory: false), termPort: FakeTermSessionPort()));
+    });
+
+    testWidgets('fullscreen follows the manual pad', (tester) async {
+      final fake = FakeFullscreen();
+      final fs = FoldFullscreen(fake);
+      await fs.start(want: true, size: wide);
+      expect(fake.on, isFalse);
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide, fullscreen: fs);
+      await tapAndSettle(tester, padBtn);
+      expect(fake.on, isTrue);
+      await tapAndSettle(tester, phoneBtn);
+      expect(fake.on, isFalse);
+      await tapAndSettle(tester, padBtn);
+      expect(fake.on, isTrue);
+      await resize(tester, const Size(390, 844)); // natural phone again: the pad goes away
+      expect(fake.on, isFalse);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('drafts survive a manual swap', (tester) async {
+      await boot(tester, open: ['x'], rows: [term('x', 'working')], at: wide);
+      nav.enter('m1/term:pty:x');
+      await tester.pump();
+      await tapAndSettle(tester, padBtn);
+      s.currentRemote!.composer.draft = '半句话';
+      final before = t.sent.length;
+      await tapAndSettle(tester, phoneBtn);
+      expect(s.currentRemote!.composer.draft, '半句话');
+      expect(t.sent.skip(before).where((m) => m['cmd'] == 'resize'), isEmpty);
+      await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
     });
   });

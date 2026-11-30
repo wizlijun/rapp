@@ -248,4 +248,14 @@ void main() {
     put('$root/README.md', dataReadme);
     expect(isRappDataDir(root), isTrue);
   });
+
+  test('chmod: false leaves local alone; the next default call chmods again', () {
+    final b = '${tmp.path}/b';
+    prepareDataDir(b, null, chmod: false);
+    expect(Directory('$b/local').existsSync(), isTrue);
+    expect(mode('$b/local'), isNot('700'));
+    final a = '${tmp.path}/a';
+    prepareDataDir(a, null);
+    expect(mode('$a/local'), '700', reason: 'each call sets the flag again');
+  }, skip: Platform.isWindows);
 }

@@ -2,6 +2,107 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.78/latest.json",
+        "name": "latest.json",
+        "size": 1130
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.78/rapp-0.15.78-android-arm64.apk",
+        "name": "rapp-0.15.78-android-arm64.apk",
+        "size": 30604047
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.78/rapp-0.15.78-macos-arm64.zip",
+        "name": "rapp-0.15.78-macos-arm64.zip",
+        "size": 26749430
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.78/rapp-0.15.78.pkg",
+        "name": "rapp-0.15.78.pkg",
+        "size": 26723942
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.78",
+    "prerelease": false,
+    "published_at": "2026-11-29T23:19:41Z",
+    "tag_name": "v0.15.78"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.77/latest.json",
+        "name": "latest.json",
+        "size": 1159
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.77/rapp-0.15.77-android-arm64.apk",
+        "name": "rapp-0.15.77-android-arm64.apk",
+        "size": 30599663
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.77/rapp-0.15.77-macos-arm64.zip",
+        "name": "rapp-0.15.77-macos-arm64.zip",
+        "size": 26746697
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.77/rapp-0.15.77.pkg",
+        "name": "rapp-0.15.77.pkg",
+        "size": 26723214
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.77",
+    "prerelease": false,
+    "published_at": "2026-11-29T16:19:04Z",
+    "tag_name": "v0.15.77"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.76/rapp-0.15.76-android-arm64.apk",
+        "name": "rapp-0.15.76-android-arm64.apk",
+        "size": 30607451
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.76",
+    "prerelease": false,
+    "published_at": "2026-11-29T14:26:13Z",
+    "tag_name": "v0.15.76"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.75/latest.json",
+        "name": "latest.json",
+        "size": 1092
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.75/rapp-0.15.75-android-arm64.apk",
+        "name": "rapp-0.15.75-android-arm64.apk",
+        "size": 30603371
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.75/rapp-0.15.75-macos-arm64.zip",
+        "name": "rapp-0.15.75-macos-arm64.zip",
+        "size": 26735206
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.75/rapp-0.15.75.pkg",
+        "name": "rapp-0.15.75.pkg",
+        "size": 26711313
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.75",
+    "prerelease": false,
+    "published_at": "2026-11-29T07:17:31Z",
+    "tag_name": "v0.15.75"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.74/latest.json",
         "name": "latest.json",
         "size": 765
@@ -12,9 +113,24 @@
         "size": 26532755
       },
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.74/rapp-0.15.74-omarchy-x86_64-SHA256SUMS",
+        "name": "rapp-0.15.74-omarchy-x86_64-SHA256SUMS",
+        "size": 209
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.74/rapp-0.15.74-omarchy-x86_64.tar.gz",
+        "name": "rapp-0.15.74-omarchy-x86_64.tar.gz",
+        "size": 28208114
+      },
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.74/rapp-0.15.74.pkg",
         "name": "rapp-0.15.74.pkg",
         "size": 26519021
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.74/rapp-omarchy-0.15.74-1-x86_64.pkg.tar.zst",
+        "name": "rapp-omarchy-0.15.74-1-x86_64.pkg.tar.zst",
+        "size": 27018357
       }
     ],
     "draft": false,

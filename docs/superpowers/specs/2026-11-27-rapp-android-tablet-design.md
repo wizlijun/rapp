@@ -300,13 +300,13 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 | `share` | `ACTION_SEND` + `FileProvider` |
 | `openUrl` | `ACTION_VIEW` |
 | `pickFiles`（新） | `ACTION_OPEN_DOCUMENT`，可多选；选中的文件拷到缓存目录，返回路径 |
-| `publishDownload`（新） | 把一个文件经 MediaStore 放进系统「下载/rApp/」，返回能打开它的地址 |
+| `publishDownload`（新） | 把一个文件经 MediaStore 放进系统「下载/rApp/」，返回发布后的路径（`/storage/emulated/0/Download/rApp/<名字>`，重名由 MediaStore 起成 `名字 (1).扩展名`）；失败时文件留在落脚处，那一行照样能打开、分享 |
 | `openFile`（新） | 用系统里能开它的 App 打开（`ACTION_VIEW` + `FileProvider`） |
 | `showDownloads`（新） | 打开系统的「下载」列表（`DownloadManager.ACTION_VIEW_DOWNLOADS`）；`reveal` 在安卓上就是它 |
 | `clipboardRead`、`clipboardWrite`（新） | 剪贴板里的图片；文字走 Flutter 自带的 `Clipboard` |
 | `installApk`（新） | 见 §13 |
 | `canInstall`、`openInstallSettings`（新） | 查、去开「允许安装未知应用」 |
-| 事件 `memoryWarning` | `onTrimMemory` 到 `RUNNING_CRITICAL` 及以上 |
+| 事件 `memoryWarning` | `onTrimMemory` 的 level 是 `RUNNING_CRITICAL`（15）或不小于 `BACKGROUND`（40），以及 `onLowMemory`；`UI_HIDDEN`（20）不算（API 34 起系统只发 `UI_HIDDEN` 和 `BACKGROUND`，`UI_HIDDEN` 只是界面看不见了） |
 | 事件 `pathChanged` | `ConnectivityManager.registerDefaultNetworkCallback` |
 
 通道 `rapp/unlock`（方法 `save`、`forget` 等，和 iOS 的同名同参）：口令用 Android Keystore 里的一把 AES-GCM 密钥加密，密文放 `filesDir`。`UnlockStore` 里 `supported` 的判断（`unlock.dart:22`）改成从 `PlatformCaps` 取。
@@ -322,13 +322,13 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 `PlatformCaps.forOs` 加：
 
 ```dart
-// onlineUpdate：P3 做 App 内更新时再开（用户 2026-11-27 同意 P1 不带）
-// systemOpen：等安卓的打开文件、分享通道接上再开
+// onlineUpdate 在安卓上保持 false：它说的是由 service 驱动的更新（`UpdateSection`）；安卓的更新由 `main_android.dart` 传进 `MainWindow`
+// systemOpen：打开文件夹交给系统（iOS 分享面板 / 安卓分享），P2 接上；fileActions：收到的文件那一行有「打开」「分享」；sharesDataRoot：数据根里有身份密钥，安卓上不给「打开数据目录」
 // secretStore、systemLinks、opensFolders 是 P1b 新加的三位（计划 Task 8）
-'android' => const PlatformCaps(hubInProcess: true, secretStore: SecretStore.memory, systemLinks: true, opensFolders: false),
+'android' => const PlatformCaps(hubInProcess: true, systemOpen: true, secretStore: SecretStore.keystore, systemLinks: true, opensFolders: true, fileActions: true, sharesDataRoot: false),
 ```
 
-`systemOpen` 现在的四处用法（`main_window.dart:43`、`term_stage.dart:50`、`local_section.dart:43`、`data_section.dart:54`）都走 `iosChannel`。要先给安卓接一个通道（打开文件、分享），再开这一位；没接之前安卓上留 false（上面的代码就是这样）。（P0 结果 §3）
+`systemOpen` 只有两处用：`main_window.dart` 的 `_openFolder` 和 `data_section.dart` 的 `openFolderDefault`，P2 起都走 `mobileChannel.share`；`term_stage.dart:50`、`local_section.dart:43` 用的是 `systemLinks`。安卓 P2 接上分享通道后开了这一位。（P0 结果 §3）
 
 `onlineUpdate` 在安卓上的数据来源和界面位置都不同，见 §13.2。现在这个能力位的两处用法（`main_window.dart:411` 的红点、`pages/global_sections.dart:64` 的「版本与升级」行）读的都是 `ServiceMonitor` 的状态，安卓没有 service，`GlobalSections` 也不会出现（`main_window.dart:391`）。
 
@@ -351,7 +351,7 @@ type Sink = extern "C" fn(id: u64, kind: u8, ptr: *mut u8, len: usize);
 | 东西 | 位置 | 说明 |
 |---|---|---|
 | 身份、设备表、设置、输入历史 | `filesDir/rapp/` | 卸载就没了；不进备份 |
-| 日志 | `filesDir/rapp/logs/` | 日志页里能「分享」导出 |
+| 日志 | `filesDir/rapp/logs/` | 日志页「打开文件夹」把整个日志文件夹打成 zip 分享出去（和 iPad 一样，没有另起「分享」按钮） |
 | 传文件的落脚处 | `filesDir/rapp/files/transfers/` | 收完后发布到系统「下载/rApp/」，这里的删掉 |
 | 更新包 | `cacheDir/update/` | 装完或下次启动时删 |
 | 解锁口令 | Keystore 加密后放 `filesDir` | 卸载就没了 |
@@ -438,6 +438,7 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 - rApp 自己的自动锁、A 的锁屏解锁：逻辑共用，口令存放见 §6.4。
 - 屏幕常亮：有活着的会话时常亮，规则同 iPad。
+- rApp 自己打开的系统界面（文件选择器 `pickFiles`、分享面板、用别的应用打开、下载列表、浏览器）会让 Activity 被隐藏，但这不是用户离开 rApp：`MobileChannel` 记着「系统界面开着」（`withSystemUi`），期间 `onHide` 不进后台，改起一个 2 分钟的计时器；回到前台就取消；2 分钟后还藏着就照常进后台（用户走开了）；结果回来了、应用还藏着（安卓上 `onActivityResult` 先于 `onResume`，结果可能比回前台早到一点），再等最多 2 秒；这期间回前台就什么都不做，没回来才进后台。iOS 不设这个标记。
 - 内存：收到 `memoryWarning` 时丢掉不在台上的会话的画面缓存，表现同 iPad；共用端口里这是新写的（§6.3）。每帧整画布的做法比 iOS 的纹理吃内存，P0 要记下一个 2560×1600 会话的内存占用。
 
 ## 10. 网络、终端、端口共享
@@ -469,6 +470,7 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 - 按住说话，最长 5 分钟（现有上限）。系统识别器遇到停顿会自己结束一段。先试分段连续识别（`EXTRA_SEGMENTED_SESSION`）；识别器不支持，就在一段结束、手还按着时立刻开下一段，文字接在后面。对 Dart 来说始终是一次录音。分段时的静音时长参数要给 `int`，给 `Long` 模拟器 36 的识别器会拒绝；分段会话结束（`onEndOfSegmentedSession`）是单独的一个事件，不用带占位文字的 `final` 顶替。（P0 结果 §6）
 - 识别中报 `error 12`（`LANGUAGE_NOT_SUPPORTED`）或 `error 13`（`LANGUAGE_UNAVAILABLE`）：设备上识别器没装中文时就是这两个码。和别的识别错误一样，经 `error` 事件交给 Dart，走现有的错误处理。（P0 结果 §6）
+- 开始说话之前（第一次 `onReadyForSpeech` / `onBeginningOfSpeech` 之前）报错：这一次按住失败，不往磁盘上记任何东西。`error 9` 算没有权限，给「去设置」；其他码都是「语音不可用」。只有 3 s 没回应才记成不能用。识别器连续三次报 `error 6`/`7`，每次都在开始后 1 s 内，按识别失败处理。
 - 热词经 `EXTRA_BIASING_STRINGS` 传；识别器不理也不报错。
 - `level` 用 `onRmsChanged`。
 - 有的识别器开始、结束时会响一声，关不掉，不处理。
@@ -496,7 +498,7 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 每次发版多一个资源：`rapp-<版本>-android-arm64.apk`，和 macOS 的 zip、pkg 一起传到 GitHub release。`latest.json` 的 `assets` 里加一项 `"android-arm64": {url, sha256, size}`。`rust/update` 解析清单时不认识的平台键会被忽略（审阅时对过代码），旧的 macOS 客户端不受影响。
 
-清单由谁写：`scripts/lib/release.sh` 的 `write_manifest` 现在只写死 `macos-arm64` 一项。改成能多带一项安卓的；`scripts/package-macos.sh` 加一个可选参数收 APK 的路径，有就把它的地址、哈希、大小写进去。所以发版时先出 APK，再打 macOS 包。
+清单由谁写：`scripts/lib/release.sh` 的 `write_manifest` 现在只写死 `macos-arm64` 一项。改成能多带一项安卓的；`scripts/package-macos.sh` 加一个可选参数收 APK 的路径，有就把它的地址、哈希、大小写进去。所以发版时先出 APK，再打 macOS 包。`package-macos.sh` 收到的 APK，文件名、`versionName`、`versionCode` 要和 pubspec 一致，否则停下；它清空 `dist/` 之前先把 APK 拷到一边。
 
 清单里没有安卓这一项的时候（比如哪次发版 APK 没出，或者最新的 release 是另一台机器发的 Linux 版），安卓端显示「已是最新」，不报错。这和 macOS 现在遇到同样情况时的表现一致，可以接受。
 
@@ -506,9 +508,9 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 
 ### 13.2 App 内更新
 
-安卓没有 `rapp-service`，更新逻辑在 Dart（新文件，建议 `gui/lib/android_update.dart`，一个 `ChangeNotifier`），状态沿用 `UpdateInfo` 的那几个（`idle`、`checking`、`downloading`、`ready`、`installing`、`failed`、`up_to_date`）。
+安卓没有 `rapp-service`，更新逻辑在 Dart（新文件，建议 `gui/lib/android_update.dart`，一个 `ChangeNotifier`），状态做出来九个：`idle`、`checking`、`upToDate`、`available`、`downloading`、`needsPermission`、`ready`、`installing`、`failed`。
 
-**界面在哪**：侧边面板「全局设置」里、iOS 放内置输入法设置的那个位置（`main_window.dart:391` 的 `settings:`），安卓放一节「版本与升级」。「本机」上的红点（`localBadge`）在有新版本时亮，数据来自这个新的更新器。
+**界面在哪**：侧边面板「全局设置」里、iOS 放内置输入法设置的那个位置（`main_window.dart:432` 左右的 `settings:`（`gui/lib/ui/main_window.dart`，现在在第 438 行）），安卓放一节「版本与升级」。「本机」上的红点（`localBadge`）在有新版本时亮，数据来自这个新的更新器。
 
 **每个状态显示什么**（文案照 `updateView` 现有的口气，按钮是新的一套，不复用 `UpdateAction` 里 macOS 专有的 `apply`、`reinstall`）：
 
@@ -520,26 +522,29 @@ Flutter 在安卓上把鼠标当鼠标（悬停、右键、滚轮都有），走
 | 正在下载 | 正在下载 y · 百分比 | 取消 |
 | 下好了，还没有安装权限 | 需要允许 rApp 安装应用 | 去设置 |
 | 下好了 | y 已下载 | 安装 |
+| 正在安装 | 正在安装 y | 安装 |
 | 失败 | 原因（下载失败、校验不对、被系统拒绝） | 重试 |
+| 检查失败 | 检查失败 | 重试 |
+| 已是最新（查过） | 当前 x · 已是最新 | 检查更新 |
 
 macOS 那句「10 分钟后自动安装」之类的话安卓上不出现。
 
 **流程**：
 
-1. **查**：回前台时，距上次查过了 20 小时就查一次（和 macOS 的间隔一样）；设置里也能手动查。取 `latest.json`（地址同 macOS），读 `android-arm64` 那一项，和本机版本比。清单里没有这一项，就是「已是最新」。
-2. **下**：用户点了「更新」才下，不自动下（平板可能在用流量）。下到 `cacheDir/update/`，显示进度，能取消。
+1. **查**：启动时也查一次，不看 20 小时（重开后新版本和红点马上回来）；20 小时只管回前台：回前台时，距上次查过了 20 小时就查一次（和 macOS 的间隔一样）；设置里也能手动查。取 `latest.json`（地址同 macOS），读 `android-arm64` 那一项，和本机版本比。清单里没有这一项，就是「已是最新」。
+2. **下**：用户点了「更新」才下，不自动下（平板可能在用流量）。「更新」和「重试」都先重读一次清单，再按新读到的大小和哈希下（release 的资源重传过也不会一直「校验不对」）。下到 `cacheDir/update/`，显示进度，能取消。
 3. **验**：大小和 SHA-256 对上才算好。对不上就删掉、报失败。
-4. **装**：`installApk` 用 `PackageInstaller` 会话交给系统，系统弹确认，装完 App 被系统杀掉、不会自己重启（模拟器 34、36 实测：进程没了、没有自己起来，要用户点图标；34 上没查到「打开」通知，36 没查；`success` 回调没观察到，页面也观察不了，因为进程死了），所以成败靠下次启动读到的 `versionCode` 判断。进程被杀前要先把「正在装、目标版本」落盘；下次启动比对上就清状态、删 `cacheDir/update/` 里的包。能免确认的情形（上一版就是它自己装的）让系统自己决定，App 不依赖这一点。接安装结果的广播接收器不能只跟着 Activity 活；写安装会话出错时要 `abandon()`；拷贝不在 UI 线程上做。（P0 结果 §7）
+4. **装**：`installApk` 用 `PackageInstaller` 会话交给系统，系统弹确认，装完 App 被系统杀掉、不会自己重启（模拟器 34、36 实测：进程没了、没有自己起来，要用户点图标；34 上没查到「打开」通知，36 没查；`success` 回调没观察到，页面也观察不了，因为进程死了），所以成败靠下次启动读到的 `versionCode` 判断。进程被杀前要先把「正在装、目标版本」落盘；下次启动比对上就清状态、删 `cacheDir/update/` 里的包；没装成，下次启动也清状态、删包。能免确认的情形（上一版就是它自己装的）让系统自己决定，App 不依赖这一点。接安装结果的广播接收器不能只跟着 Activity 活；写安装会话出错时要 `abandon()`；拷贝不在 UI 线程上做。（P0 结果 §7）
 5. **第一次**：系统要求用户先给 rApp「允许安装未知应用」。`canInstall` 是否，就先说明一句、带用户去那个设置页（`openInstallSettings`），回来接着装。
 6. 更新不看有没有会话开着：是用户自己点的（和 macOS 手动更新的规矩一致）。
-7. **先说清楚会发生什么**（用户定，2026-11-27，P0 建议 1、3）：「更新」/「安装」按钮旁一直有一行小字「装完会回到桌面，请再打开 rApp」。点「安装」前多说一句「系统可能会让你勾选一项风险提示、再输锁屏密码」，所有机器都说，不按厂商分（用户选的是「提前说一句」而不是「只在荣耀上说」）——荣耀上点安装后多出三层：安全检测、勾「已了解此应用未经荣耀应用市场检测，可能存在风险。」、输锁屏密码（P0 结果 §7.4）。两句合成一段，文案按 `CLAUDE.md`「写给用户看的文字」再磨一遍。
+7. **先说清楚会发生什么**（用户定，2026-11-27，P0 建议 1、3）：「更新」/「安装」按钮旁一直有一行小字「装完会回到桌面，请再打开 rApp」。点「安装」前多说一句「系统可能会让你勾选一项风险提示、再输锁屏密码」，所有机器都说，不按厂商分（用户选的是「提前说一句」而不是「只在荣耀上说」）——荣耀上点安装后多出三层：安全检测、勾「已了解此应用未经荣耀应用市场检测，可能存在风险。」、输锁屏密码（P0 结果 §7.4）。两句合成一段，最终文案是 `androidInstallNote`（`gui/lib/android_update.dart`）。
 
 GitHub 在国内直连慢或不通，和 macOS 的更新是同一个已知限制，不在这里解决。
 
 ### 13.3 签名密钥
 
 - 发版用一把固定的密钥签。密钥库文件和口令放在发版那台 Mac 上、仓库之外（建议 `~/.rapp/android-release.jks` 和 `~/.rapp/android-release.properties`，`build-android.sh` 从那里读）。
-- **这把密钥丢了，之后的版本就装不上去了，所有用户只能卸载重装（数据全丢）。** 生成后必须由用户另存一份到别处。这件事在 P3 生成密钥时当面提醒用户。
+- **这把密钥丢了，之后的版本就装不上去了，所有用户只能卸载重装（数据全丢）。** 生成后必须由用户另存一份到别处。这件事在 P3 生成密钥时当面提醒用户（已提醒，2026-11-28，用户答「现在生成，我之后另存」，待办里留「另存签名密钥」）。
 - 调试包用 Flutter 默认的调试密钥，和发版包不能互相覆盖安装。
 
 ### 13.4 构建
@@ -550,25 +555,30 @@ GitHub 在国内直连慢或不通，和 macOS 的更新是同一个已知限制
 build-android.sh [debug|release] [--install <序列号>]
   debug    调试签名的 APK
   release  发版签名的 APK -> dist/rapp-<版本>-android-arm64.apk，并打印 sha256 和大小
+  --build-name <x.y.z> --build-number <N>   覆盖版本名和构建号（只给测试包用）
 ```
+
+发版密钥的位置可用 `RAPP_ANDROID_KEY_PROPS` 指定（默认 `~/.rapp/android-release.properties`）；`scripts/android-keygen.sh [<dir>]` 生成密钥库和口令文件（默认 `~/.rapp`，已有就拒绝，不打印口令）。
 
 - Rust：`cargo ndk -t arm64-v8a -P 34 build --release -p rapp-android-ffi`，产物拷到 `gui/android/app/src/main/jniLibs/arm64-v8a/`（这个目录不进仓库）。
 - Flutter：`flutter build apk --release --target-platform android-arm64`。
-- 脚本末尾检查 `.so` 是 16 KB 对齐的，不是就失败。
+- 脚本末尾检查 `.so` 是 16 KB 对齐的，不是就失败；release 还核对 `apksigner verify` 和 `zipalign -c -P 16 4` 两项。
 - 和 iOS 一样不带密钥、不传 `--dart-define`。
 
 工具（P0 装，版本写进 P0 的结果里）：NDK 28.2.x、`platforms;android-36`、对应的 build-tools、模拟器和两个 arm64 系统镜像（一个不带 Google 的 AOSP 14，一个带 Google API 的 16）、Rust 目标 `aarch64-linux-android`、`cargo-ndk`。不装 Android Studio。
 
-### 13.5 发版流程要加的（P3 落地时改 `CLAUDE.md`，现在不改）
+### 13.5 发版流程要加的（已在 P3 落进 `CLAUDE.md`）
 
 发版 session：
 
-- 第 3 步之后加：`scripts/build-android.sh release` 出 APK；它编不过就是门禁失败，停下来报告。
+- 第 3 步先出 APK（`scripts/build-android.sh release`；编不过就是门禁失败，停下来报告），再把它交给 `package-macos.sh`。
 - 第 4 步上传的资源里加 APK，核对 digest 时一并核对；`latest.json` 带上 `android-arm64`。
 - 只影响安卓的改动（`gui/android/`、`rust/android-ffi/`、`scripts/build-android.sh`）也照常发一个完整的补丁版本，macOS 包照打。理由：只有一份清单、一条流程；代价是 macOS 用户收到一次内容没变的更新。
 - 只影响 Linux 或 Windows 的改动不发 macOS 版，也就不出 APK（现有规矩，不变）。
 
 做功能的 session：改了 `gui/android/` 或 `rust/android-ffi/` 的分支，合并前本机跑一次 `scripts/build-android.sh debug`。
+
+以上已在 P3 落进 `CLAUDE.md`。
 
 ## 14. 分期和验收
 
@@ -612,13 +622,13 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 
 图片剪贴板、传文件（选、收、发布到下载、打开、分享）、解锁口令、日志导出、端口共享检查、语音、内存警告。
 
-验收：每项在模拟器上走一遍；语音在两个镜像上分别是「能用」和「按钮不出现」。
+验收：每项在模拟器上走一遍。语音：P0 结果里两个镜像都判不能用（34 第 3 条、36 第 4 条），验判词和「按钮不出现」；「能用」那一支在 36 上用调试钩子（只在调试包里起作用）走识别和第 5 条的 3 s，真的「能用」留到实机（§14.6 第 5 条）。
 
 ### 14.5 P3 发布
 
-签名密钥（当面提醒用户另存）、`build-android.sh release`、App 内更新、`latest.json` 的安卓项、网站下载行、`CLAUDE.md` 的发版步骤（§13.5）、README 里安卓的安装说明（含「允许安装未知应用」那一步）。
+签名密钥（当面提醒用户另存）、`build-android.sh release`、App 内更新、`latest.json` 的安卓项、网站下载行、`CLAUDE.md` 的发版步骤（§13.5）、README 里安卓的安装说明（含「安装未知应用」（荣耀上叫「安装外部来源应用」）那一步）。
 
-验收：从上一个发版包更新到新包，数据还在；把清单里的哈希改错，App 报失败并且不调安装。
+验收：从上一个发版包更新到新包，数据还在；把清单里的哈希改错，App 报失败并且不调安装。怎么验：调试对走 App 内更新，正式对用 `adb install -r`（理由见 P3 计划「已定」第 1 条）；正式包的 App 内更新第一次在实机上看（待办「第一次从正式包 App 内更新」）。
 
 ### 14.6 实机（用户有设备后）
 
@@ -639,6 +649,24 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 13. 语音：真人对着平板按住说话，看有没有任何回调、按钮该不该出现。P0 里平板六次按住说话都没有回调，哪里都没拿到中文字。（P0 结果 §6）
 14. 真键盘在文本框里：Ctrl+空格（P0 里只到了 Ctrl，空格被输入法拿走）、单按字母（36 上没有按键事件、也看不到字）、Ctrl+C/V。这几处 P0 没查明原因。（P0 结果 §5）
 15. relay 写成域名时的解析和连接（P0 里这台 Mac 存的是 IPv4 字面地址，域名那一支没走到）。（P0 结果 §3）
+
+### 14.7 和 iOS 对齐（2026-11-29，`feat/android-align`）
+
+从安卓开工（P1a）到 0.15.74，iOS 和共用代码的改动逐条对过一遍（门禁和平台判断、原生层、功能提交三个方向）。补上的：
+
+- **窄窗口用手机外壳。** 短边 < 600（分屏、小窗、手机）在安卓上也走 iPhone 的手机外壳（`phoneFormSwitch`），和 §7 同一条规则；以前安卓不论多窄都是平板的 `MainWindow`。返回键在手机外壳里一层层退：会话里先收写作版，再回首页，首页交给系统（`phoneBackStep`）。手机外壳没有「全局设置」，「版本与升级」放在「设置」页，菜单里「设置」一行有和「本机」一样的 8 px 小点。
+- **Ctrl 组合键不收起快捷区。** 和 Linux 一样（Ctrl 当 ⌘，§8.3）。
+- **语音提示用安卓的说法。** 没有权限只说麦克风；不可用指向输入法上的语音键；第一次用的语言提示说「按中文识别」，不带「去设置」（安卓固定 `cmn-Hans-CN`，不跟系统语言）。第一次说完发出去时（平板的会话台和手机外壳都算）显示一次，停 6 秒；iOS 的触摸按钮照旧不显示。走的是 main 新加的引擎提示（`VoiceInput.deniedText` / `unavailableText`）和新加的 `languageHint`，在 `android_voice.dart` 里填。
+- **录音中被切走算中断。** Activity `onPause`（来电、Home、多任务）时，和 iOS 的 resign-active 一样：正在录的取消，Dart 收到 `error {code: interrupted}`，不提示「没听清」；还没开始的回 `cancelled`；已经松手、在等文字的照常等完。
+- **启动和窗口一律深色。** App 的三套主题都是深色，窗口底色用 iOS 启动画面的 #020A04（安卓 12 起的系统启动页也用这个颜色），状态栏图标用浅色，不跟系统深浅色；以前系统浅色模式下启动会白闪一下，状态栏图标是深色。
+- 查版本号失败不会让 App 崩（回空串和 0）。
+
+定下的（不改）：
+
+- **滚动、翻页动画、文字选择手柄用安卓自己的。** `ThemeData(platform:)` 跟真实平台，安卓上是 Material 的回弹、页面切换和选择手柄。排版不受影响，安卓用户熟悉的是这一套。
+- **网络切换通知不去重。** 一次切换最多发两次 `pathChanged`（旧网络 lost、新网络 available），hub 重绑两次，代价很小；iOS 的路径监听也会连发。
+- **微信离线语音（`RAPP_SPEECH=wx`）安卓先不做。** iOS 上它是编译开关、默认关，速度和内存还没在 iPhone 上量。安卓要做是 L 级：`android-ffi` 加 `speech-wx`（导出数检查要放开 `wx_*`）、Kotlin 录音接 JNI、加 `engine` 方法。等 iPhone 的结果出来再定。
+- **终端授权、`rapp emit` 等只在 Mac 上的改动**，安卓没有对应的东西。「不锁屏」开关在共用的 Dart 里，合并后安卓平板的全景卡片和 iPad 一样显示，要实机看一遍。
 
 ## 15. 请你核对
 
@@ -695,3 +723,51 @@ Windows 的 C 段也要「会话端口的小接口」，在 Windows 机器上做
 - [S9] Flutter 关于本地网络权限：https://docs.flutter.dev/platform-integration/android/local-network-permission
 - [S10] `SpeechRecognizer`：https://developer.android.com/reference/android/speech/SpeechRecognizer
 - [S11] `RecognitionSupport`：https://developer.android.com/reference/android/speech/RecognitionSupport
+
+## 附录 A：iPad 和 Linux 端口的差别
+
+写于 P1b 动手前（§6.3、§15.2 第 17 条）。规矩：用户看得见的表现以 iPad 为准，端口内部的做法沿用 Linux。安卓用的是 `WorkerSessionPort`（P1a）加 `AndroidSessionHost`，所以「安卓取哪边」说的是 `AndroidSessionHost` 和入口怎么填。
+
+读法：`iPad` 一列是 `ChannelSessionPort`（`gui/lib/embed/session_port.dart`）加 Swift 一侧（`gui/macos/Runner/SessionPlugin.swift`，iOS 和 macOS 同一份，`#if os(iOS)` 分支；`Sources/RappSession/`；`gui/ios/Runner/`）。`Linux` 一列是 `WorkerSessionPort`（`gui/lib/embed/worker_session_port.dart`）加 `LinuxSessionHost`（`gui/lib/embed/linux_session_host.dart`）。路径都从仓库根算，行号是 2026-11-28 `feat/android-p1`（合并 `99835be3` 之后）上的。
+
+| 行为 | iPad（ChannelSessionPort） | Linux（WorkerSessionPort） | 安卓取哪边 | 落在哪 |
+|---|---|---|---|---|
+| 写作条原生还是 Flutter | Flutter：基类 `supportsInlineNativeComposer => false`（`session_port.dart:613`），ChannelSessionPort 没覆盖 | 原生：`LinuxSessionHost` 返回 `true`（`linux_session_host.dart:33`），端口转给宿主（`worker_session_port.dart:108`）；只在分离窗口里用（`nativeComposerOptions` 等，`worker_session_port.dart:236–260`） | iPad：`false`。没有分离窗口，也就没有原生写作条 | `AndroidSessionHost.supportsInlineNativeComposer => false` |
+| 写作条「粘贴」按钮 | `composer_paste` 经通道进 Swift，读 `UIPasteboard`（`SessionPlugin.swift:318–320`，`LocalPasteboard.swift:81`，`EmbeddedComposer.swift:30`） | `composer_paste` 调 `host.readClipboard()`（`worker_session_port.dart:702–707`），再 `insert`（长文字变块，`:1173–1180`） | Linux 的做法，内容照 iPad：文字。`readClipboard()` 读 `Clipboard.getData(kTextPlain)`，没有文字返回 null（图片、文件 P2，§14.4）。P1 的 `insert` 对文字就是 iPad 那条规则（短的直接进框，长的变块） | `AndroidSessionHost.readClipboard`（Task 9，照 `linux_session_host.dart:63–74` 的文字退路） |
+| 写作条「附件…」按钮 | 按钮在（`composer_plus.dart:336`）；点了 `composer_attach` 在 Swift 一侧回 `FlutterMethodNotImplemented`（`SessionPlugin.swift:325–326`，注释「iOS 还没有文件选择器」），Dart 吞掉缺方法，什么也不发生（`session_port.dart:708–720`） | 调 `host.chooseFiles()`（`worker_session_port.dart:708–714`），选中的文件变成块 | iPad：P1 按钮在、点了没反应。`chooseFiles()` 返回空列表，`insert` 对空列表什么也不加（`worker_session_port.dart:1181–1186`）。选文件 P2 才做（§14.2、§14.4）（待定：iPad 的「没反应」没有一句话告诉用户，安卓上想不想加一句「P1 还不能传文件」，见文末） | `AndroidSessionHost.chooseFiles => const []`（Task 9 已这样写）；P2 换成 `pickFiles` |
+| 分离窗口（`supportsDetach`） | 基类 `true`（`session_port.dart:577`），ChannelSessionPort 没覆盖；但 Swift 一侧 `detach` 回错误「not on iOS」，`attach` 和 `raise_detached` 空操作（`SessionPlugin.swift:395–408`）。菜单靠「标签页非空」才亮（`main_state.dart:1551`） | `host.supportsDetach`（`worker_session_port.dart:106`），`LinuxSessionHost` 取决于 `rapp/linux` 的 `init` 是否成功（`linux_session_host.dart:31`） | 都不对：iPad 的 `true` 是基类遗留，靠别处挡住；安卓取 `false`，从根上关掉 `main_state.dart:1551`、`:3082` 两处用法，写作条也不走 `detach` | `AndroidSessionHost.supportsDetach => false`、`detachChannel => null`、`init` 什么也不做 |
+| 文字剪贴板：B 读 | 只在用户点「粘贴」时读（上一行的 `composer_paste`，`SessionPlugin.swift:318–320`）。回前台、按键都不读 | 同样只在 `composer_paste` 里读（`worker_session_port.dart:704`，全文件只有这一处 `host.readClipboard`） | 两边一样：只在用户粘贴时读（§8.5）。不加任何回前台读 | `AndroidSessionHost.readClipboard` 只被端口的 `composer_paste` 调；不加别的调用点 |
+| 文字剪贴板：B 写 | 两处：用户在剪贴板历史里选「复制到本机」（`copy_local`，`SessionPlugin.swift:291`）；A 复制了文字，B 自动跟着写（`ClipHistory.swift:38` → `LocalPasteboard.swift:88`，内容相同就不写） | 同样两处：`copy_local`（`worker_session_port.dart:452–455`）；A 的 `clip` 事件到了、是文字就 `host.writeClipboard`（`:1252–1259`） | Linux 的做法，行为和 iPad 一致：两处都写，只写文字（`kind == 'text'` 且非空，其余返回 false，P2 再加图片） | `AndroidSessionHost.writeClipboard`（Task 9，`Clipboard.setData`） |
+| 传文件的按钮 | 「附件…」见上；另有从 A 的剪贴板历史取文件、拖入文件（`drop_files`，`worker_session_port.dart:200–204` 是 Linux 的，iPad 没有拖入） | 「附件…」选文件；拖入文件（`drop_files`） | iPad：P1 没有传文件。按钮见「附件…」一行，在但不发生任何事；拖入文件安卓没有 | 同上 |
+| 收到文件后的那一行 | 资源页的行，下面有「显示位置」（`resources_tab.dart:315–322`），点了 `reveal`：只认下载目录里的文件，然后 `IosPlugin.share`（分享面板，存到「文件」、AirDrop）（`SessionPlugin.swift:305–316`） | 同一行；`reveal` 调 `host.reveal`（`worker_session_port.dart:487–490`），`LinuxSessionHost` 用 `xdg-open` 打开所在文件夹（`linux_session_host.dart:49–60`） | iPad 的表现：P1 收不到文件（传文件 P2），`reveal` 返回 false，界面上会提示「文件不在了：…」（`main_state.dart:5738–5740`），P1 里走不到。P2 换成系统「下载」列表（§8.6、§15.2 第 19 条）。落盘目录取 Linux 那样放在数据根的 `files/transfers` | `AndroidSessionHost.reveal => false`、`downloads() => '$root/files/transfers'`（Task 9 已这样写）；P2 接 `showDownloads` |
+| 断开时 `reason` 的文字 | Swift 把 A 的错误前面加 `host says: `（`EmbeddedSession.swift:315`），其余是 `cannot decode frame: …`（`:300`）；用户断开是 `user`，进后台是 `background`（`main_state.dart:3129`、`:3357`） | Rust 会话库把 A 的错误原样放进 `reason`，不带前缀；正常结束是 `closed`（`rust/client-core/src/session/mod.rs:239–242`，`:317`）。Dart 一侧 `disconnect(reason)`（`worker_session_port.dart:1420–1425`） | 两边都不对（待定：同一句「被另一台设备接管」「远端关闭了 app」在 iPad 上是带 `host says: ` 前缀的，`disconnectWord` 和 `takenOver` 只认带前缀的（`lifecycle.dart:65–71`、`:90`）；Linux 的不带，读代码看会落到最后一支 `hubWord(rest)`，没有「拿回来」。按代码读，没有实机验证；安卓走的是同一个 Rust 会话库，会和 Linux 一样。见文末） | 待定后定：Rust `session/mod.rs:317`，或 `WorkerSessionPort` 的 `disconnect` |
+| 「重连 / 结束会话」框 | Dart 共用，不分端口：`DisconnectedStage` 的「重连」「结束会话」（`disconnected_stage.dart:19`、`:127`），台上冻结时的顶条（`stage.dart:33–40`，`offline_bar.dart:54`），文字来自 `disconnectWord` | 同一份 Dart | 共用，不用动。差别只在上一行的 `reason` 文字；`freeze`（hub 丢了链路时让本地进程先停）iPad 没有（基类空），Linux 有（`worker_session_port.dart:271`），安卓走 Linux：会话在进程内，需要这一步 | 不用改；`freeze` 随 `WorkerSessionPort` |
+| `dropTextures`、内存警告 | `drop_textures` 经通道进 Swift，注销不在台上的会话的纹理（`SessionPlugin.swift:418–429`）；触发：iOS 的 `memoryWarning` 事件 → `MainState.memoryWarning`（`main_state.dart:3437–3444`、`background.dart:25`） | `dropTextures` → `_Session.dropPictures` 放掉缓存的 `ui.Image`（`worker_session_port.dart:274`、`:1452–1460`）。P1a 已经写好；Linux 没有触发它的事件 | Linux 的端口 + iPad 的触发：`onTrimMemory` 到 `RUNNING_CRITICAL` 发 `memoryWarning`（`mobile_channel` 事件，§6.4）。P1 先不接触发（§14.4），端口一侧已经能用 | 端口：不用改。触发：P2 的 `AndroidChannel` 事件 `memoryWarning` |
+| 捏合缩放 | 开：`pinchZoom` 只认 iOS（`platform_caps.dart:60`），`TouchGestures(zoomable: pinchZoom)`（`picture.dart:93`）；缩放后 `set_view`（`session_port.dart:660`）两边端口都有 | 关（`pinchZoom` 为 false）；`setView` 端口有（`worker_session_port.dart:389`） | iPad：开。能力位改认 `touchPlatform`（§6.5、Task 8）。`setView` 不用改 | `platform_caps.dart:60`（Task 8） |
+| 双指滚动 | `TouchGestures` 把两指判成滚动（`touch_gestures.dart:187–212`）→ `port.scroll`（`picture.dart:125–131`）→ Swift `scroll`（`SessionPlugin.swift:235–241`） | 同一份 Dart；端口 `scroll`（`worker_session_port.dart:661–663`）。触控板的滚轮和 `PointerPanZoom` 也走同一份（`picture.dart:281`、`:287`） | 共用，不用动 | — |
+| 悬停 | 只有菜单和弹出框跟着指针（`picture.dart:268–278`）→ `mouse('move')` | 同一份 | 共用，不用动 | — |
+| 右键 | 触摸：两指轻点 T8（`touch_gestures.dart:18`、`:41`）→ `rightTap`（`picture.dart:260–266`）；鼠标：副键（`picture.dart:145`） | 同一份 | 共用，不用动 | — |
+| 光标形状 | 没有。A 的光标形状不回传到 B，两边都没有这个功能（`gui/lib/embed/` 里只有写作条自己的拖动手形，`composer_float.dart:262`） | 同 iPad | 全部对齐：安卓也不做 | — |
+| 键码（`hidMacKeyCode`） | 不走 Dart：实体键由 `RappViewController` 的 `pressesBegan` 交给 Swift（`SessionPlugin.swift:727`，`RappViewController.swift:59`），用 `macKeyCode(hidUsage:)`（`PressRouting.swift:42`）；Dart 的 `handleKeyEvent` 基类返回 false（`session_port.dart:578`） | 走 Dart：`handleKeyEvent` → `hidMacKeyCode(physicalKey)`（`worker_session_port.dart:296`、`:361`、定义在 `:1500`），按物理位置，和本机键盘布局无关 | Linux（U8，§8.3、§6.3「按键例外」）：用 `handleKeyEvent`，不另写映射 | 不用改；`WorkerSessionPort` 自带 |
+| Ctrl 当 ⌘ | 不转：⌃ 发 ⌃，⌘ 发 ⌘（`HIDKeys.swift:11` 掩码 `0x1F0000` 原样带上 UIKit 的修饰位）。iPad 键盘有 ⌘ 键 | 转：Ctrl 发成 ⌘（`1 << 20`，`worker_session_port.dart:376–379`）；Alt 发 ⌥，Shift 发 ⇧ | Linux（U8，§8.3）：Ctrl 当 ⌘；要发真 ⌃ 用键条上的 ⌃。这是「表现以 iPad 为准」唯一明说的例外 | 不用改 |
+| 按着 Meta 的键不发 | iPad 没有这条（⌘ 就是 Meta，要发给 A） | 有：`keyboard.isMetaPressed` 时 `handleKeyEvent` 返回 false，留给桌面（`worker_session_port.dart:333`） | Linux（U8，§8.3）：Win、搜索键、Mac 布局键盘的 ⌘ 都不发，留给安卓系统 | 不用改 |
+| 双击间隔（`init()` 的返回值） | `init` 回 `doubleClickMs`：iOS 写死 500（`SessionPlugin.swift:191–196`、`:213`）；Dart 取不到时也是 500（`session_port.dart:592–596`） | 固定返回 500（`worker_session_port.dart:113–119`） | 两边一样，500。不用安卓系统的值（`ViewConfiguration` 的 300 ms 偏短，和 iPad 不一致） | 不用改；`main_mobile.dart` 沿用 `main_ios.dart:86–89` 的写法 |
+| `sessionActive` | 会话在台上时发 `sessionActive(true)`，iOS 把屏幕边缘手势推迟（`background.dart:46–50`，`IosPlugin.swift:67–69`，`RappViewController.swift:11–23`、`:65`、`:68`） | 没有（Linux 不起 `BackgroundWatch`） | 安卓：`rapp/android` 的 `sessionActive` 空操作（§6.4 表）。系统返回手势不能推迟，也没申请手势排除区（§8.1） | `AndroidChannel.sessionActive`（Task 7） |
+| 屏幕常亮 | `BackgroundWatch` 在 `keepAwake && 有会话在台上` 时发 `keepAwake`（`background.dart:42–45`）→ `isIdleTimerDisabled`（`IosPlugin.swift:64–66`） | 没有（桌面不起 `BackgroundWatch`） | iPad：同一条 Dart 规则，通道一侧用 `FLAG_KEEP_SCREEN_ON`（§6.4 表） | `AndroidChannel.keepAwake`（Task 7） |
+| 帧节流 | 原生端控：Swift 把帧画进 `SurfaceTexture`，每次 `textureFrameAvailable` 由 Flutter 按显示节奏取，旧帧被盖掉（`SessionPlugin.swift:813–818`） | 管道背压：Dart 一侧「最新帧信箱」`queueFrame` 只留最新一帧，被顶掉的帧在 `link.ack()` 里告诉那头用完了（`worker_session_port.dart:957–971`、`:974–992`）；`ProcessSessionLink.ack` 空操作（`session_link.dart:65–67`） | Linux 的信箱，但安卓靠 `ack` 回压（`FfiSessionLink` 的 `ack` 真的发 `rapp_session_ack`，§6.2、Task 5），不是管道。契约：每个帧包恰好 `ack` 一次，`close` 之后也是（`session_link.dart:12–14`） | `FfiSessionLinks`（Task 5）；端口不用改 |
+
+### 表里没有、但和上面相关的两条
+
+- `freeze`、`dropTarget`、`setHidden` 等其余基类方法，两边按各自的做法，安卓走 Linux 的，没有第三种做法。
+- `Platform.isAndroid`：见下一段。
+
+### `gui/lib/` 里新加的 `Platform.isAndroid`
+
+只有一处：`gui/lib/main.dart` 里 `if (Platform.isIOS) return mainIos();`（现在在第 47 行）的下面，加 `if (Platform.isAndroid) return mainAndroid();`（计划 Task 9）。它是按平台分入口的那一行，是 §2.3「不加 `Platform.isAndroid`」唯一的例外。
+
+其他安卓的差别走能力位（Task 8，`PlatformCaps`、`touchPlatform`），或者由 `main_android.dart` 设进去：全局 `mobileChannel = channel`（Task 7），参数 `prepareDataDir(..., chmod: false)`（`data_dir.dart:205` 的 `_chmod` 现在认 `Platform.isWindows || Platform.isIOS`，安卓不起子进程，也不该跑 `chmod`，由入口传参数跳过，不加新判断）。
+
+### 已定（P1b 动手前的两个待定，已按建议定）
+
+1. **「附件…」在 P1 点了没有反应。** 照 iPad，什么也不做，不加提示；P2 接 `pickFiles` 时自然补上。理由：加提示要改 `AndroidSessionHost` 之外的共用代码（`worker_session_port.dart:708–714`），那一片是 P1a 等 Linux 回归的，不碰。
+2. **断开原因的文字，安卓和 Linux 一样不带 `host says: ` 前缀。** P1 不改：要改就改 `rust/client-core/src/session/mod.rs` 让它带前缀，但那会让 Linux 的行为变，要 Linux 实机回归。已记进 `tasks/todo.md` 的「安卓遗留」，放到 P1a 合并之后和 Linux 一起做。
