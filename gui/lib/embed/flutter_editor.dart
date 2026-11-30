@@ -268,7 +268,9 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
                   textInputAction: androidSend ? TextInputAction.send : (soft ? TextInputAction.newline : null),
                   // The send keeps the keyboard up for the next line (the default would close it).
                   onEditingComplete: androidSend ? () {} : null,
-                  onSubmitted: androidSend ? (_) => handlers?.onEnter() : null,
+                  // An empty box's 发送 is no send: 微信输入法 and 豆包 keep unpicked pinyin in their own bar, and
+                  // their 发送 then went out as a bare Return. The key bar's ⏎ still sends one.
+                  onSubmitted: androidSend ? (_) => isEmpty ? null : handlers?.onEnter() : null,
                   style: (_controller.style = style).text.copyWith(color: style.color, shadows: const []),
                   cursorColor: style.cursor,
                   // Rime's composition is drawn at the caret, which would sit before it.
@@ -498,8 +500,12 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
     // pick: that never ends on its own, so the send takes it as typed. The text is cleared below, and the
     // keyboard restarts on the new value, dropping its composition. Ending the composition first runs the
     // edits queued behind it (a 常用语 tap, an attachment mark) right here, in order, so they go with the send.
+    // 同文输入法 (Trime) marks its caret inside the pinyin with U+2038 ‸: that mark is no text, so it is dropped from
+    // the composition (only there).
     if (_takeComposing && _controller.rimePreedit.isEmpty) {
-      _controller.value = _controller.value.copyWith(composing: TextRange.empty);
+      final v = _controller.value, c = v.composing;
+      final typed = c.textInside(v.text).replaceAll('‸', '');
+      _controller.value = TextEditingValue(text: c.textBefore(v.text) + typed + c.textAfter(v.text));
       return SynchronousFuture(_takeNow());
     }
     // Dart writes only after the commit: the take waits in line behind earlier edits.
