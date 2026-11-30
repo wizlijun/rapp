@@ -77,8 +77,10 @@ impl AsyncUdpSocket for Socket {
             // A failure is handed to tokio as WouldBlock, which clears the readiness: the socket
             // is tried again when the system next says it is readable, not straight away.
             // On Windows, ICMP port-unreachable from an offline peer arrives on the next receive as
-            // ConnectionReset (WSAECONNRESET, 10054); skip it and read whatever follows.
-            let r = self.io.try_io(Interest::READABLE, || loop {
+            // ConnectionReset (WSAECONNRESET, 10054); skip it and read whatever follows. Elsewhere
+            // that arm is compiled out and the loop runs once.
+            #[cfg_attr(not(windows), allow(clippy::never_loop))]
+            let r =self.io.try_io(Interest::READABLE, || loop {
                 match self.inner.recv((&self.io).into(), bufs, meta) {
                     #[cfg(windows)]
                     Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,

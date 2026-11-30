@@ -2,6 +2,7 @@
 //! process snapshot + pure `read_procs_win`, and GUI reopen (Plan G Task 6).
 
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::path::Path;
 
 use crate::update::Procs;

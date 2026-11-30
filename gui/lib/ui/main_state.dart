@@ -233,7 +233,12 @@ class MainState extends ChangeNotifier {
                 ? null
                 : caps.speechWorker
                     ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
-                    : VoiceInput()),
+                    // The system recogniser's channel exists only in the iOS/macOS runner (Android's
+                    // voice is handed in). Ask the target platform, as before caps: a test on a Mac
+                    // host targets Android and has no binding for the channel's handler.
+                    : defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS
+                        ? VoiceInput()
+                        : null),
         unlockStore = unlockStore ?? UnlockStore(),
         _now = clock ?? DateTime.now,
         positions = ProjectPositions.load(data.localDir),
