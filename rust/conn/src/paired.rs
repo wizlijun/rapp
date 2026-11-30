@@ -1,6 +1,7 @@
 //! `<home>/paired.json`: the devices this one has accepted, by fingerprint.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,6 +19,8 @@ struct Entry {
 pub struct Paired {
     path: PathBuf,
     list: Mutex<Vec<Entry>>,
+    /// The file could not be read; the list is empty but must not be overwritten by `add`.
+    broken: AtomicBool,
 }
 
 impl Paired {
@@ -30,12 +33,31 @@ impl Paired {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
         };
-        Ok(Paired { path, list: Mutex::new(list) })
+        Ok(Paired { path, list: Mutex::new(list), broken: AtomicBool::new(false) })
     }
 
     /// No devices, for when the file is unreadable; the next `add` replaces it.
     pub fn empty(home: &Path) -> Paired {
-        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()) }
+        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(false) }
+    }
+
+    /// An empty list for a file that exists but cannot be read: `add` refuses to overwrite it
+    /// until `clear` replaces it.
+    pub fn broken(home: &Path) -> Paired {
+        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(true) }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::SeqCst)
+    }
+
+    /// Forgets every device: writes `[]` and heals a broken list.
+    pub fn clear(&self) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        rapp_net::config::write_private(&self.path, b"[]")?;
+        list.clear();
+        self.broken.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     pub fn contains(&self, fp: &Fp) -> bool {
@@ -66,6 +88,7 @@ impl Paired {
 
     /// Adds the device, or updates the name of one already there; writes the file.
     pub fn add(&self, fp: &Fp, name: &str) -> Result<()> {
+        anyhow::ensure!(!self.is_broken(), "paired.json is unreadable");
         let mut list = self.list.lock().unwrap();
         let mut next = list.clone();
         match next.iter_mut().find(|e| e.fp == *fp) {
@@ -185,6 +208,33 @@ mod tests {
         assert_eq!(p.name_of(&nameless), None);
         assert!(p.find("").is_empty());
         assert_eq!(p.find("12121212"), vec![(nameless, String::new())]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_writes_an_empty_private_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::load(dir.path()).unwrap();
+        p.add(&Fp([1; 32]), "x").unwrap();
+        p.clear().unwrap();
+        let file = dir.path().join("paired.json");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "[]");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!p.contains(&Fp([1; 32])));
+    }
+
+    #[test]
+    fn broken_refuses_add_and_clear_heals() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::broken(dir.path());
+        assert!(p.is_broken());
+        assert!(p.add(&Fp([1; 32]), "x").is_err());
+        assert!(!dir.path().join("paired.json").exists());
+        p.clear().unwrap();
+        assert!(!p.is_broken());
+        p.add(&Fp([1; 32]), "x").unwrap();
+        assert!(p.contains(&Fp([1; 32])));
     }
 
     #[test]

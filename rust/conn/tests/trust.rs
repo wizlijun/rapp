@@ -159,3 +159,87 @@ async fn changed_fp_with_good_proof() {
         }
     }
 }
+
+mod gated {
+    use super::*;
+    use rapp_conn::{hello_server_gated, send_hello_with, Door, Tries};
+    use std::time::Duration;
+
+    async fn run(r: &mut Rig, key_b: Option<&Key>, pw: Option<&str>, key_a: &Key, paired: &Paired) -> anyhow::Result<rapp_conn::Greeted> {
+        let tries = Tries::new();
+        let door = Door { password: "pw", tries: &tries, wrong_delay: Duration::ZERO };
+        send_hello_with(&mut r.bp, &r.bf, &me("", "bee", key_b), pw).await.unwrap();
+        hello_server_gated(&mut r.ap, &r.af, &me(A_ID, "ay", Some(key_a)), paired, &door).await
+    }
+
+    #[tokio::test]
+    async fn gated_key_without_password_is_asked_for_it() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, Some(&key), None, &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "password required");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "password required");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    #[tokio::test]
+    async fn gated_wrong_password_is_refused() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, Some(&key), Some("nope"), &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        let e = read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.err().unwrap();
+        assert_eq!(e.to_string(), "bad password");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    #[tokio::test]
+    async fn gated_right_password_pairs() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let g = run(&mut r, Some(&key), Some("pw"), &key, &paired).await.unwrap();
+        assert!(g.newly && g.logged_in);
+        assert!(paired.contains(&r.b.fp));
+        read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn gated_known_device_needs_no_password() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        paired.add(&r.b.fp, "bee").unwrap();
+        let g = run(&mut r, None, None, &key, &paired).await.unwrap();
+        assert!(!g.newly && !g.logged_in);
+    }
+
+    #[tokio::test]
+    async fn gated_password_without_key_is_not_trusted() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        let e = run(&mut r, None, Some("pw"), &key, &paired).await.err().unwrap();
+        assert_eq!(e.to_string(), "not trusted");
+        assert!(!paired.contains(&r.b.fp));
+    }
+
+    #[tokio::test]
+    async fn gated_broken_list_falls_back_to_key() {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::broken(home.path());
+        let g = run(&mut r, Some(&key), None, &key, &paired).await.unwrap();
+        assert!(!g.newly && !g.logged_in);
+        assert!(!home.path().join("paired.json").exists());
+    }
+}
