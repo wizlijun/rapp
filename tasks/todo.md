@@ -2497,3 +2497,13 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
 - [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
 - [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+
+## 「语音识别」行：引擎和模型进度（feat/wx-status，叠在 feat/wx-official 上，2026-12-01）
+
+规格 `docs/superpowers/specs/2026-12-01-rapp-voice-engine-status-design.md`。全局设置语音组最上面一行写下一次按住说话用哪个引擎，下面一行写模型状态（未下载有「下载」、失败有「重试」、下载中有进度条）。macOS/iOS、安卓正式版和微信版、Linux 都接了；单测、flutter test、swift test、macOS wx 包、安卓正式 debug 包已过。
+
+- [ ] 合并：feat/wx-official 由发版 session 验收合并后，再合这条分支（不要先合）。
+- [ ] 实机 macOS：删掉数据目录 `local/wx-asr` 后重开 rApp，打开全局设置，看到「系统识别 / 微信模型未下载（约 98 MB）[下载]」；点下载后百分比和进度条走动，解压、加载后变「微信离线识别 / 微信模型已就绪」。
+- [ ] 实机 iOS（Duo）：蜂窝网络下点「下载」得到「只在 Wi-Fi 下下载」和「重试」；连上 Wi-Fi 点重试能下完。
+- [ ] 实机安卓微信版（平板）：没模型时引擎写「暂不可用」，点下载后有进度，加载完变「微信离线识别」；正式版写「系统识别」或「暂不可用 · 本机没有可用的中文语音识别」。
+- [ ] Linux：没 Whisper 模型时「下载」能下完，变「Whisper 本地识别 / Whisper 模型已就绪」。

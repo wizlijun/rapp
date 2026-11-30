@@ -31,12 +31,19 @@ protocol SpeechEngine: AnyObject {
   /// `plugin.partial` / `final` / `failed`. `reply` gets `start`'s answer, once. After `run.finish` it reports
   /// exactly one `final` or `failed` (the plugin sends what it has `finalGrace` later); after `run.abort`, nothing.
   func start(_ gen: Int, hotwords: [String], pressedAt: TimeInterval, reply: @escaping (String) -> Void)
+  /// 全局设置's 「语音识别」 row (voice engine status design 2026-12-01): the `status` map, `engine` being what the
+  /// next press uses; `model` only where there is a model to download. Changes go out with `plugin.statusChanged()`.
+  func status() -> [String: Any]
+  /// The row's 下载 / 重试: fetch the model now. Nothing when it is there, on its way, or cannot run here.
+  func downloadModel()
 }
 
 enum SpeechAccess { case granted, denied, ask }
 
 extension SpeechEngine {
   func pressed() {}
+  func status() -> [String: Any] { ["engine": name] }
+  func downloadModel() {}
 }
 
 func makeSpeechEngine() -> SpeechEngine {

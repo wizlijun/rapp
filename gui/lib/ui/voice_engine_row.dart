@@ -1,0 +1,141 @@
+// 全局设置 → 语音识别: which engine the next hold-to-talk press uses, and where its model is (voice engine status
+// design 2026-12-01). A model that is not there has 下载, a failed one 重试; a download shows its progress here.
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/material.dart';
+
+import '../embed/voice_input.dart';
+import 'controls.dart';
+import 'side_panel.dart' show settingsRowHeight;
+import 'tokens.dart';
+
+/// The engine's name as the row shows it.
+String voiceEngineLabel(String engine) => switch (engine) {
+      'wx' => '微信离线识别',
+      'apple' || 'system' => '系统识别',
+      'whisper' => 'Whisper 本地识别',
+      _ => '暂不可用',
+    };
+
+String _mb(int bytes) => '${(bytes / 1000000).round()}';
+
+/// The line under the engine: where the model is; null where there is no model to download.
+String? voiceModelNote(VoiceEngineStatus s) {
+  final whisper = s.engine == 'whisper';
+  final kind = whisper ? 'Whisper 模型' : '微信模型';
+  final size = s.size > 0 ? '（约 ${_mb(s.size)} MB）' : '';
+  switch (s.model) {
+    case null:
+      return null;
+    case 'ready':
+      return '$kind已就绪';
+    case 'missing':
+      return whisper ? '$kind未下载$size，第一次按住说话也会自动下载' : '$kind未下载$size，下好后自动换成微信离线识别';
+    case 'downloading':
+      final pct = ((s.fraction ?? 0) * 100).floor();
+      final of = s.total > 0 ? '（${_mb(s.received)} / ${_mb(s.total)} MB）' : '';
+      return '$kind下载中 $pct%$of';
+    case 'unpacking':
+      return '$kind下载好了，正在解压';
+    case 'loading':
+      return '正在加载$kind';
+    case 'unsupported':
+      return '这台设备跑不了$kind';
+    case 'disk_short':
+      return s.size > 0 ? '空间不够，下载$kind要约 ${_mb(3 * s.size)} MB 空间' : '空间不够，下不了$kind';
+    case 'failed':
+      return switch (s.error) {
+        'load' => '$kind加载失败，点重试重新下载',
+        'wifi' => '$kind只在 Wi-Fi 下下载，连上 Wi-Fi 再点重试',
+        'network' => '$kind下载失败：网络不通',
+        'check' => '$kind下载失败：文件不完整',
+        'unpack' => '$kind下载失败：解压不了',
+        'disk' => '$kind下载失败：存不下',
+        _ => '$kind下载失败',
+      };
+    default:
+      return null;
+  }
+}
+
+class VoiceEngineRow extends StatefulWidget {
+  const VoiceEngineRow({super.key, required this.voice, required this.style});
+
+  /// Null: this device has no voice input; the row shows only on Android, where that means no Chinese recogniser.
+  final VoiceInput? voice;
+  final TextStyle style;
+
+  @override
+  State<VoiceEngineRow> createState() => _VoiceEngineRowState();
+}
+
+class _VoiceEngineRowState extends State<VoiceEngineRow> {
+  @override
+  void initState() {
+    super.initState();
+    widget.voice?.refreshStatus();
+  }
+
+  @override
+  void didUpdateWidget(VoiceEngineRow old) {
+    super.didUpdateWidget(old);
+    if (old.voice != widget.voice) widget.voice?.refreshStatus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final voice = widget.voice;
+    if (voice == null) {
+      if (defaultTargetPlatform != TargetPlatform.android) return const SizedBox.shrink();
+      return _view(context, const VoiceEngineStatus(engine: 'none'), note: '本机没有可用的中文语音识别');
+    }
+    return ValueListenableBuilder<VoiceEngineStatus?>(
+      valueListenable: voice.engineStatus,
+      builder: (context, s, _) => s == null ? const SizedBox.shrink() : _view(context, s, note: voiceModelNote(s)),
+    );
+  }
+
+  Widget _view(BuildContext context, VoiceEngineStatus s, {String? note}) {
+    final t = RappTokens.of(context);
+    final small = widget.style;
+    final muted = small.copyWith(color: t.muted);
+    final busy = s.model == 'downloading' || s.model == 'unpacking' || s.model == 'loading';
+    return Column(key: const Key('voice-engine'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(
+        height: settingsRowHeight(Theme.of(context).platform),
+        child: Row(children: [
+          Expanded(child: Text('语音识别', style: small)),
+          Text(voiceEngineLabel(s.engine), key: const Key('voice-engine-name'), style: muted),
+        ]),
+      ),
+      if (note != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(child: Text(note, key: const Key('voice-engine-note'), style: muted)),
+            if (s.canDownload) ...[
+              const SizedBox(width: 8),
+              RappButton.quiet(
+                key: const Key('voice-engine-download'),
+                label: s.model == 'failed' ? '重试' : '下载',
+                onPressed: () => widget.voice?.downloadModel(),
+              ),
+            ],
+          ]),
+        ),
+      if (busy)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: LinearProgressIndicator(
+              key: const Key('voice-engine-progress'),
+              value: s.fraction,
+              minHeight: 3,
+              color: t.accent,
+              backgroundColor: t.muted.withValues(alpha: 0.2),
+            ),
+          ),
+        ),
+    ]);
+  }
+}

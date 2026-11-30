@@ -10,17 +10,28 @@ import RappSession
 /// failure; a body longer than the pack fails at once. iOS downloads only over Wi-Fi or wired networks (not
 /// cellular, not Low Data Mode); there a cellular attempt fails and the next press tries again. macOS has no limit.
 final class WxDownload: NSObject, URLSessionDownloadDelegate {
+  /// Why an attempt failed: `code` for 「语音识别」 (`WxStatus.Model.failed`), `detail` for the log.
+  struct Failure {
+    let code: String
+    let detail: String
+  }
+
   private let pack: WxPack
   private let paths: WxPaths
   /// Main thread, once: nil when the model is unpacked, else why not.
-  private let done: (String?) -> Void
+  private let done: (Failure?) -> Void
+  /// Main thread: bytes so far, at most 4 times a second, then `unpacking` once the body is in.
+  var progress: (Int64) -> Void = { _ in }
+  var unpacking: () -> Void = {}
+  /// Delegate queue: when `progress` was last sent.
+  private var sentAt: TimeInterval = 0
   private var session: URLSession?
   /// URLSession delegate queue state (one serial queue).
   private var tooBig = false
-  private var failure: String?
+  private var failure: Failure?
   private var moved = false
 
-  init(pack: WxPack, paths: WxPaths, done: @escaping (String?) -> Void) {
+  init(pack: WxPack, paths: WxPaths, done: @escaping (Failure?) -> Void) {
     self.pack = pack
     self.paths = paths
     self.done = done
@@ -65,13 +76,17 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
       tooBig = true
       downloadTask.cancel()
     }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - sentAt >= 0.25 else { return }
+    sentAt = now
+    DispatchQueue.main.async { [self] in progress(totalBytesWritten) }
   }
 
   /// The file at `location` is gone when this returns, so it moves to `.part` here.
   func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
     let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
     guard status == 200 else {
-      failure = "HTTP \(status)"
+      failure = Failure(code: "network", detail: "HTTP \(status)")
       return
     }
     do {
@@ -81,32 +96,33 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
       try fm.moveItem(at: location, to: paths.part)
       moved = true
     } catch {
-      failure = "keeping the download: \(error.localizedDescription)"
+      failure = Failure(code: "disk", detail: "keeping the download: \(error.localizedDescription)")
     }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     session.finishTasksAndInvalidate()
-    if tooBig { return finish("more than \(pack.size) bytes") }
+    if tooBig { return finish(Failure(code: "check", detail: "more than \(pack.size) bytes")) }
     if let failure { return finish(failure) }
-    if let error { return finish(error.localizedDescription) }
-    guard moved else { return finish("no file downloaded") }
+    if let error { return finish(Failure(code: wxFailureCode(error), detail: error.localizedDescription)) }
+    guard moved else { return finish(Failure(code: "other", detail: "no file downloaded")) }
+    DispatchQueue.main.async { [self] in unpacking() }
     // Hashing ~100 MB and unpacking take seconds: off the delegate queue, at low priority.
     DispatchQueue.global(qos: .utility).async { [self] in
       do {
         try pack.verify(paths.part)
       } catch {
-        return finish("\(error)")
+        return finish(Failure(code: "check", detail: "\(error)"))
       }
       let why = paths.part.path.withCString { p in
         paths.model.path.withCString { d in SpeechEngineWx.take(wx_unpack(p, d)) }
       }
-      finish(why.map { "unpack: \($0)" })
+      finish(why.map { Failure(code: "unpack", detail: "unpack: \($0)") })
     }
   }
 
   /// Ends the attempt: `.part` always deleted, `.tmp` too when it failed; `done` on the main thread.
-  private func finish(_ why: String?) {
+  private func finish(_ why: Failure?) {
     try? FileManager.default.removeItem(at: paths.part)
     if why != nil { try? FileManager.default.removeItem(at: paths.tmp) }
     DispatchQueue.main.async { [self] in
