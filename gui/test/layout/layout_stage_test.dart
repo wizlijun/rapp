@@ -99,11 +99,12 @@ void main() {
     return (s, port);
   }
 
-  Future<void> show(WidgetTester tester, MainState s, {Size size = const Size(800, 600)}) async {
+  Future<void> show(WidgetTester tester, MainState s,
+      {Size size = const Size(800, 600), void Function(int n)? onReopen}) async {
     await tester.pumpWidget(wrap(SizedBox(
       width: size.width,
       height: size.height,
-      child: Backdrop(theme: RappTheme.matrix, child: LayoutStage(s)),
+      child: Backdrop(theme: RappTheme.matrix, child: LayoutStage(s, onReopen: onReopen)),
     )));
     await tester.pump();
   }
@@ -332,7 +333,7 @@ void main() {
     await show(tester, s);
     expect(inCell(2, find.text('已结束 · ')), findsOneWidget);
     expect(inCell(2, find.text('重开')), findsOneWidget);
-    // Not wired yet (Task 9): the button is there, disabled.
+    // Without onReopen the button is there, disabled.
     await tester.tap(inCell(2, find.text('重开')));
     await tester.pump();
     expect(cellOf(s.loadedLayout!, 2)?.ref?.key, '111/term:pty:b');
@@ -342,6 +343,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(cellOf(s.loadedLayout!, 2)?.ref, isNull);
     expect(inCell(2, find.text('放一个会话')), findsOneWidget);
+  });
+
+  testStage('first press on an unfocused ended cell only focuses it', (tester) async {
+    final s = await quad(tester, apps: const ['a', 'term:pty:b']);
+    await tester.runAsync(() async {
+      t.emit({'event': 'closed', 'sid': 2});
+      t.emit({'event': 'terms', 'id': '111', 'terms': [], 'hosts': []});
+      await flush();
+    });
+    final reopened = <int>[];
+    await show(tester, s, onReopen: reopened.add);
+    expect(s.focusCell, 1);
+    await tester.tap(inCell(2, find.text('重开')));
+    await tester.pump();
+    expect(s.focusCell, 2);
+    expect(reopened, isEmpty);
+    await tester.tap(inCell(2, find.text('重开')));
+    await tester.pump();
+    expect(reopened, [2]);
   });
 
   testStage('a tiny stage lays out without asserting', (tester) async {

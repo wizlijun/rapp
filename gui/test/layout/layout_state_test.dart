@@ -10,6 +10,7 @@ import 'package:rapp/layout/layout_store.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/session_model.dart' show Standby;
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
@@ -357,5 +358,97 @@ void main() {
     // A broken view file.
     File('${data.localDir}/$layoutViewFile').writeAsStringSync('{nope');
     expect(make().loadedLayout, isNull);
+  });
+
+  group('reopen', () {
+    /// 111/a open in cell 1 of a 左右 layout; ended terminal 111/term:pty:old in cell 2, focused. The device makes
+    /// term:pty:new on open_term, lists it, and opens whatever is asked.
+    Future<MainState> ended({Map<String, Map<String, String>>? labels}) async {
+      t.onSend = (m) {
+        switch (m['cmd']) {
+          case 'open_term':
+            t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:new'});
+          case 'terms':
+            t.emit({
+              'event': 'terms',
+              'req': m['req'],
+              'id': m['id'],
+              'terms': [
+                {'id': 'term:pty:new', 'name': 'zsh', 'command': 'zsh', 'panes': 1, 'attached': 0, 'activity': 0},
+              ],
+              'hosts': [
+                {'host': null, 'launchers': ['Terminal']},
+              ],
+            });
+          case 'open':
+            t.emit({'event': 'opened', 'sid': 9, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req']});
+        }
+      };
+      final st = make();
+      t.emit(opened(1, '111', 'a'));
+      await pump();
+      hub.termLists['111'] = TermList('111', terms: const [], hosts: [TermHost(null, launchers: const ['Terminal'])]);
+      if (labels != null) t.emit({'event': 'labels', 'id': '111', 'rev': 1, 'labels': labels});
+      await pump();
+      st.select('111/a');
+      st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/term:pty:old');
+      st.focusCellN(2);
+      expect(st.currentKey, '111/term:pty:old');
+      return st;
+    }
+
+    /// Lets the open and its follow-ups run.
+    Future<void> settle() async {
+      for (var i = 0; i < 8; i++) {
+        await pump();
+      }
+    }
+
+    test('reopen a labelled ended term goes through openStandby and the cell follows the new id', () async {
+      final st = await ended(labels: {
+        'term:pty:old': {'title': '后端', 'note': ''},
+      });
+      expect(st.standbyEntries.where((e) => e.key == '111/term:pty:old').single.standby, Standby.stopped);
+      final peeks = <String?>[];
+      st.addListener(() => peeks.add(st.peekKey));
+      await st.reopenCell(2);
+      await settle();
+      final open = t.sent.singleWhere((m) => m['cmd'] == 'open_term');
+      expect(open['label_from'], 'term:pty:old');
+      expect(open.containsKey('from'), isFalse);
+      expect(refOf(st, 2), '111/term:pty:new');
+      expect(refOf(st, 1), '111/a');
+      expect((st.focusCell, st.currentKey, st.peekKey), (2, '111/term:pty:new', null));
+      // Never peeked at on the way into the cell.
+      expect(peeks.whereType<String>(), isEmpty);
+      expect(st.hint, contains('原来的目录没有记下，已在家目录新开'));
+    });
+
+    test('reopen an unlabelled ended term opens from the old id', () async {
+      final st = await ended();
+      final peeks = <String?>[];
+      st.addListener(() => peeks.add(st.peekKey));
+      await st.reopenCell(2);
+      await settle();
+      final open = t.sent.singleWhere((m) => m['cmd'] == 'open_term');
+      expect((open['app'], open['from']), ('Terminal', 'term:pty:old'));
+      expect(open.containsKey('label_from'), isFalse);
+      expect(refOf(st, 2), '111/term:pty:new');
+      expect((st.focusCell, st.currentKey, st.peekKey), (2, '111/term:pty:new', null));
+      expect(peeks.whereType<String>(), isEmpty);
+      expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['term:pty:new']);
+    });
+
+    test('a failed reopen says why and keeps the cell', () async {
+      final st = await ended();
+      hub.termLists['111'] = TermList('111', terms: const [], hosts: [TermHost(null, launchers: const [])]);
+      await st.reopenCell(2);
+      await settle();
+      expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
+      expect(st.hint, '这台设备没有可用的终端窗口');
+      expect(refOf(st, 2), '111/term:pty:old');
+      expect(st.focusCell, 2);
+    });
   });
 }

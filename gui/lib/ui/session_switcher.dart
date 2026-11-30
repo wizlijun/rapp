@@ -1,6 +1,8 @@
-// The top bar's session list: every open session, grouped by device, each as its overview block; a tap switches to it.
+// The top bar's session list: the layouts first (D4), then every open session, grouped by device, each as its overview
+// block; a tap switches to it.
 import 'package:flutter/material.dart';
 
+import '../layout/layout_area.dart';
 import 'main_state.dart';
 import 'session_model.dart';
 import 'session_block.dart';
@@ -18,6 +20,7 @@ class SessionSwitcher extends StatelessWidget {
       shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
       children: [
+        LayoutArea(state),
         for (final g in groups) ...[
           SessionGroupTitle(g.title),
           for (final e in g.entries)

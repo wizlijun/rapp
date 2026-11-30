@@ -190,7 +190,8 @@ class _CellView extends StatelessWidget {
       body = _gate(_Note('离线 · ${state.deviceName(ref.device)}'));
     } else if (_termEnded(state, ref)) {
       final reopen = onReopen;
-      body = _gate(_Ended(onReopen: reopen == null ? null : () => reopen(n)));
+      // Its first press out of focus only focuses the cell (D16): 「重开」 needs a second.
+      body = _gate(_Ended(onReopen: reopen == null ? null : () => reopen(n)), absorb: true);
     } else {
       body = CellBody(state, ref.key, key: ValueKey(ref.key), focused: focused, onWake: _wake);
     }
@@ -215,10 +216,14 @@ class _CellView extends StatelessWidget {
     ]);
   }
 
-  /// A body that is not a session's: a press on it, out of focus, also moves the focus here.
-  Widget _gate(Widget child) => focused
+  /// A body that is not a session's: a press on it, out of focus, also moves the focus here. [absorb]: that press
+  /// does nothing else.
+  Widget _gate(Widget child, {bool absorb = false}) => focused
       ? child
-      : Listener(behavior: HitTestBehavior.translucent, onPointerDown: (_) => _wake(), child: child);
+      : Listener(
+          behavior: absorb ? HitTestBehavior.opaque : HitTestBehavior.translucent,
+          onPointerDown: (_) => _wake(),
+          child: absorb ? AbsorbPointer(child: child) : child);
 }
 
 /// A text terminal that is gone: not open here, and its device's list (once it came) has it dead or not at all.

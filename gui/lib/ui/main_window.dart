@@ -422,7 +422,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   : state.loadedLayout == null
                                       ? Stage(state: state, fullscreen: _full)
                                       : state.peekKey == null
-                                      ? LayoutStage(state, fullscreen: _full)
+                                      ? LayoutStage(state, fullscreen: _full, onReopen: (n) => state.reopenCell(n))
                                       : Column(children: [
                                           PeekBar(state),
                                           Expanded(child: Stage(state: state, fullscreen: _full)),
