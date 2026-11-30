@@ -15,7 +15,7 @@ import FlutterMacOS
 /// `timing` {first_partial_ms, final_ms} (milliseconds, or null) just before each `final`, and `log` {line}.
 /// Everything runs on the main thread except the audio tap, which only hands buffers to the recogniser. On iOS
 /// this plugin owns the app's AVAudioSession; macOS has no shared session, so it only owns its audio engine.
-/// The recogniser is the one `SpeechEngine` compiled in (SpeechEngine.swift); this file knows none by name.
+/// The recogniser is the `SpeechEngine` compiled in (SpeechEngine.swift); this file knows none by name.
 final class SpeechPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private let recognizer: SpeechEngine
@@ -104,6 +104,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     generation += 1
     let gen = generation
     end()  // A second start cancels the first, silently: Dart has already moved on.
+    recognizer.pressed()
     switch access() {
     case .denied:
       return result("denied")

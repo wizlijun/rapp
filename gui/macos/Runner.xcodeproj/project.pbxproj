@@ -33,6 +33,8 @@
 		A5E5510000000000000000C2 /* SpeechPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C1 /* SpeechPlugin.swift */; };
 		A5E5510000000000000000C6 /* SpeechEngineApple.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C5 /* SpeechEngineApple.swift */; };
 		A5E5510000000000000000C8 /* SpeechEngineWx.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C7 /* SpeechEngineWx.swift */; };
+		A5E5510000000000000000CC /* WxDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000CB /* WxDownload.swift */; };
+		A5E5510000000000000000CA /* SpeechEngineAuto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C9 /* SpeechEngineAuto.swift */; };
 		A5E5510000000000000000C4 /* SpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E5510000000000000000C3 /* SpeechEngine.swift */; };
 		A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E551000000000000000F11 /* UnlockPlugin.swift */; };
 		A5E551000000000000000F14 /* SecureInputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E551000000000000000F13 /* SecureInputPlugin.swift */; };
@@ -98,6 +100,8 @@
 		A5E5510000000000000000C1 /* SpeechPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechPlugin.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000C5 /* SpeechEngineApple.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngineApple.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000C7 /* SpeechEngineWx.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngineWx.swift; sourceTree = "<group>"; };
+		A5E5510000000000000000CB /* WxDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WxDownload.swift; sourceTree = "<group>"; };
+		A5E5510000000000000000C9 /* SpeechEngineAuto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngineAuto.swift; sourceTree = "<group>"; };
 		A5E5510000000000000000C3 /* SpeechEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechEngine.swift; sourceTree = "<group>"; };
 		A5E551000000000000000F11 /* UnlockPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockPlugin.swift; sourceTree = "<group>"; };
 		A5E551000000000000000F13 /* SecureInputPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureInputPlugin.swift; sourceTree = "<group>"; };
@@ -199,6 +203,8 @@
 				A5E5510000000000000000C1 /* SpeechPlugin.swift */,
 				A5E5510000000000000000C5 /* SpeechEngineApple.swift */,
 				A5E5510000000000000000C7 /* SpeechEngineWx.swift */,
+				A5E5510000000000000000CB /* WxDownload.swift */,
+				A5E5510000000000000000C9 /* SpeechEngineAuto.swift */,
 				A5E5510000000000000000C3 /* SpeechEngine.swift */,
 				A5E552000000000000000011 /* ComposerNative.m */,
 				A5E552000000000000000001 /* ComposerPlugin.swift */,
@@ -400,6 +406,8 @@
 				A5E5510000000000000000C2 /* SpeechPlugin.swift in Sources */,
 				A5E5510000000000000000C6 /* SpeechEngineApple.swift in Sources */,
 				A5E5510000000000000000C8 /* SpeechEngineWx.swift in Sources */,
+				A5E5510000000000000000CC /* WxDownload.swift in Sources */,
+				A5E5510000000000000000CA /* SpeechEngineAuto.swift in Sources */,
 				A5E5510000000000000000C4 /* SpeechEngine.swift in Sources */,
 				A5E552000000000000000012 /* ComposerNative.m in Sources */,
 				A5E552000000000000000002 /* ComposerPlugin.swift in Sources */,

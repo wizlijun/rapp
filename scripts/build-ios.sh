@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build the iOS app. Usage: [RAPP_SPEECH=apple|wx] build-ios.sh [sim|device|ipa] [--install <udid>]
-#   RAPP_SPEECH picks the speech engine built in (wx offline ASR design §5.3): apple (default, the system's)
-#   or wx (WeChat IME's offline model; its model files are copied to the phone separately, never bundled).
+#   RAPP_SPEECH picks the speech engines built in (official design 2026-12-01): wx (default: WeChat IME's offline
+#   model, downloaded by the app at the first voice press, with the system's recognisers until then and on
+#   iPhones without dotprod) or apple (the system's only). The model files are never bundled.
 #   sim     arm64 simulator app            -> gui/build/ios/iphonesimulator/Runner.app
 #   device  development-signed ipa         -> gui/build/ios/ipa/ (with --install: installed and launched on <udid>)
 #   ipa     app-store ipa for TestFlight   -> gui/build/ios/ipa/
@@ -17,7 +18,7 @@ fi
 flutter=${FLUTTER:-$HOME/development/flutter/bin/flutter}
 bundle=com.rapphub.rapp
 export PATH=$HOME/.cargo/bin:$PATH
-speech=${RAPP_SPEECH:-apple}
+speech=${RAPP_SPEECH:-wx}
 case $speech in
 apple | wx) ;;
 *)
@@ -28,13 +29,13 @@ esac
 # Flutter hands FLUTTER_XCODE_<name> to xcodebuild as the build setting <name> (gui/Speech.xcconfig).
 export FLUTTER_XCODE_RAPP_SPEECH=$speech
 
-# wx: the speech engine rides inside the hub's library (its speech-wx feature; iOS links one Rust static
-# library), built with dotprod so the model's int8 kernels inline `sdot` (design §7.4: A13 / iPhone 11 or later).
+# wx (the default): WeChat's offline speech engine rides inside the hub's library (its speech-wx feature; iOS
+# links one Rust static library). No +dotprod for the crate: only the model's `sdot` kernel is compiled with it
+# and it runs only where the CPU has it, so A12 and older iPhones keep the system's recogniser (official design
+# 2026-12-01 §3). The model itself is downloaded by the app, never bundled.
 hub_args=()
 if [ "$speech" = wx ]; then
   hub_args=(--features speech-wx)
-  export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="-Ctarget-feature=+dotprod"
-  export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="-Ctarget-feature=+dotprod"
 fi
 hub() { (cd "$repo/rust" && cargo build --release -p rapp-hub-ffi --target "$1" ${hub_args[@]+"${hub_args[@]}"}); }
 

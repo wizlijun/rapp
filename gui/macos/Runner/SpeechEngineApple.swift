@@ -1,11 +1,9 @@
-#if !RAPP_SPEECH_WX
 import AVFoundation
 import RappSession
 import Speech
 
-func makeSpeechEngine() -> SpeechEngine { SpeechEngineApple() }
-
-/// The system's recognisers, moved here unchanged from SpeechPlugin.swift (wx offline ASR design §5.3).
+/// The system's recognisers, moved here unchanged from SpeechPlugin.swift (wx offline ASR design §5.3). The
+/// only engine of an `apple` build; in the default build, SpeechEngineAuto's fallback until WeChat's model is in.
 /// iOS 26+ uses SpeechAnalyzer + DictationTranscriber; older systems (or no transcriber for the locale) use
 /// SFSpeechRecognizer.
 final class SpeechEngineApple: SpeechEngine {
@@ -229,4 +227,3 @@ private struct AnalyzerCache {
   /// `SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:)`.
   var format: AVAudioFormat?
 }
-#endif

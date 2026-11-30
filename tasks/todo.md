@@ -1918,6 +1918,25 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] Mac wx 版挪走 `local/wx-asr`：按住提示「没有找到离线语音模型，要放在 …」；拷回去，再按就能用，不用重启
 - [ ] iPhone wx 版（`RAPP_SPEECH=wx scripts/build-ios.sh device --install <udid>`，装包前和发版 session 打招呼）：模型拷进 app 的 `Application Support/rapp/local/wx-asr`；同上几条，另记 10 秒、30 秒各一段的定稿等待、内存峰值、连续说 5 分钟后是否发烫
 - [ ] A12 及更早的 iPhone 跑不了 wx 版（`sdot`），只有验证用，暂不处理
+- 2026-12-01 起正式版两个引擎都编进去（分支 `feat/wx-official`），上面「默认版」「挪走模型提示」两条不再适用；实机检查改看下面「正式版微信语音实机检查」
+
+## 正式版微信语音实机检查（分支 `feat/wx-official`，设计 `docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md`）
+
+正式版带微信引擎、不带模型：第一次按住说话时从微信的地址后台下载（约 103 MB，解包后约 129 MB），没就绪前一直用系统识别。日志关键字 `voice wx:`。Mac 上已有 `~/rapp/local/wx-asr` 的，装上就直接用微信；要测首次下载，先把它挪走（测完挪回）。
+
+- [ ] Mac 首次：挪走 `~/rapp/local/wx-asr`，装新包，第一次按住立刻能说（系统识别，权限提示和以前一样），日志有 `voice wx: downloading the speech pack`；没有任何「准备中」或错误提示
+- [ ] Mac 下载期间再按几次：都用系统识别，日志不再出现第二次 downloading
+- [ ] Mac 下载完：日志 `speech pack downloaded and unpacked`、`model loaded`；`~/rapp/local` 里只有 `wx-asr`，没有 `.part`、`.tmp`；下一次按住走微信（日志 `voice wx: … final decoded`），关 Wi-Fi 也能识别
+- [ ] Mac 断网时第一次按住：系统识别照常（或报系统自己的错），日志 `download failed … the next press tries again`；联网后再按一次就开始下载
+- [ ] Mac 下载中退出 app：重开后 `.part` 被清掉，下次按住重新下
+- [ ] Duo（iPhone）首次：装新包后第一次按住立刻能说（系统识别）；在 Wi-Fi 下几十秒内下完，再按走微信；记定稿等待、内存峰值
+- [ ] Duo 只开蜂窝（关 Wi-Fi）首次按住：不下载（日志 download failed），系统识别照常；连上 Wi-Fi 再按就下载
+- [ ] Duo 低数据模式的 Wi-Fi：同上，不下载
+- [ ] Duo 空间不够（剩余少于约 310 MB）：不下载，日志 `too little free space`，系统识别照常
+- [ ] Duo 设置 → 通用 → iPhone 储存空间：rApp 的「文稿与数据」多了约 129 MB；iCloud 备份不含 `wx-asr`
+- [ ] 老 iPhone（A12 及更早，如 XS/XR；有的话）：装上不崩，按住说话一直用系统识别，日志 `this device cannot run the offline model`，不下载
+- [ ] 用微信时拒掉「语音识别」权限：仍能说（微信只要麦克风）；模型没就绪时拒掉，提示和以前一样
+- [ ] 安卓正式版这次没动，仍用系统识别；要不要也换成微信（安卓多数机器没有系统中文识别）以后再定
 
 ## 不锁屏 实机检查（分支 `feat/no-lock`，规格 `docs/superpowers/specs/2026-11-28-rapp-no-lock-design.md` §9）
 

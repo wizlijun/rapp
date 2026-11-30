@@ -1,6 +1,9 @@
 // Copied unchanged from voicekey (https://github.com/J3n5en/voicekey), crates/wtlocal/src/kernels.rs at
 // commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License,
-// Version 2.0 (licenses/voicekey-APACHE-2.0.txt). Only this header was added.
+// Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
+// Changed (rapp wx official design §3): the aarch64 sdot kernel carries `#[target_feature(enable = "dotprod")]`
+// and runs only when the CPU has dotprod ([`fast`]), so the library is built without `+dotprod` and a CPU
+// without it (A12 and older iPhones) never executes `sdot`; [`fast`] is new.
 //! 数值内核：int8 动态量化矩阵乘（aarch64 sdot / x86_64 AVX2 / 标量兜底）与 f32 点积
 use rayon::prelude::*;
 
@@ -71,7 +74,7 @@ fn dot(x: &[i8], xr: usize, w: &[i8], wr: usize, k: usize) -> [[i32; 4]; 2] {
     let xp = [x.as_ptr(), x[(xr - 1) * k..].as_ptr()];
     let wp: [*const i8; 4] = std::array::from_fn(|b| w[b.min(wr - 1) * k..].as_ptr());
     #[cfg(target_arch = "aarch64")]
-    if k % 16 == 0 {
+    if k % 16 == 0 && fast() {
         return unsafe { neon::dot2x4(xp, wp, k) };
     }
     #[cfg(target_arch = "x86_64")]
@@ -99,6 +102,24 @@ fn dot1(a: &[i8], b: &[i8]) -> i32 {
     acc.iter().sum::<i32>() + ra.iter().zip(rb).map(|(&x, &y)| x as i32 * y as i32).sum::<i32>()
 }
 
+/// Whether this CPU has the instructions the fast int8 kernel needs: dotprod on aarch64, AVX2 on x86_64.
+/// Without them the scalar fallback runs, correct but far too slow for live speech. Detected once at run time
+/// (constant true where the build already enables the feature, as on Apple silicon Macs).
+pub fn fast() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        std::arch::is_aarch64_feature_detected!("dotprod")
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        avx2()
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        false
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 fn avx2() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -109,6 +130,8 @@ fn avx2() -> bool {
 mod neon {
     use std::arch::aarch64::*;
 
+    /// Callers check [`super::fast`] first: this is the only code that executes `sdot`.
+    #[target_feature(enable = "dotprod")]
     pub unsafe fn dot2x4(x: [*const i8; 2], w: [*const i8; 4], k: usize) -> [[i32; 4]; 2] {
         let mut a = [vdupq_n_s32(0); 8];
         let mut i = 0;

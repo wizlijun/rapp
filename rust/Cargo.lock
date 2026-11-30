@@ -1983,6 +1983,7 @@ dependencies = [
  "hound",
  "memmap2",
  "rayon",
+ "tempfile",
  "zip",
 ]
 

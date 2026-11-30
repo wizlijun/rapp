@@ -14,13 +14,14 @@
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
 # (name, versionName, versionCode against pubspec, no wx speech library), then shipped in dist/ and latest.json.
-# RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
-# files are never packaged.
+# RAPP_SPEECH=wx (default: WeChat's offline speech engine, the model downloaded by the app at the first voice
+# press, with the system's recognisers as fallback) or apple (system recognisers only) picks what is built in
+# (official design 2026-12-01). The wx model files are never packaged.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 export PATH="$HOME/.cargo/bin:$HOME/development/flutter/bin:$PATH"
-SPEECH=${RAPP_SPEECH:-apple}
+SPEECH=${RAPP_SPEECH:-wx}
 case $SPEECH in
 apple | wx) ;;
 *)
