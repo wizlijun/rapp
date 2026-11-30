@@ -170,6 +170,18 @@ fn inno_script_changes_no_system_setting() {
             "rapp.iss boundary violation (§18.1 #6): forbidden token `{word}`"
         );
     }
+
+    // Default double-click installs with the Windows system service (no Inno `dialog` override,
+    // which would silently trap upgrades from a prior HKCU per-user install back into user mode).
+    assert!(
+        lower.contains("privilegesrequired=admin"),
+        "rapp.iss must default to admin (system service) mode"
+    );
+    assert!(
+        lower.contains("privilegesrequiredoverridesallowed=commandline")
+            && !lower.contains("privilegesrequiredoverridesallowed=dialog"),
+        "rapp.iss must only allow commandline /CURRENTUSER override, not dialog"
+    );
 }
 
 #[test]
