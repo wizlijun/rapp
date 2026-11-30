@@ -187,7 +187,7 @@ impl Hub {
                 let _ = tcp.set_nodelay(true);
                 let side = self.accept_sides(listener, host, app);
                 let reason = tokio::select! {
-                    _ = async { let _ = splice(&mut tcp, &mut stream).await; } => "connection closed".to_string(),
+                    r = splice(&mut tcp, &mut stream) => splice_end(&r),
                     _ = async { while rx.recv().await.is_some() {} } => self.take_why(sid),
                     _ = &mut killed => "quit".to_string(),
                 };
@@ -341,6 +341,15 @@ impl Hub {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         true
+    }
+}
+
+/// Why an embedded session's splice ended: A's password changed when A closed the connection for
+/// that (only a direct connection says so; a relayed stream just ends), else "connection closed".
+fn splice_end(r: &std::io::Result<()>) -> String {
+    match r {
+        Err(e) if rapp_conn::kicked_by_password(e) => rapp_conn::PASSWORD_CHANGED.to_string(),
+        _ => "connection closed".to_string(),
     }
 }
 

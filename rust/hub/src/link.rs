@@ -598,6 +598,7 @@ impl Hub {
                 Ok((conn, accepted, sock)) => {
                     let path = direct_path(&sock);
                     self.route(&host.id, path, Some(&addr), Ok(()));
+                    self.heard(&host.id, None);
                     self.remember_fp(host, &accepted).await;
                     return Ok(Some((Link::Quic { conn, path }, accepted)));
                 }
@@ -607,6 +608,7 @@ impl Hub {
                         self.route(&host.id, direct_path(&sock), Some(&addr), Err(format!("{e:#}")));
                     }
                     if !unreachable {
+                        self.heard(&host.id, Some(&e));
                         refused.get_or_insert(e);
                     }
                 }
@@ -752,9 +754,26 @@ impl Hub {
             let r = read_json_max(&mut pipe, reply_limit(op)).await?;
             anyhow::Ok((r, accepted))
         };
-        let (r, accepted) = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply"))??;
+        let welcomed = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply")).and_then(|r| r);
+        if let Err(e) = &welcomed {
+            self.heard(&host.id, Some(e));
+        }
+        let (r, accepted) = welcomed?;
+        self.heard(&host.id, None);
         self.remember_fp(host, &accepted).await;
         Ok((pipe, r, accepted))
+    }
+
+    /// What a hello to `id` came to: a welcome (`None`) clears the host's 「需要密码」; A asking for
+    /// its password (`password required`, `bad password`) sets it. Other failures say nothing about
+    /// the password and leave it as it was.
+    fn heard(&self, id: &str, refused: Option<&anyhow::Error>) {
+        let mut need = self.needs_password.lock().unwrap();
+        match refused {
+            None => drop(need.remove(id)),
+            Some(e) if wants_password(e) => drop(need.insert(id.to_string(), e.to_string())),
+            Some(_) => {}
+        }
     }
 
     /// `login_host`: a hello with the password the user typed to a saved host, on its saved LAN
@@ -782,6 +801,7 @@ impl Hub {
             }
         }
         self.probe_halt.lock().unwrap().remove(id);
+        self.heard(id, None);
         self.uncache(id);
         Ok(json!({"event":"logged_in","id":id,"name":host.name}))
     }
@@ -790,6 +810,8 @@ impl Hub {
         let ev = json!({"event":"host_added","id":host.id,"name":host.name});
         self.hosts.upsert(host.clone())?;
         self.forget(&host.id);
+        // Added: A let this device in, whatever it asked before.
+        self.heard(&host.id, None);
         Ok(ev)
     }
 
@@ -947,12 +969,17 @@ impl Hub {
     }
 
     /// Whether `host` is there, for presence. A host reached through the relay is looked up with the
-    /// relay's `connect` (ok means online); no stream is opened through the relay.
+    /// relay's `connect` (ok means online); no stream is opened through the relay. A host whose A
+    /// asked for its password is not asked again: the answer stands until a hello gets in
+    /// (`login_host`, or the user's own request), and the relay's lookup would only say it is there.
     pub async fn probe(&self, host: &Host) -> Result<()> {
         self.unless_quiet(self.probe_now(host)).await
     }
 
     async fn probe_now(&self, host: &Host) -> Result<()> {
+        if let Some(e) = self.needs_password.lock().unwrap().get(&host.id).cloned() {
+            return Err(anyhow!(e));
+        }
         let cached = self.links.lock().unwrap().get(&host.id).cloned();
         if matches!(cached, Some(Link::Relay)) {
             let looked_up = match self.relay().await {

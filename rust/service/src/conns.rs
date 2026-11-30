@@ -1,6 +1,7 @@
-//! The device connections A has let in, so a password change can end them all (device-password
-//! spec §5.3): direct QUIC connections (`rapp/1` after `auth`, `rapp/2` after the hello) and the
-//! relayed streams the relay pushes.
+//! The device connections A has open, so a password change can end them all (device-password
+//! spec §5.3): direct QUIC connections (`rapp/1` and `rapp/2`, registered as they are accepted,
+//! before `auth` or the hello, so one still logging in is closed too) and the relayed streams the
+//! relay pushes.
 //!
 //! A relayed stream is not cut by aborting its task: the requests on it (sessions, channels) end
 //! with bookkeeping of their own. Instead the stream itself is wrapped ([`Conns::track`]); cutting
@@ -14,10 +15,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, Waker};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// The QUIC close code and reason for connections ended by a password change. 0 is a normal
-/// close and 1 a failed login on A's direct connections; 3 is new.
-pub const CLOSE_PASSWORD: u32 = 3;
-pub const PASSWORD_CHANGED: &str = "password changed";
+/// The QUIC close code and reason for connections ended by a password change, shared with B's
+/// hub (which tells the user why its session ended).
+pub use rapp_conn::{CLOSE_PASSWORD, PASSWORD_CHANGED};
 
 #[derive(Default)]
 pub struct Conns {
@@ -31,7 +31,7 @@ struct Inner {
 }
 
 impl Conns {
-    /// A direct connection that has just got in.
+    /// A direct connection just accepted, before any check of who is calling.
     pub fn add_quic(&self, conn: &quinn::Connection) {
         let mut g = self.inner.lock().unwrap();
         g.quic.retain(|c| c.close_reason().is_none());

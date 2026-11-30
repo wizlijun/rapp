@@ -418,3 +418,85 @@ async fn broken_paired_falls_back_to_key() {
     assert_eq!(std::fs::read(a.home.path().join("paired.json")).unwrap(), b"{nope");
     wait_log(a.home.path(), "paired_error", |_| true).await;
 }
+
+/// A host reached only through the relay: a probe only asks the relay whether it is there, so it
+/// never hears A ask for the password. Once a session heard it, presence says the host is offline
+/// and why, every round, until `login_host` gets in.
+#[tokio::test]
+async fn relay_only_host_needing_its_password_stays_offline_until_login() {
+    let rig = RelayRig::start().await;
+    let a = a_on_relay(&rig, Some(vec!["127.0.0.1:1".into()])).await;
+    let home = tempfile::tempdir().unwrap();
+    hub_relay(home.path(), &rig.addr, &rig.key);
+    let a_fp = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["fp"].clone();
+    let saved = json!([{"id":a.id,"name":"test-a","password":"","lan":[],"fp":a_fp}]);
+    rapp_net::config::write_json(&home.path().join("hosts.json"), &saved).unwrap();
+    let every = Duration::from_millis(200);
+    let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), every);
+    let id = a.id.clone();
+    hub.wait_event("presence", WAIT, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    hub.send(json!({"cmd":"apps","id":a.id,"req":1})).await;
+    let r = answer(&mut hub, 1).await;
+    assert_eq!(r["event"], "error", "{r}");
+    assert!(r["error"].as_str().unwrap().contains("password required"), "{r}");
+    // Rounds that started before the refusal may still say online; after it, every round says why.
+    let off = hub.wait_event("presence", WAIT, |v| v["id"] == id.as_str() && v["online"] == false).await;
+    assert!(off["error"].as_str().unwrap().contains("password required"), "{off}");
+    for _ in 0..3 {
+        let p = hub.wait_event("presence", WAIT, |v| v["id"] == id.as_str()).await;
+        assert_eq!(p["online"], false, "{p}");
+        assert!(p["error"].as_str().unwrap().contains("password required"), "{p}");
+    }
+    hub.send(json!({"cmd":"login_host","id":a.id,"password":PASSWORD,"req":2})).await;
+    let r = answer(&mut hub, 2).await;
+    assert_eq!(r, json!({"event":"logged_in","id":a.id,"name":"test-a","req":2}));
+    let on = hub.wait_event("presence", WAIT, |v| v["id"] == id.as_str() && v["online"] == true).await;
+    assert!(on.get("error").is_none(), "{on}");
+    hub.finish().await;
+}
+
+/// The answer to request `req`, past the events the hub pushes meanwhile (presence, the watches
+/// an online host gets).
+async fn answer(hub: &mut Hub, req: u64) -> Value {
+    loop {
+        let r = hub.next().await;
+        if r["req"] == req {
+            return r;
+        }
+    }
+}
+
+/// The GUI side of an embedded session: token line, `ok`, then an echoed `word`.
+async fn gui_connect(port: u64, token: &str, word: &str) -> tokio::net::TcpStream {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port as u16)).await.unwrap();
+    tcp.write_all(format!("{token}\n").as_bytes()).await.unwrap();
+    let mut line = String::new();
+    let mut r = BufReader::new(&mut tcp);
+    r.read_line(&mut line).await.unwrap();
+    assert_eq!(line, "ok\n");
+    line.clear();
+    r.get_mut().write_all(format!("{word}\n").as_bytes()).await.unwrap();
+    r.read_line(&mut line).await.unwrap();
+    assert_eq!(line, format!("{word}\n"));
+    tcp
+}
+
+/// A session straight to A (no relay) ends when A's password changes, and says so: A closed the
+/// connection for that reason, so the app can tell the user 「对方改了密码」.
+#[tokio::test]
+async fn direct_session_kicked_by_a_password_change_says_so() {
+    let (a, key) = keyed_service().await;
+    let home = hub_home(&key);
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD,"req":1})).await;
+    assert_eq!(r["event"], "host_added", "{r}");
+    let r = hub.call(json!({"cmd":"open","id":a.id,"app":"com.example.echo","embed":true,"req":"o"})).await;
+    assert_eq!((&r["event"], &r["path"]), (&json!("opened"), &json!("lan")), "{r}");
+    let (sid, port, token) = (r["sid"].clone(), r["port"].as_u64().unwrap(), r["token"].as_str().unwrap().to_string());
+    let _tcp = gui_connect(port, &token, "ping").await;
+    assert_eq!(set_password(&a, NEW_PASSWORD).await["ok"], true);
+    let closed = hub.wait_event("closed", WAIT, |v| v["sid"] == sid).await;
+    assert_eq!(closed["reason"], "password changed", "{closed}");
+    hub.finish().await;
+}
