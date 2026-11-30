@@ -103,9 +103,14 @@
 - `add_host {id, password}`（按 ID 和 ID@IP 都一样）：新方式下把 `password` 放进 hello。不再把它写进 `hosts.json`；`password` 字段只留给 `rapp/1` 的老主机。
 - 新增 hub 命令 `login_host {id, password}`：对已保存的主机用这个密码重新打一次招呼（走正常选路：局域网优先，然后中继），成功后清掉这台主机的「需要密码」状态。实现者也可以直接复用 `add_host`，只要语义一样。
 - 连接或探测得到 `password required` / `bad password`，或者连接被 `password changed` 关闭：
-  - 把这台主机标成「需要密码」，放进 hosts 事件（新增字段，例如 `needs_password: true`）；
+  - 把这台主机标成「需要密码」。实际没有单独的 `needs_password` 字段：presence 事件和 `probe` 的回答以 `online: false` 加 `error`（`password required` / `bad password` / `password changed`）带出，界面据 `error` 显示「需要密码」或「对方改了密码，请重新输入」；
   - 停止对它的后台探测（沿用 `probe_halt`），直到登录成功；
   - 不自动重连刷日志。
+- 记下的拒绝怎么用：只走中转的主机（局域网地址都不通），presence 和 `probe` 直接用记下的拒绝回答，不再发网络探测；`login_host` / `add_host` 成功才清掉，清掉后 presence 立刻报一次在线。每台主机有一个登录代数，登录成功就加一；hello 开始时记下代数，回来的拒绝若代数已变（登录在它之后成功），就不算数，免得登录前发出的 hello 把刚清掉的拒绝写回去。欢迎总是清掉拒绝。
+- 拒绝要立刻反映到 presence，不等下一轮（真机 30 秒一轮）：
+  - 直连的连接被 A 以 `password changed` 关闭（嵌入会话的转发、终端列表 / 标注 / 余力的订阅流上读到）：直接记下「password changed」，presence 立刻对这台主机报一次离线；
+  - 经中转的流（上面这几种）自己断了：A 改密码时只是切断中转的流，不说原因，所以 hub 立刻经中转对这台主机发一次 `ping` hello。拒绝照常记下并立刻报离线；欢迎或别的失败什么都不改。每台主机 10 秒内最多一次，App 在后台时不发，不增加周期性的中转流量。界面自己关掉的会话不算「自己断了」，不触发；
+  - 不覆盖：中转主机上什么都没开（没有会话，也没有订阅流在跑）时，A 改密码 hub 无从知道，要等下一次经中转的 hello（下一次请求、presence 发现它需要连）才变成「需要密码」。
 - `Outbound`（服务自己连出去的路）遇到同样的错误，就把它报成请求失败，原因写成「需要密码」。它不弹框，用户在界面上登录后，因为指纹相同，这条路自然恢复。
 
 ### 5.6 界面
