@@ -456,8 +456,9 @@ class VoiceHold extends ChangeNotifier {
         }
         _logRelease(r, fixing, out);
         // R14, narrowed on macOS: an 编辑 opens the panel, which takes the stage row in the same frame, so the
-        // hint could never paint there; it stays due for the next send.
-        if (!taken && hint == null && (which == VoicePick.send || defaultTargetPlatform == TargetPlatform.iOS) && (languageHintDue?.call() ?? false)) {
+        // hint could never paint there; it stays due for the next send. iOS and Android share the mobile shells, where it paints.
+        final mobile = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
+        if (!taken && hint == null && (which == VoicePick.send || mobile) && (languageHintDue?.call() ?? false)) {
           final own = voice.languageHint;
           _setHint(own ?? (_linux ? linuxVoiceLanguageHint : voiceLanguageHint),
               settings: own != null || _linux ? VoiceSettings.none : VoiceSettings.language);

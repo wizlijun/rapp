@@ -1518,6 +1518,23 @@ void main() {
       expect(shown, 1);
     });
 
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      test('${platform.name}: an 编辑 release shows the language hint too (the phone draft leaves room for it)', () async {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          voice.languageHint = platform == TargetPlatform.android ? androidVoiceLanguageHint : null;
+          voice.stopResult = '你好';
+          await h.start();
+          h.finish(VoicePick.edit);
+          await Future<void>.delayed(Duration.zero);
+          expect(h.hint, platform == TargetPlatform.android ? androidVoiceLanguageHint : voiceLanguageHint);
+          expect(shown, 1);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
+
     test('Android wording: microphone only, unavailable points at the IME voice key', () async {
       final a = androidVoiceInput();
       addTearDown(a.dispose);

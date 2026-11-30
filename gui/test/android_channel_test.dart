@@ -66,11 +66,13 @@ void main() {
     ]);
   });
 
-  test('sessionActive and the background calls stay on the Dart side', () async {
+  test('sessionActive goes over the channel (edge gestures); the background calls stay on the Dart side', () async {
     await ch.sessionActive(true);
     await ch.beginBackground();
     await ch.endBackground();
-    expect(calls, isEmpty);
+    expect(calls.map((c) => [c.$1, c.$2]), [
+      ['sessionActive', {'on': true}],
+    ]);
   });
 
   test('pathChanged from the platform arrives on events', () async {

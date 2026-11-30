@@ -257,7 +257,7 @@ void main() {
     expect(s.calls, ['net', 'memory']);
   });
 
-  test('BackgroundWatch keeps the screen awake over rapp/android', () async {
+  test('BackgroundWatch keeps the screen awake and the side edges for the picture over rapp/android', () async {
     const channel = MethodChannel('test/android');
     final calls = <MethodCall>[];
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -274,6 +274,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(calls.map((c) => [c.method, c.arguments]), [
       ['keepAwake', {'on': true}],
+      ['sessionActive', {'on': true}],
     ]);
   });
 }
