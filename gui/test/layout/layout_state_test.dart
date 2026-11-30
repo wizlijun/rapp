@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -363,11 +364,16 @@ void main() {
   group('reopen', () {
     /// 111/a open in cell 1 of a 左右 layout; ended terminal 111/term:pty:old in cell 2, focused. The device makes
     /// term:pty:new on open_term, lists it, and opens whatever is asked.
-    Future<MainState> ended({Map<String, Map<String, String>>? labels}) async {
+    /// [held]: open_term waits there for the test to answer it ([answer]).
+    Future<MainState> ended({Map<String, Map<String, String>>? labels, List<Map<String, dynamic>>? held}) async {
       t.onSend = (m) {
         switch (m['cmd']) {
           case 'open_term':
-            t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:new'});
+            if (held != null) {
+              held.add(m);
+            } else {
+              t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:new'});
+            }
           case 'terms':
             t.emit({
               'event': 'terms',
@@ -397,6 +403,9 @@ void main() {
       expect(st.currentKey, '111/term:pty:old');
       return st;
     }
+
+    void answer(Map<String, dynamic> m) =>
+        t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:new'});
 
     /// Lets the open and its follow-ups run.
     Future<void> settle() async {
@@ -450,5 +459,81 @@ void main() {
       expect(refOf(st, 2), '111/term:pty:old');
       expect(st.focusCell, 2);
     });
+    for (final labelled in [false, true]) {
+      final what = labelled ? 'labelled' : 'unlabelled';
+
+      test('a second 重开 while the first waits opens nothing more ($what)', () async {
+        final held = <Map<String, dynamic>>[];
+        final st = await ended(
+            held: held,
+            labels: labelled
+                ? {
+                    'term:pty:old': {'title': '后端', 'note': ''},
+                  }
+                : null);
+        final first = st.reopenCell(2);
+        await pump();
+        await st.reopenCell(2);
+        await pump();
+        expect(held, hasLength(1));
+        answer(held.single);
+        await first;
+        await settle();
+        expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(1));
+        expect(refOf(st, 2), '111/term:pty:new');
+        // Released: once it is done, the guard does not hold the old key.
+        st.placeInCell(2, '111/term:pty:old');
+        unawaited(st.reopenCell(2));
+        await pump();
+        expect(held, hasLength(2));
+      });
+
+      test('a late 重开 leaves a layout loaded meanwhile alone ($what)', () async {
+        final held = <Map<String, dynamic>>[];
+        final st = await ended(
+            held: held,
+            labels: labelled
+                ? {
+                    'term:pty:old': {'title': '后端', 'note': ''},
+                  }
+                : null);
+        final first = st.loadedLayout!.id;
+        final f = st.reopenCell(2);
+        await pump();
+        expect(held, hasLength(1));
+        st.select('111/a');
+        final other = st.newLayout(LayoutPreset.leftRight);
+        expect(refOf(st, 2), isNull);
+        answer(held.single);
+        await f;
+        await settle();
+        expect(st.loadedLayout!.id, other);
+        // The other layout's cell 2 is untouched; the new terminal is only peeked at.
+        expect(refOf(st, 2), isNull);
+        expect(refOf(st, 1), '111/a');
+        expect(st.peekKey, '111/term:pty:new');
+        st.loadLayout(first);
+        expect(refOf(st, 2), '111/term:pty:old');
+      });
+
+      test('a late 重开 leaves a cell changed meanwhile alone ($what)', () async {
+        final held = <Map<String, dynamic>>[];
+        final st = await ended(
+            held: held,
+            labels: labelled
+                ? {
+                    'term:pty:old': {'title': '后端', 'note': ''},
+                  }
+                : null);
+        final f = st.reopenCell(2);
+        await pump();
+        st.clearCell(2);
+        answer(held.single);
+        await f;
+        await settle();
+        expect(refOf(st, 2), isNull);
+        expect(st.peekKey, '111/term:pty:new');
+      });
+    }
   });
 }

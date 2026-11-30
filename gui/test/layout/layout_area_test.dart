@@ -189,4 +189,29 @@ void main() {
     expect(find.byType(LayoutCard), findsOneWidget);
     expect(find.byKey(const Key('layout-off')), findsNothing);
   });
+  testArea('with no session open, a loaded layout still opens the dropdown to 不用布局', (tester) async {
+    await tester.runAsync(() async {
+      t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'Mail', 'path': 'lan'});
+      await flush();
+    });
+    s.select('111/Mail');
+    s.newLayout(LayoutPreset.leftRight);
+    await tester.runAsync(() async {
+      t.emit({'event': 'closed', 'sid': 1});
+      await flush();
+    });
+    expect(s.sessionCount, 0);
+    expect(s.loadedLayout, isNotNull);
+    await tester.pumpWidget(wrap(host()));
+    await openList(tester);
+    expect(find.byType(LayoutCard), findsOneWidget);
+    await tester.tap(find.byKey(const Key('layout-off')));
+    await tester.pump();
+    expect(s.loadedLayout, isNull);
+    expect(s.corner, isNull);
+    expect(find.byKey(const Key('cell-1')), findsNothing);
+    // The layout stays, so the dropdown still opens to load it again.
+    await openList(tester);
+    expect(find.byType(LayoutCard), findsOneWidget);
+  });
 }

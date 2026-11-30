@@ -203,6 +203,9 @@ const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过�
 /// hint to show, or null when it went.
 typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
 
+/// Where 「重开」 puts its new terminal: cell [n] of layout [layout], while that cell still holds [was].
+typedef ReopenSlot = ({String layout, int n, String was});
+
 class MainState extends ChangeNotifier {
   MainState({
     required this.hub,
@@ -1225,8 +1228,10 @@ class MainState extends ChangeNotifier {
     _markCurrentSeen();
     _noteLastTerm();
     if (embeds) _remap();
-    // The session list has nothing to show once the last session is gone.
-    if (corner == Corner.sessions && _entries.isEmpty) corner = null;
+    // The session list has nothing to show once the last session is gone, unless it lists layouts.
+    if (corner == Corner.sessions && _entries.isEmpty && _layout.loaded == null && panes.layouts.isEmpty) {
+      corner = null;
+    }
     _trackAttention();
     // Focus never stays on a session that is no longer current (mid-move, the old one is on the stage).
     if (pictureFocused != null && (currentRemote?.sid ?? current?.sid) != pictureFocused) {
@@ -2065,15 +2070,15 @@ class MainState extends ChangeNotifier {
   }
 
   /// A tap on a card in [standby]: 「打开」 opens the session; 「启动」 opens a new terminal on its device that takes the
-  /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [intoCell]: 「重开」 of
-  /// that cell of the loaded layout, which the new terminal takes before it opens (so it is never peeked at).
-  Future<void> openStandby(SessionEntry e, {int? intoCell}) async {
+  /// gone one's label (in the device's home: where it was is not kept yet), then goes to it. [into]: 「重开」 of that
+  /// cell, which the new terminal takes before it opens (so it is never peeked at) while the cell is still as it was.
+  Future<void> openStandby(SessionEntry e, {ReopenSlot? into}) async {
     if (e.standby != Standby.stopped) return openOrSwitch(e.id, e.app, e.appName);
     if (!hubUsable) return;
     try {
       final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
       if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
-      final term = await _waitTerm(e.id, intoCell == null ? '正在新建终端…' : '正在重开终端…',
+      final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
           () => hub!.openTerm(e.id, app: prefs.termAppFor(e.id, launchers), labelFrom: e.app));
       try {
         await hub?.terms(e.id);
@@ -2081,7 +2086,7 @@ class MainState extends ChangeNotifier {
       hint = '原来的目录没有记下，已在家目录新开';
       notifyListeners();
       final row = hub?.termLists[e.id]?.terms.where((r) => r.id == term).firstOrNull;
-      if (intoCell != null) _layout.place(intoCell, _cellRef('${e.id}/$term'));
+      if (into != null) _placeReopened(into, '${e.id}/$term');
       // Quiet: 已打开 … would cover why it starts in the home directory (a failed open still says so).
       unawaited(_open(e.id, term, row == null ? e.appName : termDisplayName(row.shown, row.host), quiet: true));
     } catch (err) {
@@ -4070,8 +4075,8 @@ class MainState extends ChangeNotifier {
 
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
   /// refusal is thrown with the hub's words. [from]: the terminal it opens beside (its directory, shell and window).
-  /// [intoCell]: the cell of the loaded layout it goes into.
-  Future<void> openText(String id, {String? shell, String? from, int? intoCell}) async {
+  /// [into]: 「重开」's cell, which it goes into while that cell is still as it was (else it is only peeked at).
+  Future<void> openText(String id, {String? shell, String? from, ReopenSlot? into}) async {
     if (!hubUsable) return;
     final app = _launcherOf(id);
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from);
@@ -4082,8 +4087,11 @@ class MainState extends ChangeNotifier {
     final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
     // D21: in a layout whose focus cell is empty the new terminal goes straight into it; anywhere else [_route]
     // peeks at it.
-    final cell = intoCell ?? (_layout.loaded != null && _layout.focusKey == null ? _layout.focus : null);
-    if (cell != null) _layout.place(cell, _cellRef('$id/$term'));
+    if (into != null) {
+      _placeReopened(into, '$id/$term');
+    } else if (_layout.loaded != null && _layout.focusKey == null) {
+      _layout.place(_layout.focus, _cellRef('$id/$term'));
+    }
     unawaited(openOrSwitch(id, term, shown));
   }
 
@@ -5714,21 +5722,38 @@ class MainState extends ChangeNotifier {
   /// 「重开」 on cell [n], whose text terminal ended: a labelled one starts again as [openStandby] does (the label
   /// moves to the new terminal); any other opens beside its old id, so the device opens it where that one was (its
   /// home when it does not know). The new terminal takes the cell, then opens there with the focus: placed before
-  /// it opens, it is never peeked at. A failure is the hint, as 新建 says it, and the cell keeps the old one.
+  /// it opens, it is never peeked at. If the user loaded another layout or changed that cell while it waited, it is
+  /// only peeked at. A failure is the hint, as 新建 says it, and the cell keeps the old one. One at a time per
+  /// ended terminal: a second press while it waits does nothing.
   Future<void> reopenCell(int n) async {
     final l = _layout.loaded;
     final ref = l == null ? null : cellOf(l, n)?.ref;
-    if (ref == null || !isTermApp(ref.bundle) || recordFor(ref.key) != null || !hubUsable) return;
-    final labelled = standbyEntries.where((e) => e.key == ref.key && e.standby == Standby.stopped).firstOrNull;
-    if (labelled != null) return openStandby(labelled, intoCell: n);
+    if (l == null || ref == null || !isTermApp(ref.bundle) || recordFor(ref.key) != null || !hubUsable) return;
+    if (!_reopening.add(ref.key)) return;
+    final into = (layout: l.id, n: n, was: ref.key);
     try {
-      await _waitTerm(ref.device, '正在重开终端…', () => openText(ref.device, from: ref.bundle, intoCell: n));
+      final labelled = standbyEntries.where((e) => e.key == ref.key && e.standby == Standby.stopped).firstOrNull;
+      if (labelled != null) return await openStandby(labelled, into: into);
+      await _waitTerm(ref.device, '正在重开终端…', () => openText(ref.device, from: ref.bundle, into: into));
     } catch (e) {
       if (_disposed) return;
       hint = newTermWords(e);
       _showConsentPrompt(ref.device, e);
       notifyListeners();
+    } finally {
+      _reopening.remove(ref.key);
     }
+  }
+
+  /// The ended terminals (keys) a 「重开」 is waiting for.
+  final Set<String> _reopening = {};
+
+  /// Puts a reopened terminal [key] into [s]'s cell, only while that layout is loaded and the cell still holds the
+  /// ended one.
+  void _placeReopened(ReopenSlot s, String key) {
+    final l = _layout.loaded;
+    if (l == null || l.id != s.layout || cellOf(l, s.n)?.ref?.key != s.was) return;
+    _layout.place(s.n, _cellRef(key));
   }
 
   /// 「清空这格」: the cell is empty; its session stays open.
