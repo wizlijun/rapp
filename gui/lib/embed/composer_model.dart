@@ -431,6 +431,10 @@ class ComposerModel extends ChangeNotifier {
 
   /// The editor takes over; it starts with [draft].
   Future<void> attach(ComposerEditor e) {
+    // A rebuilt stage mounts the new panel before the old one's dispose: the old editor lets go here, so what it
+    // got since the last idle copy (a letter just typed, a composition committed as the app left) is read first.
+    final old = _editor;
+    if (old != null && !identical(old, e)) detach(old);
     _editor = e;
     final previous = _detaching;
     if (previous == null) {

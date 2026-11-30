@@ -221,6 +221,19 @@ void main() {
     expect(next.value, '刚完成的组字');
   });
 
+  // A rebuilt stage mounts the new panel before the old one is disposed: the old editor's text since the last
+  // idle copy (a letter typed just now, a composition committed as the app went to the background) is the draft.
+  test('a new editor attaching before the old one detaches starts with the old one\'s text', () async {
+    final old = FakeEditor();
+    await m.attach(old);
+    old.value = '刚打的字';
+    final next = FakeEditor();
+    await m.attach(next);
+    await m.detach(old); // the old panel's dispose, a frame later
+    expect(m.draft, '刚打的字');
+    expect(next.value, '刚打的字');
+  });
+
   test('a panel send with pendingAi tells onAiSent the sent text', () async {
     const ai = VoiceAi(app: 'dictation', original: 'a', result: 'b');
     final got = <(VoiceAi, String)>[];
@@ -402,7 +415,7 @@ void main() {
     await m.submit();
     m.done(0, null);
     final slow = _SlowTakeEditor();
-    m.attach(slow);
+    await m.attach(slow); // takes over from the setUp editor (its text is read first)
     slow.value = 'y';
     final f = m.submit();
     expect(m.taking, isTrue);
@@ -421,7 +434,7 @@ void main() {
 
   test('a take that completes after another round started sends nothing and keeps the text (I1)', () async {
     final slow = _SlowTakeEditor();
-    m.attach(slow);
+    await m.attach(slow); // takes over from the setUp editor (its text is read first)
     slow.value = 'y';
     final f = m.submit();
     m.setSending(true); // a round the runner started meanwhile
@@ -554,6 +567,7 @@ void main() {
     });
 
     test('every read failing leaves the draft as it was, and the detach completes', () async {
+      await m.detach(ed);
       m.draft = '旧的';
       final e = _FailingReadEditor(99);
       await m.attach(e);
@@ -901,7 +915,7 @@ void main() {
     var submitted = 0;
     m.onSubmitted = (_) => submitted++;
     final slow = _SlowTakeEditor();
-    m.attach(slow);
+    await m.attach(slow); // takes over from the setUp editor (its text is read first)
     slow.value = 'y';
     final f = m.submit();
     m.setSending(true);
