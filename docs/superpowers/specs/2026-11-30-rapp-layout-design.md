@@ -118,7 +118,7 @@ Layout {
 }
 Node = Split { dir: "row" | "col", ratio: 0.1–0.9, a: Node, b: Node }
      | Cell  { n: 1..4, ref: SessionRef? }
-SessionRef = { device, bundle, name, dir? }    // key = device/bundle，同 AppRef；dir 只有终端有
+SessionRef = { device, bundle, name }    // key = device/bundle，同 AppRef
 Layout 另有 projects: [项目 id]（D18），以及 D20 合并用的 shapeAt、labelAt 和每格的 at
 ```
 
@@ -128,7 +128,7 @@ Layout 另有 projects: [项目 id]（D18），以及 D20 合并用的 shapeAt�
   - 合并或删掉一格：它的号空出来，别的格子号不变。
   - 编号不随拖分隔线、换会话而变。
 - **项目归属存在布局身上**（D18）：`Layout.projects: [项目 id]`。界面和会话一样：「加入项目」、在「项目」页「移出」。项目删了，残留的 id 不管它。不进 `workspace.json`：旧版本读到不认得的成员会把整个文件挪成 `.bad`。
-- **放进布局的终端，结束了能重开**（D19）：格子记下终端的目录（`ref.dir`）。结束后点「重开」：有标注的走 `openStandby`，没标注的在 `ref.dir` 新开。格子改指新 id，这是同一个终端换了身份，不算系统换人。第一期不改服务端；钉住快照等会话标注第二期。
+- **放进布局的终端，结束了能重开**（D19）：结束后点「重开」：有标注的走 `openStandby`，没标注的 `openTerm(from: 原终端 id)`，服务按它记下的目录开（记不得就在家目录开，并提示，同今天）。格子改指新 id，这是同一个终端换了身份，不算系统换人。第一期不改服务端；钉住快照等会话标注第二期。
 - 同一个会话可以出现在好几个布局里；同一个布局里，一个会话最多占一格【我定的】。往别的格子放一个已经在本布局里的会话，就是把它挪过去，原来那格变空。
 - 每台设备自己记住：现在加载的是哪个布局、焦点在第几格、是不是放大着。存在 `local/` 下，不同步【我定的】。所以 iPad 和 Mac 可以各自加载不同的布局。
 
