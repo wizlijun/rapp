@@ -2032,3 +2032,14 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 没查清的：
 - [ ] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（iOS 有探测和提示，安卓 `net()` 恒为可用）。
 - [ ] iOS 的 Swift 会话层修过的几十个问题，只对照了 hello 顺序和断开原因两条；其余要逐个和 Rust 会话库对照，回前台慢（1768、1769）可能在这里。
+
+## Ghostty 文本终端实机检查（分支 `feat/ghostty-term`，规格 `docs/superpowers/specs/2026-11-30-rapp-ghostty-term-design.md` §7）
+
+- [ ] 1. 「终端 app」里出现 Ghostty（装了 1.4 才有；1.3 不出现）。
+- [ ] 2. 选 Ghostty，新建：Ghostty 开一个窗口，主控台直接是它。
+- [ ] 3. ⌘T：在同一个 Ghostty 窗口开标签页。
+- [ ] 4. 「在被控端打开」：Ghostty 那个标签页到最前。
+- [ ] 5. 第一次控制 Ghostty：Mac 上立刻弹授权，主控台提示去 Mac 上点；拒绝后提示去「系统设置 › 隐私与安全性 › 自动化」。
+- [ ] 6. 重启被控端后恢复：多个终端开成 Ghostty 标签页，没有重复。
+- [ ] 7. Terminal 照旧：新建、⌘T、front、授权都不变。
+- [ ] 8. 「在被控端打开」/新建 后 Ghostty 成为最前面的 app（后台调用 activate 时 macOS 可能不交焦点；2026-11-30 本机冒烟时从后台 serve 调，标签页切对了，但 Ghostty 的 `frontmost` 一直是 false）。
