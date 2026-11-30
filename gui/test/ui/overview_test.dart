@@ -238,9 +238,9 @@ void main() {
     };
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    const key = Key('ov-favorite-m1/terms:');
+    const key = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(key), matching: find.text('新建')), findsOneWidget);
-    expect(find.bySemanticsLabel('常用 终端，点按新建'), findsOneWidget);
+    expect(find.bySemanticsLabel('终端，点按新建'), findsOneWidget);
     for (var i = 0; i < 2; i++) {
       if (!s.overview) s.toggleOverview();
       await tester.pump();
@@ -263,7 +263,7 @@ void main() {
     ]);
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    const key = Key('ov-favorite-m1/terms:');
+    const key = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(key), matching: find.text('恢复')), findsOneWidget);
     await tester.tap(find.byKey(key));
     await tester.pumpAndSettle();
@@ -295,7 +295,7 @@ void main() {
     };
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    const key = Key('ov-favorite-m1/terms:');
+    const key = Key('ov-default-m1/terms:');
     Future<void> tap() async {
       if (!s.overview) s.toggleOverview();
       await tester.pump();
@@ -454,7 +454,7 @@ void main() {
         hosts: [TermHost(null, launchers: const ['Terminal'])]);
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    const key = Key('ov-favorite-m1/terms:');
+    const key = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(key), matching: find.text('打开')), findsOneWidget);
     await tester.tap(find.byKey(key));
     await tester.runAsync(() async {
@@ -492,7 +492,7 @@ void main() {
     };
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    await tester.tap(find.byKey(const Key('ov-favorite-m1/terms:')));
+    await tester.tap(find.byKey(const Key('ov-default-m1/terms:')));
     await tester.runAsync(() async {
       for (var j = 0; j < 8; j++) {
         await flush();
@@ -510,7 +510,7 @@ void main() {
         terms: [TermRow('term:pty:a', 'a', 'zsh', null, 1, 0, 1, false, false)], hosts: [TermHost(null, launchers: const ['Terminal'])]);
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    expect(find.descendant(of: find.byKey(const Key('ov-favorite-m1/terms:')), matching: find.text('新建')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ov-default-m1/terms:')), matching: find.text('新建')), findsOneWidget);
   });
 
   testWidgets('常用 · 终端 says 打开 in pixels mode', (tester) async {
@@ -519,7 +519,7 @@ void main() {
     s.hub!.termLists['m1'] = TermList('m1', hosts: [TermHost(null, launchers: const ['Terminal'])]);
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    expect(find.descendant(of: find.byKey(const Key('ov-favorite-m1/terms:')), matching: find.text('打开')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('ov-default-m1/terms:')), matching: find.text('打开')), findsOneWidget);
   });
 
   testWidgets('zero counts are muted', (tester) async {
@@ -675,6 +675,38 @@ void main() {
         ],
       };
 
+  testWidgets('every device column starts with 终端, then 桌面; neither repeats under 常用', (tester) async {
+    twoApps();
+    await boot(tester, apps: ['m1/com.x.Safari']);
+    s.hub!.termLists['m1'] = const TermList('m1');
+    s.toggleFavorite('m1', termsEntry, termsEntryName);
+    s.toggleFavorite('m1', 'desktop:', '桌面');
+    await show(tester);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('ov-default-m1/terms:'), lessThan(y('ov-default-m1/desktop:')));
+    expect(y('ov-default-m1/desktop:'), lessThan(y('block-m1/com.x.Safari')));
+    expect(find.byKey(const Key('ov-favorite-m1/terms:')), findsNothing);
+    expect(find.byKey(const Key('ov-favorite-m1/desktop:')), findsNothing);
+    expect(find.text('常用'), findsNothing);
+    expect(find.text('没有打开的 app'), findsNothing);
+    expect(find.bySemanticsLabel('桌面，点按打开'), findsOneWidget);
+  });
+
+  testWidgets('an open 桌面 takes the second place; a device without terminals has no 终端 card', (tester) async {
+    twoApps();
+    await boot(tester, apps: ['m1/com.x.Safari', 'm1/desktop:']);
+    s.hub!.termLists['m1'] = const TermList('m1');
+    await show(tester);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('ov-default-m1/terms:'), lessThan(y('block-m1/desktop:')));
+    expect(y('block-m1/desktop:'), lessThan(y('block-m1/com.x.Safari')));
+    expect(find.byKey(const Key('ov-default-m1/desktop:')), findsNothing);
+    s.hub!.termLists['m1'] = const TermList('m1', off: true);
+    s.notifyListeners();
+    await tester.pump();
+    expect(find.byKey(const Key('ov-default-m1/terms:')), findsNothing);
+  });
+
   testWidgets('打开应用 sits right of the version on remote columns only; no more 打开 app', (tester) async {
     hubVersion = '0.14.7';
     versions = {'m1': '0.14.8'};
@@ -815,7 +847,7 @@ void main() {
 
   testWidgets('near the bottom the menu opens upward and stays on screen', (tester) async {
     twoApps();
-    await boot(tester, apps: ['m1/com.x.Safari']); // a block above pushes the link down
+    await boot(tester, apps: []); // the default 终端 and 桌面 cards push the link down
     tester.view.physicalSize = const Size(1194, 320);
     addTearDown(tester.view.resetPhysicalSize);
     s.toggleOverview();
@@ -970,7 +1002,8 @@ void main() {
     await openMenu(tester);
     expect(find.text('屏幕'), findsOneWidget);
     expect(find.byKey(const Key('open-apps-row-desktop:')), findsOneWidget);
-    expect(find.text('终端'), findsNWidgets(2));
+    // The menu's group and row, and the column's default 终端 card.
+    expect(find.text('终端'), findsNWidgets(3));
     expect(find.byKey(const Key('open-apps-row-terms:')), findsOneWidget);
     expect(find.byKey(const Key('open-apps-bundle')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
@@ -1049,7 +1082,7 @@ void main() {
     await show(tester);
     expect(inside('block-m1/term:pty:a', find.text('CLI · ~/git/rapp · 2')), findsOneWidget);
     expect(inside('block-m1/term:pty:a', find.text('等确认 · approve Bash: ls')), findsOneWidget);
-    const fav = Key('ov-favorite-m1/terms:');
+    const fav = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(fav), matching: find.text('新建')), findsOneWidget);
     await tester.tap(find.byKey(fav));
     await settle(tester);
@@ -1093,7 +1126,7 @@ void main() {
     };
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    const fav = Key('ov-favorite-m1/terms:');
+    const fav = Key('ov-default-m1/terms:');
     await tester.tap(find.byKey(fav));
     await tester.runAsync(() async {
       for (var i = 0; i < 8; i++) {
@@ -1159,7 +1192,7 @@ void main() {
     await show(tester);
     expect(inside('block-m1/term:pty:a', find.text('claude · ~/git/rapp · 2')), findsOneWidget);
     expect(inside('block-m1/term:pty:a', find.text('CLI · 等确认 · approve Bash: ls')), findsOneWidget);
-    const fav = Key('ov-favorite-m1/terms:');
+    const fav = Key('ov-default-m1/terms:');
     await tester.tap(find.byKey(fav));
     await tester.pump();
     await tester.tap(find.byKey(fav));

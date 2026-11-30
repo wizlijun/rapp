@@ -1,5 +1,5 @@
 // A device's apps in groups, for the overview's 打开应用 menu (spec 2026-11-25-rapp-overview-open-apps-design).
-// Same order as the device panel: 桌面, then 终端 with the terminal apps it folds in, then the rest.
+// Same order as the device panel: 终端 with the terminal apps it folds in, then 桌面, then the rest.
 import '../hub_client.dart';
 import 'terms_entry.dart';
 
@@ -23,8 +23,8 @@ List<DeviceAppGroup> deviceAppGroups(AppList? apps, TermList? terms) {
     if (entry && applications) ...terminalAppsOf(all),
   ];
   return [
-    if (screen.isNotEmpty) DeviceAppGroup('屏幕', screen),
     if (term.isNotEmpty) DeviceAppGroup('终端', term),
+    if (screen.isNotEmpty) DeviceAppGroup('屏幕', screen),
     if (rest.isNotEmpty) DeviceAppGroup('应用（${rest.length}）', rest),
   ];
 }

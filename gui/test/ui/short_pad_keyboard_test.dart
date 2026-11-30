@@ -96,6 +96,9 @@ void main() {
           // The overview's 打开应用 menu, then the typing into its filter.
           s.toggleOverview();
           await tester.pump(const Duration(milliseconds: 200));
+          // The default 终端 and 桌面 cards push it below a short screen: scroll to it, as a finger would.
+          await tester.ensureVisible(find.byKey(const Key('open-apps-111')));
+          await tester.pump();
           await tester.tap(find.byKey(const Key('open-apps-111')));
           await tester.pump();
           await tester.runAsync(() async {

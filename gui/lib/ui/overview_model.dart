@@ -5,6 +5,8 @@ import 'lamp.dart';
 import 'main_state.dart';
 import 'resources_state.dart';
 import 'session_model.dart';
+import 'terms_entry.dart';
+import 'workspace_store.dart';
 
 typedef OverviewCounts = ({int active, int idle, int connecting, int disconnected, int waiting, int online, int devices});
 
@@ -131,4 +133,24 @@ String transferSummary(List<TransferRow> running) {
   final t = running.single;
   final pct = t.total > 0 ? t.done * 100 ~/ t.total : 0;
   return '${t.down ? '下载' : '上传'} ${t.name} $pct%';
+}
+
+/// The two cards every remote device column starts with (user, 2026-11-30): 终端, then 桌面. [term] is the 终端
+/// entry when the device lists terminals; [desk] the open desktop session, else [deskRef] the card that opens it when
+/// the device has a desktop.
+typedef DeviceDefaults = ({AppRef? term, SessionEntry? desk, AppRef? deskRef});
+
+DeviceDefaults deviceDefaults(String id, {required List<SessionEntry> entries, TermList? terms, AppList? apps}) {
+  final desk = entries.where((e) => isDesktopApp(e.app)).firstOrNull;
+  final app = apps?.apps.where((a) => a.app == 'desktop:').firstOrNull;
+  final caps = apps?.capabilities;
+  final noTerminal = caps != null && caps['terminal'] == false;
+  return (
+    // Before the list comes, there unless the device said it has no terminals; the tap waits for the list.
+    term: (terms == null ? !noTerminal : showsTermsEntry(terms))
+        ? AppRef(id, termsEntry, termsEntryName)
+        : null,
+    desk: desk,
+    deskRef: desk == null && app != null ? AppRef(id, app.app, app.name) : null,
+  );
 }

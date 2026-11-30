@@ -536,6 +536,7 @@ class FavoriteBlock extends StatelessWidget {
     this.keyPrefix = 'ov-favorite',
     this.device,
     this.middle,
+    this.role = '常用',
   });
   final AppRef favorite;
   final String label, verb;
@@ -548,6 +549,9 @@ class FavoriteBlock extends StatelessWidget {
   /// Between the name and the verb: the 常用 桌面's 不锁屏. It keeps its own semantics; the rest is the button's.
   final Widget? middle;
 
+  /// What the screen reader says first: 「常用」, or empty for a device's default 终端 and 桌面 cards.
+  final String role;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -559,7 +563,7 @@ class FavoriteBlock extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: onTap != null,
-        label: '常用 $label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
+        label: '${role.isEmpty ? '' : '$role '}$label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
         excludeSemantics: middle == null,
         container: true,
         onTap: onTap,

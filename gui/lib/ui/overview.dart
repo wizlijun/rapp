@@ -405,12 +405,32 @@ class _Column extends StatelessWidget {
   /// Set when the column can fold back to a strip: a small button beside the name.
   final VoidCallback? onFold;
 
+  /// One of the device's default 终端 / 桌面 cards: the same card and the same tap as a 常用 tile.
+  Widget _defaultCard(BuildContext context, AppRef f, Widget? Function(String) noLock) => FavoriteBlock(
+        favorite: f,
+        keyPrefix: 'ov-default',
+        role: '',
+        label: state.labelOf(f),
+        verb: state.favoriteVerb(f),
+        onTap: state.hubUsable && !col.offline
+            ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
+            : null,
+        middle: noLock(f.bundle),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final id = col.id;
     final small = Theme.of(context).textTheme.bodySmall;
-    final favorites = id == null ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id) f];
+    // 终端 first, 桌面 second on every remote device (user, 2026-11-30); they leave 常用 and the session list.
+    final defaults = id == null
+        ? null
+        : deviceDefaults(id, entries: col.entries, terms: state.hub?.termLists[id], apps: state.probes[id]?.apps);
+    final shown = {defaults?.term?.key, defaults?.deskRef?.key};
+    final entries = [for (final e in col.entries) if (!identical(e, defaults?.desk)) e];
+    final favorites =
+        id == null ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
@@ -491,8 +511,20 @@ class _Column extends StatelessWidget {
                     : null,
               ),
             ),
-          if (col.entries.isEmpty) Text('没有打开的 app', style: TextStyle(color: t.muted)),
-          for (final (i, e) in col.entries.indexed) ...[
+          if (defaults?.term case final f?) ...[
+            _defaultCard(context, f, noLock),
+            const SizedBox(height: 8),
+          ],
+          if (defaults?.desk case final e?) ...[
+            SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+            const SizedBox(height: 8),
+          ] else if (defaults?.deskRef case final f?) ...[
+            _defaultCard(context, f, noLock),
+            const SizedBox(height: 8),
+          ],
+          if (entries.isEmpty && defaults?.term == null && defaults?.desk == null && defaults?.deskRef == null)
+            Text('没有打开的 app', style: TextStyle(color: t.muted)),
+          for (final (i, e) in entries.indexed) ...[
             if (i > 0) const SizedBox(height: 8),
             SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
