@@ -641,6 +641,31 @@ void main() {
       }
     });
 
+    // A floating input method on an Android tablet covers 发送, and some (微信输入法) commit their Return as a newline:
+    // the text could never leave. On Android the input method's Return is 发送, for every input method.
+    testWidgets('Android with no hardware key: the input method Return sends', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      lastHardwareKey = null;
+      try {
+        await tester.pumpWidget(_host(ed));
+        expect(action(tester), TextInputAction.send);
+        ed.focus();
+        await tester.pump();
+        expect(tester.testTextInput.setClientArgs?['inputType']?['name'], 'TextInputType.text',
+            reason: 'a multi-line field makes many input methods show 换行 instead of the action');
+        tester.testTextInput.updateEditingValue(
+            const TextEditingValue(text: '你好', selection: TextSelection.collapsed(offset: 2)));
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        expect(log.enter, 1);
+        expect(ed.text, '你好', reason: 'no newline went in');
+        expect(tester.testTextInput.isVisible, isTrue, reason: 'the keyboard stays up for the next line');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('iOS with a hardware key in the last 10 s: the desktop rules', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       try {
