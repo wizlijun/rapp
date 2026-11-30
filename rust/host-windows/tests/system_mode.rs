@@ -412,6 +412,146 @@ fn desktop_target_switches_to_helper_frames_and_back() {
 }
 
 #[test]
+fn desktop_target_captures_second_secure_desktop_and_helper_reconnect() {
+    let make_surface_and_send = |push: &Sender<Option<FromHelper>>, bgra: [u8; 4], seq: u64| {
+        let bytes = 8 * 8 * 4;
+        let mapping = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                bytes as u32,
+                PCWSTR::null(),
+            )
+        }
+        .unwrap();
+        let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, bytes) };
+        assert!(!view.Value.is_null());
+        let px = solid_pixels(8, 8, bgra);
+        unsafe {
+            std::ptr::copy_nonoverlapping(px.bgra.as_ptr(), view.Value.cast::<u8>(), bytes);
+        }
+        let mut dup = HANDLE::default();
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                mapping,
+                GetCurrentProcess(),
+                &mut dup,
+                FILE_MAP_READ.0,
+                false,
+                DUPLICATE_HANDLE_OPTIONS(0),
+            )
+            .unwrap();
+        }
+        push.send(Some(FromHelper::Surface {
+            display: 1,
+            handle: dup.0 as u64,
+            bytes: bytes as u64,
+            width: 8,
+            height: 8,
+            stride: 32,
+        }))
+        .unwrap();
+        push.send(Some(FromHelper::Frame { display: 1, seq, dirty: vec![[0, 0, 8, 8]] })).unwrap();
+        (mapping, view)
+    };
+
+    let FakeHelper { client: c1, recorded: _r1, push: p1, join: j1 } =
+        start_fake_helper("uac_ep1", false, None);
+    let FakeHelper { client: c2, recorded: _r2, push: p2, join: j2 } =
+        start_fake_helper("uac_ep2", false, None);
+
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from([c1.clone(), c2.clone()])));
+    let q_bg = queue.clone();
+    let slot = Arc::new(HelperSlot::with_connector(move || {
+        q_bg.lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "no more helpers"))
+    }));
+
+    // Seed connection to helper #1.
+    assert!(slot.get_or_connect().is_some());
+
+    let blue = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let amber = [0, 180, 255, 255];
+    let purple = [200, 0, 200, 255];
+    let local_px = solid_pixels(8, 8, blue);
+    let mut cap = DesktopCapture::with_stub_and_helper(
+        1,
+        1.0,
+        Box::new(move || Some(local_px.clone())),
+        slot.clone(),
+    );
+    let region = CanvasRect { x: 0.0, y: 0.0, w: 8.0, h: 8.0 };
+
+    // 1. Lock screen (Winlogon #1, seq = 1).
+    p1.send(Some(FromHelper::Desktop { name: "Winlogon".into() })).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !c1.is_secure_desktop() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (m1, v1) = make_surface_and_send(&p1, green, 1);
+    let f_lock = cap.frame(region, 1.0, Duration::from_secs(2)).unwrap().expect("lock frame");
+    assert_eq!(&f_lock.bgra[0..4], &green);
+
+    // 2. Unlock -> Default desktop.
+    p1.send(Some(FromHelper::Desktop { name: "Default".into() })).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while c1.is_secure_desktop() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let f_def = cap.frame(region, 1.0, Duration::from_millis(50)).unwrap().expect("default frame");
+    assert_eq!(&f_def.bgra[0..4], &blue);
+
+    // 3. UAC prompt (Winlogon #2 on SAME helper, monotonic seq = 2).
+    p1.send(Some(FromHelper::Desktop { name: "Winlogon".into() })).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !c1.is_secure_desktop() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (m2, v2) = make_surface_and_send(&p1, amber, 2);
+    let f_uac = cap.frame(region, 1.0, Duration::from_secs(2)).unwrap().expect("uac frame");
+    assert_eq!(&f_uac.bgra[0..4], &amber);
+
+    // 4. Helper #1 disconnects and DesktopCapture reconnects to helper #2 (whose seq restarts at 1).
+    let _ = p1.send(None);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while c1.is_alive() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    // Prepare helper #2 on Winlogon with seq = 1 (lower than previous helper's seq = 2!).
+    p2.send(Some(FromHelper::Desktop { name: "Winlogon".into() })).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !c2.is_secure_desktop() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(slot.get_or_connect().is_some());
+    let (m3, v3) = make_surface_and_send(&p2, purple, 1);
+    let f_uac2 = cap
+        .frame(region, 1.0, Duration::from_secs(2))
+        .unwrap()
+        .expect("reconnected helper frame with seq=1 must be delivered");
+    assert_eq!(&f_uac2.bgra[0..4], &purple);
+
+    unsafe {
+        let _ = UnmapViewOfFile(v1);
+        let _ = CloseHandle(m1);
+        let _ = UnmapViewOfFile(v2);
+        let _ = CloseHandle(m2);
+        let _ = UnmapViewOfFile(v3);
+        let _ = CloseHandle(m3);
+    }
+    c1.close();
+    c2.close();
+    j1.join().unwrap();
+    j2.join().unwrap();
+}
+
+#[test]
 fn app_target_freezes_and_reports_once_per_5_s() {
     let FakeHelper { client, recorded: _recorded, push, join } = start_fake_helper("app_uac", false, None);
     let slot = Arc::new(HelperSlot::fixed(client.clone()));
