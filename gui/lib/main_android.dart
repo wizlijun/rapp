@@ -30,7 +30,7 @@ Future<void> mainAndroid() async {
         debugPrint('rapp: speech available: timed out, off for this run');
         return false;
       })
-      .then((ok) => ok ? androidVoiceInput() : null);
+      .then((ok) => ok ? androidVoiceInput(wx: androidSpeechWx) : null);
   return mainMobile(
     voice: voice,
     channel: channel,
@@ -50,11 +50,15 @@ Future<void> mainAndroid() async {
     debugPanel: (s) => DebugPanel(keys: keyLog, frames: () => frames.count),
     onBack: channel.moveToBack,
     chmodData: false,
-    update: (data, paths, log) => AndroidUpdate(
-      channel: channel,
-      cacheDir: (paths as AndroidPaths).cache,
-      stateFile: '${data.localDir}/android-update.json',
-      log: log,
-    ),
+    // The wx build is installed by hand and never updates itself (offline ASR design §5.5): no updater, so
+    // 「全局设置」 has no 「版本与升级」.
+    update: androidSpeechWx
+        ? null
+        : (data, paths, log) => AndroidUpdate(
+              channel: channel,
+              cacheDir: (paths as AndroidPaths).cache,
+              stateFile: '${data.localDir}/android-update.json',
+              log: log,
+            ),
   );
 }

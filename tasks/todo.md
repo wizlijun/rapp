@@ -1761,7 +1761,7 @@ P0 探查已完成（2026-11-27），结论见 `docs/superpowers/specs/2026-11-2
     - 手机首页「rapp ▾」上没有更新小点，只有菜单里「设置」一行有；要不要在首页也加
     - 松手的瞬间 Activity 正好暂停（stop 还在路上）会丢掉这句话、提示「没听清」；窗口极小，先不管
     - ＋ 菜单开着时按返回键，菜单和写作版一起收起（＋ 菜单是 OverlayPortal，不是一层路由）；iPad 本来也这样
-- [ ] 微信离线语音的安卓版：先不做，等 iPhone 上的速度和内存结果（安卓规格 §14.7）
+- [ ] 微信离线语音的安卓版：验证包已做（规格 `docs/superpowers/specs/2026-11-30-rapp-android-wx-asr-design.md`，分支 `feat/android-wx`）。手工打包 `RAPP_SPEECH=wx scripts/build-android.sh release`，出 `dist/wx/rapp-<版本>-wx-android-arm64.apk`，不进发版；第一次按住说话时下载模型（约 103 MB）；这个包没有自动更新，也没有「版本与升级」。实机结果记在下面「安卓微信版实机检查」
 - [ ] 另存签名密钥：把 ~/.rapp/android-release.jks 和 ~/.rapp/android-release.properties 两个文件另存一份到这台 Mac 以外的地方（密码管理器、加密的移动硬盘）。这把密钥丢了，之后的安卓版本就装不上去，所有用户只能卸载重装、数据全丢。证书指纹 SHA-256 D5:29:37:EE:EA:B1:D7:6A:7C:9E:AA:7C:61:CE:88:18:0D:F7:44:13:F9:AF:6A:4B:99:74:0C:6C:C7:F5:27:F9，用来核对另存的那份是不是同一把。
 - [ ] 合并后第一个发版：发版 session 要先有 `~/.rapp/android-release.*`；README 和网站会多出安卓，第一次发出 APK 时看一眼下载页那一行。
 - [ ] 安卓遗留（模拟器里看到的）：
@@ -2032,3 +2032,13 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 没查清的：
 - [ ] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（iOS 有探测和提示，安卓 `net()` 恒为可用）。
 - [ ] iOS 的 Swift 会话层修过的几十个问题，只对照了 hello 顺序和断开原因两条；其余要逐个和 Rust 会话库对照，回前台慢（1768、1769）可能在这里。
+
+## 安卓微信版实机检查（分支 `feat/android-wx`，规格 `docs/superpowers/specs/2026-11-30-rapp-android-wx-asr-design.md`）
+
+模拟器上下载、加载、取消、连按、没有「版本与升级」、不支持 dotprod 的提示都过了；模拟器的麦克风只给全零，识别出字要在真机上看。
+
+- [ ] 速度：说一句 5 秒左右的中文，记第一段字出来的时间（日志 `rapp: voice: first …ms`）和松手到整句出来的时间（`voice wx: … final decoded in …ms`）
+- [ ] 发热：连续按住说话 5 分钟，手机背面温度和掉电
+- [ ] 内存：模型加载后 App 的内存（`adb shell dumpsys meminfo com.rapphub.rapp` 的 TOTAL PSS），切到后台再回来模型还在不在
+- [ ] 不支持 dotprod 的手机（ARMv8.0，如骁龙 835 以前）：按住说话提示「这台手机跑不了离线语音模型」，App 不崩
+- [ ] 覆盖安装：正式包上装微信版（同一把签名），设备、设置、接入都还在；再装回正式包也一样
