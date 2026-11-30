@@ -843,15 +843,15 @@ void main() {
         {'app': 'desktop:', 'name': '桌面'},
       ];
 
-  testWidgets('desktop, then 终端, then the other apps; Terminal only inside 终端', (tester) async {
+  testWidgets('终端, then desktop, then the other apps; Terminal only inside 终端', (tester) async {
     remoteApps = appsWithTerminal();
     await pumpTab(tester);
     await selectMini(tester);
     await emitTerms(tester, [termRow('term:pty:claude', 'claude', 'claude')],
         hosts: [{'host': null, 'launchers': ['Terminal']}]);
     double y(Finder f) => tester.getTopLeft(f).dy;
-    expect(y(find.text('桌面')), lessThan(y(find.text('终端'))));
-    expect(y(find.text('终端')), lessThan(y(find.text('Safari'))));
+    expect(y(find.text('终端')), lessThan(y(find.text('桌面'))));
+    expect(y(find.text('桌面')), lessThan(y(find.text('Safari'))));
     expect(find.text('Terminal（GUI）'), findsOneWidget);
     expect(find.byKey(const Key('app-com.apple.Terminal')), findsNothing);
     final row = find.byKey(const Key('term-app-com.apple.Terminal'));

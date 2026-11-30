@@ -342,9 +342,9 @@ class _DevicesTabState extends State<DevicesTab> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(apps.capabilities?['graphical'] == false ? '这台设备支持文本终端和端口分享，暂不提供应用画面' : '对方没有可共享的窗口', style: TextStyle(color: t.muted)),
         ),
-      // 桌面 first, 终端 second (spec §2.1), the rest in their order.
-      if (ordered.firstOrNull?.app == 'desktop:') _appRow(context, id, ordered.first),
+      // 终端 first, 桌面 second (user, 2026-11-30), the rest in their order.
       ..._termsEntry(context, id, terms, apps?.apps ?? const [], graphical: applications),
+      if (ordered.firstOrNull?.app == 'desktop:') _appRow(context, id, ordered.first),
       for (final a in ordered)
         if (a.app != 'desktop:') _appRow(context, id, a),
       if (widget.shares != null) SharesSection(key: ValueKey('shares-$id'), api: widget.shares!, to: id),
