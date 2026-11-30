@@ -162,6 +162,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   // Selection (C1).
   TermSelection? _sel;
   TermPoint? _anchor;
+  // The model was reading history as of the last update, and its history generation when reading began.
+  bool _wasReading = false;
+  int? _readGen;
   int _clicks = 0;
   Duration? _lastClick;
   Offset _lastClickAt = Offset.zero;
@@ -313,6 +316,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _ver++;
     _sel = null;
     _anchor = null;
+    _wasReading = m?.reading ?? false;
+    _readGen = m?.hgen;
     _endWait();
     // The port drops a view for a session it has no model of yet: send again now there is one.
     _sent = null;
@@ -362,6 +367,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   void _onModel() {
     final m = _model!;
+    if (m.reading && !_wasReading) _readGen = m.hgen;
+    // Back from reading history the device cleared meanwhile: the rows read are gone and no onShift says where the
+    // selection's rows went, so it goes too (a row that happens to read the same is another line).
+    if (!m.reading && _wasReading && m.hgen != _readGen) {
+      _sel = null;
+      _anchor = null;
+    }
+    _wasReading = m.reading;
     final s = _sel;
     // A refresh keeps the selection unless one of its rows changed (C4).
     if (s != null) _sel = shifted(s, 0, m.lineAt);
@@ -586,11 +599,18 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
 
   void _onPanEnd(PointerPanZoomEndEvent e) {
     _touch.panZoomEnd(e);
-    final m = _model, vt = _velocity;
+    final vt = _velocity;
     _velocity = null;
-    if (m == null || vt == null || m.alt) return;
-    final v = vt.getVelocity().pixelsPerSecond.dy / _zoomed.cellH;
-    if (v.abs() < 1) return;
+    if (vt != null) _flingFrom(vt.getVelocity().pixelsPerSecond.dy);
+  }
+
+  /// A trackpad pan or a two-finger scroll let go at [dy] px/s: the history keeps scrolling and slows down.
+  void _flingFrom(double dy) {
+    final m = _model;
+    if (m == null || m.alt) return;
+    final v = dy / _zoomed.cellH;
+    if (v.abs() < 1 || !v.isFinite) return;
+    _stopFling();
     _sim = FrictionSimulation(0.135, m.offset, v);
     _fling.start();
   }
@@ -759,8 +779,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   @override
   void scroll(Offset centre, Offset delta) => _scroll(delta.dy / _zoomed.cellH);
 
+  /// The fingers lifted while moving: the history keeps going, as a trackpad's does.
   @override
-  void scrollEnd(Offset velocity) {}
+  void scrollEnd(Offset velocity) => _flingFrom(velocity.dy);
 
   /// The terminal has no right click.
   @override
@@ -1155,7 +1176,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                   child: _Pill(
                     key: const Key('term-latest'),
                     tokens: t,
-                    text: m.newOutput ? '有新输出 · 回到最新' : '正在看历史 · 回到最新',
+                    text: m.atEarliest
+                        ? '已到最早 · 回到最新'
+                        : m.newOutput
+                            ? '有新输出 · 回到最新'
+                            : '正在看历史 · 回到最新',
                     onTap: m.toBottom,
                   ),
                 ),
