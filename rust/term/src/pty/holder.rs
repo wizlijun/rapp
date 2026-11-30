@@ -228,6 +228,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         seq_ms: AtomicU64::new(0),
         dirty: watch::channel(0).0,
         tty: con.name(),
+        term_program: term_program(),
         end: tokio::sync::Notify::new(),
         prompted: tokio::sync::Notify::new(),
     });
@@ -606,6 +607,11 @@ fn marker_name(tty: &str) -> Option<String> {
     (!base.is_empty()).then(|| base.to_string())
 }
 
+/// The holder's `TERM_PROGRAM`, read once: the app its window is in. Empty is none.
+fn term_program() -> Option<String> {
+    std::env::var("TERM_PROGRAM").ok().filter(|v| !v.is_empty())
+}
+
 /// Reads the foreground group into `shared.fg`; on a change bumps `shared.fg_rev`.
 fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     let changed = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).update(pgrp, child_pid);
@@ -957,8 +963,8 @@ fn track(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> Fed) -> 
     }
 }
 
-/// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one of size `fresh`, or else of
-/// the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
+/// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one (in the next history
+/// generation) of size `fresh`, or else of the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
 /// (`pump_output` is the only thread draining the pty).
 fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Emu) -> T) -> Option<T> {
     let mut emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
@@ -969,7 +975,7 @@ fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Em
             // The window is raw: the line ends with its own carriage return. A window that is gone fails quietly.
             let line = b"rapp-term: the emulator failed on the program's output; viewers start from a blank screen\r\n";
             let _ = std::io::stderr().write_all(line);
-            *emu = Emu::new(cols, rows);
+            *emu = emu.reborn(cols, rows);
             None
         }
     }
@@ -1354,6 +1360,7 @@ mod tests {
             seq_ms: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
+            term_program: None,
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

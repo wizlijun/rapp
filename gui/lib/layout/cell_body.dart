@@ -13,6 +13,7 @@ import '../ui/disconnected_stage.dart';
 import '../ui/lamp.dart';
 import '../ui/lifecycle.dart';
 import '../ui/main_state.dart';
+import '../ui/password_prompt.dart';
 import '../ui/session_model.dart';
 import '../ui/stage.dart' show PixelSnap, keyboardLift;
 import '../ui/tokens.dart';
@@ -154,6 +155,7 @@ class CellBody extends StatelessWidget {
         onStop: state.stopReconnectCurrent,
         onEnd: state.endCurrent,
         sessionKey: rec.key,
+        onEnterPassword: enterPasswordFor(context, state, rec),
       );
     } else if (rs != null && !rs.detached && win != null) {
       picture = true;

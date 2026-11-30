@@ -26,7 +26,6 @@ import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
-import '../service_client_test.dart' show FakeService, until;
 import 'helpers.dart';
 
 void main() {
@@ -337,6 +336,33 @@ void main() {
   });
 
   const asking = 'macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again';
+
+  const ghosttyAsking = 'macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again';
+  const ghosttyNoAnswer = 'Ghostty did not answer: on that Mac, allow rApp to control Ghostty';
+  const ghosttyDenied = 'rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation';
+
+  testWidgets('the words name the app the host reported', (tester) async {
+    await boot(tester);
+    expect(MainState.isConsentAsk(ghosttyAsking), isTrue);
+    expect(MainState.isConsentAsk(ghosttyNoAnswer), isFalse);
+    expect(MainState.consentApp(ghosttyAsking), 'Ghostty');
+    expect(MainState.consentApp(ghosttyNoAnswer), 'Ghostty');
+    expect(MainState.consentApp(asking), '终端');
+    expect(MainState.consentApp('device offline'), isNull);
+    final ask = MainState.newTermWords(HubException(ghosttyAsking));
+    expect(ask, contains('「“rApp”想要控制“Ghostty”」'));
+    expect(ask, isNot(contains('可能连着两个')));
+    expect(MainState.newTermWords(HubException(asking)), contains('可能连着两个'));
+    expect(MainState.newTermWords(HubException(ghosttyNoAnswer)), contains('「Ghostty」没有回应'));
+    final denied = MainState.newTermWords(HubException(ghosttyDenied));
+    expect(denied, contains('系统设置 › 隐私与安全性 › 自动化'));
+    expect(denied, contains('Ghostty'));
+    final local = MainState.localTermWords(ServiceException(ghosttyAsking));
+    expect(local, contains('“Ghostty”'));
+    expect(local, isNot(contains('被控 Mac')));
+    expect(local, isNot(contains('可能连着两个')));
+    expect(MainState.localTermWords(ServiceException(ghosttyNoAnswer)), contains('「Ghostty」没有回应'));
+  });
 
   testWidgets('a permission prompt on the host is said at once', (tester) async {
     await boot(tester);
@@ -1619,7 +1645,7 @@ void main() {
     Map<String, dynamic> noLockLine(String id, bool on) =>
         {'event': 'load', 'id': id, 'at': 1764100000, 'headroom': 30, 'tightest': 'cpu', 'term': true, 'no_lock': on, 'no_lock_held': true};
 
-    testWidgets('no_lock_card_in_local_and_remote_columns', (tester) async {
+    testWidgets('no_lock_sits_on_the_desktop_card_only', (tester) async {
       await boot(tester);
       final m = await showPc(tester);
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
@@ -1629,63 +1655,45 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('column-local-folded')));
       await tester.pump();
-      for (final id in ['local', 'm1']) {
-        final card = find.byKey(Key('no-lock-card-$id'));
-        expect(find.descendant(of: find.byKey(Key('column-$id')), matching: card), findsOneWidget, reason: id);
-        expect(tester.getTopLeft(card).dy, greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(Key('load-row-$id'))).dy),
-            reason: id);
-      }
-      expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-local'))).value, isTrue);
+      // No 桌面 card anywhere yet (本机 never has one): no switch, and no card of its own.
+      expect(find.byKey(const Key('load-row-m1')), findsOneWidget);
+      expect(find.byKey(const Key('no-lock-local')), findsNothing);
+      expect(find.byKey(const Key('no-lock-m1')), findsNothing);
+      expect(find.text('不锁屏'), findsNothing);
+      // Another app in 常用 gets none; the 桌面 gets it in the middle of its own line.
+      s.toggleFavorite('m1', 'com.apple.Notes', 'Notes');
+      s.toggleFavorite('m1', 'desktop:', '桌面');
+      await tester.pump();
+      final desk = find.byKey(const Key('ov-favorite-m1/desktop:'));
+      expect(find.descendant(of: find.byKey(const Key('ov-favorite-m1/com.apple.Notes')), matching: find.text('不锁屏')),
+          findsNothing);
+      expect(find.descendant(of: desk, matching: find.byKey(const Key('no-lock-m1'))), findsOneWidget);
+      expect(tester.getSize(desk).height, 48);
+      final word = tester.getRect(find.byKey(const Key('no-lock-word-m1')));
+      expect(word.left, greaterThan(tester.getRect(find.descendant(of: desk, matching: find.text('桌面'))).right));
+      expect(word.right, lessThan(tester.getRect(find.descendant(of: desk, matching: find.text('打开'))).left));
       expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1'))).value, isFalse);
-      // The remote one goes through the hub.
-      await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
+      // A long press shows what it does now.
+      expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message, '没人连着时，会按系统设置熄屏、锁屏');
+      // A tap on the word flips it through the hub and does not open the desktop.
+      await tester.tap(find.byKey(const Key('no-lock-word-m1')));
       await tester.pump();
       expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', true)]);
+      expect(t.sent.where((x) => x['cmd'] == 'open'), isEmpty);
       t.emit({'event': 'load', 'id': 'm1', 'gone': true});
       await tester.pump();
     });
 
-    testWidgets('the local switch asks this column\'s service, not the hub', (tester) async {
-      final svc = FakeService('tok')
-        ..loadLines = [
-          {'ok': true, 'at': 1764100000, 'headroom': 30, 'tightest': 'cpu', 'term': true, 'no_lock': false, 'no_lock_held': false, 'history': []},
-        ];
-      late ServiceMonitor m;
-      await tester.runAsync(() async {
-        await svc.start();
-        m = ServiceMonitor(readToken: () async => 'tok', port: svc.port, retry: const Duration(milliseconds: 50));
-        m.start();
-        await until(() => m.status != null && m.load?.noLock == false);
-      });
-      addTearDown(() async {
-        m.dispose();
-        await tester.runAsync(svc.stop);
-      });
-      await boot(tester);
-      s.toggleOverview();
-      await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s, monitor: m))));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('column-local-folded')));
-      await tester.pump();
-      expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-local'))).value, isFalse);
-      await tester.tap(find.byKey(const Key('no-lock-switch-local')));
-      await tester.pump();
-      await tester.runAsync(() => until(() => svc.received.any((x) => x['cmd'] == 'set_no_lock')));
-      expect(svc.received.where((x) => x['cmd'] == 'set_no_lock').toList(), [
-        {'cmd': 'set_no_lock', 'on': true},
-      ]);
-      expect(t.sent.where((x) => x['cmd'] == 'no_lock'), isEmpty);
-      await tester.pump();
-    });
-
-    testWidgets('no card where the snapshot has no no_lock key', (tester) async {
+    testWidgets('no switch on the 桌面 card where the snapshot has no no_lock key', (tester) async {
       await boot(tester);
       await showPc(tester);
+      s.toggleFavorite('m1', 'desktop:', '桌面');
       t.emit({'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 30, 'tightest': 'cpu', 'term': true});
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('load-row-m1')), findsOneWidget);
-      expect(find.byKey(const Key('no-lock-card-m1')), findsNothing);
+      expect(find.byKey(const Key('ov-favorite-m1/desktop:')), findsOneWidget);
+      expect(find.byKey(const Key('no-lock-m1')), findsNothing);
       t.emit({'event': 'load', 'id': 'm1', 'gone': true});
       await tester.pump();
     });
@@ -1713,7 +1721,7 @@ void main() {
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
     });
 
-    testWidgets('Linux desktop: 本机 column shows non-clickable LocalTerms and NoLockCard without macOS lid line',
+    testWidgets('Linux desktop: 本机 column shows non-clickable LocalTerms and no 不锁屏 switch',
         variant: TargetPlatformVariant.only(TargetPlatform.linux), (tester) async {
       await boot(tester, localOs: DeviceOs.omarchy);
       final m = await showPc(tester);
@@ -1724,7 +1732,7 @@ void main() {
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
       expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
 
-      // A local rapp terminal auto-opens the 本机 column with non-clickable rows on Linux and NoLockCard without the Mac lid line.
+      // A local rapp terminal auto-opens the 本机 column with non-clickable rows on Linux and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:lin1', null)]));
       await tester.pump();
       expect(find.byKey(const Key('local-terms')), findsOneWidget);
@@ -1732,12 +1740,11 @@ void main() {
       expect(row, findsOneWidget);
       expect(find.descendant(of: row, matching: find.byType(InkWell)), findsNothing);
       expect(find.ancestor(of: row, matching: find.byType(InkWell)), findsNothing);
-      expect(find.byKey(const Key('no-lock-card-local')), findsOneWidget);
-      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
-      expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
+      // 本机 has no 桌面 card, so no 不锁屏 switch.
+      expect(find.byKey(const Key('no-lock-local')), findsNothing);
     });
 
-    testWidgets('Windows desktop: 本机 column shows clickable LocalTerms and NoLockCard without macOS lid line',
+    testWidgets('Windows desktop: 本机 column shows clickable LocalTerms and no 不锁屏 switch',
         variant: TargetPlatformVariant.only(TargetPlatform.windows), (tester) async {
       final m = _Mon();
       await boot(tester, localOs: DeviceOs.windows, monitor: m);
@@ -1749,15 +1756,14 @@ void main() {
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
       expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
 
-      // A local rapp terminal auto-opens the 本机 column with clickable rows on Windows and NoLockCard without the Mac lid line.
+      // A local rapp terminal auto-opens the 本机 column with clickable rows on Windows and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:win1', null)]));
       await tester.pump();
       expect(find.byKey(const Key('local-terms')), findsOneWidget);
       final row = find.byKey(const Key('local-term-term:pty:win1'));
       expect(row, findsOneWidget);
-      expect(find.byKey(const Key('no-lock-card-local')), findsOneWidget);
-      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
-      expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
+      // 本机 has no 桌面 card, so no 不锁屏 switch.
+      expect(find.byKey(const Key('no-lock-local')), findsNothing);
 
       await tester.tap(row);
       await tester.pump();

@@ -9,12 +9,40 @@ enum ServiceAction { start, stop, restart }
 
 const serviceLabel = 'com.rapp.service';
 
-/// Sibling `rapp-svc.exe` beside [serviceExe] (`<version dir>\rapp-svc.exe`).
+final _winVersionDirRe = RegExp(r'^app-[0-9]+(\.[0-9]+){0,3}$');
+
+/// Resolves `rapp-svc.exe` for Windows service control.
+///
+/// When [serviceExe] lives inside `<install>\app-<ver>\rapp-service.exe` and
+/// `<install>\current` points to a valid installed version whose `rapp-svc.exe`
+/// exists on disk, prefer that current version so an older still-open GUI does
+/// not launch a stale supervisor and downgrade the installation. Otherwise fall
+/// back to the sibling `rapp-svc.exe` beside [serviceExe].
 String _windowsSvcExe(String serviceExe) {
   final idx = serviceExe.lastIndexOf(RegExp(r'[\\/]'));
   if (idx < 0) return 'rapp-svc.exe';
   final sep = serviceExe[idx];
-  return '${serviceExe.substring(0, idx)}${sep}rapp-svc.exe';
+  final verDir = serviceExe.substring(0, idx);
+  final parentIdx = verDir.lastIndexOf(RegExp(r'[\\/]'));
+  if (parentIdx > 0) {
+    final verLeaf = verDir.substring(parentIdx + 1);
+    if (_winVersionDirRe.hasMatch(verLeaf)) {
+      final installDir = verDir.substring(0, parentIdx);
+      final currentFile = File('$installDir${sep}current');
+      try {
+        if (currentFile.existsSync()) {
+          final cur = currentFile.readAsStringSync().trim();
+          if (_winVersionDirRe.hasMatch(cur)) {
+            final candidate = '$installDir$sep$cur${sep}rapp-svc.exe';
+            if (File(candidate).existsSync()) return candidate;
+          }
+        }
+      } on FileSystemException {
+        // Fall back to the sibling supervisor beside serviceExe.
+      }
+    }
+  }
+  return '$verDir${sep}rapp-svc.exe';
 }
 
 class ShellCommand {

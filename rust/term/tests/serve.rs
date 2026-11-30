@@ -505,6 +505,34 @@ async fn open_refuses_an_unknown_app() {
     w.stop().await;
 }
 
+/// A Ghostty window is opened through the test launcher as `<launcher> Ghostty <file>`, as any other app.
+#[tokio::test]
+async fn open_in_ghostty_goes_through_the_launcher() {
+    let dir = short_dir();
+    let script = dir.path().join("launch.sh");
+    let args = dir.path().join("args.txt");
+    let run = if cfg!(target_os = "linux") {
+        "export RAPP_TEST_COMMAND_FILE=\"$2\"\nsleep 20 | script -q -c 'exec sh \"$RAPP_TEST_COMMAND_FILE\"' /dev/null >/dev/null 2>&1 &\n"
+    } else {
+        "sleep 20 | script -q /dev/null sh \"$2\" >/dev/null 2>&1 &\n"
+    };
+    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" > '{}'\n{run}", args.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let w = Worker::start_with(dir, None, None, Some(&script)).await;
+    let path = default_shell(&w).await;
+    let file_name = path.rsplit('/').next().unwrap().to_string();
+    let r = w.ask(json!({"op":"open","shell":path,"app":"Ghostty"})).await;
+    let st = pty::wait_status(&w.pty_dir(), &file_name).await;
+    assert_eq!(r, [json!({"id": format!("term:pty:{}", st.key.clone().unwrap())})]);
+    let got = std::fs::read_to_string(&args).unwrap();
+    let got: Vec<&str> = got.lines().collect();
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!((got[0], got[1]), ("2", "Ghostty"), "{got:?}");
+    assert!(got[2].ends_with(".command"), "{got:?}");
+    unsafe { libc::kill(st.pid as i32, libc::SIGTERM) };
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_gives_up_after_ten_seconds() {
     let w = Worker::start_with(short_dir(), None, None, Some(Path::new("/usr/bin/true"))).await;
@@ -1179,15 +1207,15 @@ async fn open_with_shell_and_from_uses_request_shell_and_source_cwd() {
     w.stop().await;
 }
 
-/// A worker whose launcher, asked `--front <tty>`, writes the tty to `front.txt` and fails while `front-fail` is
-/// there.
+/// A worker whose launcher, asked `--front <tty>`, writes the tty to `front.txt` (and its argument count to
+/// `argc.txt`) and fails while `front-fail` is there.
 async fn front_worker() -> (Worker, std::path::PathBuf) {
     let dir = short_dir();
     let log = dir.path().join("log");
     std::fs::create_dir(&log).unwrap();
     let script = dir.path().join("launch.sh");
     let body = format!(
-        "#!/bin/sh\nd='{}'\n[ \"$1\" = --front ] || exit 1\nprintf '%s' \"$2\" > \"$d/front.txt\"\n\
+        "#!/bin/sh\nd='{}'\n[ \"$1\" = --front ] || exit 1\nprintf '%s' \"$2\" > \"$d/front.txt\"\nprintf '%s' \"$#\" > \"$d/argc.txt\"\n\
          [ -e \"$d/front-fail\" ] && exit 1\nexit 0\n",
         log.display()
     );
@@ -1204,6 +1232,19 @@ async fn front_raises_the_holders_tty() {
     assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"ok": true})]);
     let tty = pty::wait_status(&w.pty_dir(), "t").await.tty.expect("a window has a tty");
     assert_eq!(std::fs::read_to_string(log.join("front.txt")).unwrap(), tty);
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn front_of_a_ghostty_tab_still_asks_the_test_launcher_for_its_tty() {
+    let (w, log) = front_worker().await;
+    let _win = Window::start_env(&w.pty_dir(), &["--name", "t", "--", "/bin/cat"], &[("TERM_PROGRAM", "ghostty".into())], &[]);
+    let id = id_of(&w.pty_dir(), "t").await;
+    let st = pty::wait_status(&w.pty_dir(), "t").await;
+    assert_eq!(st.term_program.as_deref(), Some("ghostty"));
+    assert_eq!(w.ask(json!({"op": "front", "term": id})).await, [json!({"ok": true})]);
+    assert_eq!(std::fs::read_to_string(log.join("front.txt")).unwrap(), st.tty.expect("a window has a tty"));
+    assert_eq!(std::fs::read_to_string(log.join("argc.txt")).unwrap(), "2", "exactly `--front <tty>`");
     w.stop().await;
 }
 

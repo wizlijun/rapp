@@ -1154,6 +1154,20 @@ void main() {
       expect(find.byType(Texture), findsNothing);
     });
 
+    testWidgets('输入密码 shows only with its callback, and calls it', (tester) async {
+      await tester.pumpWidget(wrap(const SizedBox(
+          width: 400, height: 300, child: DisconnectedStage(session: null, reason: '网络断了', connecting: false))));
+      expect(find.byKey(const Key('enter-password')), findsNothing);
+      var asked = false;
+      await tester.pumpWidget(wrap(SizedBox(
+          width: 400,
+          height: 300,
+          child: DisconnectedStage(
+              session: null, reason: '需要密码', connecting: false, onEnterPassword: () => asked = true))));
+      await tester.tap(find.byKey(const Key('enter-password')));
+      expect(asked, true);
+    });
+
     testWidgets('the reconnect controls sit in the composer\'s see-through box', (tester) async {
       await tester.pumpWidget(wrap(const SizedBox(
           width: 400, height: 300, child: DisconnectedStage(session: null, reason: '网络断了', connecting: false))));

@@ -1,7 +1,7 @@
-//! Whether macOS would stop the Terminal tab script to ask, on this Mac, if rApp may control Terminal or System
-//! Events. Asked without a prompt first: when it would ask, the prompt is put up at once (by a thread that waits
-//! for the answer) and the new terminal is refused straight away, instead of the script hanging on the prompt
-//! until it is cut off — which may take the prompt with it, so the next 新建 hangs the same way.
+//! Whether macOS would stop a tab script to ask, on this Mac, if rApp may control the terminal app (Terminal or
+//! Ghostty) or System Events. Asked without a prompt first: when it would ask, the prompt is put up at once (by a
+//! thread that waits for the answer) and the new terminal is refused straight away, instead of the script hanging
+//! on the prompt until it is cut off — which may take the prompt with it, so the next 新建 hangs the same way.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -15,34 +15,68 @@ pub const NOT_RUNNING: i32 = -600;
 /// `errAEEventNotPermitted`: the user said no; only 系统设置 › 隐私与安全性 › 自动化 turns it back on.
 pub const DENIED: i32 = -1743;
 
-/// What bringing a Terminal tab forward may do: the front script talks to Terminal alone, never System Events.
+/// What bringing a tab forward may do: the front script talks to the app (Terminal or Ghostty) alone, never System
+/// Events.
 #[derive(Debug, PartialEq)]
 pub enum Front {
     Go,
     /// macOS would ask: the prompt is put up, and the script is not run.
     Ask,
-    /// The user refused rApp control of Terminal: the script would fail.
+    /// The user refused rApp control of the app: the script would fail.
     Denied,
 }
 
-/// [`Front`] from macOS's answer for Terminal.
-pub fn front_verdict(terminal: i32) -> Front {
-    match terminal {
+/// [`Front`] from macOS's answer for the app (Terminal or Ghostty).
+pub fn front_verdict(app: i32) -> Front {
+    match app {
         WOULD_ASK => Front::Ask,
         DENIED => Front::Denied,
         _ => Front::Go,
     }
 }
 
-/// [`Front`] now, putting up the Terminal prompt when macOS would ask. Off macOS [`Front::Go`].
-pub fn front() -> Front {
+/// [`Front`] for the terminal app `bundle`, putting up its prompt when macOS would ask. Off macOS [`Front::Go`].
+pub fn front_of(bundle: &'static str) -> Front {
     #[cfg(target_os = "macos")]
     {
-        mac::front()
+        mac::front_of(bundle)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = bundle;
         Front::Go
+    }
+}
+
+/// What opening a Ghostty tab may do: the open script talks to Ghostty alone.
+#[derive(Debug, PartialEq)]
+pub enum Open {
+    Go,
+    /// macOS would ask: the prompt is put up, and the script is not run.
+    Ask,
+    /// The user refused rApp control of Ghostty (or macOS refused without asking): the script would fail.
+    Denied,
+}
+
+/// [`Open`] from macOS's answer for Ghostty. Not running (even after the start) is left to the script.
+pub fn ghostty_verdict(answer: i32) -> Open {
+    match answer {
+        WOULD_ASK => Open::Ask,
+        DENIED => Open::Denied,
+        _ => Open::Go,
+    }
+}
+
+/// [`Open`] now: starts Ghostty in the background when it is not running (macOS can only answer for a running
+/// app), and puts up its prompt when macOS would ask. Off macOS [`Open::Go`].
+pub fn ghostty_open() -> Open {
+    #[cfg(target_os = "macos")]
+    {
+        mac::ghostty_open()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Open::Go
     }
 }
 
@@ -79,6 +113,19 @@ pub fn asking() -> bool {
     {
         false
     }
+}
+
+/// `open` arguments that start `bundle` in the background, leaving whatever is in front where it is. `hidden` also
+/// starts it hidden (`-j`): right for System Events, which has no windows, but not for Ghostty, whose first new
+/// window could then stay out of sight.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn start_args(bundle: &str, hidden: bool) -> Vec<&str> {
+    let mut v = vec!["-g"];
+    if hidden {
+        v.push("-j");
+    }
+    v.extend(["-b", bundle]);
+    v
 }
 
 /// How long macOS gets to answer before its prompt counts as up. No one answers a prompt this fast; macOS refuses
@@ -139,10 +186,15 @@ mod mac {
         }
     }
 
-    /// Starts System Events in the background and answers for it once it runs, waiting at most 2 s.
+    /// Starts System Events in the background, hidden, and answers for it once it runs, waiting at most 2 s.
     fn start_events() -> i32 {
+        start_and_answer(SYSTEM_EVENTS, true, Duration::from_secs(2))
+    }
+
+    /// Starts `bundle` in the background ([`start_args`]) and answers for it once it runs, waiting at most `wait`.
+    fn start_and_answer(bundle: &str, hidden: bool, wait: Duration) -> i32 {
         let started = std::process::Command::new("open")
-            .args(["-g", "-j", "-b", SYSTEM_EVENTS])
+            .args(start_args(bundle, hidden))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -151,9 +203,9 @@ mod mac {
         if !started {
             return NOT_RUNNING;
         }
-        let end = Instant::now() + Duration::from_secs(2);
+        let end = Instant::now() + wait;
         loop {
-            let r = determine(SYSTEM_EVENTS, false);
+            let r = determine(bundle, false);
             if r != NOT_RUNNING || Instant::now() >= end {
                 return r;
             }
@@ -173,13 +225,29 @@ mod mac {
         !ask.is_empty() && prompt(ask)
     }
 
-    pub fn front() -> Front {
+    pub fn front_of(bundle: &'static str) -> Front {
         if PROMPTING.load(Ordering::SeqCst) {
             return Front::Ask;
         }
-        match front_verdict(determine(TERMINAL, false)) {
+        match front_verdict(determine(bundle, false)) {
             // macOS refused without asking: as good as no.
-            Front::Ask if !prompt(vec![TERMINAL]) => Front::Denied,
+            Front::Ask if !prompt(vec![bundle]) => Front::Denied,
+            v => v,
+        }
+    }
+
+    pub fn ghostty_open() -> Open {
+        use super::super::launch::GHOSTTY_BUNDLE;
+        if PROMPTING.load(Ordering::SeqCst) {
+            return Open::Ask;
+        }
+        let mut answer = determine(GHOSTTY_BUNDLE, false);
+        if answer == NOT_RUNNING {
+            answer = start_and_answer(GHOSTTY_BUNDLE, false, Duration::from_secs(5));
+        }
+        match ghostty_verdict(answer) {
+            // macOS refused without asking: as good as no.
+            Open::Ask if !prompt(vec![GHOSTTY_BUNDLE]) => Open::Denied,
             v => v,
         }
     }
@@ -262,12 +330,28 @@ mod tests {
     }
 
     #[test]
-    fn front_asks_about_terminal_alone() {
+    fn ghostty_is_started_in_the_background_not_hidden() {
+        assert_eq!(start_args(SYSTEM_EVENTS, true), ["-g", "-j", "-b", SYSTEM_EVENTS]);
+        use super::super::launch::GHOSTTY_BUNDLE;
+        assert_eq!(start_args(GHOSTTY_BUNDLE, false), ["-g", "-b", GHOSTTY_BUNDLE]);
+    }
+
+    #[test]
+    fn front_asks_about_the_app_alone() {
         assert_eq!(front_verdict(0), Front::Go);
         // Not running: the front script answers "none" without talking to it.
         assert_eq!(front_verdict(NOT_RUNNING), Front::Go);
         assert_eq!(front_verdict(WOULD_ASK), Front::Ask);
         assert_eq!(front_verdict(DENIED), Front::Denied);
+    }
+
+    #[test]
+    fn ghostty_is_asked_about_alone() {
+        assert_eq!(ghostty_verdict(0), Open::Go);
+        // Not running even after the start: the script starts it itself.
+        assert_eq!(ghostty_verdict(NOT_RUNNING), Open::Go);
+        assert_eq!(ghostty_verdict(WOULD_ASK), Open::Ask);
+        assert_eq!(ghostty_verdict(DENIED), Open::Denied);
     }
 
     #[test]

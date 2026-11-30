@@ -88,7 +88,7 @@ async fn a_new_key_reconnects_with_the_same_id() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &new);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r["event"], "host_added", "{r}");
     let r = hub.call(json!({"cmd":"apps","id":a.id})).await;
     assert_eq!(r["path"], "relay", "{r}");
@@ -148,7 +148,7 @@ async fn hub_presence_says_key_changed_and_stops_dialing() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start_with_presence(home.path(), a.bins.path(), every);
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r["event"], "host_added", "{r}");
     next_presence(&mut hub, &a.id, true).await;
     let hub_fp = rapp_wire::Identity::load_or_create(home.path(), "device").unwrap().fp.to_string();
@@ -181,7 +181,7 @@ async fn hub_reports_key_changed() {
     let home = tempfile::tempdir().unwrap();
     hub_relay(home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(home.path(), a.bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD})).await;
     assert_eq!(r["event"], "host_added", "{r}");
     let r = hub.call(json!({"cmd":"apps","id":a.id})).await;
     assert_eq!(r["path"], "relay", "{r}");

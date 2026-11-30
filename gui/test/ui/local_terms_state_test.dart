@@ -118,7 +118,8 @@ void main() {
   test('macOS asking shows the local consent words', () async {
     mon.frontError = ServiceException(termFrontConsent);
     await s.frontLocalTerm('term:pty:a');
-    expect(s.hint, _consent);
+    expect(s.hint, 'macOS 弹出了授权框「“rApp”想要控制“终端”或“Ghostty”」：点「允许」，点完再试一次');
+    expect(s.hint, isNot(contains('可能连着两个')));
     mon.onOpen = () => Future.error(ServiceException('macOS is asking whether rApp may control Terminal'));
     await s.newLocalTerm();
     expect(s.hint, _consent);
@@ -130,7 +131,7 @@ void main() {
   test('macOS refused rApp control of Terminal: says where to turn it on', () async {
     mon.frontError = ServiceException(termFrontDenied);
     await s.frontLocalTerm('term:pty:a');
-    expect(s.hint, '没有控制「终端」的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」');
+    expect(s.hint, '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」');
   });
 
   test('Terminal not answering on this Mac is said in Chinese, about this Mac', () async {

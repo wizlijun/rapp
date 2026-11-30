@@ -49,7 +49,7 @@ List<String> pointLines(String text) {
 
 const _planWaitingLine = '出了计划，等你点头';
 
-enum HomeButton { goLook, reconnect, gotIt }
+enum HomeButton { goLook, reconnect, gotIt, enterPassword }
 
 /// What a card says when the program gave no message.
 const goLookLine = '它没说要做什么。点上面的字进去看。';
@@ -299,7 +299,8 @@ HomeModel buildHome({
             since: n.at,
             sessionKey: n.target,
             need: n,
-            button: HomeButton.reconnect,
+            // Reconnecting would only be turned away again: the password first.
+            button: n.password ? HomeButton.enterPassword : HomeButton.reconnect,
           ),
           3,
         );
@@ -309,13 +310,13 @@ HomeModel buildHome({
             kind: HomeKind.device,
             id: 'device\n${n.target}',
             lamp: Lamp.offline,
-            what: '离线',
+            what: n.password ? '需要密码' : '离线',
             program: '',
             device: deviceName(n.target),
             line: n.text,
             since: n.at,
             need: n,
-            button: HomeButton.gotIt,
+            button: n.password ? HomeButton.enterPassword : HomeButton.gotIt,
             seq: n.seq,
           ),
           5,

@@ -118,7 +118,7 @@ async fn reply_term_end_to_end() {
     let hub_home = tempfile::tempdir().unwrap();
     hub_relay(hub_home.path(), &rig.addr, &rig.key);
     let mut hub = Hub::start(hub_home.path(), bins.path());
-    let r = hub.call(json!({"cmd":"add_host","id":a.id,"req":1})).await;
+    let r = hub.call(json!({"cmd":"add_host","id":a.id,"password":PASSWORD,"req":1})).await;
     assert_eq!(r["event"], "host_added", "{r}");
 
     let row = listed(&mut hub, &a.id).await;

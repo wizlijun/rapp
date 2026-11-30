@@ -88,6 +88,7 @@ mod tests {
             alt: false,
             hist: 0,
             limit: 0,
+            hgen: 0,
             shape: String::new(),
             wrapped: Vec::new(),
             lines: vec![tag.into(), "".into(), "".into()],
@@ -150,6 +151,18 @@ mod tests {
         let out = s.offer(bar);
         assert_eq!(out.len(), 1);
         assert!(matches!(&out[0], Out::Screen { shape, lines, .. } if shape == "bar" && lines.is_empty()));
+    }
+
+    #[test]
+    fn a_new_hgen_alone_sends_a_screen() {
+        let mut s = Sender::new("%1");
+        let r1 = rev_of(&s.offer(scr("a")));
+        s.ack(r1);
+        let mut next = scr("a");
+        next.hgen = 1;
+        let out = s.offer(next);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(&out[0], Out::Screen { hgen: 1, full: false, lines, .. } if lines.is_empty()));
     }
 
     #[test]

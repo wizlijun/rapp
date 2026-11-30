@@ -225,6 +225,8 @@ async fn session(
                 tokio::spawn(answer(reply));
             }
             Ok(Pushed::Relayed { peer, stream, prio }) => {
+                // Wrapped so a password change can cut it (spec §5.3).
+                let stream = state.conns.track(stream);
                 tokio::spawn(serve_relayed(state.clone(), stream, peer, prio));
             }
             Ok(Pushed::Revoked(fps)) => {

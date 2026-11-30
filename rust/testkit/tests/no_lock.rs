@@ -78,6 +78,7 @@ async fn hub_no_lock_says_the_reply() {
     let h = hub_trusting(&key);
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(h.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, h.path()).await;
     let mut hub = Hub::start(h.path(), a.bins.path());
     let (_, r) = hub.call_learning_fp(json!({"cmd":"no_lock","id":a.id,"on":true}), &a.id).await;
     assert_eq!((&r["event"], &r["id"], &r["reply"]["ok"], &r["reply"]["no_lock"]), (&json!("no_lock"), &json!(a.id), &json!(true), &json!(true)), "{r}");

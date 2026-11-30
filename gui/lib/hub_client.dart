@@ -9,6 +9,7 @@ import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
 import 'term/term_id.dart';
+import 'terminal_apps.dart';
 
 /// One JSON object per line, `\n`-terminated.
 String encodeLine(Map<String, dynamic> m) => '${jsonEncode(m)}\n';
@@ -445,6 +446,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return HubHost('${m['id'] ?? id}', '${m['name'] ?? ''}');
   }
 
+  /// Logs this device in to the saved host [id] with the host's own password (device-password spec §5.5).
+  /// The hub sends no fresh presence on success: re-read the host after it. A refusal throws its words
+  /// (`bad password`, ...).
+  Future<void> loginHost(String id, String password) async {
+    await _request({'cmd': 'login_host', 'id': id, 'password': password}, 'logged_in');
+  }
+
   Future<List<HubHost>> removeHost(String id) async {
     await _request({'cmd': 'remove_host', 'id': id}, 'hosts');
     return hosts;
@@ -478,7 +486,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = await _request({'cmd': 'apps', 'id': id}, 'apps');
     final list = (m['apps'] as List? ?? const [])
         .whereType<Map>()
-        .map((a) => HubApp('${a['app']}', '${a['name'] ?? a['app']}', displays: [
+        .map((a) => HubApp('${a['app']}', guiAppName('${a['app']}', '${a['name'] ?? a['app']}'), displays: [
               if (a['displays'] is List)
                 for (final d in a['displays'] as List) ?RemoteDisplay.fromJson(d),
             ]))

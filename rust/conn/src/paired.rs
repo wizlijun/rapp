@@ -1,6 +1,7 @@
 //! `<home>/paired.json`: the devices this one has accepted, by fingerprint.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,6 +19,10 @@ struct Entry {
 pub struct Paired {
     path: PathBuf,
     list: Mutex<Vec<Entry>>,
+    /// The file could not be read; the list is empty but must not be overwritten by `add`.
+    broken: AtomicBool,
+    /// Bumped by every `clear`: an `add_since` checked against an older one is too late.
+    generation: AtomicU64,
 }
 
 impl Paired {
@@ -30,12 +35,38 @@ impl Paired {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
         };
-        Ok(Paired { path, list: Mutex::new(list) })
+        Ok(Paired { path, list: Mutex::new(list), broken: AtomicBool::new(false), generation: AtomicU64::new(0) })
     }
 
     /// No devices, for when the file is unreadable; the next `add` replaces it.
     pub fn empty(home: &Path) -> Paired {
-        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()) }
+        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(false), generation: AtomicU64::new(0) }
+    }
+
+    /// An empty list for a file that exists but cannot be read: `add` refuses to overwrite it
+    /// until `clear` replaces it.
+    pub fn broken(home: &Path) -> Paired {
+        Paired { path: home.join("paired.json"), list: Mutex::new(Vec::new()), broken: AtomicBool::new(true), generation: AtomicU64::new(0) }
+    }
+
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::SeqCst)
+    }
+
+    /// Forgets every device, in memory even when `[]` cannot be written (the error says so); a
+    /// written `[]` heals a broken list. Ends the current generation.
+    pub fn clear(&self) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        list.clear();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        rapp_net::config::write_private(&self.path, b"[]")?;
+        self.broken.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Which `clear` the list is at; for `add_since`.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
     }
 
     pub fn contains(&self, fp: &Fp) -> bool {
@@ -66,7 +97,21 @@ impl Paired {
 
     /// Adds the device, or updates the name of one already there; writes the file.
     pub fn add(&self, fp: &Fp, name: &str) -> Result<()> {
+        self.add_inner(fp, name, None).map(|_| ())
+    }
+
+    /// `add`, unless the list has been cleared since `generation` was read: then nothing is added
+    /// and the answer is false. Checked under the same lock as `clear`.
+    pub fn add_since(&self, fp: &Fp, name: &str, generation: u64) -> Result<bool> {
+        self.add_inner(fp, name, Some(generation))
+    }
+
+    fn add_inner(&self, fp: &Fp, name: &str, generation: Option<u64>) -> Result<bool> {
+        anyhow::ensure!(!self.is_broken(), "paired.json is unreadable");
         let mut list = self.list.lock().unwrap();
+        if generation.is_some_and(|g| g != self.generation()) {
+            return Ok(false);
+        }
         let mut next = list.clone();
         match next.iter_mut().find(|e| e.fp == *fp) {
             Some(e) => e.name = name.to_string(),
@@ -74,7 +119,7 @@ impl Paired {
         }
         rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
         *list = next;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -185,6 +230,61 @@ mod tests {
         assert_eq!(p.name_of(&nameless), None);
         assert!(p.find("").is_empty());
         assert_eq!(p.find("12121212"), vec![(nameless, String::new())]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_writes_an_empty_private_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::load(dir.path()).unwrap();
+        p.add(&Fp([1; 32]), "x").unwrap();
+        p.clear().unwrap();
+        let file = dir.path().join("paired.json");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "[]");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!p.contains(&Fp([1; 32])));
+    }
+
+    #[test]
+    fn broken_refuses_add_and_clear_heals() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::broken(dir.path());
+        assert!(p.is_broken());
+        assert!(p.add(&Fp([1; 32]), "x").is_err());
+        assert!(!dir.path().join("paired.json").exists());
+        p.clear().unwrap();
+        assert!(!p.is_broken());
+        p.add(&Fp([1; 32]), "x").unwrap();
+        assert!(p.contains(&Fp([1; 32])));
+    }
+
+    #[test]
+    fn clear_forgets_in_memory_even_when_the_write_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::load(dir.path()).unwrap();
+        p.add(&Fp([1; 32]), "x").unwrap();
+        // The temporary file `write_private` needs is a directory, so the write fails.
+        std::fs::create_dir(dir.path().join("paired.tmp")).unwrap();
+        let g = p.generation();
+        assert!(p.clear().is_err());
+        assert!(!p.contains(&Fp([1; 32])));
+        assert!(p.list().is_empty());
+        assert_ne!(p.generation(), g, "a failed clear still ends the generation");
+    }
+
+    #[test]
+    fn add_since_an_older_generation_adds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::load(dir.path()).unwrap();
+        let g = p.generation();
+        assert!(p.add_since(&Fp([1; 32]), "x", g).unwrap());
+        p.clear().unwrap();
+        assert!(!p.add_since(&Fp([2; 32]), "y", g).unwrap());
+        assert!(p.list().is_empty());
+        assert_eq!(std::fs::read_to_string(dir.path().join("paired.json")).unwrap().trim(), "[]");
+        assert!(p.add_since(&Fp([2; 32]), "y", p.generation()).unwrap());
+        assert!(p.contains(&Fp([2; 32])));
     }
 
     #[test]

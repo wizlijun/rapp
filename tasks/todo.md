@@ -2235,6 +2235,33 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（iOS 有探测和提示，安卓 `net()` 恒为可用）。
 - [ ] iOS 的 Swift 会话层修过的几十个问题，只对照了 hello 顺序和断开原因两条；其余要逐个和 Rust 会话库对照，回前台慢（1768、1769）可能在这里。
 
+## 被控端密码登录（分支 `feat/device-password`）
+
+被控电脑（A）现在要求新设备第一次登录时输入 A 自己的密码；A 改密码会清空已登录名单并断开所有连接。
+
+实机检查：
+- [ ] ① 新手机（或没连过的设备）加这台电脑：弹「需要密码」，输错提示「密码不对」，输对后进入。
+- [ ] ② 升级后，已连过的设备不用输密码，直接连上。
+- [ ] ③ 在电脑上改密码：iPhone、安卓、另一台 Mac 立刻断开，显示「需要密码」或「对方改了密码，请重新输入」；输新密码后恢复。
+- [ ] ④ 在「修改密码」里原样确认（新密码和旧的一样）：不断任何人的连接。
+- [ ] ⑤ 端口共享：改密码后设备名暂时为空，重新登录后恢复。
+- [ ] ⑥ 只用 `ID@IP` 加的主机，能点「输入密码」登录。
+- [ ] ⑦ 被踢的转发会话：电脑改密码时，手机正开着一个经中心服务转发的会话。看它显示「需要密码」并有「输入密码」，还是停在「对方离线，上线后自动连」没有按钮（后者是缺陷，要记下来）。
+- [ ] ⑧ 连输错 10 次后被锁 10 分钟：期间输对也提示「密码不对」；已登录过的设备不受影响；电脑的日志里有一条锁定的警告（`password_locked`）。
+- [ ] ⑨ 手机首页卡片「X 需要密码」点「输入密码」能登录；设备页的「输入密码」同样能登录；点「需要密码」的会话卡片也弹出输入框。
+- [ ] ⑩ 各处「输入密码」入口都在：设备页、「打开应用」菜单、舞台、手机会话页，点开都是同一个输入框。
+- [ ] ⑪ 「修改密码」对话框里有提示：已登录的设备会被断开。
+- [ ] ⑫ 把电脑上的 paired.json 弄成读不出来（改权限或写坏）：本机显示「已登录设备的记录读不出来，暂时只凭密钥放行」，恢复后提示消失。
+- [ ] ⑬ 只走中转的手机（离开局域网）：电脑改密码后，几秒内设备页显示「需要密码」和「输入密码」，不显示「在线」；输对后立刻恢复在线。
+- [ ] ⑭ 直连时电脑改密码：会话显示「对方改了密码，请重新输入」；同一台电脑上开着的几个会话，输一次密码全部自动重连。
+
+后续（终审留下的小问题，不挡合并）：
+- [ ] 改密码时本机自己的 hub 连接也被断开一下（close_all 不区分本机）。
+- [ ] 中转路径的 `login_host` 不保存指纹、不清旧版存的密码。
+- [ ] 老版本 B 每 30 秒重试，A 的访问日志里会反复出现拒绝记录。
+- [ ] 会话正等对方上线（对方离线、hub 的 watch 在跑）时，A 的密码拒绝不会经 presence 报成离线+原因：presence 跳过有 watch 的主机，watch 只报在线（早于本分支）。
+- [ ] `kicked()` 没按登录代数把关：踢掉的消息若晚于用户输完密码才读到，会把主机又标成「需要密码」（实际几乎不会，再输一次即可）；可在流打开时记下代数传给 `kicked`。
+
 ## 安卓微信版实机检查（分支 `feat/android-wx`，规格 `docs/superpowers/specs/2026-11-30-rapp-android-wx-asr-design.md`）
 
 模拟器上下载、加载、取消、连按、没有「版本与升级」、不支持 dotprod 的提示都过了；模拟器的麦克风只给全零，识别出字要在真机上看。
@@ -2257,3 +2284,63 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] **Plan H Task 7 Step 2（官网下载与 README）**：更新 `website/releases.mjs`（匹配 `rapp-*-windows-x64-setup.exe`）、`website/app.js`（Windows x64 按钮与未签名三语提示）、`website/releases.test.mjs`（13/13 通过），以及 `README.md`、`README.zh-CN.md`（Windows 11 / Server 2022 x64 双模式安装、§7.7 五项代价、静默参数、§15.9 已知限制与 ConPTY 致谢）；未改动 `website/releases.json` 或发布。
 - [x] **修复 Windows 门禁残余测试失败**：`rust/testkit/tests/service.rs`（自动锁屏用例在 Windows 使用 `Resident::System` 对齐 §6.9）、`rust/wire/src/identity.rs`（`take_over_stale` 唯一序号与 Windows 重命名短暂重试）、`rust/testkit/tests/{forward,host_session}.rs`（适配 Windows 15.625ms 时钟粒度与调试模式量化耗时）、`gui/test/{phone/assistant,android_update,permissions_panel,local_section}_test.dart`（清理异步磁盘句柄、Windows `attrib +R/-R` 与并发回环等待）。
 - 验证：`cargo clippy --workspace --all-targets --exclude ... -- -D warnings` 0 警告；`cargo test --workspace --exclude ... --no-fail-fast` 148 套件 1,884 通过 / 0 失败（含全部 `boundary` 测试）；`flutter analyze` 0 问题；`flutter test` 4,805 通过 / 0 失败 / 51 跳过；`node --test website/releases.test.mjs` 13/13 通过；`flutter build windows --release` 构建 `rapp-gui.exe` 成功；`CRLF_COUNT=0`、`gui/lib/` 零 `Platform.isWindows`。
+
+## Ghostty 文本终端实机检查（分支 `feat/ghostty-term`，规格 `docs/superpowers/specs/2026-11-30-rapp-ghostty-term-design.md` §7）
+
+- [ ] 1. 「终端 app」里出现 Ghostty（装了 1.4 才有；1.3 不出现）。
+- [ ] 2. 选 Ghostty，新建：Ghostty 开一个窗口，主控台直接是它。
+- [ ] 3. ⌘T：在同一个 Ghostty 窗口开标签页。
+- [ ] 4. 「在被控端打开」：Ghostty 那个标签页到最前；窗口最小化时也能调回来。
+- [ ] 5. 第一次控制 Ghostty：Mac 上立刻弹授权，主控台提示去 Mac 上点；拒绝后提示去「系统设置 › 隐私与安全性 › 自动化」。
+- [ ] 6. 重启被控端后恢复：多个终端开成 Ghostty 标签页，没有重复。
+- [ ] 7. Terminal 照旧：新建、⌘T、front、授权都不变。
+- [ ] 8. 「在被控端打开」/新建 后 Ghostty 成为最前面的 app（后台调用 activate 时 macOS 可能不交焦点；2026-11-30 本机冒烟时从后台 serve 调，标签页切对了，但 Ghostty 的 `frontmost` 一直是 false）。
+- [ ] 9. Ghostty 没在跑时新建：只出现 rApp 的一个窗口，而且看得见（不是隐藏启动）；2026-11-30 本机锁屏时试过，系统报告另有一个无标题的 429×185 小窗口随 Ghostty 启动出现，看看它是什么、会不会留下。
+
+### Ghostty 后续
+
+- 本机「在被控端打开」授权/拒绝提示里写「终端」或「Ghostty」，没装 Ghostty 的 Mac 上可以只写「终端」。
+- 命令行 `rapp term restore` 不带 app，总是恢复到 Terminal（iTerm 一样，早就如此）。
+- 拒绝授权后 Ghostty 留在后台运行、没有窗口（无害）。
+- GHOSTTY_FRONT 不取消最小化（Terminal 的会）——实机 4 不过就补。
+- 如果实机 8 不过：开好后 `open -b com.mitchellh.ghostty` 把它带到最前（只在已有可见窗口时，免得多开一个）。
+
+## 文本终端双指滚动实机检查（分支 `feat/term-scroll`，规格 `docs/superpowers/specs/2026-11-30-rapp-term-scroll-design.md` §8）
+
+- [ ] 0. 第 0 步真机确认：Claude 经典界面 `/clear` 后 B 端历史是否错位，A 端 `hist` 前后的值（没做成实现前的探针，实现时直接按规格做了换代；如果错位还在，另找原因）。
+
+真机验收（Duo、iPad、安卓平板、Mac 触控板各一遍）
+- [ ] 1. shell 里 `seq 5000`，双指往上拖：跟手，松手有惯性，一路到 1 不撞空行；到顶显示「已到最早」。
+- [ ] 2. 看历史时另一个窗口不停输出（`while true; do date; sleep 0.2; done`）：视野里的字不动，提示条变成「有新输出」；点提示条回到最新。
+- [ ] 3. 看历史时单指按住拖选几行，复制，贴出来和屏幕上一致。
+- [ ] 4. Claude Code 经典界面跑几轮后 `/clear` 或改窗口大小，再往上滑：内容和 A 端 Terminal 窗口里一致，没有重复、错位。
+- [ ] 5. Codex（默认全屏）里双指上下拖：对话跟着滚。
+- [ ] 6. less 一个长文件：双指上下拖翻动；vim 里同样。
+- [ ] 7. Claude Code `tui: fullscreen`：双指能滚它的对话。
+- [ ] 8. 连旧版 A（0.15.83 之前的 rapp-term）：普通屏幕能滚，全屏不报错。
+
+### 双指滚动后续
+
+- Mac 触控板在全屏程序里：系统自己的惯性滚动加上 B 的惯性，可能滚两遍——实机 5–7 用触控板试一下。
+- 全屏程序里切选区拖到边上不再自动滚（以前全屏本来就不滚），断网冻结时不发滚轮。
+- 每次换代（3J/RIS）后，B 不在阅读时会马上预取最多 500 行。实机 0/4 项时留意 Claude 经典界面 `/clear` 之后 B 请求历史的频率；若很频繁，把换代后的首次预取做防抖，或等第一次上滑再取。
+- 快速甩过还没取到的行时会先看到空行，直到那一批到达，因为同一时刻只有一批在路上。若检查 1「不撞空行」不过，按甩动速度加宽预取窗口。
+
+## Linux 0.15.86 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.86](https://github.com/wizlijun/rapp/releases/tag/v0.15.86) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.75`–`0.15.86`（共享 `WorkerSessionPort` / `LinuxSessionHost` / `rapp-client-core` 会话库重构与 `dropTextures`、`host says:` 接管提示、LAN 首次启动、`rapp/2` 被控端密码登录与 `0600` `local/paired.json`、改密码断开与 `输入密码` 重连、`rapp-term` Unix/Windows 拆分与 Ghostty 远程授权文案、以及 23 crate 全工作区编译）：修复 Linux 宿主门禁回归——`rust/service/src/workers.rs` 中 `client_only_linux` 绕开 `prelogin_spawner`、`gui/lib/ui/main_state.dart` 补齐 `482f0df1` 遗漏的 Linux `caps.speechWorker` 目标平台守卫、`gui/lib/embed/linux_speech.dart` 惰性求值 `windowManager.isFocused`、`gui/lib/embed/linux_transfer.dart` 修复 Dart 3.14 `unawaited_return_in_try_block` 警告、`gui/analysis_options.yaml` 排除 `android/**`；扩充 `gui/test/embed/linux_session_host_test.dart` 与 `scripts/test-linux-bundle.py`（无条件验证 `rapp/2` 设备密码配对、轮换与 `login_host`，并兼容锁屏时桌面画面按设计不发的 `ScreenLocked(true)` 握手）；全工作区 23 crate `clippy -- -D warnings` 0 警告、`prelogin` 5/5、`device_password` 17/17、`host_session` 71/71、`service` 61/61、`flutter analyze --no-fatal-infos` 0 警告、Flutter 4,897 项测试全部通过。
+- [x] `v0.15.86`（源码 `f944ec01`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对/轮换与锁屏下 Hyprland QUIC 桌面 worker 握手）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.86` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01586-parity.md`。
+
+## 终端（GUI）改名、不锁屏并进桌面卡、按键图标缩小 实机检查（分支 `feat/term-gui-name-nolock`）
+
+- [ ] 1. 设备面板「终端」里，Terminal / iTerm2 / Ghostty 画面应用显示成「终端（GUI）」「iTerm2（GUI）」「Ghostty（GUI）」；文本终端入口仍是「终端」。
+- [ ] 2. 打开一个画面 Terminal：顶栏列表、总览卡片、「打开应用」菜单里都叫「终端（GUI）」；以前收进「常用」的也一样。
+- [ ] 3. 远端 Mac 的「常用」里有桌面（或桌面开着）：卡片中间一行里有「不锁屏」开关，卡片没变高。其他卡片、没有桌面卡的电脑都没有。
+- [ ] 4. 点「不锁屏」字或开关：切换，不会打开桌面；长按显示说明（Mac 多一句合盖）；鼠标悬停也显示。
+- [ ] 5. 不锁屏没保持住时，「不锁屏」三个字是警告色，长按显示「没能保持唤醒，正在重试」。
+- [ ] 6. 手机「设备」页：只有桌面卡片上有开关，设备标题下面不再有单独的卡片。
+- [ ] 7. 快捷区 ⏎ ↑ ↓ ← → 和 ⌫、Tab、PgUp 一样大小，不再显得偏大（iPhone、Mac、Android 各看一眼）。
+
+后续：
+- (a) 本机栏没有桌面卡，所以本机的「不锁屏」在本机总览里改不了了（折起的竖条上仍有「不锁屏开着」标记）；要在本机改，只能从别的设备的桌面卡片上改。用户要的话可以在本机设置页加一个开关。

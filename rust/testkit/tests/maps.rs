@@ -31,6 +31,7 @@ async fn a_and_b(first: u16, ports: Value) -> (TestService, TestService) {
     let (a, key) = sharing(ports).await;
     let b = start_on(first, &key).await;
     knows(&b, &a);
+    login(&a, b.home.path()).await;
     (a, b)
 }
 
@@ -207,6 +208,7 @@ async fn through_the_relay() {
     // Neither registers a LAN address and B has no hosts.json: B can only reach A through the relay.
     let a = a_on_relay(&rig, Some(vec![])).await;
     let b = a_on_relay(&rig, Some(vec![])).await;
+    login(&a, b.home.path()).await;
     let r = ipc(&a, json!({"cmd":"share","ports":[port]})).await;
     assert_eq!(r["ok"], true, "{r}");
     let local = row(&b, &a, port).await["local"].as_u64().expect("a local port") as u16;

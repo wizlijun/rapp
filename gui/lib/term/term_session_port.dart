@@ -268,6 +268,15 @@ class TermSessionPort extends SessionPort {
     t!.link!.sendLine(typeMsg(pane, text));
   }
 
+  /// Turns the wheel [lines] (positive: up) over cell ([x], [y]) of the pane being viewed, like [sendKeys]; a
+  /// device older than proto 3 has no `wheel` and gets nothing.
+  void wheel(Object sid, int x, int y, int lines) {
+    final t = _terms[sid];
+    final pane = t == null ? null : _target(t);
+    if (pane == null || lines == 0 || t!.v < 3) return;
+    t.link!.sendLine(wheelMsg(pane, x, y, lines));
+  }
+
   /// Only the keys the writing panel sends (macOS key codes); the modifiers are not used.
   @override
   void key(Object sid, int keyCode, int modifiers) {

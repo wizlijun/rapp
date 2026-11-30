@@ -256,6 +256,9 @@ class FakeTermSessionPort extends TermSessionPort {
   void sendKeys(Object sid, List<String> keys) => calls.add(('keys', {'sid': sid, 'keys': keys}));
   @override
   void type(Object sid, String text) => calls.add(('type', {'sid': sid, 'text': text}));
+  @override
+  void wheel(Object sid, int x, int y, int lines) =>
+      calls.add(('wheel', {'sid': sid, 'x': x, 'y': y, 'lines': lines}));
   /// When set, [paste] answers when it completes instead of with [pasteReply].
   Completer<String?>? pasteWait;
 

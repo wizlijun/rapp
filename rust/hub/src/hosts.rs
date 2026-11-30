@@ -1,6 +1,7 @@
 //! `hosts.json` (0600): `[{"id","name","password","lan":[...],"fp"?,"route"?}]`. Password in clear (D8); `""`
-//! for a host added over `rapp/2`. `fp` is the fingerprint of the host's device key, once seen. `route` is
-//! `"relay"` for a host the user forced onto the relay; absent (or anything else) is automatic.
+//! for a host added over `rapp/2`, and dropped once a host saved the old way is reached over `rapp/2`.
+//! `fp` is the fingerprint of the host's device key, once seen. `route` is `"relay"` for a host the user
+//! forced onto the relay; absent (or anything else) is automatic.
 
 use anyhow::Result;
 use rapp_wire::Fp;
@@ -109,6 +110,19 @@ impl Hosts {
         Ok(true)
     }
 
+    /// Drops the password of a saved host (one saved the old way, now reached over `rapp/2`); true when
+    /// that changed the file.
+    pub fn clear_password(&self, id: &str) -> Result<bool> {
+        let mut state = self.state.lock().unwrap();
+        let (path, list) = &mut *state;
+        match list.iter_mut().find(|h| h.id == id) {
+            Some(h) if !h.password.is_empty() => h.password.clear(),
+            _ => return Ok(false),
+        }
+        rapp_net::config::write_json(path, &*list)?;
+        Ok(true)
+    }
+
     /// Saves what system a saved host said it is; written only when it changed. False for a host not saved.
     pub fn set_os(&self, id: &str, os: &str) -> Result<bool> {
         let mut state = self.state.lock().unwrap();
@@ -189,6 +203,21 @@ mod tests {
         // A host without a password reads (`password` is written, not required).
         let h: Host = serde_json::from_str(r#"{"id":"2","name":"b"}"#).unwrap();
         assert_eq!((h.password.as_str(), h.fp), ("", None));
+    }
+
+    #[test]
+    fn clear_password_drops_only_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = Hosts::load(dir.path()).unwrap();
+        let fp: Fp = "ab".repeat(32).parse().unwrap();
+        let lan = vec!["192.168.1.5:22028".into()];
+        let saved = Host { lan, fp: Some(fp), route: Some("relay".into()), os: Some("macos".into()), ..host("a") };
+        hosts.upsert(saved.clone()).unwrap();
+        assert!(hosts.clear_password("1").unwrap());
+        let loaded = Hosts::load(dir.path()).unwrap().get("1").unwrap();
+        assert_eq!(loaded, Host { password: String::new(), ..saved });
+        assert!(!hosts.clear_password("1").unwrap(), "no password left to clear");
+        assert!(!hosts.clear_password("gone").unwrap());
     }
 
     #[test]

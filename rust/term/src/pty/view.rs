@@ -264,7 +264,8 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             In::View { pane: Some(p), .. }
             | In::Keys { pane: p, .. }
             | In::Type { pane: p, .. }
-            | In::History { pane: p, .. } => Some(p),
+            | In::History { pane: p, .. }
+            | In::Wheel { pane: p, .. } => Some(p),
             _ => None,
         };
         if target.is_some_and(|p| p != PANE) {
@@ -308,6 +309,14 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                 self.input(text.into_bytes()).await?;
             }
             In::Text { .. } => {}
+            In::Wheel { x, y, lines, .. } => {
+                // Not user input: no note_input, no fit hand-over.
+                let bytes = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).wheel(x, y, lines);
+                if !bytes.is_empty() && self.shared.input.send(bytes).is_err() {
+                    self.ended().await?;
+                    return Ok(false);
+                }
+            }
             In::History { before, lines, .. } => {
                 let rows = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).history(before, lines);
                 self.put(&history_msg(PANE, before, rows)).await?;
@@ -351,6 +360,7 @@ mod tests {
             seq_ms: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
+            term_program: None,
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };
@@ -429,6 +439,40 @@ mod tests {
         assert_eq!(c.next().await["error"], "unknown key: NoSuchKey");
         c.send(json!({"t":"type","pane":"%0","text":"é"})).await;
         assert_eq!(input.recv().await.unwrap(), "é".as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_wheel_goes_to_the_program_and_is_not_input() {
+        let (sh, mut input) = shared(20, 5);
+        let mut a = viewer(&sh);
+        a.next().await;
+        a.next().await;
+        a.send(json!({"t":"view","pane":"%0","cols":20,"rows":5,"fit":true})).await;
+        a.next().await;
+        let mut b = viewer(&sh);
+        b.next().await;
+        b.next().await;
+        b.send(json!({"t":"view","pane":"%0","cols":33,"rows":9,"fit":true})).await;
+        b.next().await;
+        settle().await;
+        sh.fit.lock().unwrap().take();
+        sh.emu.lock().unwrap().feed(b"\x1b[?1049h");
+        b.send(json!({"t":"wheel","pane":"%0","x":0,"y":0,"lines":2})).await;
+        assert_eq!(input.recv().await.unwrap(), b"\x1b[A\x1b[A");
+        settle().await;
+        assert_eq!(sh.input_at.load(Ordering::Relaxed), 0);
+        assert_eq!(sh.fit.lock().unwrap().take(), None);
+    }
+
+    #[tokio::test]
+    async fn a_wheel_for_another_pane_is_an_error() {
+        let (sh, mut input) = shared(20, 5);
+        let mut c = viewer(&sh);
+        c.open().await;
+        sh.emu.lock().unwrap().feed(b"\x1b[?1049h");
+        c.send(json!({"t":"wheel","pane":"%9","x":0,"y":0,"lines":2})).await;
+        assert_eq!(c.next().await["error"], "no such pane");
+        assert!(input.try_recv().is_err());
     }
 
     #[tokio::test]

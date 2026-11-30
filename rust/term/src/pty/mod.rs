@@ -72,6 +72,8 @@ pub struct Shared {
     pub dirty: watch::Sender<u64>,
     /// The holder's own window tty (`ttyname(0)`, read once at start); none when not a tty.
     pub tty: Option<String>,
+    /// The holder's `TERM_PROGRAM` (read once at start); none when unset or empty.
+    pub term_program: Option<String>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
     pub end: tokio::sync::Notify,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
@@ -134,6 +136,7 @@ impl Shared {
             cwd: fg.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
             shell: fg.probed.then_some(fg.shell),
             tty: self.tty.clone(),
+            term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
             reply: true,
         }

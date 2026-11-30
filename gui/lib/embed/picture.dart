@@ -231,6 +231,9 @@ class _PictureState extends State<Picture> implements TouchSink {
   @override
   void scroll(Offset centre, Offset delta) => _scroll(centre, panToRemote(delta));
 
+  @override
+  void scrollEnd(Offset velocity) {}
+
   /// T7: a second finger landed on the picture takes the keys.
   @override
   void twoDown(Offset centre) {

@@ -7,12 +7,13 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 /// The most text one paste may carry, in bytes.
 pub const MAX_PASTE: usize = 1_048_576;
 /// A slice of scrollback: `wrapped` holds indexes into `lines` (k: row k+1 continues row k); `size` is how many rows
-/// of scrollback the pane held when it was read.
+/// of scrollback the pane held when it was read, `hgen` the history generation then.
 #[derive(Debug, Default, PartialEq)]
 pub struct HistoryRows {
     pub lines: Vec<String>,
     pub wrapped: Vec<u32>,
     pub size: u32,
+    pub hgen: u32,
 }
 
 /// The most scrollback rows one `history` call reads.
@@ -53,7 +54,7 @@ pub async fn put<W: AsyncWrite + Unpin>(w: &mut W, m: &Out) -> std::io::Result<(
 /// (the peer asks again from `before` plus what it got). A row too long for a line on its own is shrunk like a
 /// screen row, so there is always at least one.
 pub fn history_msg(pane: &str, before: u32, rows: HistoryRows) -> Out {
-    let HistoryRows { mut lines, wrapped, size } = rows;
+    let HistoryRows { mut lines, wrapped, size, hgen } = rows;
     // Room for every index, so cutting rows never needs a second measure.
     let mut used = proto::encode(&Out::History {
         pane: pane.to_string(),
@@ -61,6 +62,7 @@ pub fn history_msg(pane: &str, before: u32, rows: HistoryRows) -> Out {
         lines: Vec::new(),
         wrapped: wrapped.clone(),
         hist: size,
+        hgen,
     })
     .len();
     let mut keep = lines.len();
@@ -75,13 +77,13 @@ pub fn history_msg(pane: &str, before: u32, rows: HistoryRows) -> Out {
     if keep > 0 && keep == lines.len() {
         let last = lines.pop().expect("there are rows");
         let lines = vec![proto::shrink_text(&last, proto::MAX_LINE - used)];
-        return Out::History { pane: pane.to_string(), before, lines, wrapped: Vec::new(), hist: size };
+        return Out::History { pane: pane.to_string(), before, lines, wrapped: Vec::new(), hist: size, hgen };
     }
     lines.drain(..keep);
     let n = lines.len() as u32;
     let keep = keep as u32;
     let wrapped = wrapped.into_iter().filter(|&k| k >= keep && k - keep < n).map(|k| k - keep).collect();
-    Out::History { pane: pane.to_string(), before, lines, wrapped, hist: size }
+    Out::History { pane: pane.to_string(), before, lines, wrapped, hist: size, hgen }
 }
 
 /// What reading one input line gave.
@@ -361,25 +363,27 @@ mod tests {
     fn history_is_cut_to_the_line_limit_keeping_the_rows_nearest_the_screen() {
         let rows: Vec<String> = (0..1000).map(|i| format!("{i:0>200}")).collect();
         let last = rows.len() as u32 - 1;
-        let m = history_msg("%1", 5, HistoryRows { lines: rows.clone(), wrapped: vec![0, 3, last - 1], size: 9000 });
+        let m = history_msg("%1", 5, HistoryRows { lines: rows.clone(), wrapped: vec![0, 3, last - 1], size: 9000, hgen: 4 });
         assert!(proto::encode(&m).len() <= proto::MAX_LINE);
-        let Out::History { pane, before, lines, wrapped, hist } = m else { panic!() };
+        let Out::History { pane, before, lines, wrapped, hist, hgen } = m else { panic!() };
         let cut = (rows.len() - lines.len()) as u32;
-        assert_eq!((wrapped, hist), (vec![last - 1 - cut], 9000));
+        assert_eq!((wrapped, hist, hgen), (vec![last - 1 - cut], 9000, 4));
         assert_eq!((pane.as_str(), before), ("%1", 5));
         assert!(!lines.is_empty() && lines.len() < rows.len());
         assert_eq!(lines[..], rows[rows.len() - lines.len()..]);
-        let two = HistoryRows { lines: vec!["a".into(), "b".into()], wrapped: vec![0], size: 2 };
+        let two = HistoryRows { lines: vec!["a".into(), "b".into()], wrapped: vec![0], size: 2, hgen: 4 };
         let small = history_msg("%1", 0, two);
-        assert!(matches!(small, Out::History { lines, wrapped, hist: 2, .. } if lines == ["a", "b"] && wrapped == [0]));
+        assert!(
+            matches!(small, Out::History { lines, wrapped, hist: 2, hgen: 4, .. } if lines == ["a", "b"] && wrapped == [0])
+        );
     }
 
     #[test]
     fn a_single_row_over_the_line_limit_is_stripped_then_cut() {
         let row = format!("\x1b[31m{}", "é".repeat(40_000));
-        let m = history_msg("%1", 0, HistoryRows { lines: vec!["before".into(), row], wrapped: vec![0], size: 2 });
+        let m = history_msg("%1", 0, HistoryRows { lines: vec!["before".into(), row], wrapped: vec![0], size: 2, hgen: 4 });
         assert!(proto::encode(&m).len() <= proto::MAX_LINE);
-        let Out::History { lines, .. } = m else { panic!() };
+        let Out::History { lines, hgen: 4, .. } = m else { panic!() };
         assert_eq!(lines.len(), 1);
         assert!(lines[0].len() > 60_000 && lines[0].chars().all(|c| c == 'é'), "{}", lines[0].len());
     }

@@ -5,6 +5,7 @@ import 'package:rapp/term/term_wire.dart';
 TermScreen scr(List<String> rows,
         {int rev = 1,
         int? hist,
+        int? hgen,
         int? limit,
         bool full = true,
         bool more = false,
@@ -25,6 +26,7 @@ TermScreen scr(List<String> rows,
       more: more,
       lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])],
       hist: hist,
+      hgen: hgen,
       limit: limit,
       wrapped: wrapped,
     );
@@ -33,6 +35,7 @@ TermScreen scrRows(Map<int, String> lines,
         {required int rows,
         int rev = 1,
         int? hist,
+        int? hgen,
         int? limit,
         bool full = false,
         bool more = false,
@@ -51,6 +54,7 @@ TermScreen scrRows(Map<int, String> lines,
       more: more,
       lines: [for (final e in lines.entries) (e.key, e.value)],
       hist: hist,
+      hgen: hgen,
       limit: limit,
     );
 
@@ -87,9 +91,11 @@ void main() {
     final m = TermModel()..expect('%1');
     m.apply(scr(['1', '2', '3'], rev: 1, hist: 10, limit: 2000));
     m.scrollBy(5);
+    final above = m.lineAt(-1);
     m.apply(scr(['2', '3', '4'], rev: 2, hist: 11, limit: 2000));
-    expect((m.offset, m.newOutput), (6.0, true));
-    expect(m.lineAt(-1)?.text, '1'); // 移进历史的那一行从旧屏来
+    expect((m.offset, m.newOutput), (5.0, true));
+    expect(m.lineAt(0)?.text, '1'); // 快照没换
+    expect(m.lineAt(-1), above);
   });
   test('at the bottom new output neither scrolls nor flags', () {
     final m = TermModel()..expect('%1');
@@ -103,10 +109,14 @@ void main() {
     m.onShift = shifts.add;
     m.apply(scr(['a', 'b', 'c', 'd'], rev: 1, hist: 2000, limit: 2000));
     m.scrollBy(10);
+    final above = [m.lineAt(-2), m.lineAt(-1)];
     m.apply(scr(['c', 'd', 'e', 'f'], rev: 2, hist: 2000, limit: 2000));
     // Split: a record holding a List compares the list by identity.
+    expect(shifts, isEmpty); // 看历史期间不调
+    expect(m.offset, 10.0);
+    expect([m.lineAt(-2), m.lineAt(-1)], above);
+    m.toBottom();
     expect(shifts, [2]);
-    expect(m.offset, 12.0);
     expect([m.lineAt(-2)?.text, m.lineAt(-1)?.text], ['a', 'b']);
   });
   test('a full history with no overlap does not shift', () {
@@ -246,10 +256,8 @@ void main() {
     final shifts = <int>[];
     m.onShift = shifts.add;
     m.apply(scr(['a', 'b', 'c', 'd'], rev: 1, hist: 1998, limit: 2000));
-    m.scrollBy(5);
     m.apply(scr(['d', 'e', 'f', 'g'], rev: 2, hist: 2000, limit: 2000));
     expect(shifts, [3]);
-    expect(m.offset, 8.0);
     expect([m.lineAt(-3)?.text, m.lineAt(-2)?.text, m.lineAt(-1)?.text], ['a', 'b', 'c']);
   });
   test('an old device without hist shifts by the overlap', () {
@@ -257,10 +265,8 @@ void main() {
     final shifts = <int>[];
     m.onShift = shifts.add;
     m.apply(scr(['a', 'b', 'c'], rev: 1));
-    m.scrollBy(1);
     m.apply(scr(['b', 'c', 'd'], rev: 2));
     expect(shifts, [1]);
-    expect(m.offset, 2.0);
     expect(m.lineAt(-1)?.text, 'a');
   });
   test('switching panes clears history and the view', () {
@@ -291,5 +297,227 @@ void main() {
     expect((m.offset, m.newOutput), (2.5, true));
     m.toBottom();
     expect((m.offset, m.newOutput), (0.0, false));
+  });
+
+  test('a new generation drops the cached history', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.wantHistory();
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNotNull);
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    expect(m.lineAt(-1), isNull);
+    expect(m.historyTop, isFalse);
+    expect(m.hgen, 1);
+    m.offset = 1;
+    expect(m.wantHistory()?.before, 0);
+  });
+
+  test('a reply of an old generation is dropped and the next batch is asked for', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.offset = 1;
+    expect(m.wantHistory(), isNotNull);
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNull);
+    expect(m.wantHistory(), isNotNull);
+  });
+
+  test('an old generation reply is dropped even when nothing marked it for dropping', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0));
+    m.offset = 1;
+    expect(m.wantHistory(), isNotNull);
+    // A resize of the same pane gives up the request in flight (no drop mark is left).
+    m.expect('%1');
+    m.apply(scr(['a', 'b'], rev: 2, hist: 10, hgen: 1));
+    final max = m.scrollMax;
+    m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['c', 'b', 'a'], hist: 10, hgen: 0));
+    expect(m.lineAt(-1), isNull);
+    expect(m.scrollMax, max);
+    expect(m.wantHistory(), isNotNull);
+  });
+
+  test('switching pane forgets the generation', () {
+    final m = TermModel()..expect('%1');
+    m.apply(scr(['a'], rev: 1, hist: 1, hgen: 4));
+    expect(m.hgen, 4);
+    m.expect('%2');
+    expect(m.hgen, isNull);
+  });
+
+  group('reading view', () {
+    List<String> hl(int n, [String p = 'h']) => [for (var i = n; i >= 1; i--) '$p$i']; // oldest first
+
+    test('scrolling up from the bottom freezes the screen rows', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 10, limit: 2000));
+      expect(m.reading, isFalse);
+      m.scrollBy(2);
+      expect(m.reading, isTrue);
+      m.apply(scr(['x', 'y', 'z'], rev: 2, hist: 10, limit: 2000));
+      expect([for (var y = 0; y < 3; y++) m.lineAt(y)?.text], ['a', 'b', 'c']);
+      expect(m.screen.map((l) => l.text), ['x', 'y', 'z']);
+      expect(m.newOutput, isTrue);
+    });
+
+    test('reading history rows are offset by the shift since entering', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 10, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(3), hist: 10));
+      m.scrollBy(1);
+      final above = m.lineAt(-1);
+      expect(above?.text, 'h1');
+      m.apply(scr(['c', 'd', 'e'], rev: 2, hist: 12, limit: 2000)); // d = 2
+      expect(m.lineAt(-1), same(above));
+      expect([m.lineAt(-2)?.text, m.lineAt(-3)?.text, m.lineAt(-4)], ['h2', 'h3', null]);
+      // Reading index 3 is the first unknown one: asked for at 3 + 2.
+      expect(m.wantHistory()?.before, 5);
+    });
+
+    test('an unknown line in view is asked for at its model index', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 20, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(3), hist: 20)); // indices 0..2
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 4, lines: hl(2, 'g'), hist: 20)); // 4..5; 3 unknown
+      m.scrollBy(5); // reading indices 2..4 in view
+      m.apply(scr(['c', 'd', 'e'], rev: 2, hist: 22, limit: 2000)); // d = 2
+      expect(m.lineAt(-4), isNull); // reading index 3
+      expect(m.wantHistory(), (before: 3 + 2, lines: 1));
+    });
+
+    test('prefetch counts the shift since entering', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 20, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(6), hist: 20));
+      m.scrollBy(1);
+      m.apply(scr(['c', 'd', 'e'], rev: 2, hist: 22, limit: 2000)); // d = 2: 8 cached, 8 < 1 + 2 + 2 * 3
+      expect(m.wantHistory(), (before: 8, lines: 500));
+    });
+
+    test('back at the bottom shows the latest', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c'], rev: 1, hist: 10, limit: 2000));
+      m.scrollBy(3);
+      m.apply(scr(['b', 'c', 'd'], rev: 2, hist: 11, limit: 2000));
+      expect(m.newOutput, isTrue);
+      m.scrollBy(-m.offset);
+      expect(m.reading, isFalse);
+      expect(m.lineAt(0)?.text, 'b');
+      expect(m.lineAt(-1)?.text, 'a');
+      expect(m.newOutput, isFalse);
+    });
+
+    test('a resize ends reading', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b'], rev: 1, hist: 10, limit: 2000));
+      m.scrollBy(3);
+      m.apply(scr(['a', 'b'], rev: 2, hist: 10, limit: 2000, cols: 60));
+      expect(m.reading, isFalse);
+      expect(m.offset, 0.0);
+    });
+
+    test('scrolling up before any screen does not freeze an empty one', () {
+      final m = TermModel()..expect('%1');
+      m.scrollBy(1);
+      m.apply(scr(['a', 'b'], rev: 1, hist: 10, limit: 2000));
+      expect(m.reading, isFalse);
+      expect((m.offset, m.lineAt(0)?.text), (0.0, 'a'));
+    });
+
+    test('the alternate screen ends reading', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b'], rev: 1, hist: 10, limit: 2000));
+      m.scrollBy(3);
+      m.apply(scr(['v', 'i'], rev: 2, hist: 10, limit: 2000, alt: true));
+      expect(m.reading, isFalse);
+      expect(m.offset, 0.0);
+      expect(m.lineAt(0)?.text, 'v');
+    });
+
+    test('a new generation while reading keeps the cached rows and stops at them', () {
+      final m = TermModel()..expect('%1');
+      final shifts = <int>[];
+      m.onShift = shifts.add;
+      m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(5), hist: 10, hgen: 0));
+      m.scrollBy(3);
+      m.apply(scr(['n', 'e'], rev: 2, hist: 0, hgen: 1, limit: 2000));
+      expect(m.reading, isTrue);
+      expect([for (var y = -1; y >= -5; y--) m.lineAt(y)?.text], ['h1', 'h2', 'h3', 'h4', 'h5']);
+      expect(m.scrollMax, 5);
+      m.scrollBy(100);
+      expect(m.offset, 5.0);
+      expect(m.atEarliest, isTrue);
+      expect(m.wantHistory(), isNull); // 新代的屏幕不在视野里
+      m.toBottom();
+      expect(m.reading, isFalse);
+      expect(m.lineAt(-1), isNull); // 旧代缓存丢了
+      expect(m.lineAt(0)?.text, 'n');
+      expect(shifts, isEmpty);
+    });
+
+    test('a new generation while reading stops at the first row not fetched', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b'], rev: 1, hist: 10, hgen: 0, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(2), hist: 10, hgen: 0));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 3, lines: hl(2, 'g'), hist: 10, hgen: 0)); // index 2 unknown
+      m.scrollBy(1);
+      m.apply(scr(['n', 'e'], rev: 2, hist: 0, hgen: 1, limit: 2000));
+      expect(m.scrollMax, 2);
+    });
+
+    test('reading at a full history clamps to what is left', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['a', 'b', 'c', 'd'], rev: 1, hist: 20, limit: 20));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(20), hist: 20));
+      m.scrollBy(20);
+      final top = m.lineAt(-17);
+      m.apply(scr(['d', 'e', 'f', 'g'], rev: 2, hist: 20, limit: 20)); // d = 3 by the overlap
+      expect(m.scrollMax, 17);
+      expect(m.offset, 17.0);
+      expect(m.lineAt(-17), same(top));
+      expect(m.atEarliest, isTrue);
+    });
+
+    test('prefetch asks a screen ahead', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr([for (var i = 0; i < 10; i++) 's$i'], rev: 1, hist: 2000, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(25), hist: 2000));
+      m.scrollBy(10);
+      expect(m.wantHistory()?.before, 25);
+    });
+
+    test('atEarliest is false at the bottom and before the top is known', () {
+      final m = TermModel()..expect('%1');
+      m.apply(scr(['s'], rev: 1, hist: 2, limit: 2000));
+      m.wantHistory();
+      m.applyHistory(const TermHistory(pane: '%1', before: 0, lines: ['b', 'a'], hist: 2));
+      expect(m.atEarliest, isFalse); // 在最新
+      final o = TermModel()..expect('%1');
+      o.apply(scr(['s'], rev: 1)); // 老设备，顶还不知道
+      o.scrollBy(5);
+      expect(o.offset, 1.0);
+      expect(o.atEarliest, isFalse);
+      m.scrollBy(5);
+      expect(m.atEarliest, isTrue);
+      final k = TermModel()..expect('%1');
+      k.apply(scr(['s'], rev: 1, hist: 5, limit: 2000));
+      k.wantHistory();
+      k.applyHistory(TermHistory(pane: '%1', before: 0, lines: hl(3), hist: 5));
+      k.scrollBy(5);
+      expect(k.offset, 5.0);
+      expect(k.atEarliest, isFalse); // hist 已知，顶上那行还没取到
+    });
   });
 }

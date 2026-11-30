@@ -51,6 +51,7 @@ async fn a_and_b(a_port: u16) -> (TestService, TestService, rapp_wire::Key) {
     assert_eq!(r["ok"], true, "{r}");
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, b.home.path()).await;
     (a, b, key)
 }
 
@@ -119,6 +120,7 @@ async fn set_service_says_the_reply() {
     let h = hub_trusting(&key);
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(h.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, h.path()).await;
     let mut hub = Hub::start(h.path(), a.bins.path());
     // The host has no saved fingerprint yet: the hub says the one it learns first.
     let (_, r) = hub.call_learning_fp(json!({"cmd":"set_service","id":a.id,"name":"state","on":true}), &a.id).await;

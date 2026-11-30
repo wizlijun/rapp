@@ -78,6 +78,47 @@ void main() {
     expect(find.text('已复制密码'), findsOneWidget);
   });
 
+  testWidgets('修改密码 says the connected devices are disconnected', (tester) async {
+    svc = FakeService('tok');
+    await pump(tester);
+    await tester.tap(find.byKey(const Key('edit-password')));
+    await tester.pumpAndSettle();
+    expect(find.text('改了以后，连着这台电脑的设备都会断开，要输新密码才能再连。'), findsOneWidget);
+  });
+
+  testWidgets('a password saved without clearing the list is not reported as a failure', (tester) async {
+    svc = FakeService('tok')
+      ..replies['set_password'] = {
+        'ok': false,
+        'error': 'password saved, but the list of logged-in devices could not be cleared on disk',
+      };
+    await pump(tester);
+    await tester.tap(find.byKey(const Key('edit-password')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, '新密码'), 'newpw123');
+    await tester.tap(find.text('保存'));
+    await tester.runAsync(() => until(() => svc.received.any((c) => c['cmd'] == 'set_password')));
+    // The reply, then the status read that follows it.
+    for (var i = 0; i < 20 && find.text('新密码已生效，但已登录设备的记录没清掉').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.text('新密码已生效，但已登录设备的记录没清掉'), findsOneWidget);
+    expect(find.textContaining('失败'), findsNothing);
+  });
+
+  testWidgets('an unreadable logged-in list shows a warning under 密码', (tester) async {
+    svc = FakeService('tok')..extraStatus = {'paired_unreadable': true};
+    await pump(tester);
+    expect(find.text('已登录设备的记录读不出来，暂时只凭密钥放行'), findsOneWidget);
+  });
+
+  testWidgets('a readable logged-in list shows no warning', (tester) async {
+    svc = FakeService('tok');
+    await pump(tester);
+    expect(find.text('已登录设备的记录读不出来，暂时只凭密钥放行'), findsNothing);
+  });
+
   testWidgets('the bare ID has a copy button', (tester) async {
     svc = FakeService('tok');
     await pump(tester);

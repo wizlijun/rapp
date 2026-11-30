@@ -112,7 +112,7 @@ enum NeedKind { session, device, terminal, app, resource }
 /// item). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
-      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord});
+      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord, this.password = false});
   final String reconnectWord;
   final String? device, title;
 
@@ -121,6 +121,10 @@ class NeedItem {
 
   /// Why it cannot be followed (设备离线 / 已断开); null when it can. A grey row is counted but does nothing.
   final String? greyWord;
+
+  /// A device need whose device turned this one away for its password, or a session need that dropped for it:
+  /// 「输入密码」 follows it.
+  final bool password;
   final NeedKind kind;
   final String target;
   final String text;
@@ -238,7 +242,11 @@ class MainState extends ChangeNotifier {
             (!caps.speechReady
                 ? null
                 : caps.speechWorker
-                    ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                    // Ask the target platform here too: a test on a Linux host targets Android
+                    // by default and must not instantiate LinuxSpeechChannel / windowManager.
+                    ? (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows
+                        ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                        : null)
                     // The system recogniser's channel exists only in the iOS/macOS runner (Android's
                     // voice is handed in). Ask the target platform, as before caps: a test on a Mac
                     // host targets Android and has no binding for the channel's handler.
@@ -1837,11 +1845,11 @@ class MainState extends ChangeNotifier {
       for (final r in _records.values)
         if (r.phase == Phase.disconnected)
           NeedItem(NeedKind.session, r.key, '${r.appName} @ ${deviceName(r.id)} 已断开：${disconnectWord(r.reason)}', r.seq,
-              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}')),
+              reconnectWord: reconnectLabel(r.reason), at: _firstSeen('sess\n${r.key}'), password: needsPassword(r.reason)),
       for (final h in hub?.hosts ?? const <HubHost>[])
         if (_seenOnline.contains(h.id) && _offlineSince.containsKey(h.id))
-          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} 离线', _offlineSince[h.id]!,
-              at: _firstSeen('dev\n${h.id}')),
+          NeedItem(NeedKind.device, h.id, '${deviceName(h.id)} ${_wantsPassword(h.id) ? '需要密码' : '离线'}',
+              _offlineSince[h.id]!, at: _firstSeen('dev\n${h.id}'), password: _wantsPassword(h.id)),
       // A device that dropped keeps its last list; its terminals cannot be opened, so they are not asks.
       for (final e in hub?.termLists.entries ?? const <MapEntry<String, TermList>>[])
         if (!_offlineSince.containsKey(e.key))
@@ -1892,6 +1900,9 @@ class MainState extends ChangeNotifier {
 
   int get needCount => needs.length;
 
+  /// Offline because it wants its password (需要密码 / 密码不对 / 对方改了密码).
+  bool _wantsPassword(String id) => needsPassword(probes[id]?.error);
+
   /// The result of a probe or a presence event, for the lamp and the needs.
   void _setOnline(String id, bool online, {AppList? apps, String? error}) {
     final old = probes[id];
@@ -1936,7 +1947,7 @@ class MainState extends ChangeNotifier {
   /// What [app] on [device] is called wherever it is listed: its label's title, else [fallback] (spec §7.6).
   String titleOf(String device, String app, String fallback) {
     final t = labelFor(device, app)?.title;
-    return t == null || t.isEmpty ? fallback : t;
+    return t == null || t.isEmpty ? guiAppName(app, fallback) : t;
   }
 
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.
@@ -3946,7 +3957,16 @@ class MainState extends ChangeNotifier {
 
   /// The host refused a new terminal because macOS is asking there whether rApp may control Terminal.
   @visibleForTesting
-  static bool isConsentAsk(String message) => message.contains('whether rApp may control Terminal');
+  static bool isConsentAsk(String message) => message.contains('whether rApp may control ');
+
+  /// The app a host's consent message names (the word after "may control " or "allow rApp to control "), as the
+  /// user sees it: 终端 for Terminal. Null when it names none.
+  @visibleForTesting
+  static String? consentApp(String message) {
+    final m = RegExp(r'(?:whether rApp may control |allow rApp to control |rApp may not control )([^\s:]+)').firstMatch(message);
+    final app = m?.group(1);
+    return app == 'Terminal' ? '终端' : app;
+  }
 
   /// Whether the failed terminal open [e] is macOS asking on the host (the wait card keeps that up longer).
   /// [e] is from this machine's service when the open or front ran here.
@@ -3990,10 +4010,13 @@ class MainState extends ChangeNotifier {
         StateError(:final message) => message,
         // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
         HubException(:final message) when isConsentAsk(message) =>
-          '被控 Mac 上弹出了授权框「“rApp”想要控制“终端”」：请在那台 Mac 上点「允许」（可能连着两个），点完再新建',
-        // The host's Terminal tab script was cut off and no window came: most likely macOS asking for permission.
-        HubException(:final message) when message.contains('allow rApp to control Terminal') =>
-          '被控 Mac 上的「终端」没有回应：请在那台 Mac 上看看是否弹出了「允许 rApp 控制“终端”」，点「好」后再新建',
+          '被控 Mac 上弹出了授权框「“rApp”想要控制“${consentApp(message)}”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
+        // The host's tab script was cut off and no window came: most likely macOS asking for permission.
+        HubException(:final message) when message.contains('allow rApp to control ') =>
+          '被控 Mac 上的「${consentApp(message)}」没有回应：请在那台 Mac 上看看是否弹出了「允许 rApp 控制“${consentApp(message)}”」，点「好」后再新建',
+        // macOS refused rApp control of the app.
+        HubException(:final message) when message.contains('rApp may not control ') =>
+          '被控 Mac 不允许 rApp 控制「${consentApp(message)}」：到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
         HubException(:final message) => message,
         TimeoutException() => '新建终端没有回应，请稍后再试',
         _ => '$e',
@@ -4002,17 +4025,23 @@ class MainState extends ChangeNotifier {
   // ---- this machine's text terminals (the 本机 column's 终端 card) ----
 
   /// The local consent prompt is on this screen: the words say what to click, not where.
-  static const localConsentWords = 'macOS 弹出了授权框「“rApp”想要控制“终端”」：点「允许」（可能连着两个），点完再试一次';
+  static String localConsentWords(String message) =>
+      'macOS 弹出了授权框「“rApp”想要控制“${consentApp(message) ?? '终端”或“Ghostty'}”」：点「允许」${_twoPrompts(message)}，点完再试一次';
+
+  /// Terminal needs two prompts (Terminal and System Events), the other apps one.
+  static String _twoPrompts(String message) => consentApp(message) == '终端' ? '（可能连着两个）' : '';
 
   /// What the hint says when a 新建 or a front of this machine's terminal failed with [e].
   static String localTermWords(Object e) => switch (e) {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
-          '没有控制「终端」的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」',
-        ServiceException() when consentError(e) => localConsentWords,
+          '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+        ServiceException(:final message) when consentError(e) => localConsentWords(message),
         // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
-        ServiceException(:final message) when message.contains('allow rApp to control Terminal') =>
-          '「终端」没有回应：看看是否弹出了授权框「“rApp”想要控制“终端”」，点「允许」后再新建',
+        ServiceException(:final message) when message.contains('allow rApp to control ') =>
+          '「${consentApp(message)}」没有回应：看看是否弹出了授权框「“rApp”想要控制“${consentApp(message)}”」，点「允许」后再新建',
+        ServiceException(:final message) when message.contains('rApp may not control ') =>
+          '不允许 rApp 控制「${consentApp(message)}」：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
         ServiceException(:final message) => message,
         _ => newTermWords(e),
       };
@@ -4881,6 +4910,18 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     notifyListeners();
+  }
+
+  /// 「输入密码」 for [id]: logs in with [password], reconnects every session on it that dropped for its password
+  /// (whichever 「输入密码」 was tapped), then reads the device again as 「查看」 does. A refusal is thrown for the
+  /// dialog to show.
+  Future<void> loginDevice(String id, String password) async {
+    if (!hubUsable) throw HubException(hubProblem ?? 'rapp-hub exited');
+    await hub!.loginHost(id, password);
+    for (final r in _records.values.toList()) {
+      if (r.id == id && r.phase == Phase.disconnected && needsPassword(r.reason)) unawaited(reconnect(r.key));
+    }
+    await probe(id);
   }
 
   /// Loads the saved devices from the hub, then probes each one.

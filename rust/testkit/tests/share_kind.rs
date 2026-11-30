@@ -17,6 +17,7 @@ async fn another_device_sees_the_kind() {
     assert_eq!(r["ok"], true, "{r}");
     let hosts = json!([{"id": a.id, "name": "a", "lan": [a_addr(&a.svc).to_string()]}]);
     std::fs::write(home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    login(&a, home.path()).await;
 
     let r = ipc_once(&svc, home.path(), json!({"cmd":"hosts"})).await;
     let shares = r["hosts"][0]["shares"].as_array().unwrap_or_else(|| panic!("{r}"));
