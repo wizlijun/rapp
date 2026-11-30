@@ -68,7 +68,7 @@
     - 有密钥证明、密码不对 → 回 `bad password`。
     - 都对 → `paired.add`，放行。
 - 错误回复用现有的 `{"ok":false,"error":…}` 形状，写出后关流，和 `not trusted` 一样。
-- 访问日志：`trust` 事件的 `result` 增加 `password_required` / `bad_password` / `logged_in`（替代新设备的 `paired`）。不记录密码。
+- 访问日志：密码被拒记成 `trust` 事件 `result:"refused"`，原因放在 `reason`（`password required` / `bad password`）；密码登录成功记 `result:"logged_in"`（替代新设备的 `paired`），已登录过的设备再来记 `known`。连续输错被锁记 `password_locked`。不记录密码。
 
 ### 5.2 防猜密码
 
