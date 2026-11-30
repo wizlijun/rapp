@@ -153,8 +153,8 @@ try {
     Check 'winpkg::REQUIRED files present' {
         $required = @(
             'rapp-gui.exe', 'rapp-svc.exe', 'rapp-service.exe', 'rapp-hub.exe',
-            'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-cli.exe',
-            'conpty.dll', 'OpenConsole.exe', 'VERSION'
+            'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-center.exe',
+            'rapp-cli.exe', 'conpty.dll', 'OpenConsole.exe', 'VERSION'
         )
         foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $unpackDir $name))) {
@@ -198,7 +198,7 @@ try {
         $filesSha = Join-Path $unpackDir 'FILES.sha256'
         if (-not (Test-Path -LiteralPath $filesSha)) { throw 'missing FILES.sha256' }
         $lines = Get-Content -LiteralPath $filesSha | Where-Object { $_.Trim() -ne '' }
-        if ($lines.Count -lt 11) { throw 'FILES.sha256 has too few entries' }
+        if ($lines.Count -lt 12) { throw 'FILES.sha256 has too few entries' }
         foreach ($l in $lines) {
             if ($l -notmatch '^([0-9a-f]{64})\s+\*?(.+)$') { throw "bad line: $l" }
             $want = $Matches[1].ToLowerInvariant()
