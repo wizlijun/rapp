@@ -1,10 +1,10 @@
 import AVFoundation
 
-/// One speech recogniser behind the `rapp/speech` channel (wx offline ASR design §5.3). Exactly one engine is
-/// compiled in, chosen by `RAPP_SPEECH` (gui/Speech.xcconfig): `apple` builds SpeechEngineApple.swift, `wx`
-/// builds SpeechEngineWx.swift; each defines `makeSpeechEngine()`. SpeechPlugin owns the channel, the
-/// microphone, levels, interruptions, timing and a recording's life; it knows no engine by name.
-/// Everything here runs on the main thread unless said otherwise.
+/// One speech recogniser behind the `rapp/speech` channel (wx offline ASR design §5.3). `RAPP_SPEECH`
+/// (gui/Speech.xcconfig) picks what is compiled in: `wx`, the default, builds SpeechEngineAuto (WeChat's offline
+/// model once downloaded, the system's recognisers until then; official design 2026-12-01); `apple` builds
+/// SpeechEngineApple alone. SpeechPlugin owns the channel, the microphone, levels, interruptions, timing and a
+/// recording's life; it knows no engine by name. Everything here runs on the main thread unless said otherwise.
 protocol SpeechEngine: AnyObject {
   /// The plugin, set right after the engine is made.
   var plugin: SpeechPlugin? { get set }
@@ -20,6 +20,8 @@ protocol SpeechEngine: AnyObject {
 
   /// Dart asked `engine` and gave the data directory's `local` folder: a chance to get ready before the first press.
   func prepare(localDir: String?)
+  /// A press began, before permissions are looked at: `access`, `askAccess` and `start` that follow belong to it.
+  func pressed()
   /// This engine's own permissions; the microphone's are the plugin's.
   func access() -> SpeechAccess
   /// Asks for this engine's undecided permissions, then calls `then` on the main thread.
@@ -32,6 +34,18 @@ protocol SpeechEngine: AnyObject {
 }
 
 enum SpeechAccess { case granted, denied, ask }
+
+extension SpeechEngine {
+  func pressed() {}
+}
+
+func makeSpeechEngine() -> SpeechEngine {
+  #if RAPP_SPEECH_WX
+  SpeechEngineAuto()
+  #else
+  SpeechEngineApple()
+  #endif
+}
 
 /// One recording: how to end its recogniser, and what Dart has seen of it. Main thread only.
 final class SpeechRun {
