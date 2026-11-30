@@ -365,10 +365,13 @@ impl Updater {
                 let _ = std::fs::remove_dir_all(self.cache_dir.join(version));
             }
             Err((e, code)) => {
-                if code.is_some() {
-                    self.st().ready = None;
-                    let _ = std::fs::remove_dir_all(self.cache_dir.join(version));
-                }
+                // A failed swap may have moved the unpacked app or `previous/`: neither the ready
+                // version nor the cached previous version can be trusted. Fetch again to retry.
+                let mut st = self.st();
+                st.ready = None;
+                st.previous = None;
+                drop(st);
+                let _ = std::fs::remove_dir_all(self.cache_dir.join(version));
                 self.fail(version, e, *code);
             }
         }
@@ -418,7 +421,9 @@ impl Updater {
                 .and_then(|()| install(self.r(), &prev, &self.app, &prev_dir))
         };
         if r.is_err() {
-            self.st().busy = false;
+            let mut st = self.st();
+            st.busy = false;
+            st.previous = None; // read `previous/` again: a failed swap may have touched it
         } else {
             let mut st = self.st();
             st.ready = None;
@@ -627,5 +632,59 @@ mod tests {
         .unwrap();
         assert!(secure_cache(&support, me()).is_err());
         assert!(!support.join("cache/update").exists());
+    }
+
+    /// An updater whose swap fails part-way (the first rename), with a version ready and the
+    /// previous version cached.
+    fn failing_swap(rollback: bool) -> (tempfile::TempDir, Updater) {
+        use rapp_update::fake::FakeRunner;
+        use rapp_update::runner::{Out, CODESIGN, PLUTIL};
+        let (d, support, _) = support_and_target();
+        let app = d.path().join("Applications/rapp.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        let new_app = d.path().join("new/rapp.app");
+        std::fs::create_dir_all(new_app.join("Contents")).unwrap();
+        if rollback {
+            std::fs::create_dir_all(support.join("previous/rapp.backup/Contents")).unwrap();
+        }
+        let r = FakeRunner::new()
+            .on(CODESIGN, |a| {
+                if a[0] == "--verify" {
+                    return Out::ok("");
+                }
+                Out { code: 0, stdout: String::new(), stderr: "designated => dr\n".into() }
+            })
+            .on(PLUTIL, |_| Out::ok("1.2.3\n"))
+            .rename_fails(1, std::io::Error::other("boom"));
+        let up = Updater::new(app, support, me(), Arc::new(r));
+        {
+            let mut st = up.st();
+            st.ready = Some(("1.2.3".into(), new_app));
+            st.previous = Some(Some("0.0.1".into()));
+        }
+        (d, up)
+    }
+
+    #[test]
+    fn failed_apply_drops_ready_and_previous() {
+        let (_d, up) = failing_swap(false);
+        let e = up.apply("1.2.3").unwrap_err().error.unwrap_or_default();
+        assert!(e.contains("搬不动"), "failed before the swap: {e}");
+        let st = up.st();
+        assert!(st.ready.is_none(), "the half-swapped version stayed ready");
+        assert!(st.previous.is_none(), "the cached previous version survived a failed swap");
+        assert!(!st.busy);
+        assert!(up.app.is_dir());
+    }
+
+    #[test]
+    fn failed_rollback_drops_previous() {
+        let (_d, up) = failing_swap(true);
+        let e = up.rollback().unwrap_err().error.unwrap_or_default();
+        assert!(e.contains("搬不动"), "failed before the swap: {e}");
+        let st = up.st();
+        assert!(st.previous.is_none(), "the cached previous version survived a failed swap");
+        assert!(!st.busy);
+        assert!(up.app.is_dir());
     }
 }
