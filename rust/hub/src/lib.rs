@@ -296,6 +296,7 @@ impl Hub {
         self.links.lock().unwrap().clear();
         self.probe_halt.lock().unwrap().clear();
         self.refusals.lock().unwrap().clear();
+        self.rechecked.lock().unwrap().clear();
         self.relay_seen.lock().unwrap().clear();
         self.relay_lan.lock().unwrap().clear();
         self.schedule.lock().unwrap().clear();
@@ -368,6 +369,7 @@ impl Hub {
                 self.hosts.remove(id)?;
                 self.forget(id);
                 self.refusals.lock().unwrap().forget(id);
+                self.rechecked.lock().unwrap().remove(id);
                 // Its LAN tries go too, even one held after a failed move (`forget` keeps those).
                 self.schedule.lock().unwrap().remove(id);
                 self.poke_ports();

@@ -873,9 +873,10 @@ impl Hub {
                 }
             }
         }
-        self.probe_halt.lock().unwrap().remove(id);
-        // Hellos sent before this one no longer count: their refusal cannot come back.
+        // Hellos sent before this one no longer count: their refusal cannot come back. Bumped before
+        // `probe_halt` is lifted, so a probe in between cannot halt the host again with an old answer.
         self.refusals.lock().unwrap().logged_in(id);
+        self.probe_halt.lock().unwrap().remove(id);
         self.uncache(id);
         // Presence says it is back now, not at its next round.
         self.presence_now(id);

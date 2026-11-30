@@ -76,7 +76,8 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
             _ = hub.presence_now.wake.notified() => Some(hub.presence_now.take()),
         };
         if hub.paused() {
-            // The resume starts a round, which reports every host.
+            // Dropped, hosts asked for out of the round included: the first round after the resume (at
+            // once where the resume starts one, else at the next tick) reports every host.
             continue;
         }
         let mut hosts = hub.hosts.all();
