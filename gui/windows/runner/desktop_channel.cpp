@@ -570,6 +570,10 @@ void DesktopChannel::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   const std::string& method = call.method_name();
+  if (method == "init") {
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
   if (method == "clipboard_read") {
     HandleClipboardRead(std::move(result));
     return;

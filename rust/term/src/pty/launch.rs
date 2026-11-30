@@ -388,7 +388,20 @@ pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> 
 }
 
 #[cfg(windows)]
+fn parse_win_hwnd(tty: &str) -> Option<usize> {
+    let hex = tty.strip_prefix("hwnd:0x").or_else(|| tty.strip_prefix("hwnd:0X"))?;
+    let val = usize::from_str_radix(hex, 16).ok()?;
+    (val != 0).then_some(val)
+}
+
+#[cfg(windows)]
 pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, FindWindowW, GetAncestor, GetWindow, IsIconic, IsWindow, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, GA_ROOTOWNER, GW_OWNER, SW_RESTORE,
+    };
+
     if let Some(p) = launch_with {
         let mut c = Command::new(p);
         c.arg("--front").arg(tty).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -397,7 +410,47 @@ pub fn front(tty: &str, launch_with: Option<&Path>) -> Result<(), FrontRefused> 
             _ => Err(FrontRefused::NotFound),
         };
     }
-    Err(FrontRefused::Unsupported)
+    let hwnd_val = parse_win_hwnd(tty).ok_or(FrontRefused::NotFound)?;
+    let hwnd = hwnd_val as HWND;
+    if unsafe { IsWindow(hwnd) } == 0 {
+        return Err(FrontRefused::NotFound);
+    }
+    // Classic console windows are visible directly; under Windows Terminal, GetConsoleWindow() is a hidden
+    // pseudo-console window, so fall back to a visible root owner or the Windows Terminal top-level window.
+    let target = unsafe {
+        if IsWindowVisible(hwnd) != 0 {
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            if !root.is_null() && IsWindow(root) != 0 && IsWindowVisible(root) != 0 {
+                root
+            } else {
+                hwnd
+            }
+        } else {
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            let owner = GetWindow(hwnd, GW_OWNER);
+            if !root.is_null() && IsWindow(root) != 0 && IsWindowVisible(root) != 0 {
+                root
+            } else if !owner.is_null() && IsWindow(owner) != 0 && IsWindowVisible(owner) != 0 {
+                owner
+            } else {
+                let class: Vec<u16> = "CASCADIA_HOSTING_WINDOW_CLASS\0".encode_utf16().collect();
+                let wt = FindWindowW(class.as_ptr(), std::ptr::null());
+                if !wt.is_null() && IsWindow(wt) != 0 && IsWindowVisible(wt) != 0 {
+                    wt
+                } else {
+                    return Err(FrontRefused::NotFound);
+                }
+            }
+        }
+    };
+    unsafe {
+        if IsIconic(target) != 0 {
+            ShowWindow(target, SW_RESTORE);
+        }
+        let _ = BringWindowToTop(target);
+        let _ = SetForegroundWindow(target);
+    }
+    Ok(())
 }
 
 /// The process name a window rapp opened holds: `rapp-term run`.
@@ -680,4 +733,26 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+}
+
+#[cfg(all(test, windows))]
+mod win_tests {
+    use super::*;
+
+    #[test]
+    fn parse_win_hwnd_cases() {
+        assert_eq!(parse_win_hwnd("hwnd:0x1a2b"), Some(0x1a2b));
+        assert_eq!(parse_win_hwnd("hwnd:0XFF"), Some(0xff));
+        assert_eq!(parse_win_hwnd("hwnd:0x0"), None);
+        assert_eq!(parse_win_hwnd("hwnd:1234"), None);
+        assert_eq!(parse_win_hwnd("/dev/ttys001"), None);
+        assert_eq!(parse_win_hwnd(""), None);
+    }
+
+    #[test]
+    fn win_front_invalid_tty_is_not_found() {
+        assert_eq!(front("", None), Err(FrontRefused::NotFound));
+        assert_eq!(front("not-an-hwnd", None), Err(FrontRefused::NotFound));
+        assert_eq!(front("hwnd:0x1", None), Err(FrontRefused::NotFound));
+    }
 }
