@@ -1,4 +1,4 @@
-// The bar over a peek (design §6.5): 「临时查看 · <标题>」, 「放进第 N 格 ▾」 to keep the session in a cell, and
+// The bar over a peek (design §6.5): 「临时查看 · <标题>」, 「放进格子 ▾」 to keep the session in a cell, and
 // 「回到布局」. Esc also goes back (main_window's _esc, only when nobody else took the key).
 import 'package:flutter/material.dart';
 
@@ -36,12 +36,18 @@ class PeekBar extends StatelessWidget {
     state.focusCellN(n);
   }
 
+  /// A session not open (yet): its app's name, as a cell shows one ([cellTitle]); never the internal key.
+  String _appName(String key) {
+    final i = key.indexOf('/');
+    return i < 0 ? key : state.appName(key.substring(0, i), key.substring(i + 1));
+  }
+
   @override
   Widget build(BuildContext context) {
     final key = state.peekKey;
     if (key == null) return const SizedBox.shrink();
     final t = RappTokens.of(context);
-    final title = state.entryFor(key)?.title ?? key;
+    final title = state.entryFor(key)?.title ?? _appName(key);
     return Container(
       key: const Key('peek-bar'),
       height: 40,
@@ -56,7 +62,7 @@ class PeekBar extends StatelessWidget {
         Builder(
           builder: (context) => RappButton.secondary(
             key: const Key('peek-place'),
-            label: '放进第 N 格 ▾',
+            label: '放进格子 ▾',
             size: 32,
             onPressed: () => _place(context),
           ),

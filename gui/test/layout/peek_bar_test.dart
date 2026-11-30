@@ -114,6 +114,7 @@ void main() {
     await showBar(tester, s);
     expect(find.textContaining('临时查看 · '), findsOneWidget);
     expect(find.text('回到布局'), findsOneWidget);
+    expect(find.text('放进格子 ▾'), findsOneWidget);
     await tester.tap(find.byKey(const Key('peek-place')));
     await tester.pumpAndSettle();
     // One row per cell of the layout: its session's title, or 空.
