@@ -143,6 +143,15 @@ internal class RimeEngine(private val context: Context) {
     state = State.Off
   }
 
+  /// The plugin is going away: drop any load in flight (its result is ignored), end the session when none is, and
+  /// let the load thread end. A load still running finishes on its own; librime then stays up until the process ends.
+  fun close() {
+    generation += 1
+    onState = null
+    if (!loading) teardown()
+    worker.shutdown()
+  }
+
   private fun teardown() {
     if (initialized) {
       RimeNative.stop(session)

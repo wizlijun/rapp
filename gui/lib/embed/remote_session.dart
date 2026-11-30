@@ -467,7 +467,8 @@ class RemoteSession extends ChangeNotifier {
       case ComposerInsertEvent():
         // A clip's 「插入」: into the draft, which opens to show it. Type-to-compose letters go to the built-in
         // input method when the editor has one in use (Android with a hardware keyboard).
-        if (e.letter) {
+        // With the panel off here (the tab just became noComposer) no editor comes to take held letters: text.
+        if (e.letter && composerAllowed) {
           composer.typeLetters(e.insert.text ?? '');
         } else {
           composer.apply(e.insert);
