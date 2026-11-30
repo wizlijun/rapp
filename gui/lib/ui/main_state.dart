@@ -69,6 +69,7 @@ import 'session_model.dart';
 import 'terms_entry.dart';
 import '../mobile_channel.dart';
 import 'tokens.dart';
+import 'working_line.dart' show Strain, strainFor;
 import 'unlock.dart';
 import 'waits.dart';
 import 'workspace_store.dart';
@@ -1091,6 +1092,20 @@ class MainState extends ChangeNotifier {
     if (me != null && l != null) out.putIfAbsent(me, () => l);
     return out;
   }
+
+  /// One device's load, as its column shows it: this machine's under its own id.
+  DeviceLoad? deviceLoad(String id) =>
+      id == localLoadId ? columnLoad(null) : columnLoad(id, offline: deviceOffline(id));
+
+  // Each device's last strain, so 余力 hovering near a threshold does not flip its working cards' lines.
+  final _strainWas = <String, Strain>{};
+
+  /// How hard device [key] is pushed at [headroom], held near a threshold by the strain it had last time (working-line
+  /// spec). Every working card of one device reads the same.
+  Strain strainOf(String key, int? headroom) => _strainWas[key] = strainFor(headroom, was: _strainWas[key]);
+
+  /// [strainOf] device [id] at its current 余力 ([deviceLoad]).
+  Strain deviceStrain(String id) => strainOf(id, deviceLoad(id)?.headroom);
 
   /// The name a load row says: this machine's own, else the device's.
   String loadDeviceName(String id) {
