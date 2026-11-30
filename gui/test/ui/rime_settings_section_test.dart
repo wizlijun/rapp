@@ -91,7 +91,7 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('no switch off iOS', (tester) async {
+    testWidgets('no switch off iOS and Android', (tester) async {
       make();
       try {
         await pumpPanel(tester);
@@ -101,7 +101,20 @@ void main() {
         rime.dispose();
         st.dispose();
       }
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('Android has the switch and the rows, as iOS', (tester) async {
+      make();
+      try {
+        await pumpPanel(tester);
+        expect(find.byKey(const Key('rime-switch')), findsOneWidget);
+        expect(find.byKey(const Key('rime-dictionary')), findsOneWidget);
+      } finally {
+        glue.dispose();
+        rime.dispose();
+        st.dispose();
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     rimeTest('on by default; the switch saves, hides the rows and turns the engine off', (tester) async {
       make();

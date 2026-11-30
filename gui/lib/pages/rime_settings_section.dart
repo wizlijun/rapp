@@ -1,4 +1,5 @@
-// 全局设置 on iOS, under 实体键盘用内置输入法 while it is on: the 词库 choice, 重新部署 and the engine's status.
+// 全局设置 on iOS and Android, under 实体键盘用内置输入法 while it is on: the 词库 choice, 重新部署 and the engine's status.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
@@ -6,7 +7,10 @@ import '../embed/rime_glue.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 
-const rimeFolderHint = '把 Rime 目录放进「文件」→ rApp → Rime 后可选';
+/// Where 「我的目录」 is: the Files app on iOS; on Android the app's folder on shared storage (USB or a file manager).
+String get rimeFolderHint => defaultTargetPlatform == TargetPlatform.android
+    ? '把 Rime 目录放进 Android/data/com.rapphub.rapp/files/Rime 后可选'
+    : '把 Rime 目录放进「文件」→ rApp → Rime 后可选';
 
 class RimeSettingsSection extends StatelessWidget {
   const RimeSettingsSection({super.key, required this.glue});

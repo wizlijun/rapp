@@ -293,6 +293,11 @@ class ComposerModel extends ChangeNotifier {
       _closeCopy = null; // open again before the fold ended: the editor is written in again
     } else {
       keepImeOnFocus = false;
+      // Closed before any editor came: the letters stay, as text.
+      if (_letters.isNotEmpty && _editor == null) {
+        draft += _letters;
+        _letters = '';
+      }
       if (_letterOpenAt != null) {
         _toCheck = _letterOpenAt;
         _letterOpenAt = null;
@@ -398,6 +403,32 @@ class ComposerModel extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Type-to-compose letters that came before an editor did: the next one takes them ([typeLetters]).
+  String _letters = '';
+
+  /// Type-to-compose letters (Android, Linux): to the editor's built-in input method when it has one
+  /// ([LetterEditor]), else as text at the caret. Held while no editor is there.
+  void typeLetters(String s) {
+    if (_disposed || s.isEmpty) return;
+    final e = _editor;
+    if (e == null) {
+      _letters += s;
+    } else {
+      _lettersTo(e, s);
+    }
+    notifyListeners();
+  }
+
+  void _lettersTo(ComposerEditor e, String s) {
+    if (e is LetterEditor) {
+      _closeCopy = null; // see [editorChanged]
+      _showChips(e);
+      (e as LetterEditor).typeLetters(s);
+    } else {
+      insert(s);
+    }
+  }
+
   /// The editor takes over; it starts with [draft].
   Future<void> attach(ComposerEditor e) {
     _editor = e;
@@ -429,6 +460,11 @@ class ComposerModel extends ChangeNotifier {
       e
         ..setText(undo)
         ..replaceAll(draft);
+    }
+    if (_letters.isNotEmpty) {
+      final l = _letters;
+      _letters = '';
+      _lettersTo(e, l);
     }
   }
 

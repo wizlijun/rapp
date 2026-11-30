@@ -224,6 +224,8 @@ void main() {
     ]);
     await settle(tester);
     expect(s.currentRemote!.composer.open, isFalse);
+    // The keys come back to the terminal: a hardware keyboard types on without a tap first.
+    expect(stageFocused(tester), isTrue);
   });
 
   testWidgets('a failed paste keeps the text and says why', (tester) async {

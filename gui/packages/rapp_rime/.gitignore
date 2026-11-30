@@ -9,3 +9,7 @@ build/
 tools/sim/out/
 tools/sim/simkey
 tools/sim/hwkb
+android/prebuilt/
+android/src/main/assets/RimeData/
+android/.cxx/
+android/.gradle/

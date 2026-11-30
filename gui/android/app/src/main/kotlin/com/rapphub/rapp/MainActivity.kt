@@ -3,6 +3,9 @@ package com.rapphub.rapp
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
+import com.rapphub.rapp_rime.PreImeFrame
+import com.rapphub.rapp_rime.RappRimePlugin
 import io.flutter.embedding.android.FlutterActivity
 
 /**
@@ -26,14 +29,22 @@ class MainActivity : FlutterActivity() {
         speech.attach(this)
     }
 
+    // The Flutter view goes inside a frame that sees hardware keys before the system input method: with a hardware
+    // keyboard the built-in Rime takes them, and 豆包 or 微信输入法 never get a say (rapp_rime).
+    override fun setContentView(view: View) {
+        super.setContentView(PreImeFrame(this, view))
+    }
+
     // The manifest lists keyboard|keyboardHidden in configChanges, so a keyboard coming or going lands here.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         host.configChanged(newConfig)
+        RappRimePlugin.shared?.configChanged(newConfig)
     }
 
     override fun onPause() {
         speech.interrupt()
+        RappRimePlugin.shared?.pause()
         super.onPause()
     }
 
