@@ -22,6 +22,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 pub const SYSTEM_SID: &str = "S-1-5-18";
+pub const ADMINS_SID: &str = "S-1-5-32-544";
 const INTERACTIVE_SID: &str = "S-1-5-4";
 const SE_GROUP_ENABLED: u32 = 0x0000_0004;
 
@@ -33,6 +34,7 @@ pub struct Peer {
     pub pid: u32,
     pub image: PathBuf,
     pub is_system: bool,
+    pub is_admin: bool,
     pub interactive: bool,
 }
 
@@ -102,7 +104,7 @@ fn token_user_sid(tok: HANDLE) -> io::Result<String> {
     }
 }
 
-fn token_has_interactive_group(tok: HANDLE) -> bool {
+fn token_has_enabled_group(tok: HANDLE, target_sid: &str) -> bool {
     let mut len = 0u32;
     // SAFETY: queries required buffer size for `TokenGroups`.
     unsafe {
@@ -135,7 +137,7 @@ fn token_has_interactive_group(tok: HANDLE) -> bool {
                 continue;
             }
             if let Ok(s) = sid_to_string(g.Sid) {
-                if s == INTERACTIVE_SID {
+                if s.eq_ignore_ascii_case(target_sid) {
                     return true;
                 }
             }
@@ -181,6 +183,25 @@ pub fn process_sid(pid: u32) -> io::Result<String> {
     }
 }
 
+/// Reads the connected named-pipe client's user SID via identification-level impersonation.
+/// Works even when the pipe server is an ordinary user and the client runs as `LocalSystem`
+/// (where `OpenProcess` / `OpenProcessToken` on the client PID would fail with `ERROR_ACCESS_DENIED`).
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn pipe_client_sid(pipe: HANDLE) -> io::Result<String> {
+    unsafe {
+        if ImpersonateNamedPipeClient(pipe) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let _revert = RevertGuard;
+        let mut tok: HANDLE = std::ptr::null_mut();
+        if OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut tok) == 0 || tok.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let _tok_guard = OwnedHandle(tok);
+        token_user_sid(tok)
+    }
+}
+
 /// Extracts the verified peer identity from a connected named-pipe server handle.
 #[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn peer_of(pipe: HANDLE) -> io::Result<Peer> {
@@ -197,7 +218,7 @@ pub fn peer_of(pipe: HANDLE) -> io::Result<Peer> {
     }
 
     // Impersonate at identification level solely to read the client's token, then revert at once.
-    let (sid, has_interactive_group) = unsafe {
+    let (sid, has_interactive_group, is_admin) = unsafe {
         if ImpersonateNamedPipeClient(pipe) == 0 {
             return Err(io::Error::last_os_error());
         }
@@ -208,13 +229,14 @@ pub fn peer_of(pipe: HANDLE) -> io::Result<Peer> {
         }
         let _tok_guard = OwnedHandle(tok);
         let sid = token_user_sid(tok)?;
-        let inter = token_has_interactive_group(tok);
-        (sid, inter)
+        let inter = token_has_enabled_group(tok, INTERACTIVE_SID);
+        let admin = token_has_enabled_group(tok, ADMINS_SID);
+        (sid, inter, admin)
     };
 
     let image = process_image(pid)?;
     let is_system = sid == SYSTEM_SID;
     let interactive = session != 0 && !is_system && has_interactive_group;
 
-    Ok(Peer { sid, session, pid, image, is_system, interactive })
+    Ok(Peer { sid, session, pid, image, is_system, is_admin, interactive })
 }

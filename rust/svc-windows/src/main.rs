@@ -313,6 +313,23 @@ fn take_over_cmd(args: &[String]) -> i32 {
                 from = Some(cur);
             }
         }
+        // `rapp-svc install` runs before `take-over --install` and repoints the start entry to
+        // `to_version`; recover the prior version from `<install>\current` if it differs.
+        if from.is_none() {
+            if let Ok(cur_txt) = std::fs::read_to_string(layout.current_file()) {
+                if let Some(prev) = cur_txt.trim().strip_prefix("app-") {
+                    if prev != to_version
+                        && switch::version_ok(prev)
+                        && layout
+                            .version_dir(prev)
+                            .join(rapp_update::winpkg::COMPLETE_MARK)
+                            .is_file()
+                    {
+                        from = Some(prev.to_string());
+                    }
+                }
+            }
+        }
     }
 
     // In user mode `--install`, stop any already-running user supervisor cleanly even if
@@ -345,20 +362,38 @@ fn take_over_cmd(args: &[String]) -> i32 {
 
     let to_for_check = to_version.clone();
     let pipe_for_check = pipe.clone();
+    let last_probe_err: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let last_err_for_check = last_probe_err.clone();
     let healthy = move |timeout: Duration| -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
-            if let Ok(resp) = client::request(&pipe_for_check, &Request::Status, Duration::from_secs(2))
-            {
-                if resp.ok {
-                    if let Some(st) = resp.status {
-                        if st.version == to_for_check
-                            && (st.running
-                                || (is_install && mode == Mode::System && st.owner.is_none()))
-                        {
-                            return true;
+            match client::request(&pipe_for_check, &Request::Status, Duration::from_secs(2)) {
+                Ok(resp) => {
+                    if resp.ok {
+                        if let Some(st) = resp.status {
+                            if st.version == to_for_check
+                                && (st.running
+                                    || (is_install && mode == Mode::System && st.owner.is_none()))
+                            {
+                                return true;
+                            }
+                            *last_err_for_check.lock().unwrap() = Some(format!(
+                                "status not ready: version={} running={} owner={}",
+                                st.version,
+                                st.running,
+                                st.owner.is_some()
+                            ));
                         }
+                    } else {
+                        *last_err_for_check.lock().unwrap() = Some(format!(
+                            "status error: {}",
+                            resp.error.unwrap_or_else(|| "unknown".into())
+                        ));
                     }
+                }
+                Err(e) => {
+                    *last_err_for_check.lock().unwrap() = Some(e.to_string());
                 }
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -388,23 +423,33 @@ fn take_over_cmd(args: &[String]) -> i32 {
             0
         }
         Outcome::WentBack { why } => {
+            let detail = last_probe_err.lock().unwrap().clone();
+            let msg = match detail {
+                Some(d) => format!("{why} ({d})"),
+                None => why,
+            };
             log.event(
                 Lvl::Warn,
                 "svc_take_over_went_back",
-                json!({"to": to_version, "from": from, "why": why}),
+                json!({"to": to_version, "from": from, "why": msg}),
             );
             log.flush();
-            eprintln!("rapp-svc take-over: went back: {why}");
+            eprintln!("rapp-svc take-over: went back: {msg}");
             1
         }
         Outcome::Stuck { why } => {
+            let detail = last_probe_err.lock().unwrap().clone();
+            let msg = match detail {
+                Some(d) => format!("{why} ({d})"),
+                None => why,
+            };
             log.event(
                 Lvl::Error,
                 "svc_take_over_stuck",
-                json!({"to": to_version, "from": from, "why": why}),
+                json!({"to": to_version, "from": from, "why": msg}),
             );
             log.flush();
-            eprintln!("rapp-svc take-over: stuck: {why}");
+            eprintln!("rapp-svc take-over: stuck: {msg}");
             1
         }
     }
@@ -430,9 +475,73 @@ fn stop_running_user_supervisor(sys: &mut rapp_svc_windows::system::WinSystem) -
 }
 
 #[cfg(windows)]
+fn stop_for_reinstall_cmd(args: &[String]) -> i32 {
+    use rapp_svc_windows::install::System;
+    use rapp_svc_windows::proto::Mode;
+    use rapp_svc_windows::system::{stop_processes_in_dir, WinSystem};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    let mut mode = Mode::System;
+    let mut target_dir: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--mode" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("usage: rapp-svc stop-for-reinstall --mode system|user [--dir <path>]");
+                    return 2;
+                };
+                mode = match v.as_str() {
+                    "system" => Mode::System,
+                    "user" => Mode::User,
+                    _ => return 2,
+                };
+                i += 2;
+            }
+            "--dir" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("usage: rapp-svc stop-for-reinstall --mode system|user [--dir <path>]");
+                    return 2;
+                };
+                target_dir = Some(PathBuf::from(v));
+                i += 2;
+            }
+            other => {
+                eprintln!("rapp-svc stop-for-reinstall: unknown argument '{other}'");
+                return 2;
+            }
+        }
+    }
+
+    let mut sys = WinSystem;
+    // Always stop any running user-mode supervisor for this user cleanly.
+    let _ = stop_running_user_supervisor(&mut sys);
+    if mode == Mode::System && sys.service().is_some() {
+        // Stop via SCM cleanly so failure-action auto-restart is NOT triggered.
+        let _ = sys.service_stop(Duration::from_secs(20));
+    }
+    if let Some(dir) = target_dir {
+        if dir.is_dir() {
+            // Preserve live text terminals (`rapp-term.exe` and its ConPTY `OpenConsole.exe`).
+            stop_processes_in_dir(
+                &dir,
+                &["rapp-term.exe", "openconsole.exe"],
+                Duration::from_secs(5),
+            );
+        }
+    }
+    0
+}
+
+#[cfg(windows)]
 fn claim_owner_cmd() -> i32 {
+    use rapp_svc_windows::client;
     use rapp_svc_windows::install::cleanup_user_mode_leftovers;
+    use rapp_svc_windows::layout::pipe_name;
+    use rapp_svc_windows::proto::{Mode, Request, Response};
     use rapp_svc_windows::system::WinSystem;
+    use std::time::{Duration, Instant};
 
     // Runs as the original interactive user via `ExecAsOriginalUser`: ensure any
     // previous user-mode supervisor and HKCU autostart for THIS user are stopped
@@ -440,7 +549,49 @@ fn claim_owner_cmd() -> i32 {
     let mut sys = WinSystem;
     let _ = stop_running_user_supervisor(&mut sys);
     cleanup_user_mode_leftovers(&mut sys);
-    rapp_svc_windows::ctl::run(&["claim-owner".to_string()])
+
+    let pipe = pipe_name(Mode::System, "");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last_res = Err(client::ClientError::NotListening);
+    while Instant::now() < deadline {
+        last_res = client::request(&pipe, &Request::ClaimOwner, Duration::from_secs(5));
+        if last_res.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    match last_res {
+        Ok(resp) => {
+            let line = serde_json::to_string(&resp).unwrap_or_default();
+            println!("{line}");
+            if resp.ok {
+                // Wait briefly for `rapp-svc` to reopen its tightened pipe and start `rapp-service`.
+                let wait_end = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < wait_end {
+                    if let Ok(st_resp) =
+                        client::request(&pipe, &Request::Status, Duration::from_secs(2))
+                    {
+                        if st_resp.ok && st_resp.status.as_ref().is_some_and(|s| s.running) {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                0
+            } else if resp.error.as_deref() == Some("owner already set") {
+                // Reinstall / upgrade over an already-owned machine is idempotent.
+                0
+            } else {
+                1
+            }
+        }
+        Err(e) => {
+            let line = serde_json::to_string(&Response::err(&e.to_string())).unwrap_or_default();
+            println!("{line}");
+            1
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -455,8 +606,9 @@ fn main() {
         Some("install") => install_cmd(&args[1..]),
         Some("uninstall") => uninstall_cmd(&args[1..]),
         Some("take-over") => take_over_cmd(&args[1..]),
+        Some("stop-for-reinstall") => stop_for_reinstall_cmd(&args[1..]),
         _ => {
-            eprintln!("usage: rapp-svc <user|ctl|service|install|uninstall|claim-owner|take-over>");
+            eprintln!("usage: rapp-svc <user|ctl|service|install|uninstall|claim-owner|take-over|stop-for-reinstall>");
             2
         }
     };

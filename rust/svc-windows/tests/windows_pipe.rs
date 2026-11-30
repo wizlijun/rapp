@@ -69,6 +69,45 @@ fn user_pipe_dacl_has_exactly_user_and_system() {
 }
 
 #[test]
+fn system_pipe_dacls_include_administrators_and_expected_principals() {
+    let sid = current_user_sid().unwrap();
+
+    let p_owner = PipeInstance::create_with_access(
+        &unique_pipe("sys-owner"),
+        &Access::OwnerAndSystem(sid.clone()),
+    )
+    .unwrap();
+    let mut sids = p_owner.dacl_allow_sids().unwrap();
+    sids.sort();
+    let mut expected = vec![sid, "S-1-5-18".to_string(), "S-1-5-32-544".to_string()];
+    expected.sort();
+    assert_eq!(sids, expected);
+
+    let p_claim = PipeInstance::create_with_access(
+        &unique_pipe("sys-claim"),
+        &Access::SystemAndInteractive,
+    )
+    .unwrap();
+    let mut sids = p_claim.dacl_allow_sids().unwrap();
+    sids.sort();
+    let mut expected = vec![
+        "S-1-5-18".to_string(),
+        "S-1-5-32-544".to_string(),
+        "S-1-5-4".to_string(),
+    ];
+    expected.sort();
+    assert_eq!(sids, expected);
+
+    let p_only =
+        PipeInstance::create_with_access(&unique_pipe("sys-only"), &Access::SystemOnly).unwrap();
+    let mut sids = p_only.dacl_allow_sids().unwrap();
+    sids.sort();
+    let mut expected = vec!["S-1-5-18".to_string(), "S-1-5-32-544".to_string()];
+    expected.sort();
+    assert_eq!(sids, expected);
+}
+
+#[test]
 fn first_instance_flag_refuses_a_second_server() {
     let sid = current_user_sid().unwrap();
     let pipe = unique_pipe("first");

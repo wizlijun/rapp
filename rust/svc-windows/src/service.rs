@@ -286,9 +286,19 @@ impl ServiceRuntime {
         }
     }
 
-    fn peer_is_owner_or_system(peer: &Peer, owner: Option<&str>) -> bool {
+    fn peer_is_owner_system_or_admin(peer: &Peer, owner: Option<&str>) -> bool {
         peer.is_system
+            || peer.is_admin
             || owner.is_some_and(|o| peer.sid.eq_ignore_ascii_case(o))
+    }
+
+    fn can_read_status(peer: &Peer, settings: &Settings, now: u64) -> bool {
+        if Self::peer_is_owner_system_or_admin(peer, settings.owner.as_deref()) {
+            return true;
+        }
+        settings.owner.is_none()
+            && settings.claim_until.is_some_and(|u| u > 0 && now <= u)
+            && peer.interactive
     }
 
     fn stop_child(&self) {
@@ -447,15 +457,18 @@ impl ServiceRuntime {
                 Response::ok()
             }
             Request::Status => {
-                let owner = self.state.lock().unwrap().settings.owner.clone();
-                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                let allowed = {
+                    let st = self.state.lock().unwrap();
+                    Self::can_read_status(peer, &st.settings, now_unix())
+                };
+                if !allowed {
                     return Response::err("access denied");
                 }
                 Response::status(self.status())
             }
             Request::Start => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                if !Self::peer_is_owner_system_or_admin(peer, owner.as_deref()) {
                     return Response::err("access denied");
                 }
                 {
@@ -468,7 +481,7 @@ impl ServiceRuntime {
             }
             Request::Stop => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                if !Self::peer_is_owner_system_or_admin(peer, owner.as_deref()) {
                     return Response::err("access denied");
                 }
                 {
@@ -482,7 +495,7 @@ impl ServiceRuntime {
             }
             Request::Restart => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                if !Self::peer_is_owner_or_system(peer, owner.as_deref()) {
+                if !Self::peer_is_owner_system_or_admin(peer, owner.as_deref()) {
                     return Response::err("access denied");
                 }
                 {
@@ -550,17 +563,17 @@ impl ServiceRuntime {
             }
             Request::FetchUpdate { version } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                let ok = Self::peer_is_owner_system_or_admin(peer, owner.as_deref());
                 crate::update::fetch(ok, &self.updater, &version)
             }
             Request::ApplyUpdate { version, confirm } => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                let ok = Self::peer_is_owner_system_or_admin(peer, owner.as_deref());
                 crate::update::apply(ok, &self.updater, &version, confirm)
             }
             Request::Rollback => {
                 let owner = self.state.lock().unwrap().settings.owner.clone();
-                let ok = Self::peer_is_owner_or_system(peer, owner.as_deref());
+                let ok = Self::peer_is_owner_system_or_admin(peer, owner.as_deref());
                 crate::update::rollback(ok, &self.updater)
             }
         }
@@ -685,7 +698,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         return;
     }
     *hub().status_handle.lock().unwrap() = handle as usize;
-    report_status(SERVICE_START_PENDING, 10_000, NO_ERROR);
+    report_status(SERVICE_START_PENDING, 20_000, NO_ERROR);
 
     let log = Log::file(&system_log_dir(), "svc.log");
     let exe = match std::env::current_exe() {
@@ -735,16 +748,30 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     let initial_access = rt.state.lock().unwrap().pipe_access.clone();
     let pipe_path = pipe_name(Mode::System, "");
 
-    let rt_pipe = rt.clone();
-    let server = match serve(&pipe_path, initial_access, move |peer, req| {
-        rt_pipe.handle_request(peer, req)
-    }) {
-        Ok(s) => s,
-        Err(e) => {
-            log.event(Lvl::Error, "svc_pipe_bind_failed", json!({"error": e.to_string()}));
-            report_status(SERVICE_STOPPED, 0, 1);
-            return;
+    let mut last_bind_err = None;
+    let mut server_opt = None;
+    for _ in 0..60 {
+        let rt_pipe = rt.clone();
+        match serve(&pipe_path, initial_access.clone(), move |peer, req| {
+            rt_pipe.handle_request(peer, req)
+        }) {
+            Ok(s) => {
+                server_opt = Some(s);
+                break;
+            }
+            Err(e) => {
+                last_bind_err = Some(e);
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
+    }
+    let Some(server) = server_opt else {
+        let msg = last_bind_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "unknown pipe bind error".into());
+        log.event(Lvl::Error, "svc_pipe_bind_failed", json!({"error": msg}));
+        report_status(SERVICE_STOPPED, 0, 1);
+        return;
     };
     *rt.reopener.lock().unwrap() = Some(server.reopener());
 
@@ -789,4 +816,63 @@ pub fn run() -> i32 {
         return 1;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_peer(sid: &str, is_system: bool, is_admin: bool, interactive: bool) -> Peer {
+        Peer {
+            sid: sid.to_string(),
+            session: if is_system { 0 } else { 1 },
+            pid: 1234,
+            image: PathBuf::from(r"C:\Program Files\rapp\app-1.0.0\rapp-svc.exe"),
+            is_system,
+            is_admin,
+            interactive,
+        }
+    }
+
+    #[test]
+    fn status_and_control_permissions_cover_install_upgrade_and_isolation() {
+        let alice = "S-1-5-21-1-2-3-1001";
+        let bob = "S-1-5-21-1-2-3-1002";
+        let sys_peer = mk_peer(crate::peer::SYSTEM_SID, true, true, false);
+        let admin_peer = mk_peer(bob, false, true, true);
+        let alice_peer = mk_peer(alice, false, false, true);
+        let bob_std = mk_peer(bob, false, false, true);
+
+        // Fresh install: no owner yet, claim window open.
+        let claim_open = Settings {
+            owner: None,
+            mode: Some(Mode::System),
+            claim_until: Some(2000),
+            sas_policy_before: None,
+            update_url: None,
+        };
+        assert!(ServiceRuntime::can_read_status(&admin_peer, &claim_open, 1500));
+        assert!(ServiceRuntime::can_read_status(&alice_peer, &claim_open, 1500));
+        assert!(ServiceRuntime::can_read_status(&sys_peer, &claim_open, 1500));
+
+        // Claim window expired with no owner: only SYSTEM and elevated Admin may read status.
+        assert!(ServiceRuntime::can_read_status(&admin_peer, &claim_open, 2500));
+        assert!(ServiceRuntime::can_read_status(&sys_peer, &claim_open, 2500));
+        assert!(!ServiceRuntime::can_read_status(&alice_peer, &claim_open, 2500));
+
+        // Owned by Alice: Alice, SYSTEM, and elevated Admin allowed; non-elevated Bob refused.
+        let owned = Settings {
+            owner: Some(alice.into()),
+            mode: Some(Mode::System),
+            claim_until: None,
+            sas_policy_before: None,
+            update_url: None,
+        };
+        assert!(ServiceRuntime::can_read_status(&alice_peer, &owned, 3000));
+        assert!(ServiceRuntime::can_read_status(&sys_peer, &owned, 3000));
+        assert!(ServiceRuntime::can_read_status(&admin_peer, &owned, 3000));
+        assert!(!ServiceRuntime::can_read_status(&bob_std, &owned, 3000));
+        assert!(!ServiceRuntime::peer_is_owner_system_or_admin(&bob_std, Some(alice)));
+        assert!(ServiceRuntime::peer_is_owner_system_or_admin(&admin_peer, Some(alice)));
+    }
 }

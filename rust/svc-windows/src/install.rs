@@ -596,12 +596,21 @@ pub fn check(sys: &dyn System, plan: &Plan, item: Item) -> bool {
 /// (idempotent; safe to call both from elevated `install --mode system` and from
 /// `claim-owner` running as the original interactive user).
 pub fn cleanup_user_mode_leftovers(sys: &mut dyn System) {
+    let placeholder = Path::new("");
     if let Some(RegValue::Sz(run_cmd)) = sys.reg_get(RUN_KEY, "rapp") {
-        let placeholder = Path::new("");
         let _ = undo(sys, Mode::User, placeholder, Item::RunValue);
         if let Some(user_install) = install_dir_from_cmd(&run_cmd) {
             let _ = undo(sys, Mode::User, &user_install, Item::Path);
         }
+        let _ = undo(sys, Mode::User, placeholder, Item::Shortcut);
+    }
+    // Also clean up leftover default per-user PATH and Start Menu shortcut in case a prior
+    // interrupted install already removed `HKCU\...\Run\rapp`.
+    if let Some(local_parent) = sys.local_appdata_dir().parent() {
+        let default_user_install = join_win(&join_win(local_parent, "Programs"), "rapp");
+        let _ = undo(sys, Mode::User, &default_user_install, Item::Path);
+    }
+    if sys.shortcut_exists(false) {
         let _ = undo(sys, Mode::User, placeholder, Item::Shortcut);
     }
 }
@@ -1167,6 +1176,22 @@ mod tests {
         assert!(!sys.shortcut_exists(false));
         assert!(sys.reg_get(USER_ENV_KEY, "Path").is_none());
         assert!(check(&sys, &sp, Item::Service));
+    }
+
+    #[test]
+    fn cleanup_user_mode_leftovers_works_even_after_run_value_already_removed() {
+        let mut sys = FakeSystem::new();
+        let up = user_plan();
+        install(&mut sys, &up).unwrap();
+        // Simulate a prior interrupted run that removed Run but left user PATH & Shortcut.
+        undo(&mut sys, Mode::User, &up.install, Item::RunValue).unwrap();
+        assert_eq!(sys.reg_get(RUN_KEY, "rapp"), None);
+        assert!(sys.shortcut_exists(false));
+        assert!(sys.reg_get(USER_ENV_KEY, "Path").is_some());
+
+        cleanup_user_mode_leftovers(&mut sys);
+        assert!(!sys.shortcut_exists(false));
+        assert!(sys.reg_get(USER_ENV_KEY, "Path").is_none());
     }
 
     #[test]
