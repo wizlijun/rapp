@@ -244,6 +244,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
             builder: (context, value, _) {
               final rime = _controller.rimePreedit.isNotEmpty;
               final composing = (value.composing.isValid && !value.composing.isCollapsed) || rime;
+              final soft = !hardwareKeyboard();
+              final androidSend = soft && defaultTargetPlatform == TargetPlatform.android;
               // A tap during composition moves the caret, and the input method then commits its
               // preedit at the old spot and starts it again at the new one: every letter lands
               // twice. While composing, taps cannot reposition the caret.
@@ -257,10 +259,16 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor {
                   contextMenuBuilder: _contextMenu,
                   minLines: 1,
                   maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  // Only the soft keyboard (iPad): its Return is a newline and 发送 sends (spec §8.4). With a hardware
-                  // keyboard the key rules above hold, as on the desktop.
-                  textInputAction: hardwareKeyboard() ? null : TextInputAction.newline,
+                  // Android: the input method's Return key is 发送, for every input method. A floating keyboard on a
+                  // tablet covers our 发送, and some (微信输入法) commit their Return as a newline; a multi-line field makes
+                  // many show 换行 instead of the action, so the field tells them it is one line (it still wraps).
+                  keyboardType: androidSend ? TextInputType.text : TextInputType.multiline,
+                  // The iPad soft keyboard: its Return is a newline and 发送 sends (spec §8.4). With a hardware keyboard
+                  // the key rules above hold, as on the desktop.
+                  textInputAction: androidSend ? TextInputAction.send : (soft ? TextInputAction.newline : null),
+                  // The send keeps the keyboard up for the next line (the default would close it).
+                  onEditingComplete: androidSend ? () {} : null,
+                  onSubmitted: androidSend ? (_) => handlers?.onEnter() : null,
                   style: (_controller.style = style).text.copyWith(color: style.color, shadows: const []),
                   cursorColor: style.cursor,
                   // Rime's composition is drawn at the caret, which would sit before it.
