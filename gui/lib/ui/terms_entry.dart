@@ -1,21 +1,13 @@
 // The device panel's 终端 entry: which apps it folds in, and what tapping it opens (spec §2.1, §2.2).
 import '../hub_client.dart';
+import '../terminal_apps.dart';
 import '../term/term_id.dart';
+
+export '../terminal_apps.dart';
 
 /// The entry's app id. Not `term:`, which [isTermApp] would take for a session.
 const termsEntry = 'terms:';
 const termsEntryName = '终端';
-
-/// Bundle ids of the terminal apps the entry lists as 只能用画面看.
-const terminalApps = {
-  'com.apple.Terminal',
-  'com.googlecode.iterm2',
-  'com.mitchellh.ghostty',
-  'com.github.wez.wezterm',
-  'net.kovidgoyal.kitty',
-  'org.alacritty',
-  'dev.warp.Warp-Stable',
-};
 
 /// The device allows terminal sessions and the list came without an error.
 bool showsTermsEntry(TermList? list) => list != null && !list.off && list.error == null;
@@ -81,7 +73,7 @@ TermsTarget termsTarget({required String mode, required TermList list, required 
   }
   if (!graphical) return const NoTerminal();
   final first = terminalAppsOf(apps).firstOrNull;
-  return first == null ? const OpenPixels('com.apple.Terminal', 'Terminal') : OpenPixels(first.app, first.name);
+  return first == null ? OpenPixels('com.apple.Terminal', guiAppName('com.apple.Terminal', 'Terminal')) : OpenPixels(first.app, first.name);
 }
 
 /// What the overview's 常用 · 终端 opens: in text mode with local launchers always a new terminal, else [termsTarget].

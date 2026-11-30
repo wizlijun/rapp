@@ -9,6 +9,7 @@ import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
 import 'term/term_id.dart';
+import 'terminal_apps.dart';
 
 /// One JSON object per line, `\n`-terminated.
 String encodeLine(Map<String, dynamic> m) => '${jsonEncode(m)}\n';
@@ -485,7 +486,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = await _request({'cmd': 'apps', 'id': id}, 'apps');
     final list = (m['apps'] as List? ?? const [])
         .whereType<Map>()
-        .map((a) => HubApp('${a['app']}', '${a['name'] ?? a['app']}', displays: [
+        .map((a) => HubApp('${a['app']}', guiAppName('${a['app']}', '${a['name'] ?? a['app']}'), displays: [
               if (a['displays'] is List)
                 for (final d in a['displays'] as List) ?RemoteDisplay.fromJson(d),
             ]))
