@@ -77,6 +77,7 @@ class ServiceStatus {
     this.capabilities,
     this.port = 22028,
     this.pairedUnreadable = false,
+    this.systemChecks,
   });
 
   final String? id;
@@ -128,6 +129,10 @@ class ServiceStatus {
   /// The logged-in devices' record could not be read: for now any device with the key gets in.
   final bool pairedUnreadable;
 
+  /// macOS system mode: `filevault` (true is bad), `daemon`, `data_readable`, `autorestart`
+  /// (true is good). Null until the service has checked, and outside system mode.
+  final Map<String, bool>? systemChecks;
+
   /// The relay can be used: an address and a valid key (an address alone, e.g. with 0.5.5's key, is not).
   bool get relaySet => hasKey && relayAddr != null;
 
@@ -162,6 +167,12 @@ class ServiceStatus {
       capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
       port: _serviceUdpPort(m),
       pairedUnreadable: m['paired_unreadable'] == true,
+      systemChecks: m['system_checks'] is Map
+          ? {
+              for (final e in (m['system_checks'] as Map).entries)
+                if (e.value is bool) '${e.key}': e.value as bool,
+            }
+          : null,
       sessions: (m['sessions'] as List? ?? const [])
           .whereType<Map>()
           .map((s) => ServiceSession(s['sid'] as Object, '${s['peer'] ?? ''}', '${s['app'] ?? ''}',

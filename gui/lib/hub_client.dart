@@ -142,10 +142,12 @@ class AppList {
   /// What system A is; null from a host older than system marks.
   final String? os;
 
-  /// Windows host resident mode (`system` or `user`); null on macOS/Linux or older hosts.
+  /// Host resident mode (`system` or `user`) from a Windows or macOS system-service host; null on
+  /// Linux, the macOS user mode or older hosts. Gate Windows-only behaviour on `os` too: a macOS
+  /// host may now send `resident` as well.
   final String? resident;
 
-  /// True when a Windows system-service host is at the pre-login screen (desktop only).
+  /// True when a system-service host (Windows or macOS) is at the pre-login screen (desktop only).
   final bool prelogin;
   final String id;
   final String path;

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "host-linux", "host-core", "speech-linux", "speech-wx", "android-speech-wx", "host-windows", "svc-windows", "../services/center"]
+members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "host-linux", "host-core", "speech-linux", "speech-wx", "android-speech-wx", "host-windows", "svc-windows", "svc-macos", "../services/center"]
 
 [workspace.package]
 version = "0.15.100"
@@ -47,6 +47,7 @@ rapp-ports = { path = "ports" }
 rapp-update = { path = "update" }
 rapp-term = { path = "term" }
 rapp-host-core = { path = "host-core" }
+rapp-svc-macos = { path = "svc-macos" }
 
 [profile.release]
 lto = "thin"

@@ -50,7 +50,8 @@ struct Entry {
 pub type Serve<'a> = &'a dyn Fn(TcpListener, u16) -> JoinHandle<()>;
 
 pub struct Maps {
-    path: PathBuf,
+    /// None: `load_readonly`, nothing is ever written.
+    path: Option<PathBuf>,
     first: u16,
     count: u16,
     items: Mutex<Vec<Entry>>,
@@ -64,8 +65,19 @@ impl Maps {
     /// one; the second field then carries why, and the first save writes over it (the file only
     /// remembers which port was given to what).
     pub fn load(home: &Path, first: u16, count: u16) -> (Maps, Option<String>) {
+        Maps::load_with(home, first, count, false)
+    }
+
+    /// `load` for a reader that must not write the owner's data root (the macOS prelogin
+    /// instance runs as root): the file is read without following a symlink, and changes stay in
+    /// memory only.
+    pub fn load_readonly(home: &Path, first: u16, count: u16) -> (Maps, Option<String>) {
+        Maps::load_with(home, first, count, true)
+    }
+
+    fn load_with(home: &Path, first: u16, count: u16, readonly: bool) -> (Maps, Option<String>) {
         let path = home.join(FILE);
-        let (maps, why) = match std::fs::read(&path) {
+        let (maps, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
             Ok(b) => match serde_json::from_slice::<Vec<Map>>(&b) {
                 Ok(v) => (v, None),
                 Err(e) => (Vec::new(), Some(e.to_string())),
@@ -74,7 +86,7 @@ impl Maps {
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         let items = maps.into_iter().map(|map| Entry { map, tasks: Vec::new() }).collect();
-        (Maps { path, first, count, items: Mutex::new(items), closing: Mutex::default() }, why)
+        (Maps { path: (!readonly).then_some(path), first, count, items: Mutex::new(items), closing: Mutex::default() }, why)
     }
 
     /// The range the local ports are given from: the first one, and how many.
@@ -306,7 +318,9 @@ impl Maps {
     fn save(&self, items: &[Entry]) {
         let maps: Vec<&Map> = items.iter().map(|e| &e.map).collect();
         // Not saved: the ports are given out again in the same order after a restart, at worst differently.
-        let _ = write_json(&self.path, &maps);
+        if let Some(path) = &self.path {
+            let _ = write_json(path, &maps);
+        }
     }
 }
 

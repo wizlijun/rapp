@@ -51,7 +51,8 @@ impl Default for Table {
 }
 
 pub struct Labels {
-    path: PathBuf,
+    /// None: `load_readonly`, nothing is ever written.
+    path: Option<PathBuf>,
     /// The table, and whether the file on disk is one `load` could not read (kept until the first write).
     table: Mutex<(Table, bool)>,
     /// The table's `rev`, for `watch_labels`.
@@ -99,8 +100,19 @@ impl Labels {
     /// then carries why, so the caller can log it. The file is left as it was until the first write, which first
     /// moves it to `labels.json.bad`.
     pub fn load(home: &Path) -> (Labels, Option<String>) {
+        Labels::load_with(home, false)
+    }
+
+    /// `load` for a reader that must not write the owner's data root (the macOS prelogin
+    /// instance runs as root): the file is read without following a symlink, and changes stay in
+    /// memory only.
+    pub fn load_readonly(home: &Path) -> (Labels, Option<String>) {
+        Labels::load_with(home, true)
+    }
+
+    fn load_with(home: &Path, readonly: bool) -> (Labels, Option<String>) {
         let path = home.join(FILE);
-        let (table, why) = match std::fs::read(&path) {
+        let (table, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
             Ok(b) => match serde_json::from_slice::<Table>(&b) {
                 Ok(t) => (t, None),
                 Err(e) => (Table::default(), Some(e.to_string())),
@@ -110,7 +122,7 @@ impl Labels {
         };
         let bad = why.is_some();
         let rev = watch::channel(table.rev).0;
-        (Labels { path, table: Mutex::new((table, bad)), rev }, why)
+        (Labels { path: (!readonly).then_some(path), table: Mutex::new((table, bad)), rev }, why)
     }
 
     /// `{"rev": N, "labels": {app: {title, note, at}}}`.
@@ -169,13 +181,15 @@ impl Labels {
             return Ok(guard.0.rev);
         }
         next.rev += 1;
-        if guard.1 {
-            match std::fs::rename(&self.path, self.path.with_file_name(BAD)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("保存失败：{e}")),
-                _ => guard.1 = false,
+        if let Some(path) = &self.path {
+            if guard.1 {
+                match std::fs::rename(path, path.with_file_name(BAD)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("保存失败：{e}")),
+                    _ => guard.1 = false,
+                }
             }
+            write_json(path, &next).map_err(|e| format!("保存失败：{e:#}"))?;
         }
-        write_json(&self.path, &next).map_err(|e| format!("保存失败：{e:#}"))?;
         let rev = next.rev;
         guard.0 = next;
         drop(guard);

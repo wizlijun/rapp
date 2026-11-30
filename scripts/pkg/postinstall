@@ -6,6 +6,10 @@
 set -u
 APP=/Applications/rapp.app
 LABEL=com.rapp.service
+# 1 = system mode (macOS system service design §9): system-install.sh puts in the root daemon and the
+# LoginWindow/Aqua agent instead of the per-user LaunchAgent below. Off until real-machine checks pass;
+# `RAPP_PKG_SYSTEM=1 scripts/package-macos.sh` builds a test pkg with it on. 0 behaves exactly as before.
+SYSTEM_MODE=0
 
 # System-wide steps (install-level spec). Raise INSTALL_LEVEL together with
 # rapp_update::INSTALL_LEVEL whenever a step is added here.
@@ -22,6 +26,13 @@ if [ "$ours" = 1 ] || { [ ! -e "$CLI" ] && [ ! -L "$CLI" ]; }; then
 fi
 # A test build once wrote ssh settings for .rapp names, which are given up (local ports instead).
 rm -f /etc/ssh/ssh_config.d/rapp.conf
+if [ "$SYSTEM_MODE" = 1 ]; then
+    # It writes the install level itself, last, and only when the `rapp` link above took too.
+    lvl=
+    [ "$(readlink "$CLI")" = "$APP/Contents/MacOS/rapp-cli" ] && lvl=$INSTALL_LEVEL
+    /bin/bash "$(dirname "$0")/system-install.sh" "$APP" "$(stat -f %Su /dev/console)" "$lvl"
+    exit $?
+fi
 # The level says every step above took: only then does the GUI stop asking for a reinstall.
 if [ "$(readlink "$CLI")" = "$APP/Contents/MacOS/rapp-cli" ]; then
     mkdir -p "/Library/Application Support/rapp"

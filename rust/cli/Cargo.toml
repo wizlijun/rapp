@@ -14,6 +14,10 @@ tokio.workspace = true
 serde_json.workspace = true
 rapp-net.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rapp-svc-macos = { workspace = true }
+libc = "0.2"
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio.workspace = true

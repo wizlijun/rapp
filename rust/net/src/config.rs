@@ -149,6 +149,46 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     }
 }
 
+/// The most [`read_nofollow`] reads; a bigger file is an error, not a truncated read.
+pub const READ_NOFOLLOW_MAX: u64 = 4 * 1024 * 1024;
+
+/// Reads a whole file, refusing a symlink as the last path component (unix `O_NOFOLLOW`: the
+/// open fails with `ELOOP`). For a privileged reader of a directory someone else can write,
+/// such as macOS prelogin (root) reading the owner's data root. On unix it also refuses anything
+/// but a plain file (opened `O_NONBLOCK`, so a FIFO cannot hang it) and files over
+/// [`READ_NOFOLLOW_MAX`]. Elsewhere a plain read.
+pub fn read_nofollow(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::io::{Error, ErrorKind, Read};
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !f.metadata()?.is_file() {
+            return Err(Error::new(ErrorKind::InvalidInput, "not a plain file"));
+        }
+        let mut b = Vec::new();
+        f.take(READ_NOFOLLOW_MAX + 1).read_to_end(&mut b)?;
+        if b.len() as u64 > READ_NOFOLLOW_MAX {
+            return Err(Error::new(ErrorKind::InvalidData, format!("over {READ_NOFOLLOW_MAX} bytes")));
+        }
+        Ok(b)
+    }
+    #[cfg(not(unix))]
+    std::fs::read(path)
+}
+
+/// `read_json` through `read_nofollow`: `Ok(None)` when missing, an error for a symlink.
+pub fn read_json_nofollow<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match read_nofollow(path) {
+        Ok(b) => Ok(Some(serde_json::from_slice(&b).with_context(|| format!("parse {}", path.display()))?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {} (symlinks are not followed)", path.display())),
+    }
+}
+
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let mut b = serde_json::to_vec_pretty(value)?;
     b.push(b'\n');
@@ -182,6 +222,33 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn read_nofollow_refuses_a_fifo_without_blocking() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("paired.json");
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p2 = p.clone();
+        std::thread::spawn(move || tx.send(read_nofollow(&p2).is_err()).unwrap());
+        let refused = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("read_nofollow blocked on a FIFO");
+        assert!(refused, "a FIFO was read as a file");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_nofollow_refuses_an_oversize_file() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("big.json");
+        let f = std::fs::File::create(&p).unwrap();
+        f.set_len(READ_NOFOLLOW_MAX + 1).unwrap();
+        assert!(read_nofollow(&p).is_err(), "read a file over the cap");
+        f.set_len(READ_NOFOLLOW_MAX).unwrap();
+        assert_eq!(read_nofollow(&p).unwrap().len() as u64, READ_NOFOLLOW_MAX);
+    }
 
     type Env = Box<dyn Fn(&str) -> Option<std::ffi::OsString>>;
     fn env(vars: &'static [(&'static str, &'static str)]) -> Env {

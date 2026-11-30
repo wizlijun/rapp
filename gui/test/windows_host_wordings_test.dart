@@ -19,6 +19,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/no_lock_toggle.dart';
 import 'package:rapp/ui/overview_model.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/stage.dart' show requestUnlock;
 import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/window_menu.dart';
 
@@ -286,6 +287,55 @@ void main() {
       expect(banner!.text, '这台电脑没装系统服务，要在本机解锁');
       expect(banner.action, isEmpty);
     });
+
+    // `resident: user` means "no system service" only on Windows; a Mac never loses unlock over it.
+    test('a Mac reporting resident user keeps the normal lock banner', () async {
+      final userMac = await makeSession(os: 'macos', app: 'desktop:', resident: 'user');
+      addTearDown(() {
+        userMac.state.dispose();
+        userMac.tmp.deleteSync(recursive: true);
+      });
+      userMac.port.emit(const ScreenLockedEvent(1, true));
+      final banner = userMac.state.lockBanner;
+      expect(banner, isNotNull);
+      expect(banner!.action, '输入系统密码');
+      expect(userMac.state.windowsUserMode('h1'), isFalse);
+    });
+
+    for (final (os, asks) in [('macos', true), ('windows', false)]) {
+      test('a locked $os host in user mode ${asks ? 'asks' : 'does not ask'} for the password', () async {
+        final s = await makeSession(os: os, app: 'desktop:', resident: 'user');
+        addTearDown(() {
+          s.state.dispose();
+          s.tmp.deleteSync(recursive: true);
+        });
+        final asked = <String>[];
+        final sub = s.state.unlockAsks.listen(asked.add);
+        addTearDown(sub.cancel);
+        s.port.emit(const ScreenLockedEvent(1, true));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(asked, asks ? ['h1'] : isEmpty);
+      });
+    }
+
+    for (final (os, opens) in [('macos', true), ('windows', false)]) {
+      testWidgets('requestUnlock on a $os host in user mode ${opens ? 'opens' : 'skips'} the dialog', (tester) async {
+        final s = (await tester.runAsync(() => makeSession(os: os, app: 'desktop:', resident: 'user')))!;
+        addTearDown(() {
+          s.state.dispose();
+          s.tmp.deleteSync(recursive: true);
+        });
+        await tester.pumpWidget(wrap(Builder(
+          builder: (context) => TextButton(
+            onPressed: () => requestUnlock(context, s.state, 'h1'),
+            child: const Text('go'),
+          ),
+        )));
+        await tester.tap(find.text('go'));
+        await tester.pumpAndSettle();
+        expect(find.byType(UnlockDialog), opens ? findsOneWidget : findsNothing);
+      });
+    }
   });
 
   group('LocalSection Windows host rows', () {

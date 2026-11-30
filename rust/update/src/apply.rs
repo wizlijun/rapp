@@ -145,6 +145,17 @@ fn move_dir(r: &dyn Runner, from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Copies `from` to a missing `to` with ditto, leaving `from` whole; a partial copy is removed.
+fn copy_back(r: &dyn Runner, from: &Path, to: &Path) -> bool {
+    match r.run(DITTO, &[s(from), s(to)]) {
+        Ok(o) if o.code == 0 => true,
+        _ => {
+            let _ = remove_dir(to);
+            false
+        }
+    }
+}
+
 /// Swaps `new_app` into `bundle`, keeping the replaced app as [`previous_app`] (K12), unregistered.
 /// Rolling back is the same call with `new_app = previous_app(previous_dir)` (K13).
 ///
@@ -204,11 +215,21 @@ pub fn install(r: &dyn Runner, new_app: &Path, bundle: &Path, previous_dir: &Pat
         return Err(undo("搬不动当前版", Some(&e)));
     }
 
-    // ④ the atomic swap; on failure put the current app back at `bundle` first.
+    // ④ the atomic swap; on failure put the current app back at `bundle` first. Whatever else
+    // fails, `bundle` must not stay empty: the system service's launchd jobs point into it.
     if r.rename(&staging, bundle).is_err() {
-        let restored = move_dir(r, &prev, bundle).is_ok();
-        let m = if restored {
+        let m = if move_dir(r, &prev, bundle).is_ok() {
             "换上新版失败，已还原"
+        } else if std::fs::symlink_metadata(bundle).is_ok() {
+            // move_dir could not clean up after itself; leave what is there alone.
+            "换上新版失败，当前版留在 previous 里"
+        } else if copy_back(r, &prev, bundle) {
+            "换上新版失败，已从 previous 复制还原"
+        } else if r.rename(&staging, bundle).is_ok() {
+            // Nothing could put the current app back; the new one is a whole app too.
+            let _ = remove_dir(&aside);
+            unregister(r, &prev);
+            return Ok(());
         } else {
             "换上新版失败，当前版留在 previous 里"
         };
@@ -455,12 +476,16 @@ mod tests {
         let e = Env::new();
         let prev = e.previous.join("rapp.backup");
         make_app(&prev, "old0");
-        let r = FakeRunner::new().rename_fails(3, io::Error::other("④")).rename_fails(4, io::Error::other("restore"));
+        // Every way back fails: the move back, the copy back (no ditto) and ④ once more.
+        let r = FakeRunner::new()
+            .rename_fails(3, io::Error::other("④"))
+            .rename_fails(4, io::Error::other("restore"))
+            .rename_fails(5, io::Error::other("④ again"));
         let err = install(&r, &e.new_app, &e.bundle, &e.previous).unwrap_err();
         let InstallError::Failed(reason) = err else { panic!("{err:?}") };
         assert!(reason.contains(".rapp-old.backup"), "{reason}");
         assert!(!reason.contains("http"), "{reason}");
-        assert!(!e.bundle.exists(), "no restore rename succeeded");
+        assert!(!e.bundle.exists(), "nothing could restore it");
         assert_eq!(marker_of(&prev), "current");
         assert_eq!(marker_of(&e.aside()), "old0");
         assert_eq!(marker_of(&e.new_app), "new");
@@ -472,11 +497,14 @@ mod tests {
         let e = Env::new();
         let prev = e.previous.join("rapp.backup");
         make_app(&prev, "old");
-        let r = FakeRunner::new().rename_fails(3, io::Error::other("④")).rename_fails(4, io::Error::other("restore"));
+        let r = FakeRunner::new()
+            .rename_fails(3, io::Error::other("④"))
+            .rename_fails(4, io::Error::other("restore"))
+            .rename_fails(5, io::Error::other("④ again"));
         let err = install(&r, &prev, &e.bundle, &e.previous).unwrap_err();
         let InstallError::Failed(reason) = err else { panic!("{err:?}") };
         assert!(reason.contains(".rapp-new.app"), "{reason}");
-        assert!(!e.bundle.exists(), "no restore rename succeeded");
+        assert!(!e.bundle.exists(), "nothing could restore it");
         assert_eq!(marker_of(&prev), "current");
         assert_eq!(marker_of(&e.staging()), "old", "the only copy of the old version is kept");
     }
@@ -497,7 +525,62 @@ mod tests {
         assert!(install(&r, &prev, &e.bundle, &e.previous).is_err());
         assert_eq!(marker_of(&prev), "current");
         assert_eq!(marker_of(&e.staging()), "old");
-        assert!(!r.calls().iter().any(|(p, _)| p == DITTO), "{:?}", r.calls());
+        // The only ditto is the copy back to the empty bundle, never into `previous/`.
+        let dittos: Vec<_> = r.calls().into_iter().filter(|(p, _)| p == DITTO).collect();
+        assert!(dittos.iter().all(|(_, a)| Path::new(&a[1]) == e.bundle), "{dittos:?}");
+        assert_eq!(marker_of(&e.bundle), "current");
+    }
+
+    /// ④ and the move back both fail: a copy of the current app goes back to `bundle`, so the
+    /// app is never missing (F3). `previous/` keeps its whole copy too.
+    #[test]
+    fn failed_restore_copies_the_current_app_back() {
+        let e = Env::new();
+        let prev = e.previous.join("rapp.backup");
+        let r = FakeRunner::new()
+            .rename_fails(3, io::Error::other("④"))
+            .rename_fails(4, io::Error::other("restore"))
+            .on(DITTO, |a| {
+                copy_dir(Path::new(&a[0]), Path::new(&a[1]));
+                Out::ok("")
+            });
+        let err = install(&r, &e.new_app, &e.bundle, &e.previous).unwrap_err();
+        assert!(matches!(err, InstallError::Failed(_)), "{err:?}");
+        assert_eq!(marker_of(&e.bundle), "current", "the app is missing after a failed swap");
+        assert_eq!(marker_of(&prev), "current");
+        assert_eq!(marker_of(&e.new_app), "new");
+        assert!(!e.staging().exists());
+    }
+
+    /// ④, the move back and the copy back all fail: try ④ once more rather than leave no app.
+    #[test]
+    fn failed_restore_and_copy_retry_the_new_app() {
+        let e = Env::new();
+        let prev = e.previous.join("rapp.backup");
+        make_app(&prev, "old0");
+        let r = FakeRunner::new()
+            .rename_fails(3, io::Error::other("④"))
+            .rename_fails(4, io::Error::other("restore"))
+            .on(DITTO, |_| Out::fail(1, "no"));
+        install(&r, &e.new_app, &e.bundle, &e.previous).unwrap();
+        assert_eq!(marker_of(&e.bundle), "new", "the app is missing after a failed swap");
+        assert_eq!(marker_of(&prev), "current");
+        assert!(!e.staging().exists());
+        assert!(!e.aside().exists());
+    }
+
+    #[test]
+    fn rollback_failed_restore_still_leaves_an_app() {
+        let e = Env::new();
+        let prev = e.previous.join("rapp.backup");
+        make_app(&prev, "old");
+        let r = FakeRunner::new()
+            .rename_fails(3, io::Error::other("④"))
+            .rename_fails(4, io::Error::other("restore"));
+        install(&r, &prev, &e.bundle, &e.previous).unwrap();
+        assert_eq!(marker_of(&e.bundle), "old");
+        assert_eq!(marker_of(&prev), "current");
+        assert!(!e.staging().exists());
     }
 
     #[test]

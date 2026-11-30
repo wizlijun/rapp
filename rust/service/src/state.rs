@@ -132,7 +132,7 @@ pub struct State {
     pub activity: crate::activity::Activity,
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
-    /// Windows resident mode (`--resident system|user`), omitted when unset.
+    /// Resident mode (`--resident system|user`, Windows and macOS system mode), omitted when unset.
     pub resident: Option<crate::supervise::Resident>,
     /// Pre-login desktop-only mode (`--prelogin`).
     pub prelogin: bool,
@@ -140,6 +140,8 @@ pub struct State {
     pub prelogin_mode: Option<crate::prelogin::Prelogin>,
     /// Spawner used by `--prelogin` to launch console `rapp-host` workers via `spawn-host`.
     pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
+    /// macOS system mode: the last [`crate::system_checks`] result, `None` until the first.
+    pub system_checks: Mutex<Option<Value>>,
 }
 
 impl State {
@@ -293,6 +295,7 @@ impl State {
         if self.prelogin {
             out["prelogin"] = json!(true);
         }
+        crate::system_checks::insert(&mut out, self.resident, self.system_checks.lock().unwrap().as_ref());
         out
     }
 }

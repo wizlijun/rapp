@@ -569,7 +569,7 @@ Windows 把锁屏、登录界面、UAC 提示、Ctrl+Alt+Del 那一屏放在另�
 | 界面程序在哪（`cm.rs:9-12`） | `RAPP_GUI`，否则旁边的 `rapp` | 旁边的 `rapp-gui.exe`，带 `--cm`。 |
 | 权限、能力、重置权限（`workers.rs:91-104,149-156,180-202`） | 见 §6.1 | 见 §6.1。`tccutil` 那一段只在 macOS 上跑。 |
 | 启动 worker | `Command::new` | 不许弹出黑窗口：`rapp-host.exe`、`rapp-term.exe` 是控制台程序，从没有窗口的进程里启动时要明说“不要窗口”。程序名一律带 `.exe`，在自己的版本目录里找。 |
-| 常驻方式 | 没有这个概念 | `rapp-svc` 启动它时告诉它是 `system` 还是 `user`（参数）。两个可选字段 `resident`、`prelogin`（§7.6）**放在对端的 `list_apps` 回答里**（和 `os`、`version`、`capabilities` 并排，控制端就是从这里知道对方是什么机器的），本机 IPC 的 `status` 里也报一份给“本机”页用。只在 Windows 上出现，macOS、Linux 的回答一个键都不多。**加字段的同一个提交里**改：hub 转发已知字段的 `apps_event`（`rust/hub/src/lib.rs:466-481`，不加就传不到界面）、`rust/testkit/tests/service.rs:381` 那条整个对象相等的断言（它在 Mac 上跑，Mac 的回答没变，所以它应该原样还是绿的；另加一条 Windows 的）、`config-reference`。 |
+| 常驻方式 | 没有这个概念 | `rapp-svc` 启动它时告诉它是 `system` 还是 `user`（参数）。两个可选字段 `resident`、`prelogin`（§7.6）**放在对端的 `list_apps` 回答里**（和 `os`、`version`、`capabilities` 并排，控制端就是从这里知道对方是什么机器的），本机 IPC 的 `status` 里也报一份给“本机”页用。Windows 系统方式带；macOS 系统方式（`rapp-daemon`，见 `2026-12-01-rapp-macos-system-service-design.md` §10）也带；macOS 用户方式、手动启动和 Linux 的回答一个键都不多。**加字段的同一个提交里**改：hub 转发已知字段的 `apps_event`（`rust/hub/src/lib.rs:466-481`，不加就传不到界面）、`rust/testkit/tests/service.rs:381` 那条整个对象相等的断言（它在 Mac 上跑，Mac 的回答没变，所以它应该原样还是绿的；另加一条 Windows 的）、`config-reference`。 |
 | 自动锁屏（`autolock.rs`） | 开关在服务配置里 | 代码不改。`resident` 不是 `system` 时这个开关视为关（§6.9）。 |
 | 数据同步 | 只有它跑 git | 照做。Windows 没有自带 git：找不到 `git.exe` 就只提示，不同步（`data-dir` D6 已经这么写）。同步仓库在初始化时关掉换行符转换（`core.autocrlf=false`），不然 Mac 和 Windows 之间会把每个文件都当成改过。 |
 | 本机 IPC（`127.0.0.1:22029` + `local/ipc.token`） | TCP | 照做，不改。 |

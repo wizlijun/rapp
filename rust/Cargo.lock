@@ -1756,7 +1756,9 @@ name = "rapp-cli"
 version = "0.15.100"
 dependencies = [
  "anyhow",
+ "libc",
  "rapp-net",
+ "rapp-svc-macos",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1953,6 +1955,7 @@ dependencies = [
  "rapp-conn",
  "rapp-net",
  "rapp-ports",
+ "rapp-svc-macos",
  "rapp-svc-windows",
  "rapp-term",
  "rapp-update",
@@ -1985,6 +1988,20 @@ dependencies = [
  "rayon",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "rapp-svc-macos"
+version = "0.15.100"
+dependencies = [
+ "anyhow",
+ "libc",
+ "rapp-net",
+ "rapp-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
