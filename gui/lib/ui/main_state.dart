@@ -1885,7 +1885,7 @@ class MainState extends ChangeNotifier {
   /// What [app] on [device] is called wherever it is listed: its label's title, else [fallback] (spec §7.6).
   String titleOf(String device, String app, String fallback) {
     final t = labelFor(device, app)?.title;
-    return t == null || t.isEmpty ? fallback : t;
+    return t == null || t.isEmpty ? guiAppName(app, fallback) : t;
   }
 
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.

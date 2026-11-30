@@ -16,7 +16,7 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
-import 'package:rapp/ui/no_lock_card.dart';
+import 'package:rapp/ui/no_lock_toggle.dart';
 import 'package:rapp/ui/overview_model.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/unlock.dart';
@@ -402,7 +402,7 @@ void main() {
       expect(voiceHotkeyLabel(cmdCombo, windows: true), '按住 Win+A');
     });
 
-    testWidgets('NoLockCard omits macOS lid line for Windows peers and keeps it for macOS peers', (tester) async {
+    test('the 不锁屏 hint leaves out the macOS lid line for Windows peers and keeps it for macOS peers', () {
       final load = DeviceLoad.fromJson({
         'at': 1764100000,
         'headroom': 50,
@@ -411,28 +411,8 @@ void main() {
         'no_lock': true,
         'no_lock_held': true,
       });
-
-      await tester.pumpWidget(wrap(NoLockCard(
-        id: 'win1',
-        load: load,
-        mac: false,
-        onSet: (_) async {},
-        say: (_) {},
-      )));
-      await tester.pump();
-      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
-      expect(find.text('合上笔记本盖子仍会睡眠'), findsNothing);
-
-      await tester.pumpWidget(wrap(NoLockCard(
-        id: 'mac1',
-        load: load,
-        mac: true,
-        onSet: (_) async {},
-        say: (_) {},
-      )));
-      await tester.pump();
-      expect(find.text('一直亮着，不会自动锁屏'), findsOneWidget);
-      expect(find.text('合上笔记本盖子仍会睡眠'), findsOneWidget);
+      expect(noLockHint(load, mac: false), ['一直亮着，不会自动锁屏']);
+      expect(noLockHint(load, mac: true), ['一直亮着，不会自动锁屏', '合上笔记本盖子仍会睡眠']);
     });
   });
 }

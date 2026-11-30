@@ -2,6 +2,7 @@
 import '../hub_client.dart' show TermPs;
 import '../labels.dart';
 import '../term/term_id.dart';
+import '../terminal_apps.dart';
 import 'lamp.dart';
 import 'projects.dart';
 import 'workspace_store.dart';
@@ -78,7 +79,7 @@ class SessionEntry {
   String get key => '$id/$app';
 
   /// What the session is called when it has no label: `<program> · <name>` for a text terminal ([termTitle]).
-  String get defaultTitle => isTermApp(app) ? termTitle(appName, fg: fg) : appName;
+  String get defaultTitle => isTermApp(app) ? termTitle(appName, fg: fg) : guiAppName(app, appName);
 
   /// What the session is called wherever it is listed: its label's title, else [defaultTitle].
   String get title => label?.title.isNotEmpty == true ? label!.title : defaultTitle;

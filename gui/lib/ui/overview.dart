@@ -13,7 +13,7 @@ import 'lan_start.dart';
 import 'lamp.dart';
 import 'device_os.dart';
 import 'load_row.dart';
-import 'no_lock_card.dart';
+import 'no_lock_toggle.dart';
 import 'local_services.dart';
 import 'local_terms.dart';
 import 'os_mark.dart';
@@ -414,6 +414,11 @@ class _Column extends StatelessWidget {
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
+    // 不锁屏 sits on this computer's 桌面 card; 本机 has none, so it shows nowhere there.
+    Widget? noLock(String app) => id == null
+        ? null
+        : noLockFor(app,
+            id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
     final title = Text(
       col.name,
       maxLines: 1,
@@ -467,15 +472,6 @@ class _Column extends StatelessWidget {
                 child: Text(preloginCardText, style: small?.copyWith(color: t.muted)),
               ),
             LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
-            NoLockCard(
-              id: id ?? 'local',
-              load: load,
-              mac: col.os == DeviceOs.macos,
-              // 本机 goes to the service this column reads.
-              onSet: (on) => id == null && monitor != null ? monitor!.setNoLock(on) : state.setNoLock(id, on),
-              say: state.say,
-              margin: const EdgeInsets.only(top: 4),
-            ),
           ]),
         ),
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
@@ -496,7 +492,7 @@ class _Column extends StatelessWidget {
           if (col.entries.isEmpty) Text('没有打开的 app', style: TextStyle(color: t.muted)),
           for (final (i, e) in col.entries.indexed) ...[
             if (i > 0) const SizedBox(height: 8),
-            SessionBlock(state: state, entry: e),
+            SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
           if (id == null && monitor != null)
@@ -528,6 +524,7 @@ class _Column extends StatelessWidget {
                 onTap: state.hubUsable && !col.offline
                     ? () => state.favoriteVerb(f) == '恢复' ? showTermRestore(context, state, f.device) : state.openFavorite(f)
                     : null,
+                middle: noLock(f.bundle),
               ),
             ],
           ],

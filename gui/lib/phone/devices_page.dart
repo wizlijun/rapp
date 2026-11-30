@@ -8,7 +8,7 @@ import '../ui/device_os.dart';
 import '../ui/lamp.dart';
 import '../ui/lifecycle.dart' show disconnectWord, needsPassword;
 import '../ui/main_state.dart';
-import '../ui/no_lock_card.dart';
+import '../ui/no_lock_toggle.dart';
 import '../ui/os_mark.dart';
 import '../ui/password_prompt.dart' show enterDevicePassword;
 import '../ui/term_restore_dialog.dart' show showTermRestore;
@@ -91,6 +91,13 @@ class _DeviceListState extends State<DeviceList> {
           localVersion: state.hub?.version,
           localOs: state.localOs,
         ).where((c) => c.id != null);
+        // 不锁屏 sits on the computer's 桌面 card, and only there.
+        Widget? noLock(DeviceColumn c, String app) => noLockFor(app,
+            id: c.id!,
+            load: state.columnLoad(c.id, offline: c.offline),
+            mac: c.os == DeviceOs.macos,
+            onSet: (on) => state.setNoLock(c.id, on),
+            say: state.say);
         return ListView(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           children: [
@@ -122,20 +129,12 @@ class _DeviceListState extends State<DeviceList> {
                     ),
                   ]),
                 ),
-              NoLockCard(
-                id: c.id!,
-                load: state.columnLoad(c.id, offline: c.offline),
-                mac: c.os == DeviceOs.macos,
-                onSet: (on) => state.setNoLock(c.id, on),
-                say: state.say,
-                margin: const EdgeInsets.only(bottom: 12),
-              ),
               for (final e in c.entries)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: phoneTap),
-                    child: SessionBlock(state: state, entry: e, onTap: () => _tap(e), grow: true),
+                    child: SessionBlock(state: state, entry: e, onTap: () => _tap(e), grow: true, middle: noLock(c, e.app)),
                   ),
                 ),
               for (final f in state.idleFavorites.where((f) => f.device == c.id))
@@ -151,6 +150,7 @@ class _DeviceListState extends State<DeviceList> {
                           ? showTermRestore(context, state, f.device)
                           : state.openFavorite(f)
                       : null,
+                      middle: noLock(c, f.bundle),
                     ),
                   ),
                 ),
