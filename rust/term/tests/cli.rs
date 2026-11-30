@@ -22,7 +22,7 @@ fn version_json() {
     let o = Command::new(BIN).args(["version", "--json"]).output().unwrap();
     assert_eq!(o.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["proto"], 2);
+    assert_eq!(v["proto"], 3);
     assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
 }
 

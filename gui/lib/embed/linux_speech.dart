@@ -187,7 +187,7 @@ class LinuxSpeechChannel extends MethodChannel
              PlatformDispatcher.instance.locales,
              languageList: Platform.environment['LANGUAGE'],
            )),
-       isFocused = isFocused ?? windowManager.isFocused,
+       isFocused = isFocused ?? (() => windowManager.isFocused()),
        _spawn = spawn ?? ((exe, args) => Process.start(exe, args)),
        super('rapp/linux-speech');
 

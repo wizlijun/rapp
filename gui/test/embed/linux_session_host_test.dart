@@ -33,5 +33,6 @@ void main() {
     await h.init((_) async => null);
     expect(h.supportsDetach, isFalse);
     expect(h.supportsInlineNativeComposer, isTrue);
+    expect(await h.landed('/tmp/rapp/files/transfers/demo.txt'), '/tmp/rapp/files/transfers/demo.txt');
   });
 }

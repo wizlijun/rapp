@@ -963,8 +963,8 @@ fn track(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> Fed) -> 
     }
 }
 
-/// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one of size `fresh`, or else of
-/// the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
+/// Runs `f` on the emulator; None when it panicked, and the emulator is then a fresh one (in the next history
+/// generation) of size `fresh`, or else of the size it had. No escape sequence may end run (the main loop ticks and resizes it) or stop its output
 /// (`pump_output` is the only thread draining the pty).
 fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Emu) -> T) -> Option<T> {
     let mut emu = shared.emu.lock().unwrap_or_else(|e| e.into_inner());
@@ -975,7 +975,7 @@ fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Em
             // The window is raw: the line ends with its own carriage return. A window that is gone fails quietly.
             let line = b"rapp-term: the emulator failed on the program's output; viewers start from a blank screen\r\n";
             let _ = std::io::stderr().write_all(line);
-            *emu = Emu::new(cols, rows);
+            *emu = emu.reborn(cols, rows);
             None
         }
     }

@@ -28,7 +28,7 @@ import '../fakes.dart';
 import '../ui/helpers.dart';
 
 TermScreen scr(List<String> rows,
-        {int rev = 1, int? hist, int? limit, bool alt = false, int? cols, Set<int> wrapped = const {}}) =>
+        {int rev = 1, int? hist, int? hgen, int? limit, bool alt = false, int? cols, Set<int> wrapped = const {}}) =>
     TermScreen(
       pane: '%3',
       rev: rev,
@@ -42,6 +42,7 @@ TermScreen scr(List<String> rows,
       more: false,
       lines: [for (var i = 0; i < rows.length; i++) (i, rows[i])],
       hist: hist,
+      hgen: hgen,
       limit: limit,
       wrapped: wrapped,
     );
@@ -299,6 +300,78 @@ void main() {
     await t.pump();
     final s = painter(t).selection!;
     expect((s.anchor.y, s.anchor.x, s.head.y, s.head.x), (1, 0, 1, 1));
+  });
+
+  testWidgets('back from reading history cleared meanwhile, a selection made while reading goes', (t) async {
+    model.apply(scr(['aaaa', 'bbbb', 'cccc', 'dddd'], hist: 3, hgen: 0, limit: 2000));
+    model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['h3', 'h2', 'h1'], hist: 3, hgen: 0));
+    await show(t);
+    await wheel(t, -1);
+    expect(model.reading, isTrue);
+    // View row 2 is line 1 ('bbbb') while one row up.
+    final g = await t.startGesture(cell(t, 2, 0), kind: PointerDeviceKind.mouse);
+    await g.moveTo(cell(t, 2, 3));
+    await g.up();
+    await t.pump();
+    expect(find.text('选中了 4 个字 · 复制到本机'), findsOneWidget);
+
+    // History cleared on the device: the reading view stays, the selection with it.
+    model.apply(scr(['xxxx', 'bbbb', 'yyyy', 'zzzz'], rev: 2, hist: 0, hgen: 1, limit: 2000));
+    await t.pump();
+    expect(find.text('选中了 4 个字 · 复制到本机'), findsOneWidget);
+
+    // Back to the latest: line 1 happens to say 'bbbb' too, but it is another line.
+    await t.tap(find.byKey(const Key('term-latest')));
+    await t.pump();
+    expect(model.reading, isFalse);
+    expect(find.byKey(const Key('term-copy')), findsNothing);
+    expect(painter(t).selection, isNull);
+    await t.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('at the top the pill says 已到最早', (t) async {
+    final rows = [for (var i = 0; i < 10; i++) 'row $i'];
+    model.apply(scr(rows, hist: 5, limit: 2000));
+    model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['h-5', 'h-4', 'h-3', 'h-2', 'h-1'], hist: 5));
+    await show(t);
+    await wheel(t, -2);
+    expect(find.text('正在看历史 · 回到最新'), findsOneWidget);
+    await wheel(t, -10);
+    expect(model.offset, 5);
+    expect(model.historyTop, isTrue);
+    expect(find.text('已到最早 · 回到最新'), findsOneWidget);
+    expect(find.text('正在看历史 · 回到最新'), findsNothing);
+    await wheel(t, 1);
+    expect(find.text('正在看历史 · 回到最新'), findsOneWidget);
+  });
+
+  testWidgets('while reading the cursor is not drawn, nor the K6 ellipsis', (t) async {
+    model.apply(scr(['', for (var i = 1; i < 10; i++) 'row $i'], hist: 5, limit: 2000));
+    model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['h-5', 'h-4', 'h-3', 'h-2', 'h-1'], hist: 5));
+    await show(t);
+    // The painter's canvas has one rect for the background and one for the cursor (the rows are pictures; the cell
+    // under the cursor is blank, so no glyph); the ellipsis is the only paragraph.
+    TermPainter waiting(TermPainter p) => TermPainter(
+          model: p.model,
+          metrics: p.metrics,
+          palette: p.palette,
+          cache: p.cache,
+          version: p.version,
+          dpr: p.dpr,
+          scale: p.scale,
+          focused: true,
+          waiting: true,
+        );
+    void Function(Canvas) draw(TermPainter p) => (c) => p.paint(c, const Size(800, 480));
+    expect(draw(painter(t)), paintsExactlyCountTimes(#drawRect, 2));
+    expect(draw(waiting(painter(t))), paintsExactlyCountTimes(#drawParagraph, 1));
+
+    await wheel(t, -1);
+    expect(model.reading, isTrue);
+    // The cursor row is still in view one row up.
+    expect(draw(painter(t)), paintsExactlyCountTimes(#drawRect, 1));
+    expect(draw(waiting(painter(t))), paintsExactlyCountTimes(#drawParagraph, 0));
+    expect(draw(waiting(painter(t))), paintsExactlyCountTimes(#drawRect, 1));
   });
 
   testWidgets('a stage squeezed to nothing mid-drag keeps the base size and does not throw', (t) async {
@@ -582,12 +655,28 @@ void main() {
     expect(model.offset, 0);
   });
 
-  testWidgets('a scroll in the alternate screen does nothing', (t) async {
+  List<Map<String, Object?>> wheels() => [for (final c in port.calls) if (c.$1 == 'wheel') c.$2];
+
+  testWidgets('a wheel in the alternate screen goes to the program', (t) async {
     model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 50, limit: 2000, alt: true));
     await show(t);
     await wheel(t, -3);
+    // Back into history is up: the program scrolls up 3 lines, at the cell under the pointer.
+    expect(wheels(), [
+      {'sid': 1, 'x': 1, 'y': 1, 'lines': 3},
+    ]);
     expect(model.offset, 0);
     expect(find.byKey(const Key('term-latest')), findsNothing);
+    await wheel(t, 2);
+    expect(wheels().last['lines'], -2);
+  });
+
+  testWidgets('on the main screen a wheel scrolls the history and sends nothing', (t) async {
+    model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 50, limit: 2000));
+    await show(t);
+    await wheel(t, -3);
+    expect(model.offset, 3);
+    expect(wheels(), isEmpty);
   });
 
   testWidgets('the device note shows for 3 seconds', (t) async {
@@ -713,6 +802,279 @@ void main() {
         await t.pump();
         expect(model.offset, closeTo(60 / ch, 1e-9));
         expect(find.byKey(const Key('term-copy')), findsNothing);
+      });
+    });
+
+    /// Two fingers moved down fast (12 px every 16 ms) and lifted while moving; time stamps from [at].
+    Future<void> flick(WidgetTester t, {Duration at = const Duration(seconds: 10)}) async {
+      final b = t.binding;
+      var y = 100.0;
+      for (final p in [11, 12]) {
+        b.handlePointerEvent(PointerDownEvent(
+            pointer: p, kind: PointerDeviceKind.touch, position: Offset(p == 11 ? 300 : 400, y), timeStamp: at));
+      }
+      for (var i = 1; i <= 6; i++) {
+        y += 12;
+        for (final p in [11, 12]) {
+          b.handlePointerEvent(PointerMoveEvent(
+              pointer: p,
+              kind: PointerDeviceKind.touch,
+              position: Offset(p == 11 ? 300 : 400, y),
+              delta: const Offset(0, 12),
+              timeStamp: at + Duration(milliseconds: 16 * i)));
+        }
+        await t.pump();
+      }
+      for (final p in [11, 12]) {
+        b.handlePointerEvent(PointerUpEvent(
+            pointer: p,
+            kind: PointerDeviceKind.touch,
+            position: Offset(p == 11 ? 300 : 400, y),
+            timeStamp: at + const Duration(milliseconds: 16 * 6 + 4)));
+      }
+    }
+
+    testWidgets('a two-finger flick keeps scrolling after the fingers lift', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        final lifted = model.offset;
+        expect(lifted, greaterThan(0));
+        for (var i = 0; i < 3; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(model.offset, greaterThan(lifted + 1));
+        // It comes to rest by itself.
+        await t.pump(const Duration(seconds: 5));
+        final rest = model.offset;
+        await t.pump(const Duration(milliseconds: 100));
+        expect(model.offset, rest);
+      });
+    });
+
+    testWidgets('a finger landing stops the flick', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        final lifted = model.offset;
+        await t.pump(const Duration(milliseconds: 100));
+        expect(model.offset, greaterThan(lifted));
+        final g = await t.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 13);
+        await t.pump();
+        final landed = model.offset;
+        await t.pump(const Duration(milliseconds: 100));
+        await t.pump(const Duration(milliseconds: 100));
+        expect(model.offset, landed);
+        await g.up();
+        await t.pump(const Duration(seconds: 1));
+      });
+    });
+
+    /// Fingers 11 and 12 at [a] and [b] on the stage moved by [d] in one event batch, taken up (one scroll) with no
+    /// frame yet: as the engine delivers a batch between frames.
+    Future<void> moveBoth(WidgetTester t, Offset a, Offset b, Offset d) async {
+      final o = origin(t);
+      t.binding.handlePointerEvent(PointerMoveEvent(pointer: 11, kind: PointerDeviceKind.touch, position: o + a + d));
+      t.binding.handlePointerEvent(PointerMoveEvent(pointer: 12, kind: PointerDeviceKind.touch, position: o + b + d));
+      await Future<void>.value();
+    }
+
+    testWidgets('two fingers in the alternate screen send rows, once per frame', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 100, limit: 2000, alt: true));
+        await show(t);
+        final h = painter(t).metrics.cellH;
+        final f1 = await t.createGesture(kind: PointerDeviceKind.touch, pointer: 11);
+        final f2 = await t.createGesture(kind: PointerDeviceKind.touch, pointer: 12);
+        const a = Offset(100, 40), b = Offset(140, 40);
+        await f1.down(origin(t) + a);
+        await f2.down(origin(t) + b);
+        // Two batches (two scrolls) in one frame: 1.25 rows each.
+        await moveBoth(t, a, b, Offset(0, 1.25 * h));
+        await moveBoth(t, a, b, Offset(0, 2.5 * h));
+        expect(wheels(), isEmpty);
+        await t.pump();
+        expect(wheels().map((w) => w['lines']), [2]);
+        // The half row left over and half a row more: one more line.
+        await moveBoth(t, a, b, Offset(0, 3 * h));
+        await t.pump();
+        expect(wheels().map((w) => w['lines']), [2, 1]);
+        expect(model.offset, 0);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+        await f1.up();
+        await f2.up();
+        await t.pump(const Duration(seconds: 5));
+      });
+    });
+
+    testWidgets('the cell under the fingers is where it wheels', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 100, limit: 2000, alt: true));
+        await show(t);
+        final m = painter(t).metrics;
+        final g = gridAt(t);
+        final f1 = await t.createGesture(kind: PointerDeviceKind.touch, pointer: 11);
+        final f2 = await t.createGesture(kind: PointerDeviceKind.touch, pointer: 12);
+        const a = Offset(100, 40), b = Offset(140, 40);
+        await f1.down(origin(t) + a);
+        await f2.down(origin(t) + b);
+        final d = Offset(0, 2 * m.cellH);
+        await moveBoth(t, a, b, d);
+        await t.pump();
+        final centre = (a + b) / 2 + d - g;
+        expect(wheels().single,
+            {'sid': 1, 'x': (centre.dx / m.cellW).floor(), 'y': (centre.dy / m.cellH).floor(), 'lines': 2});
+        await f1.up();
+        await f2.up();
+        await t.pump(const Duration(seconds: 5));
+        // Off the grid (right of its 40 columns, below its 10 rows): the nearest cell on the screen.
+        port.calls.clear();
+        const c = Offset(500, 400), e = Offset(600, 400);
+        await f1.down(origin(t) + c);
+        await f2.down(origin(t) + e);
+        await moveBoth(t, c, e, Offset(0, -2 * m.cellH));
+        await t.pump();
+        expect(wheels().single, {'sid': 1, 'x': 39, 'y': 9, 'lines': -2});
+        await f1.up();
+        await f2.up();
+        await t.pump(const Duration(seconds: 5));
+      });
+    });
+
+    testWidgets('a flick in the alternate screen keeps sending wheel', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        int sent() => wheels().fold(0, (n, w) => n + (w['lines'] as int));
+        final lifted = wheels().length;
+        expect(sent(), greaterThan(0));
+        await t.pump(const Duration(milliseconds: 100));
+        // A new screen from the program does not stop it.
+        model.apply(scr([for (var i = 0; i < 10; i++) 'new $i'], rev: 2, hist: 200, limit: 2000, alt: true));
+        for (var i = 0; i < 3; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, greaterThan(lifted + 2));
+        expect(wheels().every((w) => (w['lines'] as int) > 0), isTrue);
+        expect(model.offset, 0);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+        // It comes to rest by itself.
+        await t.pump(const Duration(seconds: 5));
+        final rest = wheels().length;
+        await t.pump(const Duration(milliseconds: 100));
+        expect(wheels().length, rest);
+      });
+    });
+
+    testWidgets('leaving the alternate screen mid-flick stops it: no more wheel, no history scrolled', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        expect(wheels(), isNotEmpty);
+        final sent = wheels().length;
+        // The program quits: the shell's screen, with history to scroll.
+        model.apply(scr([for (var i = 0; i < 10; i++) 'sh $i'], rev: 2, hist: 200, limit: 2000));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
+        expect(model.offset, 0);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+        // Back in a full-screen program: nothing resumes by itself.
+        model.apply(scr([for (var i = 0; i < 10; i++) 'vi $i'], rev: 3, hist: 200, limit: 2000, alt: true));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
+      });
+    });
+
+    testWidgets('a new model mid-flick stops it: the other screen is not scrolled nor wheeled', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        expect(wheels(), isNotEmpty);
+        final sent = wheels().length;
+        // A reconnect: the session's model is a new one, on the main screen with history.
+        final other = TermModel()..expect('%3');
+        other.apply(scr([for (var i = 0; i < 10; i++) 'sh $i'], hist: 200, limit: 2000));
+        port.models[1] = other;
+        session.apply(WindowsEvent(1, [pane(3)]));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(other.offset, 0);
+        expect(wheels().length, sent);
+        expect(find.byKey(const Key('term-latest')), findsNothing);
+      });
+    });
+
+    testWidgets('each two-finger scroll starts clean: part rows do not carry into the next', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        final h = painter(t).metrics.cellH;
+        final b = t.binding;
+        // Down, moved 0.6 rows a second later, rested a second, lifted: no speed left to fling.
+        Future<void> slow(Duration at) async {
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerDownEvent(
+                pointer: p, kind: PointerDeviceKind.touch, position: Offset(p == 11 ? 300 : 400, 100), timeStamp: at));
+          }
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerMoveEvent(
+                pointer: p,
+                kind: PointerDeviceKind.touch,
+                position: Offset(p == 11 ? 300 : 400, 100 + 0.6 * h),
+                timeStamp: at + const Duration(seconds: 1)));
+          }
+          await Future<void>.value();
+          await t.pump();
+          for (final p in [11, 12]) {
+            b.handlePointerEvent(PointerUpEvent(
+                pointer: p,
+                kind: PointerDeviceKind.touch,
+                position: Offset(p == 11 ? 300 : 400, 100 + 0.6 * h),
+                timeStamp: at + const Duration(seconds: 2)));
+          }
+          await t.pump(const Duration(seconds: 1));
+        }
+
+        await slow(const Duration(seconds: 10));
+        await slow(const Duration(seconds: 20));
+        expect(wheels(), isEmpty);
+      });
+    });
+
+    testWidgets('a new model mid-flick in a full-screen program sends it no wheel', (t) async {
+      await onIOS(() async {
+        model.apply(scr([for (var i = 0; i < 10; i++) 'row $i'], hist: 200, limit: 2000, alt: true));
+        await show(t);
+        await flick(t);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 50));
+        final sent = wheels().length;
+        expect(sent, greaterThan(0));
+        final other = TermModel()..expect('%3');
+        other.apply(scr([for (var i = 0; i < 10; i++) 'vi $i'], hist: 200, limit: 2000, alt: true));
+        port.models[1] = other;
+        session.apply(WindowsEvent(1, [pane(3)]));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+        expect(wheels().length, sent);
       });
     });
 

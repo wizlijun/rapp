@@ -42,17 +42,71 @@ impl Dimensions for Size {
 pub struct Emu {
     term: Term<VoidListener>,
     parser: Processor,
+    /// The history generation: moves on whenever rows the peer may hold stop being where it read them (scrollback
+    /// cleared, the screen resized, the emulator rebuilt), so it drops what it cached.
+    hgen: u32,
+    /// A `CSI 3 J` or `ESC c` with scrollback to clear came, not yet applied (a synchronized update holds it back).
+    clear_seen: bool,
+    /// How many bytes of `ESC [ 3 J` the last feed ended on, so one split across feeds is still seen; 1 is also a
+    /// lone `ESC`, the start of `ESC c`.
+    tail: u8,
 }
+
+/// Erase the scrollback: `CSI 3 J`. `ESC c` (RIS, full reset) erases it too, on both screens.
+const CLEAR_HISTORY: &[u8] = b"\x1b[3J";
 
 impl Emu {
     pub fn new(cols: u16, rows: u16) -> Emu {
         let size = Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize };
         let config = Config { scrolling_history: HISTORY, ..Config::default() };
-        Emu { term: Term::new(config, &size, VoidListener), parser: Processor::new() }
+        Emu {
+            term: Term::new(config, &size, VoidListener),
+            parser: Processor::new(),
+            hgen: 0,
+            clear_seen: false,
+            tail: 0,
+        }
+    }
+
+    /// A blank emulator of `cols` × `rows` in the next history generation, to replace this one.
+    pub fn reborn(&self, cols: u16, rows: u16) -> Emu {
+        Emu { hgen: self.hgen.wrapping_add(1), ..Emu::new(cols, rows) }
+    }
+
+    /// The history generation (see the field).
+    pub fn hgen(&self) -> u32 {
+        self.hgen
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        // `CSI 3 J` clears the shown screen's scrollback; RIS clears both, and the main screen's may be hidden
+        // behind the alt screen (which has none of its own).
+        let had = self.term.grid().history_size() > 0;
+        let had_any = had || self.term.mode().contains(TermMode::ALT_SCREEN);
+        for &b in bytes {
+            if self.tail == 1 && b == b'c' {
+                self.tail = 0;
+                self.clear_seen |= had_any;
+            } else if b == CLEAR_HISTORY[self.tail as usize] {
+                self.tail += 1;
+                if self.tail as usize == CLEAR_HISTORY.len() {
+                    self.tail = 0;
+                    self.clear_seen |= had;
+                }
+            } else {
+                self.tail = u8::from(b == CLEAR_HISTORY[0]);
+            }
+        }
         self.parser.advance(&mut self.term, bytes);
+        self.settle_clear();
+    }
+
+    /// Move to the next generation once a seen clear has reached the screen.
+    fn settle_clear(&mut self) {
+        if self.clear_seen && !self.sync_pending() {
+            self.clear_seen = false;
+            self.hgen = self.hgen.wrapping_add(1);
+        }
     }
 
     /// Is a synchronized update (`CSI ? 2026 h`) open, its bytes held back until the matching end?
@@ -66,6 +120,7 @@ impl Emu {
         if self.parser.sync_timeout().sync_timeout().is_some_and(|t| std::time::Instant::now() >= t) {
             self.parser.stop_sync(&mut self.term);
         }
+        self.settle_clear();
     }
 
     /// Columns and rows.
@@ -74,7 +129,13 @@ impl Emu {
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        self.term.resize(Size { cols: cols.max(1) as usize, rows: rows.max(1) as usize });
+        let (cols, rows) = (cols.max(1), rows.max(1));
+        let changed = self.size() != (cols, rows);
+        self.term.resize(Size { cols: cols as usize, rows: rows as usize });
+        // A same-size resize (a repeated SIGWINCH) changes nothing, so it must not detach readers.
+        if changed {
+            self.hgen = self.hgen.wrapping_add(1);
+        }
     }
 
     pub fn screen(&self) -> Screen {
@@ -110,6 +171,7 @@ impl Emu {
             alt: self.term.mode().contains(TermMode::ALT_SCREEN),
             hist: g.history_size() as u32,
             limit: HISTORY as u32,
+            hgen: self.hgen,
             shape: shape.to_string(),
             wrapped,
             lines,
@@ -122,7 +184,7 @@ impl Emu {
         let g = self.term.grid();
         let size = g.history_size() as u32;
         if lines == 0 || before >= size {
-            return HistoryRows { size, ..HistoryRows::default() };
+            return HistoryRows { size, hgen: self.hgen, ..HistoryRows::default() };
         }
         let lines = lines.min(MAX_HISTORY).min(size - before);
         let cols = g.columns();
@@ -136,12 +198,44 @@ impl Emu {
                 wrapped.push(k);
             }
         }
-        HistoryRows { lines: out, wrapped, size }
+        HistoryRows { lines: out, wrapped, size, hgen: self.hgen }
     }
 
     pub fn modes(&self) -> Modes {
         let m = self.term.mode();
         Modes { app_cursor: m.contains(TermMode::APP_CURSOR), bracketed_paste: m.contains(TermMode::BRACKETED_PASTE) }
+    }
+
+    /// Wheel steps at cell `(x, y)` as the program asked for them: positive is up (older), negative is down.
+    /// Mouse reports when it reports the mouse, arrow keys under alternate-scroll, else nothing.
+    pub fn wheel(&self, x: u16, y: u16, lines: i32) -> Vec<u8> {
+        let n = lines.clamp(-50, 50);
+        let m = self.term.mode();
+        let up = n > 0;
+        let count = n.unsigned_abs() as usize;
+        if m.intersects(TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) {
+            let button: u8 = if up { 64 } else { 65 };
+            let one = if m.contains(TermMode::SGR_MOUSE) {
+                format!("\x1b[<{button};{};{}M", u32::from(x) + 1, u32::from(y) + 1).into_bytes()
+            } else {
+                let (cx, cy) = (u32::from(x) + 1, u32::from(y) + 1);
+                if cx > 223 || cy > 223 {
+                    return Vec::new();
+                }
+                vec![0x1b, b'[', b'M', 32 + button, (32 + cx) as u8, (32 + cy) as u8]
+            };
+            return one.repeat(count);
+        }
+        if m.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            let one: &[u8] = match (m.contains(TermMode::APP_CURSOR), up) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1bOB",
+                (false, true) => b"\x1b[A",
+                (false, false) => b"\x1b[B",
+            };
+            return one.repeat(count);
+        }
+        Vec::new()
     }
 }
 
@@ -359,6 +453,157 @@ mod tests {
         assert_eq!(e.screen(), before);
     }
 
+    fn ten(prefix: &str) -> String {
+        (1..=10).map(|i| format!("{prefix}{i}\r\n")).collect()
+    }
+
+    #[test]
+    fn clear_and_reprint_keeps_history_size_but_changes_rows() {
+        let mut e = Emu::new(20, 3);
+        e.feed(ten("l").as_bytes());
+        let h0 = e.screen().hist;
+        let top0 = e.history(0, 1).lines;
+        e.feed(format!("\x1b[2J\x1b[3J\x1b[H{}", ten("m")).as_bytes());
+        let h1 = e.screen().hist;
+        assert!(h0.abs_diff(h1) <= 3, "hist {h0} -> {h1}");
+        assert_ne!(e.history(0, 1).lines, top0);
+    }
+
+    /// An emulator with rows of scrollback.
+    fn with_history() -> Emu {
+        let mut e = Emu::new(20, 3);
+        e.feed(ten("l").as_bytes());
+        assert!(e.screen().hist > 0);
+        e
+    }
+
+    #[test]
+    fn a_clear_of_history_bumps_hgen() {
+        let mut e = with_history();
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_clear_split_across_feeds_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[");
+        e.feed(b"3J");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn clear_and_reprint_in_one_feed_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(format!("\x1b[2J\x1b[3J\x1b[H{}", ten("m")).as_bytes());
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1bc");
+        assert_eq!(e.screen().hist, 0, "RIS wipes the scrollback");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_split_across_feeds_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b");
+        e.feed(b"c");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn reset_and_reprint_in_one_feed_bumps_hgen() {
+        let mut e = with_history();
+        let h0 = e.screen().hist;
+        e.feed(format!("\x1bc{}", ten("m")).as_bytes());
+        assert_eq!(e.screen().hist, h0, "the reprint fills the same number of rows");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_on_the_alt_screen_bumps_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.screen().hist, 0, "the alt screen has no scrollback of its own");
+        e.feed(b"\x1bc");
+        let s = e.screen();
+        assert!(!s.alt);
+        assert_eq!(s.hist, 0, "RIS wiped the main screen's scrollback too");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_inside_a_sync_update_bumps_when_applied() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?2026h\x1bc");
+        assert!(e.sync_pending());
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[?2026l");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_reset_of_empty_history_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.feed(b"\x1bc");
+        assert_eq!(e.hgen(), 0);
+    }
+
+    #[test]
+    fn a_clear_of_empty_history_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.hgen(), 0);
+    }
+
+    #[test]
+    fn clear_inside_a_sync_update_bumps_when_applied() {
+        let mut e = with_history();
+        e.feed(b"\x1b[?2026h\x1b[3J");
+        assert!(e.sync_pending());
+        assert_eq!(e.hgen(), 0);
+        e.feed(b"\x1b[?2026l");
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn resize_bumps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(30, 3);
+        assert_eq!(e.hgen(), 1);
+    }
+
+    #[test]
+    fn a_same_size_resize_keeps_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(20, 3);
+        assert_eq!(e.hgen(), 0);
+    }
+
+    #[test]
+    fn reborn_continues_hgen() {
+        let mut e = Emu::new(20, 3);
+        e.resize(30, 3);
+        e.resize(20, 3);
+        assert_eq!(e.hgen(), 2);
+        let r = e.reborn(20, 3);
+        assert_eq!(r.hgen(), 3);
+        assert_eq!(r.size(), (20, 3));
+    }
+
+    #[test]
+    fn screen_and_history_carry_hgen() {
+        let mut e = with_history();
+        e.feed(b"\x1b[3J");
+        assert_eq!(e.screen().hgen, 1);
+        assert_eq!(e.history(0, 5).hgen, 1);
+    }
+
     #[test]
     fn modes_follow_the_program() {
         let mut e = Emu::new(10, 2);
@@ -374,5 +619,41 @@ mod tests {
         assert!(s.alt && !s.cursor);
         assert_eq!(s.shape, "bar");
         assert_eq!(Emu::new(10, 2).screen().shape, "");
+    }
+
+    #[test]
+    fn wheel_sgr() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(e.wheel(4, 2, 2), b"\x1b[<64;5;3M\x1b[<64;5;3M");
+    }
+
+    #[test]
+    fn wheel_x10() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1000h");
+        assert_eq!(e.wheel(0, 0, -1), b"\x1b[M\x61\x21\x21");
+        assert!(e.wheel(223, 0, 1).is_empty());
+    }
+
+    #[test]
+    fn wheel_alt_scroll_arrows() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.wheel(0, 0, 3), b"\x1b[A\x1b[A\x1b[A");
+        e.feed(b"\x1b[?1h");
+        assert_eq!(e.wheel(0, 0, -1), b"\x1bOB");
+    }
+
+    #[test]
+    fn wheel_main_screen_without_mouse_is_nothing() {
+        assert!(Emu::new(10, 5).wheel(0, 0, 5).is_empty());
+    }
+
+    #[test]
+    fn wheel_clamps_to_fifty() {
+        let mut e = Emu::new(10, 5);
+        e.feed(b"\x1b[?1049h");
+        assert_eq!(e.wheel(0, 0, 80), b"\x1b[A".repeat(50));
     }
 }

@@ -37,6 +37,10 @@ abstract interface class TouchSink {
   /// Two fingers' centre moved (one call per event batch, T3), logical px.
   void scroll(Offset centre, Offset delta);
 
+  /// The last finger of a two-finger scroll lifted, once, after the last [scroll]: the centre's velocity, logical px
+  /// per second, in [scroll]'s direction. A cancelled scroll ends with [Offset.zero].
+  void scrollEnd(Offset velocity);
+
   /// T8.
   void rightTap(Offset at);
 
@@ -89,6 +93,12 @@ class TouchGestures {
   double _pinchZoom = 1;
   double _pinchDistance = 0;
   Offset _pinchCentre = Offset.zero;
+
+  /// A scroll's speed: the scroll deltas summed into a path (not [_centre], which jumps when one finger lifts), and the
+  /// time of the last move.
+  VelocityTracker? _velocity;
+  Offset _path = Offset.zero;
+  Duration _twoTime = Duration.zero;
 
   /// The view moved during this gesture (a pan or a pinch): [TouchSink.settled] when all fingers are up.
   bool _viewMoved = false;
@@ -161,7 +171,10 @@ class TouchGestures {
     final before = _touches[e.pointer];
     if (before == null) return;
     _touches[e.pointer] = e.localPosition;
-    if (_two != null) return _twoMove((e.localPosition - before) / _touches.length.toDouble());
+    if (_two != null) {
+      _twoTime = e.timeStamp;
+      return _twoMove((e.localPosition - before) / _touches.length.toDouble());
+    }
     final p = _pending;
     if (p != null) {
       if (p.pointer != e.pointer || (e.localPosition - p.localPosition).distance <= touchSlop) return;
@@ -187,6 +200,7 @@ class TouchGestures {
       case _Two.scroll:
         _scrollAcc += delta;
         _scrollPending = true;
+        _track(delta);
       case _Two.pinch:
         _pinchDirty = true;
       case null:
@@ -215,6 +229,11 @@ class TouchGestures {
     });
   }
 
+  void _track(Offset delta) {
+    _path += delta;
+    _velocity?.addPosition(_twoTime, _path);
+  }
+
   /// An undecided two-finger gesture, from where its fingers are now: the centre moved past [twoTapSlop] → a scroll
   /// (T3); else the fingers' distance changed by more than [pinchSlop] → a pinch. Either way the move held back so far
   /// goes out with it.
@@ -225,6 +244,9 @@ class TouchGestures {
       _two = _Two.scroll;
       _scrollAcc += _twoBuffer;
       _scrollPending = true;
+      _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+      _path = Offset.zero;
+      _track(_twoBuffer);
     } else if (zoomable && _touches.length > 1 && _pinchDistanceChange() > pinchSlop) {
       _two = _Two.pinch;
       _pinchZoom = zoom();
@@ -270,7 +292,9 @@ class TouchGestures {
     }
     if (_two != null) {
       if (_touches.isNotEmpty) return;
+      final scrolled = _two == _Two.scroll;
       _two = null; // T4
+      if (scrolled) _endScroll(e);
       if (!_twoMoved && e is PointerUpEvent && e.timeStamp - _twoAt <= twoTapTime) sink.rightTap(_twoStart);
       _settle();
       return;
@@ -291,6 +315,24 @@ class TouchGestures {
       _pressed = null;
       sink.release(e.localPosition, e);
     }
+  }
+
+  /// The last finger of a scroll is up: the scroll not yet sent goes out first, then its end.
+  void _endScroll(PointerEvent e) {
+    if (_scrollPending) {
+      _scrollPending = false;
+      final d = _scrollAcc;
+      _scrollAcc = Offset.zero;
+      sink.scroll(_scrollAt, d);
+    }
+    final tracker = _velocity;
+    _velocity = null;
+    var v = Offset.zero;
+    if (tracker != null && e is PointerUpEvent) {
+      tracker.addPosition(e.timeStamp, _path); // fingers that rested before lifting have stopped
+      v = tracker.getVelocity().pixelsPerSecond;
+    }
+    sink.scrollEnd(v);
   }
 
   void _settle() {
@@ -332,6 +374,8 @@ class TouchGestures {
     _viewMoved = false;
     _scrollAcc = Offset.zero;
     _scrollPending = false;
+    _velocity = null;
+    _path = Offset.zero;
     _pinchDirty = false;
     _batchQueued = false;
     _toDecide = false;

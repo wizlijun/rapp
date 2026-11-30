@@ -19,6 +19,9 @@ import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
 import '../hub_client.dart';
+import '../layout/layout_keys.dart';
+import '../layout/layout_stage.dart';
+import '../layout/peek_bar.dart';
 import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../service_client.dart';
@@ -231,6 +234,11 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       state.closeLogs();
     } else if (state.overview) {
       state.toggleOverview();
+    } else if (state.peekKey != null) {
+      // §6.5: Esc nobody else took goes back to the layout, out of a peek or out of zoom.
+      state.endPeek();
+    } else if (state.layoutZoom) {
+      state.toggleLayoutZoom();
     } else if (_full) {
       _setFull(false);
     }
@@ -376,6 +384,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
       },
       child: Focus(
         autofocus: true,
+        // The layout's keys (D15) that bubbled up: the macOS picture and the terminal let them through. A picture
+        // that would send them to A takes them first (see Picture).
+        onKeyEvent: (_, e) => layoutShortcut(e, state) ? KeyEventResult.handled : KeyEventResult.ignored,
         child: Scaffold(
           // Z1: the soft keyboard covers the stage; the stage never resizes for it (A's windows keep their size).
           resizeToAvoidBottomInset: false,
@@ -406,7 +417,16 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                                   ? _logScreen()
                               : state.overview
                                   ? Overview(state: state, monitor: widget.monitor)
-                                  : Stage(state: state, fullscreen: _full),
+                                  // A loaded layout's grid; a peek (§6.5) shows on the single stage, its bar above
+                                  // it (so the stage's own banners stay in sight).
+                                  : state.loadedLayout == null
+                                      ? Stage(state: state, fullscreen: _full)
+                                      : state.peekKey == null
+                                      ? LayoutStage(state, fullscreen: _full, onReopen: (n) => state.reopenCell(n))
+                                      : Column(children: [
+                                          PeekBar(state),
+                                          Expanded(child: Stage(state: state, fullscreen: _full)),
+                                        ]),
                         ),
                         if (open)
                           Positioned.fill(

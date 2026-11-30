@@ -125,9 +125,10 @@ class TopBar extends StatelessWidget {
             final sessionMax = (box.maxWidth - fixed(gap, showOverview)).clamp(0.0, 260.0).toDouble();
             // With a current project, stepping stays inside it: only its open sessions count.
             final multi = state.steppableCount >= 2;
-            // Any open session makes the block the session list's button; its ▾ (and padding)
+            // Any open session, or any layout (its 「不用布局」 and the other layouts are in that list, even
+            // when no session is open), makes the block the session list's button; its ▾ (and padding)
             // only where it leaves the name some room.
-            final canSwitch = state.sessionCount > 0;
+            final canSwitch = state.sessionCount > 0 || state.loadedLayout != null || state.panes.layouts.isNotEmpty;
             final arrow = canSwitch && sessionMax >= 60;
             final small = Theme.of(context).textTheme.bodySmall;
             return Container(
@@ -314,7 +315,7 @@ class TopBar extends StatelessWidget {
 
   void _toggleSessions() => state.toggleCorner(Corner.sessions);
 
-  /// The session block, the session list's button while there is a session to switch to.
+  /// The session block, the session list's button while there is a session or a layout to switch to.
   Widget _sessionBlock(RappTokens t, {required bool canSwitch, required bool arrow, required Widget child}) {
     if (!canSwitch) return KeyedSubtree(key: const Key('session-block'), child: child);
     final open = state.corner == Corner.sessions;

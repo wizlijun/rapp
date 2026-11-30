@@ -136,13 +136,19 @@ strip while nobody is connected in and no local rapp terminal runs), remote macO
 `Ctrl+Shift+V` Linux terminal paste with Wayland selection roundtrip, and the
 enlarged 3-line non-blocking `WaitCard` stage overlay (for slow `Ctrl+Shift+T`,
 新建, 恢复, standby 启动 and device-tab shell opens, with queued counts and
-automatic switch to a remote Mac's desktop on consent) share the macOS 0.15.74
-layout and rules.
+automatic switch to a remote Mac's desktop on consent), device-password login
+for new devices (storing paired fingerprints in `local/paired.json` `0600`,
+with password changes clearing paired devices and disconnecting active sessions,
+`输入密码` re-authentication across overview/device/stage cards, and automatic
+session reconnect), shared `WorkerSessionPort`/`LinuxSessionHost` embedded
+sessions (with off-stage picture release and `host says:` takeover/disconnect
+wording), and remote macOS Ghostty / Terminal consent hints share the macOS
+0.15.86 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.74); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.86); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity

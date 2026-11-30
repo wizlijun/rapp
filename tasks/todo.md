@@ -2305,6 +2305,33 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - GHOSTTY_FRONT 不取消最小化（Terminal 的会）——实机 4 不过就补。
 - 如果实机 8 不过：开好后 `open -b com.mitchellh.ghostty` 把它带到最前（只在已有可见窗口时，免得多开一个）。
 
+## 文本终端双指滚动实机检查（分支 `feat/term-scroll`，规格 `docs/superpowers/specs/2026-11-30-rapp-term-scroll-design.md` §8）
+
+- [ ] 0. 第 0 步真机确认：Claude 经典界面 `/clear` 后 B 端历史是否错位，A 端 `hist` 前后的值（没做成实现前的探针，实现时直接按规格做了换代；如果错位还在，另找原因）。
+
+真机验收（Duo、iPad、安卓平板、Mac 触控板各一遍）
+- [ ] 1. shell 里 `seq 5000`，双指往上拖：跟手，松手有惯性，一路到 1 不撞空行；到顶显示「已到最早」。
+- [ ] 2. 看历史时另一个窗口不停输出（`while true; do date; sleep 0.2; done`）：视野里的字不动，提示条变成「有新输出」；点提示条回到最新。
+- [ ] 3. 看历史时单指按住拖选几行，复制，贴出来和屏幕上一致。
+- [ ] 4. Claude Code 经典界面跑几轮后 `/clear` 或改窗口大小，再往上滑：内容和 A 端 Terminal 窗口里一致，没有重复、错位。
+- [ ] 5. Codex（默认全屏）里双指上下拖：对话跟着滚。
+- [ ] 6. less 一个长文件：双指上下拖翻动；vim 里同样。
+- [ ] 7. Claude Code `tui: fullscreen`：双指能滚它的对话。
+- [ ] 8. 连旧版 A（0.15.83 之前的 rapp-term）：普通屏幕能滚，全屏不报错。
+
+### 双指滚动后续
+
+- Mac 触控板在全屏程序里：系统自己的惯性滚动加上 B 的惯性，可能滚两遍——实机 5–7 用触控板试一下。
+- 全屏程序里切选区拖到边上不再自动滚（以前全屏本来就不滚），断网冻结时不发滚轮。
+- 每次换代（3J/RIS）后，B 不在阅读时会马上预取最多 500 行。实机 0/4 项时留意 Claude 经典界面 `/clear` 之后 B 请求历史的频率；若很频繁，把换代后的首次预取做防抖，或等第一次上滑再取。
+- 快速甩过还没取到的行时会先看到空行，直到那一批到达，因为同一时刻只有一批在路上。若检查 1「不撞空行」不过，按甩动速度加宽预取窗口。
+
+## Linux 0.15.86 版本跟随对齐与发布（2026-11-30）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.86](https://github.com/wizlijun/rapp/releases/tag/v0.15.86) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.75`–`0.15.86`（共享 `WorkerSessionPort` / `LinuxSessionHost` / `rapp-client-core` 会话库重构与 `dropTextures`、`host says:` 接管提示、LAN 首次启动、`rapp/2` 被控端密码登录与 `0600` `local/paired.json`、改密码断开与 `输入密码` 重连、`rapp-term` Unix/Windows 拆分与 Ghostty 远程授权文案、以及 23 crate 全工作区编译）：修复 Linux 宿主门禁回归——`rust/service/src/workers.rs` 中 `client_only_linux` 绕开 `prelogin_spawner`、`gui/lib/ui/main_state.dart` 补齐 `482f0df1` 遗漏的 Linux `caps.speechWorker` 目标平台守卫、`gui/lib/embed/linux_speech.dart` 惰性求值 `windowManager.isFocused`、`gui/lib/embed/linux_transfer.dart` 修复 Dart 3.14 `unawaited_return_in_try_block` 警告、`gui/analysis_options.yaml` 排除 `android/**`；扩充 `gui/test/embed/linux_session_host_test.dart` 与 `scripts/test-linux-bundle.py`（无条件验证 `rapp/2` 设备密码配对、轮换与 `login_host`，并兼容锁屏时桌面画面按设计不发的 `ScreenLocked(true)` 握手）；全工作区 23 crate `clippy -- -D warnings` 0 警告、`prelogin` 5/5、`device_password` 17/17、`host_session` 71/71、`service` 61/61、`flutter analyze --no-fatal-infos` 0 警告、Flutter 4,897 项测试全部通过。
+- [x] `v0.15.86`（源码 `f944ec01`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对/轮换与锁屏下 Hyprland QUIC 桌面 worker 握手）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.86` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01586-parity.md`。
+
 ## 终端（GUI）改名、不锁屏并进桌面卡、按键图标缩小 实机检查（分支 `feat/term-gui-name-nolock`）
 
 - [ ] 1. 设备面板「终端」里，Terminal / iTerm2 / Ghostty 画面应用显示成「终端（GUI）」「iTerm2（GUI）」「Ghostty（GUI）」；文本终端入口仍是「终端」。

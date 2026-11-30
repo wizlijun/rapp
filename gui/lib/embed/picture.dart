@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
+import '../layout/layout_keys.dart';
 import '../platform_caps.dart' show pinchZoom;
 import '../ui/controls.dart';
 import '../ui/keep_focus.dart';
@@ -33,6 +34,8 @@ class Picture extends StatefulWidget {
     required this.window,
     this.frozen = false,
     this.keyboard = 0,
+    this.asleep = false,
+    this.onWake,
   });
 
   /// Where focus and input go: `state.port`, `state.focusPicture`.
@@ -46,6 +49,11 @@ class Picture extends StatefulWidget {
   /// How far the soft keyboard reaches up over the stage's bottom: a zoomed view can go up over it, and
   /// what it covers is not seen.
   final double keyboard;
+
+  /// A layout cell that is not the focus: the first press only calls [onWake]; nothing of it (down, drag, up)
+  /// reaches A. Wheel and hover go through as usual (D16).
+  final bool asleep;
+  final VoidCallback? onWake;
 
   @override
   State<Picture> createState() => _PictureState();
@@ -131,7 +139,15 @@ class _PictureState extends State<Picture> implements TouchSink {
     widget.state.port?.scroll(_sid, t.win.id, p.dx, p.dy, d.dx, d.dy);
   }
 
+  /// The pointer whose press woke an asleep cell: its move and up are swallowed too, so A never sees a stray up.
+  int? _wakePointer;
+
   void _down(PointerDownEvent e) {
+    if (widget.asleep) {
+      _wakePointer = e.pointer;
+      widget.onWake?.call();
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
     _press(e);
   }
@@ -142,7 +158,7 @@ class _PictureState extends State<Picture> implements TouchSink {
   /// Flutter's focus to the picture, except while 直打 holds it: the catcher keeps the soft keyboard up, and the
   /// remote still gets the keys through [MainState.focusPicture].
   void _takeFocus() {
-    if (!widget.session.composer.direct) _focus.requestFocus();
+    if (!widget.asleep && !widget.session.composer.direct) _focus.requestFocus();
   }
 
   bool _press(PointerDownEvent e) {
@@ -181,6 +197,7 @@ class _PictureState extends State<Picture> implements TouchSink {
   }
 
   void _move(PointerMoveEvent e) {
+    if (e.pointer == _wakePointer) return;
     if (e.kind == PointerDeviceKind.touch) return _touch.move(e);
     drag(e);
   }
@@ -193,6 +210,10 @@ class _PictureState extends State<Picture> implements TouchSink {
   }
 
   void _up(PointerEvent e) {
+    if (e.pointer == _wakePointer) {
+      _wakePointer = null;
+      return;
+    }
     if (e.kind == PointerDeviceKind.touch) return _touch.up(e);
     release(e.localPosition, e);
   }
@@ -209,6 +230,9 @@ class _PictureState extends State<Picture> implements TouchSink {
 
   @override
   void scroll(Offset centre, Offset delta) => _scroll(centre, panToRemote(delta));
+
+  @override
+  void scrollEnd(Offset velocity) {}
 
   /// T7: a second finger landed on the picture takes the keys.
   @override
@@ -508,10 +532,11 @@ class _PictureState extends State<Picture> implements TouchSink {
         _popups = popups;
         return KeepFocus(child: Focus(
           focusNode: _focus,
-          canRequestFocus: !widget.frozen,
+          canRequestFocus: !widget.frozen && !widget.asleep,
+          // The layout's keys come before A: the Windows / Linux port would send Ctrl+Alt+Shift+1 on.
           onKeyEvent: (_, event) => widget.frozen
               ? KeyEventResult.ignored
-              : widget.state.port?.handleKeyEvent(_sid, event) == true
+              : layoutShortcut(event, widget.state) || widget.state.port?.handleKeyEvent(_sid, event) == true
               ? KeyEventResult.handled
               : KeyEventResult.ignored,
           onFocusChange: (hasFocus) {
@@ -597,7 +622,8 @@ class _PictureState extends State<Picture> implements TouchSink {
                 ),
               ),
               // Above the Listener, not in it: a press on a × never reaches A as a click.
-              if (!widget.frozen)
+              // An asleep cell has no ×: a press there would close a window of the focus session.
+              if (!widget.frozen && !widget.asleep)
                 for (final p in _popups)
                   if (p.win.kind == WindowKind.sheet || p.win.kind == WindowKind.popover)
                   _popupClose(t, p, c.biggest),
