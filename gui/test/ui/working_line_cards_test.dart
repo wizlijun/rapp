@@ -183,5 +183,17 @@ void main() {
       await tester.pumpWidget(terms(row()));
       expect(_line, findsNothing);
     });
+
+    testWidgets('Linux desktop: working LocalTerms row shows progress/strain line and respects reduced motion',
+        variant: TargetPlatformVariant.only(TargetPlatform.linux), (tester) async {
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: terms(row(ps: TermPs('working', since: secs - 200, progress: 60))),
+      ));
+      final bar = tester.widget<WorkingLineBar>(find.byType(WorkingLineBar));
+      expect(bar.line.strain, Strain.easy);
+      expect(bar.line.pace, const Duration(milliseconds: 2200));
+      expect(bar.line.progress, closeTo(0.6, 1e-6));
+    });
   });
 }
