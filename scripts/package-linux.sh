@@ -173,8 +173,9 @@ cards matching session cards in the session dropdown, global settings
 `语音识别` row (displaying `Whisper 本地识别`, local Whisper model status,
 on-demand `下载`/`重试`, and live download progress via `LinuxSpeechChannel`),
 hardened no-follow config reads (`read_nofollow`) and `rapp owner` CLI
-dispatch, and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.101 layout and rules.
+dispatch, cross-platform candidate-channel isolation (`rapp/linux_candidates`),
+and remote macOS Ghostty / Terminal consent hints share the macOS 0.15.103
+layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
