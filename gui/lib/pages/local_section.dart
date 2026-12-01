@@ -354,6 +354,18 @@ class _LocalSectionState extends State<LocalSection> {
     ]);
   }
 
+  Future<void> _pasteInto(TextEditingController c) async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text == null || text.isEmpty) return;
+    c.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+
+  Widget _pasteButton(String key, TextEditingController c) => IconButton(
+      key: Key(key),
+      tooltip: '粘贴',
+      icon: Icon(Icons.content_paste, size: 18, color: RappTokens.of(context).muted),
+      onPressed: () => _pasteInto(c));
+
   Future<void> _enterNewKey(ServiceStatus st) async {
     final key = TextEditingController();
     final error = ValueNotifier<String?>(null);
@@ -365,7 +377,7 @@ class _LocalSectionState extends State<LocalSection> {
           SecureTextField(
               controller: key,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'key')),
+              decoration: InputDecoration(labelText: 'key', suffixIcon: _pasteButton('paste-new-key', key))),
           ValueListenableBuilder<String?>(
             valueListenable: error,
             builder: (_, e, _) => e == null
@@ -445,10 +457,13 @@ class _LocalSectionState extends State<LocalSection> {
       builder: (ctx) => AlertDialog(
         title: const Text('修改中继'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: addr, autofocus: true, decoration: const InputDecoration(labelText: '接入点')),
+          TextField(
+              controller: addr,
+              autofocus: true,
+              decoration: InputDecoration(labelText: '接入点', suffixIcon: _pasteButton('paste-relay-addr', addr))),
           SecureTextField(
               controller: key,
-              decoration: const InputDecoration(labelText: 'key')),
+              decoration: InputDecoration(labelText: 'key', suffixIcon: _pasteButton('paste-relay-key', key))),
           ValueListenableBuilder<String?>(
             valueListenable: error,
             builder: (_, e, _) =>
