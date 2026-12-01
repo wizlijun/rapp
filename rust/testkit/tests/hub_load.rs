@@ -204,3 +204,47 @@ async fn load_cmd_answers_one_shot() {
     assert!(r.get("headroom").is_some(), "{r}");
     hub.finish().await;
 }
+
+/// 系统资源 switched off on the device (components spec §9): the hub hears `components`, the watch ends as `off` (not an
+/// error to retry), and once it is back on the device's `watch_components` starts the load again at once.
+#[tokio::test]
+async fn a_switched_off_load_is_off_and_comes_back() {
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = presence_hub(&a, home.path()).await;
+    let id = a.id.clone();
+    let listed = next_where(&mut hub, "components", |r| r["event"] == "components" && r.get("req").is_none()).await;
+    assert_eq!(listed["components"][0]["id"], "load", "{listed}");
+    pushed_load(&mut hub).await;
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"set_component","id":"load","on":false})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    // Both come, in either order.
+    let (mut load_off, mut listed_off) = (false, false);
+    while !(load_off && listed_off) {
+        let r = next_where(&mut hub, "load off", |r| r["event"] == "load" || r["event"] == "components").await;
+        if r["event"] == "load" && r.get("point").is_none() && r.get("history").is_none() {
+            assert_eq!(r, json!({"event":"load","id":id,"off":true}));
+            load_off = true;
+        }
+        if r["event"] == "components" && r["components"][0]["on"] == false {
+            listed_off = true;
+        }
+    }
+    // This hub logged in by password, so it may look but not switch.
+    hub.send(json!({"cmd":"set_component","id":id,"component":"load","on":true,"req":7})).await;
+    let refused = tokio::time::timeout(WAIT, async {
+        loop {
+            let r = hub.next().await;
+            if r["req"] == 7 {
+                return r;
+            }
+        }
+    })
+    .await
+    .expect("an answer");
+    assert_eq!(refused, json!({"event":"error","error":"not supported","req":7}));
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"set_component","id":"load","on":true})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let back = next_where(&mut hub, "load back", |r| r["event"] == "load" && r["history"].is_array()).await;
+    assert!(back["headroom"].is_u64(), "{back}");
+}

@@ -20,10 +20,19 @@ fn has_data(load: &Load) -> bool {
     !load.hist.lock().unwrap().point_json().is_null()
 }
 
+/// Whether the 系统资源 component is switched on.
+fn on(state: &State) -> bool {
+    state.components.is_on(super::component::ID)
+}
+
 /// `{"ok":true, ..snapshot}` with `"history":[..]` when asked; `no data` before the first sample, `unknown op`
-/// when sampling is off. `top` is accepted, but no sampler gives one in this version, so it is never in the reply.
+/// when this service has no sampling (pre-login), `component_off` when the 系统资源 component is switched off. `top`
+/// is accepted, but no sampler gives one in this version, so it is never in the reply.
 pub fn reply(state: &State, history: bool, _top: bool) -> Value {
     let Some(load) = &state.load else { return err("unknown op") };
+    if !on(state) {
+        return crate::components::off_reply(super::component::ID);
+    }
     let term = term(state);
     if !has_data(load) {
         return err("no data");
@@ -42,6 +51,9 @@ pub fn reply(state: &State, history: bool, _top: bool) -> Value {
 /// changed in between.
 fn line(state: &State, point: bool) -> Value {
     let Some(load) = &state.load else { return err("unknown op") };
+    if !on(state) {
+        return crate::components::off_reply(super::component::ID);
+    }
     let term = term(state);
     let keys = no_lock_keys(state);
     let hist = load.hist.lock().unwrap();
@@ -88,7 +100,8 @@ fn with_ok(snapshot: Value) -> Map<String, Value> {
 /// The first line is `reply(true, false)`; then one line per sample, and one more (without `point`) as soon as
 /// the 不锁屏 hold comes or goes, until the other side closes (what it writes is ignored). Before the first
 /// sample it waits for one, so a watch opened as the service starts gets data, not `no data`; the other side
-/// closing meanwhile still ends it. A first line that is an error ends the stream.
+/// closing meanwhile still ends it. A first line that is an error ends the stream. Switching the 系统资源 component off
+/// ends it too, with a last line `component_off`.
 pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, s: &mut S) -> Result<()> {
     let Some(load) = &state.load else {
         write_json(s, &err("unknown op")).await?;
@@ -100,15 +113,21 @@ pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, s: &mut S)
     tick.mark_unchanged();
     let mut changed = state.changed.subscribe();
     changed.mark_unchanged();
+    let mut switched = state.components.changed();
+    switched.mark_unchanged();
     let supported = crate::no_lock::supported();
     let mut buf = [0u8; 256];
-    while !has_data(load) {
+    while on(state) && !has_data(load) {
         tokio::select! {
             n = s.read(&mut buf) => if !matches!(n, Ok(1..)) {
                 let _ = s.shutdown().await;
                 return Ok(());
             },
             changed = tick.changed() => if changed.is_err() {
+                let _ = s.shutdown().await;
+                return Ok(());
+            },
+            r = switched.changed() => if r.is_err() {
                 let _ = s.shutdown().await;
                 return Ok(());
             }
@@ -128,7 +147,18 @@ pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, s: &mut S)
             },
             r = tick.changed() => {
                 sent = no_lock_now(state, supported);
-                if r.is_err() || write_json(s, &line(state, true)).await.is_err() {
+                let l = line(state, true);
+                if r.is_err() || write_json(s, &l).await.is_err() || l["ok"] != true {
+                    break;
+                }
+            }
+            // Any component changed: the stream ends if this one was switched off.
+            r = switched.changed() => {
+                if r.is_err() {
+                    break;
+                }
+                if !on(state) {
+                    let _ = write_json(s, &crate::components::off_reply(super::component::ID)).await;
                     break;
                 }
             }
@@ -140,7 +170,8 @@ pub async fn follow<S: AsyncRead + AsyncWrite + Unpin>(state: &State, s: &mut S)
                 let now = no_lock_now(state, supported);
                 if now != sent {
                     sent = now;
-                    if write_json(s, &line(state, false)).await.is_err() {
+                    let l = line(state, false);
+                    if write_json(s, &l).await.is_err() || l["ok"] != true {
                         break;
                     }
                 }

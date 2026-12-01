@@ -134,6 +134,7 @@ impl Hub {
             }
             terms::stop_gone(self, &[]);
             labels::stop_gone(self, &[]);
+            crate::components::stop_gone(self, &[]);
             let load = load::take_all(self);
             for (_, l) in self.links.lock().unwrap().drain() {
                 l.close(b"background");

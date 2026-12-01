@@ -5,6 +5,7 @@ pub mod autolock;
 mod channel;
 mod cm;
 mod companion;
+pub mod components;
 pub mod config;
 mod conns;
 mod data;
@@ -344,6 +345,12 @@ impl Service {
 
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
+        // 系统资源 is a component (components spec §9); `opts.load` is its sampler.
+        let mut list: Vec<Arc<dyn components::Component<State>>> = Vec::new();
+        if let Some(l) = opts.load.clone() {
+            list.push(Arc::new(load::component::LoadComponent(l)));
+        }
+        let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
@@ -387,6 +394,7 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
+            components,
             resident: opts.resident,
             prelogin: false,
             prelogin_mode: None,
@@ -434,9 +442,8 @@ impl Service {
             }
             tasks.push(data::spawn(data, name, state.log.clone()));
         }
-        if let Some(load) = opts.load {
-            tasks.push(tokio::spawn(load::task::run(state.clone(), load)));
-        }
+        // The components that are on (系统资源 by default); `stop` cuts them off.
+        state.components.start_all(&state);
         #[cfg(target_os = "macos")]
         if opts.resident == Some(Resident::System) {
             tasks.push(system_checks::spawn(state.clone()));
@@ -499,6 +506,7 @@ impl Service {
         #[cfg(not(windows))]
         let effective_spawner = spawner;
 
+        let components = components::Components::none(log.clone());
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
@@ -543,6 +551,7 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
             activity: Default::default(),
             load: None,
+            components,
             resident: opts.resident.or(Some(Resident::System)),
             prelogin: true,
             prelogin_mode: Some(pre),
@@ -598,6 +607,7 @@ impl Service {
         self.state.log.event(Lvl::Info, "service_stop", json!({}));
         self.state.log.flush();
         self.state.no_lock.stop();
+        self.state.components.stop_all();
         self.state.notify();
         for t in &self.tasks {
             t.abort();

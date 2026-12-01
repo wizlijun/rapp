@@ -515,10 +515,14 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return termLists[id] ?? termListFromJson(m, id);
   }
 
-  /// Each online device's load from its watch (device-load spec §10); a device that went offline, is too old or
-  /// is removed has none. Never a stale number: `gone`, `unsupported` and a stream `error` drop it (a watch that
-  /// just stops sending is [MainState.columnLoad]'s to leave out).
+  /// Each online device's load from its watch (device-load spec §10); a device that went offline, is too old, has
+  /// 系统资源 switched off or is removed has none. Never a stale number: `gone`, `unsupported`, `off` and a stream
+  /// `error` drop it (a watch that just stops sending is [MainState.columnLoad]'s to leave out).
   final loads = <String, DeviceLoad>{};
+
+  /// Each online device's components as its `watch_components` last listed them (components spec §8.2): the raw
+  /// items (`id`, `name`, `on`, `status`, …). A device older than components has none here.
+  final components = <String, List<Map<String, dynamic>>>{};
 
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
@@ -794,10 +798,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         hostPaths.clear();
         _paths.clear();
         loads.clear();
+        components.clear();
       case 'terms':
         if (m['id'] != null) termLists['${m['id']}'] = termListFromJson(m, '${m['id']}');
       case 'load' when m['req'] is! int && m['id'] != null:
         _onLoad('${m['id']}', m);
+      case 'components' when m['req'] is! int && m['id'] != null:
+        _onComponents('${m['id']}', m);
       case 'labels':
         _onLabels(m);
       case 'closed':
@@ -806,7 +813,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     }
 
     // A watch event has no `req`: it answers no one (`_take` would give it to another device's `terms`, `labels` or `load`).
-    final p = (event == 'terms' || event == 'labels' || event == 'load') && m['req'] is! int ? null : _take(m, event);
+    final p = (event == 'terms' || event == 'labels' || event == 'load' || event == 'components') && m['req'] is! int
+        ? null
+        : _take(m, event);
     if (p != null) {
       if (event == 'error') {
         p.completer.completeError(HubException('${m['error'] ?? 'unknown error'}'));
@@ -823,11 +832,22 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// `unsupported` and a stream `error` drop it. The hub retries an error after 30 s, up to 10 min apart: its first
   /// line then starts the load again.
   void _onLoad(String id, Map<String, dynamic> m) {
-    if (m['gone'] == true || m['unsupported'] == true || m['error'] != null) {
+    if (m['gone'] == true || m['unsupported'] == true || m['off'] == true || m['error'] != null) {
       loads.remove(id);
     } else {
       final was = loads[id];
       loads[id] = was == null || m.containsKey('history') ? DeviceLoad.fromJson(m) : was.next(m);
+    }
+  }
+
+  /// One line of device [id]'s components watch: the whole list. `unsupported` (an older device) drops it; a stream
+  /// `error` keeps the last list until the watch is back.
+  void _onComponents(String id, Map<String, dynamic> m) {
+    final list = m['components'];
+    if (m['unsupported'] == true) {
+      components.remove(id);
+    } else if (list is List) {
+      components[id] = [for (final c in list) if (c is Map) c.cast<String, dynamic>()];
     }
   }
 
@@ -854,6 +874,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     hostPaths.clear();
     _paths.clear();
     loads.clear();
+    components.clear();
     net = null;
     notifyListeners();
   }

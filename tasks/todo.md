@@ -2616,3 +2616,8 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.104](https://github.com/wizlijun/rapp/releases/tag/v0.15.104) GitHub Release（保留原有 macOS arm64 + Intel x86_64、Android `.apk`、`latest.json` 共 10 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.104`（`32512899` 中继地址与 key 对话框增加一键「粘贴」按钮及 macOS 远程粘贴修饰键归一化、`3c2c1e05` macOS `SemanticsGuard`、`7209a230` Windows 系统服务更新缓存目录修复）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`flutter analyze --no-fatal-infos`（0 警告）、`local_section_test.dart`（含中继剪贴板粘贴按钮测试）及 Flutter 5,176 项测试通过（仅上述已知上游 `overview_test.dart:1780` 在 Linux 宿主机跑 `TargetPlatform.windows` 变体的 timer 问题）。
 - [x] `v0.15.104`（源码 `d158077a`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.104` 全部 10 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015104-parity.md`。
+
+## 服务端组件（规格 `docs/superpowers/specs/2026-12-01-rapp-service-components-design.md`，计划 `docs/superpowers/plans/2026-12-01-rapp-service-components.md`，分支 `feat/service-components`）
+- [x] ① 注册表、`components.json`、`components` / `watch_components` / `set_component`、系统资源迁成组件（默认开，行为不变）、hub 的组件流和 `component_off`、`rapp load` 写「未开启」
+- [ ] ② 组件设置页（设备菜单、全局设置）、设备列按组件排卡片、「需要你」提示 `components.json` 读不出、`rapp components` 命令
+- [ ] ③ AI 用量组件（规格 `2026-12-01-rapp-device-tokens-design.md`，单独写计划）；同时做 `user` 运行身份走用户会话 worker（§7）和组件数据目录 / 清除数据

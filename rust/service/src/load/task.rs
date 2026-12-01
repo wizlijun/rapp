@@ -18,7 +18,7 @@ pub type CoveredFuture = Pin<Box<dyn Future<Output = Vec<Covered>> + Send>>;
 /// How long a terminal scan is reused.
 const TERM_SCAN_EVERY: Duration = Duration::from_secs(30);
 
-/// Spawned when `state.load` is some.
+/// Run by the 系统资源 component (`component.rs`) while it is on.
 pub async fn run(state: Arc<State>, opts: LoadOpts) {
     let Some(load) = state.load.clone() else { return };
     let cache: Arc<TermCache> = Default::default();

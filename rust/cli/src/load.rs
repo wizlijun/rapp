@@ -119,6 +119,7 @@ fn row(d: &Value) -> Vec<String> {
             "offline" => "不在线".to_string(),
             "old version" => OLD.to_string(),
             "no data" => "暂无数据".to_string(),
+            "component_off" => "未开启".to_string(),
             other => format!("读不到：{}", plain(other)),
         };
         return if d["error"] == "no data" {
@@ -248,6 +249,13 @@ new         —     —    —    —       —     —         暂无数据
         let cells = |s: &str| s.lines().map(|l| l.split_whitespace().map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>();
         assert_eq!(cells(&got), cells(want), "{got}");
         assert!(got.lines().all(|l| l == l.trim_end()));
+    }
+
+    #[test]
+    fn switched_off_row() {
+        let reply = json!({"devices": [{"id": "x", "name": "o", "error": "component_off"}]});
+        assert_eq!(table(&reply).lines().nth(1).unwrap().split_whitespace().collect::<Vec<_>>(), ["o", "未开启"]);
+        assert!(pick_of(&reply).is_none());
     }
 
     #[test]

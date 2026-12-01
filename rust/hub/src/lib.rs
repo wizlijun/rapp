@@ -4,6 +4,7 @@
 //! when it answers (`upgrade`).
 
 mod access;
+mod components;
 mod hosts;
 mod labels;
 mod link;
@@ -138,6 +139,8 @@ pub(crate) struct Hub {
     labels: terms::Watches,
     /// host id → its `watch_load`.
     load: load::Watches,
+    /// host id → its `watch_components`.
+    components: terms::Watches,
     /// The network monitor's level and last event (`netmon`).
     net: netmon::NetState,
     /// Offline hosts a session waits for (`watch`).
@@ -259,6 +262,7 @@ where
         terms: Default::default(),
         labels: Default::default(),
         load: Default::default(),
+        components: Default::default(),
         net: Default::default(),
         watches: Default::default(),
         ports: Default::default(),
@@ -511,6 +515,7 @@ impl Hub {
                 return Ok(None);
             }
             Some("load") => load::command(self, v).await?,
+            Some(c @ ("components" | "set_component")) => components::command(self, c, v).await?,
             Some(c @ ("terms" | "open_term" | "rename_term" | "end_term" | "reply_term" | "restore_terms" | "forget_terms")) => {
                 terms::command(self, c, v).await?
             }
