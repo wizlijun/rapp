@@ -160,6 +160,16 @@ void main() {
     expect(asked, 0);
   });
 
+  test('memory reads in binary units, as RAM is sold; 24 / 32 / 16 GB stay 24 / 32 / 16', () {
+    const gib = 1024 * 1024 * 1024;
+    expect(memBytes(24 * gib), '24 GB');
+    expect(memBytes(32 * gib), '32 GB');
+    expect(memBytes(16 * gib), '16 GB');
+    expect(memBytes(7.3 * gib), '7.3 GB');
+    expect(memBytes(512 * 1024 * 1024), '512 MB');
+    expect(memBytes(900), '900 B');
+  });
+
   test('canTop: false until a line carries `top`, and it stays', () {
     expect(load().canTop, isFalse);
     final l = load(top: true);

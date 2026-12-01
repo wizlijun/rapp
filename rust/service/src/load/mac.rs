@@ -43,9 +43,12 @@ pub(crate) fn cpu_pct(prev: &[[u32; 4]], now: &[[u32; 4]]) -> Option<f32> {
     Some(busy as f32 / total as f32 * 100.0)
 }
 
-/// `free` from host_statistics64 already includes speculative pages.
-pub(crate) fn avail_bytes(free: u64, inactive: u64, purgeable: u64, page: u64) -> u64 {
-    (free + inactive + purgeable) * page
+/// What Activity Monitor calls free: total minus 「已使用内存」 = app memory (anonymous minus purgeable) + wired +
+/// compressed. Purgeable pages already sit inside active/inactive, and inactive also holds anonymous pages that
+/// only swapping can free, so `free + inactive + purgeable` overstated it by more than a GB on a 24 GB Mac.
+pub(crate) fn avail_bytes(total: u64, internal: u64, purgeable: u64, wired: u64, compressor: u64, page: u64) -> u64 {
+    let used = (internal.saturating_sub(purgeable) + wired + compressor) * page;
+    total.saturating_sub(used)
 }
 
 fn cpu_ticks(host: libc::mach_port_t) -> Option<Vec<[u32; 4]>> {
@@ -91,12 +94,13 @@ fn mem(host: libc::mach_port_t) -> Option<Mem> {
     }
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(0) as u64;
     let avail = avail_bytes(
-        st.free_count as u64,
-        st.inactive_count as u64,
+        total,
+        st.internal_page_count as u64,
         st.purgeable_count as u64,
+        st.wire_count as u64,
+        st.compressor_page_count as u64,
         page,
-    )
-    .min(total);
+    );
     let swap_used = sysctl("vm.swapusage", unsafe { std::mem::zeroed::<libc::xsw_usage>() }).map(|x| x.xsu_used);
     let pressure = sysctl("kern.memorystatus_vm_pressure_level", 0i32).and_then(pressure_from);
     Some(Mem { total, avail, swap_used, pressure })
@@ -181,6 +185,13 @@ mod tests {
 
     #[test]
     fn avail_arithmetic() {
-        assert_eq!(avail_bytes(1, 2, 3, 16384), 6 * 16384);
+        // A 24 GB Mac as vm_stat showed it: anonymous 779574, purgeable 53068, wired 145918, compressor 52316.
+        let total = 24u64 << 30;
+        let page = 16384;
+        let used = (779_574 - 53_068 + 145_918 + 52_316) * page;
+        assert_eq!(avail_bytes(total, 779_574, 53_068, 145_918, 52_316, page), total - used);
+        // Purgeable larger than anonymous, or used past total, never goes below zero.
+        assert_eq!(avail_bytes(10 * page, 1, 5, 0, 0, page), 10 * page);
+        assert_eq!(avail_bytes(10 * page, 20, 0, 0, 0, page), 0);
     }
 }
