@@ -848,15 +848,18 @@ void main() {
   testWidgets('near the bottom the menu opens upward and stays on screen', (tester) async {
     twoApps();
     await boot(tester, apps: []); // the default 终端 and 桌面 cards push the link down
-    tester.view.physicalSize = const Size(1194, 320);
+    // Just tall enough to show the link (every column's header carries the 44 fold button).
+    const h = 360.0;
+    tester.view.physicalSize = const Size(1194, h);
     addTearDown(tester.view.resetPhysicalSize);
     s.toggleOverview();
-    await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 320, child: Overview(state: s))));
+    await tester.pumpWidget(wrap(SizedBox(width: 1194, height: h, child: Overview(state: s))));
     await tester.pump();
     await openMenu(tester);
     final r = tester.getRect(find.byKey(menu));
     final link = tester.getRect(find.byKey(const Key('open-apps-m1')));
-    expect(link.bottom, greaterThan(320 - 200), reason: 'the link is near the bottom');
+    expect(link.bottom, lessThanOrEqualTo(h), reason: 'the link is on screen');
+    expect(link.bottom, greaterThan(h - 200), reason: 'the link is near the bottom');
     expect(r.bottom, lessThanOrEqualTo(link.top + 1));
     expect(r.top, greaterThanOrEqualTo(0));
     expect(r.right, moreOrLessEquals(link.right, epsilon: 1));
