@@ -2,6 +2,50 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/latest.json",
+        "name": "latest.json",
+        "size": 1197
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-android-arm64.apk",
+        "name": "rapp-0.15.104-android-arm64.apk",
+        "size": 51533290
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-arm64.zip",
+        "name": "rapp-0.15.104-macos-arm64.zip",
+        "size": 28709930
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-x86_64.dmg",
+        "name": "rapp-0.15.104-macos-x86_64.dmg",
+        "size": 34792584
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-x86_64.pkg",
+        "name": "rapp-0.15.104-macos-x86_64.pkg",
+        "size": 30992482
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-x86_64.zip",
+        "name": "rapp-0.15.104-macos-x86_64.zip",
+        "size": 31010579
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104.pkg",
+        "name": "rapp-0.15.104.pkg",
+        "size": 28689964
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.104",
+    "prerelease": false,
+    "published_at": "2026-12-01T09:42:50Z",
+    "tag_name": "v0.15.104"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.103/latest.json",
         "name": "latest.json",
         "size": 1069
@@ -894,7 +938,7 @@
       {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json",
         "name": "latest.json",
-        "size": 1428
+        "size": 1365
       }
     ],
     "draft": false,
