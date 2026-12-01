@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::task::JoinHandle;
 
+/// What the relay answers a register whose id another device holds.
+const ID_TAKEN: &str = "id taken";
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 /// How often a standing connection is looked at, and how long a probe waits for its answer.
@@ -59,6 +61,8 @@ enum End {
     Failed { err: String, registered: bool },
     /// This machine's addresses changed, so the old path is likely gone: dial again at once.
     Moved,
+    /// Another device holds this ID: take a new one and restart (spec 2026-12-02 §4.4).
+    IdTaken,
 }
 
 async fn run(state: Arc<State>, lan: Option<Vec<String>>) {
@@ -132,6 +136,26 @@ async fn run(state: Arc<State>, lan: Option<Vec<String>>) {
                 last_err = None;
                 Duration::from_millis(ms.saturating_add(rand::rng().random_range(0..=1000)))
             }
+            End::IdTaken => {
+                match crate::id_change::regenerate(&state.home, &id) {
+                    Ok(Some(new)) => {
+                        state.log.event(Lvl::Warn, "id_regenerated", json!({"from": id, "to": new}));
+                        // The same path an update takes: exit 0, the service manager starts it again
+                        // with the new id.
+                        state.restart.send_replace(true);
+                        // Nothing more to do until it is gone.
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(None) => {}
+                    Err(e) => state.log.msg(Lvl::Warn, format!("id taken: {e:#}")),
+                }
+                state.set_relay_status("error", Some(ID_TAKEN.into()));
+                (backoff, last_err) = (BACKOFF_START, None);
+                if settings.changed().await.is_err() {
+                    return;
+                }
+                continue;
+            }
             End::Moved => {
                 state.log.event(Lvl::Info, "relay_redial", json!({"reason": "address changed"}));
                 (backoff, last_err) = (BACKOFF_START, Some("address changed".into()));
@@ -185,6 +209,9 @@ async fn session(
         Err(e) => return refused(&e),
     };
     if let Err(e) = conn.register(id, lan).await {
+        if e.chain().any(|c| c.to_string() == ID_TAKEN) {
+            return End::IdTaken;
+        }
         return refused(&e);
     }
     *changed_from = None;
