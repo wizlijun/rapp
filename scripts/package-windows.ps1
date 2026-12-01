@@ -142,7 +142,7 @@ if ($thumb -ne '') {
     Write-Host "package: signing binaries with thumbprint $thumb"
     $toSign = @(
         'rapp-gui.exe', 'rapp-svc.exe', 'rapp-service.exe', 'rapp-hub.exe',
-        'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-cli.exe'
+        'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-speech.exe', 'rapp-cli.exe'
     )
     foreach ($name in $toSign) {
         $p = Join-Path $appDir $name

@@ -233,12 +233,14 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   /// A hotkey press may start voice now: macOS or Linux, a voice engine, the panel allowed (open or not), and the
   /// stage has the keyboard.
   bool get _voiceReady =>
-      (_mac || defaultTargetPlatform == TargetPlatform.linux) &&
+      (_mac || defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows) &&
       widget.state.voice != null &&
       widget.session.composerAllowed &&
       _focus.hasFocus;
 
-  bool get _gateOn => (_mac || defaultTargetPlatform == TargetPlatform.linux) && widget.state.voice != null;
+  bool get _gateOn =>
+      (_mac || defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows) &&
+      widget.state.voice != null;
 
   @override
   void initState() {

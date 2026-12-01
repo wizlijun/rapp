@@ -21,6 +21,7 @@ import '../embed/voice_button.dart' show sendVoice, voiceBlocked;
 import '../embed/tidy_held.dart';
 import '../embed/voice_tidy.dart';
 import '../embed/linux_speech.dart';
+import '../embed/windows_speech.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
@@ -246,9 +247,11 @@ class MainState extends ChangeNotifier {
                 : caps.speechWorker
                     // Ask the target platform here too: a test on a Linux host targets Android
                     // by default and must not instantiate LinuxSpeechChannel / windowManager.
-                    ? (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows
-                        ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
-                        : null)
+                    ? (defaultTargetPlatform == TargetPlatform.windows
+                        ? VoiceInput(channel: WindowsSpeechChannel(), finalWait: WindowsSpeechChannel.defaultFinalWait)
+                        : defaultTargetPlatform == TargetPlatform.linux
+                            ? VoiceInput(channel: LinuxSpeechChannel(), finalWait: LinuxSpeechChannel.finalResultWait)
+                            : null)
                     // The system recogniser's channel exists only in the iOS/macOS runner (Android's
                     // voice is handed in). Ask the target platform, as before caps: a test on a Mac
                     // host targets Android and has no binding for the channel's handler.
@@ -281,7 +284,11 @@ class MainState extends ChangeNotifier {
     if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
-    if (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.linux) port?.setVoiceHotkey(prefs.voiceHotkey);
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.windows) {
+      port?.setVoiceHotkey(prefs.voiceHotkey);
+    }
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
     stateSync?.addListener(_onStateSync);
@@ -1484,7 +1491,12 @@ class MainState extends ChangeNotifier {
   /// Hold-to-talk on [sid]'s picture (macOS, Linux): an app window on the stage. The text area open or not, as a
   /// mouse hold on 语音 (and iOS): its editor taking the keys blurs the picture, which keeps the gate off them.
   bool _voiceFor(Object sid) {
-    if ((defaultTargetPlatform != TargetPlatform.macOS && defaultTargetPlatform != TargetPlatform.linux) || voice == null) return false;
+    if ((defaultTargetPlatform != TargetPlatform.macOS &&
+            defaultTargetPlatform != TargetPlatform.linux &&
+            defaultTargetPlatform != TargetPlatform.windows) ||
+        voice == null) {
+      return false;
+    }
     final rs = remote[sid];
     if (rs == null || rs.detached || termPort?.owns(sid) == true) return false;
     return rs.composerAllowed;

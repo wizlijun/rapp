@@ -23,7 +23,9 @@ const voiceNoResponse = '这台设备的语音识别没有回应，请用输入�
 const linuxVoicePreparing = '首次使用正在下载本地语音模型（约 142MB），请稍后再试';
 const linuxVoiceUnavailable = '本地语音不可用，请检查网络、麦克风和 libpulse，再重试';
 const linuxVoiceLanguageHint = '语音在本机识别，语言跟随系统；录音不保存、不上传';
+const windowsVoiceLanguageHint = '语音在本机识别；微信模型下好后自动切换，未就绪前用 Windows 系统识别';
 bool get _linux => defaultTargetPlatform == TargetPlatform.linux;
+bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
 const voiceBlank = '没听清';
 const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
@@ -49,6 +51,17 @@ Future<void> openVoiceSettings(
   Future<ProcessResult> Function(String, List<String>)? run,
 }) async {
   run ??= voiceSettingsRunner;
+  if (_windows) {
+    switch (s) {
+      case VoiceSettings.none:
+        return;
+      case VoiceSettings.privacy:
+        await run('cmd', ['/c', 'start', '', 'ms-settings:privacy-microphone']);
+      case VoiceSettings.language:
+        await run('cmd', ['/c', 'start', '', 'ms-settings:regionlanguage']);
+    }
+    return;
+  }
   switch (s) {
     case VoiceSettings.none:
       return;
@@ -460,8 +473,9 @@ class VoiceHold extends ChangeNotifier {
         final mobile = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
         if (!taken && hint == null && (which == VoicePick.send || mobile) && (languageHintDue?.call() ?? false)) {
           final own = voice.languageHint;
-          _setHint(own ?? (_linux ? linuxVoiceLanguageHint : voiceLanguageHint),
-              settings: own != null || _linux ? VoiceSettings.none : VoiceSettings.language);
+          _setHint(
+              own ?? (_linux ? linuxVoiceLanguageHint : (_windows ? windowsVoiceLanguageHint : voiceLanguageHint)),
+              settings: own != null || _linux || _windows ? VoiceSettings.none : VoiceSettings.language);
           languageHintShown?.call();
         }
     }

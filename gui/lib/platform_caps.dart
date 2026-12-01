@@ -138,7 +138,7 @@ class PlatformCaps {
             workerSessions: true,
             secretStore: SecretStore.credential,
             speechWorker: true,
-            speechReady: false,
+            speechReady: true,
             relocateData: true,
             ctrlIsAppModifier: true,
             desktopChannel: 'rapp/windows',
