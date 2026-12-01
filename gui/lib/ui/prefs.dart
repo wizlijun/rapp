@@ -53,7 +53,9 @@ class UiPrefs {
     Map<String, TidyMode>? voiceTidyMode,
     Map<String, String>? termApp,
     Map<String, String>? loadSnooze,
+    Set<String>? foldedDevices,
   })  : phrases = phrases ?? defaultStripItems,
+        foldedDevices = foldedDevices ?? {},
         termOpen = termOpen ?? {},
         voiceTidyMode = voiceTidyMode ?? {},
         termApp = termApp ?? {},
@@ -158,6 +160,10 @@ class UiPrefs {
   /// sent to the device. A value that is not a number and `warn` or `danger` is dropped on load.
   final Map<String, String> loadSnooze;
 
+  /// 全景 (`folded_devices`): the remote devices folded to a strip, kept until the user opens them again. 本机 is not
+  /// here: it folds by itself while nobody is connected in. Non-string entries are dropped on load.
+  final Set<String> foldedDevices;
+
   /// The stored app when [launchers] still has it, else the first launcher.
   String termAppFor(String device, List<String> launchers) {
     final a = termApp[device];
@@ -201,6 +207,7 @@ class UiPrefs {
       final qa = j['quick_hidden_app'];
       final qh = j['quick_auto_hide'];
       final ls = j['load_snooze'];
+      final fd = j['folded_devices'];
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
           (t) => t.name == name,
@@ -256,6 +263,7 @@ class UiPrefs {
               if (e.key is String && e.value is String && RegExp(r'^\d+ (warn|danger)$').hasMatch(e.value as String))
                 e.key as String: e.value as String,
         },
+        foldedDevices: {if (fd is List) ...fd.whereType<String>()},
       );
     } catch (_) {
       return UiPrefs();
@@ -297,6 +305,7 @@ class UiPrefs {
         'term_open': termOpen,
         'term_app': termApp,
         'load_snooze': loadSnooze,
+        'folded_devices': foldedDevices.toList()..sort(),
       }),
     );
   }

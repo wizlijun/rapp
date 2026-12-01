@@ -1452,6 +1452,32 @@ void main() {
     expect(dy('column-m1'), lessThan(before));
   });
 
+  group('device column fold', () {
+    testWidgets('every device folds to a strip and opens again; the fold is saved', (tester) async {
+      await boot(tester);
+      await show(tester);
+      expect(find.byKey(const Key('column-m1-fold')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      expect(find.byKey(const Key('column-m1-folded')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 56);
+      expect(s.prefs.foldedDevices, {'m1'});
+      await tester.tap(find.byKey(const Key('column-m1-folded')));
+      await tester.pump();
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
+      expect(s.prefs.foldedDevices, isEmpty);
+    });
+
+    testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-local-folded')));
+      await tester.pump();
+      expect(tester.getTopLeft(find.byKey(const Key('os-mark-local'))).dy,
+          tester.getTopLeft(find.byKey(const Key('os-mark-m1'))).dy);
+    });
+  });
+
   group('local column fold', () {
     testWidgets('no local service: the 本机 column starts folded, 56 wide', (tester) async {
       hubVersion = '0.14.7';

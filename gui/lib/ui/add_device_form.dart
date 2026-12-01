@@ -21,7 +21,7 @@ class AddDeviceForm extends StatefulWidget {
   final ValueChanged<String> onAdded;
   final bool enabled;
 
-  /// This machine has a relay: add by bare ID, and the password may stay empty (a key does the work).
+  /// This machine has a relay: add by bare ID instead of ID@IP.
   final bool relaySet;
 
   @override
@@ -88,8 +88,7 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
         SecureTextField(
           key: const Key('add-password'),
           controller: _pw,
-          decoration: InputDecoration(
-              labelText: '密码', hintText: widget.relaySet ? '有 key 时不用填' : null),
+          decoration: const InputDecoration(labelText: '密码'),
           onSubmitted: (_) => _add(),
         ),
         const SizedBox(height: 8),
