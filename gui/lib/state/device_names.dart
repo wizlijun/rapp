@@ -56,13 +56,40 @@ class DeviceNames extends ChangeNotifier {
   /// Trims [s] and checks it (1 to 64 characters, no control character: Unicode category Cc, as Rust's
   /// `char::is_control`); null when refused. The same cases as `api/samples/device-names.json`.
   static String? clean(String s) {
-    final t = s.trim();
+    final t = _trim(s);
     if (t.isEmpty || t.runes.length > 64) return null;
     for (final r in t.runes) {
       if (r <= 0x1f || (r >= 0x7f && r <= 0x9f)) return null;
     }
     return t;
   }
+
+  /// What Rust's `str::trim` takes off both ends: Unicode White_Space. Dart's `String.trim` also takes the BOM
+  /// (U+FEFF), which the center keeps, so it is not used here.
+  static String _trim(String s) {
+    var a = 0, b = s.length;
+    while (a < b && _isWhiteSpace(s.codeUnitAt(a))) {
+      a++;
+    }
+    while (b > a && _isWhiteSpace(s.codeUnitAt(b - 1))) {
+      b--;
+    }
+    return s.substring(a, b);
+  }
+
+  /// Unicode White_Space (Rust's `char::is_whitespace`); every one is in the BMP, so a code unit is enough.
+  static bool _isWhiteSpace(int c) =>
+      (c >= 0x09 && c <= 0x0d) ||
+      c == 0x20 ||
+      c == 0x85 ||
+      c == 0xa0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200a) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202f ||
+      c == 0x205f ||
+      c == 0x3000;
 
   static bool _validId(String id) => RegExp(r'^[1-9][0-9]{8}$').hasMatch(id);
 
