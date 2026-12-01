@@ -182,6 +182,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
     match cmd["cmd"].as_str().unwrap_or("") {
         "status" => state.status(),
         "subscribe" => ok(json!({})),
+        "set_name" => crate::own_name::set(state, cmd),
         "set_password" => match cmd["password"].as_str().filter(|p| !p.is_empty()) {
             Some(p) => set_password(state, p),
             None => err("password required"),

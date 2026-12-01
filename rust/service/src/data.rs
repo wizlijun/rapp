@@ -74,14 +74,13 @@ pub struct DataGit {
 
 impl DataGit {
     pub fn new(opts: &DataOpts, device_name: &str, log: Log) -> DataGit {
-        let clean: String = device_name.chars().filter(|c| !matches!(c, '<' | '>' | '\n' | '\r')).collect();
-        let email = if clean.trim().is_empty() { "rapp".to_string() } else { clean.trim().to_string() };
+        let (email, message) = signature(device_name);
         let status = read_json(&local(&opts.root).join(SYNC_FILE)).ok().flatten().unwrap_or_default();
         DataGit {
             root: opts.root.clone(),
             git: opts.git.clone(),
             env: opts.git_env.clone(),
-            message: format!("自动保存（{email}）"),
+            message,
             email,
             log,
             status,
@@ -91,6 +90,11 @@ impl DataGit {
             missing_at: None,
             conflict: false,
         }
+    }
+
+    /// The next commits are signed with `device_name` (a rename).
+    pub fn set_name(&mut self, device_name: &str) {
+        (self.email, self.message) = signature(device_name);
     }
 
     /// One round: make sure there is a repository, commit what changed. Saves `local/sync.json`.
@@ -386,16 +390,31 @@ pub fn write_device_json(root: &Path, id: &str, name: &str) -> Result<()> {
 }
 
 /// Ticks at once, then every `commit_every`.
-pub fn spawn(opts: DataOpts, name: String, log: Log) -> JoinHandle<()> {
+pub fn spawn(opts: DataOpts, name: crate::own_name::Name, log: Log) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut g = DataGit::new(&opts, &name, log);
+        let mut signed = name.get();
+        let mut g = DataGit::new(&opts, &signed, log);
         let mut every = tokio::time::interval(opts.commit_every);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
+            let now = name.get();
+            if now != signed {
+                g.set_name(&now);
+                signed = now;
+            }
             g.tick().await;
         }
     })
+}
+
+/// The commit email and message for `device_name`: the name without `<`, `>` and line breaks
+/// (`rapp` when nothing is left), and `自动保存（<that>）`.
+fn signature(device_name: &str) -> (String, String) {
+    let clean: String = device_name.chars().filter(|c| !matches!(c, '<' | '>' | '\n' | '\r')).collect();
+    let email = if clean.trim().is_empty() { "rapp".to_string() } else { clean.trim().to_string() };
+    let message = format!("自动保存（{email}）");
+    (email, message)
 }
 
 #[cfg(test)]
@@ -441,6 +460,15 @@ mod tests {
             .unwrap();
         assert!(out.status.success(), "git {args:?}");
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_new_name_signs_the_next_commits() {
+        let (t, root) = prepared();
+        let mut g = DataGit::new(&opts(&root), "书房", log(&t));
+        assert_eq!((g.email.as_str(), g.message.as_str()), ("书房", "自动保存（书房）"));
+        g.set_name("客厅\n<x>");
+        assert_eq!((g.email.as_str(), g.message.as_str()), ("客厅x", "自动保存（客厅x）"));
     }
 
     #[tokio::test]

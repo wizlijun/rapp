@@ -212,7 +212,8 @@ enum Reached {
 pub struct Outbound {
     ep: quinn::Endpoint,
     identity: Arc<Identity>,
-    name: String,
+    /// This device's name, sent in every hello; `set_name` changes it for the next ones.
+    name: Mutex<String>,
     /// This device's id, sent in the hello when not empty.
     id: String,
     links: Mutex<HashMap<String, Link>>,
@@ -237,7 +238,7 @@ impl Outbound {
         Outbound {
             ep,
             identity,
-            name,
+            name: Mutex::new(name),
             id: String::new(),
             links: Mutex::new(HashMap::new()),
             relay: tokio::sync::Mutex::new(None),
@@ -245,6 +246,15 @@ impl Outbound {
             chans: Mutex::new(HashMap::new()),
             old: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The name the next hellos carry. A connection or channel already held keeps the one it said.
+    pub fn set_name(&self, name: &str) {
+        *self.name.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
+    }
+
+    fn name(&self) -> String {
+        self.name.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Sends `op` on a new stream to the device and returns it with the reply. The way, in order:
@@ -580,7 +590,8 @@ impl Outbound {
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of the first read.
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
-        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
+        let name = self.name();
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
@@ -601,7 +612,8 @@ impl Outbound {
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of the first read.
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
-        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
+        let name = self.name();
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Mux).await?;
         let (mut r, w) = tokio::io::split(pipe);
         let fp = Arc::new(OnceLock::new());
@@ -657,7 +669,8 @@ impl Outbound {
     async fn hello(&self, conn: &Connection, key: &Key, to: &Target<'_>) -> Result<Accepted> {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
-        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
+        let name = self.name();
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Ping).await?;
         let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
         let r = read_json(&mut pipe).await?;

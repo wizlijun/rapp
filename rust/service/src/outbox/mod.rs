@@ -43,7 +43,8 @@ const EMITS_MAX: usize = 50;
 pub struct Me {
     pub fp: String,
     pub id: Option<String>,
-    pub device: String,
+    /// This device's name, read for each event: a rename shows in the next one.
+    pub device: crate::own_name::Name,
     pub epoch: String,
     /// Where `n` comes from: the outbox's, shared by every pump run.
     pub numbers: Numbers,
@@ -88,11 +89,13 @@ pub struct Outbox {
     emits: Mutex<VecDeque<Value>>,
     /// Woken when `emits` got one.
     emit_wake: Notify,
+    /// Woken each time the pump connects to the service: `own_name` writes the name then.
+    pub connected: Notify,
 }
 
 impl Outbox {
     pub fn new() -> Outbox {
-        Outbox { stats: Mutex::default(), dest: Mutex::new(None), poke: Notify::new(), numbers: Numbers::default(), emits: Mutex::default(), emit_wake: Notify::new() }
+        Outbox { stats: Mutex::default(), dest: Mutex::new(None), poke: Notify::new(), numbers: Numbers::default(), emits: Mutex::default(), emit_wake: Notify::new(), connected: Notify::new() }
     }
 
     /// Queue an `emit` event body for the central service and wake the pump. False (nothing kept)
@@ -154,7 +157,7 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
         let epoch = new_epoch();
         let me = || {
             let cfg = state.cfg.lock().unwrap();
-            Me { fp: state.identity.fp.to_string(), id: cfg.id.clone(), device: cfg.name.clone(), epoch: epoch.clone(), numbers: state.outbox.numbers.clone() }
+            Me { fp: state.identity.fp.to_string(), id: cfg.id.clone(), device: state.own_name.name.clone(), epoch: epoch.clone(), numbers: state.outbox.numbers.clone() }
         };
         let run = |dest: Dest| run_dest(state.clone(), me(), dest);
         let forget = |id: &str| sink::forget(&state, id, "outbox");
@@ -275,9 +278,9 @@ async fn terms(state: &Arc<State>, tx: mpsc::Sender<(Value, u64)>) {
 
 /// Reaches the chosen service: this device's own port, or a forward to the other device's port
 /// (the way `rapp pipe` goes, so no local port map is needed).
-struct StateDial {
-    state: Arc<State>,
-    dest: Dest,
+pub(crate) struct StateDial {
+    pub(crate) state: Arc<State>,
+    pub(crate) dest: Dest,
 }
 
 impl Dial for StateDial {

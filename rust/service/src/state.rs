@@ -134,6 +134,8 @@ pub struct State {
     pub(crate) pacer: Arc<crate::pace::Pacer>,
     /// Sends requests to other devices (LAN first, then the relay).
     pub outbound: rapp_conn::dial::Outbound,
+    /// This device's running name, and keeping it in the center service (`own_name`).
+    pub own_name: crate::own_name::OwnName,
     /// The last remote use and the GUI's remote windows (what the auto-update waits out).
     pub activity: crate::activity::Activity,
     /// The device-load history; None: sampling is off (see `Opts::load`).
