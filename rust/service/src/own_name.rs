@@ -113,20 +113,27 @@ pub async fn put<D: Dial>(dial: &D, id: &str, name: &str, at: u64) -> Result<u16
 
 /// Writes `me()` (id and name; None: no id, nothing to write) to the service `dial` reaches: at
 /// once, then whenever `wake` fires and every `EVERY`. A failure is tried again after
-/// `backoff`; it is logged once for a run of them. Never returns.
+/// `backoff`; it is logged once for a run of them. A refusal (a 4xx other than 404, e.g. a name
+/// from an old `service.json` that does not pass the rule) is not tried again before `EVERY`;
+/// it is a warning, once for a run of them. Never returns.
 pub async fn keep<D, W>(dial: &D, me: impl Fn() -> Option<(String, String)>, wake: impl Fn() -> W, log: &Log)
 where
     D: Dial,
     W: Future<Output = ()>,
 {
     let mut fails = 0u32;
+    let mut refused = false;
     loop {
         if let Some((id, name)) = me() {
             match put(dial, &id, &name, now_ms()).await {
                 Ok(status) => {
                     fails = 0;
-                    if status != 404 {
+                    if (200..300).contains(&status) {
+                        refused = false;
                         log.event(Lvl::Info, "own_name_put", json!({"id": id, "status": status}));
+                    } else if status != 404 && !refused {
+                        refused = true;
+                        log.event(Lvl::Warn, "own_name_refused", json!({"id": id, "status": status}));
                     }
                 }
                 Err(why) => {
@@ -284,6 +291,36 @@ mod tests {
         let text = log_text(dir.path(), &log);
         assert_eq!(text.matches("own_name_failed").count(), 1, "once for a run of failures: {text}");
         assert!(!text.contains("own_name_put"), "an old center is quiet: {text}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_name_is_a_warning_once_for_a_run_of_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::file(dir.path(), "service.log");
+        let fake = Fake::new("rapp-state");
+        fake.rules.lock().unwrap().put_status = 400;
+        let dial = FakeDial::new(&fake, []);
+        let wake = Notify::new();
+        let me = || Some(("123456789".to_string(), "书房".to_string()));
+        let drive = async {
+            fake.until_puts(1).await;
+            wake.notify_one();
+            fake.until_puts(2).await;
+            fake.until_puts(3).await; // the next day: refused again, still the same run
+        };
+        tokio::select! {
+            () = keep(&dial, me, || wake.notified(), &log) => unreachable!("it keeps going"),
+            () = drive => {}
+        }
+        let text = log_text(dir.path(), &log);
+        let lines: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        let refused: Vec<&Value> = lines.iter().filter(|v| v["ev"] == "own_name_refused").collect();
+        assert_eq!(refused.len(), 1, "once for a run of them: {text}");
+        assert_eq!(refused[0]["lvl"], "warn", "{text}");
+        assert_eq!(refused[0]["id"], "123456789", "{text}");
+        assert_eq!(refused[0]["status"], 400, "{text}");
+        assert!(!text.contains("own_name_put"), "a refusal is not an info line: {text}");
+        assert!(!text.contains("书房"), "{text}");
     }
 
     #[tokio::test(start_paused = true)]
