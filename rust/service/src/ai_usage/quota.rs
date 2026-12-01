@@ -1,0 +1,304 @@
+//! Quota windows (AI usage spec §7, §8, §10): what was read, when; a window past its reset time counts as reset; the
+//! warning level of each, with the 5-hour window's speed forecast from the last 30 minutes of readings.
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+/// One quota window as read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    /// `5h`, `week`, or another length (`7d`, `24h`, …).
+    pub kind: String,
+    /// For quotas counted per model (agy).
+    pub model: Option<String>,
+    pub used_pct: f64,
+    pub resets_at: Option<i64>,
+    pub read_at: i64,
+}
+
+impl Window {
+    pub fn new(kind: String, model: Option<String>, used_pct: f64, resets_at: Option<i64>, read_at: i64) -> Window {
+        Window { kind, model, used_pct: used_pct.clamp(0.0, 100.0), resets_at, read_at }
+    }
+
+    fn key(&self) -> String {
+        format!("{}|{}", self.kind, self.model.as_deref().unwrap_or(""))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Ok,
+    Warn,
+    Danger,
+}
+
+impl Level {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Level::Ok => "ok",
+            Level::Warn => "warn",
+            Level::Danger => "danger",
+        }
+    }
+}
+
+pub const WARN_PCT: f64 = 80.0;
+pub const DANGER_PCT: f64 = 95.0;
+/// How far back the speed forecast looks, and how much the window must have grown in that time.
+const TREND_SECS: i64 = 30 * 60;
+const TREND_RISE: f64 = 5.0;
+
+/// The readings of the last 30 minutes, per window, for the speed forecast.
+#[derive(Default)]
+pub struct Trend(BTreeMap<String, Vec<(i64, f64)>>);
+
+impl Trend {
+    /// Remembers `w` (once per reading time), forgetting what is older than 30 minutes or before a reset.
+    pub fn note(&mut self, provider: &str, w: &Window) {
+        let pts = self.0.entry(format!("{provider}|{}", w.key())).or_default();
+        if pts.last().is_some_and(|(t, _)| *t >= w.read_at) {
+            return;
+        }
+        // A drop means the window started over.
+        if pts.last().is_some_and(|(_, u)| w.used_pct + 1.0 < *u) {
+            pts.clear();
+        }
+        pts.push((w.read_at, w.used_pct));
+        pts.retain(|(t, _)| w.read_at - t <= TREND_SECS);
+    }
+
+    /// Minutes until `w` runs out at the last 30 minutes' pace, when it would run out before it resets.
+    pub fn eta_min(&self, provider: &str, w: &Window, now: i64) -> Option<i64> {
+        if w.kind != "5h" {
+            return None;
+        }
+        let pts = self.0.get(&format!("{provider}|{}", w.key()))?;
+        eta(pts, w, now)
+    }
+}
+
+/// The least-squares slope of `pts` (percent per second), if it rose at least `TREND_RISE` within 30 minutes.
+fn eta(pts: &[(i64, f64)], w: &Window, now: i64) -> Option<i64> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let (first, last) = (pts.first()?, pts.last()?);
+    if last.0 - first.0 > TREND_SECS || last.1 - first.1 < TREND_RISE {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let mx = pts.iter().map(|p| p.0 as f64).sum::<f64>() / n;
+    let my = pts.iter().map(|p| p.1).sum::<f64>() / n;
+    let sxy: f64 = pts.iter().map(|p| (p.0 as f64 - mx) * (p.1 - my)).sum();
+    let sxx: f64 = pts.iter().map(|p| (p.0 as f64 - mx).powi(2)).sum();
+    if sxx <= 0.0 || sxy <= 0.0 {
+        return None;
+    }
+    let slope = sxy / sxx;
+    let at = last.0 as f64 + (100.0 - last.1) / slope;
+    let mins = ((at - now as f64) / 60.0).max(0.0).round() as i64;
+    match w.resets_at {
+        Some(r) if (at as i64) >= r => None,
+        _ => Some(mins),
+    }
+}
+
+/// A window as sent (`{kind, model?, used_pct, resets_at, read_at, level, eta_min?, recovered?}`) and its level. Past its
+/// reset time it is reset: used 0, `recovered`, never a warning.
+pub fn window_json(provider: &str, w: &Window, trend: &Trend, now: i64) -> (Value, Level) {
+    let mut v = json!({"kind": w.kind, "used_pct": round1(w.used_pct), "resets_at": w.resets_at, "read_at": w.read_at});
+    if let Some(m) = &w.model {
+        v["model"] = json!(m);
+    }
+    if w.resets_at.is_some_and(|r| r <= now) {
+        v["used_pct"] = json!(0.0);
+        v["recovered"] = json!(true);
+        v["level"] = json!("ok");
+        return (v, Level::Ok);
+    }
+    let mut level = if w.used_pct >= DANGER_PCT {
+        Level::Danger
+    } else if w.used_pct >= WARN_PCT {
+        Level::Warn
+    } else {
+        Level::Ok
+    };
+    if let Some(m) = trend.eta_min(provider, w, now) {
+        v["eta_min"] = json!(m);
+        level = level.max(Level::Warn);
+    }
+    v["level"] = json!(level.as_str());
+    (v, level)
+}
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// What `rapp statusline` recorded for Claude (`{"at","rate_limits":{"five_hour":{..},"seven_day":{..}},"model"}`): its
+/// windows, read at `at`. A window missing from the record is not there.
+pub fn claude_windows(rec: &Value) -> Vec<Window> {
+    let at = super::time::parse(&rec["at"]).unwrap_or(0);
+    let rl = &rec["rate_limits"];
+    let mut out = Vec::new();
+    for (key, kind) in [("five_hour", "5h"), ("seven_day", "week"), ("seven_day_opus", "week"), ("seven_day_sonnet", "week")] {
+        let w = &rl[key];
+        let Some(used) = pct_of(w) else { continue };
+        let model = match key {
+            "seven_day_opus" => Some("opus".to_string()),
+            "seven_day_sonnet" => Some("sonnet".to_string()),
+            _ => None,
+        };
+        out.push(Window::new(kind.into(), model, used, reset_of(w, at), at));
+    }
+    out
+}
+
+/// A used share in percent: `used_percentage` / `used_percent` / `utilization` (0–100), or `remaining_fraction`
+/// (0–1) / `remaining_percent`.
+fn pct_of(w: &Value) -> Option<f64> {
+    for k in ["used_percentage", "used_percent", "utilization", "usedPercentage", "usedPercent"] {
+        if let Some(x) = w[k].as_f64() {
+            return Some(x);
+        }
+    }
+    if let Some(f) = w["remaining_fraction"].as_f64().or(w["remainingFraction"].as_f64()) {
+        return Some((1.0 - f) * 100.0);
+    }
+    if let Some(p) = w["remaining_percent"].as_f64().or(w["remainingPercent"].as_f64()) {
+        return Some(100.0 - p);
+    }
+    None
+}
+
+fn reset_of(w: &Value, at: i64) -> Option<i64> {
+    for k in ["resets_at", "reset_at", "reset_time", "resetTime", "resetsAt"] {
+        if let Some(t) = super::time::parse(&w[k]) {
+            return Some(t);
+        }
+    }
+    w["resets_in_seconds"].as_i64().map(|s| at + s)
+}
+
+/// What `rapp statusline --agy` recorded: agy's quota, counted per model, in whatever shape its status-bar JSON had
+/// (spec §7.4: the field names are checked on a real machine). Takes a Claude-like `rate_limits` too, and any list
+/// (or map) of buckets that each name a model and say how much is used or left.
+pub fn agy_windows(rec: &Value) -> Vec<Window> {
+    let at = super::time::parse(&rec["at"]).unwrap_or(0);
+    let mut out = claude_windows(rec);
+    let mut buckets = Vec::new();
+    find_buckets(&rec["data"], &mut buckets, 0);
+    for (name, b) in buckets {
+        let Some(used) = pct_of(&b) else { continue };
+        let model = ["model", "model_name", "display_name", "displayName", "model_id", "label", "bucket_name", "name"]
+            .iter()
+            .find_map(|k| b[*k].as_str().map(String::from))
+            .or(name);
+        let kind = b["window_minutes"].as_u64().map_or_else(|| "5h".to_string(), super::adapters::kind_of_minutes);
+        out.push(Window::new(kind, model, used, reset_of(&b, at), at));
+    }
+    out
+}
+
+/// Objects that carry a used/left share, with the key they were under (a map of models).
+fn find_buckets(v: &Value, out: &mut Vec<(Option<String>, Value)>, depth: u32) {
+    if depth > 5 {
+        return;
+    }
+    match v {
+        Value::Array(a) => a.iter().for_each(|x| find_buckets(x, out, depth + 1)),
+        Value::Object(m) => {
+            for (k, x) in m {
+                if x.is_object() && pct_of(x).is_some() {
+                    out.push((Some(k.clone()), x.clone()));
+                } else if x.is_array() {
+                    for item in x.as_array().into_iter().flatten() {
+                        if pct_of(item).is_some() {
+                            out.push((None, item.clone()));
+                        } else {
+                            find_buckets(item, out, depth + 1);
+                        }
+                    }
+                } else if k != "rate_limits" {
+                    find_buckets(x, out, depth + 1);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(used: f64, resets_at: Option<i64>, read_at: i64) -> Window {
+        Window::new("5h".into(), None, used, resets_at, read_at)
+    }
+
+    #[test]
+    fn levels_follow_the_table() {
+        let t = Trend::default();
+        let now = 1000;
+        assert_eq!(window_json("c", &w(79.9, Some(5000), now), &t, now).1, Level::Ok);
+        assert_eq!(window_json("c", &w(80.0, Some(5000), now), &t, now).1, Level::Warn);
+        assert_eq!(window_json("c", &w(95.0, Some(5000), now), &t, now).1, Level::Danger);
+        assert_eq!(window_json("c", &w(100.0, None, now), &t, now).1, Level::Danger);
+    }
+
+    #[test]
+    fn a_window_past_its_reset_is_reset() {
+        let (v, l) = window_json("c", &w(99.0, Some(900), 800), &Trend::default(), 1000);
+        assert_eq!(l, Level::Ok);
+        assert_eq!((&v["used_pct"], &v["recovered"]), (&json!(0.0), &json!(true)));
+    }
+
+    #[test]
+    fn the_speed_forecast_warns_before_the_line() {
+        let mut t = Trend::default();
+        // 40% → 60% in 20 minutes: 1% a minute, 40 minutes to go, well before the reset 2 h out.
+        for i in 0..=20 {
+            t.note("c", &w(40.0 + i as f64, Some(10_000), i * 60));
+        }
+        let now = 20 * 60;
+        let (v, l) = window_json("c", &w(60.0, Some(now + 7200), now), &t, now);
+        assert_eq!(l, Level::Warn, "{v}");
+        assert_eq!(v["eta_min"], 40);
+        // The same pace, but the window resets before it runs out: no forecast.
+        let (v, l) = window_json("c", &w(60.0, Some(now + 600), now), &t, now);
+        assert_eq!(l, Level::Ok, "{v}");
+    }
+
+    #[test]
+    fn a_slow_rise_is_no_forecast() {
+        let mut t = Trend::default();
+        for i in 0..=20 {
+            t.note("c", &w(40.0 + i as f64 * 0.1, Some(100_000), i * 60));
+        }
+        assert!(t.eta_min("c", &w(42.0, Some(100_000), 1200), 1200).is_none());
+    }
+
+    #[test]
+    fn claude_records() {
+        let rec = json!({"at": 1000, "rate_limits": {"five_hour": {"used_percentage": 62.0, "resets_at": 9000}}});
+        let ws = claude_windows(&rec);
+        assert_eq!(ws, vec![Window::new("5h".into(), None, 62.0, Some(9000), 1000)]);
+        assert!(claude_windows(&json!({"at": 1})).is_empty());
+    }
+
+    #[test]
+    fn agy_buckets_in_either_shape() {
+        let list = json!({"at": 1000, "data": {"quota": {"buckets": [
+            {"model": "gemini-3-pro", "remaining_fraction": 0.2, "reset_time": "2026-12-01T18:00:00Z"},
+            {"model": "gemini-3-flash", "used_percent": 10.0},
+        ]}}});
+        let ws = agy_windows(&list);
+        assert_eq!(ws.len(), 2, "{ws:?}");
+        assert_eq!(ws[0].model.as_deref(), Some("gemini-3-pro"));
+        assert!((ws[0].used_pct - 80.0).abs() < 1e-9);
+        let map = json!({"at": 1000, "data": {"quotas": {"Gemini Pro": {"remainingPercent": 30}}}});
+        let ws = agy_windows(&map);
+        assert_eq!((ws[0].model.as_deref(), ws[0].used_pct), (Some("Gemini Pro"), 70.0));
+    }
+}

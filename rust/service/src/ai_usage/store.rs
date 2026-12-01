@@ -1,0 +1,472 @@
+//! The device's own records (AI usage spec §9): tasks with their working segments and per-day, per-model usage
+//! (`tasks.jsonl`, kept 90 days), and one summary row per local day (`daily.jsonl`, kept 2 years). Costs are counted
+//! in US dollars as the usage comes in (`price.rs`), so a later price table never changes them.
+
+use super::adapters::{Ev, Meta, Provider};
+use super::price::{self, Tokens};
+use super::time;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// Events further apart than this are not one stretch of work (the agent was waiting for someone).
+pub const GAP: i64 = 5 * 60;
+/// A stretch with a single event counts as this long.
+pub const MIN_SEG: i64 = 60;
+pub const KEEP_TASK_DAYS: i64 = 90;
+pub const KEEP_DAILY_DAYS: i64 = 730;
+
+/// Tokens and their cost, for one model.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Use {
+    #[serde(flatten)]
+    pub tokens: Tokens,
+    #[serde(default)]
+    pub usd: f64,
+    /// Some of the tokens are of a model the price table does not have.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpriced: bool,
+}
+
+impl Use {
+    pub fn add(&mut self, o: &Use) {
+        self.tokens.add(&o.tokens);
+        self.usd += o.usd;
+        self.unpriced |= o.unpriced;
+    }
+
+    fn of(model: &str, t: &Tokens) -> Use {
+        match price::of(model) {
+            Some(p) => Use { tokens: *t, usd: price::cost(&p, t), unpriced: false },
+            None => Use { tokens: *t, usd: 0.0, unpriced: true },
+        }
+    }
+}
+
+/// One agent session.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub provider: String,
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The label of the rapp terminal it ran in, which names it before its own title (decision D4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub start: i64,
+    pub last: i64,
+    /// Stretches of work, sorted and apart by more than `GAP`; `(t, t)` is a single event.
+    #[serde(default)]
+    pub segs: Vec<(i64, i64)>,
+    /// Local day → model → usage.
+    #[serde(default)]
+    pub days: BTreeMap<String, BTreeMap<String, Use>>,
+    /// The part of it its subtasks used (all models).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub sub: Use,
+}
+
+fn is_default(u: &Use) -> bool {
+    *u == Use::default()
+}
+
+impl Task {
+    fn add_time(&mut self, at: i64) {
+        self.start = if self.segs.is_empty() { at } else { self.start.min(at) };
+        self.last = self.last.max(at);
+        self.segs.push((at, at));
+        self.segs.sort();
+        let mut merged: Vec<(i64, i64)> = Vec::with_capacity(self.segs.len());
+        for (s, e) in self.segs.drain(..) {
+            match merged.last_mut() {
+                Some(m) if s - m.1 <= GAP => m.1 = m.1.max(e),
+                _ => merged.push((s, e)),
+            }
+        }
+        self.segs = merged;
+    }
+
+    /// The stretches as they count: each at least `MIN_SEG` long.
+    pub fn spans(&self) -> impl Iterator<Item = (i64, i64)> + '_ {
+        self.segs.iter().map(|&(s, e)| (s, e.max(s + MIN_SEG)))
+    }
+
+    /// Seconds of work within `[a, b)`.
+    pub fn work_in(&self, a: i64, b: i64) -> i64 {
+        self.spans().map(|(s, e)| (e.min(b) - s.max(a)).max(0)).sum()
+    }
+
+    pub fn total(&self) -> Use {
+        let mut u = Use::default();
+        for models in self.days.values() {
+            for m in models.values() {
+                u.add(m);
+            }
+        }
+        u
+    }
+
+    pub fn id(&self) -> String {
+        format!("{}:{}", self.provider, self.session)
+    }
+
+    /// The local days it touched: its usage and its stretches.
+    fn dates(&self) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = self.days.keys().cloned().collect();
+        for (s, e) in self.spans() {
+            let mut d = time::day(s);
+            let last = time::day(e - 1);
+            for _ in 0..400 {
+                out.insert(d.clone());
+                if d >= last {
+                    break;
+                }
+                match time::bounds(&d) {
+                    Some((_, end)) => d = time::day(end),
+                    None => break,
+                }
+            }
+        }
+        out
+    }
+
+    /// The task as sent (`ai_usage_tasks`); `provider_usd`: whether its cost means anything (`plan` not `none`).
+    pub fn json(&self, with_cost: bool) -> Value {
+        let total = self.total();
+        let mut by_model: BTreeMap<&str, Use> = BTreeMap::new();
+        for models in self.days.values() {
+            for (m, u) in models {
+                by_model.entry(m).or_default().add(u);
+            }
+        }
+        let project = self.cwd.as_deref().and_then(|c| Path::new(c).file_name()).map(|n| n.to_string_lossy().into_owned());
+        let mut v = json!({
+            "id": self.id(), "provider": self.provider, "title": self.label.as_ref().or(self.title.as_ref()), "project": project, "cwd": self.cwd,
+            "start": self.start, "last": self.last, "work_min": self.work_in(i64::MIN / 2, i64::MAX / 2) as f64 / 60.0,
+            "segments": self.spans().collect::<Vec<_>>(), "tokens": total.tokens.json(),
+            "by_model": by_model.iter().map(|(m, u)| model_json(&self.provider, m, u, with_cost)).collect::<Vec<_>>(),
+        });
+        if with_cost {
+            v["cost"] = cost_json(&total);
+        }
+        if self.sub != Use::default() {
+            v["subtasks"] = json!({"tokens": self.sub.tokens.json(), "usd": with_cost.then_some(self.sub.usd)});
+        }
+        v
+    }
+}
+
+fn cost_json(u: &Use) -> Value {
+    // No tokens (agy, whose tokens cannot be read) or no price: 「—」, not 0.
+    if u.tokens.is_empty() || (u.unpriced && u.usd == 0.0) {
+        Value::Null
+    } else {
+        json!(round2(u.usd))
+    }
+}
+
+fn model_json(provider: &str, model: &str, u: &Use, with_cost: bool) -> Value {
+    let mut v = json!({"provider": provider, "model": model, "tokens": u.tokens.json()});
+    if with_cost {
+        v["usd"] = if u.unpriced { Value::Null } else { json!(round2(u.usd)) };
+    }
+    v
+}
+
+/// Costs are kept to a hundredth of a cent: rounded for showing, not before summing.
+pub fn round2(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+/// What is kept on disk, and what is in memory of it.
+pub struct Store {
+    dir: PathBuf,
+    pub tasks: BTreeMap<String, Task>,
+    /// Day → its summary row (without the cost's meaning, which follows the plans when sent).
+    pub daily: BTreeMap<String, Value>,
+    tasks_dirty: bool,
+    daily_dirty: bool,
+}
+
+impl Store {
+    /// Reads `tasks.jsonl` and `daily.jsonl` from `dir`, skipping lines it cannot read.
+    pub fn load(dir: &Path) -> Store {
+        let lines = |name: &str| -> Vec<Value> {
+            std::fs::read_to_string(dir.join(name))
+                .map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+                .unwrap_or_default()
+        };
+        let tasks = lines("tasks.jsonl")
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<Task>(v).ok())
+            .map(|t| (t.id(), t))
+            .collect();
+        let daily = lines("daily.jsonl")
+            .into_iter()
+            .filter_map(|v| Some((v["date"].as_str()?.to_string(), v)))
+            .collect();
+        Store { dir: dir.to_path_buf(), tasks, daily, tasks_dirty: false, daily_dirty: false }
+    }
+
+    /// Takes an event in; returns the local day it counts on.
+    pub fn apply(&mut self, ev: &Ev) -> String {
+        let id = format!("{}:{}", ev.provider.id(), ev.session);
+        let t = self.tasks.entry(id).or_insert_with(|| Task {
+            provider: ev.provider.id().into(),
+            session: ev.session.clone(),
+            start: ev.at,
+            last: ev.at,
+            ..Default::default()
+        });
+        t.add_time(ev.at);
+        let day = time::day(ev.at);
+        if let Some((model, tokens)) = &ev.usage {
+            let u = Use::of(model, tokens);
+            if ev.sub {
+                t.sub.add(&u);
+            }
+            t.days.entry(day.clone()).or_default().entry(model.clone()).or_default().add(&u);
+        }
+        self.tasks_dirty = true;
+        day
+    }
+
+    /// A session's title and directory, where it has none yet.
+    pub fn meta(&mut self, p: Provider, session: &str, m: &Meta) {
+        if let Some(t) = self.tasks.get_mut(&format!("{}:{session}", p.id())) {
+            if t.title.is_none() && m.title.is_some() {
+                t.title = m.title.clone();
+                self.tasks_dirty = true;
+            }
+            if t.cwd.is_none() && m.cwd.is_some() {
+                t.cwd = m.cwd.clone();
+                self.tasks_dirty = true;
+            }
+        }
+    }
+
+    /// Names task `id` after the rapp terminal it runs in.
+    pub fn label(&mut self, id: &str, label: &str) {
+        if let Some(t) = self.tasks.get_mut(id) {
+            if t.label.as_deref() != Some(label) {
+                t.label = Some(label.to_string());
+                self.tasks_dirty = true;
+            }
+        }
+    }
+
+    /// The summary of local day `d` from the tasks (`{date, tasks, busy_min, work_min, tokens, by_model, by_provider}`).
+    pub fn row(&self, d: &str) -> Option<Value> {
+        let (a, b) = time::bounds(d)?;
+        let (mut tasks, mut work) = (0u64, 0i64);
+        let mut spans = Vec::new();
+        let mut by_model: BTreeMap<(String, String), Use> = BTreeMap::new();
+        for t in self.tasks.values() {
+            let w = t.work_in(a, b);
+            let used = t.days.get(d);
+            if w == 0 && used.is_none() {
+                continue;
+            }
+            tasks += 1;
+            work += w;
+            spans.extend(t.spans().filter(|(s, e)| *e > a && *s < b).map(|(s, e)| (s.max(a), e.min(b))));
+            for (m, u) in used.into_iter().flatten() {
+                by_model.entry((t.provider.clone(), m.clone())).or_default().add(u);
+            }
+        }
+        if tasks == 0 {
+            return None;
+        }
+        let mut total = Use::default();
+        let mut by_provider: BTreeMap<&str, Use> = BTreeMap::new();
+        for ((p, _), u) in &by_model {
+            total.add(u);
+            by_provider.entry(p).or_default().add(u);
+        }
+        Some(json!({
+            "date": d, "tasks": tasks, "busy_min": union(&mut spans) / 60, "work_min": work / 60,
+            "tokens": total.tokens.json(),
+            "by_model": by_model.iter().map(|((p, m), u)| model_json(p, m, u, true)).collect::<Vec<_>>(),
+            "by_provider": by_provider.iter().map(|(p, u)| (p.to_string(), json!({"usd": round2(u.usd), "unpriced": u.unpriced, "tokens": u.tokens.json()}))).collect::<serde_json::Map<_, _>>(),
+            "priced_at": price::PRICED_AT,
+        }))
+    }
+
+    /// Counts the days the tasks touch again (within the last 90 days), forgets what is past keeping, and returns
+    /// today's row.
+    pub fn settle(&mut self, now: i64) -> Option<Value> {
+        let oldest_task = now - KEEP_TASK_DAYS * 86400;
+        let before = self.tasks.len();
+        self.tasks.retain(|_, t| t.last >= oldest_task);
+        self.tasks_dirty |= self.tasks.len() != before;
+        let floor = time::days_before(now, KEEP_TASK_DAYS - 1);
+        let mut dates = BTreeSet::new();
+        for t in self.tasks.values() {
+            dates.extend(t.dates().into_iter().filter(|d| *d >= floor));
+        }
+        for d in dates {
+            if let Some(row) = self.row(&d) {
+                if self.daily.get(&d) != Some(&row) {
+                    self.daily.insert(d, row);
+                    self.daily_dirty = true;
+                }
+            }
+        }
+        let keep_from = time::days_before(now, KEEP_DAILY_DAYS);
+        let before = self.daily.len();
+        self.daily.retain(|d, _| *d >= keep_from);
+        self.daily_dirty |= self.daily.len() != before;
+        self.daily.get(&time::day(now)).cloned()
+    }
+
+    /// Writes what changed.
+    pub fn save(&mut self) -> anyhow::Result<()> {
+        if self.tasks_dirty {
+            let text: String = self.tasks.values().filter_map(|t| serde_json::to_string(t).ok()).map(|l| l + "\n").collect();
+            rapp_net::config::write_private(&self.dir.join("tasks.jsonl"), text.as_bytes())?;
+            self.tasks_dirty = false;
+        }
+        if self.daily_dirty {
+            let text: String = self.daily.values().map(|r| r.to_string() + "\n").collect();
+            rapp_net::config::write_private(&self.dir.join("daily.jsonl"), text.as_bytes())?;
+            self.daily_dirty = false;
+        }
+        Ok(())
+    }
+
+    /// The tasks active within `[since, until)`, newest first.
+    pub fn tasks_between(&self, since: i64, until: i64) -> Vec<&Task> {
+        let mut v: Vec<&Task> = self.tasks.values().filter(|t| t.last >= since && t.start < until).collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.last));
+        v
+    }
+}
+
+/// The length of the union of `spans` (sorted in place), in seconds.
+pub fn union(spans: &mut [(i64, i64)]) -> i64 {
+    spans.sort();
+    let (mut total, mut cur): (i64, Option<(i64, i64)>) = (0, None);
+    for &(s, e) in spans.iter() {
+        match &mut cur {
+            Some((_, ce)) if s <= *ce => *ce = (*ce).max(e),
+            _ => {
+                if let Some((cs, ce)) = cur {
+                    total += ce - cs;
+                }
+                cur = Some((s, e));
+            }
+        }
+    }
+    if let Some((cs, ce)) = cur {
+        total += ce - cs;
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(p: Provider, s: &str, at: i64, usage: Option<(&str, Tokens)>) -> Ev {
+        Ev { provider: p, session: s.into(), at, sub: false, usage: usage.map(|(m, t)| (m.to_string(), t)) }
+    }
+
+    fn noon() -> i64 {
+        time::bounds(&time::day(time::now())).unwrap().0 + 12 * 3600
+    }
+
+    #[test]
+    fn gaps_over_five_minutes_are_not_work() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        for at in [t0, t0 + 240, t0 + 540, t0 + 540 + 301] {
+            s.apply(&ev(Provider::Claude, "a", at, None));
+        }
+        let t = &s.tasks["claude:a"];
+        // [t0, t0+540] is one stretch (each gap ≤ 5 min, and exactly 5 min counts); the last event stands alone.
+        assert_eq!(t.segs, vec![(t0, t0 + 540), (t0 + 841, t0 + 841)]);
+        assert_eq!(t.work_in(i64::MIN / 2, i64::MAX / 2), 540 + 60);
+    }
+
+    #[test]
+    fn busy_is_the_union_and_work_is_the_sum() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t0 = noon();
+        for name in ["a", "b", "c"] {
+            for i in 0..=12 {
+                s.apply(&ev(Provider::Codex, name, t0 + i * 300, None));
+            }
+        }
+        let row = s.row(&time::day(t0)).unwrap();
+        assert_eq!((&row["tasks"], &row["busy_min"], &row["work_min"]), (&json!(3), &json!(60), &json!(180)), "{row}");
+    }
+
+    #[test]
+    fn a_stretch_across_midnight_is_split() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let (_, midnight) = time::bounds(&time::day(noon())).unwrap();
+        for i in -6..=6 {
+            s.apply(&ev(Provider::Claude, "a", midnight + i * 120, None));
+        }
+        let before = s.row(&time::day(midnight - 1)).unwrap();
+        let after = s.row(&time::day(midnight)).unwrap();
+        assert_eq!((&before["work_min"], &after["work_min"]), (&json!(12), &json!(12)));
+    }
+
+    #[test]
+    fn usage_is_priced_as_it_comes_in() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let t = Tokens { input: 1_000_000, output: 1_000_000, ..Default::default() };
+        s.apply(&ev(Provider::Claude, "a", noon(), Some(("claude-opus-5-5", t))));
+        s.apply(&ev(Provider::Claude, "a", noon() + 10, Some(("mystery-model", t))));
+        let row = s.row(&time::day(noon())).unwrap();
+        assert_eq!(row["by_provider"]["claude"]["usd"], 24.0, "{row}");
+        assert_eq!(row["by_provider"]["claude"]["unpriced"], true);
+        let task = s.tasks["claude:a"].json(true);
+        assert_eq!(task["cost"], 24.0);
+        assert_eq!(task["by_model"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn it_survives_a_reload_and_keeps_old_days() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        s.apply(&ev(Provider::Claude, "a", noon(), Some(("claude-opus-5-5", Tokens { output: 10, ..Default::default() }))));
+        s.meta(Provider::Claude, "a", &Meta { title: Some("修 bug".into()), cwd: Some("/x/rapp".into()) });
+        let today = s.settle(time::now()).unwrap();
+        assert_eq!(today["tasks"], 1);
+        // A day long gone (its tasks dropped after 90 days) stays as it was summed up.
+        s.daily.insert("2025-01-01".into(), json!({"date":"2025-01-01","tasks":9}));
+        s.daily_dirty = true;
+        s.save().unwrap();
+        let again = Store::load(d.path());
+        assert_eq!(again.tasks["claude:a"].title.as_deref(), Some("修 bug"));
+        assert_eq!(again.tasks["claude:a"].json(true)["project"], "rapp");
+        assert_eq!(again.daily["2025-01-01"]["tasks"], 9);
+    }
+
+    #[test]
+    fn old_tasks_and_rows_are_dropped() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = Store::load(d.path());
+        let now = time::now();
+        s.apply(&ev(Provider::Claude, "old", now - 91 * 86400, None));
+        s.daily.insert(time::days_before(now, 731), json!({}));
+        s.settle(now);
+        assert!(s.tasks.is_empty());
+        assert!(!s.daily.contains_key(&time::days_before(now, 731)));
+    }
+
+    #[test]
+    fn union_of_spans() {
+        assert_eq!(union(&mut [(0, 10), (5, 15), (20, 30)]), 25);
+        assert_eq!(union(&mut []), 0);
+    }
+}

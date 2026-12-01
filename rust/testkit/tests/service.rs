@@ -433,6 +433,7 @@ async fn resident_appears_only_with_the_argument() {
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        ai_usage: None,
         resident: Some(rapp_service::Resident::User),
         prelogin: false,
     })
@@ -858,6 +859,7 @@ async fn service_with_a_data_dir_commits_its_device_json() {
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        ai_usage: None,
         resident: None,
         prelogin: false,
     })

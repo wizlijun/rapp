@@ -226,6 +226,9 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(s.pictureFocused, 1); // the picture settles onto A by itself
+    // 全局设置 scrolls in its part of the panel: bring the row into view first.
+    await tester.ensureVisible(find.byKey(const Key('voice-hotkey-change')));
+    await tester.pump();
     await tester.tap(find.byKey(const Key('voice-hotkey-change')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

@@ -1,0 +1,786 @@
+// AI 用量's detail (device-tokens spec §11.2): three tabs, 概览 · 任务 · 每天, with 刷新 and 设置 at the top right. On a
+// computer it floats over the overview as a dialog; on a phone it is a page of its own.
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../ai_usage_model.dart';
+import 'ai_usage_source.dart';
+import 'controls.dart';
+import 'tab_chip.dart';
+import 'tokens.dart';
+
+/// The colour of a quota level, the same as the 余力 row's: 正常 secondary, 注意 orange, 危险 red.
+Color aiColour(RappTokens t, AiLevel l) => switch (l) {
+      AiLevel.ok => t.muted,
+      AiLevel.warn => t.warn,
+      AiLevel.danger => t.danger,
+    };
+
+/// A failure as the detail says it.
+String aiErrorWord(Object e) {
+  final s = '$e';
+  if (s.contains('not supported')) return '任务明细只给拿着同一把钥匙的设备看';
+  if (s.contains('component_off')) return 'AI 用量已关闭';
+  if (s.contains('no data')) return '还在统计，稍后再看';
+  if (s.contains('unknown')) return '这台设备的 rApp 版本太旧';
+  return '没读到：$s';
+}
+
+/// Opens the detail of [source]: a dialog, or with [fullScreen] a page (phone). [onSettings] is 「设置」.
+Future<void> showAiUsageDetail(BuildContext context, AiUsageSource source,
+    {VoidCallback? onSettings, void Function(AiTask task)? onTerm, bool fullScreen = false, DateTime Function()? now}) {
+  if (fullScreen) {
+    return Navigator.of(context).push(MaterialPageRoute<void>(builder: (ctx) {
+      final t = RappTokens.of(ctx);
+      return Scaffold(
+        backgroundColor: t.bg,
+        body: SafeArea(
+            child: AiUsageDetail(
+                source: source, onSettings: onSettings, onTerm: onTerm, now: now, onClose: () => Navigator.pop(ctx))),
+      );
+    }));
+  }
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) {
+      final t = RappTokens.of(ctx);
+      final size = MediaQuery.sizeOf(ctx);
+      return Dialog(
+        backgroundColor: t.bg,
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 640, maxHeight: math.max(320, size.height * .85)),
+          child: AiUsageDetail(
+              source: source, onSettings: onSettings, onTerm: onTerm, now: now, onClose: () => Navigator.pop(ctx)),
+        ),
+      );
+    },
+  );
+}
+
+enum AiTab { overview, tasks, daily }
+
+class AiUsageDetail extends StatefulWidget {
+  const AiUsageDetail(
+      {super.key, required this.source, this.onSettings, this.onTerm, this.onClose, this.now, this.tab = AiTab.overview});
+  final AiUsageSource source;
+  final VoidCallback? onSettings;
+
+  /// Goes to the rapp terminal a task runs in (the detail closes first); null where it cannot.
+  final void Function(AiTask task)? onTerm;
+  final VoidCallback? onClose;
+  final DateTime Function()? now;
+  final AiTab tab;
+
+  @override
+  State<AiUsageDetail> createState() => _AiUsageDetailState();
+}
+
+class _AiUsageDetailState extends State<AiUsageDetail> {
+  late AiTab _tab = widget.tab;
+  var _refreshing = false;
+  String? _note;
+
+  /// Bumped by 刷新, so the open tab asks again.
+  var _round = 0;
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  Future<void> _refresh() async {
+    setState(() {
+      _refreshing = true;
+      _note = null;
+    });
+    String? note;
+    try {
+      await widget.source.refresh();
+    } catch (e) {
+      note = aiErrorWord(e);
+    }
+    if (!mounted) return;
+    setState(() {
+      _refreshing = false;
+      _note = note;
+      _round++;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final s = widget.source;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) {
+        final u = s.usage;
+        final small = Theme.of(context).textTheme.bodySmall;
+        return Column(key: const Key('ai-detail'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(children: [
+              Expanded(
+                child: Text('${s.deviceName} · AI 用量',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text, fontWeight: FontWeight.w600)),
+              ),
+              RappButton.quiet(
+                key: const Key('ai-refresh'),
+                label: _refreshing ? '刷新中…' : '刷新',
+                onPressed: _refreshing || s.offline || u == null ? null : _refresh,
+              ),
+              if (widget.onSettings != null)
+                RappButton.quiet(key: const Key('ai-settings'), label: '设置', onPressed: widget.onSettings),
+              if (widget.onClose != null)
+                IconButton(
+                  key: const Key('ai-close'),
+                  tooltip: '关闭',
+                  onPressed: widget.onClose,
+                  icon: Icon(Icons.close, size: 18, color: t.muted),
+                ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final (tab, label) in const [(AiTab.overview, '概览'), (AiTab.tasks, '任务'), (AiTab.daily, '每天')])
+                TabChip(key: Key('ai-tab-${tab.name}'), label: label, selected: _tab == tab, onTap: () => setState(() => _tab = tab)),
+            ]),
+          ),
+          if (_note != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(_note!, key: const Key('ai-detail-note'), style: small?.copyWith(color: t.accent)),
+            ),
+          Flexible(
+            child: u == null
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('AI 用量没开，或还没有数据', style: TextStyle(color: t.muted)),
+                  )
+                : switch (_tab) {
+                    AiTab.overview => AiOverviewTab(usage: u, offline: s.offline, now: _now()),
+                    AiTab.tasks => AiTasksTab(
+                        key: ValueKey('tasks$_round'),
+                        source: s,
+                        usage: u,
+                        now: _now(),
+                        onTerm: widget.onTerm == null
+                            ? null
+                            : (task) {
+                                widget.onClose?.call();
+                                widget.onTerm!(task);
+                              }),
+                    AiTab.daily => AiDailyTab(key: ValueKey('daily$_round'), source: s, usage: u, now: _now()),
+                  },
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Ten segments, one per 10% used.
+class AiBar extends StatelessWidget {
+  const AiBar({super.key, required this.used, required this.on, required this.off});
+  final double used;
+  final Color on, off;
+
+  @override
+  Widget build(BuildContext context) {
+    final lit = (used / 10).round().clamp(0, 10);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      for (var i = 0; i < 10; i++)
+        Container(width: 5, height: 10, margin: EdgeInsets.only(right: i == 9 ? 0 : 1), color: i < lit ? on : off),
+    ]);
+  }
+}
+
+/// 概览: each subscription's windows, then today / this week / this month, then today by model.
+class AiOverviewTab extends StatelessWidget {
+  const AiOverviewTab({super.key, required this.usage, required this.offline, required this.now});
+  final AiUsage usage;
+  final bool offline;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
+    final muted = small?.copyWith(color: t.muted);
+    final u = usage;
+    String money(AiCost c) => aiCostWord(c, currency: u.currency, perUsd: u.perUsd) ?? '—';
+    final periods = [u.today, u.week, u.month];
+    final anyEquiv = periods.any((p) => p?.cost.equiv != null);
+    final unpriced = periods.any((p) => p?.unpriced ?? false);
+    final fee = aiFeeWord(u);
+    final models = u.today == null ? null : aiModelsLine(u.today!, currency: u.currency, perUsd: u.perUsd);
+
+    Widget sub(AiSub s) {
+      final name = aiProviderName(s.provider, s.name);
+      final plan = s.planSource == 'auto' && s.plan == 'unknown' ? '未知' : aiPlanName(s.plan);
+      final lines = <Widget>[];
+      if (!s.quotaPlan) {
+        lines.add(Text(s.plan == 'api' ? '按量付费，没有额度' : '只统计 token', style: muted));
+      } else if (s.quotaLink == false) {
+        lines.add(Text('未接入额度', key: Key('ai-unlinked-${s.provider}'), style: muted));
+      } else if (offline) {
+        lines.add(Text('设备离线，额度不显示', style: muted));
+      } else if (s.windows.isEmpty) {
+        lines.add(Text('还没读到额度', style: muted));
+      } else {
+        for (final w in s.windows) {
+          final colour = aiColour(t, w.shown);
+          final stale = aiStaleWord(w.readAt ?? s.readAt, now);
+          final label = w.model == null ? aiWindowName(w.kind) : '${aiWindowName(w.kind)}（${aiModelShort(w.model!, cap: true)}）';
+          final reset = aiResetWord(w, now);
+          final word = w.recovered ? '已恢复' : (reset.isEmpty ? '用了 ${w.used.round()}%' : '用了 ${w.used.round()}% · $reset');
+          lines.add(Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(children: [
+              SizedBox(width: 92, child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted)),
+              AiBar(used: w.used, on: w.shown == AiLevel.ok ? t.text : colour, off: t.line),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: word, style: small?.copyWith(color: w.shown == AiLevel.ok ? t.text : colour)),
+                    if (stale != null) TextSpan(text: '  $stale', style: muted),
+                  ]),
+                  key: Key('ai-window-${s.provider}-${w.kind}${w.model == null ? '' : '-${w.model}'}'),
+                ),
+              ),
+            ]),
+          ));
+          if (w.etaMin != null && !w.recovered) {
+            lines.add(Text('↑ 照现在的速度，${aiWindowName(w.kind)}窗口约 ${w.etaMin} 分钟后用完',
+                key: Key('ai-eta-${s.provider}-${w.kind}'), style: small?.copyWith(color: t.warn)));
+          }
+        }
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('$name · $plan', style: small?.copyWith(fontWeight: FontWeight.w600)),
+          ...lines,
+        ]),
+      );
+    }
+
+    TableRow row(String label, List<String> values, {LocalKey? key}) => TableRow(key: key, children: [
+          Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(label, style: muted)),
+          for (final v in values)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Text(v, textAlign: TextAlign.right, style: small),
+            ),
+        ]);
+    String each(AiPeriod? p, String Function(AiPeriod) f) => p == null ? '—' : f(p);
+
+    return SingleChildScrollView(
+      key: const Key('ai-overview'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (u.backfilling) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('统计中…', style: muted)),
+        for (final s in u.subs) sub(s),
+        if (u.subs.isEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('没有在统计的订阅', style: muted)),
+        Table(
+          key: const Key('ai-periods'),
+          columnWidths: const {0: FlexColumnWidth(1.2)},
+          children: [
+            row('', ['今天', '本周', '本月']),
+            row('任务', [for (final p in periods) each(p, (p) => '${p.tasks}')]),
+            row('忙碌时长', [for (final p in periods) each(p, (p) => aiHours(p.busyMin))]),
+            row('工时', [for (final p in periods) each(p, (p) => aiHours(p.workMin))]),
+            row('token', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.main))]),
+            row('缓存读取', [for (final p in periods) each(p, (p) => aiTokenWord(p.tokens.cacheRead))]),
+            row('成本', [for (final p in periods) each(p, (p) => money(p.cost))], key: const ValueKey('ai-cost-row')),
+          ],
+        ),
+        if (fee != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(fee, key: const Key('ai-fee'), textAlign: TextAlign.right, style: small),
+          ),
+        if (models != null)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Text(models, key: const Key('ai-models'), style: small)),
+        const SizedBox(height: 8),
+        if (anyEquiv) Text('≈ 按 API 价折算，订阅不按这个扣费', style: muted),
+        if (u.currency != 'USD') Text('约 按固定汇率换算', style: muted),
+        if (unpriced) Text('有的模型没有价格，成本没算它', key: const Key('ai-unpriced'), style: muted),
+        if (u.pricedAt != null) Text('价格按 ${u.pricedAt} 的官网价', style: muted),
+      ]),
+    );
+  }
+}
+
+enum AiRange { today, week, all }
+
+enum AiSort { cost, work, recent }
+
+/// The cost of a task as the subscription it ran on means it: paid for `api`, 「≈」 otherwise; 「—」 without one.
+String aiTaskCost(AiUsage u, String provider, double? usd) {
+  if (usd == null) return '—';
+  final plan = u.sub(provider)?.plan;
+  if (plan == 'none') return '—';
+  return aiMoney(usd, currency: u.currency, perUsd: u.perUsd, equiv: plan != 'api');
+}
+
+/// Where a range of the 任务 tab starts.
+int aiRangeSince(AiRange r, DateTime now) {
+  final day = DateTime(now.year, now.month, now.day);
+  return aiUnix(switch (r) {
+    AiRange.today => day,
+    AiRange.week => day.subtract(Duration(days: now.weekday - 1)),
+    AiRange.all => day.subtract(const Duration(days: 90)),
+  });
+}
+
+/// 任务: today / this week / all (90 days), by cost, work or the latest; a tap opens one.
+class AiTasksTab extends StatefulWidget {
+  const AiTasksTab({super.key, required this.source, required this.usage, required this.now, this.onTerm});
+  final AiUsageSource source;
+  final void Function(AiTask task)? onTerm;
+  final AiUsage usage;
+  final DateTime now;
+
+  @override
+  State<AiTasksTab> createState() => _AiTasksTabState();
+}
+
+class _AiTasksTabState extends State<AiTasksTab> {
+  var _range = AiRange.today;
+  var _sort = AiSort.cost;
+  List<AiTask>? _tasks;
+  String? _error;
+  final _open = <String>{};
+  var _asked = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final n = ++_asked;
+    setState(() {
+      _tasks = null;
+      _error = null;
+    });
+    try {
+      final list = await widget.source.tasks(since: aiRangeSince(_range, widget.now));
+      if (!mounted || n != _asked) return;
+      setState(() => _tasks = list);
+    } catch (e) {
+      if (!mounted || n != _asked) return;
+      setState(() => _error = aiErrorWord(e));
+    }
+  }
+
+  List<AiTask> _sorted(List<AiTask> l) => [...l]..sort((a, b) => switch (_sort) {
+        AiSort.cost => (b.cost ?? -1).compareTo(a.cost ?? -1),
+        AiSort.work => b.workMin.compareTo(a.workMin),
+        AiSort.recent => b.last.compareTo(a.last),
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
+    final muted = small?.copyWith(color: t.muted);
+    final tasks = _tasks;
+    return ListView(key: const Key('ai-tasks'), padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
+      Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        for (final (r, label) in const [(AiRange.today, '今天'), (AiRange.week, '本周'), (AiRange.all, '全部（90 天）')])
+          RappChoice(key: Key('ai-range-${r.name}'), label: label, selected: _range == r, onTap: () {
+            if (_range == r) return;
+            _range = r;
+            _load();
+          }),
+        const SizedBox(width: 12),
+        Text('排序', style: muted),
+        for (final (s, label) in const [(AiSort.cost, '成本'), (AiSort.work, '工时'), (AiSort.recent, '最近')])
+          RappChoice(key: Key('ai-sort-${s.name}'), label: label, selected: _sort == s, onTap: () => setState(() => _sort = s)),
+      ]),
+      if (_error != null)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, key: const Key('ai-tasks-error'), style: muted))
+      else if (tasks == null)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text('正在读取…', style: muted))
+      else if (tasks.isEmpty)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Text('这段时间没有任务', style: muted))
+      else ...[
+        for (final task in _sorted(tasks)) _row(context, t, small, muted, task),
+        if (tasks.any((x) => x.term != null))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(widget.onTerm == null ? '● = 还开着的终端' : '● = 还开着的终端，点开任务可以跳过去', style: muted),
+          ),
+      ],
+    ]);
+  }
+
+  Widget _row(BuildContext context, RappTokens t, TextStyle? small, TextStyle? muted, AiTask task) {
+    final u = widget.usage;
+    final open = _open.contains(task.id);
+    final main = task.byModel.isEmpty ? null : task.byModel.reduce((a, b) => b.tokens.main > a.tokens.main ? b : a);
+    final who = [
+      aiProviderName(task.provider),
+      if (main != null && aiModelShort(main.model).toLowerCase() != task.provider) aiModelShort(main.model),
+    ].join(' ');
+    final where = [if (task.project.isNotEmpty) task.project, who].join(' · ');
+    final noTokens = task.tokens.isEmpty;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        key: Key('ai-task-${task.id}'),
+        borderRadius: BorderRadius.circular(t.r),
+        onTap: () => setState(() => open ? _open.remove(task.id) : _open.add(task.id)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: controlHeightOf(context)),
+          child: Row(children: [
+            SizedBox(width: 14, child: task.term == null ? null : Text('●', style: small?.copyWith(color: t.accent))),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(task.title.isEmpty ? '（无标题）' : task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                Text(where, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(width: 44, child: Text(aiHours(task.workMin), textAlign: TextAlign.right, style: small)),
+            SizedBox(width: 48, child: Text(noTokens ? '—' : aiTokenWord(task.tokens.main), textAlign: TextAlign.right, style: small)),
+            SizedBox(
+              width: 72,
+              child: Text(aiTaskCost(u, task.provider, task.cost), textAlign: TextAlign.right, style: small),
+            ),
+            Icon(open ? Icons.expand_less : Icons.chevron_right, size: 16, color: t.muted),
+          ]),
+        ),
+      ),
+      if (open) _opened(t, small, muted, task),
+    ]);
+  }
+
+  Widget _opened(RappTokens t, TextStyle? small, TextStyle? muted, AiTask task) {
+    final u = widget.usage;
+    String when(int s) {
+      final d = aiTime(s);
+      return '${d.month}-${d.day} ${aiClock(d)}';
+    }
+
+    String toks(AiTokens k) => '输入 ${aiTokenWord(k.input)} · 缓存写入 ${aiTokenWord(k.cacheWrite)} · '
+        '缓存读取 ${aiTokenWord(k.cacheRead)} · 输出 ${aiTokenWord(k.output)}';
+    return Padding(
+      key: Key('ai-task-open-${task.id}'),
+      padding: const EdgeInsets.fromLTRB(14, 0, 0, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('${when(task.start)} 开始 · ${when(task.last)} 最后活动', style: muted),
+        const SizedBox(height: 4),
+        SizedBox(height: 8, child: CustomPaint(painter: AiSegmentsPainter(task, t.accent, t.line))),
+        const SizedBox(height: 4),
+        if (task.tokens.isEmpty)
+          Text('token 读不到，只统计工时', style: muted)
+        else
+          for (final m in task.byModel)
+            Text('${aiProviderName(m.provider)} ${aiModelShort(m.model)}：${toks(m.tokens)} · ${aiTaskCost(u, m.provider, m.usd)}',
+                style: small),
+        if (task.subTokens != null)
+          Text('其中子任务 ${aiTokenWord(task.subTokens!.main)} · ${aiTaskCost(u, task.provider, task.subUsd)}',
+              key: Key('ai-task-sub-${task.id}'), style: muted),
+        if (task.cwd.isNotEmpty) Text(task.cwd, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+        if (task.term != null && widget.onTerm != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: RappButton.secondary(
+                key: Key('ai-task-term-${task.id}'), label: '到这个终端', onPressed: () => widget.onTerm!(task)),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A task's work segments as a time bar from its start to its last activity.
+class AiSegmentsPainter extends CustomPainter {
+  AiSegmentsPainter(this.task, this.on, this.off);
+  final AiTask task;
+  final Color on, off;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Radius.circular(size.height / 2);
+    canvas.drawRRect(RRect.fromRectAndRadius(Offset.zero & size, r), Paint()..color = off);
+    final span = math.max(1, task.last - task.start);
+    final p = Paint()..color = on;
+    for (final (s, e) in task.segments) {
+      final x0 = size.width * ((s - task.start) / span).clamp(0.0, 1.0);
+      final x1 = size.width * ((e - task.start) / span).clamp(0.0, 1.0);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(x0, 0, math.max(x1, x0 + 2), size.height), r), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(AiSegmentsPainter old) => old.task != task || old.on != on || old.off != off;
+}
+
+enum AiMetric { cost, tokens, work }
+
+/// The most daily rows the service keeps: two years.
+const aiDailyMax = 730;
+
+/// 每天: the last 30 days as bars (cost, or tokens, or work), the rows under them; earlier months a page each, back two
+/// years.
+class AiDailyTab extends StatefulWidget {
+  const AiDailyTab({super.key, required this.source, required this.usage, required this.now});
+  final AiUsageSource source;
+  final AiUsage usage;
+  final DateTime now;
+
+  @override
+  State<AiDailyTab> createState() => _AiDailyTabState();
+}
+
+class _AiDailyTabState extends State<AiDailyTab> {
+  /// 0 is the last 30 days; 1 the month before this one, and so on.
+  var _page = 0;
+  var _metric = AiMetric.cost;
+  AiDaily? _daily;
+  var _have = 0;
+  String? _error;
+  var _loading = false;
+  DateTime? _picked;
+
+  DateTime get _today => DateTime(widget.now.year, widget.now.month, widget.now.day);
+
+  /// The days page [p] shows, oldest first.
+  List<DateTime> _days(int p) {
+    if (p == 0) return [for (var i = 29; i >= 0; i--) DateTime(_today.year, _today.month, _today.day - i)];
+    final first = DateTime(_today.year, _today.month - p, 1);
+    final next = DateTime(first.year, first.month + 1, 1);
+    return [for (var d = first; d.isBefore(next); d = DateTime(d.year, d.month, d.day + 1)) d];
+  }
+
+  String _title(int p) {
+    if (p == 0) return '最近 30 天';
+    final m = DateTime(_today.year, _today.month - p, 1);
+    return '${m.year} 年 ${m.month} 月';
+  }
+
+  /// How many days back page [p] reaches.
+  int _need(int p) => math.min(aiDailyMax, _today.difference(_days(p).first).inDays + 1);
+
+  int get _maxPage {
+    var p = 0;
+    while (p < 25 && _today.difference(_days(p + 1).first).inDays < aiDailyMax) {
+      p++;
+    }
+    return p;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final need = _need(_page);
+    if (_daily != null && _have >= need) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final d = await widget.source.daily(need);
+      if (!mounted) return;
+      setState(() {
+        _daily = d;
+        _have = need;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = aiErrorWord(e);
+        _loading = false;
+      });
+    }
+  }
+
+  void _go(int p) {
+    setState(() {
+      _page = p;
+      _picked = null;
+    });
+    _load();
+  }
+
+  double _value(AiPeriod? r) => r == null
+      ? 0
+      : switch (_metric) {
+          AiMetric.cost => r.cost.total,
+          AiMetric.tokens => r.tokens.main.toDouble(),
+          AiMetric.work => r.workMin.toDouble(),
+        };
+
+  String _valueWord(AiPeriod? r, AiDaily d) {
+    if (r == null) return '—';
+    return switch (_metric) {
+      AiMetric.cost => aiCostWord(r.cost, currency: d.currency, perUsd: d.perUsd) ?? '—',
+      AiMetric.tokens => aiTokenWord(r.tokens.main),
+      AiMetric.work => aiHours(r.workMin),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.text);
+    final muted = small?.copyWith(color: t.muted);
+    final d = _daily;
+    final days = _days(_page);
+    final byDate = <String, AiPeriod>{
+      for (final r in d?.days ?? const <AiPeriod>[])
+        if (r.day case final day?) _key(day): r,
+    };
+    final rows = [for (final day in days.reversed) if (byDate[_key(day)] case final r?) (day, r)];
+    final values = [for (final day in days) _value(byDate[_key(day)])];
+    final picked = _picked;
+    final total = AiPeriod.sum(rows.map((x) => x.$2));
+    final totalLabel = _page == 0 ? '30 天合计' : '${DateTime(_today.year, _today.month - _page, 1).month} 月合计';
+
+    TableRow line(List<String> cells, {LocalKey? key, bool head = false}) => TableRow(key: key, children: [
+          for (final (i, c) in cells.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Text(c, textAlign: i == 0 ? TextAlign.left : TextAlign.right, style: head ? muted : small),
+            ),
+        ]);
+
+    return ListView(key: const Key('ai-daily'), padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), children: [
+      Row(children: [
+        IconButton(
+          key: const Key('ai-daily-older'),
+          tooltip: '往前一个月',
+          onPressed: _page < _maxPage ? () => _go(_page + 1) : null,
+          icon: const Icon(Icons.chevron_left, size: 18),
+        ),
+        Expanded(child: Text(_title(_page), key: const Key('ai-daily-title'), textAlign: TextAlign.center, style: small)),
+        IconButton(
+          key: const Key('ai-daily-newer'),
+          tooltip: '往后一个月',
+          onPressed: _page > 0 ? () => _go(_page - 1) : null,
+          icon: const Icon(Icons.chevron_right, size: 18),
+        ),
+      ]),
+      Wrap(spacing: 4, children: [
+        for (final (m, label) in const [(AiMetric.cost, '成本'), (AiMetric.tokens, 'token'), (AiMetric.work, '工时')])
+          RappChoice(key: Key('ai-metric-${m.name}'), label: label, selected: _metric == m, onTap: () => setState(() => _metric = m)),
+      ]),
+      if (_error != null)
+        Text(_error!, key: const Key('ai-daily-error'), style: muted)
+      else if (d == null || _loading)
+        Text('正在读取…', style: muted)
+      else ...[
+        SizedBox(
+          height: 18,
+          child: Text(
+            picked == null ? '点柱子看那天' : '${aiDayWord(picked)} · ${_valueWord(byDate[_key(picked)], d)}',
+            key: const Key('ai-daily-picked'),
+            style: picked == null ? muted : small,
+          ),
+        ),
+        LayoutBuilder(builder: (context, c) {
+          final w = c.maxWidth / days.length;
+          return GestureDetector(
+            key: const Key('ai-daily-chart'),
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (e) {
+              final i = (e.localPosition.dx / w).floor().clamp(0, days.length - 1);
+              setState(() => _picked = days[i]);
+            },
+            child: CustomPaint(
+              size: Size(c.maxWidth, 96),
+              painter: AiBarsPainter(values,
+                  on: t.accent, picked: picked == null ? null : days.indexOf(picked), base: t.line, pickedColour: t.text),
+            ),
+          );
+        }),
+        Row(children: [
+          Text(aiDayWord(days.first).substring(0, 5), style: muted),
+          const Spacer(),
+          Text(aiDayWord(days.last).substring(0, 5), style: muted),
+        ]),
+        const SizedBox(height: 8),
+        if (rows.isEmpty)
+          Text('这段时间没有记录', style: muted)
+        else
+          Table(
+            key: const Key('ai-daily-table'),
+            columnWidths: const {0: FlexColumnWidth(1.6), 5: FlexColumnWidth(1.6)},
+            children: [
+              line(['日期', '任务', '忙碌', '工时', 'token', '成本'], head: true),
+              for (final (day, r) in rows)
+                line([
+                  aiDayWord(day),
+                  '${r.tasks}',
+                  aiHours(r.busyMin),
+                  aiHours(r.workMin),
+                  r.tokens.isEmpty ? '—' : aiTokenWord(r.tokens.main),
+                  aiCostWord(r.cost, currency: d.currency, perUsd: d.perUsd) ?? '—',
+                ], key: ValueKey('ai-day-${_key(day)}')),
+              line([
+                totalLabel,
+                '${total.tasks}',
+                aiHours(total.busyMin),
+                aiHours(total.workMin),
+                aiTokenWord(total.tokens.main),
+                aiCostWord(total.cost, currency: d.currency, perUsd: d.perUsd) ?? '—',
+              ], key: const ValueKey('ai-daily-total')),
+            ],
+          ),
+        if (rows.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('缓存读取另计：${aiTokenWord(total.tokens.cacheRead)}', style: muted),
+          ),
+      ],
+    ]);
+  }
+
+  static String _key(DateTime d) => '${d.year}-${d.month}-${d.day}';
+}
+
+/// One bar per day, the tallest the full height; a day with nothing has none. [picked] is drawn in [pickedColour].
+class AiBarsPainter extends CustomPainter {
+  AiBarsPainter(this.values, {required this.on, required this.base, this.picked, required this.pickedColour});
+  final List<double> values;
+  final Color on, base, pickedColour;
+  final int? picked;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (values.isEmpty) return;
+    final top = values.reduce(math.max);
+    final w = size.width / values.length;
+    canvas.drawLine(Offset(0, size.height - .5), Offset(size.width, size.height - .5), Paint()..color = base);
+    if (top <= 0) return;
+    for (final (i, v) in values.indexed) {
+      if (v <= 0) continue;
+      final h = math.max(2.0, (size.height - 1) * v / top);
+      final rect = Rect.fromLTWH(i * w + 1, size.height - 1 - h, math.max(1, w - 2), h);
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(rect, topLeft: const Radius.circular(2), topRight: const Radius.circular(2)),
+        Paint()..color = i == picked ? pickedColour : on,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(AiBarsPainter old) =>
+      old.picked != picked || old.on != on || old.values.length != values.length || !_same(old.values, values);
+
+  static bool _same(List<double> a, List<double> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}

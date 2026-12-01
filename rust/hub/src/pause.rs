@@ -127,7 +127,7 @@ impl Hub {
         }
         // A dial in flight holds the relay until it gives up, which `hushed` has just told it to.
         let mut relay = self.relay.lock().await;
-        let load = {
+        let (load, ai) = {
             let now = self.pause_epoch.lock().unwrap();
             if *now != epoch {
                 return false;
@@ -136,6 +136,7 @@ impl Hub {
             labels::stop_gone(self, &[]);
             crate::components::stop_gone(self, &[]);
             let load = load::take_all(self);
+            let ai = crate::ai_usage::take_all(self);
             for (_, l) in self.links.lock().unwrap().drain() {
                 l.close(b"background");
             }
@@ -147,10 +148,11 @@ impl Hub {
             if let Some(p) = self.ports.get() {
                 p.hush();
             }
-            load
+            (load, ai)
         };
         drop(relay);
         load::gone(self, load).await;
+        crate::ai_usage::gone(self, ai).await;
         true
     }
 }

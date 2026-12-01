@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'ai_usage_model.dart';
+import 'components_model.dart';
 import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
@@ -524,6 +526,84 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// items (`id`, `name`, `on`, `status`, …). A device older than components has none here.
   final components = <String, List<Map<String, dynamic>>>{};
 
+  /// Devices whose hub said `unsupported` to components: too old (版本太旧), with only 系统资源 as before.
+  final componentsOld = <String>{};
+
+  /// Asks device [id] for its components once; answers the list (also kept in [components]), or null when the
+  /// device is too old ([componentsOld]). A failure is thrown.
+  Future<List<Map<String, dynamic>>?> askComponents(String id) async {
+    final m = await _request({'cmd': 'components', 'id': id}, 'components');
+    _onComponents(id, m);
+    notifyListeners();
+    return components[id];
+  }
+
+  /// Switches component [component] of device [id] on or off, or sets its [config] (with the [rev] it was read at).
+  /// The item as it now is replaces the kept one; a stale [config] comes back with `stale` and the newest item. The
+  /// device's refusal (`not supported`: this device may not change it) is thrown with its words.
+  Future<ComponentSet> setComponent(String id, String component,
+      {bool? on, Map<String, dynamic>? config, int? rev}) async {
+    final m = await _request(
+        {'cmd': 'set_component', 'id': id, 'component': component, 'on': ?on, 'config': ?config, 'rev': ?rev},
+        'set_component');
+    final raw = m['component'];
+    final item = ComponentItem.fromJson(raw);
+    if (item == null || raw is! Map) throw HubException('bad reply');
+    final list = components[id];
+    if (list != null) {
+      final i = list.indexWhere((c) => c['id'] == item.id);
+      if (i >= 0) list[i] = raw.cast<String, dynamic>();
+    }
+    notifyListeners();
+    return ComponentSet(item, stale: m['stale'] == true);
+  }
+
+  /// Each device's AI 用量 snapshot from its watch (device-tokens spec §11.1). A device that went offline (`gone`) keeps
+  /// its last one, listed in [aiUsageGone], for 「离线 · 截至」 until this app restarts; switched off (`off`) or too old
+  /// (`unsupported`, listed in [aiUsageOld]): none. A stream `error` keeps the last one (the hub retries).
+  final aiUsage = <String, AiUsage>{};
+  final aiUsageGone = <String>{};
+  final aiUsageOld = <String>{};
+
+  void _onAiUsage(String id, Map<String, dynamic> m) {
+    if (m['off'] == true) {
+      aiUsage.remove(id);
+      aiUsageGone.remove(id);
+    } else if (m['unsupported'] == true) {
+      aiUsage.remove(id);
+      aiUsageGone.remove(id);
+      aiUsageOld.add(id);
+    } else if (m['gone'] == true) {
+      if (aiUsage.containsKey(id)) aiUsageGone.add(id);
+    } else if (m['error'] == null) {
+      aiUsage[id] = AiUsage.fromJson(m);
+      aiUsageGone.remove(id);
+      aiUsageOld.remove(id);
+    }
+  }
+
+  /// Device [id]'s tasks active between [since] and [until] (Unix seconds), newest first. A device that does not
+  /// trust this one with them refuses (`not supported`): thrown, like any failure.
+  Future<List<AiTask>> aiUsageTasks(String id, {required int since, int? until}) async =>
+      AiTask.listFrom((await _request({'cmd': 'ai_usage_tasks', 'id': id, 'since': since, 'until': ?until}, 'ai_usage_tasks'))['tasks']);
+
+  /// Device [id]'s last [days] daily rows, newest first.
+  Future<AiDaily> aiUsageDaily(String id, int days) async =>
+      AiDaily.fromJson(await _request({'cmd': 'ai_usage_daily', 'id': id, 'days': days}, 'ai_usage_daily'));
+
+  /// Has device [id] read its files again now; answers the snapshot after it (also kept in [aiUsage]).
+  Future<AiUsage> aiUsageRefresh(String id) async =>
+      AiUsage.fromJson(await _request({'cmd': 'ai_usage_refresh', 'id': id}, 'ai_usage'));
+
+  /// Links ([on]) or unlinks [provider]'s quota on device [id] (Claude, agy); answers whether it is linked now.
+  Future<bool> aiUsageLink(String id, String provider, bool on) async =>
+      (await _request({'cmd': 'ai_usage_link', 'id': id, 'provider': provider, 'on': on}, 'ai_usage_link'))['quota_link'] ==
+      true;
+
+  /// Clears device [id]'s AI usage history; answers the snapshot after it.
+  Future<AiUsage> aiUsageClear(String id) async =>
+      AiUsage.fromJson(await _request({'cmd': 'ai_usage_clear', 'id': id}, 'ai_usage'));
+
   /// Device [id]'s load once, as the hub answers `load` (`ok` stripped); [top] asks for the process list too. The
   /// device's refusal (`unknown op`, `no data`) is thrown.
   Future<Map<String, dynamic>> loadNow(String id, {bool top = false}) =>
@@ -799,12 +879,19 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         _paths.clear();
         loads.clear();
         components.clear();
+        componentsOld.clear();
+        aiUsage.clear();
+        aiUsageGone.clear();
+        aiUsageOld.clear();
       case 'terms':
         if (m['id'] != null) termLists['${m['id']}'] = termListFromJson(m, '${m['id']}');
       case 'load' when m['req'] is! int && m['id'] != null:
         _onLoad('${m['id']}', m);
       case 'components' when m['req'] is! int && m['id'] != null:
         _onComponents('${m['id']}', m);
+      case 'ai_usage' when m['id'] != null:
+        // A pushed line, or the answer to a refresh or a clear: either is the device's snapshot now.
+        _onAiUsage('${m['id']}', m);
       case 'labels':
         _onLabels(m);
       case 'closed':
@@ -813,7 +900,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     }
 
     // A watch event has no `req`: it answers no one (`_take` would give it to another device's `terms`, `labels` or `load`).
-    final p = (event == 'terms' || event == 'labels' || event == 'load' || event == 'components') && m['req'] is! int
+    final p = (event == 'terms' || event == 'labels' || event == 'load' || event == 'components' || event == 'ai_usage') &&
+            m['req'] is! int
         ? null
         : _take(m, event);
     if (p != null) {
@@ -846,7 +934,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final list = m['components'];
     if (m['unsupported'] == true) {
       components.remove(id);
+      componentsOld.add(id);
     } else if (list is List) {
+      componentsOld.remove(id);
       components[id] = [for (final c in list) if (c is Map) c.cast<String, dynamic>()];
     }
   }
@@ -875,6 +965,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _paths.clear();
     loads.clear();
     components.clear();
+    componentsOld.clear();
+    // Every device is out of reach now: what they last said stays, marked offline.
+    aiUsageGone.addAll(aiUsage.keys);
     net = null;
     notifyListeners();
   }

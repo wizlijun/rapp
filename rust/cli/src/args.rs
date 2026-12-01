@@ -17,6 +17,14 @@ rapp center                                     看中心服务
 rapp center on|off                              在这台上开、关中心服务
 rapp load [设备…] [--top] [--json]   各设备的余力、各项数值、警告；不写设备名就列出全部，含本机
 rapp load pick [--json]              推荐一台设备，并说明原因
+rapp components [设备] [--json]               列出组件和状态（不写设备就是本机）
+rapp components on|off <组件> [设备] [--json]  开关组件
+rapp components set <组件> <json> [设备]       改组件的配置（整份替换）
+rapp tokens [设备…] [--refresh] [--json]          AI 订阅的余量和今天的工时单
+rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的工时、token 和成本
+rapp tokens daily [设备] [--days N] [--json]      每天的汇总
+rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
+rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json]   把一句话告诉中心服务
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
@@ -36,6 +44,12 @@ pub enum Cmd {
     Center { on: Option<bool> },
     Load { devices: Vec<String>, top: bool, json: bool },
     LoadPick { json: bool },
+    /// `rapp components …` (components spec §8.4).
+    Components { what: crate::components::What, device: Option<String>, json: bool },
+    /// `rapp tokens …` (AI usage spec §14).
+    Tokens { what: crate::tokens::What, json: bool },
+    /// `rapp statusline [--agy]`: the status-bar relay.
+    Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json]`: the program tells the center service.
     Emit { level: String, text: String, key: Option<String>, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -92,6 +106,13 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [w, ..] => Err(format!("不认识的命令：{name} {w}")),
         },
         "load" => load(rest),
+        "components" => crate::components::parse(rest).map(|(what, device, json)| Cmd::Components { what, device, json }),
+        "tokens" => crate::tokens::parse(rest).map(|(what, json)| Cmd::Tokens { what, json }),
+        "statusline" => match rest {
+            [] => Ok(Cmd::Statusline { agy: false }),
+            [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
+            [a, ..] => Err(format!("不认识的选项：{a}")),
+        },
         "emit" => emit(rest),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),

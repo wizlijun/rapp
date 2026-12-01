@@ -185,6 +185,7 @@ MacBook-M4-Pro · AI 用量
   - 有就照 §9 计入 token 和成本（Gemini 模型的 API 价进价格表）；
   - 没有就**只统计任务和工时，不显示 token 和成本**，设置页写「token 暂时读不到，只统计工时」。agy 的任务照样算进任务数和工时，token 和成本那几列写「—」。不去调 agy 的本机 RPC 端口，也不读它的登录凭据（反目标）。
 - **订阅**：状态栏 JSON 里能认出就用（Google AI Pro / Ultra），认不出写「未知」。
+- **核实结果（2026-12-01，agy 1.5.21）**：`conversations/*.db` 是 SQLite，步骤是没有字段名的 protobuf，没有可靠的 token 字段，第一版只统计任务和工时。状态栏配置在 `~/.gemini/antigravity-cli/settings.json` 的 `statusLine`（支持 `stack_with_default`）；额度按模型分 bucket，字段名还没在真实输入里看到，中转先存整份 JSON、宽松解析，接入后再收紧。
 
 ### 7.5 以后的适配器
 

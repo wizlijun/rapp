@@ -10,7 +10,7 @@ pub fn exit_code(error: &str) -> i32 {
         "usage" => 2,
         "not_running" => 3,
         "offline" | "no_device" => 4,
-        "timeout" => 5,
+        "timeout" | "unsupported" => 5,
         "needs_confirm" => 6,
         "needs_admin" | "not_launchd" | "needs_reinstall" => 7,
         _ => 1,

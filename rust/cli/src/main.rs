@@ -8,6 +8,9 @@ mod emit;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod gui;
 mod ipc;
+mod components;
+mod statusline;
+mod tokens;
 mod load;
 mod out;
 // Pure; called on macOS only, its tests run everywhere.
@@ -83,7 +86,7 @@ async fn main() {
         Ok(c) => c,
         Err(line) => {
             // An agent asking for JSON gets its usage error as JSON too.
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit")) && argv.iter().any(|a| a == "--json") {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens")) && argv.iter().any(|a| a == "--json") {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -159,6 +162,9 @@ async fn main() {
         }
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
+        Cmd::Components { what, device, json } => components::run(what, device, json).await,
+        Cmd::Tokens { what, json } => tokens::run(what, json).await,
+        Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,

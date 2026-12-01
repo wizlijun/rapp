@@ -5,8 +5,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'ai_usage_model.dart';
 import 'hub_client.dart' show TermList, termListFromJson;
 import 'labels.dart';
+import 'components_model.dart';
 import 'state/service_switch.dart';
 import 'load_model.dart';
 import 'shares.dart';
@@ -77,6 +79,7 @@ class ServiceStatus {
     this.capabilities,
     this.port = 22028,
     this.pairedUnreadable = false,
+    this.componentsUnreadable = false,
     this.systemChecks,
   });
 
@@ -129,6 +132,9 @@ class ServiceStatus {
   /// The logged-in devices' record could not be read: for now any device with the key gets in.
   final bool pairedUnreadable;
 
+  /// `components.json` could not be read: every component runs as its default until it is saved again.
+  final bool componentsUnreadable;
+
   /// macOS system mode: `filevault` (true is bad), `daemon`, `data_readable`, `autorestart`
   /// (true is good). Null until the service has checked, and outside system mode.
   final Map<String, bool>? systemChecks;
@@ -167,6 +173,7 @@ class ServiceStatus {
       capabilities: m['capabilities'] is Map ? Map<String, dynamic>.from(m['capabilities']) : null,
       port: _serviceUdpPort(m),
       pairedUnreadable: m['paired_unreadable'] == true,
+      componentsUnreadable: m['components_unreadable'] == true,
       systemChecks: m['system_checks'] is Map
           ? {
               for (final e in (m['system_checks'] as Map).entries)
@@ -210,7 +217,7 @@ class ServiceConnection {
   }
 
   final Socket _s;
-  final _waiting = <Completer<Map<String, dynamic>>>[];
+  final _waiting = <({Completer<Map<String, dynamic>> c, bool raw})>[];
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   final _done = Completer<void>();
   var _closed = false;
@@ -236,10 +243,15 @@ class ServiceConnection {
     return c;
   }
 
-  Future<Map<String, dynamic>> request(Map<String, dynamic> cmd) {
+  Future<Map<String, dynamic>> request(Map<String, dynamic> cmd) => _ask(cmd, raw: false);
+
+  /// Like [request], but an `ok: false` reply is answered too, not thrown (a `stale` one carries the newest item).
+  Future<Map<String, dynamic>> requestRaw(Map<String, dynamic> cmd) => _ask(cmd, raw: true);
+
+  Future<Map<String, dynamic>> _ask(Map<String, dynamic> cmd, {required bool raw}) {
     if (_closed) return Future.error(ServiceException('service connection closed'));
     final c = Completer<Map<String, dynamic>>();
-    _waiting.add(c);
+    _waiting.add((c: c, raw: raw));
     _s.write('${jsonEncode(cmd)}\n');
     return c.future;
   }
@@ -320,8 +332,8 @@ class ServiceConnection {
       return;
     }
     if (_waiting.isEmpty) return;
-    final c = _waiting.removeAt(0);
-    if (m['ok'] == true) {
+    final (:c, :raw) = _waiting.removeAt(0);
+    if (m['ok'] == true || raw) {
       c.complete(m);
     } else {
       c.completeError(ServiceException('${m['error'] ?? 'request failed'}', page: m['page']?.toString()));
@@ -331,8 +343,8 @@ class ServiceConnection {
   void _fail() {
     if (_closed) return;
     _closed = true;
-    for (final c in _waiting) {
-      c.completeError(ServiceException('service connection closed'));
+    for (final w in _waiting) {
+      w.c.completeError(ServiceException('service connection closed'));
     }
     _waiting.clear();
     _events.close();
@@ -377,11 +389,36 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   /// first list, while the watch is down (terminals off, disconnected), from an old service, and always on iOS.
   TermList? localTerms;
 
+  /// This machine's components from the service's `watch_components` (components spec §8): the raw items, the whole
+  /// list on every change; null before the first list, while the watch is down, from an old service, and on iOS.
+  List<Map<String, dynamic>>? components;
+
+  /// The service answered `watch_components` with `unknown cmd`: it predates components (only 系统资源, always on).
+  /// Asked again after a reconnect.
+  var componentsOld = false;
+
+  /// This machine's AI 用量 snapshot from the service's `watch_ai_usage` (device-tokens spec §11): null while the
+  /// component is off, before the first line, while disconnected, from an old service ([aiUsageOld]), and on iOS.
+  AiUsage? aiUsage;
+
+  /// The service answered `watch_ai_usage` with `unknown cmd`: not asked again until the next connection.
+  var aiUsageOld = false;
+  ServiceConnection? _aiUsage;
+  var _aiUsageOpening = false;
+
   ServiceConnection? _cmd;
   ServiceConnection? _sub;
   ServiceConnection? _remote;
   ServiceConnection? _load;
   ServiceConnection? _terms;
+  ServiceConnection? _components;
+  var _componentsOpening = false;
+  DateTime? _componentsTried;
+  Timer? _componentsTimer;
+  var _loadOpening = false;
+
+  /// The service answered `watch_load` with `unknown cmd`: not opened again until the next connection.
+  var _loadOld = false;
 
   /// Set when the service answered `term_watch` with `unknown cmd`: not asked again until the next connection.
   var _termsOld = false;
@@ -432,6 +469,8 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       if (_disposed) return _closeAll();
       unawaited(_watchLoad(token));
       unawaited(_watchTerms(token));
+      // The AI usage watch opens once the components list says AI 用量 is on (_aiUsageBackOn).
+      unawaited(_watchComponents(token));
       notifyListeners();
     } catch (e) {
       _closeAll();
@@ -446,16 +485,21 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     }
   }
 
-  /// The load stream, on a connection of its own (each line can wait 5 s for a sample). It is opened again only
-  /// with the others: an old service answers `unknown cmd` once, and is not asked again until it restarts.
+  /// The load stream, on a connection of its own (each line can wait 5 s for a sample). It is opened with the others,
+  /// and again when the components list says 系统资源 is on while no load watch is open ([_loadBackOn]): switched off,
+  /// the service ends the watch with `component_off` and the 余力 row goes until then. An old service answers
+  /// `unknown cmd` once, and is not asked again until it restarts.
   Future<void> _watchLoad(String token) async {
-    if (defaultTargetPlatform == TargetPlatform.iOS) return;
+    if (defaultTargetPlatform == TargetPlatform.iOS || _loadOpening) return;
     final gen = _gen;
+    _loadOpening = true;
     final ServiceConnection c;
     try {
       c = await ServiceConnection.connect(token: token, port: port);
     } catch (_) {
       return;
+    } finally {
+      _loadOpening = false;
     }
     if (_disposed || gen != _gen) {
       c.close();
@@ -465,6 +509,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     c.watch({'cmd': 'watch_load'}).listen((m) {
       if (!identical(_load, c)) return;
       if (m['ok'] != true) {
+        if ('${m['error']}'.contains('unknown')) _loadOld = true;
         c.close();
         return;
       }
@@ -520,6 +565,175 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     });
   }
 
+  /// The components stream, on a connection of its own: the whole list first, then again at every change. An old
+  /// service's `unknown cmd` sets [componentsOld]; a watch that ends otherwise is opened again on a later `changed`.
+  Future<void> _watchComponents(String token) async {
+    if (defaultTargetPlatform == TargetPlatform.iOS || _componentsOpening) return;
+    final gen = _gen;
+    _componentsOpening = true;
+    _componentsTried = DateTime.now();
+    final ServiceConnection c;
+    try {
+      c = await ServiceConnection.connect(token: token, port: port);
+    } catch (_) {
+      return;
+    } finally {
+      _componentsOpening = false;
+    }
+    if (_disposed || gen != _gen) {
+      c.close();
+      return;
+    }
+    _components = c;
+    c.watch({'cmd': 'watch_components'}).listen((m) {
+      if (!identical(_components, c)) return;
+      if (m['ok'] != true) {
+        if ('${m['error']}'.contains('unknown')) componentsOld = true;
+        c.close();
+        return;
+      }
+      final list = m['components'];
+      components = [for (final x in list is List ? list : const []) if (x is Map) x.cast<String, dynamic>()];
+      _loadBackOn();
+      _aiUsageBackOn();
+      notifyListeners();
+    });
+    c.done.then((_) {
+      if (!identical(_components, c)) return;
+      _components = null;
+      components = null;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  /// 系统资源 is on in the latest list, but no load watch is open (it ended with `component_off`): open it again.
+  /// Only a new list calls this, so a service that keeps ending the watch is not asked in a loop.
+  void _loadBackOn() {
+    final on = components?.any((c) => c['id'] == 'load' && c['on'] == true) ?? false;
+    if (!on || _load != null || _loadOpening || _loadOld || _cmd == null) return;
+    unawaited(() async {
+      final token = await readToken();
+      if (token == null || token.isEmpty || _load != null || _cmd == null) return;
+      await _watchLoad(token);
+    }());
+  }
+
+  /// The AI usage stream, on a connection of its own: the snapshot first (once the first pass is done), then one per
+  /// change. Switched off, it ends with `component_off` and the card goes; [_aiUsageBackOn] opens it again when the list
+  /// says the component is on (it is only opened then). An old service's `unknown cmd` is not asked again until it restarts.
+  Future<void> _watchAiUsage(String token) async {
+    if (defaultTargetPlatform == TargetPlatform.iOS || _aiUsageOpening || aiUsageOld) return;
+    final gen = _gen;
+    _aiUsageOpening = true;
+    final ServiceConnection c;
+    try {
+      c = await ServiceConnection.connect(token: token, port: port);
+    } catch (_) {
+      return;
+    } finally {
+      _aiUsageOpening = false;
+    }
+    if (_disposed || gen != _gen) {
+      c.close();
+      return;
+    }
+    _aiUsage = c;
+    c.watch({'cmd': 'watch_ai_usage'}).listen((m) {
+      if (!identical(_aiUsage, c)) return;
+      if (m['ok'] != true) {
+        if ('${m['error']}'.contains('unknown')) aiUsageOld = true;
+        c.close();
+        return;
+      }
+      aiUsage = AiUsage.fromJson(m);
+      notifyListeners();
+    });
+    c.done.then((_) {
+      if (!identical(_aiUsage, c)) return;
+      _aiUsage = null;
+      if (aiUsage == null) return;
+      aiUsage = null;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  /// A new components list: AI 用量 on with no watch open → open it; off → its snapshot goes at once.
+  void _aiUsageBackOn() {
+    final item = components?.where((c) => c['id'] == 'ai_usage').firstOrNull;
+    if (item != null && item['on'] != true && aiUsage != null) aiUsage = null;
+    if (item?['on'] != true || _aiUsage != null || _aiUsageOpening || aiUsageOld || _cmd == null) return;
+    unawaited(() async {
+      final token = await readToken();
+      if (token == null || token.isEmpty || _aiUsage != null || _cmd == null) return;
+      await _watchAiUsage(token);
+    }());
+  }
+
+  /// This machine's tasks active between [since] and [until] (Unix seconds), newest first.
+  Future<List<AiTask>> aiUsageTasks({required int since, int? until}) async =>
+      AiTask.listFrom((await _remoteRequest({'cmd': 'ai_usage_tasks', 'since': since, 'until': ?until}))['tasks']);
+
+  /// This machine's last [days] daily rows, newest first.
+  Future<AiDaily> aiUsageDaily(int days) async => AiDaily.fromJson(await _remoteRequest({'cmd': 'ai_usage_daily', 'days': days}));
+
+  /// Reads the files again now; the snapshot after it, which also replaces [aiUsage].
+  Future<AiUsage> aiUsageRefresh() => _aiSnapshot({'cmd': 'ai_usage_refresh'});
+
+  /// Links ([on]) or unlinks [provider]'s quota (Claude, agy); whether it is linked now.
+  Future<bool> aiUsageLink(String provider, bool on) async =>
+      (await _remoteRequest({'cmd': 'ai_usage_link', 'provider': provider, 'on': on}))['quota_link'] == true;
+
+  /// Clears the AI usage history; the snapshot after it.
+  Future<AiUsage> aiUsageClear() => _aiSnapshot({'cmd': 'ai_usage_clear'});
+
+  Future<AiUsage> _aiSnapshot(Map<String, dynamic> cmd) async {
+    final r = await _remoteRequest(cmd);
+    final u = AiUsage.fromJson(r);
+    if (r['at'] != null) {
+      aiUsage = u;
+      if (!_disposed) notifyListeners();
+    }
+    return u;
+  }
+
+  /// On a `changed`: the components watch is down (not from an old service) → open it again, at most once per
+  /// [rewatchGap] (one that comes sooner waits for the gap's end).
+  Future<void> _rewatchComponents() async {
+    if (_components != null || componentsOld || _componentsOpening || _cmd == null || _componentsTimer != null) return;
+    final tried = _componentsTried;
+    final wait = tried == null ? Duration.zero : rewatchGap - DateTime.now().difference(tried);
+    if (wait > Duration.zero) {
+      _componentsTimer = Timer(wait, () {
+        _componentsTimer = null;
+        unawaited(_rewatchComponents());
+      });
+      return;
+    }
+    final token = await readToken();
+    if (token == null || token.isEmpty || _components != null || _cmd == null) return;
+    await _watchComponents(token);
+  }
+
+  /// Switches this machine's component [id] on or off, or sets its [config] with the [rev] it was read at
+  /// (components spec §8.1). A stale [config] comes back with `stale` and the newest item; any other refusal is
+  /// thrown with its words.
+  Future<ComponentSet> setComponent(String id, {bool? on, Map<String, dynamic>? config, int? rev}) async {
+    final c = await _remoteConnection();
+    final r = await c.requestRaw({'cmd': 'set_component', 'id': id, 'on': ?on, 'config': ?config, 'rev': ?rev});
+    final raw = r['component'];
+    final item = ComponentItem.fromJson(raw);
+    if (item == null || raw is! Map || (r['ok'] != true && r['error'] != 'stale')) {
+      throw ServiceException('${r['error'] ?? 'request failed'}');
+    }
+    final list = components;
+    if (list != null) {
+      final i = list.indexWhere((x) => x['id'] == item.id);
+      if (i >= 0) list[i] = raw.cast<String, dynamic>();
+      if (!_disposed) notifyListeners();
+    }
+    return ComponentSet(item, stale: r['ok'] != true);
+  }
+
   /// On a `changed`: the terminal watch is down (not from an old service) → open it again, at most once per
   /// [rewatchGap]; one that comes sooner waits for the gap's end rather than being dropped (terminals turned off
   /// and straight back on send their last `changed` inside it).
@@ -562,6 +776,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       await _readLabels(c);
       if (!_disposed) notifyListeners();
       unawaited(_rewatchTerms());
+      unawaited(_rewatchComponents());
     } catch (_) {
       // _lost handles a dead connection.
     }
@@ -604,8 +819,18 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   }
 
   void _closeAll() {
-    final c = _cmd, s = _sub, r = _remote, l = _load, t = _terms;
+    final c = _cmd, s = _sub, r = _remote, l = _load, t = _terms, cm = _components, ai = _aiUsage;
     _gen++;
+    _aiUsage = null;
+    aiUsage = null;
+    aiUsageOld = false;
+    _components = null;
+    components = null;
+    componentsOld = false;
+    _componentsTried = null;
+    _componentsTimer?.cancel();
+    _componentsTimer = null;
+    _loadOld = false;
     _terms = null;
     localTerms = null;
     _termsOld = false;
@@ -622,6 +847,8 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     r?.close();
     l?.close();
     t?.close();
+    cm?.close();
+    ai?.close();
   }
 
   ServiceConnection _need() => _cmd ?? (throw ServiceException('service not running'));
@@ -689,7 +916,9 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   /// A call to another device can wait seconds for it, so these commands get a connection of their own,
   /// opened on first use and again after it breaks; the status connection never queues behind them.
-  Future<Map<String, dynamic>> _remoteRequest(Map<String, dynamic> cmd) async {
+  Future<Map<String, dynamic>> _remoteRequest(Map<String, dynamic> cmd) async => (await _remoteConnection()).request(cmd);
+
+  Future<ServiceConnection> _remoteConnection() async {
     if (_cmd == null) throw ServiceException('service not running');
     var c = _remote;
     if (c == null) {
@@ -706,7 +935,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
         if (identical(_remote, made)) _remote = null;
       });
     }
-    return c.request(cmd);
+    return c;
   }
 
   @override

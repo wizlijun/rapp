@@ -697,6 +697,7 @@ impl LanA {
                 map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(common::fake_load()),
+        ai_usage: None,
         resident: None,
         prelogin: false,
             };

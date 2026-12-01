@@ -67,6 +67,18 @@ async fn load_is_a_component_on_by_default() {
     // The local IPC lists the same.
     let l = ipc_once(&a.svc, a.home.path(), json!({"cmd":"components"})).await;
     assert_eq!(item(&l, "load")["on"], true, "{l}");
+    // And follows it: the connection carries the list from then on.
+    let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
+    let first = ipc.call(json!({"cmd":"watch_components"})).await;
+    assert_eq!(item(&first, "load")["on"], true, "{first}");
+    set_local(&a, json!({"id":"load","on":false})).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let line = tokio::time::timeout_at(deadline, ipc.next()).await.expect("a line in time");
+        if item(&line, "load")["on"] == false {
+            break;
+        }
+    }
     let st = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await;
     assert_eq!(st["components_unreadable"], false, "{st}");
 }
@@ -235,4 +247,20 @@ async fn a_trusted_hub_lists_and_switches() {
     let r = answer(&mut hub, json!({"cmd":"set_component","id":a.id,"component":"load","on":"yes","req":4})).await;
     assert_eq!(r, json!({"event":"error","error":"bad on","req":4}));
     hub.finish().await;
+}
+
+#[tokio::test]
+async fn components_by_device_name_on_the_ipc() {
+    let a = service().await;
+    let st = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await;
+    let (id, name) = (st["id"].as_str().unwrap().to_string(), st["name"].as_str().unwrap().to_string());
+    for d in [id.clone(), name.to_uppercase()] {
+        let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"components","device":d})).await;
+        assert_eq!((&r["ok"], &r["device"], &r["name"]), (&json!(true), &json!(id), &json!(name)), "{r}");
+        assert_eq!(item(&r, "load")["on"], true);
+    }
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"set_component","device":id,"id":"load","on":false})).await;
+    assert_eq!(r["component"]["on"], false, "{r}");
+    let r = ipc_once(&a.svc, a.home.path(), json!({"cmd":"components","device":"nobody"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"unknown name"}));
 }
