@@ -19,10 +19,30 @@
 # (official design 2026-12-01). The wx model files are never packaged.
 # RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
 # (macOS system service design §9): no zip, latest.json or dmg, so nothing advertises it to auto-update. No APK then.
+# RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 export PATH="$HOME/.cargo/bin:$HOME/development/flutter/bin:$PATH"
+# Pin deployment target so Rust / cc / Swift / Xcode all emit minos 14.0 even on newer macOS hosts.
+export MACOSX_DEPLOYMENT_TARGET=14.0
+ARCH=${RAPP_ARCH:-arm64}
+case $ARCH in
+arm64)
+    RUST_TARGET=aarch64-apple-darwin
+    PLATFORM=macos-arm64
+    PKG_SUFFIX=
+    ;;
+x86_64)
+    RUST_TARGET=x86_64-apple-darwin
+    PLATFORM=macos-x86_64
+    PKG_SUFFIX=-macos-x86_64
+    ;;
+*)
+    echo "RAPP_ARCH is arm64 or x86_64, not '$ARCH'" >&2
+    exit 2
+    ;;
+esac
 SPEECH=${RAPP_SPEECH:-wx}
 case $SPEECH in
 apple | wx) ;;
@@ -33,6 +53,7 @@ apple | wx) ;;
 esac
 # Flutter hands FLUTTER_XCODE_<name> to xcodebuild as the build setting <name> (gui/Speech.xcconfig).
 export FLUTTER_XCODE_RAPP_SPEECH=$SPEECH
+export FLUTTER_XCODE_RAPP_RUST_RELEASE_DIR="$ROOT/rust/target/$RUST_TARGET/release"
 DIST=$ROOT/dist
 source "$ROOT/scripts/lib/sign-check.sh"
 source "$ROOT/scripts/lib/release.sh"
@@ -74,27 +95,44 @@ fi
 rm -rf "$DIST" && mkdir -p "$DIST"
 APK_WIPED=1
 
-echo "== swift (rapp-host, rapp-client)"
-swift build -c release
+echo "== swift (rapp-host, rapp-client; $ARCH)"
+swift build -c release --arch "$ARCH"
+SWIFT_BIN=$(swift build -c release --arch "$ARCH" --show-bin-path)
 
-echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli, rapp-daemon)"
-(cd rust && cargo build --release -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli -p rapp-svc-macos)
+echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli, rapp-daemon; $RUST_TARGET)"
+(cd rust && cargo build --release --target "$RUST_TARGET" -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli -p rapp-svc-macos)
 # The wx speech engine's static library, which the Runner links (gui/Speech.xcconfig).
-if [ "$SPEECH" = wx ]; then (cd rust && cargo build --release -p rapp-speech-wx); fi
+if [ "$SPEECH" = wx ]; then (cd rust && cargo build --release --target "$RUST_TARGET" -p rapp-speech-wx); fi
 
-echo "== flutter (rapp.app)"
-# Universal builds fail in lipo with this Xcode; the GUI ships arm64 only.
-(cd gui && FLUTTER_XCODE_ARCHS=arm64 flutter build macos --release)
+echo "== flutter (rapp.app; $ARCH)"
+# Universal builds fail in lipo with this Xcode; ship one architecture per bundle.
+# Drop stale Flutter Assemble outputs so switching ARCHS always rebuilds App.framework for $ARCH.
+rm -rf gui/macos/Flutter/ephemeral/tripwire gui/build/macos/Build/Products/Release/App.framework
+(cd gui && FLUTTER_XCODE_ARCHS="$ARCH" flutter build macos --release)
 
-echo "== bundle"
+echo "== bundle ($ARCH)"
 APP=$DIST/stage/rapp.app
 mkdir -p "$DIST/stage"
 cp -R gui/build/macos/Build/Products/Release/rapp.app "$APP"
-cp rust/target/release/rapp-service rust/target/release/rapp-hub rust/target/release/rapp-term rust/target/release/rapp-center rust/target/release/rapp-daemon rust/target/release/rapp-cli "$APP/Contents/MacOS/"
+cp rust/target/$RUST_TARGET/release/rapp-service rust/target/$RUST_TARGET/release/rapp-hub rust/target/$RUST_TARGET/release/rapp-term rust/target/$RUST_TARGET/release/rapp-center rust/target/$RUST_TARGET/release/rapp-daemon rust/target/$RUST_TARGET/release/rapp-cli "$APP/Contents/MacOS/"
 # The system-mode launchd jobs; system-install.sh copies them to /Library (design §4). Sealed with the app.
 mkdir -p "$APP/Contents/Resources/launchd"
 cp scripts/pkg/system/*.plist "$APP/Contents/Resources/launchd/"
-cp .build/release/rapp-host .build/release/rapp-client "$APP/Contents/MacOS/"
+cp "$SWIFT_BIN/rapp-host" "$SWIFT_BIN/rapp-client" "$APP/Contents/MacOS/"
+# Verify every bundled Mach-O binary carries $ARCH before signing.
+for bin in "$APP/Contents/MacOS/rapp" \
+    "$APP/Contents/MacOS/rapp-service" "$APP/Contents/MacOS/rapp-hub" \
+    "$APP/Contents/MacOS/rapp-term" "$APP/Contents/MacOS/rapp-center" \
+    "$APP/Contents/MacOS/rapp-daemon" "$APP/Contents/MacOS/rapp-cli" \
+    "$APP/Contents/MacOS/rapp-host" "$APP/Contents/MacOS/rapp-client" \
+    "$APP/Contents/Frameworks/App.framework/Versions/A/App" \
+    "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"; do
+    archs=$(lipo -archs "$bin" 2>/dev/null || true)
+    if ! printf '%s\n' "$archs" | tr ' ' '\n' | grep -qx "$ARCH"; then
+        echo "binary $bin has archs '$archs', expected $ARCH" >&2
+        exit 1
+    fi
+done
 # Inside out: frameworks, helpers (with fixed identifiers), then the app (keeping its entitlements).
 SIGN=(codesign --force $(runtime_flags "$KIND") --sign "$SIGN_ID")
 if [ "$KIND" != adhoc ]; then
@@ -136,10 +174,10 @@ mkdir -p "$PKG_SCRIPTS"
 cp scripts/pkg/system-install.sh "$PKG_SCRIPTS/"
 if [ "$SYSTEM_PKG" = 1 ]; then
     system_mode_on scripts/pkg/postinstall "$PKG_SCRIPTS/postinstall"
-    PKG=$DIST/rapp-$VERSION-system-test.pkg
+    PKG=$DIST/rapp-$VERSION$PKG_SUFFIX-system-test.pkg
 else
     cp scripts/pkg/postinstall "$PKG_SCRIPTS/"
-    PKG=$DIST/rapp-$VERSION.pkg
+    PKG=$DIST/rapp-$VERSION$PKG_SUFFIX.pkg
 fi
 pkgbuild --root "$DIST/stage" --component-plist "$DIST/component.plist" \
     --install-location /Applications --scripts "$PKG_SCRIPTS" \
@@ -156,28 +194,30 @@ fi
 
 if [ "$SYSTEM_PKG" != 1 ]; then
     echo "== release outputs (zip, latest.json)"
-    ZIP=$DIST/rapp-$VERSION-macos-arm64.zip
+    ZIP=$DIST/rapp-$VERSION-$PLATFORM.zip
     ditto -c -k --keepParent "$APP" "$ZIP"
     RELEASE_BASE=${RAPP_RELEASE_BASE:-https://github.com/wizlijun/rapp/releases/download/v$VERSION}
     APK_OUT='(no android apk)'
     if [ -n "${APK_STASH-}" ]; then
         APK=$DIST/rapp-$VERSION-android-arm64.apk
         mv "$APK_STASH" "$APK"
-        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-$PLATFORM.zip" \
             "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-            "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+            "$PLATFORM" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
             "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
         APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
     else
-        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-$PLATFORM.zip" \
             "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-            "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            "$PLATFORM" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     fi
     plutil -convert xml1 -o /dev/null "$DIST/latest.json"
     echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
 
     ln -s /Applications "$DIST/stage/Applications"
-    hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DIST/rapp.dmg"
+    DMG=$DIST/rapp.dmg
+    if [ "$ARCH" != arm64 ]; then DMG=$DIST/rapp-$VERSION-$PLATFORM.dmg; fi
+    hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DMG"
     rm -rf "$DIST/stage"
 else
     echo "system-mode test pkg (not for release, no zip/latest.json/dmg): $PKG"
