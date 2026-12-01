@@ -165,6 +165,12 @@ HomeModel buildHome({
   required String? Function(String device, String term) sessionKeyOf,
 }) {
   final svc = fromService ? serviceSessions.toList() : const <(String, _Row)>[];
+  // The center's or a saved device's name for [dev], else the name the outbox reported, else the id.
+  String namedFor(String dev, String? reported) {
+    final n = deviceName(dev);
+    return n == dev && reported != null ? reported : n;
+  }
+
   _Row? svcRow(String device, String session) {
     for (final (id, r) in svc) {
       if (id == device && r['session'] == session) return r;
@@ -446,7 +452,7 @@ HomeModel buildHome({
           lamp: level == 'ask' ? Lamp.waiting : Lamp.idle,
           what: '消息',
           program: '',
-          device: _s(r['device']) ?? (dev.isEmpty ? '' : deviceName(dev)),
+          device: dev.isEmpty ? _s(r['device']) ?? '' : namedFor(dev, _s(r['device'])),
           line: text.isEmpty ? (level == 'done' ? '做完了' : goLookLine) : text,
           since: _int(r['at']),
           sessionKey: session == null || dev.isEmpty ? null : sessionKeyOf(dev, session),

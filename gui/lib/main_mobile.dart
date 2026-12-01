@@ -25,6 +25,7 @@ import 'ui/app_profile_store.dart';
 import 'ui/background.dart';
 import 'ui/device_os.dart';
 import 'ui/fullscreen.dart';
+import 'state/device_names.dart';
 import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
 import 'ui/main_state.dart';
@@ -85,6 +86,13 @@ Future<void> mainMobile({
   } catch (e) {
     log('设备 id: $e');
   }
+  // The phone sends its own name to the center (on connect, then daily); the others' names come back.
+  final names = DeviceNames(
+    localDir: data.localDir,
+    selfId: data.deviceId(),
+    putSelf: true,
+    selfName: () => savedDeviceName(data.localDir) ?? name,
+  );
   HubClient? hubClient;
   String? hubError;
   try {
@@ -106,6 +114,7 @@ Future<void> mainMobile({
           log('设备 id $old 被占用，已换过 $maxIdChanges 次，不再换');
           return;
         }
+        names.selfId = id;
         ensureDeviceId(root, name: name, os: os); // devices/<id>/device.json for the new id
         log('设备 id $old 被占用，换成 $id');
         await hubClient!.restart(hub(data, root, name));
@@ -139,12 +148,13 @@ Future<void> mainMobile({
   } catch (_) {}
   final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: hubClient?.stateHost);
   final stateSync = StateSync(
-      localDir: data.localDir, find: () async => stateUrlFromPorts(hubClient?.portMaps ?? const []), quick: quickSync)
+      localDir: data.localDir, find: () async => stateUrlFromPorts(hubClient?.portMaps ?? const []), quick: quickSync, names: names)
     ..start();
   // A share that appears is picked up now, not at the next 60 s look.
   if (hubClient != null) refreshStateOn(hubClient, () => hubClient!.portMaps, stateSync);
   final state = MainState(
       stateSync: stateSync,
+      names: names,
       hub: hubClient,
       hubError: hubError,
       data: data,

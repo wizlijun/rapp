@@ -36,7 +36,7 @@ class ServiceException implements Exception {
 bool passwordSavedAnyway(Object e) => e is ServiceException && e.message.startsWith('password saved');
 
 class ServiceSession {
-  const ServiceSession(this.sid, this.peer, this.app, this.path, this.since, {this.name, this.side = false});
+  const ServiceSession(this.sid, this.peer, this.app, this.path, this.since, {this.name, this.side = false, this.id});
   final Object sid;
   final String peer;
   final String app;
@@ -45,6 +45,9 @@ class ServiceSession {
 
   /// The name the peer declared in its hello ("自称", never checked); null when it gave none.
   final String? name;
+
+  /// The peer's device id when the service knows it; null (JSON null or absent) otherwise.
+  final String? id;
 
   /// A file-transfer side connection, not a viewing session.
   final bool side;
@@ -177,7 +180,7 @@ class ServiceStatus {
           .whereType<Map>()
           .map((s) => ServiceSession(s['sid'] as Object, '${s['peer'] ?? ''}', '${s['app'] ?? ''}',
               '${s['path'] ?? ''}', s['since'],
-              name: s['name'] is String ? s['name'] as String : null, side: s['side'] == true))
+              name: s['name'] is String ? s['name'] as String : null, side: s['side'] == true, id: s['id'] is String ? s['id'] as String : null))
           .toList(),
     );
   }

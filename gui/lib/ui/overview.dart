@@ -542,6 +542,7 @@ class _Column extends StatelessWidget {
               hosts: state.hub?.hosts ?? const [],
               now: state.now,
               onKick: monitor!.kick,
+              names: state.names,
               labels: monitor!.labels == null
                   ? null
                   : LocalLabels(
