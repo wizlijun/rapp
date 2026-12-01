@@ -35,15 +35,15 @@ test('finds the latest package independently for every platform', () => {
 test('Intel macOS dmg resolves to macosIntel and does not hijack Apple silicon macos', () => {
   const result = selectDownloads([
     release('v2.0.0', '2026-03-02T00:00:00Z', [
+      'rapp-2.0.0-macos-arm64.pkg',
+      'rapp-2.0.0-macos-arm64.zip',
       'rapp-2.0.0-macos-x86_64.dmg',
       'rapp-2.0.0-macos-x86_64.pkg',
       'rapp-2.0.0-macos-x86_64.zip',
-      'rapp-2.0.0-macos-arm64.zip',
-      'rapp-2.0.0.pkg',
       'latest.json',
     ]),
   ]);
-  assert.equal(result.macos.name, 'rapp-2.0.0.pkg');
+  assert.equal(result.macos.name, 'rapp-2.0.0-macos-arm64.pkg');
   assert.equal(result.macosIntel.name, 'rapp-2.0.0-macos-x86_64.dmg');
 });
 
