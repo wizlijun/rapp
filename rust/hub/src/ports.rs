@@ -79,6 +79,13 @@ impl Carrier for HubPorts {
     }
 }
 
+impl HubPorts {
+    /// The name the next hellos of the share connections carry.
+    pub(crate) fn set_name(&self, name: &str) {
+        self.out.set_name(name);
+    }
+}
+
 /// Reads the table of the hub's home and listens for it. The connections go out on the hub's own
 /// endpoint, as its device.
 pub(crate) fn start(hub: &Arc<Hub>, (first, count): (u16, u16)) -> Arc<HubPorts> {
@@ -88,7 +95,7 @@ pub(crate) fn start(hub: &Arc<Hub>, (first, count): (u16, u16)) -> Arc<HubPorts>
         hub.log.event(Lvl::Warn, "maps_unreadable", json!({"error": why}));
     }
     let ports = Arc::new(HubPorts {
-        out: Outbound::new(hub.ep.clone(), identity, hub.name.clone()).with_id(rapp_conn::settings::own_id(&home)),
+        out: Outbound::new(hub.ep.clone(), identity, hub.name()).with_id(rapp_conn::settings::own_id(&home)),
         home,
         maps,
         log: hub.log.clone(),

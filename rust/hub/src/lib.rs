@@ -121,7 +121,7 @@ pub(crate) struct Hub {
     kill: tokio::sync::watch::Sender<bool>,
     log: Log,
     /// B's self-declared name in `auth` (spec §2): this machine's hostname.
-    name: String,
+    name: RwLock<String>,
     owns_access: bool,
     embed_only: bool,
     log_dir: Option<PathBuf>,
@@ -253,7 +253,7 @@ where
         kill: tokio::sync::watch::channel(false).0,
         bin_dir: opts.bin_dir,
         log: opts.log,
-        name: opts.name.clone().unwrap_or_else(rapp_net::config::hostname),
+        name: RwLock::new(opts.name.clone().unwrap_or_else(rapp_net::config::hostname)),
         owns_access: opts.owns_access,
         embed_only: opts.embed_only,
         log_dir: opts.log_dir,
@@ -319,7 +319,12 @@ impl Hub {
 
     /// The name B introduces itself with.
     fn me(&self) -> Option<String> {
-        Some(self.name.clone())
+        Some(self.name())
+    }
+
+    /// The name B introduces itself with now (`set_name` changes it).
+    fn name(&self) -> String {
+        self.name.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn check_owns_access(&self) -> Result<()> {
@@ -336,7 +341,7 @@ impl Hub {
     fn hosts_event(&self) -> Value {
         // `me` is this app's own fingerprint, so the GUI can tell which listed device is itself.
         let me = self.at_home().1.fp.to_string();
-        json!({"event":"hosts","hosts":self.hosts.summary(),"me":me,"name":self.name,"version":env!("CARGO_PKG_VERSION")})
+        json!({"event":"hosts","hosts":self.hosts.summary(),"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
     }
 
     async fn command(self: &Arc<Self>, line: &str) {
@@ -411,6 +416,15 @@ impl Hub {
                 // A session did not reopen on the LAN: leave the host where it is for a while.
                 self.schedule.lock().unwrap().failed_move(s("id")?, std::time::Instant::now());
                 return Ok(None);
+            }
+            Some("set_name") => {
+                // Only the running copy: on a phone or pad the app writes `service.json`.
+                let name = s("name").ok().and_then(rapp_net::name::clean_device_name).context("bad name")?;
+                *self.name.write().unwrap_or_else(|e| e.into_inner()) = name.clone();
+                if let Some(p) = self.ports.get() {
+                    p.set_name(&name);
+                }
+                json!({"event":"name_set"})
             }
             Some("set_home") => {
                 self.set_home(std::path::Path::new(s("dir")?)).await?;
@@ -487,7 +501,7 @@ impl Hub {
             }
             Some("access") => {
                 self.check_owns_access()?;
-                access::read(&self.at_home().0, &self.name)
+                access::read(&self.at_home().0, &self.name())
             }
             Some("set_access") => {
                 self.check_owns_access()?;
@@ -496,7 +510,7 @@ impl Hub {
                 self.log.msg(Lvl::Info, format_args!("access set (relay and key)"));
                 // The relay link was dialed with the old settings: dial again now.
                 self.net_suspect();
-                access::read(&home, &self.name)
+                access::read(&home, &self.name())
             }
             Some("presence") => {
                 let paused = v.get("paused").and_then(Value::as_bool).context("missing paused")?;

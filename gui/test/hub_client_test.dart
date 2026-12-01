@@ -38,6 +38,20 @@ void main() {
       expect(got, ['123456789']);
     });
 
+    test('setName sends set_name and waits for name_set', () async {
+      final f = hub.setName('客厅 iPad');
+      final cmd = t.sent.last;
+      expect(cmd, {'cmd': 'set_name', 'name': '客厅 iPad', 'req': anything});
+      t.emit({'event': 'name_set', 'req': cmd['req']});
+      await f;
+    });
+
+    test('setName throws the hub refusal', () async {
+      final f = hub.setName(' ');
+      t.emit({'event': 'error', 'error': 'bad name', 'req': t.sent.last['req']});
+      await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
+    });
+
     test('restart moves to a new transport and drops the old one', () async {
       final t2 = FakeTransport();
       await hub.restart(t2);

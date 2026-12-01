@@ -463,6 +463,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return hosts;
   }
 
+  /// Changes the name this device introduces itself with, in the running hub only (the app keeps it in
+  /// `service.json` itself). A refusal (`bad name`) is thrown with its words.
+  Future<void> setName(String name) => _request({'cmd': 'set_name', 'name': name}, 'name_set');
+
   /// Points the hub at a moved data dir's `local/` (re-reads hosts.json).
   Future<void> setHome(String localDir) => _request({'cmd': 'set_home', 'dir': localDir}, 'home_set');
 

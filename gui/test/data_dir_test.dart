@@ -99,6 +99,42 @@ void main() {
     });
   });
 
+  group('savedDeviceName / saveDeviceName', () {
+    late String local;
+    setUp(() => local = '${tmp.path}/local');
+
+    test('no file, no name, or a blank one: null', () {
+      expect(savedDeviceName(local), isNull);
+      put('$local/service.json', '{"id":"123456789"}');
+      expect(savedDeviceName(local), isNull);
+      put('$local/service.json', '{"id":"123456789","name":"  "}');
+      expect(savedDeviceName(local), isNull);
+      put('$local/service.json', 'oops');
+      expect(savedDeviceName(local), isNull);
+    });
+
+    test('saves the name and keeps the other fields', () {
+      put('$local/service.json', '{"id":"123456789","relay":"r:1","key":"k","extra":{"a":[1]}}');
+      saveDeviceName(local, '客厅 iPad');
+      expect(savedDeviceName(local), '客厅 iPad');
+      expect(jsonDecode(read('$local/service.json')),
+          {'id': '123456789', 'relay': 'r:1', 'key': 'k', 'extra': {'a': [1]}, 'name': '客厅 iPad'});
+      saveDeviceName(local, 'B');
+      expect(savedDeviceName(local), 'B');
+    });
+
+    test('no service.json yet: made with only the name', () {
+      saveDeviceName(local, 'iPad');
+      expect(jsonDecode(read('$local/service.json')), {'name': 'iPad'});
+    });
+
+    test('service.json that is not JSON is left alone', () {
+      put('$local/service.json', 'oops');
+      expect(() => saveDeviceName(local, 'x'), throwsA(isA<FormatException>()));
+      expect(read('$local/service.json'), 'oops');
+    });
+  });
+
   group('ensureDeviceId (iOS: no service picks the id)', () {
     final idShape = RegExp(r'^[1-9][0-9]{8}$');
 

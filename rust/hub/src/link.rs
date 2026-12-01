@@ -329,7 +329,7 @@ fn dial_order(lan: &[String]) -> Vec<&String> {
 impl Hub {
     fn dialer(&self, key: Option<Arc<Key>>, password: Option<&str>) -> Dialer {
         let (home, identity) = self.at_home();
-        let (ep, name, dual) = (self.ep.clone(), self.name.clone(), self.dual_stack);
+        let (ep, name, dual) = (self.ep.clone(), self.name(), self.dual_stack);
         let id = rapp_conn::settings::own_id(&home);
         Dialer { ep, identity, name, id, key, password: password.map(Arc::from), dual }
     }
@@ -768,7 +768,7 @@ impl Hub {
         let identity = self.at_home().1;
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(relay_failure)?;
-        send_hello_with(&mut pipe, &facts, &Me { id: &rapp_conn::settings::own_id(&self.at_home().0), name: &self.name, key: Some(key) }, password).await?;
+        send_hello_with(&mut pipe, &facts, &Me { id: &rapp_conn::settings::own_id(&self.at_home().0), name: &self.name(), key: Some(key) }, password).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), &host.id, known.as_ref()).await?;

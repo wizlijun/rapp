@@ -77,6 +77,8 @@ Future<void> mainMobile({
   try {
     name = await channel.deviceName();
   } catch (_) {}
+  // The name the person gave this device wins over the system's (§6.1).
+  name = savedDeviceName(data.localDir) ?? name;
   // No service picks this device's id here: input records and gui.json wait on it. Before the prefs are read.
   try {
     ensureDeviceId(root, name: name, os: os);

@@ -213,6 +213,34 @@ String? regenerateDeviceId(String localDir, String old) {
   return id;
 }
 
+/// The name the person gave this phone or pad: `local/service.json`'s `name`; null when there is none (or the file
+/// cannot be read), then the system's name is used.
+String? savedDeviceName(String localDir) {
+  try {
+    final v = jsonDecode(File('$localDir/service.json').readAsStringSync());
+    final n = v is Map ? v['name'] : null;
+    return n is String && n.trim().isNotEmpty ? n : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Keeps [name] (already checked and trimmed by the caller) as `service.json`'s `name`, the other fields as they
+/// are. Throws when `service.json` cannot be read as JSON (never overwritten then) or the write fails.
+void saveDeviceName(String localDir, String name) {
+  final path = '$localDir/service.json';
+  final Map<String, Object?> svc;
+  if (File(path).existsSync()) {
+    final v = jsonDecode(File(path).readAsStringSync());
+    if (v is! Map<String, Object?>) throw FormatException('service.json is not an object', path);
+    svc = v;
+  } else {
+    svc = {};
+  }
+  svc['name'] = name;
+  writePrivate(path, utf8.encode(jsonEncode(svc)));
+}
+
 bool _same(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
