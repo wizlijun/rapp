@@ -246,14 +246,16 @@ impl UpdateOpts {
     }
 
     /// Windows: `version_dir` is the `app-<version>` directory this service runs from; `supervised`
-    /// (started by `rapp-svc`) plays launchd's part; `system_mode` puts the cache under
-    /// `%ProgramData%` (spec §5.1, §12.3).
+    /// (started by `rapp-svc`) plays launchd's part. Even in `system_mode`, `rapp-service` runs
+    /// as the signed-in user while `rapp-svc` (`SYSTEM`) owns `%ProgramData%\rapp\update` for
+    /// package downloads; keep `rapp-service`'s own manifest cache under the user-writable
+    /// `%LOCALAPPDATA%\rapp\update` so `curl` can write `latest.json.tmp` without Access Denied.
     #[cfg(windows)]
     pub fn windows(version_dir: PathBuf, supervised: bool, system_mode: bool) -> Self {
         UpdateOpts {
             bundle: version_dir,
             launchd: supervised,
-            cache_dir: supervise::update_cache_dir_from(&|k: &str| std::env::var_os(k).map(PathBuf::from), system_mode),
+            cache_dir: supervise::update_cache_dir_from(&|k: &str| std::env::var_os(k).map(PathBuf::from), false),
             first_check: Duration::from_secs(30),
             tick: Duration::from_secs(3600),
             idle_poll: Duration::from_secs(60),
@@ -646,5 +648,20 @@ fn make_private(path: &std::path::Path) {
 impl Drop for Service {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_update_opts_always_uses_user_writable_cache_dir() {
+        let expected = supervise::update_cache_dir_from(&|k: &str| std::env::var_os(k).map(PathBuf::from), false);
+        let sys = UpdateOpts::windows(PathBuf::from("app-0.15.102"), true, true);
+        let usr = UpdateOpts::windows(PathBuf::from("app-0.15.102"), true, false);
+        assert_eq!(sys.cache_dir, expected);
+        assert_eq!(usr.cache_dir, expected);
+        assert!(sys.switcher.is_some());
     }
 }
