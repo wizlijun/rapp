@@ -18,6 +18,9 @@ pub struct Peer {
     pub addr: String,
     /// "自称" (observability spec §4.1): whatever B sent, never checked.
     pub name: Option<String>,
+    /// The device id B gave in its hello (9 digits), self-declared, shown to the GUI to look up
+    /// B's name; never used for trust. None on `rapp/1` or when B sent none.
+    pub id: Option<String>,
     /// "lan" | "direct"; "direct" now only shows on `auth_fail` lines (public sources cannot authenticate).
     pub path: &'static str,
     /// The device's fingerprint on a `rapp/2` connection; None on `rapp/1`.
@@ -39,6 +42,9 @@ impl Peer {
         let mut v = json!({"peer": self.addr, "path": self.path});
         if let Some(n) = &self.name {
             v["name"] = json!(n);
+        }
+        if let Some(id) = &self.id {
+            v["id"] = json!(id);
         }
         if let Value::Object(m) = more {
             v.as_object_mut().expect("object").extend(m);
@@ -270,7 +276,7 @@ impl State {
     pub fn status(&self) -> Value {
         let cfg = self.cfg.lock().unwrap().clone();
         let sessions: Vec<Value> = self.sessions.lock().unwrap().1.iter()
-            .map(|(sid, s)| json!({"sid":sid,"peer":s.peer.addr,"name":s.peer.name,"app":s.app,"path":s.peer.path,"since":s.since,"side":s.side}))
+            .map(|(sid, s)| json!({"sid":sid,"peer":s.peer.addr,"name":s.peer.name,"id":s.peer.id,"app":s.app,"path":s.peer.path,"since":s.since,"side":s.side}))
             .collect();
         let id = cfg.id.clone().unwrap_or_default();
         let (relay, relay_error) = self.relay.lock().unwrap().clone();
@@ -297,5 +303,18 @@ impl State {
         }
         crate::system_checks::insert(&mut out, self.resident, self.system_checks.lock().unwrap().as_ref());
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_fields_carry_the_controllers_id_when_known() {
+        let mut p = Peer { addr: "1.2.3.4:5".into(), name: Some("mini".into()), id: None, path: "lan", fp: None };
+        assert!(p.fields(json!({}))["id"].is_null());
+        p.id = Some("234567890".into());
+        assert_eq!(p.fields(json!({"app": "x"}))["id"], "234567890");
     }
 }

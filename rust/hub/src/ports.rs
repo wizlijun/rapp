@@ -88,7 +88,7 @@ pub(crate) fn start(hub: &Arc<Hub>, (first, count): (u16, u16)) -> Arc<HubPorts>
         hub.log.event(Lvl::Warn, "maps_unreadable", json!({"error": why}));
     }
     let ports = Arc::new(HubPorts {
-        out: Outbound::new(hub.ep.clone(), identity, hub.name.clone()),
+        out: Outbound::new(hub.ep.clone(), identity, hub.name.clone()).with_id(rapp_conn::settings::own_id(&home)),
         home,
         maps,
         log: hub.log.clone(),

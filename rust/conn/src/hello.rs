@@ -29,6 +29,9 @@ pub struct Accepted {
 
 pub struct Greeted {
     pub name: String,
+    /// The device id B gave (9 digits, not starting with 0); self-declared and never checked,
+    /// for showing a name only. None when B sent none or a malformed one.
+    pub id: Option<String>,
     pub fp: Fp,
     /// The device was not in `paired.json` and has just been added to it.
     pub newly: bool,
@@ -44,6 +47,9 @@ pub async fn send_hello(s: &mut Pipe, f: &Facts, me: &Me<'_>) -> Result<()> {
 /// `send_hello` that also carries the password of the controlled computer, if one is given.
 pub async fn send_hello_with(s: &mut Pipe, f: &Facts, me: &Me<'_>, password: Option<&str>) -> Result<()> {
     let mut v = json!({"op": "hello", "name": me.name});
+    if !me.id.is_empty() {
+        v["id"] = me.id.into();
+    }
     if let Some(k) = me.key {
         v["proof"] = proof(&k.trust(), f).into();
     }
@@ -118,6 +124,7 @@ pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired,
         _ => false,
     };
     let name = v["name"].as_str().unwrap_or("").to_string();
+    let id = v["id"].as_str().filter(|i| rapp_net::crypto::is_valid_id(i)).map(str::to_string);
     let (mut newly, mut logged_in) = (false, false);
     if !known {
         if !proof_ok {
@@ -141,18 +148,22 @@ pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired,
                 }
             }
             // The password checked may be one changed since: then it no longer opens the door.
-            if !paired.add_since(&f.peer, &name, door.generation)? {
+            if !paired.add_since(&f.peer, &name, id.as_deref(), door.generation)? {
                 return refuse(s, "bad password").await;
             }
             (newly, logged_in) = (true, true);
         }
+    }
+    if let (true, Some(id)) = (known, id.as_deref()) {
+        // A failed write only means the id is not remembered this time.
+        let _ = paired.set_id(&f.peer, id);
     }
     let mut reply = json!({"id": me.id, "name": me.name});
     if let Some(k) = me.key {
         reply["proof"] = Value::String(proof(&k.trust(), f));
     }
     write_json(s, &ok(reply)).await?;
-    Ok(Greeted { name, fp: f.peer, newly, logged_in })
+    Ok(Greeted { name, id, fp: f.peer, newly, logged_in })
 }
 
 async fn refuse(s: &mut Pipe, why: &'static str) -> Result<Greeted> {

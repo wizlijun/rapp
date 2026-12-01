@@ -213,6 +213,8 @@ pub struct Outbound {
     ep: quinn::Endpoint,
     identity: Arc<Identity>,
     name: String,
+    /// This device's id, sent in the hello when not empty.
+    id: String,
     links: Mutex<HashMap<String, Link>>,
     relay: tokio::sync::Mutex<Option<RelayCache>>,
     /// By device ID. An entry is put by a relayed request that got through and dropped by one
@@ -225,11 +227,18 @@ pub struct Outbound {
 }
 
 impl Outbound {
+    /// The id of this device, carried in every hello this sends (empty: none).
+    pub fn with_id(mut self, id: String) -> Outbound {
+        self.id = id;
+        self
+    }
+
     pub fn new(ep: quinn::Endpoint, identity: Arc<Identity>, name: String) -> Outbound {
         Outbound {
             ep,
             identity,
             name,
+            id: String::new(),
             links: Mutex::new(HashMap::new()),
             relay: tokio::sync::Mutex::new(None),
             looked: Mutex::new(HashMap::new()),
@@ -571,7 +580,7 @@ impl Outbound {
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of the first read.
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }).await?;
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
@@ -592,7 +601,7 @@ impl Outbound {
         // The relay's refusal (`offline`, `unknown id`, ...) comes back as the failure of the first read.
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }).await?;
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Mux).await?;
         let (mut r, w) = tokio::io::split(pipe);
         let fp = Arc::new(OnceLock::new());
@@ -648,7 +657,7 @@ impl Outbound {
     async fn hello(&self, conn: &Connection, key: &Key, to: &Target<'_>) -> Result<Accepted> {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }).await?;
+        send_hello(&mut pipe, &facts, &Me { id: &self.id, name: &self.name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Ping).await?;
         let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
         let r = read_json(&mut pipe).await?;
