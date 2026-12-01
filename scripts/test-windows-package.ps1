@@ -154,7 +154,7 @@ try {
         $required = @(
             'rapp-gui.exe', 'rapp-svc.exe', 'rapp-service.exe', 'rapp-hub.exe',
             'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-center.exe',
-            'rapp-cli.exe', 'conpty.dll', 'OpenConsole.exe', 'VERSION'
+            'rapp-speech.exe', 'rapp-cli.exe', 'conpty.dll', 'OpenConsole.exe', 'VERSION'
         )
         foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $unpackDir $name))) {

@@ -400,8 +400,8 @@ void main() {
 
   iosTest('no voice, landscape: 收起 stands 8 above the panel top, the 快捷区 toggle above it', (tester) async {
     es.dispose();
-    // Built off iOS, where MainState makes no voice input of its own.
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    // Built off iOS, where MainState makes no voice input of its own (Android hands one in).
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     es = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     expect(es.voice, isNull);

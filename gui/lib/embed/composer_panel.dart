@@ -663,7 +663,9 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
   // On the Mac the voice button is the row's right end; the rest fades while it holds, and it blurs the
   // picture itself (a refused press must not).
   final row = button &&
-          (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.linux) &&
+          (defaultTargetPlatform == TargetPlatform.macOS ||
+              defaultTargetPlatform == TargetPlatform.linux ||
+              defaultTargetPlatform == TargetPlatform.windows) &&
           state.voice != null
       ? DesktopVoice(
           key: ValueKey(session.sid),

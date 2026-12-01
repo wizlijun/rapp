@@ -309,7 +309,10 @@ class _Footer extends StatelessWidget {
               ),
             ),
             VoiceEngineRow(voice: state.voice, style: small),
-            if (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.linux) _VoiceHotkeyRow(state: state, style: small, minHeight: rowHeight),
+            if (defaultTargetPlatform == TargetPlatform.macOS ||
+                defaultTargetPlatform == TargetPlatform.linux ||
+                defaultTargetPlatform == TargetPlatform.windows)
+              _VoiceHotkeyRow(state: state, style: small, minHeight: rowHeight),
             toggle(const Key('voice-ai-tidy'), '长语音先让 AI 整理', state.prefs.voiceAiTidy, state.setVoiceAiTidy,
                 note: '超过 10 个字时，先用 LLM 接入点整理再发'),
             Padding(
@@ -449,7 +452,9 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
     widget.state.voiceHotkeyRecording = true;
     widget.state.blurPicture();
     setState(() {
-      _recorder = VoiceHotkeyRecorder(linux: defaultTargetPlatform == TargetPlatform.linux);
+      _recorder = VoiceHotkeyRecorder(
+        linux: defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows,
+      );
       _rejected = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -1974,8 +1974,11 @@ version = "0.15.101"
 dependencies = [
  "anyhow",
  "libc",
+ "rapp-speech-wx",
  "serde_json",
+ "tempfile",
  "whisper-rs",
+ "windows",
 ]
 
 [[package]]

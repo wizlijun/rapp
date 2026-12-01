@@ -64,7 +64,7 @@ void main() {
     expect(win.workerSessions, isTrue);
     expect(win.unlockStore, UnlockBackend.system);
     expect(win.speechWorker, isTrue);
-    expect(win.speechReady, isFalse);
+    expect(win.speechReady, isTrue);
     expect(win.relocateData, isTrue);
     expect(win.ctrlIsAppModifier, isTrue);
     expect(win.desktopChannel, 'rapp/windows');

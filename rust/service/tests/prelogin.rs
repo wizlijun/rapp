@@ -542,6 +542,7 @@ async fn prelogin_refuses_a_symlink_above_the_data_root() {
     assert!(format!("{e:#}").contains("symlink"), "{e:#}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn prelogin_refuses_a_symlinked_data_root() {
     let top = tempfile::tempdir().unwrap();
