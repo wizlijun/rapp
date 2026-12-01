@@ -218,13 +218,18 @@ class _DetailLayout extends SingleChildLayoutDelegate {
   bool shouldRelayout(_DetailLayout old) => old.anchor != anchor || old.inset != inset;
 }
 
-/// Decimal units, as disks are sold: 「6.0 GB」「38 GB」「1.2 TB」.
-String _bytes(num b) {
+/// Disks, in decimal units as they are sold and as Finder counts: 「6.0 GB」「38 GB」「1.2 TB」.
+String _bytes(num b) => _scaled(b, 1000);
+
+/// Memory, in binary units as RAM is sold and as Activity Monitor / Task Manager count: 24 GiB is 「24 GB」, not 「26 GB」.
+String memBytes(num b) => _scaled(b, 1024);
+
+String _scaled(num b, int step) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
   var v = b.toDouble();
   var i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1000;
+  while (v >= step && i < units.length - 1) {
+    v /= step;
     i++;
   }
   return '${v < 10 && i > 0 ? v.toStringAsFixed(1) : v.round()} ${units[i]}';
@@ -298,7 +303,7 @@ class _LoadDetailState extends State<LoadDetail> {
                 label,
                 '${p['name']}',
                 if (_num(p['pct']) != null) '${_num(p['pct'])!.round()}%',
-                if (_num(p['rss']) != null) _bytes(_num(p['rss'])!),
+                if (_num(p['rss']) != null) memBytes(_num(p['rss'])!),
                 if (p['term'] != null) '（终端 ${p['term']}）',
               ].join(' '),
     ];
@@ -331,8 +336,8 @@ class _LoadDetailState extends State<LoadDetail> {
     final memWord = _num(mem?['avail']) == null || _num(mem?['total']) == null
         ? null
         : [
-            '剩 ${_bytes(_num(mem!['avail'])!)} / ${_bytes(_num(mem['total'])!)}',
-            if (_num(mem['swap_used']) != null && _num(mem['swap_used'])! > 0) 'swap ${_bytes(_num(mem['swap_used'])!)}',
+            '剩 ${memBytes(_num(mem!['avail'])!)} / ${memBytes(_num(mem['total'])!)}',
+            if (_num(mem['swap_used']) != null && _num(mem['swap_used'])! > 0) 'swap ${memBytes(_num(mem['swap_used'])!)}',
           ].join(' · ');
     final heatWord_ = heatWord(heat?['level']);
     final heatText = heatWord_ == null
