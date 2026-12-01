@@ -32,19 +32,18 @@ test('finds the latest package independently for every platform', () => {
   assert.equal(result.android, null);
 });
 
-test('Intel macOS dmg resolves to macosIntel and does not hijack Apple silicon macos', () => {
+test('Intel macOS pkg resolves to macosIntel and does not hijack Apple silicon macos', () => {
   const result = selectDownloads([
     release('v2.0.0', '2026-03-02T00:00:00Z', [
       'rapp-2.0.0-macos-arm64.pkg',
       'rapp-2.0.0-macos-arm64.zip',
-      'rapp-2.0.0-macos-x86_64.dmg',
       'rapp-2.0.0-macos-x86_64.pkg',
       'rapp-2.0.0-macos-x86_64.zip',
       'latest.json',
     ]),
   ]);
   assert.equal(result.macos.name, 'rapp-2.0.0-macos-arm64.pkg');
-  assert.equal(result.macosIntel.name, 'rapp-2.0.0-macos-x86_64.dmg');
+  assert.equal(result.macosIntel.name, 'rapp-2.0.0-macos-x86_64.pkg');
 });
 
 test('finds the Windows setup exe independently while macOS keeps its own newest release', () => {

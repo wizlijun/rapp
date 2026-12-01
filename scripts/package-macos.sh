@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/rapp-<version>-macos-<arch>.pkg and dist/rapp.dmg (GUI + service + hub + Swift
+# Build dist/rapp-<version>-macos-<arch>.pkg and its auto-update zip (GUI + service + hub + Swift
 # host/client in one app).
 # Needs: Xcode, cargo ($HOME/.cargo/bin), flutter ($HOME/development/flutter/bin).
 #
@@ -18,7 +18,7 @@
 # press, with the system's recognisers as fallback) or apple (system recognisers only) picks what is built in
 # (official design 2026-12-01). The wx model files are never packaged.
 # RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-macos-<arch>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
-# (macOS system service design §9): no zip, latest.json or dmg, so nothing advertises it to auto-update. No APK then.
+# (macOS system service design §9): no zip or latest.json, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -211,14 +211,9 @@ if [ "$SYSTEM_PKG" != 1 ]; then
     fi
     plutil -convert xml1 -o /dev/null "$DIST/latest.json"
     echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
-
-    ln -s /Applications "$DIST/stage/Applications"
-    DMG=$DIST/rapp.dmg
-    if [ "$ARCH" != arm64 ]; then DMG=$DIST/rapp-$VERSION-$PLATFORM.dmg; fi
-    hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DMG"
     rm -rf "$DIST/stage"
 else
-    echo "system-mode test pkg (not for release, no zip/latest.json/dmg): $PKG"
+    echo "system-mode test pkg (not for release, no zip/latest.json): $PKG"
     rm -rf "$DIST/stage"
 fi
 
