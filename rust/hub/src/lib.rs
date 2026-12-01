@@ -12,6 +12,7 @@ mod pause;
 mod ports;
 mod presence;
 mod refusal;
+mod register;
 mod services;
 mod session;
 mod load;
@@ -144,6 +145,8 @@ pub(crate) struct Hub {
     watches: watch::Watches,
     /// The local ports of other devices' shares, when this hub has them (`Opts.map_ports`).
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
+    /// Ids the relay said another device holds, in this run: not registered again (`register`).
+    taken: register::Taken,
 }
 
 pub async fn run<R, W>(opts: Opts, input: R, output: W) -> Result<()>
@@ -163,6 +166,7 @@ where
     let probe = presence_every.map(|every| tokio::spawn(presence::run(hub.clone(), every)));
     let upgrade = tokio::spawn(upgrade::run(hub.clone()));
     let netmon = tokio::spawn(netmon::run(hub.clone()));
+    let register = tokio::spawn(register::at_start(hub.clone()));
     let mut lines = BufReader::new(input).lines();
     let read = async {
         while let Some(line) = lines.next_line().await? {
@@ -189,6 +193,8 @@ where
     let _ = upgrade.await;
     netmon.abort();
     let _ = netmon.await;
+    register.abort();
+    let _ = register.await;
     if let Some(m) = maps {
         m.abort();
         let _ = m.await;
@@ -262,6 +268,7 @@ where
         net: Default::default(),
         watches: Default::default(),
         ports: Default::default(),
+        taken: Default::default(),
     }))
 }
 

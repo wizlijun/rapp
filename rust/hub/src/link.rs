@@ -363,6 +363,7 @@ impl Hub {
             *cache = None;
         }
         let conn = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack).await?;
+        crate::register::refuse_pushes(self.log.clone(), conn.clone());
         let key = Arc::new(key);
         *cache = Some(RelayCache { addr, key_text, fp: identity.fp, conn: conn.clone(), key: key.clone() });
         Ok(Some((conn, key)))
@@ -396,7 +397,9 @@ impl Hub {
         let settings = rapp_conn::settings::load(&home);
         let (Some(addr), Some(key)) = (settings.relay, settings.key) else { return Ok(None) };
         let dial = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack);
-        Ok(Some(self.unless_quiet(dial).await?))
+        let conn = self.unless_quiet(dial).await?;
+        crate::register::refuse_pushes(self.log.clone(), conn.clone());
+        Ok(Some(conn))
     }
 
     /// Puts `new` (from `relay_fresh`) in place of `old` and closes `old`. False, and `new` is
