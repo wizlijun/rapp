@@ -50,3 +50,26 @@ main{max-width:none}
 
 .recommendation{color:var(--muted);font-size:10px;line-height:1.8;margin:4px 0 0}
 [lang=ja] .hero h1{font-size:clamp(22px,6.7vw,36px)}
+
+/* Unified adaptive downloads section */
+.download-links{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:10px;font-size:11px;color:var(--muted)}
+.download-links a,.download-links button{background:none;border:0;padding:4px 0;color:var(--muted);cursor:pointer;font-size:11px;line-height:1.6}
+.download-links a:hover,.download-links button:hover{color:var(--on);text-decoration:underline}
+.downloads{border-top:1px solid var(--line);padding:28px 0 36px;width:100%}
+.section-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:16px}
+.section-link{font-size:10px;color:var(--muted);letter-spacing:.06em;white-space:nowrap}
+.section-link:hover{color:var(--on);text-decoration:underline}
+.platform-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.platform-card{display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);transition:border-color .15s,background .15s}
+a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(--on)}
+.platform-card[data-selected="true"]{border-color:var(--text);background:var(--raise);box-shadow:var(--glow)}
+.platform-card.unavailable,.platform-card.soon{opacity:.72}
+.platform-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.platform-name{font-size:13px;font-weight:600;color:var(--text);line-height:1.35}
+.platform-arch{font-size:10px;color:var(--muted);margin-top:3px;line-height:1.4}
+.platform-badge{flex:none;font-size:9px;letter-spacing:.04em;color:var(--bg);background:var(--text);padding:2px 6px;border-radius:var(--radius);font-weight:600;white-space:nowrap}
+.platform-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted);border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent);padding-top:9px}
+.platform-arrow{color:var(--text);font-size:11px}
+.platform-note{font-size:9px;color:var(--muted);line-height:1.5;margin-top:4px;opacity:.9}
+@media(max-width:900px){.platform-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.downloads{padding:24px 0 28px}.platform-grid{grid-template-columns:1fr}.download-links{gap:12px}}
