@@ -175,6 +175,40 @@ void main() {
     n.detach();
   });
 
+  test('detach makes it unavailable; an old center is told apart from none', () async {
+    final n = make();
+    expect(n.tooOld, isFalse);
+    final l = FakeLink();
+    l.setUp();
+    await n.attach(l);
+    expect((n.available, n.tooOld), (true, false));
+    var told = 0;
+    n.addListener(() => told++);
+    n.detach();
+    expect((n.available, n.tooOld), (false, false));
+    expect(told, 1);
+    final old = FakeLink(hasDevices: false);
+    old.setUp();
+    await n.attach(old);
+    expect((n.available, n.tooOld), (false, true));
+    n.detach();
+    expect((n.available, n.tooOld), (false, false));
+  });
+
+  test('putOwn sends the own name now, for the id it has now', () async {
+    final n = make(putSelf: true, selfName: () => '手机');
+    await n.putOwn(); // not attached: nothing
+    final l = FakeLink();
+    l.setUp();
+    await n.attach(l);
+    await Future<void>.delayed(Duration.zero);
+    expect(l.puts.length, 1);
+    n.selfId = '222222222';
+    await n.putOwn();
+    expect((l.puts.last.$1, l.puts.last.$2), ('222222222', '手机'));
+    n.detach();
+  });
+
   test('putName stores on 204 and keeps the cache when refused', () async {
     final n = make();
     final l = FakeLink();

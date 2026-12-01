@@ -39,10 +39,14 @@ class DeviceNames extends ChangeNotifier {
   Timer? _timer;
   List<Map<String, Object?>> _held = [];
   bool _available = false;
+  bool _tooOld = false;
   bool _disposed = false;
 
-  /// Whether the service has the `devices` builtin: names can be changed and synced only then.
+  /// Whether a service with the `devices` builtin is followed now: names can be changed and synced only then.
   bool get available => _available;
+
+  /// Whether the service followed now is one without `devices` (too old to keep names).
+  bool get tooOld => _tooOld;
 
   /// [id]'s name as the service last said it; null when unknown, and for this device itself.
   String? name(String id) => id == selfId ? null : _names[id]?.name;
@@ -114,7 +118,7 @@ class DeviceNames extends ChangeNotifier {
     _held = [];
     if (!link.devices) {
       _attaching = false;
-      _setAvailable(false);
+      _setAvailable(false, tooOld: true);
       return;
     }
     _setAvailable(true);
@@ -169,7 +173,7 @@ class DeviceNames extends ChangeNotifier {
     }
   }
 
-  /// Stops following; the cache stays.
+  /// Stops following; the cache stays. Names cannot be changed until the next [attach].
   void detach() {
     _gen++;
     _timer?.cancel();
@@ -177,6 +181,7 @@ class DeviceNames extends ChangeNotifier {
     _link = null;
     _attaching = false;
     _held = [];
+    _setAvailable(false);
   }
 
   /// A `devices.name` push; anything else, or anything while not attached, is ignored.
@@ -233,6 +238,9 @@ class DeviceNames extends ChangeNotifier {
     return true;
   }
 
+  /// Sends this device's own name now (with [putSelf], while attached): after [selfId] changed.
+  Future<void> putOwn() => putSelf ? _putOwn(_gen) : Future.value();
+
   Future<void> _putOwn(int gen) async {
     final id = selfId;
     final f = selfName;
@@ -250,9 +258,10 @@ class DeviceNames extends ChangeNotifier {
     }
   }
 
-  void _setAvailable(bool v) {
-    if (_available == v) return;
+  void _setAvailable(bool v, {bool tooOld = false}) {
+    if (_available == v && _tooOld == tooOld) return;
     _available = v;
+    _tooOld = tooOld;
     if (!_disposed) notifyListeners();
   }
 

@@ -669,6 +669,20 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     }
   }
 
+  /// Renames this computer (IPC `set_name`): true when the service took [name], false when it refused or is not
+  /// running, null when it is too old to know the command.
+  Future<bool?> setName(String name) async {
+    try {
+      await _need().request({'cmd': 'set_name', 'name': name});
+    } on ServiceException catch (e) {
+      return e.message == 'unknown cmd' ? null : false;
+    }
+    try {
+      await refresh();
+    } catch (_) {}
+    return true;
+  }
+
   Future<void> checkPermissions({bool prompt = false}) async {
     await _need().permissions(prompt: prompt);
     await refresh();

@@ -97,6 +97,7 @@ class FakeService {
               'set_no_lock' ||
               'gui_windows' ||
               'state' ||
+              'set_name' ||
               'permissions_reset':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
         case 'shares' || 'share' || 'unshare':
@@ -411,6 +412,22 @@ void main() {
   });
 
   group('ServiceMonitor', () {
+    test('setName: true when taken, false when refused, null from a service without set_name', () async {
+      final svc = FakeService('tok-sn');
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-sn', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      expect(await m.setName('书房'), isTrue);
+      expect(svc.received.where((r) => r['cmd'] == 'set_name').single, {'cmd': 'set_name', 'name': '书房'});
+      svc.replies['set_name'] = {'ok': false, 'error': 'bad name'};
+      expect(await m.setName('x'), isFalse);
+      svc.replies['set_name'] = {'ok': false, 'error': 'unknown cmd'};
+      expect(await m.setName('x'), isNull);
+      await svc.stop();
+      m.dispose();
+    });
+
     test('checkPermissions asks the service and refreshes the status', () async {
       final svc = FakeService('tok-3');
       await svc.start();

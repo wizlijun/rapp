@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/pages/local_section.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/state/device_names.dart';
 import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/linux_firewall.dart';
 
 import 'service_client_test.dart' show FakeService, until;
+import 'device_names_test.dart' show FakeLink;
 import 'ui/helpers.dart';
 import 'ui/platform_helpers.dart';
 
@@ -30,7 +32,7 @@ void main() {
 
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester tester, {TargetPlatform platform = TargetPlatform.windows}) async {
+  Future<void> pump(WidgetTester tester, {TargetPlatform platform = TargetPlatform.windows, DeviceNames? names}) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -50,7 +52,7 @@ void main() {
       await tester.runAsync(svc.stop);
     });
     await tester.pumpWidget(wrap(SingleChildScrollView(
-      child: LocalSection(platform: platform, monitor: m, control: null, data: DataDir(tmp.path),
+      child: LocalSection(platform: platform, monitor: m, control: null, data: DataDir(tmp.path), names: names,
         firewallCheck: ({required port, required localAddresses, bool authorize = false}) async => const FirewallReport()),
     )));
     await tester.pump();
@@ -506,5 +508,123 @@ void main() {
     svc = FakeService('tok');
     await pump(tester, platform: TargetPlatform.windows);
     expect(find.text(label), findsNothing);
+  });
+
+  group('rename (device-name spec §6.1)', () {
+    late DeviceNames names;
+    late FakeLink link;
+
+    setUp(() {
+      names = DeviceNames(localDir: '${tmp.path}/local', selfId: '123456789', putSelf: false);
+      link = FakeLink()..setUp();
+    });
+
+    IconButton entry(WidgetTester tester) => tester.widget<IconButton>(find.byKey(const Key('edit-name')));
+
+    /// Real time for the service's socket, frames for the page, until [done].
+    Future<void> settle(WidgetTester tester, bool Function() done) async {
+      for (var i = 0; i < 50 && !done(); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump();
+      }
+    }
+
+    Future<void> rename(WidgetTester tester, String typed) async {
+      await tester.tap(find.byKey(const Key('edit-name')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('name-field')), typed);
+      await tester.tap(find.text('保存'));
+      await tester.pump();
+    }
+
+    testWidgets('without the center the entry is grey and says why', (tester) async {
+      svc = FakeService('tok');
+      await pump(tester, names: names);
+      expect(find.text('bruce-mac'), findsOneWidget);
+      expect(entry(tester).onPressed, isNull);
+      expect(find.text('没连上中心服务'), findsOneWidget);
+    });
+
+    testWidgets('an old center: grey, upgrade it', (tester) async {
+      svc = FakeService('tok');
+      await tester.runAsync(() => names.attach(FakeLink(hasDevices: false)..setUp()));
+      await pump(tester, names: names);
+      expect(entry(tester).onPressed, isNull);
+      expect(find.text('中心服务版本太旧，升级后才能改名'), findsOneWidget);
+    });
+
+    testWidgets('greys out again when the center drops', (tester) async {
+      svc = FakeService('tok');
+      await tester.runAsync(() => names.attach(link));
+      await pump(tester, names: names);
+      expect(entry(tester).onPressed, isNotNull);
+      expect(find.text('没连上中心服务'), findsNothing);
+      names.detach();
+      await tester.pump();
+      expect(entry(tester).onPressed, isNull);
+      expect(find.text('没连上中心服务'), findsOneWidget);
+    });
+
+    testWidgets('a bad name is told in the box and nothing is sent', (tester) async {
+      svc = FakeService('tok');
+      await tester.runAsync(() => names.attach(link));
+      await pump(tester, names: names);
+      await rename(tester, '   ');
+      expect(find.text('名字要 1–64 个字，不能有换行'), findsOneWidget);
+      expect(link.puts, isEmpty);
+      expect(svc.received.where((c) => c['cmd'] == 'set_name'), isEmpty);
+    });
+
+    testWidgets('the center refuses: this computer is not renamed', (tester) async {
+      svc = FakeService('tok');
+      link.putStatus = 503;
+      await tester.runAsync(() => names.attach(link));
+      await pump(tester, names: names);
+      await rename(tester, '书房');
+      await settle(tester, () => find.text('没改成，稍后再试').evaluate().isNotEmpty);
+      expect(find.text('没改成，稍后再试'), findsOneWidget);
+      expect(link.puts.single.$2, '书房');
+      expect(svc.received.where((c) => c['cmd'] == 'set_name'), isEmpty);
+    });
+
+    testWidgets('the center takes it: then the service is renamed', (tester) async {
+      svc = FakeService('tok');
+      await tester.runAsync(() => names.attach(link));
+      await pump(tester, names: names);
+      await rename(tester, '  书房 ');
+      await settle(tester, () => svc.received.any((c) => c['cmd'] == 'set_name'));
+      expect((link.puts.single.$1, link.puts.single.$2), ('123456789', '书房'));
+      expect(svc.received.where((c) => c['cmd'] == 'set_name').single, {'cmd': 'set_name', 'name': '书房'});
+      expect(find.text('没改成，稍后再试'), findsNothing);
+    });
+
+    testWidgets('a service without set_name: upgrade it', (tester) async {
+      svc = FakeService('tok')..replies['set_name'] = {'ok': false, 'error': 'unknown cmd'};
+      await tester.runAsync(() => names.attach(link));
+      await pump(tester, names: names);
+      await rename(tester, '书房');
+      await settle(tester, () => find.text('先升级本机的 rApp 服务').evaluate().isNotEmpty);
+      expect(find.text('先升级本机的 rApp 服务'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a changed device number is told until 知道了, which removes the note', (tester) async {
+    final f = File('${tmp.path}/local/id-changed.json')
+      ..writeAsStringSync('{"from":"111111111","to":"222222222","at":1,"n":1}');
+    svc = FakeService('tok');
+    await pump(tester);
+    const said = '设备号和别的设备重复，已换成新的 222222222。之前添加过这台的设备要重新添加。';
+    expect(find.text(said), findsOneWidget);
+    expect(find.text('重新打开 app 后生效'), findsNothing);
+    await tester.tap(find.text('知道了'));
+    await tester.pump();
+    expect(f.existsSync(), isFalse);
+    expect(find.text(said), findsNothing);
+  });
+
+  testWidgets('no note without id-changed.json', (tester) async {
+    svc = FakeService('tok');
+    await pump(tester);
+    expect(find.text('知道了'), findsNothing);
   });
 }

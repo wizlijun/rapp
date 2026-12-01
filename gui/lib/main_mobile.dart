@@ -115,9 +115,12 @@ Future<void> mainMobile({
           return;
         }
         names.selfId = id;
-        ensureDeviceId(root, name: name, os: os); // devices/<id>/device.json for the new id
+        // The name the person gave it since start, if any: a rename while running is in service.json.
+        final now = savedDeviceName(data.localDir) ?? name;
+        ensureDeviceId(root, name: now, os: os); // devices/<id>/device.json for the new id
         log('设备 id $old 被占用，换成 $id');
-        await hubClient!.restart(hub(data, root, name));
+        unawaited(names.putOwn()); // the center hears the name under the new id now, not at the next connect
+        await hubClient!.restart(hub(data, root, now));
       } catch (e) {
         log('换设备 id: $e');
       } finally {
