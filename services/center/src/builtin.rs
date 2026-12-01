@@ -9,6 +9,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response};
 use tokio::task::JoinHandle;
 
+use crate::devices::DevicesBlock;
 use crate::entry::{Body, Ctx};
 use crate::prefs::PrefsBlock;
 use crate::state::StateBlock;
@@ -38,5 +39,5 @@ pub(crate) trait Builtin: Send + Sync + 'static {
 
 /// Every builtin, in the order `/v1/routes` lists them.
 pub(crate) fn table(cfg: &Config) -> Vec<Arc<dyn Builtin>> {
-    vec![Arc::new(StateBlock::new(cfg.keep_days, cfg.keep_events)), Arc::new(PrefsBlock::new())]
+    vec![Arc::new(StateBlock::new(cfg.keep_days, cfg.keep_events)), Arc::new(PrefsBlock::new()), Arc::new(DevicesBlock::new())]
 }
