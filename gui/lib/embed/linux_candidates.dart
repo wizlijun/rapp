@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -47,20 +48,28 @@ class LinuxCandidateSnapshot {
 }
 
 // One method-channel handler routes snapshots to exact mounted editors. Native
-// GTK focus alone cannot distinguish Flutter fields sharing one IM context.
+// focus alone cannot distinguish Flutter fields sharing one IM context.
 class _Bridge {
-  static const channel = MethodChannel('rapp/linux_candidates');
+  static const linuxChannel = MethodChannel('rapp/linux_candidates');
+  static const windowsChannel = MethodChannel('rapp/windows_candidates');
+  static MethodChannel channelForPlatform() =>
+      defaultTargetPlatform == TargetPlatform.windows ? windowsChannel : linuxChannel;
+
   static final editors = <String, _LinuxCandidatesSurfaceState>{};
+  static final installed = <String>{};
   static int sequence = 0;
-  static void register(_LinuxCandidatesSurfaceState state) {
-    if (editors.isEmpty) {
-      channel.setMethodCallHandler((call) async {
+
+  static MethodChannel register(_LinuxCandidatesSurfaceState state) {
+    final ch = channelForPlatform();
+    if (installed.add(ch.name)) {
+      ch.setMethodCallHandler((call) async {
         if (call.method != 'candidates' || call.arguments is! Map) return;
         final args = (call.arguments as Map).cast<Object?, Object?>();
         editors[args['editor']]?.receive(args);
       });
     }
     editors[state.id] = state;
+    return ch;
   }
 }
 
@@ -86,6 +95,7 @@ class LinuxCandidatesSurface extends StatefulWidget {
 
 class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with WidgetsBindingObserver {
   final id = 'composer-${++_Bridge.sequence}';
+  late MethodChannel _channel;
   int epoch = 0;
   bool focused = false, capacity = false, reserved = false, live = true, queued = false;
   bool frameReady = false, renderEnabled = true;
@@ -99,7 +109,7 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
   bool get eligible => focused && capacity && live && frameReady && renderEnabled;
   Future<void> invoke(String method, [Map<String, Object?> extra = const {}]) async {
     try {
-      await _Bridge.channel.invokeMethod<void>(method, {'editor': id, 'epoch': epoch, ...extra});
+      await _channel.invokeMethod<void>(method, {'editor': id, 'epoch': epoch, ...extra});
     } on PlatformException {
       /* Missing/failed bridge keeps the system IME. */
     } on MissingPluginException {
@@ -115,7 +125,7 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
   @override
   void initState() {
     super.initState();
-    _Bridge.register(this);
+    _channel = _Bridge.register(this);
     WidgetsBinding.instance.addObserver(this);
     widget.focus.addListener(changed);
     widget.controller.addListener(changed);
@@ -276,11 +286,13 @@ class _LinuxCandidatesSurfaceState extends State<LinuxCandidatesSurface> with Wi
               child: widget.child,
             ),
             if (show)
-              SizedBox(
-                height: rowSpace,
-                child: current == null || current.rows.isEmpty
-                    ? null
-                    : _row(context, current, constraints.maxWidth, rowHeight, navigation, textStyle),
+              TextFieldTapRegion(
+                child: SizedBox(
+                  height: rowSpace,
+                  child: current == null || current.rows.isEmpty
+                      ? null
+                      : _row(context, current, constraints.maxWidth, rowHeight, navigation, textStyle),
+                ),
               ),
           ],
         );

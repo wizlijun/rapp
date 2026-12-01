@@ -34,6 +34,10 @@ bool FlutterWindow::OnCreate() {
   unlock_channel_ = std::make_unique<rapp::UnlockChannel>(messenger);
   desktop_channel_ =
       std::make_unique<rapp::DesktopChannel>(messenger, GetHandle(), is_cm_);
+  local_ime_channel_ =
+      std::make_unique<rapp::LocalImeChannel>(messenger, GetHandle());
+  sumi_candidates_channel_ =
+      std::make_unique<rapp::SumiCandidatesChannel>(messenger, GetHandle());
 
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -53,6 +57,8 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  sumi_candidates_channel_.reset();
+  local_ime_channel_.reset();
   desktop_channel_.reset();
   unlock_channel_.reset();
   system_channel_.reset();
@@ -85,12 +91,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (message == rapp::kWmSumiCandidatesEvent && sumi_candidates_channel_) {
+    sumi_candidates_channel_->DrainPipeEvents();
+    return 0;
+  }
+  if (message == WM_TIMER && wparam == rapp::kSumiCandidatesTimerId &&
+      sumi_candidates_channel_) {
+    sumi_candidates_channel_->SyncEligibility();
+    return 0;
+  }
+
   switch (message) {
     case WM_CLOSE:
       if (!is_cm_) {
         ::ShowWindow(hwnd, SW_HIDE);
         if (system_channel_) {
           system_channel_->NotifyVisibility();
+        }
+        if (sumi_candidates_channel_) {
+          sumi_candidates_channel_->SyncEligibility();
         }
         return 0;
       }
@@ -100,6 +119,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_ACTIVATE:
       if (system_channel_) {
         system_channel_->NotifyVisibility();
+      }
+      if (sumi_candidates_channel_) {
+        sumi_candidates_channel_->SyncEligibility();
       }
       break;
     case WM_FONTCHANGE:

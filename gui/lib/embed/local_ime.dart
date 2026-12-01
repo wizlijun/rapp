@@ -18,10 +18,10 @@ abstract interface class LocalIme {
   Future<({String id, bool ascii})?> current();
 }
 
-/// macOS → [ChannelLocalIme], Linux → [LinuxLocalIme], everything else → [NoLocalIme]
+/// macOS & Windows → [ChannelLocalIme], Linux → [LinuxLocalIme], everything else → [NoLocalIme]
 /// (iOS and Android: main_ios.dart / main_android.dart pass a [RimeLocalIme]).
 LocalIme localImeForPlatform() => switch (defaultTargetPlatform) {
-      TargetPlatform.macOS => ChannelLocalIme(),
+      TargetPlatform.macOS || TargetPlatform.windows => ChannelLocalIme(),
       TargetPlatform.linux => LinuxLocalIme(Process.run),
       _ => const NoLocalIme(),
     };

@@ -7,6 +7,8 @@
 #include <memory>
 
 #include "desktop_channel.h"
+#include "local_ime_channel.h"
+#include "sumi_candidates_channel.h"
 #include "system_channel.h"
 #include "unlock_channel.h"
 #include "win32_window.h"
@@ -38,6 +40,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<rapp::SystemChannel> system_channel_;
   std::unique_ptr<rapp::UnlockChannel> unlock_channel_;
   std::unique_ptr<rapp::DesktopChannel> desktop_channel_;
+  std::unique_ptr<rapp::LocalImeChannel> local_ime_channel_;
+  std::unique_ptr<rapp::SumiCandidatesChannel> sumi_candidates_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
