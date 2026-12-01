@@ -150,8 +150,8 @@ String ensureDeviceId(String root, {required String name, required String os}) {
     svc = {};
   }
   var id = svc['id'];
-  if (id is! String || !RegExp(r'^[1-9][0-9]{8}$').hasMatch(id)) {
-    id = '${100000000 + Random.secure().nextInt(900000000)}';
+  if (id is! String || !isValidDeviceId(id)) {
+    id = _randomId();
     svc['id'] = id;
     writePrivate(path, utf8.encode(jsonEncode(svc)));
   }
@@ -166,6 +166,50 @@ String ensureDeviceId(String root, {required String name, required String os}) {
   final bytes = utf8.encode('${const JsonEncoder.withIndent('  ').convert({'id': id, 'name': n, 'os': os})}\n');
   final d = File(dev);
   if (!d.existsSync() || !_same(d.readAsBytesSync(), bytes)) writePrivate(dev, bytes);
+  return id;
+}
+
+/// 9 digits, not starting with 0 (`rapp_net::crypto::is_valid_id`; both pass rust/net/tests/id_samples.json).
+bool isValidDeviceId(String id) => RegExp(r'^[1-9][0-9]{8}$').hasMatch(id);
+
+String _randomId() => '${100000000 + Random.secure().nextInt(900000000)}';
+
+/// How many new ids a device takes before it stops (same as rapp-service's `id_change::MAX_CHANGES`).
+const maxIdChanges = 3;
+
+/// A new id after the relay said `id taken`, the Dart side of rapp-service's `id_change::regenerate`.
+/// [localDir] is `<root>/local`. Writes the new id into `service.json` (other fields stay) and notes it in
+/// `id-changed.json` as `{from, to, at, n}` (`from` is the first old id). Returns null once it has changed
+/// [maxIdChanges] times. The caller restarts the hub. Throws when `service.json` cannot be read as JSON
+/// (never overwritten then) or a write fails.
+String? regenerateDeviceId(String localDir, String old) {
+  final changed = '$localDir/id-changed.json';
+  Map? prev;
+  try {
+    final v = jsonDecode(File(changed).readAsStringSync());
+    if (v is Map) prev = v;
+  } catch (_) {}
+  final n = prev?['n'] is int ? prev!['n'] as int : 0;
+  if (n >= maxIdChanges) return null;
+  final path = '$localDir/service.json';
+  final Map<String, Object?> svc;
+  if (File(path).existsSync()) {
+    final v = jsonDecode(File(path).readAsStringSync());
+    if (v is! Map<String, Object?>) throw FormatException('service.json is not an object', path);
+    svc = v;
+  } else {
+    svc = {};
+  }
+  var id = _randomId();
+  while (id == old) {
+    id = _randomId();
+  }
+  svc['id'] = id;
+  final from = prev?['from'] is String ? prev!['from'] as String : old;
+  final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  // The note first: a crash in between leaves a note for an id that was not taken, never a changed id without it.
+  writePrivate(changed, utf8.encode(jsonEncode({'from': from, 'to': id, 'at': at, 'n': n + 1})));
+  writePrivate(path, utf8.encode(jsonEncode(svc)));
   return id;
 }
 

@@ -30,6 +30,27 @@ void main() {
       hub = HubClient(t);
     });
 
+    test('id_taken calls onIdTaken with the id', () async {
+      final got = <String>[];
+      hub.onIdTaken = got.add;
+      t.emit({'event': 'id_taken', 'id': '123456789'});
+      await Future<void>.delayed(Duration.zero);
+      expect(got, ['123456789']);
+    });
+
+    test('restart moves to a new transport and drops the old one', () async {
+      final t2 = FakeTransport();
+      await hub.restart(t2);
+      expect(t.closed, isTrue);
+      expect(hub.alive, isTrue);
+      t.emit({'event': 'id_taken', 'id': '1'}); // the old one is not listened to
+      t2.emit({'event': 'hosts', 'hosts': [], 'me': 'fp'});
+      await Future<void>.delayed(Duration.zero);
+      expect(hub.meFp, 'fp');
+      hub.netChanged();
+      expect(t2.sent.last['cmd'], 'net_changed');
+    });
+
     test('open with embed sends the flag and keeps port and token', () async {
       final f = hub.open('a', 'com.x', embed: true);
       final cmd = t.sent.last;

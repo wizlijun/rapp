@@ -50,6 +50,55 @@ void main() {
     expect(File('$root/local/$migratedFrom').existsSync(), isFalse);
   });
 
+  group('isValidDeviceId', () {
+    test('agrees with the samples shared with rapp_net', () {
+      final s = jsonDecode(File('../rust/net/tests/id_samples.json').readAsStringSync()) as Map;
+      for (final id in s['valid'] as List) {
+        expect(isValidDeviceId(id as String), isTrue, reason: id);
+      }
+      for (final id in s['invalid'] as List) {
+        expect(isValidDeviceId(id as String), isFalse, reason: id);
+      }
+    });
+  });
+
+  group('regenerateDeviceId (the relay said id taken)', () {
+    late String local;
+    setUp(() {
+      local = '${tmp.path}/local';
+      put('$local/service.json', '{"id":"123456789","relay":"r:1","key":"k","extra":{"a":[1]}}');
+    });
+
+    test('writes both files and keeps the other fields', () {
+      final id = regenerateDeviceId(local, '123456789')!;
+      expect(isValidDeviceId(id), isTrue);
+      expect(id, isNot('123456789'));
+      expect(jsonDecode(read('$local/service.json')), {'id': id, 'relay': 'r:1', 'key': 'k', 'extra': {'a': [1]}});
+      final ch = jsonDecode(read('$local/id-changed.json')) as Map;
+      expect([ch['from'], ch['to'], ch['n']], ['123456789', id, 1]);
+      expect(ch['at'], greaterThan(1700000000));
+      expect(ch.keys.toSet(), {'from', 'to', 'at', 'n'});
+    });
+
+    test('keeps the first old id and stops after three', () {
+      var cur = '123456789';
+      for (var n = 1; n <= 3; n++) {
+        cur = regenerateDeviceId(local, cur)!;
+        final ch = jsonDecode(read('$local/id-changed.json')) as Map;
+        expect([ch['from'], ch['to'], ch['n']], ['123456789', cur, n]);
+      }
+      expect(regenerateDeviceId(local, cur), isNull);
+      expect((jsonDecode(read('$local/service.json')) as Map)['id'], cur);
+    });
+
+    test('service.json that is not JSON is left alone', () {
+      put('$local/service.json', 'oops');
+      expect(() => regenerateDeviceId(local, '123456789'), throwsA(isA<FormatException>()));
+      expect(read('$local/service.json'), 'oops');
+      expect(File('$local/id-changed.json').existsSync(), isFalse);
+    });
+  });
+
   group('ensureDeviceId (iOS: no service picks the id)', () {
     final idShape = RegExp(r'^[1-9][0-9]{8}$');
 

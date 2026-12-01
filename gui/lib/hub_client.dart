@@ -391,8 +391,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
   }
 
-  final HubTransport _t;
-  late final StreamSubscription<String> _sub;
+  HubTransport _t;
+  late StreamSubscription<String> _sub;
+
+  /// The relay said this device's id is taken (once per hub run; mobile only, where the hub is in the app).
+  void Function(String id)? onIdTaken;
   final _pending = <int, _Pending>{};
   final _sessions = <Object, HubSession>{};
   var _nextReq = 1;
@@ -699,6 +702,26 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     await _t.close();
   }
 
+  /// Ends the running hub and goes on with [next] (a new run, e.g. under a new device id). Whatever the old hub
+  /// held (sessions, links, open requests) is gone; the lists wait for the new hub's events.
+  Future<void> restart(HubTransport next) async {
+    final old = _t;
+    await _sub.cancel();
+    _t = next;
+    _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    _forget('rapp-hub restarted');
+    alive = true;
+    lastError = null;
+    hostsKnown = false;
+    hosts = const [];
+    portMaps = const [];
+    lastAccess = null;
+    notifyListeners();
+    try {
+      await old.close();
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _sub.cancel();
@@ -789,6 +812,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         net = level == null ? null : NetStatus(level, rtt is num ? rtt.round() : null, loss is num ? loss.toDouble() : 0);
       case 'access':
         lastAccess = HubAccess.fromJson(m);
+      case 'id_taken':
+        if (m['id'] is String) onIdTaken?.call(m['id'] as String);
       case 'home_set':
         // A new data dir: the hub dropped every link it had.
         hostPaths.clear();
@@ -846,8 +871,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   void _onDone() {
     alive = false;
     lastError = 'rapp-hub exited';
+    _forget('rapp-hub exited');
+    notifyListeners();
+  }
+
+  void _forget(String why) {
     for (final p in _pending.values) {
-      p.completer.completeError(HubException('rapp-hub exited'));
+      p.completer.completeError(HubException(why));
     }
     _pending.clear();
     _sessions.clear();
@@ -855,6 +885,5 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _paths.clear();
     loads.clear();
     net = null;
-    notifyListeners();
   }
 }

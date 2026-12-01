@@ -91,6 +91,30 @@ Future<void> mainMobile({
     hubError = 'hub 起不来：$e';
   }
 
+  // The relay said this id is taken (the hub never writes service.json): take a new one, then start the hub over so
+  // it registers it. The first note in id-changed.json is for the GUI to show. Past the cap the error stays.
+  var changingId = false;
+  hubClient?.onIdTaken = (old) {
+    if (changingId) return;
+    changingId = true;
+    unawaited(() async {
+      try {
+        final id = regenerateDeviceId(data.localDir, old);
+        if (id == null) {
+          log('设备 id $old 被占用，已换过 $maxIdChanges 次，不再换');
+          return;
+        }
+        ensureDeviceId(root, name: name, os: os); // devices/<id>/device.json for the new id
+        log('设备 id $old 被占用，换成 $id');
+        await hubClient!.restart(hub(data, root, name));
+      } catch (e) {
+        log('换设备 id: $e');
+      } finally {
+        changingId = false;
+      }
+    }());
+  };
+
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
