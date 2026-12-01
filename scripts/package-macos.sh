@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/rapp-<version>.pkg and dist/rapp.dmg (GUI + service + hub + Swift
+# Build dist/rapp-<version>-macos-<arch>.pkg and dist/rapp.dmg (GUI + service + hub + Swift
 # host/client in one app).
 # Needs: Xcode, cargo ($HOME/.cargo/bin), flutter ($HOME/development/flutter/bin).
 #
@@ -17,7 +17,7 @@
 # RAPP_SPEECH=wx (default: WeChat's offline speech engine, the model downloaded by the app at the first voice
 # press, with the system's recognisers as fallback) or apple (system recognisers only) picks what is built in
 # (official design 2026-12-01). The wx model files are never packaged.
-# RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
+# RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-macos-<arch>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
 # (macOS system service design §9): no zip, latest.json or dmg, so nothing advertises it to auto-update. No APK then.
 # RAPP_ARCH=arm64 (default) or x86_64 selects the macOS CPU architecture.
 set -euo pipefail
@@ -31,12 +31,10 @@ case $ARCH in
 arm64)
     RUST_TARGET=aarch64-apple-darwin
     PLATFORM=macos-arm64
-    PKG_SUFFIX=
     ;;
 x86_64)
     RUST_TARGET=x86_64-apple-darwin
     PLATFORM=macos-x86_64
-    PKG_SUFFIX=-macos-x86_64
     ;;
 *)
     echo "RAPP_ARCH is arm64 or x86_64, not '$ARCH'" >&2
@@ -174,10 +172,10 @@ mkdir -p "$PKG_SCRIPTS"
 cp scripts/pkg/system-install.sh "$PKG_SCRIPTS/"
 if [ "$SYSTEM_PKG" = 1 ]; then
     system_mode_on scripts/pkg/postinstall "$PKG_SCRIPTS/postinstall"
-    PKG=$DIST/rapp-$VERSION$PKG_SUFFIX-system-test.pkg
+    PKG=$DIST/rapp-$VERSION-$PLATFORM-system-test.pkg
 else
     cp scripts/pkg/postinstall "$PKG_SCRIPTS/"
-    PKG=$DIST/rapp-$VERSION$PKG_SUFFIX.pkg
+    PKG=$DIST/rapp-$VERSION-$PLATFORM.pkg
 fi
 pkgbuild --root "$DIST/stage" --component-plist "$DIST/component.plist" \
     --install-location /Applications --scripts "$PKG_SCRIPTS" \

@@ -444,7 +444,8 @@ check "package script builds rapp-daemon" bash -c 'grep -q -- "-p rapp-svc-macos
 check "package script ships the launchd plists" grep -q 'scripts/pkg/system/\*\.plist "\$APP/Contents/Resources/launchd/"' scripts/package-macos.sh
 check "package script stages the pkg scripts" bash -c 'grep -q -- "--scripts \"\$PKG_SCRIPTS\"" scripts/package-macos.sh && grep -q "system-install.sh" scripts/package-macos.sh'
 check "package script flips the switch only for RAPP_PKG_SYSTEM=1" grep -q 'system_mode_on scripts/pkg/postinstall "\$PKG_SCRIPTS/postinstall"' scripts/package-macos.sh
-check "system-test pkg is named so" grep -q 'rapp-\$VERSION\$PKG_SUFFIX-system-test.pkg' scripts/package-macos.sh
+check "system-test pkg is named so" grep -q 'rapp-\$VERSION-\$PLATFORM-system-test.pkg' scripts/package-macos.sh
+check "release pkg carries platform suffix" grep -q 'PKG=\$DIST/rapp-\$VERSION-\$PLATFORM.pkg' scripts/package-macos.sh
 manifest_x86_64() {
     local f=$T/x64.json
     write_manifest "$f" 0.5.0 https://x/rapp-0.5.0-macos-arm64.zip "$A64" 123 "" macos-arm64 2026-11-20T08:00:00Z https://x/rapp-0.5.0-android-arm64.apk "$B64" 456
