@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../data_dir.dart' show isValidDeviceId;
 import '../state/device_names.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -53,45 +54,55 @@ Widget renameWhy(BuildContext context, String? blocked) {
 
 /// Asks for the new name, starting from [current]. A name that does not pass [DeviceNames.clean] is told in the
 /// box and the box stays. The cleaned name, or null when cancelled.
-Future<String?> askDeviceName(BuildContext context, String current) async {
-  final field = TextEditingController(text: current);
-  final error = ValueNotifier<String?>(null);
-  void save(BuildContext ctx) {
-    final n = DeviceNames.clean(field.text);
+Future<String?> askDeviceName(BuildContext context, String current) =>
+    showDialog<String>(context: context, builder: (_) => _NameBox(current));
+
+/// The 改名 box. Owns its field's controller, so the controller lives as long as the field does, fade-out included.
+class _NameBox extends StatefulWidget {
+  const _NameBox(this.current);
+  final String current;
+
+  @override
+  State<_NameBox> createState() => _NameBoxState();
+}
+
+class _NameBoxState extends State<_NameBox> {
+  late final _field = TextEditingController(text: widget.current);
+  String? _error;
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final n = DeviceNames.clean(_field.text);
     if (n == null) {
-      error.value = nameRuleText;
+      setState(() => _error = nameRuleText);
     } else {
-      Navigator.pop(ctx, n);
+      Navigator.pop(context, n);
     }
   }
 
-  final r = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('改名'),
-      content: ValueListenableBuilder<String?>(
-        valueListenable: error,
-        builder: (_, e, _) => TextField(
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('改名'),
+        content: TextField(
           key: const Key('name-field'),
-          controller: field,
+          controller: _field,
           autofocus: true,
-          decoration: InputDecoration(labelText: '新名字', errorText: e),
-          onChanged: (_) => error.value = null,
-          onSubmitted: (_) => save(ctx),
+          decoration: InputDecoration(labelText: '新名字', errorText: _error),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _save(),
         ),
-      ),
-      actions: [
-        RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(ctx)),
-        RappButton.primary(label: '保存', onPressed: () => save(ctx)),
-      ],
-    ),
-  );
-  // The dialog is still fading out here; dispose once its field is gone.
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    field.dispose();
-    error.dispose();
-  });
-  return r;
+        actions: [
+          RappButton.quiet(label: '取消', onPressed: () => Navigator.pop(context)),
+          RappButton.primary(label: '保存', onPressed: _save),
+        ],
+      );
 }
 
 /// Renames this device [id] to [name] (already cleaned): the center first; only when it took the name does [here]
@@ -106,7 +117,7 @@ String? idChangedTo(String localDir) {
   try {
     final v = jsonDecode(File('$localDir/id-changed.json').readAsStringSync());
     final to = v is Map ? v['to'] : null;
-    return to is String && RegExp(r'^[1-9][0-9]{8}$').hasMatch(to) ? to : null;
+    return to is String && isValidDeviceId(to) ? to : null;
   } catch (_) {
     return null;
   }
