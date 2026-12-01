@@ -231,6 +231,7 @@ trait Builtin: Send + Sync {
 | G2 | 转发：`routes.json`、流式转发、带 key、探测、`rapp center route`；app 的 llm 自动接入 | 经 `/llm/v1/apps/dictation` 流式整理，首字时间和直连相比多不过 50 ms（同一台机器上量）；llm 挂了状态照常 |
 | G3 | **并进快捷区第一行（见 §8 顶上的说明）**。原来：`prefs`：常用语的存、读、写、409、watch；app 的同步和缓存 | 两台改常用语互相看到；同时改有一台得到提示；断网能用、重连补传 |
 | 以后 | app 里编辑路由表；网盘、笔记作为转发挂上来 | |
+| 设备 id 与名字 | 内置能力 `devices`（名字按 id 存在中心服务）。设计见 `2026-12-02-rapp-device-id-and-name-design.md` | 见该规格 §8 |
 
 G2 和 G3 都只依赖 G1，互不依赖。
 

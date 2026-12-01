@@ -196,6 +196,9 @@ void main() {
     expect(read('$root/README.md').startsWith(readmeMarker), isTrue);
     expect(read('$root/.gitignore'), dataGitignore);
     expect(read('$root/agent/README.md'), agentReadme);
+    for (final s in ['id-changed.json', 'relay-registered.json', 'device-names.json', '不要把 `local/` 拷到别的电脑']) {
+      expect(read('$root/README.md'), contains(s));
+    }
     if (!Platform.isWindows) expect(mode('$root/local'), '700');
   });
 

@@ -2616,3 +2616,11 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.104](https://github.com/wizlijun/rapp/releases/tag/v0.15.104) GitHub Release（保留原有 macOS arm64 + Intel x86_64、Android `.apk`、`latest.json` 共 10 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.104`（`32512899` 中继地址与 key 对话框增加一键「粘贴」按钮及 macOS 远程粘贴修饰键归一化、`3c2c1e05` macOS `SemanticsGuard`、`7209a230` Windows 系统服务更新缓存目录修复）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`flutter analyze --no-fatal-infos`（0 警告）、`local_section_test.dart`（含中继剪贴板粘贴按钮测试）及 Flutter 5,176 项测试通过（仅上述已知上游 `overview_test.dart:1780` 在 Linux 宿主机跑 `TargetPlatform.windows` 变体的 timer 问题）。
 - [x] `v0.15.104`（源码 `d158077a`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.104` 全部 10 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015104-parity.md`。
+
+## 设备 id 统一与改名（2026-12-02）
+
+- [x] 中心服务内置 `devices`、hello 带 id、手机/pad hub 登记 id、`id taken` 自动换号、`set_name`、名字缓存与显示。规格：`docs/superpowers/specs/2026-12-02-rapp-device-id-and-name-design.md`。
+- [ ] I1 实机：只连局域网主机的手机，打开一次 app 后，relay 的设备列表里也有它的 id。
+- [ ] I1 实机：两台不同密钥的设备用同一个 id，后到的自动换号并提示；电脑上 GUI 的 hub 不登记。
+- [ ] I3 实机（两台电脑 + 一部手机）：一台改名，另两端几秒内看到。
+- [ ] I3 实机：断开中心服务后改名入口变灰；断开期间别台不更新，连回后补上。
