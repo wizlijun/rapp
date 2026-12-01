@@ -132,6 +132,8 @@ pub struct State {
     pub activity: crate::activity::Activity,
     /// The device-load history; None: sampling is off (see `Opts::load`).
     pub load: Option<Arc<crate::load::Load>>,
+    /// The components (components spec): 系统资源 and the ones after it, each switched on or off on this device.
+    pub components: crate::components::Components<State>,
     /// Resident mode (`--resident system|user`, Windows and macOS system mode), omitted when unset.
     pub resident: Option<crate::supervise::Resident>,
     /// Pre-login desktop-only mode (`--prelogin`).
@@ -288,6 +290,7 @@ impl State {
             "fp": self.identity.fp.to_string(), "auto_lock": cfg.auto_lock(),
             "no_lock": cfg.no_lock(), "no_lock_held": self.no_lock.held(),
             "paired_unreadable": self.paired.is_broken(),
+            "components_unreadable": self.components.unreadable(),
         });
         if let Some(resident) = self.resident {
             out["resident"] = json!(resident.as_str());

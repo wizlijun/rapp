@@ -6,6 +6,7 @@ pub(crate) mod linux;
 pub(crate) mod mac;
 #[cfg(any(test, target_os = "windows"))]
 pub(crate) mod windows;
+pub mod component;
 pub mod disks;
 pub mod rules;
 pub mod sample;

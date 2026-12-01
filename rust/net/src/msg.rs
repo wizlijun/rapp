@@ -130,6 +130,23 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    /// The components of the device asked (components spec §8.1): `{"ok":true,"components":[..]}`. An older device
+    /// answers "unknown op": it has no components, only the device load.
+    Components,
+    /// The device's components, then the whole list again each time one is switched, set up or changes status, until
+    /// the stream closes.
+    WatchComponents,
+    /// Switch a component on or off and/or replace its settings (`config` whole, with the `rev` it was read at).
+    /// Same rule as `NoLock`: a key-trusted device only.
+    SetComponent {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        config: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rev: Option<u64>,
+    },
 }
 
 #[cfg(test)]
@@ -243,6 +260,16 @@ mod tests {
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"load"})).unwrap(), Op::Load { history: false, top: false });
         assert_eq!(serde_json::to_value(Op::WatchLoad).unwrap(), json!({"op":"watch_load"}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"watch_load"})).unwrap(), Op::WatchLoad);
+        assert_eq!(serde_json::to_value(Op::Components).unwrap(), json!({"op":"components"}));
+        assert_eq!(serde_json::to_value(Op::WatchComponents).unwrap(), json!({"op":"watch_components"}));
+        assert_eq!(
+            serde_json::to_value(Op::SetComponent { id: "load".into(), on: Some(false), config: None, rev: None }).unwrap(),
+            json!({"op":"set_component","id":"load","on":false})
+        );
+        assert_eq!(
+            serde_json::from_value::<Op>(json!({"op":"set_component","id":"ai_usage","config":{"a":1},"rev":3})).unwrap(),
+            Op::SetComponent { id: "ai_usage".into(), on: None, config: Some(json!({"a":1})), rev: Some(3) }
+        );
     }
 
     #[test]

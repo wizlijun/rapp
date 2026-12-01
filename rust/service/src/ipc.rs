@@ -109,6 +109,8 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
                     "emit" => emit_reply(&state.outbox, &cmd),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
+                    "components" => crate::components::serve::list(state),
+                    "set_component" => crate::components::serve::ipc_set(state, &cmd).await,
                     // `serve::follow` writes the first line itself.
                     "watch_load" => {
                         watching = true;
@@ -234,8 +236,8 @@ fn by(cmd: &Value) -> update::By {
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
-            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed") => true,
-        Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load")),
+            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused") => true,
+        Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components")),
         _ => false,
     };
     shown && v["side"] != true

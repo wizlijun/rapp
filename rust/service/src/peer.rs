@@ -247,7 +247,8 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         // Presence probe: no access-log line (A's 访问记录 must not fill with probes).
         Ok(Op::Ping) => reply_and_finish(&mut s, ok(json!({}))).await,
         // Device load (device-load spec §10): whoever may `list_apps` may ask. Polled like `ping`: a success writes
-        // nothing. With sampling off it is an unknown op, as on an older device.
+        // nothing. Without sampling (pre-login) it is an unknown op, as on an older device; with the 系统资源 component
+        // switched off, `component_off`.
         Ok(Op::Load { history, top }) if state.load.is_some() => {
             let r = crate::load::serve::reply(state, history, top);
             if r["ok"] != true {
@@ -294,6 +295,10 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(op @ Op::StateSink { .. }) => crate::sink::serve(state, s, op, peer).await,
         Ok(op @ Op::SetService { .. }) => crate::companion::serve(state, s, op, peer).await,
         Ok(op @ Op::NoLock { .. }) => crate::no_lock::serve(state, s, op, peer).await,
+        // Components (components spec §8.1): reading and watching like `load`, never logged on success.
+        Ok(op @ (Op::Components | Op::WatchComponents | Op::SetComponent { .. })) => {
+            crate::components::serve::request(state, s, &peer, op).await
+        }
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

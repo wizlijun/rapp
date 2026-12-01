@@ -1,6 +1,8 @@
 //! Device load (spec 2026-11-26 §10): each online device has one `watch_load` stream, every line of it a `load`
 //! event without `req`; `{"cmd":"load"}` asks one device once. The retry and Unsupported state machine is
 //! `terms`'s (`after_end`, `ended`, `due`); a device that says `unknown op` is not asked again while it stays online.
+//! A device whose 系统资源 component is switched off says `component_off` (components spec §9): the watch is `Off`
+//! and the GUI hears `off`; the device's `watch_components` starts it again once the component is back on.
 
 use crate::hosts::Host;
 use crate::link::QUIET;
@@ -99,15 +101,36 @@ async fn watch(hub: Arc<Hub>, host: Host, delay: Option<Duration>) {
         hub.stream_ended(id, path, &e);
     }
     let error = format!("{e:#}");
-    // `load` has no off switch: anything but `unknown op` is a failure to wait out.
-    let (next, event) = match after_end(&error) {
+    let (next, event) = match end_of(&error) {
         Next::Unsupported => (Next::Unsupported, json!({"event":"load","id":id,"unsupported":true})),
-        _ => (Next::Retry, json!({"event":"load","id":id,"error":error})),
+        Next::Off => (Next::Off, json!({"event":"load","id":id,"off":true})),
+        Next::Retry => (Next::Retry, json!({"event":"load","id":id,"error":error})),
     };
     if let Some(w) = hub.load.0.lock().unwrap().get_mut(id) {
         *w = ended(next, delay.filter(|_| !streamed), Instant::now());
     }
     hub.emit(event, &None).await;
+}
+
+/// What follows a watch that ended with `error`: the component switched off is `Off`; `unknown op` is an older device;
+/// anything else is a failure to wait out.
+fn end_of(error: &str) -> Next {
+    match error {
+        "component_off" => Next::Off,
+        e => match after_end(e) {
+            Next::Unsupported => Next::Unsupported,
+            _ => Next::Retry,
+        },
+    }
+}
+
+/// 系统资源 is on on `host` (its `watch_components` said so): a watch left `Off` by `component_off` starts now.
+pub(crate) fn switched_on(hub: &Arc<Hub>, host: &Host) {
+    let mut watches = hub.load.0.lock().unwrap();
+    if matches!(watches.get(&host.id), Some(Watch::Off { .. })) {
+        let task = tokio::spawn(watch(hub.clone(), host.clone(), None));
+        watches.insert(host.id.clone(), Watch::Running(task));
+    }
 }
 
 /// Emits every line on the watch until it ends, setting `streamed` at the first; only ever returns how it ended.
@@ -118,5 +141,18 @@ async fn follow(hub: &Hub, host: &Host, streamed: &mut bool, path: &mut &'static
         *streamed = true;
         hub.emit(event(&host.id, r), &None).await;
         r = check(read_json(&mut s).await?)?;
+    }
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+
+    #[test]
+    fn a_switched_off_component_is_off_not_a_failure() {
+        assert_eq!(end_of("component_off"), Next::Off);
+        assert_eq!(end_of("unknown op"), Next::Unsupported);
+        assert_eq!(end_of("no reply"), Next::Retry);
+        assert_eq!(end_of("terminal sessions are off"), Next::Retry);
     }
 }
