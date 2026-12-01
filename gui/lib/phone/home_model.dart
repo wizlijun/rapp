@@ -338,6 +338,27 @@ HomeModel buildHome({
           ),
           5,
         );
+      case NeedKind.aiUsage:
+        // An AI quota window over the line (device-tokens §13): 「知道了」 snoozes it for an hour, as a load row.
+        add(
+          HomeItem(
+            kind: HomeKind.resource,
+            id: n.target,
+            lamp: Lamp.idle,
+            what: 'AI 额度',
+            program: '',
+            device: '',
+            line: n.text,
+            since: n.at,
+            need: n,
+            button: HomeButton.gotIt,
+            seq: n.seq,
+          ),
+          5,
+        );
+      case NeedKind.component:
+        // Only this machine's service reports it; the phone has none.
+        break;
     }
   }
 

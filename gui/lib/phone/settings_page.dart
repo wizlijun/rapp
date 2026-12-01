@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../pages/android_update_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/state_section.dart';
+import '../ui/components_page.dart' show openComponentsDevicesPage;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'phone_nav.dart';
@@ -66,6 +67,20 @@ class SettingsPage extends StatelessWidget {
                   ],
                 ),
               ),
+              // Every device's components (components spec §8.3): the same pages, full screen.
+              if (hub != null)
+                InkWell(
+                  key: const Key('components-settings'),
+                  onTap: () => openComponentsDevicesPage(context, state),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    alignment: Alignment.centerLeft,
+                    child: Row(children: [
+                      Expanded(child: Text('组件', style: style?.copyWith(color: t.text))),
+                      Icon(Icons.chevron_right, size: 18, color: t.muted),
+                    ]),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text('手机和展开后的 Pad 界面用同一个主题。',

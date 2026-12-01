@@ -8,6 +8,9 @@ import 'package:flutter/material.dart';
 import '../embed/traffic_label.dart';
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
+import 'ai_usage_card.dart' show aiUsageCardOf;
+import 'components_page.dart' show ComponentsSource, componentsSourceOf, openComponentsPage;
+import 'controls.dart' show RappMenuItem, menuAt, showRappMenu;
 import 'inbound.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
@@ -452,6 +455,9 @@ class _Column extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: TextStyle(fontWeight: FontWeight.w600, color: col.offline ? t.muted : t.text),
     );
+    // The column's menu (「组件…」), where the device's components can be asked: 本机 only with a service.
+    final components = componentsSourceOf(state, id);
+    final menu = components == null ? null : _ColumnMenu(keyName: id ?? 'local', name: col.name, components: components);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -459,13 +465,14 @@ class _Column extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (onFold == null)
+            if (onFold == null && menu == null)
               title
             else
               Row(children: [
                 Expanded(child: title),
+                ?menu,
                 // A touch-sized target.
-                Semantics(
+                if (onFold != null) Semantics(
                   button: true,
                   label: '折叠 ${col.name}',
                   excludeSemantics: true,
@@ -498,7 +505,10 @@ class _Column extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(preloginCardText, style: small?.copyWith(color: t.muted)),
               ),
+            // The component cards, in the registry's order (components spec §8.3); a component that is off takes no
+            // room. 系统资源's is the 余力 row (gone while it is off); AI 用量's card right under it.
             LoadRow(id: id ?? 'local', load: load, loadNow: loadNow),
+            aiUsageCardOf(context, state, id),
           ]),
         ),
         // The sessions, then this device's favourites that are not open (one tap opens one). The page scrolls,
@@ -598,6 +608,43 @@ class _Column extends StatelessWidget {
             ]),
           ),
       ]),
+    );
+  }
+}
+
+/// The ⋯ beside a column's name: its menu, for now 「组件…」 (components spec §8.3), which opens the device's 组件 page.
+class _ColumnMenu extends StatelessWidget {
+  const _ColumnMenu({required this.keyName, required this.name, required this.components});
+  final String keyName;
+  final String name;
+  final ComponentsSource components;
+
+  Future<void> _open(BuildContext anchor) async {
+    final box = anchor.findRenderObject()! as RenderBox;
+    final pick = await showRappMenu<String>(
+      anchor,
+      position: menuAt(anchor, box.localToGlobal(Offset(0, box.size.height))),
+      items: [RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName'))],
+    );
+    if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Builder(
+      builder: (anchor) => Semantics(
+        button: true,
+        label: '$name 的菜单',
+        excludeSemantics: true,
+        onTap: () => _open(anchor),
+        child: InkWell(
+          key: Key('column-$keyName-menu'),
+          borderRadius: BorderRadius.circular(t.r),
+          onTap: () => _open(anchor),
+          child: SizedBox.square(dimension: 44, child: Icon(Icons.more_horiz, size: 18, color: t.muted)),
+        ),
+      ),
     );
   }
 }

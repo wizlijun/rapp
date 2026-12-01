@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../ui/add_device_form.dart';
+import '../ui/ai_usage_card.dart' show aiUsageCardOf;
 import '../ui/device_os.dart';
 import '../ui/lamp.dart';
 import '../ui/lifecycle.dart' show disconnectWord, needsPassword;
@@ -115,6 +116,12 @@ class _DeviceListState extends State<DeviceList> {
                   ),
                 ]),
               ),
+              // AI 用量 (device-tokens §11.1): the same two lines; its detail is a page of its own.
+              if (state.aiUsageOf(c.id) != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: aiUsageCardOf(context, state, c.id, fullScreen: true),
+                ),
               if (c.offline && needsPassword(state.probes[c.id]?.error))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),

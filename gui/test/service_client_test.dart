@@ -44,6 +44,13 @@ class FakeService {
   List<List<Map<String, dynamic>>>? termWatches;
   var _termWatchN = 0;
 
+  /// The first list each `watch_components` writes, keeping the connection open; null: `unknown cmd` and close.
+  List<Map<String, dynamic>>? components;
+  final _componentWatchers = <Socket>[];
+
+  /// 系统资源 is off: `watch_load` answers `component_off` and closes, as the service does.
+  bool loadOff = false;
+
   int get port => server.port;
 
   Future<void> start() async {
@@ -106,6 +113,9 @@ class FakeService {
           } else {
             s.write(reply);
           }
+        case 'watch_load' when loadOff:
+          s.write('{"ok":false,"error":"component_off","component":"load"}\n');
+          s.destroy();
         case 'watch_load' when loadLines != null:
           for (final l in loadLines!) {
             s.write('${jsonEncode(l)}\n');
@@ -124,6 +134,14 @@ class FakeService {
         case 'term_watch':
           s.write('{"ok":false,"error":"unknown cmd"}\n');
           s.destroy();
+        case 'watch_components' when components != null:
+          _componentWatchers.add(s);
+          s.write('${jsonEncode({'ok': true, 'components': components})}\n');
+        case 'watch_components':
+          s.write('{"ok":false,"error":"unknown cmd"}\n');
+          s.destroy();
+        case 'set_component':
+          s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
         case 'term_open' || 'term_front':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true, if (m['cmd'] == 'term_open') 'id': 'term:pty:n'})}\n');
         case 'labels' || 'set_label' || 'reset_label' when labels != null:
@@ -158,6 +176,14 @@ class FakeService {
         ],
       };
 
+  /// A new components list on every open `watch_components`.
+  void pushComponents(List<Map<String, dynamic>> list) {
+    components = list;
+    for (final s in _componentWatchers) {
+      s.write('${jsonEncode({'ok': true, 'components': list})}\n');
+    }
+  }
+
   void pushChanged() {
     for (final s in _subscribers) {
       s.write('{"event":"changed"}\n');
@@ -171,6 +197,7 @@ class FakeService {
     }
     _all.clear();
     _subscribers.clear();
+    _componentWatchers.clear();
   }
 
   Future<void> stop() async {
@@ -503,7 +530,7 @@ void main() {
       await m.updateDismiss('0.5.0');
       await m.updateRollback();
       await m.permissionsReset();
-      expect(svc.received.map((r) => r['cmd']).where((c) => c != 'status' && c != 'subscribe' && c != 'labels' && c != 'watch_load' && c != 'term_watch'),
+      expect(svc.received.map((r) => r['cmd']).where((c) => c != 'status' && c != 'subscribe' && c != 'labels' && c != 'watch_load' && c != 'term_watch' && c != 'watch_components'),
           ['set_update', 'update_check', 'update_apply', 'update_dismiss', 'update_rollback', 'permissions_reset']);
       await svc.stop();
       m.dispose();
@@ -663,6 +690,98 @@ void main() {
       // A restarted service may be a newer one: asked afresh.
       svc.dropAll();
       await until(() => termWatches(svc) == 2);
+      await svc.stop();
+      m.dispose();
+    });
+
+    Map<String, dynamic> load({required bool on}) => {
+          'id': 'load', 'name': '系统资源', 'on': on, 'default': true, 'status': on ? 'running' : 'off',
+          'supported': true, 'config_version': 0, 'rev': 0,
+        };
+    int watches(FakeService svc, String cmd) => svc.received.where((r) => r['cmd'] == cmd).length;
+
+    test('status_reads_components_unreadable', () {
+      expect(ServiceStatus.fromJson({'components_unreadable': true}).componentsUnreadable, isTrue);
+      expect(ServiceStatus.fromJson({}).componentsUnreadable, isFalse);
+    });
+
+    test('watch_components fills components and follows each list', () async {
+      final svc = FakeService('tok-wc')..components = [load(on: true)];
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-wc', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.components != null);
+      expect(m.components!.single['on'], true);
+      expect(m.componentsOld, isFalse);
+      svc.pushComponents([load(on: false)]);
+      await until(() => m.components!.single['on'] == false);
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('an old service without watch_components: componentsOld, and not asked again until a reconnect', () async {
+      final svc = FakeService('tok-wco');
+      await svc.start();
+      final m = ServiceMonitor(
+          readToken: () async => 'tok-wco', port: svc.port, retry: const Duration(milliseconds: 50), rewatchGap: Duration.zero);
+      m.start();
+      await until(() => m.componentsOld);
+      svc.pushChanged();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect((m.components, watches(svc, 'watch_components')), (null, 1));
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('load_switched_off_hides_the_load_and_it_comes_back_when_on', () async {
+      final svc = FakeService('tok-lo')
+        ..loadOff = true
+        ..components = [load(on: false)]
+        ..loadLines = [
+          {'ok': true, 'at': 10, 'headroom': 80, 'tightest': 'cpu', 'term': true, 'items': {}, 'disks': [], 'warnings': [],
+           'history': []},
+        ];
+      await svc.start();
+      final m = ServiceMonitor(
+          readToken: () async => 'tok-lo', port: svc.port, retry: const Duration(milliseconds: 50), rewatchGap: Duration.zero);
+      m.start();
+      await until(() => m.components != null && watches(svc, 'watch_load') == 1);
+      // component_off: no load, no retry loop, still connected.
+      svc.pushChanged();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect((m.load, m.running, watches(svc, 'watch_load')), (null, true, 1));
+      // Switched on again: the list says so and the load watch opens again.
+      svc.loadOff = false;
+      svc.pushComponents([load(on: true)]);
+      await until(() => m.load?.at == 10);
+      expect(watches(svc, 'watch_load'), 2);
+      // Another list while the watch is open asks nothing more.
+      svc.pushComponents([load(on: true)]);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(watches(svc, 'watch_load'), 2);
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('setComponent sends set_component; stale comes back with the newest item, other refusals throw', () async {
+      final svc = FakeService('tok-sc')..components = [load(on: true)];
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-sc', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.components != null);
+      svc.replies['set_component'] = {'ok': true, 'component': load(on: false)};
+      final r = await m.setComponent('load', on: false);
+      expect((r.item.on, r.stale), (false, false));
+      expect(svc.received.where((x) => x['cmd'] == 'set_component').last, {'cmd': 'set_component', 'id': 'load', 'on': false});
+      expect(m.components!.single['on'], false);
+      svc.replies['set_component'] = {'ok': false, 'error': 'stale', 'component': {...load(on: true), 'rev': 5}};
+      final s = await m.setComponent('load', config: {'x': 1}, rev: 2);
+      expect((s.stale, s.item.rev), (true, 5));
+      expect(svc.received.where((x) => x['cmd'] == 'set_component').last,
+          {'cmd': 'set_component', 'id': 'load', 'config': {'x': 1}, 'rev': 2});
+      svc.replies['set_component'] = {'ok': false, 'error': 'unknown component'};
+      await expectLater(m.setComponent('nope', on: true),
+          throwsA(isA<ServiceException>().having((e) => e.message, 'message', 'unknown component')));
       await svc.stop();
       m.dispose();
     });

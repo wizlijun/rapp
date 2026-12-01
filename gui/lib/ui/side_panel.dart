@@ -14,6 +14,7 @@ import '../embed/strip_cmds.dart';
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/phrases_page.dart';
+import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
 import 'voice_engine_row.dart';
 import 'voice_learned_row.dart';
@@ -304,6 +305,19 @@ class _Footer extends StatelessWidget {
                 height: rowHeight,
                 child: Row(children: [
                   Expanded(child: Text('键盘布局', style: small)),
+                  Icon(Icons.chevron_right, color: t.muted, size: 18),
+                ]),
+              ),
+            ),
+            // Every device's components (components spec §8.3), each with its own page.
+            InkWell(
+              key: const Key('components-settings'),
+              borderRadius: BorderRadius.circular(t.r),
+              onTap: () => openComponentsDevicesPage(context, state),
+              child: SizedBox(
+                height: rowHeight,
+                child: Row(children: [
+                  Expanded(child: Text('组件', style: small)),
                   Icon(Icons.chevron_right, color: t.muted, size: 18),
                 ]),
               ),

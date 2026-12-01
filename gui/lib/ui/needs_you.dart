@@ -5,7 +5,9 @@
 // 「1小时内不再提醒」 under its text.
 import 'package:flutter/material.dart';
 
+import '../ai_usage_model.dart' show aiProviderName;
 import '../load_model.dart';
+import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
 import 'lamp.dart';
@@ -135,31 +137,43 @@ class _NeedsList extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final n in needs) _row(t, n),
+          for (final n in needs) _row(context, t, n),
         ],
       ),
     );
   }
 
-  Widget _row(RappTokens t, NeedItem n) {
+  Widget _row(BuildContext c, RappTokens t, NeedItem n) {
     final session = n.kind == NeedKind.session;
     final where = switch (n.kind) {
       NeedKind.device || NeedKind.resource => '查看这台设备',
+      NeedKind.component => '打开本机的组件',
+      NeedKind.aiUsage => '到全景看看',
       _ => '切到这个会话',
     };
     // The whole row goes there; the button at its end keeps its own job (打开 / 重连 / 查看).
+    final go = n.kind == NeedKind.component ? () => _components(c) : () => state.goToNeed(n);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
         key: Key('need-row-${n.target}'),
-        onTap: n.greyWord != null ? null : () => state.goToNeed(n),
-        child: _rowBody(t, n, session, where),
+        onTap: n.greyWord != null ? null : go,
+        child: _rowBody(t, n, session, where, go),
       ),
     );
   }
 
-  Widget _rowBody(RappTokens t, NeedItem n, bool session, String where) {
+  /// 本机's 组件 page, over everything; the popover closes first.
+  void _components(BuildContext c) {
+    final source = componentsSourceOf(state, null);
+    final nav = Navigator.of(c);
+    state.closeCorner();
+    if (source != null) nav.push(componentsRoute(source));
+  }
+
+  Widget _rowBody(RappTokens t, NeedItem n, bool session, String where, VoidCallback go) {
     if (n.kind == NeedKind.resource) return _resourceBody(t, n, where);
+    if (n.kind == NeedKind.aiUsage) return _aiBody(t, n, where);
     final grey = n.greyWord;
     if (grey != null) {
       // Cannot be followed (device offline, session dropped): counted, muted, no button.
@@ -183,12 +197,14 @@ class _NeedsList extends StatelessWidget {
             button: true,
             label: '${n.text}，$where',
             excludeSemantics: true,
-            onTap: () => state.goToNeed(n),
+            onTap: go,
             child: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
           ),
         ),
         const SizedBox(width: 8),
-        if (n.kind == NeedKind.terminal)
+        if (n.kind == NeedKind.component)
+          RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: go)
+        else if (n.kind == NeedKind.terminal)
           RappButton.accent(
             key: Key('need-open-${n.target}'),
             label: '打开',
@@ -277,6 +293,47 @@ class _NeedsList extends StatelessWidget {
                   key: Key('need-newterm-${n.target}'),
                   label: '到 ${state.loadDeviceName(best)} 上新建终端',
                   onPressed: state.hubUsable ? () => state.newTermOn(best) : null,
+                ),
+              RappButton.secondary(
+                key: Key('need-snooze-${n.target}'),
+                label: '1小时内不再提醒',
+                onPressed: () => state.snoozeNeed(n),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// An AI quota window over the line (device-tokens §13): its text, then 「到 <设备> 上开 Codex」 where another
+  /// subscription has room, and 「1小时内不再提醒」.
+  Widget _aiBody(RappTokens t, NeedItem n, String where) {
+    final device = n.device, open = n.open;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            button: true,
+            label: '${n.text}，$where',
+            excludeSemantics: true,
+            onTap: () => state.goToNeed(n),
+            child: Text(n.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (device != null && open != null)
+                RappButton.secondary(
+                  key: Key('need-ai-open-${n.target}'),
+                  label: '到 ${state.deviceName(device)} 上开 ${aiProviderName(open)}',
+                  onPressed: state.hubUsable ? () => state.openAgentOn(device, open) : null,
                 ),
               RappButton.secondary(
                 key: Key('need-snooze-${n.target}'),

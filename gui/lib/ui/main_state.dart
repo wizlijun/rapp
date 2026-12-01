@@ -26,6 +26,7 @@ import '../embed/voice_key_gate.dart';
 import '../embed/traffic_label.dart' show segments;
 import '../history/input_history.dart';
 import '../history/input_recorder.dart';
+import '../ai_usage_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/state_sync.dart';
@@ -105,16 +106,35 @@ class HintRecord {
   bool get goes => device != null && app != null;
 }
 
-enum NeedKind { session, device, terminal, app, resource }
+enum NeedKind { session, device, terminal, app, resource, component, aiUsage }
+
+/// 「需要你」's row while this machine's component settings cannot be read (components spec §6); its button opens
+/// 本机's 组件 page.
+const componentsUnreadableText = '组件设置读不出来，已按默认运行';
 
 /// One thing waiting for the person: a disconnected session ([target] its record key) or a
 /// device that dropped ([target] its id), or a text terminal blocked on the person ([target] its session id,
 /// [device] its device, [title] its shown name), or an app session whose screen shows a sure block ([target] its
 /// record key), or a load warning (device-load §8: [target] `<device>\n<item>`, [device] its device, [title] the
-/// item). Newer [seq] first.
+/// item), or this machine's component settings that cannot be read ([target] `components`), or an AI quota window over
+/// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [device] where
+/// another subscription has room and [open] the agent to start there, [level] how far over). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
-      {this.reconnectWord = '重连', this.device, this.title, this.at = 0, this.greyWord, this.password = false});
+      {this.reconnectWord = '重连',
+      this.device,
+      this.title,
+      this.at = 0,
+      this.greyWord,
+      this.password = false,
+      this.open,
+      this.level = LoadLevel.normal});
+
+  /// An AI quota row: the agent (`claude`, `codex`, `agy`) to start on [device], where it has room.
+  final String? open;
+
+  /// An AI quota row's level, for 「1小时内不再提醒」 (a rise past it comes back).
+  final LoadLevel level;
   final String reconnectWord;
   final String? device, title;
 
@@ -1050,9 +1070,14 @@ class MainState extends ChangeNotifier {
         }
       case NeedKind.device:
         showDevice(n.target);
-      case NeedKind.resource:
-        // This machine has no device panel: its column on 全景 is where its 余力 is.
-        if (n.device == localLoadId) {
+      case NeedKind.component:
+        // The 组件 page needs a screen to open on: the row's own button does that (needs_you.dart).
+        corner = null;
+        notifyListeners();
+      case NeedKind.resource || NeedKind.aiUsage:
+        // This machine has no device panel: its column on 全景 is where its 余力 is. An AI quota row may be shared by
+        // several devices: their cards are on 全景 too.
+        if (n.kind == NeedKind.aiUsage || n.device == localLoadId) {
           corner = null;
           overview = true;
           logs = false;
@@ -1153,6 +1178,7 @@ class MainState extends ChangeNotifier {
 
   /// [snoozeLoad] for a resource row, at the level it shows now.
   void snoozeNeed(NeedItem n) {
+    if (n.kind == NeedKind.aiUsage) return snoozeLoad('ai', n.title!, n.level);
     final item = n.title!;
     final w = deviceLoads[n.device]?.warnings.where((w) => w.item == item).firstOrNull;
     snoozeLoad(n.device!, item, w?.level ?? LoadLevel.danger);
@@ -1186,6 +1212,111 @@ class MainState extends ChangeNotifier {
     corner = null;
     notifyListeners();
     unawaited(_openTerms(id, target: const NewText(null)));
+  }
+
+  // ---- AI 用量 (device-tokens §11-§13) ----
+
+  /// Device [id]'s AI 用量 as its column shows it (this machine's when null): its snapshot and whether it is the last
+  /// one from a device now offline; null while the component is off, before the first snapshot, from an old device,
+  /// and for this machine on iOS.
+  ({AiUsage usage, bool offline})? aiUsageOf(String? id) {
+    if (id == null) {
+      final u = !caps.hasService ? null : monitor?.aiUsage;
+      return u == null ? null : (usage: u, offline: false);
+    }
+    final h = hub;
+    final u = h?.aiUsage[id];
+    if (h == null || u == null) return null;
+    final off = h.components[id]?.any((c) => c['id'] == 'ai_usage' && c['on'] == false) ?? false;
+    if (off) return null;
+    return (usage: u, offline: h.aiUsageGone.contains(id) || !h.alive || deviceOffline(id));
+  }
+
+  /// Every online device's AI 用量, this machine's under its own id (需要你 reads these; an offline device's quota is
+  /// out of date, so it is left out).
+  List<AiDeviceUsage> get aiDeviceUsages {
+    final out = <AiDeviceUsage>[];
+    final me = localLoadId, local = aiUsageOf(null);
+    if (me != null && local != null) out.add((id: me, name: loadDeviceName(me), usage: local.usage));
+    for (final h in hub?.hosts ?? const <HubHost>[]) {
+      if (h.id == me) continue;
+      final u = aiUsageOf(h.id);
+      if (u != null && !u.offline) out.add((id: h.id, name: deviceName(h.id), usage: u.usage));
+    }
+    return out;
+  }
+
+  /// 需要你's AI quota rows (§13): one per account and window over the line, unless snoozed; each with the device
+  /// where another subscription has the most room to start its agent (the one with the most 余力 among them), when one
+  /// does. Only a device the hub reaches is offered: this machine's terminals are not opened from here.
+  Iterable<NeedItem> _aiNeeds(Set<String> seen) sync* {
+    final devices = aiDeviceUsages;
+    if (devices.isEmpty) return;
+    final loads = deviceLoads;
+    final hosts = {for (final h in hub?.hosts ?? const <HubHost>[]) h.id};
+    final rooms = [
+      for (final r in aiRooms(devices))
+        if (r.device != localLoadId && hosts.contains(r.device) && !deviceOffline(r.device))
+          if (loads[r.device] case final l when l == null || (l.term && !l.warnings.any((w) => w.level == LoadLevel.danger))) r,
+    ];
+    int headroom(String id) => loads[id]?.headroom ?? -1;
+    for (final n in aiQuotaNeeds(devices, _now())) {
+      final level = n.level == AiLevel.danger ? LoadLevel.danger : LoadLevel.warn;
+      if (loadSnoozed('ai', n.key, level)) continue;
+      final others = [for (final r in rooms) if (r.account != n.account) r]
+        ..sort((a, b) => headroom(b.device) != headroom(a.device)
+            ? headroom(b.device).compareTo(headroom(a.device))
+            : b.left.compareTo(a.left));
+      final best = others.firstOrNull;
+      final key = 'ai\n${n.key}\n${level.name}';
+      seen.add(key);
+      yield NeedItem(NeedKind.aiUsage, 'ai\n${n.key}', n.text, _termNeedSeq.putIfAbsent(key, () => ++_seq),
+          title: n.key, device: best?.device, open: best?.provider, level: level, at: _firstSeen(key));
+    }
+  }
+
+  /// 「到 <设备> 上开 Codex」: a new text terminal on [id] (as 「新建」 opens one), with [command] typed into it where the
+  /// device can take a reply; its failure in the hint.
+  void openAgentOn(String id, String command) {
+    corner = null;
+    notifyListeners();
+    unawaited(_openAgent(id, command));
+  }
+
+  Future<void> _openAgent(String id, String command) async {
+    if (!hubUsable) return;
+    if (_termListMissing(id)) await _awaitTermList(id);
+    if (!_newingText.add(id)) {
+      hint = '正在新建终端，请稍候';
+      notifyListeners();
+      return;
+    }
+    try {
+      await _waitTerm(id, '正在新建终端…', () async {
+        final h = hub!;
+        final term = await h.openTerm(id, app: _launcherOf(id));
+        try {
+          await h.terms(id);
+        } catch (_) {}
+        final row = h.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
+        var typed = false;
+        if (row?.reply == true) {
+          try {
+            await h.replyTerm(id, term, text: command, enter: true);
+            typed = true;
+          } catch (_) {}
+        }
+        if (!typed) hint = '终端开好了，输入 $command 开始';
+        unawaited(openOrSwitch(id, term, row == null ? '已结束' : termDisplayName(row.shown, row.host)));
+      });
+    } catch (e) {
+      if (_disposed) return;
+      hint = newTermWords(e);
+      _showConsentPrompt(id, e);
+      notifyListeners();
+    } finally {
+      _newingText.remove(id);
+    }
   }
 
   /// Each item's level per device at the last look, and when that load arrived; a device not here has not given a
@@ -1234,15 +1365,17 @@ class MainState extends ChangeNotifier {
   }
 
   DeviceLoad? _localLoadSeen;
+  AiUsage? _localAiSeen;
   String? _localIdSeen;
 
   /// This machine's service changed: only a new load or id is news here.
   void _onMonitor() {
     final m = monitor!;
     _stampLoads();
-    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen) return;
+    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen && identical(m.aiUsage, _localAiSeen)) return;
     _localLoadSeen = m.load;
     _localIdSeen = m.status?.id;
+    _localAiSeen = m.aiUsage;
     _trackLoads();
     notifyListeners();
   }
@@ -1969,6 +2102,12 @@ class MainState extends ChangeNotifier {
                   device: id, title: w.item, at: _firstSeen(key));
             }(),
     ];
+    // This machine's components.json is unreadable: one row, until it is saved again (components spec §6).
+    if (caps.hasService && monitor?.status?.componentsUnreadable == true) {
+      seen.add('components');
+      out.add(NeedItem(NeedKind.component, 'components', componentsUnreadableText, 0, at: _firstSeen('components')));
+    }
+    out.addAll(_aiNeeds(seen));
     if (_fromService) out.addAll(_serviceNeeds());
     for (final r in _records.values) {
       if (r.phase == Phase.disconnected) seen.add('sess\n${r.key}');
