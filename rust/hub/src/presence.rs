@@ -87,6 +87,7 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
                 crate::labels::stop_gone(&hub, &hosts);
                 crate::components::stop_gone(&hub, &hosts);
                 load::stop_gone(&hub, &hosts).await;
+                crate::ai_usage::stop_gone(&hub, &hosts).await;
             }
             Some(ids) => hosts.retain(|h| ids.contains(&h.id)),
         }
@@ -114,11 +115,13 @@ pub(crate) async fn run(hub: Arc<Hub>, every: Duration) {
                 crate::labels::ensure_watch(&hub, &host);
                 crate::components::ensure_watch(&hub, &host);
                 load::ensure_watch(&hub, &host);
+                crate::ai_usage::ensure_watch(&hub, &host);
             } else {
                 terms::stop_watch(&hub, &host.id);
                 crate::labels::stop_watch(&hub, &host.id);
                 crate::components::stop_watch(&hub, &host.id);
                 load::stop_watch(&hub, &host.id).await;
+                crate::ai_usage::stop_watch(&hub, &host.id).await;
             }
             if last.insert(host.id.clone(), online) != Some(online) {
                 hub.log.event(Lvl::Info, "presence", json!({"id":host.id,"online":online}));

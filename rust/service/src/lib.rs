@@ -1,6 +1,7 @@
 //! rapp-service (spec §3): A side. Authenticates B, runs `rapp-host` workers, serves local IPC.
 
 mod activity;
+pub mod ai_usage;
 pub mod autolock;
 mod channel;
 mod cm;
@@ -55,6 +56,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 pub use data::{DataOpts, SyncStatus};
+pub use ai_usage::AiUsageOpts;
 pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use rapp_update::{Runner, SystemRunner};
@@ -179,6 +181,8 @@ pub struct Opts {
     pub own_ports: bool,
     /// None: no load sampling (`LoadOpts::system()` in the real service).
     pub load: Option<LoadOpts>,
+    /// None: no AI usage component (`AiUsageOpts::system()` in the real service).
+    pub ai_usage: Option<AiUsageOpts>,
     /// Resident mode (`--resident <system|user>`): Windows and macOS system mode; None on Linux,
     /// the macOS user mode and manual runs.
     pub resident: Option<Resident>,
@@ -350,6 +354,9 @@ impl Service {
         if let Some(l) = opts.load.clone() {
             list.push(Arc::new(load::component::LoadComponent(l)));
         }
+        if opts.ai_usage.is_some() {
+            list.push(Arc::new(ai_usage::AiUsageComponent));
+        }
         let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
         let state = State {
             tries: rapp_conn::Tries::new(),
@@ -394,6 +401,7 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
+            ai_usage: opts.ai_usage.clone().map(|o| Arc::new(ai_usage::Shared::new(o))),
             components,
             resident: opts.resident,
             prelogin: false,
@@ -551,6 +559,7 @@ impl Service {
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
             activity: Default::default(),
             load: None,
+            ai_usage: None,
             components,
             resident: opts.resident.or(Some(Resident::System)),
             prelogin: true,

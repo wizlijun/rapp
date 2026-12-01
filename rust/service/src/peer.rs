@@ -299,6 +299,15 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(op @ (Op::Components | Op::WatchComponents | Op::SetComponent { .. })) => {
             crate::components::serve::request(state, s, &peer, op).await
         }
+        Ok(
+            op @ (Op::AiUsage
+            | Op::WatchAiUsage
+            | Op::AiUsageTasks { .. }
+            | Op::AiUsageDaily { .. }
+            | Op::AiUsageRefresh
+            | Op::AiUsageLink { .. }
+            | Op::AiUsageClear),
+        ) => crate::ai_usage::serve::request(state, s, &peer, op).await,
         _ => reply_and_finish(&mut s, err("unknown op")).await,
     }
 }

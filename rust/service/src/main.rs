@@ -85,6 +85,7 @@ async fn main() {
         map_ports: rapp_service::MAP_PORTS,
         own_ports: !args.prelogin,
         load: if args.prelogin { None } else { Some(LoadOpts::system()) },
+        ai_usage: if args.prelogin { None } else { Some(rapp_service::AiUsageOpts::system()) },
         resident: args.resident,
         prelogin: args.prelogin,
         // The prelogin instance never updates itself: on macOS `rapp-daemon` does (Task 6).

@@ -95,6 +95,11 @@ async fn follow(hub: &Arc<Hub>, host: &Host, listed: &mut bool, path: &mut &'sta
         if is_on(&r, "load") {
             crate::load::switched_on(hub, host);
         }
+        if is_on(&r, "ai_usage") {
+            crate::ai_usage::switched_on(hub, host);
+        } else {
+            crate::ai_usage::switched_off(hub, &host.id).await;
+        }
         hub.emit(list_event(&host.id, &r), &None).await;
         r = check(read_json(&mut s).await?)?;
     }

@@ -4,6 +4,7 @@
 //! when it answers (`upgrade`).
 
 mod access;
+mod ai_usage;
 mod components;
 mod hosts;
 mod labels;
@@ -141,6 +142,8 @@ pub(crate) struct Hub {
     load: load::Watches,
     /// host id → its `watch_components`.
     components: terms::Watches,
+    /// host id → its `watch_ai_usage`, for devices whose AI usage component is on.
+    ai_usage: ai_usage::AiWatches,
     /// The network monitor's level and last event (`netmon`).
     net: netmon::NetState,
     /// Offline hosts a session waits for (`watch`).
@@ -263,6 +266,7 @@ where
         labels: Default::default(),
         load: Default::default(),
         components: Default::default(),
+        ai_usage: Default::default(),
         net: Default::default(),
         watches: Default::default(),
         ports: Default::default(),
@@ -516,6 +520,9 @@ impl Hub {
             }
             Some("load") => load::command(self, v).await?,
             Some(c @ ("components" | "set_component")) => components::command(self, c, v).await?,
+            Some(c @ ("ai_usage_tasks" | "ai_usage_daily" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear")) => {
+                ai_usage::command(self, c, v).await?
+            }
             Some(c @ ("terms" | "open_term" | "rename_term" | "end_term" | "reply_term" | "restore_terms" | "forget_terms")) => {
                 terms::command(self, c, v).await?
             }

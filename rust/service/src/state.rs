@@ -134,6 +134,8 @@ pub struct State {
     pub load: Option<Arc<crate::load::Load>>,
     /// The components (components spec): 系统资源 and the ones after it, each switched on or off on this device.
     pub components: crate::components::Components<State>,
+    /// What the AI usage component shares with its requests; None: there is none (pre-login, most tests).
+    pub ai_usage: Option<Arc<crate::ai_usage::Shared>>,
     /// Resident mode (`--resident system|user`, Windows and macOS system mode), omitted when unset.
     pub resident: Option<crate::supervise::Resident>,
     /// Pre-login desktop-only mode (`--prelogin`).

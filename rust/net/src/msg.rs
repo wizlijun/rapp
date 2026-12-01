@@ -138,6 +138,24 @@ pub enum Op {
     WatchComponents,
     /// Switch a component on or off and/or replace its settings (`config` whole, with the `rev` it was read at).
     /// Same rule as `NoLock`: a key-trusted device only.
+    /// AI usage (AI usage spec §15): the device's snapshot once (quota, today, this week and month).
+    AiUsage,
+    /// The snapshot, then again whenever it changes, until the stream closes.
+    WatchAiUsage,
+    /// The tasks active since `since` (unix seconds), until `until`. A key-trusted device only.
+    AiUsageTasks {
+        since: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+    },
+    /// The last `days` daily rows.
+    AiUsageDaily { days: u64 },
+    /// Read the files again now; the snapshot after.
+    AiUsageRefresh,
+    /// Link (`on`) or unlink a CLI's status bar to get its quota (`claude`, `agy`). A key-trusted device only.
+    AiUsageLink { provider: String, on: bool },
+    /// Drop the device's AI usage records. A key-trusted device only.
+    AiUsageClear,
     SetComponent {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -59,7 +59,11 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
     // Set by `watch_load`: from then on the connection carries the load stream.
     let mut watching = false;
     let mut watching_terms = false;
-    while piped.is_none() && !watching && !watching_terms {
+    // Set by `watch_components`: from then on the connection carries the component list.
+    let mut watching_components = false;
+    // Set by `watch_ai_usage`: from then on the connection carries the AI usage snapshots.
+    let mut watching_ai = false;
+    while piped.is_none() && !watching && !watching_terms && !watching_components && !watching_ai {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
@@ -109,7 +113,23 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
                     "emit" => emit_reply(&state.outbox, &cmd),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
+                    "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
                     "components" => crate::components::serve::list(state),
+                    "ai_usage_daily" | "ai_usage_tasks" if cmd["device"].is_string() => ai_usage_at(state, &cmd).await,
+                    "ai_usage" | "ai_usage_daily" | "ai_usage_tasks" | "ai_usage_refresh" | "ai_usage_link" | "ai_usage_clear" => {
+                        crate::ai_usage::serve::ipc(state, &cmd).await
+                    }
+                    "tokens_all" => tokens_all(state, &cmd).await,
+                    "watch_ai_usage" => {
+                        watching_ai = true;
+                        continue;
+                    }
+                    // `components::serve::follow` writes every line itself.
+                    "watch_components" => {
+                        watching_components = true;
+                        continue;
+                    }
+                    "set_component" if cmd["device"].is_string() => components_at(state, &cmd).await,
                     "set_component" => crate::components::serve::ipc_set(state, &cmd).await,
                     // `serve::follow` writes the first line itself.
                     "watch_load" => {
@@ -164,6 +184,14 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
     if watching_terms {
         let mut near = tokio::io::join(lines.into_inner(), w);
         return crate::term::follow_local(state, &mut near).await;
+    }
+    if watching_ai {
+        let mut near = tokio::io::join(lines.into_inner(), w);
+        return crate::ai_usage::serve::follow(state, &mut near).await;
+    }
+    if watching_components {
+        let mut near = tokio::io::join(lines.into_inner(), w);
+        return crate::components::serve::follow(state, &mut near).await;
     }
     if watching {
         let mut near = tokio::io::join(lines.into_inner(), w);
@@ -236,8 +264,8 @@ fn by(cmd: &Value) -> update::By {
 fn in_history(v: &Value) -> bool {
     let shown = match v["ev"].as_str() {
         Some("session_start" | "session_end" | "term_inputs" | "auth_fail" | "rejected" | "input_blocked" | "unlock" | "auto_lock" | "auto_lock_failed"
-            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused") => true,
-        Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components")),
+            | "no_lock_set" | "no_lock_refused" | "no_lock_hold_failed" | "component_set" | "component_refused" | "ai_usage_link" | "ai_usage_link_failed" | "ai_usage_clear" | "ai_usage_refused") => true,
+        Some("request") => v["result"] != "ok" && !matches!(v["op"].as_str(), Some("watch_terms" | "watch_labels" | "load" | "watch_load" | "components" | "watch_components" | "ai_usage" | "watch_ai_usage" | "ai_usage_daily" | "ai_usage_refresh")),
         _ => false,
     };
     shown && v["side"] != true
@@ -339,6 +367,155 @@ async fn hosts(state: &Arc<State>) -> Value {
 
 /// `load_all`: this device first, then each one in `hosts.json`, all asked at the same time. `devices` keeps
 /// only those whose id or name is one of them, in any case. A row has `load` (the reply without `ok`) or `error`.
+/// Which device `name` means (its ID or name, any case): this one, another known one (`(id, name)`), or none.
+enum Device {
+    Local,
+    Remote(String, String),
+    Unknown,
+}
+
+fn device_of(state: &State, name: &str) -> Device {
+    let name = name.to_lowercase();
+    {
+        let cfg = state.cfg.lock().unwrap();
+        if cfg.id.as_deref().is_some_and(|id| id.to_lowercase() == name) || cfg.name.to_lowercase() == name {
+            return Device::Local;
+        }
+    }
+    match crate::pipe::known_hosts(&state.home).into_iter().find(|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name) {
+        Some(h) => Device::Remote(h.id, h.name),
+        None => Device::Unknown,
+    }
+}
+
+/// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the
+/// other device's reply passed on (`old version`, `offline`, `unknown name` when it cannot be asked), with its
+/// `device` and `name`.
+async fn components_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let set = cmd["cmd"] == "set_component";
+    let name = cmd["device"].as_str().unwrap_or("");
+    let (mut r, id, dname) = match device_of(state, name) {
+        Device::Local => {
+            let (id, dname) = {
+                let cfg = state.cfg.lock().unwrap();
+                (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
+            };
+            let r = if set { crate::components::serve::ipc_set(state, cmd).await } else { crate::components::serve::list(state) };
+            (r, id, dname)
+        }
+        Device::Unknown => return err("unknown name"),
+        Device::Remote(id, dname) => {
+            let op = if set {
+                let Some(cid) = cmd["id"].as_str() else { return err("id required") };
+                let config = cmd.get("config").filter(|v| !v.is_null()).cloned();
+                if cmd["on"].as_bool().is_none() && config.is_none() {
+                    return err("on or config required");
+                }
+                rapp_net::msg::Op::SetComponent { id: cid.to_string(), on: cmd["on"].as_bool(), config, rev: cmd["rev"].as_u64() }
+            } else {
+                rapp_net::msg::Op::Components
+            };
+            let r = match tokio::time::timeout(HOSTS_WAIT, crate::pipe::request(state, &id, &op)).await {
+                Ok(Ok(r)) if r["error"] == "unknown op" => err("old version"),
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => err(e.as_str()),
+                Err(_) => err("offline"),
+            };
+            (r, id, dname)
+        }
+    };
+    r["device"] = json!(id);
+    r["name"] = json!(dname);
+    r
+}
+
+/// `ai_usage_tasks` / `ai_usage_daily` with `device` (`rapp tokens tasks|daily <设备>`): this device's answer or the
+/// other device's, with its `device` and `name`.
+async fn ai_usage_at(state: &Arc<State>, cmd: &Value) -> Value {
+    let name = cmd["device"].as_str().unwrap_or("");
+    let (mut r, id, dname) = match device_of(state, name) {
+        Device::Local => {
+            let (id, dname) = {
+                let cfg = state.cfg.lock().unwrap();
+                (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
+            };
+            (crate::ai_usage::serve::ipc(state, cmd).await, id, dname)
+        }
+        Device::Unknown => return err("unknown name"),
+        Device::Remote(id, dname) => {
+            let op = if cmd["cmd"] == "ai_usage_tasks" {
+                rapp_net::msg::Op::AiUsageTasks { since: cmd["since"].as_i64().unwrap_or(0), until: cmd["until"].as_i64() }
+            } else {
+                rapp_net::msg::Op::AiUsageDaily { days: cmd["days"].as_u64().unwrap_or(30) }
+            };
+            let r = match tokio::time::timeout(HOSTS_WAIT, crate::pipe::request(state, &id, &op)).await {
+                Ok(Ok(r)) if r["error"] == "unknown op" => err("old version"),
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => err(e.as_str()),
+                Err(_) => err("offline"),
+            };
+            (r, id, dname)
+        }
+    };
+    r["device"] = json!(id);
+    r["name"] = json!(dname);
+    r
+}
+
+/// `rapp tokens`: every device's AI usage snapshot (or why there is none), this one first. `devices` narrows it.
+async fn tokens_all(state: &Arc<State>, cmd: &Value) -> Value {
+    let wanted: Option<Vec<String>> = cmd["devices"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_lowercase).collect());
+    let keep = |id: &str, name: &str| wanted.as_ref().is_none_or(|w| w.iter().any(|x| *x == id.to_lowercase() || *x == name.to_lowercase()));
+    let refresh = cmd["refresh"] == true;
+    let row = |id: &str, name: &str, r: Value| {
+        let mut v = json!({"id": id, "name": name});
+        if r["ok"] == true {
+            let mut r = r;
+            if let Some(o) = r.as_object_mut() {
+                o.remove("ok");
+            }
+            v["ai_usage"] = r;
+        } else {
+            v["error"] = r["error"].clone();
+        }
+        v
+    };
+    let (id, name) = {
+        let cfg = state.cfg.lock().unwrap();
+        (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
+    };
+    let mut devices = Vec::new();
+    if keep(&id, &name) {
+        let r = if refresh { crate::ai_usage::serve::refresh(state).await } else { crate::ai_usage::serve::reply(state) };
+        let mut v = row(&id, &name, r);
+        v["local"] = json!(true);
+        devices.push(v);
+    }
+    let op = if refresh { rapp_net::msg::Op::AiUsageRefresh } else { rapp_net::msg::Op::AiUsage };
+    let asks: Vec<_> = crate::pipe::known_hosts(&state.home)
+        .into_iter()
+        .filter(|h| keep(&h.id, &h.name))
+        .map(|h| {
+            let (state, op) = (state.clone(), op.clone());
+            tokio::spawn(async move {
+                let r = match tokio::time::timeout(HOSTS_WAIT, crate::pipe::request(&state, &h.id, &op)).await {
+                    Ok(Ok(r)) if r["error"] == "unknown op" => err("old version"),
+                    Ok(Ok(r)) => r,
+                    Ok(Err(e)) => err(e.as_str()),
+                    Err(_) => err("offline"),
+                };
+                (h.id, h.name, r)
+            })
+        })
+        .collect();
+    for a in asks {
+        if let Ok((id, name, r)) = a.await {
+            devices.push(row(&id, &name, r));
+        }
+    }
+    ok(json!({"devices": devices}))
+}
+
 async fn load_all(state: &Arc<State>, cmd: &Value) -> Value {
     let wanted: Option<Vec<String>> = cmd["devices"]
         .as_array()

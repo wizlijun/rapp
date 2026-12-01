@@ -59,6 +59,7 @@ async fn service_with_load(load: Option<rapp_service::LoadOpts>) -> TestService 
         map_ports: TEST_PORTS,
         own_ports: true,
         load,
+        ai_usage: None,
         resident: None,
         prelogin: false,
     })

@@ -39,7 +39,12 @@
 - `cli`：`switched_off_row`。`hub`：`end_tests`、`components::tests`。
 - 现有 device-load 的测试全部照过（组件默认开）。
 
-## 留给第二阶段（界面和 CLI）
+## 第二阶段（已做，2026-12-01）
+
+- 界面：`gui/lib/components_model.dart`、`gui/lib/ui/components_page.dart`（每台设备的「<设备名> 的组件」页、全局设置「组件」、设置钩子 `componentSettingsPages`），全景设备列标题旁「⋯ → 组件…」，手机「设置 → 组件」，「需要你」里「组件设置读不出来，已按默认运行」。本机走 IPC `watch_components`（新加），系统资源关掉时本机的余力行跟着收掉，再打开时重新开 `watch_load`。
+- 命令行：`rapp components [设备] [--json]`、`on|off`、`set`；IPC 的 `components` / `set_component` 带 `device` 时由本机服务转给那台设备。
+
+## 原先留给第二阶段的清单
 
 - 组件设置页（设备菜单「组件…」、全局设置「组件」）：开关、离线灰掉、`error` 显示原因和「重试」、「正在开启…」。
 - 设备列按组件顺序放卡片，关着的不占位置；旧设备（hub 发 `unsupported`）当作只有系统资源。

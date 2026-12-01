@@ -2619,5 +2619,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 ## 服务端组件（规格 `docs/superpowers/specs/2026-12-01-rapp-service-components-design.md`，计划 `docs/superpowers/plans/2026-12-01-rapp-service-components.md`，分支 `feat/service-components`）
 - [x] ① 注册表、`components.json`、`components` / `watch_components` / `set_component`、系统资源迁成组件（默认开，行为不变）、hub 的组件流和 `component_off`、`rapp load` 写「未开启」
-- [ ] ② 组件设置页（设备菜单、全局设置）、设备列按组件排卡片、「需要你」提示 `components.json` 读不出、`rapp components` 命令
-- [ ] ③ AI 用量组件（规格 `2026-12-01-rapp-device-tokens-design.md`，单独写计划）；同时做 `user` 运行身份走用户会话 worker（§7）和组件数据目录 / 清除数据
+- [x] ② 组件设置页（设备菜单「⋯ → 组件…」、全局设置「组件」、手机「设置 → 组件」）、「需要你」提示 `components.json` 读不出、`rapp components` 命令
+- [x] ③ AI 用量组件（计划 `docs/superpowers/plans/2026-12-01-rapp-device-tokens.md`）：服务组件、hub 流、`rapp tokens` / `rapp statusline`、设备列卡片、明细、设置页、「需要你」
+    - [ ] 待实机：在 Claude Code 里点「接入」，确认状态栏照常显示、额度出现在卡片上；还原后 `~/.claude/settings.json` 逐字节一致
+    - [ ] 待实机：agy 接入后看一次 `~/.config/rapp/statusline/agy.json` 的真实字段，收紧 `quota::agy_windows`
+    - [ ] Windows 系统服务模式下 AI 用量要在用户会话的 worker 里跑（组件规格 §7）；现在这种情况组件显示「部分可用」并写明原因
+    - [ ] 发版前再核一次 OpenAI 价格（`ai_usage/price.rs`，gpt-5.3-codex / gpt-5.2 / gpt-5.5）

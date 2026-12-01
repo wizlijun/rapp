@@ -74,6 +74,11 @@ Windows supports both hosting and controlling (full desktop and single-app shari
 - `rapp load [设备…] [--top] [--json]`: each device's headroom (余力, 0-100), CPU, GPU, free memory, heat, tightest disk and warnings; offline devices say 不在线, old ones 版本太旧，不支持.
 - `rapp load pick [--json]`: the online device that can run terminals, has no 危险 warning and the highest headroom (ties go to the lower CPU use). Exit 4 and `no_device` when none fits; exit 3 when the local service is not running.
 - `--json` fields: `rapp load` prints `{ok, devices:[{id, name, local?, load:{at, headroom, tightest, term, items, disks, warnings}} | {id, name, error}]}`; `rapp load pick` prints `{ok, id, name, headroom, tightest, reason}`. `error` is `offline`, `old version` or `no data`.
+- `rapp load` says 未开启 (`error: "component_off"`) for a device whose 系统资源 is switched off; `rapp load pick` skips it.
+- `rapp components [device] [--json]`: a device's components (系统资源, AI 用量) with their switch and status. `rapp components on|off <component> [device]` switches one; `rapp components set <component> <json> [device]` replaces its settings. Exit 3: local service not running; exit 5: device too old, or no such component.
+- `rapp tokens [device…] [--refresh] [--json]`: each device's AI subscriptions — how much of each quota window is used and when it resets (one line per account, even when several devices share it) — and today's tasks, busy time, work time, tokens and cost. Devices with AI 用量 off say 未开启 AI 用量.
+- `rapp tokens tasks [device] [--today|--week|--days N]` and `rapp tokens daily [device] [--days N]`: the work sheet per task and per day. Other devices' tasks are shown only to a device that logged in with the key.
+- `rapp tokens pick [--json]`: the subscription with the most quota left, on an online device that can run terminals and is not in 危险; `{ok, device, name, provider, left_pct, resets_at, reason}`. Exit 4 and `no_device` when none fits.
 
 ## Build
 

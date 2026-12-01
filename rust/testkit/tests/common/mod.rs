@@ -101,6 +101,7 @@ pub async fn start_service_opts(home: &Path, bins: &Path, idle: Duration, map_po
         map_ports,
         own_ports,
         load: Some(fake_load()),
+        ai_usage: None,
         resident: None,
         prelogin: false,
     })
@@ -133,6 +134,7 @@ pub async fn start_service_with(
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(fake_load()),
+        ai_usage: None,
         resident: None,
         prelogin: false,
     })
@@ -167,6 +169,7 @@ pub async fn service_for_autolock() -> TestService {
         map_ports: (0, 0),
         own_ports: true,
         load: Some(fake_load()),
+        ai_usage: None,
         resident: if cfg!(windows) { Some(rapp_service::Resident::System) } else { None },
         prelogin: false,
     })
@@ -741,6 +744,7 @@ pub async fn service_on_relay_with(
         map_ports: TEST_PORTS,
         own_ports: true,
         load: Some(fake_load()),
+        ai_usage: None,
         resident: None,
         prelogin: false,
     };

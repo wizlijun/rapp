@@ -41,6 +41,13 @@ pub async fn shares_of(state: &State, name: &str) -> Result<Value, PipeErr> {
     Ok(reply["shares"].clone())
 }
 
+/// `op` to the device `name` means, and its reply as it is (`ok` or not): a refusal may carry more than its error
+/// (`set_component`'s `stale` brings the newest item).
+pub async fn request(state: &State, name: &str, op: &Op) -> Result<Value, PipeErr> {
+    let (_, reply, _, _) = ask(state, name, op).await?;
+    Ok(reply)
+}
+
 /// The load of the device `name` means: its `load` reply (`top` passed on). A device that does not know the
 /// request is `Old`; any other refusal (`no data`, …) is `Refused`.
 pub async fn load_of(state: &State, name: &str, top: bool) -> Result<Value, PipeErr> {
