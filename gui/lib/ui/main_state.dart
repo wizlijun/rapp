@@ -1336,6 +1336,15 @@ class MainState extends ChangeNotifier {
   /// terminal opened through rapp runs here ([terms]); both always false on iPad/Duo, which have no local service.
   bool localColumnOpen({required bool inbound, bool terms = false}) => localColumnPick ?? (inbound || terms);
 
+  /// 全景: remote device [id] is folded to a strip (kept in gui.json across runs).
+  bool deviceFolded(String id) => prefs.foldedDevices.contains(id);
+
+  /// Folds remote device [id]'s column on 全景 to a strip, or opens it again; saved at once.
+  void foldDevice(String id, bool fold) {
+    final changed = fold ? prefs.foldedDevices.add(id) : prefs.foldedDevices.remove(id);
+    if (changed) _save();
+  }
+
   void openLocalColumn(bool open) {
     if (localColumnPick == open) return;
     localColumnPick = open;
@@ -1364,6 +1373,15 @@ class MainState extends ChangeNotifier {
     logs = false;
     if (overview) _blur();
     notifyListeners();
+  }
+
+  /// The stage comes to the front: 全景, 日志 and the side panel give way. Every pick that changes what the stage
+  /// shows (a session, a project, a layout) goes through here, or it lands behind 全景 and looks like it did nothing.
+  /// No notify.
+  void _showStage() {
+    panel = null;
+    overview = false;
+    logs = false;
   }
 
   /// How many windows (tabs) [key]'s session has; 0 for an unknown or unstarted one.
@@ -2202,9 +2220,7 @@ class MainState extends ChangeNotifier {
 
   void select(String key) {
     _route(key);
-    panel = null;
-    overview = false;
-    logs = false;
+    _showStage();
     notifyListeners();
   }
 
@@ -4367,9 +4383,7 @@ class MainState extends ChangeNotifier {
         }
         if (select) {
           _route(key);
-          panel = null;
-          overview = false;
-          logs = false;
+          _showStage();
         }
         hint = '已切到 $appName';
         notifyListeners();
@@ -4393,9 +4407,7 @@ class MainState extends ChangeNotifier {
     final before = currentKey;
     if (select) {
       _route(key);
-      panel = null;
-      overview = false;
-      logs = false;
+      _showStage();
     }
     notifyListeners();
     try {
@@ -4594,9 +4606,7 @@ class MainState extends ChangeNotifier {
     final r = _records[key];
     if (select) {
       _route(key);
-      panel = null;
-      overview = false;
-      logs = false;
+      _showStage();
     }
     if (r == null) {
       final fresh = SessionRecord(id, app, appName, '');
@@ -5842,8 +5852,10 @@ class MainState extends ChangeNotifier {
   /// Writes the layout saves still waiting (quit: before the process ends).
   Future<void> flushLayout() => _layout.flush();
 
+  /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded.
   void loadLayout(String id) {
     if (!_layout.load(id)) return;
+    _showStage();
     // A detached member stays detached: its cell shows the placeholder (Review Focus 5).
     currentKey = _layout.focusKey;
     final keys = _layout.keys;
@@ -5853,13 +5865,19 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 「不用布局」: back to the single stage on what is current.
+  /// 「不用布局」: back to the single stage on what is current, shown (from 全景 too).
   void unloadLayout() {
     if (_layout.loaded == null) return;
+    _unload();
+    _showStage();
+    notifyListeners();
+  }
+
+  /// No layout on the stage any more. No notify.
+  void _unload() {
     _layout.unload();
     _cellsToOpen.clear();
     _cellSizes.clear();
-    notifyListeners();
   }
 
   /// A new layout from [p], loaded; what is on the stage goes into cell 1 (§6.8). Returns its id.
@@ -5901,7 +5919,8 @@ class MainState extends ChangeNotifier {
   /// 「删除」: layout [id] is gone, here and (through `gone`) from every synced copy; when it was loaded, the stage
   /// is the single one again. Its sessions stay open.
   void deleteLayout(String id) {
-    if (_layout.loaded?.id == id) unloadLayout();
+    // Deleting from 全景 stays on 全景: only the stage under it changes.
+    if (_layout.loaded?.id == id) _unload();
     if (!_layout.delete(id)) return;
     notifyListeners();
   }
@@ -6171,9 +6190,7 @@ class MainState extends ChangeNotifier {
     // A loaded layout keeps its cells and focus: only the list and its filter change (D3).
     final inLayout = _layout.loaded != null;
     if (!inLayout) currentKey = resumeKey(p, pos.last, (k) => entryFor(k) != null);
-    panel = null;
-    overview = false;
-    logs = false;
+    _showStage();
     if (back) {
       final leftAt = pos.leftAt;
       var needs = 0, disconnected = 0;
@@ -6217,9 +6234,7 @@ class MainState extends ChangeNotifier {
     grouping = Grouping.project;
     final keys = freeZoneKeys;
     if (_layout.loaded == null && !keys.contains(currentKey)) currentKey = keys.firstOrNull;
-    panel = null;
-    overview = false;
-    logs = false;
+    _showStage();
     notifyListeners();
   }
 
@@ -6263,9 +6278,7 @@ class MainState extends ChangeNotifier {
     if (first != null) {
       // A loaded layout keeps its cells and focus (D3).
       if (_layout.loaded == null) currentKey = first;
-      panel = null;
-      overview = false;
-      logs = false;
+      _showStage();
     }
     notifyListeners();
   }

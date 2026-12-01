@@ -302,6 +302,7 @@ static NSColor *ComposerColor(NSNumber *argb) {
 }
 - (void)viewWillMoveToWindow:(NSWindow *)window {
     if(!window){
+        [self handBackKeys]; // removed while it held the keys: AppKit would leave them with the window
         [self.bridge releaseLease];
         // Closing a panel preserves the visible composition in its draft and drains queued reads.
         [self.text unmarkText];
@@ -409,7 +410,7 @@ static NSColor *ComposerColor(NSNumber *argb) {
     if([method isEqual:@"unfocus"]){
         if(self.pendingFocus){self.pendingFocus(nil);self.pendingFocus=nil;}
         [self.bridge releaseLease];
-        if(self.window.firstResponder==self.text)[self.window makeFirstResponder:nil];reply(nil);return;
+        [self handBackKeys];reply(nil);return;
     }
     // All text operations, including read, stay FIFO behind an outstanding composition.
     __weak RappComposerView *weak=self;
@@ -491,7 +492,19 @@ static NSColor *ComposerColor(NSNumber *argb) {
 - (void)close {
     if(self.pendingFocus){self.pendingFocus(nil);self.pendingFocus=nil;}
     [self.bridge releaseLease];[self.text unmarkText];[self drain];self.closed=YES;
-    if(self.window.firstResponder==self.text)[self.window makeFirstResponder:nil];
+    [self handBackKeys];
+}
+/// The keys go back to the Flutter view hosting this editor, as a click on it would. A nil first responder left the
+/// window itself holding them: a terminal (a Flutter widget) then typed into nothing after a send hid the panel,
+/// until it was clicked.
+- (void)handBackKeys {
+    NSWindow *w=self.window;if(!w || w.firstResponder!=self.text)return;
+    Class controller=NSClassFromString(@"FlutterViewController");
+    NSView *host=nil;
+    for(NSView *v=self.superview;v && controller;v=v.superview)
+        if([v.nextResponder isKindOfClass:controller]){host=v;break;}
+    if(!host && controller && [w.contentViewController isKindOfClass:controller])host=w.contentViewController.view;
+    if(!host || ![w makeFirstResponder:host])[w makeFirstResponder:nil];
 }
 - (void)dealloc {[NSNotificationCenter.defaultCenter removeObserver:self];}
 @end

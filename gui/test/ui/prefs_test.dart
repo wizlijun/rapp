@@ -240,6 +240,16 @@ void main() {
     expect(d.voiceHotkey, VoiceHotkey.standard);
     expect(d.voiceLanguageHintShown, isFalse);
   });
+  test('folded_devices round-trips and drops non-strings', () {
+    final p = UiPrefs()..foldedDevices.addAll({'m2', 'm1'});
+    p.save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"folded_devices":["m1","m2"]'));
+    expect(UiPrefs.load(tmp.path).foldedDevices, {'m1', 'm2'});
+    File('${tmp.path}/gui.json').writeAsStringSync('{"folded_devices":["a",3,null]}');
+    expect(UiPrefs.load(tmp.path).foldedDevices, {'a'});
+    expect(UiPrefs().foldedDevices, isEmpty);
+  });
+
   test('snooze_survives_restart: load_snooze round-trips and drops bad values', () {
     final p = UiPrefs()..loadSnooze['111\ndisk:/'] = '1764103600000 warn';
     p.save(tmp.path);
