@@ -26,6 +26,9 @@ Map<String, dynamic>? decodeLine(String line) {
   }
 }
 
+/// [HubClient.lastError] when [HubClient.restart] could not start the next hub; the reason is in the thrown error.
+const hubRestartFailed = 'rapp-hub did not start again';
+
 /// Line-oriented pipe to the hub; a fake replaces it in tests.
 abstract class HubTransport {
   Stream<String> get lines;
@@ -709,7 +712,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Ends the running hub, then goes on with the one [start] starts (a new run, e.g. under a new device id). The
   /// in-app hub has one slot, so [start] is called only once the old hub has ended. Whatever the old hub held
   /// (sessions, links, open requests) is gone; the lists wait for the new hub's events. When [start] throws, the
-  /// hub is down ([alive] false, [lastError] says why) and the error is thrown on.
+  /// hub is down ([alive] false, [lastError] is [hubRestartFailed]) and the error, with the reason, is thrown on.
   Future<void> restart(FutureOr<HubTransport> Function() start) async {
     final old = _t;
     await _sub.cancel();
@@ -727,7 +730,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       next = await start();
     } catch (e) {
-      lastError = 'rapp-hub did not start again: $e';
+      lastError = hubRestartFailed;
       notifyListeners();
       rethrow;
     }

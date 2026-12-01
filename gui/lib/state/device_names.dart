@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../data_dir.dart' show isValidDeviceId;
 import 'state_link.dart';
 
 class DeviceNames extends ChangeNotifier {
@@ -91,7 +92,6 @@ class DeviceNames extends ChangeNotifier {
       c == 0x205f ||
       c == 0x3000;
 
-  static bool _validId(String id) => RegExp(r'^[1-9][0-9]{8}$').hasMatch(id);
 
   void _load() {
     try {
@@ -235,7 +235,7 @@ class DeviceNames extends ChangeNotifier {
   }
 
   (String, ({String name, int at}))? _entry(Object? id, Object? doc) {
-    if (id is! String || !_validId(id) || doc is! Map) return null;
+    if (id is! String || !isValidDeviceId(id) || doc is! Map) return null;
     final n = doc['name'];
     final at = doc['at'];
     if (n is! String || at is! int) return null;
@@ -248,7 +248,7 @@ class DeviceNames extends ChangeNotifier {
   Future<bool> putName(String id, String name) async {
     final link = _link;
     final n = clean(name);
-    if (link == null || n == null || !_validId(id)) return false;
+    if (link == null || n == null || !isValidDeviceId(id)) return false;
     final at = _clock().millisecondsSinceEpoch;
     try {
       await link.putDeviceName(id, name: n, at: at);

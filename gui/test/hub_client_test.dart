@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
+import 'package:rapp/ui/lifecycle.dart' show disconnectWord;
 
 import 'fakes.dart';
 
@@ -89,7 +90,8 @@ void main() {
       await open;
       expect(slot.started.single.closed, isTrue);
       expect(hub.alive, isFalse);
-      expect(hub.lastError, contains('hub 的参数不对'));
+      expect(hub.lastError, isNotNull);
+      expect(disconnectWord(hub.lastError), 'rapp-hub 没能重启，重新打开 app 试试', reason: 'shown in the UI\'s words');
       expect(told, greaterThan(0));
       hub.netChanged(); // goes nowhere: neither to the closed hub nor as an error
       expect(slot.started.single.sent.where((m) => m['cmd'] == 'net_changed'), isEmpty);

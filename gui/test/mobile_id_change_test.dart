@@ -106,7 +106,8 @@ void main() {
     await pumpEventQueue();
     expect(starts.length, 1);
     expect(hub.alive, isFalse);
-    expect(hub.lastError, contains('hub 的参数不对'));
+    expect(hub.lastError, isNotNull);
+    expect(logs.last, contains('hub 的参数不对'), reason: 'the reason goes to the log');
     expect(logs.last, contains('换设备 id'));
     // Done: the next word is heard.
     slot.fail = null;

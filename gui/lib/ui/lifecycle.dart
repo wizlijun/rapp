@@ -10,6 +10,7 @@ import 'term_status.dart';
 /// Hub messages the user can meet in the hint, in plain words.
 const hubWords = {
   'rapp-hub exited': 'rapp-hub 已退出',
+  hubRestartFailed: 'rapp-hub 没能重启，重新打开 app 试试',
   'unknown sid': '这个会话已经结束了',
 };
 
