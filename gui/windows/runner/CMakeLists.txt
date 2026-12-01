@@ -9,8 +9,10 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "desktop_channel.cpp"
   "flutter_window.cpp"
+  "local_ime_channel.cpp"
   "main.cpp"
   "single_instance.cpp"
+  "sumi_candidates_channel.cpp"
   "system_channel.cpp"
   "unlock_channel.cpp"
   "utils.cpp"
@@ -40,6 +42,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE
   "advapi32.lib"
   "dwmapi.lib"
+  "imm32.lib"
   "ole32.lib"
   "shell32.lib"
   "windowscodecs.lib"

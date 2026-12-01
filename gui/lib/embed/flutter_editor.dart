@@ -367,7 +367,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
         ),
       ),
     );
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+    if (!kIsWeb && (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows)) {
       return LinuxCandidatesSurface(
         key: ObjectKey(this),
         focus: _focus,
@@ -417,7 +417,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
 
   Widget _contextMenu(BuildContext context, EditableTextState editable) {
     final items = editable.contextMenuButtonItems;
-    if (defaultTargetPlatform == TargetPlatform.linux) {
+    if (defaultTargetPlatform == TargetPlatform.linux || defaultTargetPlatform == TargetPlatform.windows) {
       final paste = ContextMenuButtonItem(
         type: ContextMenuButtonType.paste,
         onPressed: () {
