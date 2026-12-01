@@ -25,12 +25,40 @@ export function selectDownloads(releases) {
   }));
 }
 
-export function detectOS(ua, platform = '') {
+export function detectOS(ua, platform = '', hints = {}) {
   const text = `${ua} ${platform}`;
-  if (/Android|iPhone|iPad|iPod/i.test(text)) return null;
-  if (/Mac/i.test(text)) return 'macos';
-  if (/Windows|Win32/i.test(text)) return 'windows';
-  if (/Linux/i.test(text) && !/aarch64|armv|arm64/i.test(text)) return 'linux';
+  const arch = String(hints?.architecture ?? '').toLowerCase();
+  const renderer = String(hints?.renderer ?? '');
+  const touchPoints = Number(hints?.maxTouchPoints ?? 0);
+
+  if (/iPhone|iPad|iPod/i.test(text)) return null;
+  if (/Macintosh/i.test(text) && touchPoints > 1) return null;
+
+  if (/Android/i.test(text)) {
+    if (arch === 'x86' || (/\bx86(_64)?\b|i[3-6]86/i.test(text) && !/arm|aarch64/i.test(text))) return null;
+    return 'android';
+  }
+
+  if (/Mac/i.test(text)) {
+    if (arch === 'x86' || arch === 'x86_64') return 'macosIntel';
+    if (arch === 'arm' || arch === 'arm64') return 'macos';
+    if (/apple\s*(m\d|gpu)/i.test(renderer)) return 'macos';
+    if (/\b(intel|amd|radeon|ati|nvidia|geforce)\b/i.test(renderer)) return 'macosIntel';
+    return 'macos';
+  }
+
+  if (/Windows|Win32/i.test(text)) {
+    if (arch === 'arm' || arch === 'arm64' || (/\barm64\b/i.test(text) && !/\b(x64|win64|wow64|x86_64)\b/i.test(text))) {
+      return null;
+    }
+    return 'windows';
+  }
+
+  if (/Linux/i.test(text)) {
+    if (arch === 'arm' || arch === 'arm64' || /aarch64|armv|arm64/i.test(text)) return null;
+    return 'linux';
+  }
+
   return null;
 }
 

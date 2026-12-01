@@ -100,11 +100,32 @@ test('uses the real asset URL and refuses a foreign download origin', () => {
   assert.equal(selectDownloads([foreign]).macos, null);
 });
 
-test('desktop OS selection excludes phones, tablets and unsupported Linux ARM', () => {
-  assert.equal(detectOS('Mozilla Macintosh Intel Mac OS X'), 'macos');
-  assert.equal(detectOS('X11; Linux x86_64'), 'linux');
+test('OS and CPU architecture detection picks Apple silicon vs Intel Mac, Android, Windows and Linux', () => {
+  const macUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+  // High-entropy Client Hints (Chrome/Edge/Brave)
+  assert.equal(detectOS(macUA, 'macOS', { architecture: 'x86' }), 'macosIntel');
+  assert.equal(detectOS(macUA, 'macOS', { architecture: 'arm' }), 'macos');
+  // WebGL GPU renderer fallback (Safari / Firefox)
+  assert.equal(detectOS(macUA, 'MacIntel', { renderer: 'Intel(R) Iris(TM) Plus Graphics 655' }), 'macosIntel');
+  assert.equal(detectOS(macUA, 'MacIntel', { renderer: 'AMD Radeon Pro 5500M OpenGL Engine' }), 'macosIntel');
+  assert.equal(detectOS(macUA, 'MacIntel', { renderer: 'Apple GPU' }), 'macos');
+  assert.equal(detectOS(macUA, 'MacIntel', { renderer: 'Apple M4 Max' }), 'macos');
+  // No architecture or GPU hints falls back to Apple silicon
+  assert.equal(detectOS(macUA), 'macos');
+  // iPadOS reporting desktop Mac UA with touch points, plus iPhone
+  assert.equal(detectOS(macUA, 'MacIntel', { maxTouchPoints: 5 }), null);
+  assert.equal(detectOS('iPhone'), null);
+  assert.equal(detectOS('iPad'), null);
+  // Android arm64 supported; x86 Android excluded
+  assert.equal(detectOS('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36'), 'android');
+  assert.equal(detectOS('Mozilla/5.0 (Linux; Android 14; x86_64) AppleWebKit/537.36'), null);
+  assert.equal(detectOS('Mozilla/5.0 (Linux; Android 14)', 'Android', { architecture: 'x86' }), null);
+  // Windows x64 vs ARM64
   assert.equal(detectOS('Windows NT 10.0; Win64; x64'), 'windows');
-  for (const ua of ['Linux aarch64', 'Linux armv7l', 'Android Linux', 'iPad', 'iPhone']) assert.equal(detectOS(ua), null);
+  assert.equal(detectOS('Windows NT 10.0; Win64; x64', 'Windows', { architecture: 'arm' }), null);
+  // Linux x86_64 vs ARM
+  assert.equal(detectOS('X11; Linux x86_64'), 'linux');
+  for (const ua of ['Linux aarch64', 'Linux armv7l']) assert.equal(detectOS(ua), null);
 });
 
 test('follows GitHub pagination so packages in older releases are found', async () => {
