@@ -16,6 +16,7 @@ import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
+import 'mobile_id_change.dart';
 import 'paths.dart';
 import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
@@ -103,31 +104,10 @@ Future<void> mainMobile({
 
   // The relay said this id is taken (the hub never writes service.json): take a new one, then start the hub over so
   // it registers it. The first note in id-changed.json is for the GUI to show. Past the cap the error stays.
-  var changingId = false;
-  hubClient?.onIdTaken = (old) {
-    if (changingId) return;
-    changingId = true;
-    unawaited(() async {
-      try {
-        final id = regenerateDeviceId(data.localDir, old);
-        if (id == null) {
-          log('设备 id $old 被占用，已换过 $maxIdChanges 次，不再换');
-          return;
-        }
-        names.selfId = id;
-        // The name the person gave it since start, if any: a rename while running is in service.json.
-        final now = savedDeviceName(data.localDir) ?? name;
-        ensureDeviceId(root, name: now, os: os); // devices/<id>/device.json for the new id
-        log('设备 id $old 被占用，换成 $id');
-        unawaited(names.putOwn()); // the center hears the name under the new id now, not at the next connect
-        await hubClient!.restart(hub(data, root, now));
-      } catch (e) {
-        log('换设备 id: $e');
-      } finally {
-        changingId = false;
-      }
-    }());
-  };
+  if (hubClient case final h?) {
+    h.onIdTaken = onIdTaken(
+        data: data, os: os, name: name, names: names, hub: h, start: (n) => hub(data, root, n), log: log);
+  }
 
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.

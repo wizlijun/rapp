@@ -54,7 +54,7 @@ void main() {
 
     test('restart moves to a new transport and drops the old one', () async {
       final t2 = FakeTransport();
-      await hub.restart(t2);
+      await hub.restart(() => t2);
       expect(t.closed, isTrue);
       expect(hub.alive, isTrue);
       t.emit({'event': 'id_taken', 'id': '1'}); // the old one is not listened to
@@ -63,6 +63,42 @@ void main() {
       expect(hub.meFp, 'fp');
       hub.netChanged();
       expect(t2.sent.last['cmd'], 'net_changed');
+    });
+
+    test('restart under the one hub slot: the old hub ends before the new one starts', () async {
+      final slot = FakeHubSlot();
+      final hub = HubClient(slot.start());
+      await hub.restart(slot.start);
+      expect(slot.started.length, 2);
+      expect(slot.started.first.closed, isTrue);
+      expect(hub.alive, isTrue);
+      expect(hub.lastError, isNull);
+      hub.netChanged();
+      expect(slot.started.last.sent.last['cmd'], 'net_changed');
+      expect(slot.started.first.sent, isEmpty);
+    });
+
+    test('a restart whose start fails leaves the hub down and says why', () async {
+      final slot = FakeHubSlot();
+      final hub = HubClient(slot.start());
+      var told = 0;
+      hub.addListener(() => told++);
+      final open = expectLater(hub.setName('客厅'), throwsA(isA<HubException>()), reason: 'the open request is let go');
+      slot.fail = HubException('hub 的参数不对');
+      await expectLater(hub.restart(slot.start), throwsA(isA<HubException>()));
+      await open;
+      expect(slot.started.single.closed, isTrue);
+      expect(hub.alive, isFalse);
+      expect(hub.lastError, contains('hub 的参数不对'));
+      expect(told, greaterThan(0));
+      hub.netChanged(); // goes nowhere: neither to the closed hub nor as an error
+      expect(slot.started.single.sent.where((m) => m['cmd'] == 'net_changed'), isEmpty);
+      await expectLater(hub.setName('x'), throwsA(isA<HubException>()));
+      // A later restart that starts works.
+      slot.fail = null;
+      await hub.restart(slot.start);
+      expect(hub.alive, isTrue);
+      expect(hub.lastError, isNull);
     });
 
     test('open with embed sends the flag and keeps port and token', () async {

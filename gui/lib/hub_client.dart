@@ -706,16 +706,15 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     await _t.close();
   }
 
-  /// Ends the running hub and goes on with [next] (a new run, e.g. under a new device id). Whatever the old hub
-  /// held (sessions, links, open requests) is gone; the lists wait for the new hub's events.
-  Future<void> restart(HubTransport next) async {
+  /// Ends the running hub, then goes on with the one [start] starts (a new run, e.g. under a new device id). The
+  /// in-app hub has one slot, so [start] is called only once the old hub has ended. Whatever the old hub held
+  /// (sessions, links, open requests) is gone; the lists wait for the new hub's events. When [start] throws, the
+  /// hub is down ([alive] false, [lastError] says why) and the error is thrown on.
+  Future<void> restart(FutureOr<HubTransport> Function() start) async {
     final old = _t;
     await _sub.cancel();
-    _t = next;
-    _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    alive = false; // nothing more goes to the old hub while it ends
     _forget('rapp-hub restarted');
-    alive = true;
-    lastError = null;
     hostsKnown = false;
     hosts = const [];
     portMaps = const [];
@@ -724,6 +723,19 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     try {
       await old.close();
     } catch (_) {}
+    final HubTransport next;
+    try {
+      next = await start();
+    } catch (e) {
+      lastError = 'rapp-hub did not start again: $e';
+      notifyListeners();
+      rethrow;
+    }
+    _t = next;
+    _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    alive = true;
+    lastError = null;
+    notifyListeners();
   }
 
   @override
