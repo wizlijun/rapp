@@ -75,6 +75,27 @@ write_manifest() {
 JSON
 }
 
+# add_manifest_asset <file> <platform> <url> <sha256> <size>: add or replace one asset entry in an existing
+# latest.json (e.g. adding macos-x86_64 alongside macos-arm64 and android-arm64).
+add_manifest_asset() {
+    local file=$1 platform=$2 url=$3 sha=$4 size=$5
+    if [ -z "$platform" ] || [ -z "$url" ] || [ -z "$sha" ] || [ -z "$size" ]; then
+        echo "add_manifest_asset: 平台、地址、哈希、大小都要给" >&2
+        return 1
+    fi
+    python3 - "$file" "$platform" "$url" "$sha" "$size" <<'PY'
+import json, sys
+path, platform, url, sha, size = sys.argv[1:]
+with open(path, "r", encoding="utf-8") as f:
+    doc = json.load(f)
+assets = doc.setdefault("assets", {})
+assets[platform] = {"url": url, "sha256": sha, "size": int(size)}
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(doc, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PY
+}
+
 # apk_asset_check <apk> <version>: the file exists, is not empty, and is named
 # rapp-<version>-android-arm64.apk.
 apk_asset_check() {

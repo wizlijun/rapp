@@ -18,7 +18,12 @@ pub use fetch::{download, fetch_manifest, fetch_manifest_for, free_bytes, part_p
 pub use runner::{Out, Runner, SystemRunner};
 
 pub const BUNDLE_ID: &str = "com.rapp.rapp";
-pub const MACOS_PLATFORM: &str = "macos-arm64";
+pub const MACOS_ARM64_PLATFORM: &str = "macos-arm64";
+pub const MACOS_X86_64_PLATFORM: &str = "macos-x86_64";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub const MACOS_PLATFORM: &str = MACOS_X86_64_PLATFORM;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+pub const MACOS_PLATFORM: &str = MACOS_ARM64_PLATFORM;
 pub const WINDOWS_PLATFORM: &str = "windows-x64";
 pub const WINDOWS_URL: &str = "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json";
 
@@ -333,7 +338,18 @@ mod tests {
             r#"{{"version":"0.16.3","assets":{{"macos-arm64":{{"url":"https://x/y.zip","sha256":"{SHA}","size":1}}}}}}"#
         );
         assert_eq!(parse_manifest_for(mac_only.as_bytes(), WINDOWS_PLATFORM), Ok(None));
-        assert!(parse_manifest_for(mac_only.as_bytes(), MACOS_PLATFORM).unwrap().is_some());
+        assert_eq!(parse_manifest_for(mac_only.as_bytes(), MACOS_X86_64_PLATFORM), Ok(None));
+        assert!(parse_manifest_for(mac_only.as_bytes(), MACOS_ARM64_PLATFORM).unwrap().is_some());
+
+        let mac_both = format!(
+            r#"{{"version":"0.16.3","assets":{{"macos-arm64":{{"url":"https://x/rapp-0.16.3-macos-arm64.zip","sha256":"{SHA}","size":1}},"macos-x86_64":{{"url":"https://x/rapp-0.16.3-macos-x86_64.zip","sha256":"{SHA}","size":2}}}}}}"#
+        );
+        let arm = parse_manifest_for(mac_both.as_bytes(), MACOS_ARM64_PLATFORM).unwrap().unwrap();
+        let x64 = parse_manifest_for(mac_both.as_bytes(), MACOS_X86_64_PLATFORM).unwrap().unwrap();
+        assert_eq!(arm.asset.size, 1);
+        assert!(arm.asset.url.ends_with("macos-arm64.zip"));
+        assert_eq!(x64.asset.size, 2);
+        assert!(x64.asset.url.ends_with("macos-x86_64.zip"));
     }
 
     #[test]
@@ -345,7 +361,7 @@ mod tests {
         let mac_and_android = format!(
             r#"{{"version":"0.5.0","assets":{{"macos-arm64":{{"url":"https://x/rapp-0.5.0-macos-arm64.zip","sha256":"{SHA}","size":31457280}},"android-arm64":{{"url":"https://x/rapp-0.5.0-android-arm64.apk","sha256":"{SHA}","size":7}}}}}}"#
         );
-        let mac = parse_manifest_for(mac_and_android.as_bytes(), MACOS_PLATFORM).unwrap().unwrap();
+        let mac = parse_manifest_for(mac_and_android.as_bytes(), MACOS_ARM64_PLATFORM).unwrap().unwrap();
         assert_eq!(mac.asset.size, 31457280);
         assert!(mac.asset.url.ends_with("macos-arm64.zip"));
     }
