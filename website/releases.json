@@ -46,11 +46,6 @@
         "size": 28709930
       },
       {
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-x86_64.dmg",
-        "name": "rapp-0.15.104-macos-x86_64.dmg",
-        "size": 34792584
-      },
-      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.104/rapp-0.15.104-macos-x86_64.pkg",
         "name": "rapp-0.15.104-macos-x86_64.pkg",
         "size": 30992482
