@@ -43,6 +43,7 @@
 		A5E552000000000000000002 /* ComposerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000001 /* ComposerPlugin.swift */; };
 		D0C3E1000000000000000002 /* DockMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0C3E1000000000000000001 /* DockMenu.swift */; };
 		A5E552000000000000000012 /* ComposerNative.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000011 /* ComposerNative.m */; };
+		A5E552000000000000000022 /* SemanticsGuard.m in Sources */ = {isa = PBXBuildFile; fileRef = A5E552000000000000000021 /* SemanticsGuard.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -109,6 +110,7 @@
 		A5E552000000000000000001 /* ComposerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPlugin.swift; sourceTree = "<group>"; };
 		D0C3E1000000000000000001 /* DockMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockMenu.swift; sourceTree = "<group>"; };
 		A5E552000000000000000011 /* ComposerNative.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ComposerNative.m; sourceTree = "<group>"; };
+		A5E552000000000000000021 /* SemanticsGuard.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = SemanticsGuard.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -207,6 +209,7 @@
 				A5E5510000000000000000C9 /* SpeechEngineAuto.swift */,
 				A5E5510000000000000000C3 /* SpeechEngine.swift */,
 				A5E552000000000000000011 /* ComposerNative.m */,
+				A5E552000000000000000021 /* SemanticsGuard.m */,
 				A5E552000000000000000001 /* ComposerPlugin.swift */,
 				D0C3E1000000000000000001 /* DockMenu.swift */,
 				A5E551000000000000000F11 /* UnlockPlugin.swift */,
@@ -410,6 +413,7 @@
 				A5E5510000000000000000CA /* SpeechEngineAuto.swift in Sources */,
 				A5E5510000000000000000C4 /* SpeechEngine.swift in Sources */,
 				A5E552000000000000000012 /* ComposerNative.m in Sources */,
+				A5E552000000000000000022 /* SemanticsGuard.m in Sources */,
 				A5E552000000000000000002 /* ComposerPlugin.swift in Sources */,
 				D0C3E1000000000000000002 /* DockMenu.swift in Sources */,
 				A5E551000000000000000F12 /* UnlockPlugin.swift in Sources */,
