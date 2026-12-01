@@ -30,6 +30,7 @@ import 'term/term_session_port.dart';
 import 'ui/app_profile_store.dart';
 import 'ui/fullscreen.dart';
 import 'tray_menu.dart';
+import 'state/device_names.dart';
 import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
 import 'ui/main_state.dart';
@@ -150,11 +151,14 @@ Future<void> main(List<String> args) async {
     builtinRules = await rootBundle.loadString('assets/state_rules.json');
   } catch (_) {}
   final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: monitor.stateHost);
-  final stateSync = StateSync(localDir: data.localDir, find: monitor.stateUrl, quick: quickSync)..start();
+  // The computer's own name goes up from rapp-service; here the names are only read.
+  final names = DeviceNames(localDir: data.localDir, selfId: data.deviceId(), putSelf: false);
+  final stateSync = StateSync(localDir: data.localDir, find: monitor.stateUrl, quick: quickSync, names: names)..start();
   // The service may connect after the first look: look again when it does.
   refreshStateOn(monitor, () => monitor.running, stateSync);
   final state = MainState(
       stateSync: stateSync,
+      names: names,
       hub: hub,
       hubError: hubError,
       data: data,

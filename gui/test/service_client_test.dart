@@ -97,6 +97,7 @@ class FakeService {
               'set_no_lock' ||
               'gui_windows' ||
               'state' ||
+              'set_name' ||
               'permissions_reset':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
         case 'shares' || 'share' || 'unshare':
@@ -199,17 +200,22 @@ void main() {
       'permissions': {'screen_recording': false, 'accessibility': true},
       'sessions': [
         {'sid': 3, 'peer': '1.2.3.4:5', 'app': 'com.apple.Safari', 'path': 'lan', 'since': 17},
+        {'sid': 4, 'peer': 'x', 'app': 'a', 'path': 'relay', 'since': 1, 'id': null},
+        {'sid': 5, 'peer': 'y', 'app': 'a', 'path': 'relay', 'since': 1, 'id': '123456789'},
       ],
     });
     expect(s.id, '123456789');
     expect(s.screenRecording, isFalse);
     expect(s.accessibility, isTrue);
-    expect(s.sessions.single.sid, 3);
-    expect(s.sessions.single.peer, '1.2.3.4:5');
-    expect(s.sessions.single.path, 'lan');
+    expect(s.sessions.first.sid, 3);
+    expect(s.sessions.first.peer, '1.2.3.4:5');
+    expect(s.sessions.first.path, 'lan');
+    expect(s.sessions[1].id, isNull, reason: 'JSON null id');
+    expect(s.sessions[2].id, '123456789');
     // An old service sends neither field.
-    expect(s.sessions.single.name, isNull);
-    expect(s.sessions.single.side, isFalse);
+    expect(s.sessions.first.name, isNull);
+    expect(s.sessions.first.side, isFalse);
+    expect(s.sessions.first.id, isNull);
   });
 
   test('a session carries the name the peer declared and whether it is a side connection', () {
@@ -406,6 +412,22 @@ void main() {
   });
 
   group('ServiceMonitor', () {
+    test('setName: true when taken, false when refused, null from a service without set_name', () async {
+      final svc = FakeService('tok-sn');
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-sn', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      expect(await m.setName('书房'), isTrue);
+      expect(svc.received.where((r) => r['cmd'] == 'set_name').single, {'cmd': 'set_name', 'name': '书房'});
+      svc.replies['set_name'] = {'ok': false, 'error': 'bad name'};
+      expect(await m.setName('x'), isFalse);
+      svc.replies['set_name'] = {'ok': false, 'error': 'unknown cmd'};
+      expect(await m.setName('x'), isNull);
+      await svc.stop();
+      m.dispose();
+    });
+
     test('checkPermissions asks the service and refreshes the status', () async {
       final svc = FakeService('tok-3');
       await svc.start();

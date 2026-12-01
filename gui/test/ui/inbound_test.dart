@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/state/device_names.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/inbound.dart';
@@ -26,6 +29,16 @@ void main() {
 
   test('who: a saved device name, then the declared name, then the peer', () {
     expect(inboundWho(at('dev1', name: 'iPad'), hosts), 'mini');
+    final dir = Directory.systemTemp.createTempSync('inb');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/device-names.json').writeAsStringSync(
+      '{"store":"s","names":{"123456789":{"name":"书房","at":1}}}',
+    );
+    final names = DeviceNames(localDir: dir.path, selfId: '111111111', putSelf: false);
+    ServiceSession withId(String? id) => ServiceSession(1, 'dev1', 'a', 'relay', 1, name: 'iPad', id: id);
+    expect(inboundWho(withId('123456789'), hosts, names), '书房', reason: 'the center name by id');
+    expect(inboundWho(withId(null), hosts, names), 'mini', reason: 'a null id is tolerated');
+    expect(inboundWho(withId('987654321'), hosts, names), 'mini');
     expect(inboundWho(at('1.2.3.4:5', name: 'iPad'), hosts), 'iPad');
     expect(inboundWho(at('1.2.3.4:5'), hosts), '1.2.3.4:5');
     expect(inboundWho(at('1.2.3.4:5', name: ''), hosts), '1.2.3.4:5');

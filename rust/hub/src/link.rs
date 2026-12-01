@@ -191,6 +191,8 @@ struct Dialer {
     ep: Endpoint,
     identity: Arc<Identity>,
     name: String,
+    /// This device's own id (`service.json`), "" when unknown.
+    id: String,
     key: Option<Arc<Key>>,
     /// A's password, in the hello of this attempt only; never stored for a host added over `rapp/2`.
     password: Option<Arc<str>>,
@@ -228,7 +230,7 @@ impl Dialer {
     async fn hello(&self, conn: &Connection, want_id: &str, known: Option<Fp>) -> Result<Accepted> {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
-        let me = Me { id: "", name: &self.name, key: self.key.as_deref() };
+        let me = Me { id: &self.id, name: &self.name, key: self.key.as_deref() };
         send_hello_with(&mut pipe, &facts, &me, self.password.as_deref()).await?;
         write_json(&mut pipe, &Op::Ping).await?;
         let wait = async {
@@ -326,8 +328,10 @@ fn dial_order(lan: &[String]) -> Vec<&String> {
 
 impl Hub {
     fn dialer(&self, key: Option<Arc<Key>>, password: Option<&str>) -> Dialer {
-        let (ep, identity, name, dual) = (self.ep.clone(), self.at_home().1, self.name.clone(), self.dual_stack);
-        Dialer { ep, identity, name, key, password: password.map(Arc::from), dual }
+        let (home, identity) = self.at_home();
+        let (ep, name, dual) = (self.ep.clone(), self.name(), self.dual_stack);
+        let id = rapp_conn::settings::own_id(&home);
+        Dialer { ep, identity, name, id, key, password: password.map(Arc::from), dual }
     }
 
     /// The connection to the relay for the settings as they are now, dialed when there is none, it has
@@ -359,6 +363,7 @@ impl Hub {
             *cache = None;
         }
         let conn = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack).await?;
+        crate::register::refuse_pushes(self.log.clone(), conn.clone());
         let key = Arc::new(key);
         *cache = Some(RelayCache { addr, key_text, fp: identity.fp, conn: conn.clone(), key: key.clone() });
         Ok(Some((conn, key)))
@@ -392,7 +397,9 @@ impl Hub {
         let settings = rapp_conn::settings::load(&home);
         let (Some(addr), Some(key)) = (settings.relay, settings.key) else { return Ok(None) };
         let dial = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack);
-        Ok(Some(self.unless_quiet(dial).await?))
+        let conn = self.unless_quiet(dial).await?;
+        crate::register::refuse_pushes(self.log.clone(), conn.clone());
+        Ok(Some(conn))
     }
 
     /// Puts `new` (from `relay_fresh`) in place of `old` and closes `old`. False, and `new` is
@@ -761,7 +768,7 @@ impl Hub {
         let identity = self.at_home().1;
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(relay_failure)?;
-        send_hello_with(&mut pipe, &facts, &Me { id: "", name: &self.name, key: Some(key) }, password).await?;
+        send_hello_with(&mut pipe, &facts, &Me { id: &rapp_conn::settings::own_id(&self.at_home().0), name: &self.name(), key: Some(key) }, password).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), &host.id, known.as_ref()).await?;

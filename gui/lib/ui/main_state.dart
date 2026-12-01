@@ -28,6 +28,7 @@ import '../history/input_history.dart';
 import '../history/input_recorder.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
+import '../state/device_names.dart';
 import '../state/state_sync.dart';
 import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
@@ -236,6 +237,7 @@ class MainState extends ChangeNotifier {
     this.stateSync,
     QuickPrefs? quick,
     this.quickSync,
+    this.names,
   })  : quick = quick ?? QuickPrefs.migrate(prefs.phrases),
         localOs = localOs ?? localDeviceOs(),
         _builtinStateRules = builtinStateRules,
@@ -291,6 +293,7 @@ class MainState extends ChangeNotifier {
     }
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
+    names?.addListener(notifyListeners);
     stateSync?.addListener(_onStateSync);
     _tellMe();
     hub?.askNet();
@@ -467,6 +470,9 @@ class MainState extends ChangeNotifier {
 
   /// Keeps [quick] in step with the center service; null in tests and where there is none.
   final QuickSync? quickSync;
+
+  /// The names the center service keeps for devices; null in tests and where there is none. They win over `hosts.json`'s.
+  final DeviceNames? names;
   final SessionPort? port;
   final UnlockStore unlockStore;
   final Set<Object> _unlockSeen = {};
@@ -925,7 +931,9 @@ class MainState extends ChangeNotifier {
     final fp = row['fp'];
     final rawId = row['id'];
     final id = rawId is String ? rawId : (fp is String ? sync.idOf(fp) : null);
-    final name = id != null ? deviceName(id) : '${row['device'] ?? ''}';
+    final reported = '${row['device'] ?? ''}';
+    // The center's name, then a saved device's, then the one the outbox reported, then the id.
+    final name = id == null ? reported : _deviceNameOr(id, reported);
     final at = row['at'];
     final when = DateTime.fromMillisecondsSinceEpoch((at is num ? at : 0).toInt() * 1000);
     final eid = row['eid'] is String ? row['eid'] as String : null;
@@ -2119,7 +2127,12 @@ class MainState extends ChangeNotifier {
     for (final i in order) {
       final d = desks[i];
       final fp = d['fp'] as String;
-      final device = _text(d['device']) ?? (fp.length > 8 ? fp.substring(0, 8) : fp);
+      final deskId = sync.idOf(fp);
+      final shortFp = fp.length > 8 ? fp.substring(0, 8) : fp;
+      final reported = _text(d['device']);
+      final device = deskId == null
+          ? reported ?? shortFp
+          : _deviceNameOr(deskId, reported ?? shortFp);
       final sessions = d['sessions'];
       if (sessions is! List) continue;
       for (final s in sessions) {
@@ -2261,10 +2274,18 @@ class MainState extends ChangeNotifier {
   }
 
   String deviceName(String id) {
+    final known = names?.name(id);
+    if (known != null) return known;
     for (final h in hub?.hosts ?? const <HubHost>[]) {
       if (h.id == id) return h.name.isEmpty ? h.id : h.name;
     }
     return id;
+  }
+
+  /// [deviceName] of [id] when something names it, else [fallback].
+  String _deviceNameOr(String id, String fallback) {
+    final n = deviceName(id);
+    return n == id && fallback.isNotEmpty ? fallback : n;
   }
 
   String appName(String id, String app) {
@@ -6501,6 +6522,8 @@ class MainState extends ChangeNotifier {
     hub?.removeListener(_onHub);
     monitor?.removeListener(_onMonitor);
     stateSync?.removeListener(_onStateSync);
+    names?.removeListener(notifyListeners);
+    names?.dispose();
     quickSync?.dispose();
     profiles.removeListener(_onProfiles);
     _portSub?.cancel();

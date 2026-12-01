@@ -29,6 +29,17 @@ pub fn load(home: &Path) -> Settings {
     }
 }
 
+/// This device's own id: `<home>/service.json`'s `id`, or "" when the file or the field is missing or
+/// not a valid id. Read every time, like `load`. (The hello carries it; later tasks reuse it.)
+pub fn own_id(home: &Path) -> String {
+    #[derive(Deserialize, Default)]
+    struct IdOnly {
+        id: Option<String>,
+    }
+    let f: IdOnly = rapp_net::config::read_json(&home.join("service.json")).ok().flatten().unwrap_or_default();
+    f.id.filter(|i| rapp_net::crypto::is_valid_id(i)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,6 +48,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("service.json"), json).unwrap();
         load(dir.path())
+    }
+
+    #[test]
+    fn own_id_is_the_valid_id_in_service_json_or_empty() {
+        let at = |json: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("service.json"), json).unwrap();
+            own_id(dir.path())
+        };
+        assert_eq!(at(r#"{"id":"123456789","relay":"x"}"#), "123456789");
+        for bad in [r#"{"id":"012345678"}"#, r#"{"id":"1234"}"#, r#"{"id":7}"#, "{}", "{nope"] {
+            assert_eq!(at(bad), "", "{bad}");
+        }
+        assert_eq!(own_id(tempfile::tempdir().unwrap().path()), "");
     }
 
     #[test]

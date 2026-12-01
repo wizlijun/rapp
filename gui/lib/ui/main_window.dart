@@ -280,6 +280,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           monitor: m,
           control: widget.control,
           data: widget.state.data,
+          names: widget.state.names,
         ),
       ),
       if (caps.showsPorts)
@@ -319,7 +320,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         ListenableBuilder(
           listenable: widget.state,
           builder: (context, _) =>
-              IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data),
+              IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
         ),
       // Whether the pad found the network's 中心服务 (through its share), as on the desktop's 本机.
       if (state.stateSync != null) StateSection(sync: state.stateSync!),

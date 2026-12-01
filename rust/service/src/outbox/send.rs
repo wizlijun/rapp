@@ -11,6 +11,8 @@ use std::future::Future;
 
 /// The most of a reply body read (and thrown away, except for the health check).
 const REPLY_MAX: usize = 64 * 1024;
+/// The type of the event lines.
+const NDJSON: &str = "application/x-ndjson";
 
 /// Why there is no pipe to the state service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,21 +75,37 @@ impl Conn {
 
     /// `GET path`: the status and up to `max` bytes of the body (more is an error).
     pub async fn get(&mut self, path: &str, max: usize) -> Result<(u16, Bytes), &'static str> {
-        self.ask_up_to(Method::GET, path, Bytes::new(), max).await
+        self.ask_up_to(Method::GET, path, Bytes::new(), max, NDJSON).await
+    }
+
+    /// `PUT path` with `body` as JSON: the status of a 2xx or 4xx; a 5xx is an `Err`.
+    pub async fn put_json(&mut self, path: &str, body: &Value) -> Result<u16, &'static str> {
+        let (status, _) = self.ask_up_to(Method::PUT, path, Bytes::from(body.to_string()), REPLY_MAX, "application/json").await?;
+        match status {
+            200..=499 => Ok(status),
+            _ => Err("status"),
+        }
     }
 
     /// One request; the status and up to [`REPLY_MAX`] of the body (read to the end so the
     /// connection can carry the next request).
     async fn ask(&mut self, method: Method, path: &str, body: Bytes) -> Result<(u16, Bytes), &'static str> {
-        self.ask_up_to(method, path, body, REPLY_MAX).await
+        self.ask_up_to(method, path, body, REPLY_MAX, NDJSON).await
     }
 
-    async fn ask_up_to(&mut self, method: Method, path: &str, body: Bytes, max: usize) -> Result<(u16, Bytes), &'static str> {
+    async fn ask_up_to(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Bytes,
+        max: usize,
+        content_type: &'static str,
+    ) -> Result<(u16, Bytes), &'static str> {
         let req = Request::builder()
             .method(method)
             .uri(path)
             .header(HOST, "rapp-state")
-            .header(CONTENT_TYPE, "application/x-ndjson")
+            .header(CONTENT_TYPE, content_type)
             .body(Full::new(body))
             .map_err(|_| "io")?;
         self.tx.ready().await.map_err(|_| "io")?;
@@ -100,7 +118,7 @@ impl Conn {
 
 /// A fake state service for the tests: hyper over `tokio::io::duplex`, recording every request.
 #[cfg(test)]
-pub(super) mod fake {
+pub(crate) mod fake {
     use super::*;
     use hyper::body::Incoming;
     use hyper::service::service_fn;
@@ -117,9 +135,19 @@ pub(super) mod fake {
         pub lines: Vec<Value>,
     }
 
+    /// One `PUT` as the service saw it.
+    #[derive(Clone, Debug)]
+    pub struct Put {
+        pub path: String,
+        pub body: Value,
+        pub content_type: String,
+    }
+
     pub struct Rules {
         /// What `/v1/health` says its name is.
         pub name: &'static str,
+        /// What a `PUT` gets.
+        pub put_status: u16,
         /// Statuses for the next posts, in order; 204 after them.
         pub statuses: VecDeque<u16>,
         /// Posts get 503 while this is on.
@@ -129,6 +157,7 @@ pub(super) mod fake {
     pub struct Fake {
         pub rules: Mutex<Rules>,
         pub got: Mutex<Vec<Got>>,
+        pub puts: Mutex<Vec<Put>>,
         tick: watch::Sender<usize>,
         /// While on, a post is recorded but its reply waits.
         hold: watch::Sender<bool>,
@@ -137,8 +166,9 @@ pub(super) mod fake {
     impl Fake {
         pub fn new(name: &'static str) -> Arc<Fake> {
             Arc::new(Fake {
-                rules: Mutex::new(Rules { name, statuses: VecDeque::new(), down: false }),
+                rules: Mutex::new(Rules { name, put_status: 204, statuses: VecDeque::new(), down: false }),
                 got: Mutex::new(vec![]),
+                puts: Mutex::new(vec![]),
                 tick: watch::channel(0).0,
                 hold: watch::channel(false).0,
             })
@@ -173,6 +203,18 @@ pub(super) mod fake {
                 let name = self.rules.lock().unwrap().name;
                 return reply(200, serde_json::json!({"name": name, "v": 1}).to_string());
             }
+            if head.method == Method::PUT {
+                let put = Put {
+                    path: head.uri.path().to_string(),
+                    body: serde_json::from_slice(&body).unwrap_or_default(),
+                    content_type: head.headers[CONTENT_TYPE].to_str().unwrap_or_default().to_string(),
+                };
+                assert_eq!(head.headers[HOST], "rapp-state");
+                self.puts.lock().unwrap().push(put);
+                let status = self.rules.lock().unwrap().put_status;
+                self.tick.send_modify(|n| *n += 1);
+                return reply(status, String::new());
+            }
             assert_eq!(head.method, Method::POST);
             assert_eq!(head.uri.path(), "/v1/events");
             assert_eq!(head.headers[HOST], "rapp-state");
@@ -203,6 +245,15 @@ pub(super) mod fake {
             let wait = rx.wait_for(|_| f(&self.got.lock().unwrap()));
             let got = tokio::time::timeout(std::time::Duration::from_secs(3600), wait).await;
             assert!(got.is_ok(), "the service never got it: {:?}", self.got.lock().unwrap());
+        }
+
+        /// Wait until the service got `n` PUTs; a test that would wait forever fails instead
+        /// (two days: it waits out `own_name::EVERY` under the paused clock).
+        pub async fn until_puts(&self, n: usize) {
+            let mut rx = self.tick.subscribe();
+            let wait = rx.wait_for(|_| self.puts.lock().unwrap().len() >= n);
+            let got = tokio::time::timeout(std::time::Duration::from_secs(2 * 86_400), wait).await;
+            assert!(got.is_ok(), "the service never got {n} PUTs: {:?}", self.puts.lock().unwrap());
         }
 
         /// Every line the service took (2xx), in order.

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/hub_client.dart' show NetLevel;
+import 'package:rapp/hub_client.dart' show NetLevel, hubRestartFailed;
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/ui/lamp.dart';
@@ -98,6 +98,8 @@ void main() {
 
   test('disconnect words', () {
     expect(disconnectWord('user'), '你断开了');
+    expect(disconnectWord('rapp-hub exited'), 'rapp-hub 已退出');
+    expect(disconnectWord(hubRestartFailed), 'rapp-hub 没能重启，重新打开 app 试试');
     expect(disconnectWord('host says: Calculator quit'), '远端关闭了 app');
     expect(disconnectWord('bad password'), '密码不对');
     expect(disconnectWord('offline'), '对方离线');

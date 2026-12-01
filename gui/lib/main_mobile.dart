@@ -16,6 +16,7 @@ import 'embed/voice_input.dart';
 import 'embed/state_rules.dart';
 import 'hub_client.dart';
 import 'mobile_channel.dart';
+import 'mobile_id_change.dart';
 import 'paths.dart';
 import 'keyboard_attached.dart' show watchKeyboardAttached;
 import 'platform_caps.dart' show watchHardwareKeys;
@@ -25,6 +26,7 @@ import 'ui/app_profile_store.dart';
 import 'ui/background.dart';
 import 'ui/device_os.dart';
 import 'ui/fullscreen.dart';
+import 'state/device_names.dart';
 import 'state/refresh_on.dart';
 import 'state/state_sync.dart';
 import 'ui/main_state.dart';
@@ -77,18 +79,34 @@ Future<void> mainMobile({
   try {
     name = await channel.deviceName();
   } catch (_) {}
+  // The name the person gave this device wins over the system's (§6.1).
+  name = savedDeviceName(data.localDir) ?? name;
   // No service picks this device's id here: input records and gui.json wait on it. Before the prefs are read.
   try {
     ensureDeviceId(root, name: name, os: os);
   } catch (e) {
     log('设备 id: $e');
   }
+  // The phone sends its own name to the center (on connect, then daily); the others' names come back.
+  final names = DeviceNames(
+    localDir: data.localDir,
+    selfId: data.deviceId(),
+    putSelf: true,
+    selfName: () => savedDeviceName(data.localDir) ?? name,
+  );
   HubClient? hubClient;
   String? hubError;
   try {
     hubClient = HubClient(hub(data, root, name));
   } catch (e) {
     hubError = 'hub 起不来：$e';
+  }
+
+  // The relay said this id is taken (the hub never writes service.json): take a new one, then start the hub over so
+  // it registers it. The first note in id-changed.json is for the GUI to show. Past the cap the error stays.
+  if (hubClient case final h?) {
+    h.onIdTaken = onIdTaken(
+        data: data, os: os, name: name, names: names, hub: h, start: (n) => hub(data, root, n), log: log);
   }
 
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
@@ -113,12 +131,13 @@ Future<void> mainMobile({
   } catch (_) {}
   final quickSync = QuickSync(prefs: quick, localDir: data.localDir, device: data.deviceId(), host: hubClient?.stateHost);
   final stateSync = StateSync(
-      localDir: data.localDir, find: () async => stateUrlFromPorts(hubClient?.portMaps ?? const []), quick: quickSync)
+      localDir: data.localDir, find: () async => stateUrlFromPorts(hubClient?.portMaps ?? const []), quick: quickSync, names: names)
     ..start();
   // A share that appears is picked up now, not at the next 60 s look.
   if (hubClient != null) refreshStateOn(hubClient, () => hubClient!.portMaps, stateSync);
   final state = MainState(
       stateSync: stateSync,
+      names: names,
       hub: hubClient,
       hubError: hubError,
       data: data,

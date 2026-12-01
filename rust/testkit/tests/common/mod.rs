@@ -395,7 +395,7 @@ impl Hub {
 
     /// A hub that writes no log of its own and answers `logs` from `log_dir`.
     pub fn start_reading_logs(home: &Path, bins: &Path, log_dir: &Path) -> Hub {
-        Hub::start_full(home, bins, None, Default::default(), rapp_net::log::Log::none(), Some(log_dir.to_path_buf()), None, false)
+        Hub::start_full(home, bins, None, Default::default(), rapp_net::log::Log::none(), Some(log_dir.to_path_buf()), None, false, false)
     }
 
     /// Like `start`, with the presence probe running every `every`.
@@ -410,25 +410,32 @@ impl Hub {
 
     /// A hub that has no log dir: `logs` without `id` is refused.
     pub fn start_without_log_dir(home: &Path, bins: &Path) -> Hub {
-        Hub::start_full(home, bins, None, Default::default(), rapp_net::log::Log::none(), None, None, false)
+        Hub::start_full(home, bins, None, Default::default(), rapp_net::log::Log::none(), None, None, false, false)
     }
 
     /// The hub of an app with no service (iOS): it listens on the local ports of other devices'
     /// shares itself, from `map_ports`.
     pub fn start_with_ports(home: &Path, bins: &Path, map_ports: (u16, u16)) -> Hub {
         let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
-        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), Some(map_ports), false)
+        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), Some(map_ports), false, false)
     }
 
     /// The hub of an app that goes quiet in the background (Android): `presence` `paused` stops its dials.
     pub fn start_quiet_with_presence(home: &Path, bins: &Path, every: Duration) -> Hub {
         let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
-        Hub::start_full(home, bins, Some(every), Default::default(), log, Some(home.join("logs")), None, true)
+        Hub::start_full(home, bins, Some(every), Default::default(), log, Some(home.join("logs")), None, true, false)
+    }
+
+    /// The hub of an app with no service (iOS, Android): it owns `service.json`'s relay and key, and
+    /// registers this device's id with the relay.
+    pub fn start_owning(home: &Path, bins: &Path) -> Hub {
+        let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
+        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), None, false, true)
     }
 
     fn start_with(home: &Path, bins: &Path, every: Option<Duration>, upgrade: rapp_hub::UpgradeTimes) -> Hub {
         let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
-        Hub::start_full(home, bins, every, upgrade, log, Some(home.join("logs")), None, false)
+        Hub::start_full(home, bins, every, upgrade, log, Some(home.join("logs")), None, false, false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -441,6 +448,7 @@ impl Hub {
         log_dir: Option<PathBuf>,
         map_ports: Option<(u16, u16)>,
         quiet_paused: bool,
+        owns_access: bool,
     ) -> Hub {
         let (cmd_r, cmd_w) = tokio::io::duplex(1 << 16);
         let (out_r, out_w) = tokio::io::duplex(1 << 16);
@@ -451,7 +459,7 @@ impl Hub {
             presence_every: every,
             upgrade,
             name: None,
-            owns_access: false,
+            owns_access,
             embed_only: false,
             dual_stack: false,
             log_dir,

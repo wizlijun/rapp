@@ -12,6 +12,8 @@ rApp 的所有数据都在这个目录里。
 - `files/`：二进制，不进 git。`files/transfers/` 是收发的文件，`files/clipboard/` 是钉住的图片和文件。
 - `local/`：本机私有，不进 git。口令、密钥、`service.json`、`hosts.json` 等机密只在这里。
   `local/drafts/` 是没发出去的草稿，每个会话一个文件，不进 git。
+  `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。
+  不要把 `local/` 拷到别的电脑上用：两台设备会用同一个编号，后一台会被改号。
 
 ## git
 

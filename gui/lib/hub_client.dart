@@ -26,6 +26,9 @@ Map<String, dynamic>? decodeLine(String line) {
   }
 }
 
+/// [HubClient.lastError] when [HubClient.restart] could not start the next hub; the reason is in the thrown error.
+const hubRestartFailed = 'rapp-hub did not start again';
+
 /// Line-oriented pipe to the hub; a fake replaces it in tests.
 abstract class HubTransport {
   Stream<String> get lines;
@@ -391,8 +394,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _sub = _t.lines.listen(_onLine, onDone: _onDone);
   }
 
-  final HubTransport _t;
-  late final StreamSubscription<String> _sub;
+  HubTransport _t;
+  late StreamSubscription<String> _sub;
+
+  /// The relay said this device's id is taken (once per hub run; mobile only, where the hub is in the app).
+  void Function(String id)? onIdTaken;
   final _pending = <int, _Pending>{};
   final _sessions = <Object, HubSession>{};
   var _nextReq = 1;
@@ -459,6 +465,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     await _request({'cmd': 'remove_host', 'id': id}, 'hosts');
     return hosts;
   }
+
+  /// Changes the name this device introduces itself with, in the running hub only (the app keeps it in
+  /// `service.json` itself). A refusal (`bad name`) is thrown with its words.
+  Future<void> setName(String name) => _request({'cmd': 'set_name', 'name': name}, 'name_set');
 
   /// Points the hub at a moved data dir's `local/` (re-reads hosts.json).
   Future<void> setHome(String localDir) => _request({'cmd': 'set_home', 'dir': localDir}, 'home_set');
@@ -699,6 +709,38 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     await _t.close();
   }
 
+  /// Ends the running hub, then goes on with the one [start] starts (a new run, e.g. under a new device id). The
+  /// in-app hub has one slot, so [start] is called only once the old hub has ended. Whatever the old hub held
+  /// (sessions, links, open requests) is gone; the lists wait for the new hub's events. When [start] throws, the
+  /// hub is down ([alive] false, [lastError] is [hubRestartFailed]) and the error, with the reason, is thrown on.
+  Future<void> restart(FutureOr<HubTransport> Function() start) async {
+    final old = _t;
+    await _sub.cancel();
+    alive = false; // nothing more goes to the old hub while it ends
+    _forget('rapp-hub restarted');
+    hostsKnown = false;
+    hosts = const [];
+    portMaps = const [];
+    lastAccess = null;
+    notifyListeners();
+    try {
+      await old.close();
+    } catch (_) {}
+    final HubTransport next;
+    try {
+      next = await start();
+    } catch (e) {
+      lastError = hubRestartFailed;
+      notifyListeners();
+      rethrow;
+    }
+    _t = next;
+    _sub = _t.lines.listen(_onLine, onDone: _onDone);
+    alive = true;
+    lastError = null;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     _sub.cancel();
@@ -789,6 +831,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         net = level == null ? null : NetStatus(level, rtt is num ? rtt.round() : null, loss is num ? loss.toDouble() : 0);
       case 'access':
         lastAccess = HubAccess.fromJson(m);
+      case 'id_taken':
+        if (m['id'] is String) onIdTaken?.call(m['id'] as String);
       case 'home_set':
         // A new data dir: the hub dropped every link it had.
         hostPaths.clear();
@@ -846,8 +890,13 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   void _onDone() {
     alive = false;
     lastError = 'rapp-hub exited';
+    _forget('rapp-hub exited');
+    notifyListeners();
+  }
+
+  void _forget(String why) {
     for (final p in _pending.values) {
-      p.completer.completeError(HubException('rapp-hub exited'));
+      p.completer.completeError(HubException(why));
     }
     _pending.clear();
     _sessions.clear();
@@ -855,6 +904,5 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     _paths.clear();
     loads.clear();
     net = null;
-    notifyListeners();
   }
 }

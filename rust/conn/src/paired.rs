@@ -14,6 +14,9 @@ struct Entry {
     fp: Fp,
     name: String,
     since: String,
+    /// The device id the device gave in its hello (self-declared, for display only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
 }
 
 pub struct Paired {
@@ -120,6 +123,11 @@ impl Paired {
         self.list.lock().unwrap().iter().find(|e| e.fp == *fp).map(|e| e.name.clone()).filter(|n| !n.is_empty())
     }
 
+    /// The device id `fp` gave in its hello, if it ever did.
+    pub fn id_of(&self, fp: &Fp) -> Option<String> {
+        self.list.lock().unwrap().iter().find(|e| e.fp == *fp).and_then(|e| e.id.clone())
+    }
+
     /// Every device with its name (empty when it gave none), in the order of the file.
     pub fn list(&self) -> Vec<(Fp, String)> {
         self.list.lock().unwrap().iter().map(|e| (e.fp, e.name.clone())).collect()
@@ -128,16 +136,38 @@ impl Paired {
     /// Adds the device, or updates the name of one already there; writes the file (unless
     /// `load_readonly`).
     pub fn add(&self, fp: &Fp, name: &str) -> Result<()> {
-        self.add_inner(fp, name, None).map(|_| ())
+        self.add_inner(fp, name, None, None).map(|_| ())
+    }
+
+    /// `add` that also records the device id: `Some` writes or replaces it, `None` keeps what is there.
+    pub fn add_with_id(&self, fp: &Fp, name: &str, id: Option<&str>) -> Result<()> {
+        self.add_inner(fp, name, id, None).map(|_| ())
+    }
+
+    /// Records the id of a device already in the list; no write when it is the same, or when the
+    /// device is not in the list or the list is unreadable.
+    pub fn set_id(&self, fp: &Fp, id: &str) -> Result<()> {
+        anyhow::ensure!(!self.is_broken(), "paired.json is unreadable");
+        let mut list = self.list.lock().unwrap();
+        let mut next = list.clone();
+        match next.iter_mut().find(|e| e.fp == *fp) {
+            Some(e) if e.id.as_deref() != Some(id) => e.id = Some(id.to_string()),
+            _ => return Ok(()),
+        }
+        if self.persist {
+            rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
+        }
+        *list = next;
+        Ok(())
     }
 
     /// `add`, unless the list has been cleared since `generation` was read: then nothing is added
     /// and the answer is false. Checked under the same lock as `clear`.
-    pub fn add_since(&self, fp: &Fp, name: &str, generation: u64) -> Result<bool> {
-        self.add_inner(fp, name, Some(generation))
+    pub fn add_since(&self, fp: &Fp, name: &str, id: Option<&str>, generation: u64) -> Result<bool> {
+        self.add_inner(fp, name, id, Some(generation))
     }
 
-    fn add_inner(&self, fp: &Fp, name: &str, generation: Option<u64>) -> Result<bool> {
+    fn add_inner(&self, fp: &Fp, name: &str, id: Option<&str>, generation: Option<u64>) -> Result<bool> {
         anyhow::ensure!(!self.is_broken(), "paired.json is unreadable");
         let mut list = self.list.lock().unwrap();
         if generation.is_some_and(|g| g != self.generation()) {
@@ -145,8 +175,13 @@ impl Paired {
         }
         let mut next = list.clone();
         match next.iter_mut().find(|e| e.fp == *fp) {
-            Some(e) => e.name = name.to_string(),
-            None => next.push(Entry { fp: *fp, name: name.to_string(), since: now_rfc3339() }),
+            Some(e) => {
+                e.name = name.to_string();
+                if let Some(id) = id {
+                    e.id = Some(id.to_string());
+                }
+            }
+            None => next.push(Entry { fp: *fp, name: name.to_string(), since: now_rfc3339(), id: id.map(str::to_string) }),
         }
         if self.persist {
             rapp_net::config::write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
@@ -192,6 +227,25 @@ mod tests {
         assert_eq!(v[0]["fp"], Fp([1; 32]).to_string());
         assert_eq!(v[0]["name"], "laptop");
         assert!(v[0]["since"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn id_is_kept_and_only_replaced_by_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paired::load(dir.path()).unwrap();
+        let fp = Fp([1; 32]);
+        p.add(&fp, "a").unwrap();
+        assert_eq!(p.id_of(&fp), None);
+        p.add_with_id(&fp, "a", Some("123456789")).unwrap();
+        p.add_with_id(&fp, "b", None).unwrap();
+        assert_eq!(p.id_of(&fp).as_deref(), Some("123456789"));
+        assert_eq!(p.name_of(&fp).as_deref(), Some("b"));
+        p.add(&fp, "c").unwrap();
+        let q = Paired::load(dir.path()).unwrap();
+        assert_eq!(q.id_of(&fp).as_deref(), Some("123456789"));
+        // An old file without ids still loads.
+        std::fs::write(dir.path().join("paired.json"), format!(r#"[{{"fp":"{fp}","name":"x","since":"s"}}]"#)).unwrap();
+        assert_eq!(Paired::load(dir.path()).unwrap().id_of(&fp), None);
     }
 
     #[test]
@@ -311,12 +365,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = Paired::load(dir.path()).unwrap();
         let g = p.generation();
-        assert!(p.add_since(&Fp([1; 32]), "x", g).unwrap());
+        assert!(p.add_since(&Fp([1; 32]), "x", None, g).unwrap());
         p.clear().unwrap();
-        assert!(!p.add_since(&Fp([2; 32]), "y", g).unwrap());
+        assert!(!p.add_since(&Fp([2; 32]), "y", None, g).unwrap());
         assert!(p.list().is_empty());
         assert_eq!(std::fs::read_to_string(dir.path().join("paired.json")).unwrap().trim(), "[]");
-        assert!(p.add_since(&Fp([2; 32]), "y", p.generation()).unwrap());
+        assert!(p.add_since(&Fp([2; 32]), "y", None, p.generation()).unwrap());
         assert!(p.contains(&Fp([2; 32])));
     }
 
@@ -330,7 +384,7 @@ mod tests {
         assert!(p.contains(&Fp([1; 32])));
         // A planted temporary file must not be written through either.
         std::fs::write(dir.path().join("paired.tmp"), b"planted").unwrap();
-        assert!(p.add_since(&Fp([2; 32]), "new", p.generation()).unwrap());
+        assert!(p.add_since(&Fp([2; 32]), "new", None, p.generation()).unwrap());
         assert!(p.contains(&Fp([2; 32])));
         p.clear().unwrap();
         assert!(!p.contains(&Fp([1; 32])));

@@ -17,6 +17,8 @@ rApp 的所有数据都在这个目录里。
 - `files/`：二进制，不进 git。`files/transfers/` 是收发的文件，`files/clipboard/` 是钉住的图片和文件。
 - `local/`：本机私有，不进 git。口令、密钥、`service.json`、`hosts.json` 等机密只在这里。
   `local/drafts/` 是没发出去的草稿，每个会话一个文件，不进 git。
+  `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。
+  不要把 `local/` 拷到别的电脑上用：两台设备会用同一个编号，后一台会被改号。
 
 ## git
 
@@ -150,8 +152,8 @@ String ensureDeviceId(String root, {required String name, required String os}) {
     svc = {};
   }
   var id = svc['id'];
-  if (id is! String || !RegExp(r'^[1-9][0-9]{8}$').hasMatch(id)) {
-    id = '${100000000 + Random.secure().nextInt(900000000)}';
+  if (id is! String || !isValidDeviceId(id)) {
+    id = _randomId();
     svc['id'] = id;
     writePrivate(path, utf8.encode(jsonEncode(svc)));
   }
@@ -167,6 +169,78 @@ String ensureDeviceId(String root, {required String name, required String os}) {
   final d = File(dev);
   if (!d.existsSync() || !_same(d.readAsBytesSync(), bytes)) writePrivate(dev, bytes);
   return id;
+}
+
+/// 9 digits, not starting with 0 (`rapp_net::crypto::is_valid_id`; both pass rust/net/tests/id_samples.json).
+bool isValidDeviceId(String id) => RegExp(r'^[1-9][0-9]{8}$').hasMatch(id);
+
+String _randomId() => '${100000000 + Random.secure().nextInt(900000000)}';
+
+/// How many new ids a device takes before it stops (same as rapp-service's `id_change::MAX_CHANGES`).
+const maxIdChanges = 3;
+
+/// A new id after the relay said `id taken`, the Dart side of rapp-service's `id_change::regenerate`.
+/// [localDir] is `<root>/local`. Writes the new id into `service.json` (other fields stay) and notes it in
+/// `id-changed.json` as `{from, to, at, n}` (`from` is the first old id). Returns null once it has changed
+/// [maxIdChanges] times. The caller restarts the hub. Throws when `service.json` cannot be read as JSON
+/// (never overwritten then) or a write fails.
+String? regenerateDeviceId(String localDir, String old) {
+  final changed = '$localDir/id-changed.json';
+  Map? prev;
+  try {
+    final v = jsonDecode(File(changed).readAsStringSync());
+    if (v is Map) prev = v;
+  } catch (_) {}
+  final n = prev?['n'] is int ? prev!['n'] as int : 0;
+  if (n >= maxIdChanges) return null;
+  final path = '$localDir/service.json';
+  final Map<String, Object?> svc;
+  if (File(path).existsSync()) {
+    final v = jsonDecode(File(path).readAsStringSync());
+    if (v is! Map<String, Object?>) throw FormatException('service.json is not an object', path);
+    svc = v;
+  } else {
+    svc = {};
+  }
+  var id = _randomId();
+  while (id == old) {
+    id = _randomId();
+  }
+  svc['id'] = id;
+  final from = prev?['from'] is String ? prev!['from'] as String : old;
+  final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  // The note first: a crash in between leaves a note for an id that was not taken, never a changed id without it.
+  writePrivate(changed, utf8.encode(jsonEncode({'from': from, 'to': id, 'at': at, 'n': n + 1})));
+  writePrivate(path, utf8.encode(jsonEncode(svc)));
+  return id;
+}
+
+/// The name the person gave this phone or pad: `local/service.json`'s `name`; null when there is none (or the file
+/// cannot be read), then the system's name is used.
+String? savedDeviceName(String localDir) {
+  try {
+    final v = jsonDecode(File('$localDir/service.json').readAsStringSync());
+    final n = v is Map ? v['name'] : null;
+    return n is String && n.trim().isNotEmpty ? n : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Keeps [name] (already checked and trimmed by the caller) as `service.json`'s `name`, the other fields as they
+/// are. Throws when `service.json` cannot be read as JSON (never overwritten then) or the write fails.
+void saveDeviceName(String localDir, String name) {
+  final path = '$localDir/service.json';
+  final Map<String, Object?> svc;
+  if (File(path).existsSync()) {
+    final v = jsonDecode(File(path).readAsStringSync());
+    if (v is! Map<String, Object?>) throw FormatException('service.json is not an object', path);
+    svc = v;
+  } else {
+    svc = {};
+  }
+  svc['name'] = name;
+  writePrivate(path, utf8.encode(jsonEncode(svc)));
 }
 
 bool _same(List<int> a, List<int> b) {

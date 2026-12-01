@@ -11,6 +11,7 @@ mod data;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+mod id_change;
 pub mod forward_log;
 mod ipc;
 mod labels;
@@ -20,6 +21,7 @@ mod no_lock;
 mod numbers;
 mod outbox;
 mod own;
+mod own_name;
 mod pace;
 mod peer;
 mod pipe;
@@ -344,6 +346,7 @@ impl Service {
 
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
+        let own_id = cfg.id.clone().unwrap_or_default();
         let state = State {
             tries: rapp_conn::Tries::new(),
             conns: crate::conns::Conns::default(),
@@ -384,7 +387,8 @@ impl Service {
             forward_priority: opts.forward_priority,
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
+            own_name: own_name::OwnName::new(&name, opts.data.as_ref().map(|d| d.root.clone())),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
             resident: opts.resident,
@@ -423,16 +427,17 @@ impl Service {
             spawn_forward_sums(state.clone(), opts.forward_sum_every),
             sink::spawn(state.clone()),
             outbox::spawn(state.clone()),
+            own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
         ];
         if let Some(data) = opts.data {
-            let name = state.cfg.lock().unwrap().name.clone();
+            let name = state.own_name.name.get();
             if let Some(id) = id.as_deref() {
                 if let Err(e) = data::write_device_json(&data.root, id, &name) {
                     state.log.event(Lvl::Warn, "data_error", json!({"step": "device.json", "err": format!("{e:#}")}));
                 }
             }
-            tasks.push(data::spawn(data, name, state.log.clone()));
+            tasks.push(data::spawn(data, state.own_name.name.clone(), state.log.clone()));
         }
         if let Some(load) = opts.load {
             tasks.push(tokio::spawn(load::task::run(state.clone(), load)));
@@ -493,6 +498,7 @@ impl Service {
         let port = endpoint.local_addr()?.port();
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
+        let own_id = cfg.id.clone().unwrap_or_default();
 
         #[cfg(windows)]
         let effective_spawner = spawner.or_else(|| Some(Arc::new(prelogin::SvcHostSpawner)));
@@ -540,7 +546,8 @@ impl Service {
             forward_priority: opts.forward_priority,
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
-            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name),
+            own_name: own_name::OwnName::new(&name, None),
+            outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
             activity: Default::default(),
             load: None,
             resident: opts.resident.or(Some(Resident::System)),

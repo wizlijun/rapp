@@ -26,7 +26,7 @@ impl Cache {
         if let Some(id) = &self.me.id {
             m.insert("id".into(), json!(id));
         }
-        m.insert("device".into(), json!(self.me.device));
+        m.insert("device".into(), json!(self.me.device.get()));
         m.insert("epoch".into(), json!(self.me.epoch));
         m.insert("n".into(), json!(n));
         m.insert("at".into(), json!(at));
@@ -107,6 +107,17 @@ mod tests {
         assert_eq!(s["gap"], true);
         c.snap_taken();
         assert!(c.snap(vec![], 3).get("gap").is_none());
+    }
+
+    #[test]
+    fn the_device_name_follows_a_rename() {
+        let name = crate::own_name::Name::from("书房");
+        let mut c = Cache::new(Me { fp: "f".into(), id: None, device: name.clone(), epoch: "e".into(), numbers: Default::default() });
+        c.push(json!({"t":"gone","session":"s"}), 1);
+        name.set("客厅");
+        c.push(json!({"t":"gone","session":"s"}), 2);
+        let head = c.head(2);
+        assert_eq!((head[0]["device"].as_str(), head[1]["device"].as_str()), (Some("书房"), Some("客厅")));
     }
 
     #[test]

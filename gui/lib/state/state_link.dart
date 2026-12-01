@@ -57,9 +57,13 @@ class StateLink {
   /// True when the last [health] found a service that lists the `prefs` builtin (v1) in `/v1/routes`.
   bool prefs = false;
 
-  /// True only for a 200 from a center service. Never throws. Also refreshes [prefs].
+  /// True when the last [health] found the `devices` builtin (v1) in `/v1/routes`: device names (`api/devices.md`).
+  bool devices = false;
+
+  /// True only for a 200 from a center service. Never throws. Also refreshes [prefs] and [devices].
   Future<bool> health() async {
     prefs = false;
+    devices = false;
     try {
       final j = await _getJson(_uri('/v1/health'));
       if (j['name'] != 'rapp-state') return false;
@@ -67,9 +71,12 @@ class StateLink {
         try {
           final r = await _getJson(_uri('/v1/routes'));
           final list = r['routes'];
-          prefs = list is List && list.any((e) => e is Map && e['name'] == 'prefs' && e['v'] == 1);
+          bool has(String n) => list is List && list.any((e) => e is Map && e['name'] == n && e['v'] == 1);
+          prefs = has('prefs');
+          devices = has('devices');
         } catch (_) {
           prefs = false;
+          devices = false;
         }
       }
       return true;
@@ -77,6 +84,17 @@ class StateLink {
       return false;
     }
   }
+
+  /// `GET /devices/v1/all`: `{"devices":{"<id>":{"name","at"}}}`.
+  Future<Map<String, Object?>> devicesAll() => _getJson(_uri('/devices/v1/all'));
+
+  /// `PUT /devices/v1/name/<id>`; 204 is success, any other status throws `StateLinkError(status)` (404: an older center).
+  Future<void> putDeviceName(String id, {required String name, required int at}) => _send(
+    'PUT',
+    _uri('/devices/v1/name/${Uri.encodeComponent(id)}'),
+    jsonEncode({'name': name, 'at': at}),
+    'application/json',
+  );
 
   /// `GET /prefs/v1/all`: the store id, the four documents and the per-device usage.
   Future<Map<String, Object?>> prefsAll() => _getJson(_uri('/prefs/v1/all'));
