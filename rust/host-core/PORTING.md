@@ -64,8 +64,8 @@ on the real platform) or "not on Windows".
 | `Sources/rapp-host/Paster.swift:46-75` | `paste` and `end`: text inline, an item from the store, a missing item refused. | `session::clip` `paste`, `paste_reply` | `host_session::paste_text_inline`, `host_session::paste_item_not_uploaded` |
 | `Sources/rapp-host/Paster.swift:76-109` | `next` and `finish`: the next queued paste, `pasted` back to B. | `session::clip` `paste_next`, `paste_finished`, paster `finish` | `host_session::put_then_paste_a_file` |
 | `Sources/rapp-host/Paster.swift:110-137` | `noteOwnWrite` and `write`: the item on the clipboard. | `session::clip` paster `note_own_write`, `write` (platform: `ClipboardOps::write`) | `host_session::paste_text_inline` |
-| `Sources/rapp-host/Paster.swift:138-164` | `waitFrontmost` and `sendPaste`: the target in front, then the paste key; locked A fails with the fixed text. | `session::clip` paster `wait_frontmost` (platform: `InputOps::paste_key`) | `host_session::paste_when_locked_fails_with_the_fixed_text`, `host_session::paste_when_the_target_stays_behind_fails_with_the_fixed_text` |
-| `Sources/rapp-host/Paster.swift:165-200` | `takeSnapshot` and `restoreOnMain`: the old clipboard back, unless something newer was copied. | `session::clip` `paste_restore_check`, paster `restore`, `read` (platform: `ClipboardOps::snapshot`, `restore`) | `host_session::paste_does_not_restore_over_a_newer_copy` |
+| `Sources/rapp-host/Paster.swift:138-175` | `waitFrontmost` and `sendPaste`: the target in front, then the paste key; locked A fails with the fixed text. | `session::clip` paster `wait_frontmost` (platform: `InputOps::paste_key`) | `host_session::paste_when_locked_fails_with_the_fixed_text`, `host_session::paste_when_the_target_stays_behind_fails_with_the_fixed_text` |
+| `Sources/rapp-host/Paster.swift:176-211` | `takeSnapshot` and `restoreOnMain`: the old clipboard back, unless something newer was copied. | `session::clip` `paste_restore_check`, paster `restore`, `read` (platform: `ClipboardOps::snapshot`, `restore`) | `host_session::paste_does_not_restore_over_a_newer_copy` |
 | `Sources/rapp-host/PowerHold.swift:1-45` | Keeps A awake while a session is open. | `session::session` `stay_awake` (a `lock::StayAwake` on a lock handle of its own; the three log lines); platform: `LockOps::stay_awake` | `rules_lock::lock_rules_match_swift`, `host_session::stay_awake_spans_the_session`, `host_session::a_refused_hello_never_holds_a_awake`, `host_session::a_refused_stay_awake_is_logged_and_never_released` |
 | `Sources/rapp-host/ScreenLocker.swift:1-22` | Locks the screen for `lock`. | platform: `LockOps::lock`; `lock` `lock_screen` | `host_session::lock_command_reports_ok_already_failed`, `rules_lock::lock_rules_match_swift` |
 | `Sources/rapp-host/SecureFocusWatcher.swift:1-65` | Watches for keyboard focus in a password field; tells B on a change. | `session::hints` `check_secure_focus` | `host_session::secure_focus_follows_the_platform` |
@@ -232,7 +232,7 @@ c40232b1371c423b44b1783b5d65d3aaf4d20e927b64ee1cc9c2afe95265688c  Sources/rapp-h
 f7a9d91f1633cdf383ac941e663868c273ecbe620ca49ef06c69a758ffeca292  Sources/rapp-host/InputInjector.swift
 e5162462bab7eeaec9f5597385f3906658e0d31988440adcd24b14537cbb1a95  Sources/rapp-host/InputSourceWatcher.swift
 379bde0688cbcc190732bc4ed0c81d9917421f73271b240b71ebb6e6a7f2b7b4  Sources/rapp-host/MenuBarReader.swift
-093f781ec28495dd299a6732e55eb8113a88076e3b1aff25039935ce57d380bf  Sources/rapp-host/Paster.swift
+8da7acd2f02a782d3d1b62b481f92f29f761ec2dc979c536ae6dd049c835deff  Sources/rapp-host/Paster.swift
 36f915e13775decc9ef778e228603b35ee1cad6e50588f9fcfba333775e58819  Sources/rapp-host/PowerHold.swift
 94b92bf125436c7d83969c2116ab7cac4e17e509c07043c72c385cd34107ffad  Sources/rapp-host/ScreenLocker.swift
 d45467588b040bea4399e3d9ce23e8981612bb18898801062e29551e3f995524  Sources/rapp-host/SecureFocusWatcher.swift

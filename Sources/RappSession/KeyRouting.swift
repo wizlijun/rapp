@@ -40,6 +40,24 @@ public func routeKey(keyCode: UInt16, flags: KeyFlags, pictureFocused: Bool) -> 
     return pictureFocused ? .remote : .local
 }
 
+/// Synthetic key events (VNC, Screen Sharing, CGEvent-based paste) often carry device-independent
+/// modifier bits (.command, .shift, .option, .control) without the left/right device bits that
+/// Flutter's macOS key responder requires to synthesize modifier presses. Fill in the left device
+/// bit whenever a modifier bit is set with neither side bit present.
+public func withSidedModifierBits(_ flags: KeyFlags) -> KeyFlags {
+    var raw = flags.rawValue
+    let pairs: [(KeyFlags, UInt64, UInt64)] = [
+        (.command, 0x8, 0x8 | 0x10),
+        (.shift, 0x2, 0x2 | 0x4),
+        (.option, 0x20, 0x20 | 0x40),
+        (.control, 0x1, 0x1 | 0x2000),
+    ]
+    for (bit, left, pair) in pairs where flags.contains(bit) && (raw & pair) == 0 {
+        raw |= left
+    }
+    return KeyFlags(rawValue: raw)
+}
+
 /// For a modifier key's `flagsChanged` event: whether the key is now down. Left and right keys
 /// are told apart by the device-dependent bits in `rawValue` (IOKit's NX_DEVICE*KEYMASK), so
 /// releasing one of two held shifts reads as a release; fn and caps lock use their own bit. If

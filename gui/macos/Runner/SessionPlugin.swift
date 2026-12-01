@@ -568,11 +568,51 @@ final class SessionPlugin: NSObject, FlutterPlugin {
   }
 
   #if os(macOS)
+  /// Ensures synthetic key events (e.g. VNC / Screen Sharing / CGEvent ⌘V) carry a left/right
+  /// device modifier bit so Flutter's macOS key responder synthesizes the modifier for shortcuts.
+  private func normalizedEvent(_ event: NSEvent) -> NSEvent {
+    let raw = KeyFlags(event.modifierFlags)
+    let fixed = withSidedModifierBits(raw)
+    guard fixed.rawValue != raw.rawValue else { return event }
+    let flags = NSEvent.ModifierFlags(rawValue: UInt(fixed.rawValue))
+    switch event.type {
+    case .keyDown, .keyUp:
+      return NSEvent.keyEvent(
+        with: event.type,
+        location: event.locationInWindow,
+        modifierFlags: flags,
+        timestamp: event.timestamp,
+        windowNumber: event.windowNumber,
+        context: nil,
+        characters: event.characters ?? "",
+        charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+        isARepeat: event.isARepeat,
+        keyCode: event.keyCode
+      ) ?? event
+    case .flagsChanged:
+      return NSEvent.keyEvent(
+        with: .flagsChanged,
+        location: event.locationInWindow,
+        modifierFlags: flags,
+        timestamp: event.timestamp,
+        windowNumber: event.windowNumber,
+        context: nil,
+        characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false,
+        keyCode: event.keyCode
+      ) ?? event
+    default:
+      return event
+    }
+  }
+
   /// On main, for every key event of the app: a key for A is sent to its session and swallowed
   /// (nil); everything else goes on unchanged. Which session is the event's window's: the main
   /// window's is the one whose picture has focus (`routeKey`), a detached window's is its own
   /// (`routeDetachedKey`), any other window's (panels, sheets) or none is rapp's (finding v).
   private func route(_ event: NSEvent) -> NSEvent? {
+    let event = normalizedEvent(event)
     if replaying { return event }
     let down: Bool
     switch event.type {

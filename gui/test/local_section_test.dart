@@ -19,11 +19,13 @@ void main() {
   late FakeService svc;
   late ServiceMonitor m;
   late List<String> copied;
+  late String clipboardText;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('rapp-local-id');
     Directory('${tmp.path}/local').createSync();
     copied = [];
+    clipboardText = '';
   });
 
   tearDown(() => tmp.deleteSync(recursive: true));
@@ -33,6 +35,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      if (call.method == 'Clipboard.getData') return <String, dynamic>{'text': clipboardText};
       return null;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
@@ -248,6 +251,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(svc.received.lastWhere((c) => c['cmd'] == 'set_relay'),
         {'cmd': 'set_relay', 'relay': 'vps:22026', 'key': 'K1'});
+  });
+
+  testWidgets('paste buttons fill relay address and key from clipboard', (tester) async {
+    svc = FakeService('tok');
+    await pump(tester);
+    await tester.tap(find.byKey(const Key('edit-relay')));
+    await tester.pumpAndSettle();
+    clipboardText = 'relay.example:22026';
+    await tester.tap(find.byKey(const Key('paste-relay-addr')));
+    await tester.pumpAndSettle();
+    clipboardText = 'SECRET-KEY-99';
+    await tester.tap(find.byKey(const Key('paste-relay-key')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.runAsync(() => until(() => svc.received.any((c) => c['cmd'] == 'set_relay')));
+    await tester.pumpAndSettle();
+    expect(svc.received.lastWhere((c) => c['cmd'] == 'set_relay'),
+        {'cmd': 'set_relay', 'relay': 'relay.example:22026', 'key': 'SECRET-KEY-99'});
   });
 
   testWidgets('editing only the address keeps the key', (tester) async {

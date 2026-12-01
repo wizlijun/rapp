@@ -287,4 +287,19 @@ final class KeyTrackerRouteTests: XCTestCase {
         XCTAssertEqual(h.add("d", now: 0), .dropped)
         XCTAssertFalse(h.holding)
     }
+
+    func testWithSidedModifierBitsFillsMissingDeviceBits() {
+        // Synthetic ⌘V with only the device-independent command bit (0x100000) gets left-command (0x8).
+        XCTAssertEqual(withSidedModifierBits(.command).rawValue, KeyFlags.command.rawValue | 0x8)
+        // All four sided modifiers get their left device bit when missing.
+        let all: KeyFlags = [.command, .shift, .option, .control]
+        XCTAssertEqual(withSidedModifierBits(all).rawValue, all.rawValue | 0x8 | 0x2 | 0x20 | 0x1)
+        // Existing right-side bits are preserved without adding the left bit.
+        let rightCmd = KeyFlags(rawValue: KeyFlags.command.rawValue | 0x10)
+        XCTAssertEqual(withSidedModifierBits(rightCmd), rightCmd)
+        let rightCtrl = KeyFlags(rawValue: KeyFlags.control.rawValue | 0x2000)
+        XCTAssertEqual(withSidedModifierBits(rightCtrl), rightCtrl)
+        // Plain events stay untouched.
+        XCTAssertEqual(withSidedModifierBits([]), [])
+    }
 }
