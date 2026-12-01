@@ -77,16 +77,6 @@ impl Identity {
         Identity::from_parts(cert.der().to_vec(), kp.serialize_der())
     }
 
-    /// Reads `<dir>/<stem>.key` and `<stem>.crt` strictly read-only (never creates directories,
-    /// lock files, or new keys). Used by the Windows `--prelogin` instance (spec §7.6).
-    pub fn load_readonly(dir: &Path, stem: &str) -> Result<Identity> {
-        let key_path = dir.join(format!("{stem}.key"));
-        let crt_path = dir.join(format!("{stem}.crt"));
-        let key = std::fs::read(&key_path).with_context(|| format!("read {}", key_path.display()))?;
-        let crt = std::fs::read(&crt_path).with_context(|| format!("read {}", crt_path.display()))?;
-        Identity::from_parts(crt, key).with_context(|| format!("load {}", crt_path.display()))
-    }
-
     /// Reads `<dir>/<stem>.key` and `<stem>.crt`; creates both (0600) unless both exist.
     pub fn load_or_create(dir: &Path, stem: &str) -> Result<Identity> {
         let (key_path, crt_path) = (dir.join(format!("{stem}.key")), dir.join(format!("{stem}.crt")));
@@ -136,7 +126,9 @@ impl Identity {
         }
     }
 
-    fn from_parts(cert: Vec<u8>, key: Vec<u8>) -> Result<Identity> {
+    /// An identity from the PEM bytes of `<stem>.crt` and `<stem>.key`, for callers that read
+    /// the files themselves (macOS prelogin reads them without following symlinks).
+    pub fn from_parts(cert: Vec<u8>, key: Vec<u8>) -> Result<Identity> {
         let fp = Fp::of_cert(&cert)?;
         Ok(Identity { cert: CertificateDer::from(cert), key: PrivatePkcs8KeyDer::from(key), fp })
     }

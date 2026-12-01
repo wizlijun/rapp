@@ -206,6 +206,21 @@ impl Emu {
         Modes { app_cursor: m.contains(TermMode::APP_CURSOR), bracketed_paste: m.contains(TermMode::BRACKETED_PASTE) }
     }
 
+    /// The bytes that switch off what only a full-screen program should have on: the alt screen and mouse reports.
+    /// Empty when neither is on. A program killed before it cleaned up leaves them behind.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn leftovers(&self) -> Vec<u8> {
+        let m = self.term.mode();
+        let mut off = Vec::new();
+        if m.intersects(TermMode::MOUSE_MODE | TermMode::SGR_MOUSE | TermMode::UTF8_MOUSE) {
+            off.extend_from_slice(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l");
+        }
+        if m.contains(TermMode::ALT_SCREEN) {
+            off.extend_from_slice(b"\x1b[?1049l");
+        }
+        off
+    }
+
     /// Wheel steps at cell `(x, y)` as the program asked for them: positive is up (older), negative is down.
     /// Mouse reports when it reports the mouse, arrow keys under alternate-scroll, else nothing.
     pub fn wheel(&self, x: u16, y: u16, lines: i32) -> Vec<u8> {
@@ -648,6 +663,22 @@ mod tests {
     #[test]
     fn wheel_main_screen_without_mouse_is_nothing() {
         assert!(Emu::new(10, 5).wheel(0, 0, 5).is_empty());
+    }
+
+    #[test]
+    fn leftovers_are_the_alt_screen_and_mouse_reports() {
+        let mut e = Emu::new(10, 5);
+        assert!(e.leftovers().is_empty(), "a fresh screen has none");
+        e.feed(b"\x1b[?1049h\x1b[?1002h\x1b[?1006h");
+        let off = e.leftovers();
+        assert!(!off.is_empty());
+        e.feed(&off);
+        assert!(!e.screen().alt);
+        assert!(e.wheel(0, 0, 1).is_empty(), "no mouse report and no alt-scroll arrows are left");
+        assert!(e.leftovers().is_empty());
+        // Mouse reports alone on the main screen are leftovers too.
+        e.feed(b"\x1b[?1000h");
+        assert!(!e.leftovers().is_empty());
     }
 
     #[test]

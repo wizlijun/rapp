@@ -8,6 +8,8 @@ mod companion;
 pub mod config;
 mod conns;
 mod data;
+#[cfg(target_os = "macos")]
+pub mod daemon_link;
 mod forward;
 pub mod forward_log;
 mod ipc;
@@ -30,8 +32,11 @@ mod shares;
 mod sink;
 mod state;
 pub mod supervise;
+pub mod system_checks;
 mod term;
 mod update;
+#[cfg(target_os = "macos")]
+pub mod update_mac;
 pub mod update_win;
 mod workers;
 
@@ -55,12 +60,29 @@ pub use rapp_update::{Runner, SystemRunner};
 pub use supervise::Resident;
 pub use update::Procs;
 
-/// Bridge between `rapp-service`'s updater and `rapp-svc` on Windows (Plan G Task 6).
+/// Bridge between `rapp-service`'s updater and the process that swaps the app: `rapp-svc` on
+/// Windows (Plan G Task 6), `rapp-daemon` in macOS system mode (`update_mac`).
 pub trait Switcher: Send + Sync {
     fn status(&self) -> Option<SvcUpdate>;
     fn fetch(&self, version: &str) -> Result<(), String>;
     fn apply(&self, version: &str, confirm: bool) -> Result<(), String>;
     fn rollback(&self) -> Result<(), String>;
+
+    /// Its name in error texts.
+    fn name(&self) -> &'static str {
+        "rapp-svc"
+    }
+
+    /// The manifest URL used when `status` has none, and the asset platform.
+    fn feed(&self) -> (&'static str, &'static str) {
+        (rapp_update::WINDOWS_URL, rapp_update::WINDOWS_PLATFORM)
+    }
+
+    /// Whether it also reports the running version and idle time, lists processes and reopens
+    /// the GUI (`rapp-svc`). When false the service does those itself, as without a switcher.
+    fn runs_the_app(&self) -> bool {
+        true
+    }
 
     fn idle(&self) -> Option<Duration> {
         #[cfg(windows)]
@@ -91,6 +113,17 @@ pub trait Switcher: Send + Sync {
         #[cfg(not(windows))]
         let _ = version_dir;
     }
+}
+
+#[cfg(target_os = "macos")]
+fn daemon_switcher(resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
+    (resident == Some(Resident::System))
+        .then(|| Arc::new(update_mac::SocketSwitcher::new()) as Arc<dyn Switcher>)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn daemon_switcher(_resident: Option<Resident>) -> Option<Arc<dyn Switcher>> {
+    None
 }
 
 /// Snapshot of `rapp-svc`'s upgrade state returned by [`Switcher::status`].
@@ -145,9 +178,10 @@ pub struct Opts {
     pub own_ports: bool,
     /// None: no load sampling (`LoadOpts::system()` in the real service).
     pub load: Option<LoadOpts>,
-    /// Windows resident mode (`--resident <system|user>`); None on macOS/Linux and manual runs.
+    /// Resident mode (`--resident <system|user>`): Windows and macOS system mode; None on Linux,
+    /// the macOS user mode and manual runs.
     pub resident: Option<Resident>,
-    /// Windows pre-login desktop-only instance (`--prelogin`, phase F).
+    /// Pre-login desktop-only instance (`--prelogin`: Windows phase F, macOS `rapp-daemon`).
     pub prelogin: bool,
 }
 
@@ -190,8 +224,10 @@ impl std::fmt::Debug for UpdateOpts {
 }
 
 impl UpdateOpts {
+    /// macOS system mode (`resident == Some(System)`) swaps through `rapp-daemon`; otherwise the
+    /// service swaps its own bundle.
     #[cfg(unix)]
-    pub fn system(bundle: PathBuf) -> Self {
+    pub fn system(bundle: PathBuf, resident: Option<Resident>) -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         UpdateOpts {
             bundle,
@@ -205,7 +241,7 @@ impl UpdateOpts {
             install_level: Some(PathBuf::from(rapp_update::INSTALL_LEVEL_FILE)),
             quiet: Duration::from_secs(600),
             auto_backoff: Duration::from_secs(30 * 60),
-            switcher: None,
+            switcher: daemon_switcher(resident),
         }
     }
 
@@ -246,8 +282,9 @@ impl Service {
         Self::start_inner(opts, pre, None).await
     }
 
-    /// Starts `rapp-service` in Windows `--prelogin` mode (strictly read-only on `opts.home`,
-    /// no IPC/sync/autolock/outbox/term/ports/updates, workers via `spawn-host`).
+    /// Starts `rapp-service` in `--prelogin` mode (Windows, macOS): strictly read-only on
+    /// `opts.home`, no IPC/sync/autolock/outbox/term/ports/updates, workers via `spawn-host`.
+    /// `spawner`: None takes `rapp-svc`'s on Windows; macOS passes `DaemonHostSpawner`.
     pub async fn start_prelogin(
         opts: Opts,
         prelogin: Prelogin,
@@ -352,6 +389,7 @@ impl Service {
             prelogin: false,
             prelogin_mode: None,
             prelogin_spawner: None,
+            system_checks: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -397,6 +435,10 @@ impl Service {
         if let Some(load) = opts.load {
             tasks.push(tokio::spawn(load::task::run(state.clone(), load)));
         }
+        #[cfg(target_os = "macos")]
+        if opts.resident == Some(Resident::System) {
+            tasks.push(system_checks::spawn(state.clone()));
+        }
         Ok(Service { port, ipc_port, state, tasks, stopped: Default::default() })
     }
 
@@ -409,18 +451,39 @@ impl Service {
         spawner: Option<SharedHostSpawner>,
     ) -> Result<Service> {
         let log = Log::file(&opts.log_dir, LOG_FILE);
+        // On unix this instance is root (macOS system mode) reading the owner's data root: a
+        // symlinked root or `local/` makes it unreadable, like any other read failure below, so
+        // the start fails and the daemon runs no prelogin (design §5.6).
+        #[cfg(unix)]
+        if let Err(e) = prelogin::check_no_symlinks(&opts.home) {
+            log.event(Lvl::Warn, "data_root_unreadable", json!({"err": format!("{e:#}")}));
+            return Err(e);
+        }
         let raw_cfg = Config::load_readonly(&opts.home)?;
         let cfg = prelogin::allowed_config(&raw_cfg);
         let port = cfg.port.unwrap_or(DEFAULT_PORT);
-        let identity = Arc::new(Identity::load_readonly(&opts.home, "device")?);
+        let identity = Arc::new(prelogin::load_identity(&opts.home)?);
+        // unix: a password login admits the device for this process only; nothing is written to
+        // the owner's data root, and a symlinked `paired.json` is not followed.
+        #[cfg(unix)]
+        let paired = {
+            let (paired, why) = rapp_conn::Paired::load_readonly(&opts.home);
+            if let Some(err) = why {
+                log.event(Lvl::Warn, "paired_error", json!({"err": err}));
+            }
+            paired
+        };
+        #[cfg(not(unix))]
         let paired = rapp_conn::Paired::load(&opts.home).unwrap_or_else(|e| {
             log.event(Lvl::Warn, "paired_error", json!({"err": format!("{e:#}")}));
             rapp_conn::Paired::empty(&opts.home)
         });
-        let (shares, _) = shares::Shares::load(&opts.home);
-        let (labels, _) = labels::Labels::load(&opts.home);
-        let (maps, _) = maps::Maps::load(&opts.home, opts.map_ports.0, opts.map_ports.1);
-        let (sinks, _) = sink::Sinks::load(&opts.home);
+        // Read without following links and never saved: prelogin serves none of the requests
+        // that change them.
+        let (shares, _) = shares::Shares::load_readonly(&opts.home);
+        let (labels, _) = labels::Labels::load_readonly(&opts.home);
+        let (maps, _) = maps::Maps::load_readonly(&opts.home, opts.map_ports.0, opts.map_ports.1);
+        let (sinks, _) = sink::Sinks::load_readonly(&opts.home);
 
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
         let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into())
@@ -482,6 +545,7 @@ impl Service {
             prelogin: true,
             prelogin_mode: Some(pre),
             prelogin_spawner: effective_spawner,
+            system_checks: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -495,6 +559,7 @@ impl Service {
         } else {
             workers::check(&state, false)
                 .await
+                // "platform":"windows" is the "fixed-reason host" tag, also used by macOS prelogin.
                 .unwrap_or_else(|| json!({"screen_recording": false, "accessibility": true, "platform": "windows", "applications": false}))
         };
         state.set_permissions(checked);

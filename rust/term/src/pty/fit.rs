@@ -258,6 +258,12 @@ impl<W: Write> Window<W> {
         Ok(())
     }
 
+    /// True when the stream is between sequences, where bytes of our own can go in.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn at_rest(&self) -> bool {
+        self.seq.ground()
+    }
+
     /// True when the program set a title that `refresh_title` has not looked at yet.
     pub fn title_fresh(&self) -> bool {
         self.titles.as_ref().is_some_and(|t| t.fresh)

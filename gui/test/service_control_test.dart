@@ -36,6 +36,64 @@ void main() {
     test('restart kickstarts with -k', () {
       expect(cmd(ServiceAction.restart), ['launchctl kickstart -k gui/501/com.rapp.service']);
     });
+
+    group('system mode', () {
+      const sysPlist = '/Library/LaunchAgents/com.rapp.service.plist';
+      List<ShellCommand> sys(ServiceAction a) => serviceCommands(a,
+          os: 'macos', uid: 501, home: '/Users/u', serviceExe: '/A/rapp.app/Contents/MacOS/rapp-service', system: true);
+
+      test('systemInstalled looks for the system agent plist', () {
+        expect(systemAgentPlist, sysPlist);
+        expect(systemInstalled((p) => p == sysPlist), isTrue);
+        expect(systemInstalled((p) => false), isFalse);
+      });
+
+      test('start only bootstraps the system agent; loaded already counts as started', () {
+        final c = sys(ServiceAction.start);
+        expect(c.map((c) => c.toString()), ['launchctl bootstrap gui/501 $sysPlist']);
+        expect(c.single.retries, 5);
+        expect(c.single.okIf.toString(), 'launchctl print gui/501/com.rapp.service');
+      });
+
+      test('stop and restart are the same as before', () {
+        expect(sys(ServiceAction.stop).map((c) => '$c'), cmd(ServiceAction.stop));
+        expect(sys(ServiceAction.restart).map((c) => '$c'), cmd(ServiceAction.restart));
+      });
+
+      ServiceController ctrl(List<String> calls, int Function(String) exit, Directory home) => ServiceController(
+            serviceExe: '/A/rapp.app/Contents/MacOS/rapp-service',
+            env: {'HOME': home.path},
+            os: 'macos',
+            exists: (p) => p == sysPlist,
+            runProcess: (e, a) async {
+              final line = '$e ${a.join(' ')}';
+              calls.add(line);
+              return ProcessResult(0, e == 'id' ? 0 : exit(line), e == 'id' ? '501\n' : '', 'boom');
+            },
+          );
+
+      test('controller start writes no plist and treats already loaded as success', () async {
+        final home = Directory.systemTemp.createTempSync('rapp-sys');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final calls = <String>[];
+        // bootstrap says "service already loaded" (exit 5); print finds it loaded.
+        final c = ctrl(calls, (l) => l.contains('bootstrap') ? 5 : 0, home);
+        expect(await c.run(ServiceAction.start), isNull);
+        expect(calls, ['id -u', 'launchctl bootstrap gui/501 $sysPlist', 'launchctl print gui/501/com.rapp.service']);
+        expect(File('${home.path}/Library/LaunchAgents/com.rapp.service.plist').existsSync(), isFalse);
+        expect(Directory('${home.path}/Library').existsSync(), isFalse);
+      });
+
+      test('controller start reports a bootstrap that fails and is not loaded', () async {
+        final home = Directory.systemTemp.createTempSync('rapp-sys');
+        addTearDown(() => home.deleteSync(recursive: true));
+        final calls = <String>[];
+        final c = ctrl(calls, (l) => 5, home);
+        final err = await c.run(ServiceAction.start);
+        expect(err, contains('launchctl bootstrap gui/501 $sysPlist → exit 5'));
+        expect(calls.where((l) => l.contains('bootstrap')), hasLength(5));
+      }, timeout: const Timeout(Duration(seconds: 20)));
+    });
   });
 
   group('linux', () {

@@ -181,7 +181,7 @@ async fn run_json(state: &State, args: &[&str]) -> Result<Value> {
     if let Some(ref spawner) = state.prelogin_spawner {
         let mut owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
         owned.push("--json".to_string());
-        let spawned = spawner.spawn(&owned)?;
+        let spawned = crate::prelogin::spawn_host(spawner, owned).await?;
         drop(spawned.stdin);
         let mut lines = BufReader::new(spawned.stdout).lines();
         let found = tokio::time::timeout(RUN_WAIT, async {
@@ -402,7 +402,7 @@ async fn spawn(state: &Arc<State>, app: &str, gen: u64) -> Result<(u16, String, 
         .map(String::from)
         .collect();
         let tag = json!({"src": "host", "app": app});
-        let spawned = spawner.spawn(&args).context("spawn-host rapp-host")?;
+        let spawned = crate::prelogin::spawn_host(spawner, args).await.context("spawn-host rapp-host")?;
         let mut stdin = spawned.stdin;
         pipe_lines(state.log.clone(), spawned.stderr, tag);
         let mut lines = BufReader::new(spawned.stdout).lines();

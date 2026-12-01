@@ -393,3 +393,166 @@ async fn prelogin_ignores_bin_dir_and_config_paths() {
 
     svc.stop();
 }
+
+// ---- unix: prelogin (root on macOS) never writes or follows links in the owner's data root ----
+
+/// A data root holding a key (so a password login can happen) and no paired devices.
+#[cfg(unix)]
+fn seed_keyed_root(home: &Path) -> rapp_wire::Key {
+    Identity::load_or_create(home, "device").unwrap();
+    let key = rapp_wire::Key::new_local();
+    let cfg = Config {
+        id: Some("123456789".into()),
+        name: "TestMac".into(),
+        password: "pw".into(),
+        port: Some(0),
+        key: Some(key.to_string()),
+        ..Config::default()
+    };
+    cfg.save(home).unwrap();
+    key
+}
+
+/// `rapp/2`: B says hello (with `password`, if any) and pings. Ok when A let it in.
+#[cfg(unix)]
+async fn device_hello(port: u16, b: &Identity, key: &rapp_wire::Key, password: Option<&str>) -> Result<Value> {
+    use rapp_conn::{quic_facts, read_welcome, send_hello_with, Me, Pipe, Role};
+    let cfg = device_client_config(b, rapp_wire::tls::ALPN_DEVICE)?;
+    let ep = rapp_net::quic::client_endpoint(([127, 0, 0, 1], 0).into())?;
+    let conn = ep.connect_with(cfg, ([127, 0, 0, 1], port).into(), "rapp")?.await?;
+    let facts = quic_facts(&conn, &b.fp, Role::Client)?;
+    let mut pipe: Pipe = Box::new(rapp_net::quic::bi(conn.open_bi().await?));
+    send_hello_with(&mut pipe, &facts, &Me { id: "", name: "Phone", key: Some(key) }, password).await?;
+    rapp_net::line::write_json(&mut pipe, &json!({"op": "ping"})).await?;
+    let out = async {
+        read_welcome(&mut pipe, &facts, Some(key), "123456789", None).await?;
+        rapp_net::line::read_json(&mut pipe).await
+    };
+    let r = tokio::time::timeout(Duration::from_secs(10), out).await?;
+    conn.close(0u32.into(), b"done");
+    r
+}
+
+#[cfg(unix)]
+fn fake_spawner() -> Arc<FakeHostSpawner> {
+    Arc::new(FakeHostSpawner {
+        calls: Arc::new(AtomicUsize::new(0)),
+        check_reply: json!({"screen_recording": true, "accessibility": true, "platform": "windows", "applications": false}),
+    })
+}
+
+/// Paths, sizes and mtimes of everything under `root`, links included (never followed).
+#[cfg(unix)]
+fn tree_stat(root: &Path) -> BTreeMap<PathBuf, (bool, u64, SystemTime)> {
+    fn walk(dir: &Path, base: &Path, out: &mut BTreeMap<PathBuf, (bool, u64, SystemTime)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let p = entry.unwrap().path();
+            let m = std::fs::symlink_metadata(&p).unwrap();
+            out.insert(p.strip_prefix(base).unwrap().to_path_buf(), (m.is_dir(), m.len(), m.modified().unwrap()));
+            if m.is_dir() {
+                walk(&p, base, out);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prelogin_password_login_leaves_data_root_untouched() {
+    let data = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let key = seed_keyed_root(data.path());
+    // A planted temporary file: root writing `paired.json` would go through it.
+    let victim = tempfile::tempdir().unwrap();
+    std::fs::write(victim.path().join("victim"), b"keep").unwrap();
+    std::os::unix::fs::symlink(victim.path().join("victim"), data.path().join("paired.tmp")).unwrap();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let before = tree_stat(data.path());
+
+    let opts = base_opts(data.path().to_path_buf(), logs.path().to_path_buf(), None, None);
+    let svc = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await.unwrap();
+    let b_home = tempfile::tempdir().unwrap();
+    let b = Identity::load_or_create(b_home.path(), "device").unwrap();
+    // Not paired yet: the password is required, and lets it in.
+    assert!(device_hello(svc.port, &b, &key, None).await.is_err(), "unpaired device got in without the password");
+    let r = device_hello(svc.port, &b, &key, Some("pw")).await.expect("password login");
+    assert_eq!(r["ok"], true, "{r}");
+    // Admitted for this process's life: back again without the password.
+    let r = device_hello(svc.port, &b, &key, None).await.expect("remembered in memory");
+    assert_eq!(r["ok"], true, "{r}");
+    svc.stop();
+
+    assert_eq!(tree_stat(data.path()), before, "prelogin wrote into the owner's data root");
+    assert_eq!(std::fs::read(victim.path().join("victim")).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prelogin_does_not_trust_a_symlinked_paired_list() {
+    let data = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let key = seed_keyed_root(data.path());
+    let b_home = tempfile::tempdir().unwrap();
+    let b = Identity::load_or_create(b_home.path(), "device").unwrap();
+    // The list that names B lives elsewhere; the data root only links to it.
+    let elsewhere = tempfile::tempdir().unwrap();
+    rapp_conn::Paired::empty(elsewhere.path()).add(&b.fp, "Phone").unwrap();
+    std::os::unix::fs::symlink(elsewhere.path().join("paired.json"), data.path().join("paired.json")).unwrap();
+
+    let opts = base_opts(data.path().to_path_buf(), logs.path().to_path_buf(), None, None);
+    let svc = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await.unwrap();
+    assert!(device_hello(svc.port, &b, &key, None).await.is_err(), "trusted a device through a symlinked paired.json");
+    svc.stop();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn prelogin_refuses_a_symlinked_local_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let real = root.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    seed_keyed_root(&real);
+    let local = root.path().join("local");
+    std::os::unix::fs::symlink(&real, &local).unwrap();
+    let opts = base_opts(local, logs.path().to_path_buf(), None, None);
+    let r = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await;
+    let e = r.err().expect("started on a symlinked local/");
+    assert!(format!("{e:#}").contains("symlink"), "{e:#}");
+}
+
+#[cfg(unix)]
+/// F6: a symlink above the data root (here its parent) is refused too, unless root owns it.
+#[cfg(unix)]
+#[tokio::test]
+async fn prelogin_refuses_a_symlink_above_the_data_root() {
+    let top = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let real = top.path().join("real");
+    std::fs::create_dir_all(real.join("rapp/local")).unwrap();
+    seed_keyed_root(&real.join("rapp/local"));
+    let link = top.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let opts = base_opts(link.join("rapp/local"), logs.path().to_path_buf(), None, None);
+    let r = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await;
+    let e = r.err().expect("started under a symlinked parent");
+    assert!(format!("{e:#}").contains("symlink"), "{e:#}");
+}
+
+#[tokio::test]
+async fn prelogin_refuses_a_symlinked_data_root() {
+    let top = tempfile::tempdir().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let real = top.path().join("real");
+    std::fs::create_dir_all(real.join("local")).unwrap();
+    seed_keyed_root(&real.join("local"));
+    let root = top.path().join("rapp");
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+    let opts = base_opts(root.join("local"), logs.path().to_path_buf(), None, None);
+    let r = Service::start_prelogin(opts, Prelogin { occupied: false }, Some(fake_spawner())).await;
+    let e = r.err().expect("started on a symlinked data root");
+    assert!(format!("{e:#}").contains("symlink"), "{e:#}");
+}

@@ -52,6 +52,11 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     /** The last download or load failed and no retry has started: the next press retries and says `unavailable`. */
     private var failed = false
 
+    /** For 「语音识别」: why [failed] (`WxDownload.Failed.code`, or `load`), the running download's bytes, its unpacking. */
+    private var failCode = "other"
+    private var received = 0L
+    private var unpacking = false
+
     /** The last space check before a download found too little room ([DISK_SHORT]); every press checks again. */
     private var diskShort = false
 
@@ -81,6 +86,11 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
             // Always: the button shows, and a press says what is missing.
             "available" -> result.success(true)
             "engine" -> engine(result)
+            "status" -> result.success(status())
+            "download" -> {
+                downloadNow()
+                result.success(null)
+            }
             "start" -> start(result)
             "stop" -> {
                 stop()
@@ -143,9 +153,53 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     private fun roomShort(): Boolean {
         val need = try { 3 * WxDownload.size() } catch (t: Throwable) { log("size lookup failed: $t"); 0L }
         val usable = app.filesDir.usableSpace
+        val was = diskShort
         diskShort = usable < need
+        if (was != diskShort) main.post { changed() }
         if (diskShort) log("disk short $usable < $need")
         return diskShort
+    }
+
+    /**
+     * The `rapp/speech` `status` map for 「语音识别」 (voice engine status design 2026-12-01). This build has no
+     * system recogniser to fall back on: the engine is `wx` once the model is loaded or loading, else `none`.
+     */
+    private fun status(): Map<String, Any?> {
+        check()
+        val size = if (blocked == null) try { WxDownload.size() } catch (_: Throwable) { 0L } else 0L
+        val m = mutableMapOf<String, Any?>("engine" to if (loaded || loading) "wx" else "none", "size" to size)
+        m["model"] = when {
+            blocked != null -> "unsupported"
+            loaded -> "ready"
+            unpacking -> "unpacking"
+            downloading -> {
+                m["received"] = received
+                m["total"] = size
+                "downloading"
+            }
+            loading -> "loading"
+            failed -> {
+                m["error"] = failCode
+                "failed"
+            }
+            diskShort -> "disk_short"
+            WxNative.ready(dir) -> "loading"
+            else -> "missing"
+        }
+        return m
+    }
+
+    private fun changed() = channel.invokeMethod("status", status())
+
+    /** 下载 / 重试: what a press with no model would start, now; nothing while a download or load runs. */
+    private fun downloadNow() {
+        check()
+        if (blocked != null || loaded || loading || downloading) return
+        when {
+            WxNative.ready(dir) -> load()
+            roomShort() -> changed()
+            else -> download()
+        }
     }
 
     /** The model download, once at a time; on success the model is loaded. A failure is retried by the next press. */
@@ -153,18 +207,29 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         val t0 = SystemClock.uptimeMillis()
         downloading = true
         failed = false
-        WxDownload.start(app) { err ->
+        received = 0
+        unpacking = false
+        val started = WxDownload.start(
+            app,
+            progress = { n -> main.post { if (downloading && !unpacking) { received = n; changed() } } },
+            unpacking = { main.post { if (downloading) { unpacking = true; changed() } } },
+        ) { err ->
             main.post {
                 downloading = false
+                unpacking = false
                 if (err == null) {
                     log("model ready in ${(SystemClock.uptimeMillis() - t0) / 1000}s")
                     load()
                 } else {
                     failed = true
-                    log("download failed: $err")
+                    failCode = err.code
+                    log("download failed: ${err.message}")
                 }
+                changed()
             }
         }
+        if (!started) downloading = false
+        changed()
     }
 
     /**
@@ -175,6 +240,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         if (loading || loaded) return
         loading = true
         failed = false
+        changed()
         val t0 = SystemClock.uptimeMillis()
         loader.execute {
             val err = try { WxNative.prepare(dir) } catch (t: Throwable) { t.toString() }
@@ -190,8 +256,10 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
                     log("model loaded in ${SystemClock.uptimeMillis() - t0}ms")
                 } else {
                     failed = true
+                    failCode = "load"
                     log("load failed: $err")
                 }
+                changed()
             }
         }
     }

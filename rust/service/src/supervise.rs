@@ -1,11 +1,13 @@
-//! The pieces of `rapp-service`'s start that differ on Windows (spec §5.3): arguments,
-//! "the supervisor went away" (`--supervised`), the single-instance name and the update cache.
+//! The pieces of `rapp-service`'s start that differ by how it is run (spec §5.3; macOS system
+//! mode, design §5): arguments, "the supervisor went away" (`--supervised`, Windows), the
+//! single-instance name and the update cache.
 //! No `cfg` here, so all of it is tested on every system.
 
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
 
-/// How the Windows service is installed / supervised (`--resident <system|user>`).
+/// How the service is installed / supervised (`--resident <system|user>`): Windows, and macOS
+/// system mode (`system` when started by `rapp-daemon` or its LaunchAgent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resident {
     System,
@@ -25,29 +27,29 @@ impl Resident {
 pub struct Args {
     /// Started by `rapp-svc`: stdin is the supervisor's pipe, and its end means stop.
     pub supervised: bool,
-    /// Windows resident mode (`--resident system|user`); omitted on macOS/Linux and manual runs.
+    /// Resident mode (`--resident system|user`): Windows, and macOS system mode; omitted on
+    /// Linux, the macOS user mode and manual runs.
     pub resident: Option<Resident>,
-    /// Pre-login desktop-only instance (Windows system service mode, phase F).
+    /// Pre-login desktop-only instance (Windows system service phase F; macOS `rapp-daemon`).
     pub prelogin: bool,
     /// Pre-login console is currently occupied by another user (`--occupied`, phase F).
     pub occupied: bool,
 }
 
-const USAGE_UNIX: &str = "usage: rapp-service   (data root: $RAPP_HOME, data-root pointer or ~/rapp)";
+const USAGE_UNIX: &str = "usage: rapp-service [--resident <system|user>] [--prelogin] [--occupied]   (data root: $RAPP_HOME, data-root pointer or ~/rapp)";
 const USAGE_WINDOWS: &str =
     r"usage: rapp-service [--supervised] [--resident <system|user>] [--prelogin] [--occupied]   (data root: %RAPP_HOME%, data-root pointer or %USERPROFILE%\rapp)";
 
-/// The arguments after the program name. `windows` is `cfg!(windows)` at the call site. Off
-/// Windows any argument is a usage error, as before. `Err` is the usage line.
+/// The arguments after the program name. `windows` is `cfg!(windows)` at the call site.
+/// `--resident`, `--prelogin` and `--occupied` work everywhere (macOS system mode runs them from
+/// `rapp-daemon`); `--supervised` is Windows only. `Err` is the usage line.
 pub fn parse_args(args: &[String], windows: bool) -> Result<Args, String> {
-    if !windows {
-        return if args.is_empty() { Ok(Args::default()) } else { Err(USAGE_UNIX.into()) };
-    }
+    let usage = || if windows { USAGE_WINDOWS } else { USAGE_UNIX }.to_string();
     let mut parsed = Args::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--supervised" if !parsed.supervised => {
+            "--supervised" if windows && !parsed.supervised => {
                 parsed.supervised = true;
                 i += 1;
             }
@@ -60,21 +62,18 @@ pub fn parse_args(args: &[String], windows: bool) -> Result<Args, String> {
                 i += 1;
             }
             "--resident" if parsed.resident.is_none() => {
-                let Some(val) = args.get(i + 1).map(String::as_str) else {
-                    return Err(USAGE_WINDOWS.into());
-                };
-                parsed.resident = match val {
-                    "system" => Some(Resident::System),
-                    "user" => Some(Resident::User),
-                    _ => return Err(USAGE_WINDOWS.into()),
+                parsed.resident = match args.get(i + 1).map(String::as_str) {
+                    Some("system") => Some(Resident::System),
+                    Some("user") => Some(Resident::User),
+                    _ => return Err(usage()),
                 };
                 i += 2;
             }
-            _ => return Err(USAGE_WINDOWS.into()),
+            _ => return Err(usage()),
         }
     }
     if parsed.occupied && !parsed.prelogin {
-        return Err(USAGE_WINDOWS.into());
+        return Err(usage());
     }
     Ok(parsed)
 }
@@ -125,13 +124,25 @@ mod tests {
     fn arguments() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(parse_args(&s(&[]), false).unwrap(), Args::default());
-        assert!(parse_args(&s(&["--supervised"]), false).is_err()); // macOS, Linux: unchanged
-        assert!(parse_args(&s(&["--resident", "user"]), false).is_err());
-        assert!(parse_args(&s(&["--prelogin"]), false).is_err());
+        assert!(parse_args(&s(&["--supervised"]), false).is_err()); // Windows only
+        // macOS system mode (rapp-daemon): --prelogin, --occupied, --resident, any order.
+        let a = parse_args(&s(&["--prelogin", "--resident", "system"]), false).unwrap();
+        assert!(a.prelogin && a.resident == Some(Resident::System) && !a.supervised && !a.occupied);
         assert_eq!(
-            parse_args(&s(&["x"]), false).unwrap_err(),
-            "usage: rapp-service   (data root: $RAPP_HOME, data-root pointer or ~/rapp)"
+            parse_args(&s(&["--occupied", "--resident", "system", "--prelogin"]), false).unwrap(),
+            Args { supervised: false, resident: Some(Resident::System), prelogin: true, occupied: true }
         );
+        assert_eq!(
+            parse_args(&s(&["--resident", "user"]), false).unwrap(),
+            Args { supervised: false, resident: Some(Resident::User), prelogin: false, occupied: false }
+        );
+        assert!(parse_args(&s(&["--supervised", "--prelogin"]), false).is_err());
+        assert!(parse_args(&s(&["--occupied"]), false).is_err());
+        assert!(parse_args(&s(&["--resident"]), false).is_err());
+        assert!(parse_args(&s(&["--resident", "other"]), false).is_err());
+        assert!(parse_args(&s(&["--prelogin", "--prelogin"]), false).is_err());
+        assert_eq!(parse_args(&s(&["x"]), false).unwrap_err(), USAGE_UNIX);
+        assert!(USAGE_UNIX.contains("--prelogin") && !USAGE_UNIX.contains("--supervised"));
 
         assert_eq!(parse_args(&s(&[]), true).unwrap(), Args::default());
         assert_eq!(

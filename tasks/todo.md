@@ -1918,6 +1918,25 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] Mac wx 版挪走 `local/wx-asr`：按住提示「没有找到离线语音模型，要放在 …」；拷回去，再按就能用，不用重启
 - [ ] iPhone wx 版（`RAPP_SPEECH=wx scripts/build-ios.sh device --install <udid>`，装包前和发版 session 打招呼）：模型拷进 app 的 `Application Support/rapp/local/wx-asr`；同上几条，另记 10 秒、30 秒各一段的定稿等待、内存峰值、连续说 5 分钟后是否发烫
 - [ ] A12 及更早的 iPhone 跑不了 wx 版（`sdot`），只有验证用，暂不处理
+- 2026-12-01 起正式版两个引擎都编进去（分支 `feat/wx-official`），上面「默认版」「挪走模型提示」两条不再适用；实机检查改看下面「正式版微信语音实机检查」
+
+## 正式版微信语音实机检查（分支 `feat/wx-official`，设计 `docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md`）
+
+正式版带微信引擎、不带模型：第一次按住说话时从微信的地址后台下载（约 103 MB，解包后约 129 MB），没就绪前一直用系统识别。日志关键字 `voice wx:`。Mac 上已有 `~/rapp/local/wx-asr` 的，装上就直接用微信；要测首次下载，先把它挪走（测完挪回）。
+
+- [ ] Mac 首次：挪走 `~/rapp/local/wx-asr`，装新包，第一次按住立刻能说（系统识别，权限提示和以前一样），日志有 `voice wx: downloading the speech pack`；没有任何「准备中」或错误提示
+- [ ] Mac 下载期间再按几次：都用系统识别，日志不再出现第二次 downloading
+- [ ] Mac 下载完：日志 `speech pack downloaded and unpacked`、`model loaded`；`~/rapp/local` 里只有 `wx-asr`，没有 `.part`、`.tmp`；下一次按住走微信（日志 `voice wx: … final decoded`），关 Wi-Fi 也能识别
+- [ ] Mac 断网时第一次按住：系统识别照常（或报系统自己的错），日志 `download failed … the next press tries again`；联网后再按一次就开始下载
+- [ ] Mac 下载中退出 app：重开后 `.part` 被清掉，下次按住重新下
+- [ ] Duo（iPhone）首次：装新包后第一次按住立刻能说（系统识别）；在 Wi-Fi 下几十秒内下完，再按走微信；记定稿等待、内存峰值
+- [ ] Duo 只开蜂窝（关 Wi-Fi）首次按住：不下载（日志 download failed），系统识别照常；连上 Wi-Fi 再按就下载
+- [ ] Duo 低数据模式的 Wi-Fi：同上，不下载
+- [ ] Duo 空间不够（剩余少于约 310 MB）：不下载，日志 `too little free space`，系统识别照常
+- [ ] Duo 设置 → 通用 → iPhone 储存空间：rApp 的「文稿与数据」多了约 129 MB；iCloud 备份不含 `wx-asr`
+- [ ] 老 iPhone（A12 及更早，如 XS/XR；有的话）：装上不崩，按住说话一直用系统识别，日志 `this device cannot run the offline model`，不下载
+- [ ] 用微信时拒掉「语音识别」权限：仍能说（微信只要麦克风）；模型没就绪时拒掉，提示和以前一样
+- [ ] 安卓正式版这次没动，仍用系统识别；要不要也换成微信（安卓多数机器没有系统中文识别）以后再定
 
 ## 不锁屏 实机检查（分支 `feat/no-lock`，规格 `docs/superpowers/specs/2026-11-28-rapp-no-lock-design.md` §9）
 
@@ -2466,3 +2485,121 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.95](https://github.com/wizlijun/rapp/releases/tag/v0.15.95) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
 - [x] 对齐 `0.15.95`（`8f9bda0f` 布局区 `新建布局 ▾` / `不用布局` 挪到「布局」标题行右侧、无布局时卡片位显示虚线「＋ 新建布局 ▾」、去掉临时查看舞台顶部条并将 `放进格子` / `回到布局` 放入会话 `⋯` 菜单最上方「布局」组）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明并修复 `scripts/test-linux-bundle.py` 中 `cli('center') == cli('state')` 在后台发件箱首包心跳到达时的竞态；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,140 项测试全部通过。
 - [x] `v0.15.95`（源码 `f873891f`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.95` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-30-linux-01595-parity.md`。
+
+## Linux 0.15.96 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.96](https://github.com/wizlijun/rapp/releases/tag/v0.15.96) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记；`v0.15.97` 为 Windows-only 安装包发布）。
+- [x] 对齐 `0.15.96`（`a9ef58bf` 设备面板与「打开应用」菜单改为「终端」排第一、「桌面」排第二，总览每台远端设备列固定以「终端」和「桌面」两张默认卡开头并在默认「桌面」卡保留 Linux/Hyprland `不锁屏` 开关）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,142 项测试全部通过。
+- [x] `v0.15.96`（源码 `cef60198`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.97` Windows 及 `v0.15.96` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01596-parity.md`。
+
+## 终端卡在备用画面、滚轮不动（fix/term-mouse-wheel，2026-12-01）
+
+- [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
+- [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
+- [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+
+## macOS 系统级服务（分支 `feat/macos-daemon`，规格 `docs/superpowers/specs/2026-12-01-rapp-macos-system-service-design.md`，2026-12-01）
+
+状态：Task 0–8 已做完（root LaunchDaemon `rapp-daemon` + LoginWindow/Aqua LaunchAgent），开关关着：`scripts/pkg/postinstall` 里 `SYSTEM_MODE=0`、`rapp_update::INSTALL_LEVEL` 仍为 1。探针没跑，实机检查没做。
+
+用户要做的事（代理做不了）：
+- [ ] 1. 关 FileVault。开着时登录前是预启动屏，rapp 跑不起来。
+- [ ] 2. `sudo scripts/probe-loginwindow/install.sh`，在登录窗口跑探针 P1–P7。P1（抓屏）或 P2（键鼠）不过，设计要先重想。
+- [ ] 3. `RAPP_PKG_SYSTEM=1 scripts/package-macos.sh` 打测试包，装 `dist/rapp-<ver>-system-test.pkg`。
+- [ ] 4. `sudo rapp owner <name>`（只在安装时屏幕前没人的情况下需要）。
+- [ ] 5. 重启前让发版 session 停在两次发版之间。
+- [ ] 6. 按下面 1–13 逐条做实机检查。
+- [ ] 7. Task 10 开关：全部检查通过之后才做。
+
+探针（设计 §12，未跑，结果见规格表）：
+- [ ] P1 登录窗口 root 进程抓屏（ScreenCaptureKit；不行再试别的接口），30 fps 整屏，无 TCC 弹框/黑屏
+- [ ] P2 同一进程发键鼠（`CGEventPost`），能点能打字
+- [ ] P3 用 `UnlockTyper` 的办法在登录窗口登录（用户列表、用户名+密码两种样子）
+- [ ] P4 交接：LoginWindow agent 被杀、Aqua agent 起来的秒数
+- [ ] P5 Aqua 换成系统级 agent 后，屏幕录制、辅助功能授权还在；app 改 root 所有无影响
+- [ ] P6 冷启动：daemon 读机主数据根、上 relay 的秒数；关掉「登录项」后台项后确实不跑
+- [ ] P7 `SCM_RIGHTS` 跨会话传标准输入输出后，`rapp-host` 读写正常
+
+实机检查（设计 §14）：
+- [ ] 1. 装 pkg：弹后台项目提示，两项都归在 rApp 名下；界面、终端、应用会话照常
+- [ ] 2. 重启 A（FileVault 关）：不登录，B 上 A 在线，卡片写「未登录，只能打开桌面」
+- [ ] 3. B 打开桌面看到登录窗口；用解锁框登录；断一下后自动接回，看到机主桌面，没被立刻锁上（或锁上后自动输入解开）
+- [ ] 4. 机主注销：B 上 A 回到第 2 条
+- [ ] 5. 另一个用户在屏幕前登录：B 显示「别的用户正在使用这台电脑」，桌面零帧；他注销后回到第 2 条
+- [ ] 6. 机主快速切换到后台：终端、端口照常，桌面报断开
+- [ ] 7. 没人登录时发新版：A 自己升级，升级后还能连上登录窗口
+- [ ] 8. 登录后发新版：A 自己升级；回到上一版也能用
+- [ ] 9. 「登录项」里关掉 rApp 后台项目：本机页提示；打开后恢复
+- [ ] 10. FileVault 开着时，本机页提示
+- [ ] 11. 老用户从上一版自动升级：界面提醒重装；重装后 `~/Library/LaunchAgents/com.rapp.service.plist` 没了，没有两份服务同时跑
+- [ ] 12. 卸载脚本跑完：两个 plist、`owner`、daemon 都没了，数据根还在
+- [ ] 13. 翻 `/Library/Logs/rapp/`，没有密码和输入的文字
+
+追加的实机检查：
+- [ ] 卸载时登录窗口 agent 是 `pkill rapp-daemon` 停的，不是 launchctl bootout：卸载后登录窗口没有残留进程
+- [ ] daemon 应用更新时真实的 `/Applications` 交换 + kickstart；`apply::install` 连续失败时会从 previous 复制回去或重试换新版（单元测试已覆盖），实机确认 `APP` 一直在
+- [ ] 系统级安装失败会非零退出，Installer 显示失败：确认文案可接受
+- [ ] 当前屏幕用户在已有系统级安装上覆盖安装时，机主变成该用户（pkg 要管理员权限）：确认这是想要的
+
+后续跟进：
+- [ ] Windows 机器跑 `scripts/check-windows.ps1`：`spawn_host` 现在在 `spawn_blocking` 线程里调 `SvcHostSpawner::spawn`，这段是共用代码
+- [ ] Linux 机器跑 `cargo check --workspace`：`rapp-service --prelogin`（退出码 2）、`rapp owner`、`client`/`secure`（`cfg(unix)`）的 Linux 构建只读代码核对过
+- [ ] DisplayStreamCapture 兜底：P1 里 ScreenCaptureKit 在登录窗口不行时要有备选抓屏
+- [ ] `rapp-daemon` 重启后机主服务不会重新 hello；`owner_session` 仍把 prelogin 关着，只影响边角情况，要重新挂上
+- [x] 登录着旧机主时 `sudo rapp owner <new>`：hello 按 uid 计数，换机主时关掉别人的 hello（final-fix F4）
+- [x] 没设机主时本机页显示「数据放的位置开机后读不到」：system_checks 带 `owner`，没机主不提示（final-fix F10）
+
+Task 10 开关前还要做：
+- [ ] `rapp-daemon` 重启后机主服务要重新 hello（上面那条）：服务发现 hello 连接断了就重连
+- [ ] 旧机主的服务不理会 hello 连接被关（`daemon_link::HelloLink` 只拿着连接，不看 EOF）：换机主后旧机主的服务照跑；要不要让它退到用户态或提示，开关前定
+- [ ] 占用态 prelogin 有远程客户端但没有 host 时算「安静」，自动更新可能在有人连着时换版本：daemon 要知道 prelogin 有没有客户端
+- [ ] 自动换版本后的 kickstart：实机检查；失败时重试，或者在 status 里报出来
+- [ ] 换了一个屏幕前用户重装时，要不要替换机主：定下来
+- [ ] prelogin 数据根上面的路径检查：root 拥有的符号链接可以被普通用户硬链接到自己的目录里绕过（`prelogin.rs` `check_no_symlinks` 允许 uid 0 的链接）；改成只允许父目录是 `/` 的链接或要求 `nlink == 1`，并定数据根是否必须归机主所有；检查到打开之间仍有竞争
+- [ ] `hand.log`、`prelogin.log` 只在打开时轮换，长时间运行会超过 5 MiB
+- [ ] Windows 机器上跑一次 `scripts/check-windows.ps1`（共用的 `spawn_host` 改成了 `spawn_blocking`，prelogin 的 shares/labels/maps/sinks 改成只读加载）；Linux 上 `cargo check --workspace`
+
+以后再说：
+- [ ] svc-macos 测试里的 `set_var`：改成不碰进程环境变量
+- [ ] agent 测试留下 `sleep 30` 孤儿进程
+- [ ] `no_login_check_waits_for_live_hosts` 可能偶发失败，发版门禁里留意
+- [ ] `/Applications/.rapp-new.app` 暂存目录管理员可写
+- [ ] 规范化后的 `pw_name` 没再用 `plausible_name` 查一遍
+- [ ] CLI 直接显示 daemon 的拒绝原文，换成好懂的说法
+- [ ] `manual_install` 错误码太笼统
+- [ ] 真实 SIGTERM 路径没测过，加进实机检查
+- [ ] 第一次 watch tick 之前 daemon 不回答
+- [ ] tick 进行到一半时关机，会通过 handle 的 drop 杀掉子进程
+- [ ] Linux 上也接受 `--resident`/`--occupied`，在 config-reference 里写一句
+- [ ] 用户态卸载会 bootout 其他用户的 agent，但留着他们的 plist
+- [ ] macOS 内核可能传来超出缓冲区的 fd（只记文档）
+
+Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13 与上面追加项全过、Windows/Linux 跟进项做完。然后才改 `SYSTEM_MODE=1`、`INSTALL_LEVEL=2`，随发版 session 发出。
+
+## 「语音识别」行：引擎和模型进度（feat/wx-status，叠在 feat/wx-official 上，2026-12-01）
+
+规格 `docs/superpowers/specs/2026-12-01-rapp-voice-engine-status-design.md`。全局设置语音组最上面一行写下一次按住说话用哪个引擎，下面一行写模型状态（未下载有「下载」、失败有「重试」、下载中有进度条）。macOS/iOS、安卓正式版和微信版、Linux 都接了；单测、flutter test、swift test、macOS wx 包、安卓正式 debug 包已过。
+
+- [x] 合并：用户 2026-12-01 决定和 feat/wx-official 一起合进 main（f063a759、aa37d9d7），不再等发版 session 先验收。
+- [ ] 实机 macOS：删掉数据目录 `local/wx-asr` 后重开 rApp，打开全局设置，看到「系统识别 / 微信模型未下载（约 98 MB）[下载]」；点下载后百分比和进度条走动，解压、加载后变「微信离线识别 / 微信模型已就绪」。
+- [ ] 实机 iOS（Duo）：蜂窝网络下点「下载」得到「只在 Wi-Fi 下下载」和「重试」；连上 Wi-Fi 点重试能下完。
+- [ ] 实机安卓微信版（平板）：没模型时引擎写「暂不可用」，点下载后有进度，加载完变「微信离线识别」；正式版写「系统识别」或「暂不可用 · 本机没有可用的中文语音识别」。
+- [ ] Linux：没 Whisper 模型时「下载」能下完，变「Whisper 本地识别 / Whisper 模型已就绪」。
+
+## Linux 0.15.99 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），合并对齐 `0.15.98`–`0.15.99`，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.99](https://github.com/wizlijun/rapp/releases/tag/v0.15.99) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.98`–`0.15.99`（`b7cacf40` 新装默认窗口启动 `startFullscreen: false`、`a5a6478a` 会话下拉中布局卡片与新建布局瓦片全宽对齐会话卡片、`88a5f8a9` Unix `rapp-term` 在全屏程序异常退出回到 shell 后连续两次前台探测自动关闭残留 alt screen 与鼠标上报并恢复滚轮翻历史）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-term` 全部单测与集成测试通过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,143 项测试全部一次通过。
+- [x] `v0.15.99`（源码 `1930f471`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.99` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-01599-parity.md`。
+
+## Linux 0.15.100 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.100](https://github.com/wizlijun/rapp/releases/tag/v0.15.100) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.100`（`631ead73` macOS/iOS 官方包内置微信离线语音与 `rapp-speech-wx` `pack` 更新、`c4a6533c` 全局设置「语音识别」行通过 `LinuxSpeechChannel` / `LinuxSpeechModel` 展示 `Whisper 本地识别`、本地 Whisper 模型就绪/错误状态、按需「下载」/「重试」与实时进度条）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；全工作区 23 crate `clippy -- -D warnings` 0 警告、`rapp-speech-wx` 9/9 单测通过、`flutter analyze --no-fatal-infos` 0 警告、Flutter 5,156 项测试全部一次通过。
+- [x] `v0.15.100`（源码 `dfbde5cd`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.100` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015100-parity.md`。
+
+## Linux 0.15.101 版本跟随对齐与发布（2026-12-01）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.101](https://github.com/wizlijun/rapp/releases/tag/v0.15.101) GitHub Release（保留原有 macOS `.pkg`/`.zip`、Android `.apk`、`latest.json` 及 `Latest` 标记）。
+- [x] 对齐 `0.15.101`（`97b2466b` macOS 系统级服务前置工作与新增第 24 个 crate `rapp-svc-macos`、`read_nofollow` 防符号链接/FIFO/超限读取加固、prelogin 只读配置与 `spawn_blocking` 启动、`rapp owner` 命令与本机系统检查 UI）：在 `scripts/linux/rapp` 与 `scripts/test-linux-launcher.py` 补齐 `owner` 子命令 CLI 分发（打包产物执行 `rapp owner` 正常退出码 2 并输出 `rapp owner 只用于 macOS`），更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 Linux 端 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-net` / `rapp-cli` / `rapp-service` / `rapp-update` 测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,172 项测试全部一次通过。
+- [x] `v0.15.101`（源码 `4c75d705`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.101` 全部 7 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015101-parity.md`。

@@ -3,7 +3,6 @@
 // panes order (wrapping when narrow). With no layout a dashed 「新建布局 ▾」 tile stands where the cards go. Every pick changes the stage, so the dropdown closes. With a mouse a
 // card dragged onto another takes its place in the order. Not with a finger yet: its long-press is the card's menu
 // and its plain drag scrolls the list.
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
@@ -25,8 +24,6 @@ const presetNames = {
   LayoutPreset.leftOneRightTwo: '左一右二',
 };
 
-/// A card's width in the row; a narrower dropdown gives each card the whole row.
-const _cardWidth = 240.0;
 
 class LayoutArea extends StatelessWidget {
   const LayoutArea(this.state, {super.key});
@@ -69,15 +66,16 @@ class LayoutArea extends StatelessWidget {
           if (state.loadedLayout != null)
             _TitleAction(key: const Key('layout-off'), label: '不用布局', onTap: _off),
         ]),
+        // As wide as the session cards under it: the whole row, one card per row, 6 apart like them (user 2026-11-30).
         LayoutBuilder(builder: (context, c) {
-          final w = math.min(_cardWidth, c.maxWidth);
+          final w = c.maxWidth;
           if (layouts.isEmpty) {
             // No layout yet: 新建布局 stands where the first card will be.
             return Builder(
               builder: (context) => _NewTile(key: const Key('layout-new'), width: w, onTap: () => _new(context)),
             );
           }
-          return Wrap(spacing: 6, runSpacing: 6, children: [
+          return Wrap(runSpacing: 6, children: [
             for (final (i, l) in layouts.indexed)
               _Movable(
                 key: Key('layout-${l.id}'),

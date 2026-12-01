@@ -19,7 +19,7 @@ import 'unlock.dart';
 
 /// The password dialog for [device]; a password sent goes through [MainState.unlock].
 Future<void> requestUnlock(BuildContext context, MainState state, String device) async {
-  if (state.deviceResident(device) == 'user') return;
+  if (state.windowsUserMode(device)) return;
   state.blurPicture();
   final request = await showUnlockDialog(
     context,

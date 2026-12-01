@@ -46,7 +46,7 @@ String _windowsSvcExe(String serviceExe) {
 }
 
 class ShellCommand {
-  const ShellCommand(this.exe, this.args, {this.detached = false, this.check = true, this.retries = 1});
+  const ShellCommand(this.exe, this.args, {this.detached = false, this.check = true, this.retries = 1, this.okIf});
   final String exe;
   final List<String> args;
 
@@ -59,11 +59,21 @@ class ShellCommand {
   /// Run again with a 1 s pause after a nonzero exit (launchd teardown race).
   final int retries;
 
+  /// After a nonzero exit, this command exiting 0 means the goal is met anyway
+  /// (bootstrap of an agent launchd already loaded).
+  final ShellCommand? okIf;
+
   @override
   String toString() => [exe, ...args].join(' ');
 }
 
 String launchAgentPlistPath(String home) => '$home/Library/LaunchAgents/$serviceLabel.plist';
+
+/// macOS system mode: the pkg installs the agent for every user here (root-owned).
+const systemAgentPlist = '/Library/LaunchAgents/$serviceLabel.plist';
+
+/// The system service is installed (macOS): start only loads the agent, the GUI writes no plist.
+bool systemInstalled(bool Function(String path) exists) => exists(systemAgentPlist);
 
 String linuxServiceUnitPath(Map<String, String> env) {
   final config = env['XDG_CONFIG_HOME'];
@@ -96,8 +106,15 @@ List<ShellCommand> serviceCommands(
   required int uid,
   required String home,
   required String serviceExe,
+  bool system = false,
 }) {
   switch (os) {
+    case 'macos' when system && action == ServiceAction.start:
+      // 系统服务装好了：plist 归安装包管，只加载；已经加载过的也算启动了。
+      return [
+        ShellCommand('launchctl', ['bootstrap', 'gui/$uid', systemAgentPlist],
+            retries: 5, okIf: ShellCommand('launchctl', ['print', 'gui/$uid/$serviceLabel'])),
+      ];
     case 'macos':
       // bootstrap right after bootout fails with "Bootstrap failed: 5: Input/output error"
       // while launchd is still tearing the old agent down (same race the pkg postinstall hit).
@@ -202,7 +219,9 @@ class ServiceController {
     Future<ProcessResult> Function(String, List<String>)? runProcess,
     Future<void> Function(String, List<String>)? startDetached,
     this.supervisorStartDelay = const Duration(milliseconds: 500),
+    bool Function(String path)? exists,
   }) : os = os ?? Platform.operatingSystem,
+       exists = exists ?? ((p) => File(p).existsSync()),
        runProcess = runProcess ?? Process.run,
        startDetached = startDetached ??
            ((exe, args) => Process.start(exe, args, mode: ProcessStartMode.detached).then((_) {}));
@@ -212,15 +231,17 @@ class ServiceController {
   final Future<ProcessResult> Function(String, List<String>) runProcess;
   final Future<void> Function(String, List<String>) startDetached;
   final Duration supervisorStartDelay;
+  final bool Function(String path) exists;
 
   /// Returns null on success, else a short error text.
   Future<String?> run(ServiceAction action) async {
     final home = env['HOME'] ?? env['USERPROFILE'] ?? '';
     var uid = 0;
+    final system = os == 'macos' && systemInstalled(exists);
     try {
       if (os == 'macos') {
         uid = int.tryParse((await runProcess('id', ['-u'])).stdout.toString().trim()) ?? 0;
-        if (action == ServiceAction.start) _writePlist(home);
+        if (action == ServiceAction.start && !system) _writePlist(home);
       }
       final commands = <ShellCommand>[];
       if (os == 'linux' && action != ServiceAction.stop) {
@@ -234,7 +255,7 @@ class ServiceController {
         }
         commands.add(const ShellCommand('systemctl', ['--user', 'daemon-reload']));
       }
-      commands.addAll(serviceCommands(action, os: os, uid: uid, home: home, serviceExe: serviceExe));
+      commands.addAll(serviceCommands(action, os: os, uid: uid, home: home, serviceExe: serviceExe, system: system));
       for (final c in commands) {
         try {
           if (c.detached) {
@@ -247,11 +268,18 @@ class ServiceController {
             await Future<void>.delayed(supervisorStartDelay);
             r = await runProcess(c.exe, c.args);
           }
-          for (var n = 1; r.exitCode != 0 && n < c.retries; n++) {
+          Future<bool> met() async {
+            final ok = c.okIf;
+            return ok != null && (await runProcess(ok.exe, ok.args)).exitCode == 0;
+          }
+
+          var done = r.exitCode == 0 || await met();
+          for (var n = 1; !done && n < c.retries; n++) {
             await Future<void>.delayed(const Duration(seconds: 1));
             r = await runProcess(c.exe, c.args);
+            done = r.exitCode == 0 || await met();
           }
-          if (r.exitCode != 0 && c.check) {
+          if (!done && c.check) {
             final msg = '${r.stderr}'.trim();
             return '$c → exit ${r.exitCode}${msg.isEmpty ? '' : ': $msg'}';
           }

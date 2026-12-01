@@ -14,13 +14,16 @@
 # fails the build unless RAPP_ALLOW_ADHOC=1 (local builds only).
 # Optional argument: the APK from `build-android.sh release`. It is checked first
 # (name, versionName, versionCode against pubspec, no wx speech library), then shipped in dist/ and latest.json.
-# RAPP_SPEECH=apple (default) or wx picks the speech engine built in (wx offline ASR design §5.3); the wx model
-# files are never packaged.
+# RAPP_SPEECH=wx (default: WeChat's offline speech engine, the model downloaded by the app at the first voice
+# press, with the system's recognisers as fallback) or apple (system recognisers only) picks what is built in
+# (official design 2026-12-01). The wx model files are never packaged.
+# RAPP_PKG_SYSTEM=1 builds only a test pkg, dist/rapp-<version>-system-test.pkg, whose postinstall has SYSTEM_MODE=1
+# (macOS system service design §9): no zip, latest.json or dmg, so nothing advertises it to auto-update. No APK then.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 export PATH="$HOME/.cargo/bin:$HOME/development/flutter/bin:$PATH"
-SPEECH=${RAPP_SPEECH:-apple}
+SPEECH=${RAPP_SPEECH:-wx}
 case $SPEECH in
 apple | wx) ;;
 *)
@@ -41,6 +44,12 @@ NOTARY=${RAPP_NOTARY_PROFILE:-rapp-notary}
 echo "== signing: app $KIND; pkg ${SIGN_PKG:-unsigned}"
 VERSION=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' gui/pubspec.yaml)
 APK_ARG=${1:-}
+SYSTEM_PKG=${RAPP_PKG_SYSTEM:-0}
+case $SYSTEM_PKG in
+0) ;;
+1) [ -z "$APK_ARG" ] || { echo "RAPP_PKG_SYSTEM=1 只打测试 pkg，不带 APK" >&2; exit 2; } ;;
+*) echo "RAPP_PKG_SYSTEM is 0 or 1, not '$SYSTEM_PKG'" >&2; exit 2 ;;
+esac
 if [ -n "$APK_ARG" ]; then
     [ -f "$APK_ARG" ] || { echo "没有这个 APK：$APK_ARG" >&2; exit 1; }
     APK_STASH=$(mktemp -d)/$(basename "$APK_ARG")
@@ -68,8 +77,8 @@ APK_WIPED=1
 echo "== swift (rapp-host, rapp-client)"
 swift build -c release
 
-echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli)"
-(cd rust && cargo build --release -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli)
+echo "== rust (rapp-service, rapp-hub, rapp-term, rapp-center, rapp-cli, rapp-daemon)"
+(cd rust && cargo build --release -p rapp-service -p rapp-hub -p rapp-term -p rapp-center -p rapp-cli -p rapp-svc-macos)
 # The wx speech engine's static library, which the Runner links (gui/Speech.xcconfig).
 if [ "$SPEECH" = wx ]; then (cd rust && cargo build --release -p rapp-speech-wx); fi
 
@@ -81,14 +90,18 @@ echo "== bundle"
 APP=$DIST/stage/rapp.app
 mkdir -p "$DIST/stage"
 cp -R gui/build/macos/Build/Products/Release/rapp.app "$APP"
-cp rust/target/release/rapp-service rust/target/release/rapp-hub rust/target/release/rapp-term rust/target/release/rapp-center rust/target/release/rapp-cli "$APP/Contents/MacOS/"
+cp rust/target/release/rapp-service rust/target/release/rapp-hub rust/target/release/rapp-term rust/target/release/rapp-center rust/target/release/rapp-daemon rust/target/release/rapp-cli "$APP/Contents/MacOS/"
+# The system-mode launchd jobs; system-install.sh copies them to /Library (design §4). Sealed with the app.
+mkdir -p "$APP/Contents/Resources/launchd"
+cp scripts/pkg/system/*.plist "$APP/Contents/Resources/launchd/"
 cp .build/release/rapp-host .build/release/rapp-client "$APP/Contents/MacOS/"
 # Inside out: frameworks, helpers (with fixed identifiers), then the app (keeping its entitlements).
 SIGN=(codesign --force $(runtime_flags "$KIND") --sign "$SIGN_ID")
 if [ "$KIND" != adhoc ]; then
     "${SIGN[@]}" "$APP"/Contents/Frameworks/*.framework
 fi
-# Identifiers: -i com.rapp.service / com.rapp.hub / com.rapp.term / com.rapp.center / com.rapp.cli / com.rapp.host / com.rapp.client (EXPECTED_IDS).
+# Identifiers: -i com.rapp.service / com.rapp.hub / com.rapp.term / com.rapp.center / com.rapp.cli / com.rapp.host / com.rapp.client /
+# com.rapp.daemon (EXPECTED_IDS).
 # rapp-service and rapp-term also get the Apple Events entitlement (sign-check.sh).
 for pair in $EXPECTED_IDS; do
     ent=$(apple_events_entitlements "${pair%%:*}" "$ROOT")
@@ -116,12 +129,23 @@ echo "== pkg (installs to /Applications, starts the LaunchAgent, opens the GUI)"
 # pkgbuild on macOS 27 prints "write: Permission denied" x4 on stderr; harmless.
 pkgbuild --analyze --root "$DIST/stage" "$DIST/component.plist" >/dev/null
 plutil -replace 0.BundleIsRelocatable -bool NO "$DIST/component.plist"
+# The pkg's scripts: postinstall and the system-install.sh it calls. The committed postinstall keeps SYSTEM_MODE=0;
+# the system-mode test pkg gets a copy with the switch flipped (system_mode_on fails if there is nothing to flip).
+PKG_SCRIPTS=$DIST/pkg-scripts
+mkdir -p "$PKG_SCRIPTS"
+cp scripts/pkg/system-install.sh "$PKG_SCRIPTS/"
+if [ "$SYSTEM_PKG" = 1 ]; then
+    system_mode_on scripts/pkg/postinstall "$PKG_SCRIPTS/postinstall"
+    PKG=$DIST/rapp-$VERSION-system-test.pkg
+else
+    cp scripts/pkg/postinstall "$PKG_SCRIPTS/"
+    PKG=$DIST/rapp-$VERSION.pkg
+fi
 pkgbuild --root "$DIST/stage" --component-plist "$DIST/component.plist" \
-    --install-location /Applications --scripts scripts/pkg \
+    --install-location /Applications --scripts "$PKG_SCRIPTS" \
     --identifier com.rapp.pkg --version "$VERSION" "$DIST/component.pkg" >/dev/null
-PKG=$DIST/rapp-$VERSION.pkg
 productbuild --quiet ${SIGN_PKG:+--sign "$SIGN_PKG" --timestamp} --package "$DIST/component.pkg" "$PKG"
-rm "$DIST/component.plist" "$DIST/component.pkg"
+rm -r "$DIST/component.plist" "$DIST/component.pkg" "$PKG_SCRIPTS"
 if [ -n "$SIGN_PKG" ] && [ "$KIND" = devid ] && xcrun notarytool history --keychain-profile "$NOTARY" >/dev/null 2>&1; then
     echo "== notarize (profile $NOTARY)"
     xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY" --wait
@@ -130,30 +154,35 @@ elif [ -n "$SIGN_PKG" ]; then
     echo "!! pkg signed but not notarized (no Developer ID app signature or no notarytool profile \"$NOTARY\")"
 fi
 
-echo "== release outputs (zip, latest.json)"
-ZIP=$DIST/rapp-$VERSION-macos-arm64.zip
-ditto -c -k --keepParent "$APP" "$ZIP"
-RELEASE_BASE=${RAPP_RELEASE_BASE:-https://github.com/wizlijun/rapp/releases/download/v$VERSION}
-APK_OUT='(no android apk)'
-if [ -n "${APK_STASH-}" ]; then
-    APK=$DIST/rapp-$VERSION-android-arm64.apk
-    mv "$APK_STASH" "$APK"
-    write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
-        "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
-        "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
-    APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
-else
-    write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
-        "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
-        "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-fi
-plutil -convert xml1 -o /dev/null "$DIST/latest.json"
-echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
+if [ "$SYSTEM_PKG" != 1 ]; then
+    echo "== release outputs (zip, latest.json)"
+    ZIP=$DIST/rapp-$VERSION-macos-arm64.zip
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    RELEASE_BASE=${RAPP_RELEASE_BASE:-https://github.com/wizlijun/rapp/releases/download/v$VERSION}
+    APK_OUT='(no android apk)'
+    if [ -n "${APK_STASH-}" ]; then
+        APK=$DIST/rapp-$VERSION-android-arm64.apk
+        mv "$APK_STASH" "$APK"
+        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+            "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
+            "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RELEASE_BASE/rapp-$VERSION-android-arm64.apk" \
+            "$(shasum -a 256 "$APK" | cut -d' ' -f1)" "$(stat -f %z "$APK")"
+        APK_OUT="\"$DIST/rapp-$VERSION-android-arm64.apk\""
+    else
+        write_manifest "$DIST/latest.json" "$VERSION" "$RELEASE_BASE/rapp-$VERSION-macos-arm64.zip" \
+            "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" "$(stat -f %z "$ZIP")" "${RAPP_RELEASE_NOTES-}" \
+            "macos-arm64" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
+    plutil -convert xml1 -o /dev/null "$DIST/latest.json"
+    echo "publish: gh release upload v$VERSION --repo wizlijun/rapp \"$ZIP\" \"$DIST/latest.json\" \"$PKG\" $APK_OUT  (or gh release create v$VERSION … if the release does not exist yet)"
 
-ln -s /Applications "$DIST/stage/Applications"
-hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DIST/rapp.dmg"
-rm -rf "$DIST/stage"
+    ln -s /Applications "$DIST/stage/Applications"
+    hdiutil create -quiet -volname rapp -srcfolder "$DIST/stage" -ov -format UDZO "$DIST/rapp.dmg"
+    rm -rf "$DIST/stage"
+else
+    echo "system-mode test pkg (not for release, no zip/latest.json/dmg): $PKG"
+    rm -rf "$DIST/stage"
+fi
 
 echo "== done"
 ls -lh "$DIST"

@@ -119,6 +119,66 @@ void main() {
     expect(find.text('已登录设备的记录读不出来，暂时只凭密钥放行'), findsNothing);
   });
 
+  group('system checks (macOS system service)', () {
+    const filevault = 'FileVault 开着：重启后要先在这台 Mac 上解锁磁盘，远程连不上';
+    const daemon = '后台服务没在运行：到 系统设置 → 通用 → 登录项 里打开 rApp';
+    const data = '数据放的位置开机后读不到：没登录时连不上这台 Mac';
+    const power = '停电后不会自动开机：可以在 系统设置 → 能源 里打开';
+    const all = [filevault, daemon, data, power];
+    Map<String, Object> checks({bool fv = false, bool d = true, bool dr = true, bool ar = true}) => {
+          'resident': 'system',
+          'system_checks': {'filevault': fv, 'daemon': d, 'data_readable': dr, 'autorestart': ar},
+        };
+
+    testWidgets('all good: no lines', (tester) async {
+      svc = FakeService('tok')..extraStatus = checks();
+      await pump(tester, platform: TargetPlatform.macOS);
+      for (final t in all) {
+        expect(find.text(t), findsNothing, reason: t);
+      }
+    });
+
+    testWidgets('only the bad ones show', (tester) async {
+      svc = FakeService('tok')..extraStatus = checks(fv: true, ar: false);
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(filevault), findsOneWidget);
+      expect(find.text(power), findsOneWidget);
+      expect(find.text(daemon), findsNothing);
+      expect(find.text(data), findsNothing);
+    });
+
+    testWidgets('data root unreadable shows its line', (tester) async {
+      svc = FakeService('tok')..extraStatus = checks(dr: false);
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(data), findsOneWidget);
+      expect(find.text(daemon), findsNothing);
+    });
+
+    testWidgets('no owner yet: no data root line', (tester) async {
+      final c = checks(dr: false);
+      (c['system_checks'] as Map<String, Object>)['owner'] = false;
+      svc = FakeService('tok')..extraStatus = c;
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(data), findsNothing);
+      expect(find.text(daemon), findsNothing);
+    });
+
+    testWidgets('daemon down: its line only, the data root is unknown then', (tester) async {
+      svc = FakeService('tok')..extraStatus = checks(d: false, dr: false);
+      await pump(tester, platform: TargetPlatform.macOS);
+      expect(find.text(daemon), findsOneWidget);
+      expect(find.text(data), findsNothing);
+    });
+
+    testWidgets('no system_checks in the status: no lines', (tester) async {
+      svc = FakeService('tok')..extraStatus = {'resident': 'system'};
+      await pump(tester, platform: TargetPlatform.macOS);
+      for (final t in all) {
+        expect(find.text(t), findsNothing, reason: t);
+      }
+    });
+  });
+
   testWidgets('the bare ID has a copy button', (tester) async {
     svc = FakeService('tok');
     await pump(tester);

@@ -157,15 +157,24 @@ into cells and layout detach guard, flush on quit, and private
 `panes.json`/`layout-view.json` storage),
 text-terminal protocol v3 (`hgen` history generation, frozen reading-view
 scrollback with inertia and `回到最新`, trackpad/mouse-wheel `wheel`
-forwarding to full-screen programs, and automatic keyboard focus return to the
+forwarding to full-screen programs, automatic recovery from leftover alt-screen
+and mouse-reporting modes once a dead full-screen program returns to the shell,
+and automatic keyboard focus return to the
 terminal stage when closing the writing panel), flowing bottom working-line
 indicators on active session cards and Local `终端` rows (adapting pace to
 duration, thickness/lamp pulse to device headroom, progress fill when reported,
 and reduced-motion compliance), direct loopback HTTP connections bypassing
 `HTTP_PROXY`/`HTTPS_PROXY` for local `rapp-center` and port-mapped services,
-writing-panel draft preservation across stage/panel rebuilds, and
-remote macOS Ghostty / Terminal consent hints share the macOS 0.15.95 layout and
-rules.
+writing-panel draft preservation across stage/panel rebuilds, 终端-first /
+桌面-second ordering across the Devices tab, 打开应用 menu, and two fixed
+default cards per remote overview device column (`ov-default`), windowed launch
+by default (`startFullscreen: false` on new installs) and full-width layout
+cards matching session cards in the session dropdown, global settings
+`语音识别` row (displaying `Whisper 本地识别`, local Whisper model status,
+on-demand `下载`/`重试`, and live download progress via `LinuxSpeechChannel`),
+hardened no-follow config reads (`read_nofollow`) and `rapp owner` CLI
+dispatch, and remote macOS Ghostty / Terminal consent hints share the macOS
+0.15.101 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and

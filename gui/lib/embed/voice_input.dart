@@ -4,6 +4,8 @@
 // `partial` / `final` {text} and `error` {code} calls, `timing` {first_partial_ms, final_ms} just before `final`,
 // and `log` {line}.
 // `start` replies `cancelled` when a cancel or an interruption overtook it natively.
+// 全局设置's 「语音识别」 row calls `status` and `download`; native sends `status` {map} whenever it changes
+// ([VoiceEngineStatus]; voice engine status design 2026-12-01).
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +26,48 @@ class VoiceTiming {
 
   /// Native `stop` to the `final`.
   final int? finalMs;
+}
+
+/// What 「语音识别」 shows: the engine the next press uses and where its model is. [model] is null where there is no
+/// model to download (the system's recognisers).
+class VoiceEngineStatus {
+  const VoiceEngineStatus({required this.engine, this.model, this.received = 0, this.total = 0, this.size = 0, this.error});
+
+  /// `wx`, `apple`, `system`, `whisper` or `none`.
+  final String engine;
+
+  /// `ready`, `missing`, `downloading`, `unpacking`, `loading`, `failed`, `unsupported` or `disk_short`.
+  final String? model;
+
+  /// Bytes so far and in all while [model] is `downloading`.
+  final int received, total;
+
+  /// The model's download size in bytes; 0 when unknown.
+  final int size;
+
+  /// Why the last attempt failed (`failed`): `wifi`, `network`, `check`, `unpack`, `load`, `disk` or `other`.
+  final String? error;
+
+  /// Null unless [m] is a map with a string `engine`.
+  static VoiceEngineStatus? fromMap(Object? m) {
+    if (m is! Map || m['engine'] is! String) return null;
+    int n(Object? v) => v is num ? v.toInt() : 0;
+    String? s(Object? v) => v is String && v.isNotEmpty ? v : null;
+    return VoiceEngineStatus(
+      engine: m['engine'] as String,
+      model: s(m['model']),
+      received: n(m['received']),
+      total: n(m['total']),
+      size: n(m['size']),
+      error: s(m['error']),
+    );
+  }
+
+  /// The 下载 / 重试 button is offered.
+  bool get canDownload => model == 'missing' || model == 'failed';
+
+  /// 0..1 while downloading with a known total, else null.
+  double? get fraction => model == 'downloading' && total > 0 ? (received / total).clamp(0.0, 1.0) : null;
 }
 
 /// rapp/speech `available`: an error, no implementation or a null all count as not available.
@@ -60,6 +104,35 @@ class VoiceInput extends ChangeNotifier {
 
   /// Native `log` {line}: a line for the app's log.
   void Function(String line)? onLog;
+
+  final ValueNotifier<VoiceEngineStatus?> _status = ValueNotifier(null);
+
+  /// 「语音识别」: null until native has answered `status` (or where it cannot).
+  ValueListenable<VoiceEngineStatus?> get engineStatus => _status;
+
+  /// Asks native for [engineStatus] again; an old native without `status` leaves it as it is.
+  Future<void> refreshStatus() async {
+    try {
+      final s = VoiceEngineStatus.fromMap(await _channel.invokeMethod<Object?>('status'));
+      if (s != null) _status.value = s;
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  /// 下载 / 重试: native starts the model's download now; progress comes back as `status` events.
+  Future<void> downloadModel() async {
+    try {
+      await _channel.invokeMethod<Object?>('download');
+    } on PlatformException {
+      return;
+    } on MissingPluginException {
+      return;
+    }
+    await refreshStatus();
+  }
 
   /// Asks native which engine it was built with (wx offline ASR design §5.3) and lets it get ready; [localDir]
   /// is the data directory's `local` folder. Dart keeps no engine's wait or wording of its own: they come from
@@ -239,6 +312,11 @@ class VoiceInput extends ChangeNotifier {
       onLog?.call('${args['line'] ?? ''}');
       return null;
     }
+    if (call.method == 'status') {
+      final s = VoiceEngineStatus.fromMap(args);
+      if (s != null) _status.value = s;
+      return null;
+    }
     if (_phase == VoicePhase.idle || _phase == VoicePhase.starting) return null;
     switch (call.method) {
       case 'partial':
@@ -272,6 +350,7 @@ class VoiceInput extends ChangeNotifier {
     _finalTimer?.cancel();
     _channel.setMethodCallHandler(null);
     _level.dispose();
+    _status.dispose();
     super.dispose();
   }
 }
