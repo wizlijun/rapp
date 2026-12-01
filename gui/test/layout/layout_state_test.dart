@@ -77,6 +77,29 @@ void main() {
     expect(st.currentKey, '111/c');
   });
 
+  test('a layout picked from 全景 shows: load, load again, new and 不用布局 all leave it; delete stays', () async {
+    final st = await withThree();
+    st.select('111/a');
+    final id = st.newLayout(LayoutPreset.leftRight);
+    st.toggleOverview();
+    expect(st.overview, isTrue);
+    st.loadLayout(id); // the one already loaded
+    expect(st.overview, isFalse);
+    st.toggleOverview();
+    st.unloadLayout();
+    expect(st.overview, isFalse);
+    st.toggleOverview();
+    st.loadLayout(id);
+    expect(st.overview, isFalse);
+    st.toggleOverview();
+    final quad = st.newLayout(LayoutPreset.quad);
+    expect(st.overview, isFalse);
+    st.toggleOverview();
+    st.deleteLayout(quad);
+    expect(st.loadedLayout, isNull);
+    expect(st.overview, isTrue);
+  });
+
   test('select of a key in a cell focuses that cell', () async {
     final st = await withThree();
     st.select('111/a');

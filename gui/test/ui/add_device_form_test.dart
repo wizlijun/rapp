@@ -31,18 +31,20 @@ void main() {
     expect(find.text('密码'), findsOneWidget);
   });
 
-  testWidgets('with a relay the form asks for an ID and the password may be empty', (tester) async {
+  testWidgets('with a relay the form asks for a bare ID and a password, with no "key" hint', (tester) async {
     await pump(tester, relaySet: true);
     expect(find.text('对方的 ID'), findsOneWidget);
     expect(find.text('对方的 ID@IP'), findsNothing);
-    expect(find.text('有 key 时不用填'), findsOneWidget);
+    expect(find.text('密码'), findsOneWidget);
+    expect(find.text('有 key 时不用填'), findsNothing); // the router always asks for the password now
     await tester.enterText(find.byKey(const Key('add-id')), '222');
+    await tester.enterText(find.byKey(const Key('add-password')), 'pw12');
     await tester.tap(find.byKey(const Key('add-button')));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
     final add = t.sent.firstWhere((m) => m['cmd'] == 'add_host');
     expect(add['id'], '222');
-    expect(add['password'], '');
+    expect(add['password'], 'pw12');
     expect(added, ['222']);
   });
 

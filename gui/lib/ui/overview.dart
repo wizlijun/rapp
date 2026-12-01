@@ -102,8 +102,14 @@ class Overview extends StatelessWidget {
                       // 本机 folds to a narrow strip while nobody is connected in (always on iPad/Duo).
                       if (c.id == null)
                         _LocalFold(state: state, col: c, monitor: monitor)
+                      // Every other device folds when the user folds it, and stays so (fewer to read).
+                      else if (state.deviceFolded(c.id!))
+                        _FoldedColumn(
+                            col: c,
+                            noLock: state.columnLoad(c.id, offline: c.offline)?.noLock == true,
+                            onOpen: () => state.foldDevice(c.id!, false))
                       else
-                        _Column(state: state, col: c, monitor: monitor),
+                        _Column(state: state, col: c, monitor: monitor, onFold: () => state.foldDevice(c.id!, true)),
                   ],
                 ),
               ),
@@ -402,7 +408,8 @@ class _Column extends StatelessWidget {
   final DeviceColumn col;
   final ServiceMonitor? monitor;
 
-  /// Set when the column can fold back to a strip: a small button beside the name.
+  /// Folds the column to a strip: a button beside the name. Every column on the wall has one, so their names, lamps
+  /// and cards line up across the row.
   final VoidCallback? onFold;
 
   /// One of the device's default 终端 / 桌面 cards: the same card and the same tap as a 常用 tile.
@@ -457,7 +464,7 @@ class _Column extends StatelessWidget {
             else
               Row(children: [
                 Expanded(child: title),
-                // A touch-sized target (only 本机 folds).
+                // A touch-sized target.
                 Semantics(
                   button: true,
                   label: '折叠 ${col.name}',
