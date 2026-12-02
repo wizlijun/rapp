@@ -1609,7 +1609,7 @@ macOS、Linux、Duo、iPad 各一遍。
   - [ ] 9 网里开两个中心服务，「同步」里出现提醒，「关掉它」后只剩一个
   - [ ] 10 `~/Library/Logs/rapp/sync.log` 里每次交上去都有状态码，没有任何内容
   - [ ] 11 新装的数据目录里没有 `.git`；老的 `.git` 原样在
-- [ ] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。请跑一次 `scripts/check-windows.ps1`
+- [x] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。已补 `rust/service/src/lib.rs` 非 macOS `unused_mut` 修复，Windows 全量 `cargo clippy --workspace --all-targets -- -D warnings`、`rapp-center`/`rapp-cli`/`rapp-net`/`rapp-service`/`rapp-testkit` 与 Flutter `analyze` + 同步单测均已通过
 - 已知与本分支无关、在分支起点就失败的：`rapp-svc-windows` 两个测试（Mac 上）、`rapp-testkit --test reply_term`；`rapp-hub-ffi` 在全量并行时偶发（单独跑 10/10 过）
 - 没做：常用标题 `titles`（等常用标题实现）
 
