@@ -1,6 +1,6 @@
 # 设备之间的数据全部经中心服务同步，不再用 git（设计）
 
-日期：2026-12-02。取代《数据目录》（`2026-11-13-rapp-data-dir-design.md`）里 D2、D6、D7 的 git 部分。在中心服务（`2026-11-27-rapp-center-design.md`）、快捷区同步（`2026-11-27-rapp-quick-row-design.md` §10）、布局（`2026-11-30-rapp-layout-design.md` §6.11）之上。**已确认（用户 2026-12-02：「agent/ 不同步」「按你推荐的来」）**，§12 全部按写的做。
+日期：2026-12-02。取代《数据目录》（`2026-11-13-rapp-data-dir-design.md`）里 D2、D6、D7 的 git 部分。在中心服务（`2026-11-27-rapp-center-design.md`）、快捷区同步（`2026-11-27-rapp-quick-row-design.md` §10）、布局（`2026-11-30-rapp-layout-design.md` §6.11）之上。**已确认（用户 2026-12-02：「agent/ 不同步」「按你推荐的来」），已实现**（分支 `feat/center-sync`）；`titles` 等常用标题实现时再接。
 
 ## 0. 用户的要求（2026-12-02，原话）
 
