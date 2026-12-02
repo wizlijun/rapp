@@ -811,6 +811,10 @@ abstract class SessionPort {
 
   void raiseDetached(Object sid) => _send('raise_detached', {'sid': sid});
 
+  /// Hides a detached session's windows (out of the scope, scope spec §4.4) or shows them again where they were,
+  /// without taking the focus; the session goes on either way. Its [WindowVisibleEvent] follows.
+  void setDetachedHidden(Object sid, bool hidden) => _send('set_detached_hidden', {'sid': sid, 'hidden': hidden});
+
   void setHidden(Object sid, List<int> windows) => _send('set_hidden', {'sid': sid, 'windows': windows});
 }
 

@@ -96,6 +96,8 @@ final class DetachedSession: NSObject, NSWindowDelegate {
   /// comes back: Dart pauses the session's picture meanwhile (protocol v15).
   var onVisible: ((Bool) -> Void)?
   private var anyVisible = true
+  /// Out of sight because the GUI's scope left the session (`setHidden`): A's new windows stay out too.
+  private(set) var hidden = false
   /// Shown over the top of every window (`DetachedWindow.setBanner`); nil for none.
   var banner: String? {
     didSet { for window in windows.values { window.setBanner(banner) } }
@@ -164,7 +166,7 @@ final class DetachedSession: NSObject, NSWindowDelegate {
       }
     }
     place(fresh)
-    for window in fresh { window.orderFront(nil) }
+    if !hidden { for window in fresh { window.orderFront(nil) } }
 
     for info in table where !info.kind.isDecorated {
       let panel = popups[info.id] ?? makePopup(info)
@@ -175,7 +177,7 @@ final class DetachedSession: NSObject, NSWindowDelegate {
         owner?.addChildWindow(panel, ordered: .above)
       }
       placePopup(panel, over: owner)
-      if !panel.isVisible { panel.orderFront(nil) }
+      if !hidden, !panel.isVisible { panel.orderFront(nil) }
     }
     surfacesUpdated(Array(ids))
 
@@ -202,11 +204,29 @@ final class DetachedSession: NSObject, NSWindowDelegate {
   /// 「切到窗口」: every window to the front, the last key one as key.
   func raise() {
     guard !closed else { return }
+    setHidden(false)
     for window in windows.values { window.orderFront(nil) }
     let key = lastKey.flatMap { windows[$0] } ?? windows.values.first
     key?.makeKeyAndOrderFront(nil)
     // From the Dock or the tray rapp is not frontmost: without this the window would not take keys.
     NSApp.activate(ignoringOtherApps: true)
+  }
+
+  /// Out of the GUI's scope (scope spec §4.4): every window leaves the screen without closing, or comes back where it
+  /// was, in front but not key (no focus taken). A minimized one stays in the Dock. Told on `onVisible` at once.
+  func setHidden(_ on: Bool) {
+    guard !closed, on != hidden else { return }
+    hidden = on
+    let shown = windows.values.filter { !$0.isMiniaturized }
+    if on {
+      for panel in popups.values { panel.orderOut(nil) }
+      for window in shown { window.orderOut(nil) }
+    } else {
+      for window in shown { window.orderFront(nil) }
+      for panel in popups.values { panel.orderFront(nil) }
+    }
+    anyVisible = !on
+    onVisible?(!on)
   }
 
   /// Takes the windows away; the session goes on (attach) or is already ending (closed).

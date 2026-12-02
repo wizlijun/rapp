@@ -2782,6 +2782,8 @@ class MainState extends ChangeNotifier {
     } else if (e is DetachedEvent) {
       _syncHidden(rs);
       if (e.detached) _syncNotice(r);
+      // A move of windows the scope hid: the new ones hide too, while the session is still outside.
+      if (_hideOnDetach.remove(e.sid) && e.detached && !_sessionInScope(r.key)) _setDetachedHidden(rs, true);
       // The hub logs one line per move (R10); keys typed on the stage no longer go to it.
       if (_reachable(r)) hub!.note(e.sid, e.detached ? 'detach' : 'attach', rs.tabs.tabs.length);
       if (e.detached && pictureFocused == e.sid) _blur();
@@ -3400,6 +3402,7 @@ class MainState extends ChangeNotifier {
     final shows = termPort?.owns(fresh) == true ? rs?.windows.isNotEmpty : rs?.windows.any((w) => w.hasPicture);
     if (rs == null || shows != true) return;
     final detached = remote[old]?.detached ?? false;
+    final hiddenByScope = remote[old]?.scopeHidden ?? false;
     // A frozen stage keeps its writing panel: open (and focused) before, open (and focused) after.
     final oldComposer = remote[old]?.composer;
     final keepOpen = r.frozen && oldComposer?.open == true;
@@ -3423,7 +3426,10 @@ class MainState extends ChangeNotifier {
         _sendFocus(fresh);
       }
       // A move keeps the session where the user put it: off the stage stays off.
-      if (detached && portOf(fresh)?.supportsDetach == true) unawaited(_detachSession(rs));
+      if (detached && portOf(fresh)?.supportsDetach == true) {
+        if (hiddenByScope) _hideOnDetach.add(fresh);
+        unawaited(_detachSession(rs));
+      }
     }
     _rerouteEnd(r, true);
   }
@@ -4449,7 +4455,7 @@ class MainState extends ChangeNotifier {
       if (e.key == key && e.sid != null) {
         final rs = remote[e.sid];
         if (rs != null) {
-          if (rs.detached) portOf(e.sid!)?.raiseDetached(e.sid!);
+          if (rs.detached) _raiseDetached(rs);
         } else {
           hub!.focus(e.sid!);
         }
@@ -4699,7 +4705,7 @@ class MainState extends ChangeNotifier {
     } else {
       final rs = _stageRemote(r);
       // A terminal is never detached: it has no windows of its own to raise.
-      if (rs != null && rs.detached && !isTermApp(r.app)) portOf(rs.sid)!.raiseDetached(rs.sid);
+      if (rs != null && rs.detached && !isTermApp(r.app)) _raiseDetached(rs);
       if (!quiet) hint = '已切到 $appName';
       notifyListeners();
       if (r.app == 'desktop:' && !r.ending && r.phase == Phase.live) {
@@ -4716,7 +4722,7 @@ class MainState extends ChangeNotifier {
     if (e == null || sid == null || isTermApp(e.app) || e.lamp == Lamp.disconnected) return false;
     final rs = remote[sid];
     if (rs == null || !rs.detached) return false;
-    portOf(sid)!.raiseDetached(sid);
+    _raiseDetached(rs);
     return true;
   }
 
@@ -4725,7 +4731,7 @@ class MainState extends ChangeNotifier {
     if (embeds) {
       // The runner's own windows: raised with or without the hub.
       final rs = currentRemote;
-      if (rs != null && rs.detached && !currentDisconnected) portOf(rs.sid)!.raiseDetached(rs.sid);
+      if (rs != null && rs.detached && !currentDisconnected) _raiseDetached(rs);
       return;
     }
     final c = current;
@@ -6260,10 +6266,38 @@ class MainState extends ChangeNotifier {
     if (now == old) return;
     _scopeEpoch++;
     _swapLayout(old, now, layout);
+    _scopeDetachedWindows();
     // The 需要你 button is gone in a scope with nothing waiting: its popover must not stay open behind it.
     if (corner == Corner.needs && now.filters && scopedNeeds.isEmpty) corner = null;
     if (!_disposed) _scopeChanges.value = now;
   }
+
+  /// Detached windows follow the scope (scope spec §4.4): one whose session is outside it hides (not closed, still
+  /// connected) and shows again where it was in a scope it is in, or in 全部. Only windows: no session or scope
+  /// changes here (it runs mid-switch). A card unticked while its list is open waits for the next scope change.
+  void _scopeDetachedWindows() {
+    for (final rs in remote.values) {
+      if (!rs.detached) continue;
+      final key = (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
+      if (key != null) _setDetachedHidden(rs, !_sessionInScope(key));
+    }
+  }
+
+  void _setDetachedHidden(RemoteSession rs, bool hidden) {
+    if (rs.scopeHidden == hidden) return;
+    rs.scopeHidden = hidden;
+    portOf(rs.sid)?.setDetachedHidden(rs.sid, hidden);
+  }
+
+  /// Brings a detached session's windows to the front; one the scope hid shows first (the tray and the Dock are
+  /// not scoped). The scope stays: the next change hides it again if it is outside.
+  void _raiseDetached(RemoteSession rs) {
+    _setDetachedHidden(rs, false);
+    portOf(rs.sid)?.raiseDetached(rs.sid);
+  }
+
+  /// Moved sessions (fresh sids) whose old windows the scope hid: their new windows hide too once detached.
+  final Set<Object> _hideOnDetach = {};
 
   /// Where scope [s]'s last layout is kept; null for a project that is no longer there (deleted, or gone in a
   /// relocate), whose position is not written.

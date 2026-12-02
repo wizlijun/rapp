@@ -164,6 +164,9 @@ final class DetachTests: XCTestCase {
         XCTAssertEqual(try channelCommand("detach", ["sid": 4]), .detach(sid: 4))
         XCTAssertEqual(try channelCommand("attach", ["sid": 4]), .attach(sid: 4))
         XCTAssertEqual(try channelCommand("raise_detached", ["sid": 4]), .raiseDetached(sid: 4))
+        XCTAssertEqual(try channelCommand("set_detached_hidden", ["sid": 4, "hidden": true]),
+                       .setDetachedHidden(sid: 4, hidden: true))
+        XCTAssertThrowsError(try channelCommand("set_detached_hidden", ["sid": 4]))
         XCTAssertThrowsError(try channelCommand("detach", ["sid": "x"]))
     }
 
