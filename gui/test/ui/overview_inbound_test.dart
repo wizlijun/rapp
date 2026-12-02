@@ -175,8 +175,7 @@ void main() {
   testWidgets('inbound sessions do not change the counts', (tester) async {
     final m = _Mon()..set([inbound(1, 'm1', 'a'), inbound(2, 'm1', 'b')]);
     await show(tester, monitor: m);
-    Text n(String key) => tester.widget<Text>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(Text)).first);
-    expect(n('count-active').data, '0');
+    expect(tester.widget<Text>(find.byKey(const Key('count-busy-value'))).data, '0/0');
   });
 
   testWidgets('Linux: 本机 column lists 正在被接入 with 传文件 and 断开 kicks the session', (tester) async {

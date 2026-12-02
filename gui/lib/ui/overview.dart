@@ -18,6 +18,7 @@ import 'device_os.dart';
 import 'device_name_dialog.dart';
 import '../pages/rename_device.dart' show renameDevice, renameFailedText, upgradeServiceText;
 import '../state/device_names.dart' show DeviceNames;
+import '../load_model.dart' show tightestWord;
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
 import 'local_services.dart';
@@ -30,6 +31,7 @@ import 'other_fold.dart';
 import 'prefs.dart' show FirstLayer;
 import 'projects.dart' show orderedProjects;
 import 'session_block.dart';
+import 'session_model.dart' show SessionEntry;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'workspace_store.dart';
 import 'tokens.dart';
@@ -37,6 +39,9 @@ import 'tokens.dart';
 const _gap = 12.0;
 const _colWidth = 220.0;
 const _cellWidth = 150.0;
+
+/// Below this, the first row's blocks stop sharing the width and scroll sideways at [_cellWidth].
+const _minCellWidth = 108.0;
 
 /// Height of the counts row and of the project/resource row.
 const _bandHeight = 88 + 2 * _gap;
@@ -60,7 +65,6 @@ class Overview extends StatelessWidget {
         final hosts = state.hub?.hosts ?? const [];
         final scope = state.scope;
         final scoped = scope.filters;
-        final counts = overviewCounts(entries, online: state.onlineDevices, devices: state.deviceCount);
         // In a project or the free zone the wall holds only what is in it.
         final inScoped = scoped ? state.splitByScope(state.listed, (e) => e.key).inside : state.listed;
         final cols = deviceColumns(
@@ -84,10 +88,14 @@ class Overview extends StatelessWidget {
           CustomScrollView(key: const Key('overview'), slivers: [
             SliverToBoxAdapter(
               child: scoped
-                  ? _ScopeHead(
-                      name: scope.projectId == null ? '自由区' : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
-                      counts: scopeCounts(inScoped))
-                  : _CountsRow(state: state, counts: counts),
+                  ? _MetricsRow(
+                      state: state,
+                      entries: inScoped,
+                      scopeName: scope.projectId == null
+                          ? '自由区'
+                          : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
+                      cols: cols)
+                  : _MetricsRow(state: state, entries: entries),
             ),
             if (state.noDevicesYet)
               SliverToBoxAdapter(
@@ -220,146 +228,238 @@ class OverviewArt extends StatelessWidget {
   }
 }
 
-class _CountsRow extends StatelessWidget {
-  const _CountsRow({required this.state, required this.counts});
+/// The overview's first row: equal blocks across the whole width. 项目 (in a project or the free zone only), 等你,
+/// 在忙/空闲, 设备, 今日算力 and 流量, each counting what is in the scope.
+class _MetricsRow extends StatelessWidget {
+  const _MetricsRow({required this.state, required this.entries, this.scopeName, this.cols});
   final MainState state;
-  final OverviewCounts counts;
+
+  /// The sessions counted: every one in 全部, the scope's otherwise.
+  final List<SessionEntry> entries;
+
+  /// The project's name (自由区 for the free zone); null in 全部, which has no 项目 block.
+  final String? scopeName;
+
+  /// The scope's device columns; null in 全部, where every device counts.
+  final List<DeviceColumn>? cols;
 
   @override
   Widget build(BuildContext context) {
-    final c = counts;
-    Widget cell(String name, Lamp lamp, int n, String label, {bool alert = false, VoidCallback? onTap}) =>
-        _CountCell(
-          cellKey: 'count-$name',
-          lamp: lamp,
-          value: '$n',
-          muted: n == 0,
-          label: label,
-          alert: alert && n != 0,
-          onTap: onTap,
-        );
+    final t = RappTokens.of(context);
+    final scope = cols;
+    final ids = [for (final c in scope ?? const <DeviceColumn>[]) ?c.id];
+    final devices = scope == null ? state.deviceCount : ids.length;
+    final online = scope == null ? state.onlineDevices : scope.where((c) => c.lamp == Lamp.active).length;
+    final c = overviewCounts(entries, online: online, devices: devices);
+    final load = tightestLoad(scope == null ? state.deviceLoads.values : [for (final id in ids) ?state.deviceLoad(id)]);
+    final compute = computeToday(scope == null
+        ? [for (final d in state.aiDeviceUsages) d.usage]
+        : [
+            for (final id in ids)
+              if (state.aiUsageOf(id) case (usage: final u, offline: false)) u,
+          ]);
+    final traffic = !state.embeds
+        ? null
+        : scope == null
+            ? state.totalBytesPerSecond
+            : entries.fold<int>(0, (n, e) => n + (e.bytesPerSecond ?? 0));
+    final needs = c.waiting + c.disconnected;
+    // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
+    final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
+    final cells = <Widget>[
+      if (scopeName case final name?)
+        _MetricCell(
+          cellKey: 'count-project',
+          mark: Icon(Icons.folder_outlined, size: 14, color: t.muted),
+          title: '项目',
+          value: name,
+          small: true,
+          name: true,
+          sub: '${entries.length} 个会话',
+        ),
+      _MetricCell(
+        cellKey: 'count-waiting',
+        mark: StatusLamp(c.waiting == 0 && c.disconnected != 0 ? Lamp.disconnected : Lamp.waiting, size: 14),
+        title: '等你',
+        value: '${c.waiting}',
+        muted: c.waiting == 0,
+        sub: c.disconnected == 0 ? '' : '已断开 ${c.disconnected}',
+        alert: c.waiting != 0 ? Lamp.waiting : (c.disconnected != 0 ? Lamp.disconnected : null),
+        onTap: needs != 0 && state.hub != null ? () => state.showCorner(Corner.needs) : null,
+      ),
+      _MetricCell(
+        cellKey: 'count-busy',
+        mark: StatusLamp(c.active == 0 ? Lamp.idle : Lamp.active, size: 14),
+        title: '在忙/空闲',
+        value: '${c.active}/${c.idle}',
+        muted: c.active == 0 && c.idle == 0,
+        sub: c.connecting == 0 ? '' : '连接中 ${c.connecting}',
+      ),
+      _MetricCell(
+        cellKey: 'count-devices',
+        mark: StatusLamp(allOff ? Lamp.offline : Lamp.active, size: 14),
+        title: '设备 忙/在线',
+        value: '${busyDevices(entries).clamp(0, online)}/$online',
+        muted: allOff,
+        sub: load == null ? '共 $devices 台' : '余力 ${load.headroom} · ${tightestWord(load)}',
+        subColour: load == null ? null : loadColour(t, load.level),
+        onTap: () => state.showPanel(PanelTab.devices),
+      ),
+      _MetricCell(
+        cellKey: 'count-compute',
+        mark: Icon(Icons.bolt, size: 14, color: t.muted),
+        title: '今日算力',
+        value: compute.value,
+        muted: compute.value == '—',
+        sub: compute.sub,
+      ),
+      _MetricCell(
+        cellKey: 'count-traffic',
+        mark: LevelBars(traffic ?? 0),
+        title: '流量',
+        value: traffic == null ? '—' : formatRate(traffic),
+        muted: traffic == null,
+        small: true,
+      ),
+    ];
     // The lamps here are a summary, not a session: they stay still (K7).
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: true),
       child: SizedBox(
         key: const Key('counts'),
-        height: 88 + 2 * _gap,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(_gap),
-          children: [
-            cell('active', Lamp.active, c.active, '活动'),
-            const SizedBox(width: _gap),
-            cell('idle', Lamp.idle, c.idle, '空闲'),
-            const SizedBox(width: _gap),
-            cell('connecting', Lamp.connecting, c.connecting, '连接中'),
-            const SizedBox(width: _gap),
-            cell('disconnected', Lamp.disconnected, c.disconnected, '已断开',
-                alert: true,
-                onTap: c.disconnected != 0 && state.hub != null ? () => state.showCorner(Corner.needs) : null),
-            const SizedBox(width: _gap),
-            cell('waiting', Lamp.waiting, c.waiting, '等你', alert: true),
-            const SizedBox(width: _gap),
-            _CountCell(
-              cellKey: 'count-online',
-              // 本机 is always up and counted; the lamp goes out when every added device is off.
-              lamp: c.devices > 1 && c.online <= 1 ? Lamp.offline : Lamp.active,
-              value: '${c.online}/${c.devices}',
-              muted: c.devices > 1 && c.online <= 1,
-              label: '设备在线',
-              onTap: () => state.showPanel(PanelTab.devices),
-            ),
-            const SizedBox(width: _gap),
-            _CountCell(
-              cellKey: 'count-traffic',
-              bars: state.embeds ? state.totalBytesPerSecond : 0,
-              value: state.embeds ? formatRate(state.totalBytesPerSecond) : '—',
-              muted: false,
-              label: '总流量',
-              small: true,
-            ),
-          ],
-        ),
+        height: _bandHeight,
+        child: LayoutBuilder(builder: (context, box) {
+          final n = cells.length;
+          final each = (box.maxWidth - (n + 1) * _gap) / n;
+          // Too narrow to share the width: fixed blocks that scroll sideways.
+          if (each < _minCellWidth) {
+            return ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.all(_gap),
+              children: [
+                for (final (i, cell) in cells.indexed) ...[
+                  if (i > 0) const SizedBox(width: _gap),
+                  SizedBox(width: _cellWidth, child: cell),
+                ],
+              ],
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.all(_gap),
+            child: Row(children: [
+              for (final (i, cell) in cells.indexed) ...[
+                if (i > 0) const SizedBox(width: _gap),
+                Expanded(child: cell),
+              ],
+            ]),
+          );
+        }),
       ),
     );
   }
 }
 
-class _CountCell extends StatelessWidget {
-  const _CountCell({
+/// One block: its mark and title, the value large, and one line under it.
+class _MetricCell extends StatelessWidget {
+  const _MetricCell({
     required this.cellKey,
-    this.lamp,
-    this.bars,
+    required this.mark,
+    required this.title,
     required this.value,
-    required this.muted,
-    required this.label,
-    this.alert = false,
+    this.sub = '',
+    this.subColour,
+    this.muted = false,
+    this.alert,
     this.small = false,
+    this.name = false,
     this.onTap,
   });
 
   final String cellKey;
-  final Lamp? lamp;
 
-  /// Set instead of [lamp] for the traffic cell.
-  final int? bars;
+  /// A lamp, the traffic bars or an icon, before [title].
+  final Widget mark;
+  final String title;
   final String value;
+  final String sub;
+  final Color? subColour;
   final bool muted;
-  final String label;
 
-  /// Nonzero 已断开/等你: accent frame and backdrop.
-  final bool alert;
+  /// Something needs the person (等你, 已断开): accent frame and this lamp's backdrop.
+  final Lamp? alert;
 
-  /// A longer value (a rate) that does not fit 30px.
+  /// A longer value (a name, a rate) that does not fit 30px.
   final bool small;
+
+  /// The value is a name: cut with an ellipsis instead of shrunk.
+  final bool name;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final radius = BorderRadius.circular(t.r);
-    final backdrop = alert && lamp != null ? rowBackdrop(lamp!, t) : null;
+    final backdrop = alert == null ? null : rowBackdrop(alert!, t);
+    final caption = Theme.of(context).textTheme.bodySmall;
+    // A number or a rate shrinks to fit a narrow block; a name is cut with an ellipsis.
+    Widget fit(Widget w) => name ? w : FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: w);
     final body = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (bars != null) LevelBars(bars!) else StatusLamp(lamp!, size: 14),
-          Text(
+          Row(children: [
+            mark,
+            const SizedBox(width: 6),
+            // Narrow blocks shrink the words rather than cut them.
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(title, maxLines: 1, style: caption?.copyWith(color: t.muted)),
+              ),
+            ),
+          ]),
+          fit(Text(
             value,
+            key: Key('$cellKey-value'),
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            overflow: name ? TextOverflow.ellipsis : null,
             style: TextStyle(
-              fontFamily: t.mono,
-              fontFamilyFallback: t.monoFallback,
-              fontSize: small ? 18 : 30,
-              height: 1.1,
+              fontFamily: small ? null : t.mono,
+              fontFamilyFallback: small ? null : t.monoFallback,
+              fontSize: small ? 20 : 30,
+              height: small ? 1.65 : 1.1,
               fontWeight: FontWeight.w600,
               color: muted ? t.muted : t.text,
             ),
-          ),
-          Text(label, maxLines: 1, style: TextStyle(color: t.muted)),
+          )),
+          Text(sub,
+              key: Key('$cellKey-sub'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: caption?.copyWith(color: subColour ?? t.muted)),
         ],
       ),
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
-      decoration: t.panelBox(border: alert ? t.accent : t.line),
+      decoration: t.panelBox(border: alert != null ? t.accent : t.line),
       child: Stack(children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop)),
         body,
       ]),
     );
+    final label = [title, value, if (sub.isNotEmpty) sub].join(' ');
     return SizedBox(
       key: Key(cellKey),
-      width: _cellWidth,
       height: 88,
       child: onTap == null
-          ? Semantics(container: true, label: '$label $value', excludeSemantics: true, child: frame)
+          ? Semantics(container: true, label: label, excludeSemantics: true, child: frame)
           : Semantics(
               button: true,
-              label: '$label $value',
+              label: label,
               excludeSemantics: true,
               onTap: onTap,
               child: Material(
@@ -450,32 +550,6 @@ class _FoldedColumn extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// The scope's head: its name, then 活动 · 等你 · 空闲, as words.
-class _ScopeHead extends StatelessWidget {
-  const _ScopeHead({required this.name, required this.counts});
-  final String name;
-  final ({int active, int waiting, int idle}) counts;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return Padding(
-      key: const Key('ov-scope-head'),
-      padding: const EdgeInsets.fromLTRB(_gap * 2, _gap * 2, _gap * 2, _gap),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-        Flexible(
-          child: Text(name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: t.text, fontWeight: FontWeight.w600, fontSize: t.textSize + 3)),
-        ),
-        const SizedBox(width: 16),
-        Text('${counts.active} 活动 · ${counts.waiting} 等你 · ${counts.idle} 空闲', style: TextStyle(color: t.muted)),
-      ]),
     );
   }
 }
