@@ -24,6 +24,12 @@ OverviewCounts overviewCounts(List<SessionEntry> entries, {required int online, 
   );
 }
 
+/// The scope head's counts: 活动, 等你, 空闲 among [entries] (the ones inside the scope).
+({int active, int waiting, int idle}) scopeCounts(List<SessionEntry> entries) {
+  int n(Lamp l) => entries.where((e) => e.lamp == l).length;
+  return (active: n(Lamp.active), waiting: n(Lamp.waiting), idle: n(Lamp.idle));
+}
+
 class DeviceColumn {
   const DeviceColumn({
     required this.id,

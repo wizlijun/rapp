@@ -26,6 +26,13 @@ void main() {
     expect((c.online, c.devices), (2, 3));
   });
 
+  test('scopeCounts: active, waiting, idle; the rest is not counted', () {
+    final c = scopeCounts([
+      for (final l in [Lamp.active, Lamp.active, Lamp.waiting, Lamp.idle, Lamp.disconnected, Lamp.notOpened]) se('m', l)
+    ]);
+    expect((c.active, c.waiting, c.idle), (2, 1, 1));
+  });
+
   test('waiting is counted when present', () {
     final c = overviewCounts([se('m', Lamp.waiting), se('m', Lamp.offline), se('m', Lamp.notOpened)],
         online: 1, devices: 1);

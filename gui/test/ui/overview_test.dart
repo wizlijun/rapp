@@ -1314,6 +1314,75 @@ void main() {
   // ---- third layer: projects and resources ----
   Rect rectOf(WidgetTester tester, String key) => tester.getRect(find.byKey(Key(key)));
 
+  // ---- scope: the overview shows only the current scope ----
+  Future<({String a, String b})> twoProjects(WidgetTester tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'gpu'},
+    ];
+    await boot(tester, apps: ['m1/a1', 'm1/a2', 'm2/b1', 'm2/free']);
+    for (var i = 1; i <= 4; i++) {
+      frame(i);
+    }
+    final a = s.createProject('甲')!;
+    final b = s.createProject('乙')!;
+    s.addMember(a.id, const AppRef('m1', 'a1', 'a1'));
+    s.addMember(a.id, const AppRef('m1', 'a2', 'a2'));
+    s.addMember(b.id, const AppRef('m2', 'b1', 'b1'));
+    return (a: a.id, b: b.id);
+  }
+
+  testWidgets('in a project: its head, its devices and sessions, and 其他 N 个项目', (tester) async {
+    final p = await twoProjects(tester);
+    s.switchProject(p.a);
+    await show(tester);
+    expect(find.byKey(const Key('ov-scope-head')), findsOneWidget);
+    expect(inside('ov-scope-head', find.text('甲')), findsOneWidget);
+    expect(inside('ov-scope-head', find.textContaining('2 活动 · 0 等你 · 0 空闲')), findsOneWidget);
+    expect(find.byKey(const Key('counts')), findsNothing);
+    expect(find.byKey(const Key('column-m1')), findsOneWidget);
+    expect(find.byKey(const Key('column-m2')), findsNothing);
+    expect(find.byKey(const Key('block-m1/a1')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/a2')), findsOneWidget);
+    expect(find.byKey(Key('ov-project-${p.a}')), findsNothing);
+    expect(find.byKey(const Key('ov-resources')), findsOneWidget);
+    expect(find.text('其他 1 个项目'), findsOneWidget);
+    expect(find.byKey(Key('ov-project-${p.b}')), findsNothing);
+    await tester.tap(find.byKey(const Key('ov-other-fold')));
+    await tester.pump();
+    await tester.tap(find.byKey(Key('ov-project-${p.b}')));
+    await tester.pump();
+    expect(s.currentProject, p.b);
+  });
+
+  testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
+    final p = await twoProjects(tester);
+    s.switchFreeZone();
+    await show(tester);
+    expect(inside('ov-scope-head', find.text('自由区')), findsOneWidget);
+    expect(inside('ov-scope-head', find.textContaining('1 活动 · 0 等你 · 0 空闲')), findsOneWidget);
+    expect(find.byKey(const Key('column-m1')), findsNothing);
+    expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    expect(find.byKey(const Key('block-m2/free')), findsOneWidget);
+    expect(find.byKey(const Key('block-m2/b1')), findsNothing);
+    expect(find.text('其他 2 个项目'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ov-other-fold')));
+    await tester.pump();
+    expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
+    expect(find.byKey(Key('ov-project-${p.b}')), findsOneWidget);
+  });
+
+  testWidgets('全部 with projects, and no projects: as before, nothing about scope', (tester) async {
+    final p = await twoProjects(tester);
+    await show(tester);
+    expect(find.byKey(const Key('counts')), findsOneWidget);
+    expect(find.byKey(const Key('ov-scope-head')), findsNothing);
+    expect(find.byKey(const Key('ov-other-fold')), findsNothing);
+    expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
+    expect(find.byKey(const Key('column-m1')), findsOneWidget);
+    expect(find.byKey(const Key('column-m2')), findsOneWidget);
+  });
+
   testWidgets('a project cell shows its name and one lamp per member', (tester) async {
     await boot(tester, apps: ['m1/a']);
     final p = s.createProject('写周报')!;
