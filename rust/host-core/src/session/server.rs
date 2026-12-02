@@ -154,6 +154,8 @@ impl Server {
         s.probes.push(port);
         let over = s.probes.len().saturating_sub(crate::input::PEER_NAMES_KEPT);
         s.probes.drain(..over);
+        drop(s);
+        self.inner.out.emit(&WorkerEvent::Probing { port });
     }
 
     /// Another device just operated A: this session's input waits.

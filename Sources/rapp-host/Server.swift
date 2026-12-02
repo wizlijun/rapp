@@ -88,6 +88,7 @@ final class Server {
             self.probePorts.removeAll { $0 == port }
             self.probePorts.append(port)
             if self.probePorts.count > peerNamesKept { self.probePorts.removeFirst(self.probePorts.count - peerNamesKept) }
+            self.output.emit(.probing(port: port))
         }
     }
 

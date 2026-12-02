@@ -213,6 +213,8 @@ public enum WorkerEvent: Equatable {
     /// B had A's system password typed at the lock screen (never the password itself).
     case unlock
     case exit(code: Int32, reason: String)
+    /// The `probe` command for `port` landed (peek spec): rapp-service may say hello on that connection now.
+    case probing(port: UInt16)
 
     public var jsonLine: String {
         switch self {
@@ -250,6 +252,8 @@ public enum WorkerEvent: Equatable {
             return RappCore.jsonLine(["event": "unlock"])
         case let .exit(code, reason):
             return RappCore.jsonLine(["event": "exit", "code": Int(code), "reason": reason])
+        case let .probing(port):
+            return RappCore.jsonLine(["event": "probing", "port": Int(port)])
         }
     }
 }

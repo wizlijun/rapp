@@ -123,6 +123,7 @@ enum JEvent {
     InputBlocked { by: String },
     Unlock,
     Exit { code: i32, reason: String },
+    Probing { port: u16 },
 }
 
 fn clip_kind(name: &str) -> ClipKind {
@@ -164,6 +165,7 @@ impl JEvent {
             JEvent::InputBlocked { by } => WorkerEvent::InputBlocked { by },
             JEvent::Unlock => WorkerEvent::Unlock,
             JEvent::Exit { code, reason } => WorkerEvent::Exit { code, reason },
+            JEvent::Probing { port } => WorkerEvent::Probing { port },
         }
     }
 }

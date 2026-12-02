@@ -187,8 +187,9 @@ fn a_probe_never_takes_over() {
     let first = ready(&host, 0);
     let mut probe = Controller::connect(host.port());
     host.command(&probe.probe_line());
-    // The command is read on the worker's stdin thread; give it time to land before the hello.
-    std::thread::sleep(Duration::from_millis(100));
+    // The worker says when the mark landed: only then may the hello go.
+    let marked = host.wait_event("probing");
+    assert_eq!(marked["port"], probe.local_port());
     probe.hello(TOKEN, FAKE_APP, "probe", 0, 1);
     probe.wait_for(|m| is_error(m, "busy"));
     let rejected = host.wait_event("rejected");
@@ -204,7 +205,9 @@ fn a_probe_opens_quietly_and_a_plain_hello_takes_it_over() {
     let (platform, host) = serve();
     let mut probe = Controller::connect(host.port());
     host.command(&probe.probe_line());
-    std::thread::sleep(Duration::from_millis(100));
+    // The worker says when the mark landed: only then may the hello go.
+    let marked = host.wait_event("probing");
+    assert_eq!(marked["port"], probe.local_port());
     probe.hello(TOKEN, FAKE_APP, "probe", 0, 1);
     probe.wait_for(|m| matches!(m, Incoming::Ready(..)));
     assert!(platform.log().iter().any(|l| l == "open quietly"), "{:?}", platform.log());

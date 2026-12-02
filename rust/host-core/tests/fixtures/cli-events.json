@@ -702,6 +702,17 @@
   },
   {
     "in" : {
+      "event" : {
+        "port" : 50123,
+        "type" : "probing"
+      },
+      "fn" : "event"
+    },
+    "name" : "event 45",
+    "out" : "{\"event\":\"probing\",\"port\":50123}"
+  },
+  {
+    "in" : {
       "accessibility" : null,
       "apps" : [
         {

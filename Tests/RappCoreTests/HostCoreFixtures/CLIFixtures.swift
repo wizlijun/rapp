@@ -123,6 +123,7 @@ final class CLIFixtures: XCTestCase {
         case let .inputBlocked(by): return ["type": "input_blocked", "by": by]
         case .unlock: return ["type": "unlock"]
         case let .exit(code, reason): return ["type": "exit", "code": Int(code), "reason": reason]
+        case let .probing(port): return ["type": "probing", "port": Int(port)]
         }
     }
 
@@ -163,6 +164,7 @@ final class CLIFixtures: XCTestCase {
             events.append(Self.stats(kbps))
         }
         events.append(Self.stats(3.3, rtt: 0, base: 0, latency: 0, weak: true, fulls: 1, enc: 0))
+        events.append(.probing(port: 50123))
         var cases: [[String: Any]] = []
         for (i, e) in events.enumerated() {
             cases.append(Self.c("event \(i)", ["fn": "event", "event": Self.event(e)], e.jsonLine))
