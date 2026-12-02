@@ -90,7 +90,9 @@ class SessionList extends StatelessWidget {
       for (final l in layouts)
         for (final c in cellsOf(l.root)) ?c.ref?.key,
     ];
+    // Keyed: the list finds it by key whatever comes and goes above it, so it stays open.
     return OtherFold(
+      key: const ValueKey('other-fold-list'),
       count: layouts.length + entries.length,
       waiting: (layouts.isNotEmpty || entries.isNotEmpty) && state.waitingOutside(keys),
       resetToken: state.scopeEpoch,

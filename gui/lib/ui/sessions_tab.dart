@@ -66,7 +66,9 @@ class SessionsTab extends StatelessWidget {
                   ..._groups(groups, 'session'),
                   ..._elsewhere(elsewhere.inside, ''),
                   ..._favorites(context, idle.inside, ''),
+                  // Keyed: the list finds it by key whatever comes and goes above it, so it stays open.
                   OtherFold(
+                    key: const ValueKey('other-fold-list'),
                     count: others,
                     waiting: waiting,
                     resetToken: state.scopeEpoch,

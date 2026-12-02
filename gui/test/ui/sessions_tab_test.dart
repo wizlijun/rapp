@@ -206,6 +206,24 @@ void main() {
       await done(tester);
     });
 
+    testWidgets('其他 stays open while sessions in the scope come and go', (tester) async {
+      final (a, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(card('other', 't3'), findsOneWidget);
+      s.addMember(a.id, const AppRef('111', 't4', 't4'));
+      await tester.runAsync(() async {
+        t.emit({'event': 'opened', 'sid': 5, 'id': '111', 'app': 't4', 'path': 'lan'});
+        await flush();
+      });
+      await tester.pump();
+      expect(card('session', 't4'), findsOneWidget);
+      expect(card('other', 't3'), findsOneWidget);
+      await done(tester);
+    });
+
     testWidgets('something waiting outside puts a dot on 其他', (tester) async {
       final (a, _) = await scoped(tester);
       s.switchProject(a.id);

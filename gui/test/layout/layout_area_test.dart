@@ -564,6 +564,26 @@ void main() {
       expect(s.corner, isNull);
     });
 
+    testArea('the dropdown\'s 其他 stays open while a session in the scope opens', (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.addMember(a.id, const AppRef('111', 'Calendar', 'Calendar'));
+      s.switchProject(a.id);
+      await tester.pump();
+      await openList(tester);
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('other-switch-111/Safari')), findsOneWidget);
+      await tester.runAsync(() async {
+        t.emit({'event': 'opened', 'sid': 5, 'id': '111', 'app': 'Calendar', 'path': 'lan'});
+        await flush();
+      });
+      await tester.pump();
+      expect(find.byKey(const ValueKey('switch-111/Calendar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('other-switch-111/Safari')), findsOneWidget);
+    });
+
     testArea('全部 shows every layout and no 其他', (tester) async {
       await four(tester);
       final a = s.createProject('A')!;
