@@ -14,6 +14,7 @@ use crate::pty::launch;
 use crate::pty::local::{self, Status};
 use crate::pty::saved;
 use crate::pty::sweep;
+#[cfg(unix)]
 use crate::pty::sysdialog;
 use crate::shells::{self, Shell};
 use crate::unread::Unread;
@@ -57,6 +58,7 @@ const NO_SHELL: &str = "this shell is not found any more";
 /// `open`'s `from` for 新建: beside the terminal used last, else where the newest saved one was.
 const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
+#[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
