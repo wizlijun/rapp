@@ -153,6 +153,7 @@ case let .serve(options):
             case .quit: server.stop("quit")
             case let .peer(port, name): server.peer(port: port, name: name)
             case let .yield(by): server.yieldTo(by)
+            case let .probe(port): server.probe(port: port)
             case .focus: break  // a rapp-client command; the host has no window of its own
             }
         }, onEOF: { server.stop("stdin closed") })

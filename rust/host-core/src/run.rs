@@ -295,6 +295,7 @@ pub fn run(
                         WorkerCommand::Quit => server.stop("quit"),
                         WorkerCommand::Peer { port, name } => server.peer(port, &name),
                         WorkerCommand::Yield { by } => server.yield_to(&by),
+                        WorkerCommand::Probe { port } => server.probe(port),
                         // A rapp-client command; the host has no window of its own.
                         WorkerCommand::Focus => {}
                     }

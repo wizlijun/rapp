@@ -446,6 +446,7 @@ async fn spawn(state: &Arc<State>, app: &str, gen: u64) -> Result<(u16, String, 
                         tell_others(&state, &app);
                     }
                     Some("activity") => state.activity.touch(),
+                    Some("probing") => crate::peek::marked(&app, v["port"].as_u64()),
                     Some("input_blocked") => log_blocked(&state, &app, &v, &mut blocked_logged),
                     Some("session") if v["state"] == "ended" => {
                         if let Some(by) = taken_over_by(v["reason"].as_str().unwrap_or("")) {

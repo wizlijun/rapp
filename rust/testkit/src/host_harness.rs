@@ -315,6 +315,11 @@ impl Controller {
         serde_json::json!({ "cmd": "peer", "port": self.local_port(), "name": name }).to_string()
     }
 
+    /// The stdin line that marks this connection as a probe (peek spec).
+    pub fn probe_line(&self) -> String {
+        serde_json::json!({ "cmd": "probe", "port": self.local_port() }).to_string()
+    }
+
     /// A hello at density 1, so the canvas is in points. `name` is only kept for failure
     /// output: a device's name reaches the host through the `peer` command.
     pub fn hello(&mut self, token: &str, app: &str, name: &str, mode: u8, fps: u8) {

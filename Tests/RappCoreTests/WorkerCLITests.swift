@@ -250,6 +250,9 @@ final class WorkerCLITests: XCTestCase {
         XCTAssertNil(parseWorkerCommand("quit"))
         XCTAssertNil(parseWorkerCommand(#"{"cmd":3}"#))
         XCTAssertNil(parseWorkerCommand(#"["quit"]"#))
+        XCTAssertEqual(parseWorkerCommand(#"{"cmd":"probe","port":50123}"#), .probe(port: 50123))
+        XCTAssertNil(parseWorkerCommand(#"{"cmd":"probe"}"#))
+        XCTAssertNil(parseWorkerCommand(#"{"cmd":"probe","port":70000}"#))
     }
 
     // MARK: list-apps

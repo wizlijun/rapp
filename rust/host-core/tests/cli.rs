@@ -123,6 +123,7 @@ enum JEvent {
     InputBlocked { by: String },
     Unlock,
     Exit { code: i32, reason: String },
+    Probing { port: u16 },
 }
 
 fn clip_kind(name: &str) -> ClipKind {
@@ -164,6 +165,7 @@ impl JEvent {
             JEvent::InputBlocked { by } => WorkerEvent::InputBlocked { by },
             JEvent::Unlock => WorkerEvent::Unlock,
             JEvent::Exit { code, reason } => WorkerEvent::Exit { code, reason },
+            JEvent::Probing { port } => WorkerEvent::Probing { port },
         }
     }
 }
@@ -282,6 +284,7 @@ enum JWorkerCommand {
     Focus,
     Peer { port: u16, name: String },
     Yield { by: String },
+    Probe { port: u16 },
 }
 
 fn jworker(c: &WorkerCommand) -> JWorkerCommand {
@@ -291,6 +294,7 @@ fn jworker(c: &WorkerCommand) -> JWorkerCommand {
         WorkerCommand::Focus => JWorkerCommand::Focus,
         WorkerCommand::Peer { port, name } => JWorkerCommand::Peer { port: *port, name: name.clone() },
         WorkerCommand::Yield { by } => JWorkerCommand::Yield { by: by.clone() },
+        WorkerCommand::Probe { port } => JWorkerCommand::Probe { port: *port },
     }
 }
 

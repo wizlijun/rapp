@@ -40,6 +40,8 @@ pub struct SessionHandle {
 struct State {
     current: Option<SessionHandle>,
     peers: PeerNames,
+    /// Peer ports rapp-service marked as probes (stdin `probe`), newest last; each is used once.
+    probes: Vec<u16>,
     next_id: u64,
 }
 
@@ -98,7 +100,7 @@ impl Server {
             clock,
             out,
             downloads,
-            state: Mutex::new(State { current: None, peers: PeerNames::new(), next_id: 1 }),
+            state: Mutex::new(State { current: None, peers: PeerNames::new(), probes: Vec::new(), next_id: 1 }),
             routing: Mutex::new(()),
             side_slots: Mutex::new(SideSlots::default()),
             sides: Mutex::new(HashMap::new()),
@@ -142,6 +144,18 @@ impl Server {
     /// rapp-service names the device behind its connection from local port `port`.
     pub fn peer(&self, port: u16, name: &str) {
         self.inner.lock_state().peers.set(name, port);
+    }
+
+    /// rapp-service's connection from local port `port` only reads the app's state: it opens the app quietly, and
+    /// it is refused while a session runs instead of taking it over (`Server.swift` `probe`).
+    pub fn probe(&self, port: u16) {
+        let mut s = self.inner.lock_state();
+        s.probes.retain(|p| *p != port);
+        s.probes.push(port);
+        let over = s.probes.len().saturating_sub(crate::input::PEER_NAMES_KEPT);
+        s.probes.drain(..over);
+        drop(s);
+        self.inner.out.emit(&WorkerEvent::Probing { port });
     }
 
     /// Another device just operated A: this session's input waits.
@@ -218,6 +232,11 @@ impl Inner {
             Message::Hello { token, bundle_id, .. } => {
                 let peer = stream.peer_addr().ok();
                 let name = peer.and_then(|p| self.lock_state().peers.name(p.port()).map(str::to_string));
+                let probe = peer.is_some_and(|p| {
+                    let mut s = self.lock_state();
+                    let at = s.probes.iter().position(|x| *x == p.port());
+                    at.map(|i| s.probes.remove(i)).is_some()
+                });
                 let old = self.lock_state().current.take();
                 if let Some(old) = old {
                     // Only a hello that would itself be accepted takes over; any other leaves the
@@ -225,6 +244,12 @@ impl Inner {
                     if let Err(error) = check_hello(token, bundle_id, &self.options.token, self.options.app.as_deref()) {
                         self.lock_state().current = Some(old);
                         self.reject(stream, &error.to_string(), true);
+                        return None;
+                    }
+                    // A probe only looks while nobody is looking: it never takes a session over.
+                    if probe {
+                        self.lock_state().current = Some(old);
+                        self.reject(stream, "busy", true);
                         return None;
                     }
                     // One whose own hello failed is already ending with that reason.
@@ -241,7 +266,7 @@ impl Inner {
                     s.next_id += 1;
                     id
                 };
-                let handle = Session::spawn(self.clone(), id, stream, peer, name, message, parser);
+                let handle = Session::spawn(self.clone(), id, stream, peer, name, probe, message, parser);
                 self.lock_state().current = Some(handle);
                 None
             }

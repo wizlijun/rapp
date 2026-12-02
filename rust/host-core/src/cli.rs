@@ -334,6 +334,8 @@ pub enum WorkerEvent {
     /// B had A's system password typed at the lock screen (never the password itself).
     Unlock,
     Exit { code: i32, reason: String },
+    /// The `probe` command for `port` landed (peek spec): rapp-service may say hello on that connection now.
+    Probing { port: u16 },
 }
 
 /// Swift's `NSDecimalNumber(string: String(format: "%.1f", kbps))`: one decimal, and a whole
@@ -413,6 +415,7 @@ impl WorkerEvent {
             WorkerEvent::Input => object(vec![("event", json!("input"))]),
             WorkerEvent::InputBlocked { by } => object(vec![("event", json!("input_blocked")), ("by", json!(by))]),
             WorkerEvent::Unlock => object(vec![("event", json!("unlock"))]),
+            WorkerEvent::Probing { port } => object(vec![("event", json!("probing")), ("port", json!(*port))]),
             WorkerEvent::Exit { code, reason } => {
                 object(vec![("event", json!("exit")), ("code", json!(*code)), ("reason", json!(reason))])
             }
@@ -466,6 +469,9 @@ pub enum WorkerCommand {
     Focus,
     Peer { port: u16, name: String },
     Yield { by: String },
+    /// rapp-service's connection from local port `port` is a probe (peek spec): it opens quietly and never takes
+    /// over (`WorkerCLI.swift` `.probe`).
+    Probe { port: u16 },
 }
 
 /// Swift's `object["port"] as? Int` on a JSONSerialization value: any JSON number that is a
@@ -509,6 +515,10 @@ pub fn parse_worker_command(line: &str) -> Option<WorkerCommand> {
         "yield" => {
             let by = object.get("by")?.as_str()?;
             Some(WorkerCommand::Yield { by: by.to_string() })
+        }
+        "probe" => {
+            let port = swift_as_int(object.get("port")?)?;
+            Some(WorkerCommand::Probe { port: u16::try_from(port).ok()? })
         }
         _ => None,
     }
