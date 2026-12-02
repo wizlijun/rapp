@@ -168,7 +168,7 @@ async fn enrollment_survives_reconnect_and_restart() {
     assert_eq!(stops[0]["version"], env!("CARGO_PKG_VERSION"));
     let start = &audit_lines(&r, "relay_start")[0];
     assert_eq!(start["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(start["config"]["limits"]["max_devices"], 1024);
+    assert_eq!(start["config"]["limits"]["max_devices"], 10000);
 }
 
 #[tokio::test]
@@ -224,7 +224,7 @@ async fn a_failed_registry_write_does_not_enroll() {
     let r = start_relay(|_| {}).await;
     let id = Identity::generate().unwrap();
     let d = FakeDevice::dial_as(&r, same_identity(&id)).await.unwrap();
-    let dir = r.data.path();
+    let dir = &r.data.path().join("users/default");
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
     let writable_anyway = std::fs::write(dir.join("probe"), b"x").is_ok(); // running as root
     let v = d.enroll(&r.key).await;

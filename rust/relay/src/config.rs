@@ -4,7 +4,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -35,7 +35,12 @@ pub struct Limits {
     pub max_conns_per_ip: usize,
     pub max_streams: u32,
     pub max_relayed_per_device: usize,
+    /// All tenants together.
     pub max_devices: usize,
+    /// One tenant (user).
+    pub max_devices_per_tenant: usize,
+    /// Tenants, pending ones included.
+    pub max_tenants: usize,
     pub unenrolled_idle_secs: u64,
     pub enroll_per_ip_per_min: u32,
     pub max_line: usize,
@@ -49,9 +54,116 @@ pub struct Limits {
     pub relay_bps_total: u64,
 }
 
+/// An address range (`activate.allow`): `1.2.3.0/24`, `2001:db8::/32`, or one address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cidr {
+    pub net: IpAddr,
+    pub bits: u8,
+}
+
+impl Cidr {
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        let ip = match ip {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+            v4 => v4,
+        };
+        match (self.net, ip) {
+            (IpAddr::V4(n), IpAddr::V4(a)) => {
+                let m = if self.bits == 0 { 0 } else { u32::MAX << (32 - u32::from(self.bits)) };
+                u32::from(n) & m == u32::from(a) & m
+            }
+            (IpAddr::V6(n), IpAddr::V6(a)) => {
+                let m = if self.bits == 0 { 0 } else { u128::MAX << (128 - u32::from(self.bits)) };
+                u128::from(n) & m == u128::from(a) & m
+            }
+            _ => false,
+        }
+    }
+}
+
+impl FromStr for Cidr {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Cidr, String> {
+        let s = s.trim();
+        let (ip, bits) = match s.split_once('/') {
+            Some((ip, b)) => (ip, Some(b)),
+            None => (s, None),
+        };
+        let net: IpAddr = ip.parse().map_err(|_| format!("{s:?} is not an address range"))?;
+        let max = if net.is_ipv4() { 32 } else { 128 };
+        let bits = match bits {
+            Some(b) => b.parse::<u8>().ok().filter(|b| *b <= max).ok_or_else(|| format!("{s:?} is not an address range"))?,
+            None => max,
+        };
+        Ok(Cidr { net, bits })
+    }
+}
+
+impl std::fmt::Display for Cidr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.net, self.bits)
+    }
+}
+
+impl Serialize for Cidr {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Cidr {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Cidr, D::Error> {
+        String::deserialize(d)?.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// The activation entry (spec 2026-12-03 §8.6).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ActivateCfg {
+    /// How long an activation link lasts (§8.5: set by the relay, not by the caller).
+    pub ttl_hours: u32,
+    /// Sources allowed to reach the activation entry; empty: anyone.
+    pub allow: Vec<Cidr>,
+}
+
+impl Default for ActivateCfg {
+    fn default() -> Self {
+        ActivateCfg { ttl_hours: 24, allow: Vec::new() }
+    }
+}
+
+fn ser_tcp<S: serde::Serializer>(v: &Option<SocketAddr>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    match v {
+        Some(a) => s.collect_str(a),
+        None => s.serialize_str("off"),
+    }
+}
+
+fn parse_tcp(v: &str) -> Result<Option<SocketAddr>> {
+    match v.trim() {
+        "off" => Ok(None),
+        a => Ok(Some(a.parse().map_err(|e| anyhow!("bad value {v:?}: {e}"))?)),
+    }
+}
+
+/// `RAPP_RELAY_ADMIN`: the user id the data of a single-key relay moves to on the upgrade (§14.1).
+pub fn parse_admin(v: &str) -> Result<String> {
+    let v = v.trim();
+    ensure!(crate::store::is_user_id(v), "RAPP_RELAY_ADMIN: expected 64 lowercase hex digits (rapprelay-admin hash <your email>), got {v:?}");
+    Ok(v.to_string())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Config {
     pub listen: SocketAddr,
+    /// The TCP port for the activation entry and the TCP relay (§8.6); None: `off`.
+    #[serde(serialize_with = "ser_tcp")]
+    pub tcp: Option<SocketAddr>,
+    /// The TCP relay on `tcp` (§8.9); off leaves only the activation entry there.
+    pub tcp_relay: bool,
+    pub activate: ActivateCfg,
+    /// `RAPP_RELAY_ADMIN` (environment only).
+    pub admin: Option<String>,
     pub enroll: Enroll,
     pub log: LogLevel,
     pub audit: AuditCfg,
@@ -72,7 +184,9 @@ impl Default for Limits {
             max_conns_per_ip: 16,
             max_streams: 128,
             max_relayed_per_device: 32,
-            max_devices: 1024,
+            max_devices: 10000,
+            max_devices_per_tenant: 64,
+            max_tenants: 5000,
             unenrolled_idle_secs: 10,
             enroll_per_ip_per_min: 10,
             max_line: 8192,
@@ -90,6 +204,10 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             listen: "0.0.0.0:22026".parse().unwrap(),
+            tcp: Some("0.0.0.0:22026".parse().unwrap()),
+            tcp_relay: true,
+            activate: ActivateCfg::default(),
+            admin: None,
             enroll: Enroll::Open,
             log: LogLevel::Info,
             audit: AuditCfg::default(),
@@ -110,12 +228,21 @@ struct FileAudit {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
+struct FileActivate {
+    ttl_hours: Option<Value>,
+    allow: Option<Value>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct FileLimits {
     max_conns: Option<Value>,
     max_conns_per_ip: Option<Value>,
     max_streams: Option<Value>,
     max_relayed_per_device: Option<Value>,
     max_devices: Option<Value>,
+    max_devices_per_tenant: Option<Value>,
+    max_tenants: Option<Value>,
     unenrolled_idle_secs: Option<Value>,
     enroll_per_ip_per_min: Option<Value>,
     max_line: Option<Value>,
@@ -131,6 +258,9 @@ struct FileLimits {
 #[serde(deny_unknown_fields)]
 struct FileConfig {
     listen: Option<Value>,
+    tcp: Option<Value>,
+    tcp_relay: Option<Value>,
+    activate: Option<Value>,
     enroll: Option<Value>,
     log: Option<Value>,
     audit: Option<Value>,
@@ -195,6 +325,14 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
             set(&mut c.listen, conv(f.listen, "listen")?);
             set(&mut c.enroll, conv(f.enroll, "enroll")?);
             set(&mut c.log, conv(f.log, "log")?);
+            if let Some(t) = conv::<String>(f.tcp, "tcp")? {
+                c.tcp = parse_tcp(&t).map_err(|e| anyhow!("config file: tcp: {e}"))?;
+            }
+            set(&mut c.tcp_relay, conv(f.tcp_relay, "tcp_relay")?);
+            if let Some(a) = conv::<FileActivate>(f.activate, "activate")? {
+                set(&mut c.activate.ttl_hours, conv(a.ttl_hours, "activate.ttl_hours")?);
+                set(&mut c.activate.allow, conv(a.allow, "activate.allow")?);
+            }
             if let Some(m) = conv::<SocketAddr>(f.metrics, "metrics")? {
                 check_loopback(m, "config file: metrics")?;
                 c.metrics = Some(m);
@@ -216,6 +354,8 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
                     max_streams,
                     max_relayed_per_device,
                     max_devices,
+                    max_devices_per_tenant,
+                    max_tenants,
                     unenrolled_idle_secs,
                     enroll_per_ip_per_min,
                     max_line,
@@ -235,6 +375,22 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
     // Environment layer.
     env_parse(env, "RAPP_RELAY_LISTEN", &mut c.listen)?;
     env_enum(env, "RAPP_RELAY_ENROLL", &[("open", Enroll::Open), ("closed", Enroll::Closed)], &mut c.enroll)?;
+    if let Some(v) = env("RAPP_RELAY_TCP") {
+        c.tcp = parse_tcp(&v).map_err(|e| anyhow!("RAPP_RELAY_TCP: {e}"))?;
+    }
+    let onoff = [("on", true), ("off", false), ("true", true), ("false", false), ("1", true), ("0", false)];
+    env_enum(env, "RAPP_RELAY_TCP_RELAY", &onoff, &mut c.tcp_relay)?;
+    env_parse(env, "RAPP_RELAY_ACTIVATE_TTL_HOURS", &mut c.activate.ttl_hours)?;
+    if let Some(v) = env("RAPP_RELAY_ACTIVATE_ALLOW") {
+        c.activate.allow = v
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.parse().map_err(|e| anyhow!("RAPP_RELAY_ACTIVATE_ALLOW: {e}")))
+            .collect::<Result<_>>()?;
+    }
+    if let Some(v) = env("RAPP_RELAY_ADMIN").filter(|v| !v.trim().is_empty()) {
+        c.admin = Some(parse_admin(&v)?);
+    }
     env_enum(env, "RAPP_RELAY_LOG", &[("info", LogLevel::Info), ("debug", LogLevel::Debug)], &mut c.log)?;
     env_parse(env, "RAPP_RELAY_AUDIT_KEEP_DAYS", &mut c.audit.keep_days)?;
     env_parse(env, "RAPP_RELAY_AUDIT_MAX_MB", &mut c.audit.max_mb)?;
@@ -256,6 +412,8 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
         max_streams,
         max_relayed_per_device,
         max_devices,
+        max_devices_per_tenant,
+        max_tenants,
         unenrolled_idle_secs,
         enroll_per_ip_per_min,
         max_line,
@@ -267,17 +425,20 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
         relay_bps_total,
     );
     check_positive(&c.limits)?;
+    ensure!((1..=720).contains(&c.activate.ttl_hours), "activate.ttl_hours: must be 1 to 720");
     Ok(c)
 }
 
 /// Refuses a limit of 0 where 0 would silently refuse everything (0 means "off" only for
 /// `lock_after`, `lock_max_secs` and the two `relay_bps_*`).
 fn check_positive(l: &Limits) -> Result<()> {
-    let items: [(&str, u64); 9] = [
+    let items: [(&str, u64); 11] = [
         ("max_conns", l.max_conns as u64),
         ("max_conns_per_ip", l.max_conns_per_ip as u64),
         ("max_streams", l.max_streams.into()),
         ("max_relayed_per_device", l.max_relayed_per_device as u64),
+        ("max_devices_per_tenant", l.max_devices_per_tenant as u64),
+        ("max_tenants", l.max_tenants as u64),
         ("unenrolled_idle_secs", l.unenrolled_idle_secs),
         ("enroll_per_ip_per_min", l.enroll_per_ip_per_min.into()),
         ("max_line", l.max_line as u64),
@@ -308,7 +469,11 @@ mod tests {
         assert_eq!(c.limits.max_streams, 128);
         assert_eq!(c.audit.keep_days, 180);
         let l = &c.limits;
-        assert_eq!((l.max_conns, l.max_conns_per_ip, l.max_relayed_per_device, l.max_devices), (4096, 16, 32, 1024));
+        assert_eq!((l.max_conns, l.max_conns_per_ip, l.max_relayed_per_device, l.max_devices), (4096, 16, 32, 10000));
+        assert_eq!((l.max_devices_per_tenant, l.max_tenants), (64, 5000));
+        assert_eq!(c.tcp, Some("0.0.0.0:22026".parse().unwrap()));
+        assert!(c.tcp_relay);
+        assert_eq!((c.activate.ttl_hours, c.activate.allow.len(), c.admin.as_deref()), (24, 0, None));
         assert_eq!(
             (l.unenrolled_idle_secs, l.enroll_per_ip_per_min, l.max_line, l.request_timeout_secs),
             (10, 10, 8192, 10)
@@ -443,6 +608,52 @@ mod tests {
         let v = serde_json::to_value(Config::default()).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|s| s.as_str()).collect();
         keys.sort();
-        assert_eq!(keys, ["audit", "enroll", "limits", "listen", "log", "metrics"]);
+        assert_eq!(keys, ["activate", "admin", "audit", "enroll", "limits", "listen", "log", "metrics", "tcp", "tcp_relay"]);
+    }
+
+    #[test]
+    fn tcp_activate_and_admin_from_file_and_env() {
+        let d = tempdir().unwrap();
+        std::fs::write(
+            d.path().join("config.json"),
+            r#"{"tcp":"off","tcp_relay":false,"activate":{"ttl_hours":2,"allow":["173.245.48.0/20","2400:cb00::/32"]}}"#,
+        )
+        .unwrap();
+        let c = load(d.path(), &|_| None).unwrap();
+        assert_eq!((c.tcp, c.tcp_relay, c.activate.ttl_hours), (None, false, 2));
+        assert!(c.activate.allow[0].contains("173.245.50.1".parse().unwrap()));
+        assert!(!c.activate.allow[0].contains("173.245.64.1".parse().unwrap()));
+        assert!(c.activate.allow[1].contains("2400:cb00::1".parse().unwrap()));
+        assert!(c.activate.allow[0].contains("::ffff:173.245.48.9".parse().unwrap()));
+        let admin = "ab".repeat(32);
+        let env = [
+            ("RAPP_RELAY_TCP", "127.0.0.1:9"),
+            ("RAPP_RELAY_TCP_RELAY", "on"),
+            ("RAPP_RELAY_ACTIVATE_ALLOW", "10.0.0.1, 10.1.0.0/16"),
+            ("RAPP_RELAY_ADMIN", admin.as_str()),
+        ];
+        let c = load(d.path(), &env_of(&env)).unwrap();
+        assert_eq!(c.tcp, Some("127.0.0.1:9".parse().unwrap()));
+        assert!(c.tcp_relay);
+        assert_eq!(c.activate.allow.iter().map(|a| a.to_string()).collect::<Vec<_>>(), ["10.0.0.1/32", "10.1.0.0/16"]);
+        assert_eq!(c.admin.as_deref(), Some(admin.as_str()));
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!((v["tcp"].as_str(), v["activate"]["allow"][1].as_str()), (Some("127.0.0.1:9"), Some("10.1.0.0/16")));
+        let off = load(d.path(), &env_of(&[("RAPP_RELAY_TCP", "off")])).unwrap();
+        assert_eq!(serde_json::to_value(&off).unwrap()["tcp"], "off");
+    }
+
+    #[test]
+    fn a_bad_admin_id_or_range_refuses_to_start() {
+        let d = tempdir().unwrap();
+        for bad in ["abc", &"AB".repeat(32), &"g".repeat(64), &"a".repeat(65), "../x"] {
+            let err = load(d.path(), &env_of(&[("RAPP_RELAY_ADMIN", bad)])).unwrap_err();
+            assert!(err.to_string().contains("RAPP_RELAY_ADMIN"), "{bad}: {err}");
+        }
+        assert!(load(d.path(), &env_of(&[("RAPP_RELAY_ACTIVATE_ALLOW", "1.2.3.4/33")])).is_err());
+        assert!(load(d.path(), &env_of(&[("RAPP_RELAY_ACTIVATE_TTL_HOURS", "0")])).is_err());
+        assert!(load(d.path(), &env_of(&[("RAPP_RELAY_TCP", "nope")])).is_err());
+        std::fs::write(d.path().join("config.json"), r#"{"activate":{"ttl_hours":24,"nope":1}}"#).unwrap();
+        assert!(load(d.path(), &|_| None).is_err());
     }
 }

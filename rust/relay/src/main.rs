@@ -26,8 +26,10 @@ usage: rapp-relay [--data <dir>] [command]
   revoke <ID|fingerprint>      revoke a device (a fingerprint prefix of 8+ hex digits works)
   unbind <ID>                  free an ID
   enroll open|closed           let new devices enroll, or not
-  audit [--since <N>d|<N>h] [--id <ID>] [--event <name>]
-                               print audit records
+  audit [--since <N>d|<N>h] [--id <ID>] [--event <name>] [--tenant <user id>|relay]
+                               print audit records (all of them, or one user's, or the relay's own)
+  api                          admin API: one JSON request per line on stdin, one reply per line
+                               on stdout (for rapprelay-admin over ssh + docker exec)
   check                        health check: exit 0 when the relay answers
   --version                    print the version
 --data defaults to /data.";
@@ -47,7 +49,8 @@ enum Cmd {
     Revoke(String),
     Unbind(String),
     Enroll(String),
-    Audit { since: Option<SystemTime>, id: Option<String>, event: Option<String> },
+    Audit { since: Option<SystemTime>, id: Option<String>, event: Option<String>, tenant: Option<String> },
+    Api,
     Check,
 }
 
@@ -106,39 +109,26 @@ fn parse(args: Vec<String>) -> Result<(PathBuf, Cmd)> {
         ["enroll", state @ ("open" | "closed")] => Cmd::Enroll(state.into()),
         ["audit", ref flags @ ..] => parse_audit(flags)?,
         ["check"] => Cmd::Check,
+        ["api"] => Cmd::Api,
         _ => bail!("unknown command or argument: {}", rest.join(" ")),
     };
     Ok((data, cmd))
 }
 
 fn parse_audit(flags: &[&str]) -> Result<Cmd> {
-    let (mut since, mut id, mut event) = (None, None, None);
+    let (mut since, mut id, mut event, mut tenant) = (None, None, None, None);
     let mut it = flags.iter();
     while let Some(f) = it.next() {
         let mut value = || it.next().map(|v| v.to_string()).with_context(|| format!("{f} needs a value"));
         match *f {
-            "--since" => since = Some(parse_since(&value()?, SystemTime::now())?),
+            "--since" => since = Some(audit::parse_since(&value()?, SystemTime::now())?),
+            "--tenant" => tenant = Some(value()?),
             "--id" => id = Some(value()?),
             "--event" => event = Some(value()?),
             _ => bail!("unknown audit flag: {f}"),
         }
     }
-    Ok(Cmd::Audit { since, id, event })
-}
-
-/// `7d` / `12h`: that long before `now`.
-fn parse_since(s: &str, now: SystemTime) -> Result<SystemTime> {
-    let bad = || anyhow::anyhow!("--since: bad value {s:?}, expected <N>d or <N>h");
-    let (n, mult) = if let Some(n) = s.strip_suffix('d') {
-        (n, 86_400)
-    } else if let Some(n) = s.strip_suffix('h') {
-        (n, 3_600)
-    } else {
-        return Err(bad());
-    };
-    let n: u64 = n.parse().map_err(|_| bad())?;
-    let secs = n.checked_mul(mult).ok_or_else(bad)?;
-    Ok(now.checked_sub(Duration::from_secs(secs)).unwrap_or(SystemTime::UNIX_EPOCH))
+    Ok(Cmd::Audit { since, id, event, tenant })
 }
 
 async fn run(data: &Path, cmd: Cmd) -> u8 {
@@ -152,8 +142,14 @@ async fn run(data: &Path, cmd: Cmd) -> u8 {
             .map(|v| println!("已吊销 {}", v["fp"].as_str().unwrap_or("-"))),
         Cmd::Unbind(id) => request(data, json!({"cmd": "unbind", "id": id})).await.map(|_| println!("已解除 {id}")),
         Cmd::Enroll(state) => enroll(data, &state).await,
-        Cmd::Audit { since, id, event } => audit::read(data, since, id.as_deref(), event.as_deref())
-            .map(|lines| lines.iter().for_each(|l| println!("{l}"))),
+        Cmd::Audit { since, id, event, tenant } => match tenant.as_deref() {
+            None => audit::read(data, since, id.as_deref(), event.as_deref()),
+            Some("relay") => audit::read_in(data, None, since, id.as_deref(), event.as_deref()),
+            Some(t) if rapp_relay::store::is_tenant(t) => audit::read_in(data, Some(t), since, id.as_deref(), event.as_deref()),
+            Some(t) => Err(anyhow::anyhow!("--tenant: not a user id: {t:?}")),
+        }
+        .map(|lines| lines.iter().for_each(|l| println!("{l}"))),
+        Cmd::Api => admin::forward(data, tokio::io::BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await,
         Cmd::Check => match tokio::time::timeout(CHECK_WAIT, check(data)).await {
             Ok(r) => r,
             Err(_) => Err(anyhow::anyhow!("check: no answer within {}s", CHECK_WAIT.as_secs())),
@@ -240,7 +236,7 @@ async fn key(data: &Path, rotate: bool) -> Result<()> {
 /// A header, then one tab-separated line per device.
 async fn devices(data: &Path) -> Result<()> {
     let v = request(data, json!({"cmd": "devices"})).await?;
-    println!("ID\t指纹\t入网时间\t最近在线\t状态");
+    println!("ID\t指纹\t用户\t入网时间\t最近在线\t状态");
     for d in v["devices"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let text = |k: &str| d[k].as_str().unwrap_or("-").to_string();
         let seen = if d["online"] == true { "online".to_string() } else { text("last_seen") };
@@ -251,7 +247,9 @@ async fn devices(data: &Path) -> Result<()> {
         } else {
             ""
         };
-        println!("{}\t{}\t{}\t{seen}\t{state}", text("id"), text("fp"), text("enrolled_at"));
+        let tenant = text("tenant");
+        let tenant = tenant.get(..8).unwrap_or(&tenant);
+        println!("{}\t{}\t{tenant}\t{}\t{seen}\t{state}", text("id"), text("fp"), text("enrolled_at"));
     }
     Ok(())
 }
@@ -293,11 +291,11 @@ mod tests {
     #[test]
     fn parse_since_takes_days_and_hours_and_never_panics() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10 * 86_400);
-        assert_eq!(parse_since("7d", now).unwrap(), now - Duration::from_secs(7 * 86_400));
-        assert_eq!(parse_since("12h", now).unwrap(), now - Duration::from_secs(12 * 3_600));
+        assert_eq!(audit::parse_since("7d", now).unwrap(), now - Duration::from_secs(7 * 86_400));
+        assert_eq!(audit::parse_since("12h", now).unwrap(), now - Duration::from_secs(12 * 3_600));
         // A multibyte suffix is a bad value, not a panic in the middle of a character.
         for bad in ["7天", "天", "", "d", "7", "7x", "-1d", "99999999999999999999d"] {
-            assert!(parse_since(bad, now).is_err(), "{bad:?}");
+            assert!(audit::parse_since(bad, now).is_err(), "{bad:?}");
         }
     }
 }

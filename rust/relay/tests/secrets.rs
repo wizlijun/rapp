@@ -184,9 +184,14 @@ async fn every_audit_event_appears() {
     for ev in want {
         assert!(seen.contains(ev), "no {ev} event in {seen:?}");
     }
+    // A tenant's events name it; the relay's own (start, stop, lockouts, limits, the enroll gate) do not.
+    let tenant_events = ["register", "connect", "relayed", "key", "rotate_key", "revoke", "probes"];
     for l in &lines {
-        for f in ["t", "ev", "tenant"] {
+        for f in ["t", "ev"] {
             assert!(l[f].is_string(), "{f} missing in {l}");
+        }
+        if tenant_events.contains(&l["ev"].as_str().unwrap()) || (l["ev"] == "enroll" && l["result"] == "ok") {
+            assert_eq!(l["tenant"], "default", "{l}");
         }
     }
 }

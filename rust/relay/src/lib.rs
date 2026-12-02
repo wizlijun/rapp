@@ -6,3 +6,4 @@ pub mod server;
 pub mod activate;
 pub mod admin;
 pub mod metrics;
+pub mod migrate;
