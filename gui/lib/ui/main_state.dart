@@ -6356,6 +6356,15 @@ class MainState extends ChangeNotifier {
   /// The projects [key]'s session is a member of, in project order.
   List<String> tagsOfSession(String key) => sessionTags(projects, key);
 
+  /// Which input-history records sit inside the current scope (null in 全部: all of them). Each session's tags are
+  /// read once per call, so make one per list build.
+  bool Function(InputEntry)? historyScope() {
+    final s = scope;
+    if (!s.filters) return null;
+    final ps = projects, tags = recordTagger(ps);
+    return (e) => inScope(s, tags(e.projectId, e.session), ps);
+  }
+
   /// The tags of a 需要你 row: its session's; null for a device or resource row, which no scope hides.
   List<String>? tagsOfNeed(NeedItem n) => switch (n.kind) {
         NeedKind.session || NeedKind.app => tagsOfSession(n.target),

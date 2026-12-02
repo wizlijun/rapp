@@ -145,6 +145,8 @@ void main() {
     expect(find.byKey(const Key('run-1')), findsNothing);
     expect(find.byKey(const Key('ended-2')), findsNothing);
     expect(inside('other-files', find.text('其他 2')), findsOneWidget);
+    expect(find.text('没有进行中的传输'), findsNothing, reason: 'one is running, outside');
+    expect(find.text('这次启动还没有传过文件'), findsNothing, reason: 'one ended, outside');
     await tester.tap(find.byKey(const Key('other-files')));
     await tester.pump();
     expect(find.byKey(const Key('run-1')), findsOneWidget);
@@ -189,6 +191,8 @@ void main() {
     await show(tester);
     await settle(tester);
     expect(find.byKey(const Key('clip-1')), findsNothing);
+    expect(inside('other-clips', find.text('其他 1')), findsOneWidget);
+    expect(find.text('还没有剪贴板条目'), findsNothing, reason: 'there is one, in 其他');
     s.addMember(a.id, const AppRef('111', 'calc', 'Calculator'));
     s.switchProject(a.id);
     await settle(tester);

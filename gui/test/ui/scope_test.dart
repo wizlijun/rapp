@@ -29,6 +29,14 @@ void main() {
     expect(recordTags(ps, project: 'gone', sessionKey: '111/claude'), isEmpty);
     expect(recordTags(ps, project: null, sessionKey: '111/t2'), ['b']);
   });
+  test('recordTagger reads a session\'s tags once and agrees with recordTags', () {
+    final tags = recordTagger(ps);
+    expect(tags('a', '111/claude'), ['a']);
+    expect(tags('gone', '111/claude'), isEmpty);
+    expect(tags(null, '111/t2'), ['b']);
+    expect(tags(null, '111/claude'), recordTags(ps, project: null, sessionKey: '111/claude'));
+    expect(identical(tags(null, '111/t2'), tags(null, '111/t2')), isTrue);
+  });
   test('splitScope', () {
     final r = splitScope(['t1', 't2', 't3', 'pinned'], const Scope.project('a'), ps,
         (x) => sessionTags(ps, '111/$x'), always: (x) => x == 'pinned');

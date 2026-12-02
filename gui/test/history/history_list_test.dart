@@ -435,6 +435,18 @@ void main() {
     expect(find.byKey(const Key('other-history')), findsNothing);
   });
 
+  testWidgets('with every record outside the scope, no 还没有输入记录 above 其他', (tester) async {
+    day('dev1', '2026-11-15', [rec('01A', '2026-11-15T09:00:00+09:00', '外面的')]);
+    final h = await load(tester);
+    await show(tester, h, inScope: (_) => false);
+    expect(find.text('其他 1'), findsOneWidget);
+    expect(find.text('还没有输入记录'), findsNothing);
+    await tester.enterText(find.byKey(const Key('history-search')), '没有这个');
+    await tester.pump();
+    expect(find.text('没有匹配的记录'), findsOneWidget, reason: 'both sides empty: it still says so');
+    expect(find.byKey(const Key('other-history')), findsNothing);
+  });
+
   testWidgets('a record whose project is gone sits in the free zone', (tester) async {
     final projects = [Project('b', 'B', [])];
     day('dev1', '2026-11-15', [

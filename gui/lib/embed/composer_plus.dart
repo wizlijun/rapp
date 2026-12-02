@@ -172,6 +172,8 @@ class _ComposerPlusState extends State<ComposerPlus> {
                 Navigator.of(dialog).pop();
               },
               onAddPhrase: widget.onAddPhrase,
+              inScope: widget.state.historyScope(),
+              resetToken: widget.state.scopeEpoch,
             ),
           ),
         ),

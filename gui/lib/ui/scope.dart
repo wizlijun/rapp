@@ -28,6 +28,17 @@ List<String> recordTags(List<Project> projects, {String? project, required Strin
   return projects.any((p) => p.id == project) ? [project] : const [];
 }
 
+/// [recordTags] with each session's tags read once: make one per pass over a list (a build), not per record.
+List<String> Function(String? project, String sessionKey) recordTagger(List<Project> projects) {
+  final ids = {for (final p in projects) p.id};
+  final bySession = <String, List<String>>{};
+  return (project, key) => project == null
+      ? bySession.putIfAbsent(key, () => sessionTags(projects, key))
+      : ids.contains(project)
+          ? [project]
+          : const [];
+}
+
 /// Only existing projects count: project P needs P in [tags]; free zone needs none of them; all always.
 bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
   switch (s.kind) {

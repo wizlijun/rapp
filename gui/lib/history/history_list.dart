@@ -171,7 +171,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
               ],
             ),
             const SizedBox(height: 6),
-            if (shown.isEmpty)
+            if (shown.isEmpty && outside.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(_query.text.isEmpty ? '还没有输入记录' : '没有匹配的记录', style: TextStyle(color: t.muted)),

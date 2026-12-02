@@ -29,7 +29,7 @@ class ResourcesTab extends StatelessWidget {
         // What came from a session goes by the project it came in, else by its session's now (scope spec
         // §3.2, §6.2); pinned and restored entries are put in by hand and show everywhere.
         final scope = state.scope, projects = state.projects;
-        List<String> tags(String? project, String key) => recordTags(projects, project: project, sessionKey: key);
+        final tags = recordTagger(projects); // one lookup per session per build, not per entry
         final clips = splitScope(r.clips, scope, projects, (e) => tags(e.project, e.key),
             always: (e) => e.pinned || e.key.isEmpty);
         final running = splitScope(r.running, scope, projects, (x) => tags(x.project, x.key));
@@ -43,7 +43,7 @@ class ResourcesTab extends StatelessWidget {
               child: _Half(
                 title: '剪贴板',
                 children: [
-                  if (clips.inside.isEmpty) const _Empty('还没有剪贴板条目'),
+                  if (clips.inside.isEmpty && clips.outside.isEmpty) const _Empty('还没有剪贴板条目'),
                   for (final e in clips.inside) _ClipRow(key: Key('clip-${e.seq}'), state: state, entry: e),
                   OtherFold(
                     key: const ValueKey('other-fold-clips'),
@@ -63,10 +63,10 @@ class ResourcesTab extends StatelessWidget {
                 title: '文件',
                 children: [
                   const _Sub('进行中'),
-                  if (running.inside.isEmpty) const _Empty('没有进行中的传输'),
+                  if (running.inside.isEmpty && running.outside.isEmpty) const _Empty('没有进行中的传输'),
                   for (final x in running.inside) _RunningRow(key: Key('run-${x.seq}'), state: state, row: x),
                   const _Sub('传过的'),
-                  if (ended.inside.isEmpty) const _Empty('这次启动还没有传过文件'),
+                  if (ended.inside.isEmpty && ended.outside.isEmpty) const _Empty('这次启动还没有传过文件'),
                   for (final x in ended.inside) _EndedRow(key: Key('ended-${x.seq}'), state: state, row: x),
                   OtherFold(
                     key: const ValueKey('other-fold-files'),

@@ -33,6 +33,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/stage.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -2022,6 +2023,42 @@ void main() {
       expect(find.byType(InputHistoryList), findsNothing);
       expect(es.currentRemote!.composer.open, isTrue);
       expect(text(tester), contains('回头再看这段'));
+    });
+
+    testWidgets('the ＋ menu history follows the scope: an A record is in 其他 in B', (tester) async {
+      await showPicture(tester);
+      final a = es.createProject('A')!;
+      final b = es.createProject('B')!;
+      es.addMember(a.id, const AppRef('111', 'Safari', 'Safari'));
+      es.addMember(b.id, const AppRef('111', 'Safari', 'Safari'));
+      es.switchProject(b.id);
+      await tester.pump();
+      Map<String, Object?> line(String id, String text, String project) => {
+            'id': id,
+            'ts': '2026-11-15T09:00:00+09:00',
+            'kind': 'sent',
+            'from': {'id': 'dev1', 'name': 'x'},
+            'host': {'id': '111', 'name': 'mini'},
+            'app': {'id': 'Safari', 'name': 'Safari'},
+            'session': '111/Safari',
+            'project': {'id': project, 'name': project},
+            'text': text,
+          };
+      es.history.add(line('01A', '在 A 里', a.id));
+      es.history.add(line('01B', '在 B 里', b.id));
+      await tester.tap(find.byKey(const Key('composer-open')));
+      await tester.pump();
+      await tester.pump(dockMove); // the text area grows in
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pump();
+      await tester.tap(find.text('输入历史'));
+      await tester.pump();
+      expect(find.byKey(const Key('history-01B')), findsOneWidget);
+      expect(find.byKey(const Key('history-01A')), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('other-history')), matching: find.text('其他 1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('other-history')));
+      await tester.pump();
+      expect(find.byKey(const Key('history-01A')), findsOneWidget);
     });
 
     testWidgets('macOS 输入历史 has 加到常用语', (tester) async {
