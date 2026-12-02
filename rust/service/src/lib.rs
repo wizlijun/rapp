@@ -421,7 +421,12 @@ impl Service {
         });
         state.set_permissions(checked);
         let state = Arc::new(state);
-        for m in state.maps.start(pipe::known_ids(&state.home).as_deref(), &maps::serve(&state)) {
+        // A device whose center service is known keeps its maps too: it need not be on the host list (center spec §11).
+        let known = pipe::known_ids(&state.home).map(|mut ids| {
+            ids.extend(state.sinks.remote().into_iter().map(|(id, _)| id));
+            ids
+        });
+        for m in state.maps.start(known.as_deref(), &maps::serve(&state)) {
             state.log.event(Lvl::Warn, "map_port_taken", json!({"id": m.id, "port": m.port, "local": m.local}));
         }
         // Numbered shares listen at once; the ones that still lack a number are numbered after.
