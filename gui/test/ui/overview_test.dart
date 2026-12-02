@@ -1621,12 +1621,13 @@ void main() {
     expect(inside('column-m1', find.text('书房 mini')), findsOneWidget);
     expect(inside('column-m1', find.text('mini')), findsNothing);
     expect(s.deviceName('m1'), '书房 mini');
-    // Folded, the strip follows too.
+    // Folded, the badge follows too: its initials, and the full name in its label.
     await tester.tap(find.byKey(const Key('column-m1-fold')));
     await tester.pump();
     sync.rename('m1', '客厅 mini');
     await tester.pump();
-    expect(inside('column-m1', find.text('客厅 mini')), findsOneWidget);
+    expect(inside('column-m1', find.text('客厅')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
   group('device column fold', () {
@@ -1637,12 +1638,39 @@ void main() {
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
       expect(find.byKey(const Key('column-m1-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 56);
+      // A badge at an ID card's proportions.
+      expect(tester.getSize(find.byKey(const Key('column-m1'))), Size(60, 60 * 85.6 / 54));
+      expect(inside('column-m1', find.text('MI')), findsOneWidget);
       expect(s.prefs.foldedDevices, {'m1'});
       await tester.tap(find.byKey(const Key('column-m1-folded')));
       await tester.pump();
       expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
       expect(s.prefs.foldedDevices, isEmpty);
+    });
+
+    testWidgets('a folded badge shows a warning sign instead of its lamp while the load is tight', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
+      await tester.runAsync(() async {
+        t.emit({
+          'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
+          'warnings': [
+            {'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'},
+          ],
+        });
+        await flush();
+      });
+      await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsOneWidget);
+      expect(tester.widget<Icon>(find.byKey(const Key('column-m1-alert'))).color, tokens(tester).danger);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsNothing);
+      expect(find.bySemanticsLabel('展开 mini，磁盘快满了'), findsOneWidget);
+      t.emit({'event': 'load', 'id': 'm1', 'gone': true});
+      await tester.pump();
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
@@ -1656,12 +1684,12 @@ void main() {
   });
 
   group('local column fold', () {
-    testWidgets('no local service: the 本机 column starts folded, 56 wide', (tester) async {
+    testWidgets('no local service: the 本机 column starts folded, as a badge', (tester) async {
       hubVersion = '0.14.7';
       await boot(tester);
       await show(tester);
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
       expect(inside('column-local', find.text('本机')), findsOneWidget);
       expect(find.byKey(const Key('os-mark-local')), findsOneWidget);
       expect(inside('column-local', find.text('没有打开的 app')), findsNothing);
@@ -1763,7 +1791,7 @@ void main() {
       await tester.tap(find.byKey(const Key('column-local-fold')));
       await tester.pump();
       expect(inside('column-local', find.text('本机')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 本机'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^展开 本机，')), findsOneWidget);
     });
 
     testWidgets('a refused name keeps the box open and says why; 取消 changes nothing', (tester) async {
@@ -1802,7 +1830,7 @@ void main() {
       await boot(tester);
       await showPc(tester);
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
     });
 
     testWidgets('PC opens 本机 while someone is connected in, folds when they leave', (tester) async {
@@ -1932,7 +1960,7 @@ void main() {
       await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s, monitor: m))));
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
       expect(find.byKey(const Key('local-services')), findsNothing);
 
       m.set(one);
@@ -1975,14 +2003,16 @@ void main() {
           findsNothing);
       expect(find.descendant(of: desk, matching: find.byKey(const Key('no-lock-m1'))), findsOneWidget);
       expect(tester.getSize(desk).height, 48);
-      final word = tester.getRect(find.byKey(const Key('no-lock-word-m1')));
+      final word = tester.getRect(find.byKey(const Key('no-lock-switch-m1')));
       expect(word.left, greaterThan(tester.getRect(find.descendant(of: desk, matching: find.text('桌面'))).right));
       expect(word.right, lessThan(tester.getRect(find.descendant(of: desk, matching: find.text('打开'))).left));
-      expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1'))).value, isFalse);
+      // Off: a lock, no word.
+      expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).icon, Icons.lock_outline);
+      expect(find.byKey(const Key('no-lock-word-m1')), findsNothing);
       // A long press shows what it does now.
       expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message, '没人连着时，会按系统设置熄屏、锁屏');
-      // A tap on the word flips it through the hub and does not open the desktop.
-      await tester.tap(find.byKey(const Key('no-lock-word-m1')));
+      // A tap on the lock flips it through the hub and does not open the desktop.
+      await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
       await tester.pump();
       expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', true)]);
       expect(t.sent.where((x) => x['cmd'] == 'open'), isEmpty);
@@ -2004,24 +2034,16 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('folded_local_strip_shows_no_lock', (tester) async {
+    testWidgets('the folded 本机 badge carries no 不锁屏 mark', (tester) async {
       await boot(tester);
       final m = await showPc(tester);
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 本机，不锁屏开着'), findsOneWidget);
-      m.load = DeviceLoad.fromJson(noLockLine('local', false));
-      m.notifyListeners();
-      await tester.pump();
       expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
-      expect(find.bySemanticsLabel('展开 本机'), findsOneWidget);
-      // A tap still opens it.
-      m.load = DeviceLoad.fromJson(noLockLine('local', true));
-      m.notifyListeners();
-      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp(r'^展开 本机，')), findsOneWidget);
+      // A tap opens it.
       await tester.tap(find.byKey(const Key('column-local-folded')));
       await tester.pump();
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
@@ -2034,9 +2056,9 @@ void main() {
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
-      // Folded strip shows the no-lock indicator when no sessions/terminals are open.
+      // The folded badge, without a 不锁屏 mark.
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
 
       // A local rapp terminal auto-opens the 本机 column with non-clickable rows on Linux and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:lin1', null)]));
@@ -2058,9 +2080,9 @@ void main() {
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
-      // Folded strip shows the no-lock indicator when no sessions/terminals are open.
+      // The folded badge, without a 不锁屏 mark.
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
 
       // A local rapp terminal auto-opens the 本机 column with clickable rows on Windows and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:win1', null)]));

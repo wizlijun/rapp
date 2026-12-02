@@ -18,7 +18,8 @@ import 'device_os.dart';
 import 'device_name_dialog.dart';
 import '../pages/rename_device.dart' show renameDevice, renameFailedText, upgradeServiceText;
 import '../state/device_names.dart' show DeviceNames;
-import '../load_model.dart' show tightestWord;
+import '../ai_usage_model.dart' show AiLevel, AiUsage, aiQuotaLine;
+import '../load_model.dart' show LoadLevel, DeviceLoad, tightestWord;
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
 import 'local_services.dart';
@@ -135,7 +136,7 @@ class Overview extends StatelessWidget {
                       else if (state.deviceFolded(c.id!))
                         _FoldedColumn(
                             col: c,
-                            noLock: state.columnLoad(c.id, offline: c.offline)?.noLock == true,
+                            alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
                             onOpen: () => state.foldDevice(c.id!, false))
                       else
                         _Column(
@@ -487,65 +488,104 @@ class _LocalFold extends StatelessWidget {
       ? _Column(state: state, col: col, monitor: monitor, onFold: () => state.openLocalColumn(false))
       : _FoldedColumn(
           col: col,
-          noLock: state.columnLoad(null, local: monitor)?.noLock == true,
+          alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
           onOpen: () => state.openLocalColumn(true));
 }
 
-const _foldedWidth = 56.0;
+/// A folded device: a vertical badge, at an ID card's proportions (54 × 85.6 mm), the same size for every device.
+const _foldedWidth = 60.0;
+const _foldedHeight = _foldedWidth * 85.6 / 54;
 
-/// A folded column: system mark, lamp and name, stacked in a narrow strip. One tap opens it.
+/// What a folded badge warns of instead of its lamp: the device's load or its AI quota at 注意 or 危险.
+typedef BadgeAlert = ({bool danger, String text});
+
+/// The badge's warning for a device ([load] and [usage] as its column has them); null while there is none.
+BadgeAlert? badgeAlert(DeviceLoad? load, ({AiUsage usage, bool offline})? usage) {
+  final quota = usage == null || usage.offline ? null : aiQuotaLine(usage.usage);
+  final loadLevel = load?.level ?? LoadLevel.normal;
+  final aiLevel = quota?.level ?? AiLevel.ok;
+  if (loadLevel == LoadLevel.normal && aiLevel == AiLevel.ok) return null;
+  final words = [
+    if (loadLevel != LoadLevel.normal)
+      load!.warnings.where((w) => w.level == loadLevel).map((w) => w.text).where((t) => t.isNotEmpty).firstOrNull ??
+          '余力 ${load.headroom ?? '—'}',
+    if (aiLevel != AiLevel.ok) quota!.text,
+  ];
+  return (danger: loadLevel == LoadLevel.danger || aiLevel == AiLevel.danger, text: words.join('；'));
+}
+
+/// A folded column, as a badge: the system mark as its photo, the name's initials, and the lamp (a warning sign in
+/// 注意 orange or 危险 red while the load or the AI quota is tight). One tap opens it.
 class _FoldedColumn extends StatelessWidget {
-  const _FoldedColumn({required this.col, required this.onOpen, this.noLock = false});
+  const _FoldedColumn({required this.col, required this.onOpen, this.alert});
   final DeviceColumn col;
   final VoidCallback onOpen;
-
-  /// 「不锁屏」 is on there: the card is out of sight, so the strip carries a mark (no-lock spec §7).
-  final bool noLock;
+  final BadgeAlert? alert;
 
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final small = Theme.of(context).textTheme.bodySmall;
     final key = col.id ?? 'local';
-    // 本机's strip says 本机, not its name: in 56 wide that is what tells this computer from the rest.
+    // 本机's badge says 本机: that is what tells this computer from the rest.
     final name = col.id == null ? '本机' : col.name;
+    final short = col.id == null ? '本机' : badgeName(name);
+    final warn = col.offline ? null : alert;
+    final state = warn?.text ?? col.word;
+    final face = col.offline ? t.muted : t.text;
     return SizedBox(
       key: Key('column-$key'),
       width: _foldedWidth,
-      child: Semantics(
-        button: true,
-        label: noLock ? '展开 $name，不锁屏开着' : '展开 $name',
-        excludeSemantics: true,
-        onTap: onOpen,
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: Key('column-$key-folded'),
-            onTap: onOpen,
-            borderRadius: BorderRadius.circular(t.r),
-            child: Container(
-              decoration: t.panelBox(border: t.line),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-              child: Column(children: [
-                OsMark(col.os, key: Key('os-mark-$key')),
-                const SizedBox(height: 6),
-                StatusLamp(col.lamp),
-                const SizedBox(height: 6),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: small?.copyWith(fontWeight: FontWeight.w600, color: col.offline ? t.muted : t.text),
-                ),
-                if (noLock) ...[
-                  const SizedBox(height: 6),
-                  Tooltip(
-                    message: '不锁屏开着',
-                    child: Icon(Icons.lock_open, key: Key('column-$key-no-lock'), size: 14, color: t.accent),
+      height: _foldedHeight,
+      child: Tooltip(
+        message: '$name · $state',
+        excludeFromSemantics: true,
+        child: Semantics(
+          button: true,
+          label: '展开 $name，$state',
+          excludeSemantics: true,
+          onTap: onOpen,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key('column-$key-folded'),
+              onTap: onOpen,
+              borderRadius: BorderRadius.circular(t.r),
+              child: Container(
+                decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                child: Column(children: [
+                  // The lanyard slot.
+                  Container(
+                    width: 16,
+                    height: 3,
+                    decoration: BoxDecoration(color: t.line, borderRadius: BorderRadius.circular(2)),
                   ),
-                ],
-              ]),
+                  const Spacer(),
+                  Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: t.line)),
+                    child: OsMark(col.os, key: Key('os-mark-$key'), size: 14),
+                  ),
+                  const Spacer(),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      short,
+                      key: Key('column-$key-badge-name'),
+                      maxLines: 1,
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (warn != null)
+                    Icon(Icons.warning_amber_rounded,
+                        key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
+                  else
+                    StatusLamp(col.lamp),
+                ]),
+              ),
             ),
           ),
         ),

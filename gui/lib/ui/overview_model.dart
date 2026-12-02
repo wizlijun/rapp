@@ -166,6 +166,30 @@ List<DeviceColumn> deviceColumns({
   return cols;
 }
 
+/// A folded device's badge name: two CJK or kana characters when the name has them (「书房 Mac」 → 「书房」); else the
+/// initials of its words, camel-case parts and numbers, up to four (「MacBook Pro」 → 「MBP」, 「gpu-box-2」 → 「GB2」);
+/// a single word gives its first two letters (「mini」 → 「MI」).
+String badgeName(String name) {
+  final s = name.trim();
+  if (s.isEmpty) return '?';
+  final cjk = RegExp(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
+  final wide = [for (final m in cjk.allMatches(s)) m[0]!];
+  if (wide.isNotEmpty) return wide.take(2).join();
+  // 「Bruce's MacBook」: the possessive is not a word.
+  final plain = s.replaceAll(RegExp(r"['’]s\b"), '');
+  final parts = [
+    for (final m in RegExp(r'[0-9]+|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[A-Z]').allMatches(plain)) m[0]!,
+  ];
+  final digits = RegExp(r'^[0-9]+$');
+  if (parts.isEmpty) return String.fromCharCodes(s.runes.take(2)).toUpperCase();
+  if (parts.length == 1) {
+    final w = parts.single;
+    return (digits.hasMatch(w) ? w : w.substring(0, w.length < 2 ? w.length : 2)).toUpperCase();
+  }
+  final out = [for (final p in parts) digits.hasMatch(p) ? p : p[0].toUpperCase()].join();
+  return out.length > 4 ? out.substring(0, 4) : out;
+}
+
 /// K2: only from two windows on.
 String? windowsWord(int n) => n >= 2 ? '$n 个窗口' : null;
 

@@ -28,6 +28,19 @@ void main() {
     expect((c.online, c.devices), (2, 3));
   });
 
+  test('badgeName: two CJK characters, else initials up to four, else two letters', () {
+    expect(badgeName('书房 Mac'), '书房');
+    expect(badgeName('ゲーム機'), 'ゲー');
+    expect(badgeName('MacBook Pro'), 'MBP');
+    expect(badgeName("Bruce's MacBook Air"), 'BMBA');
+    expect(badgeName('gpu-box-2'), 'GB2');
+    expect(badgeName('mini'), 'MI');
+    expect(badgeName('GPU'), 'GP');
+    expect(badgeName('mac12'), 'M12');
+    expect(badgeName('build server one two three'), 'BSOT');
+    expect(badgeName('  '), '?');
+  });
+
   test('busyDevices: devices with an active session, each once', () {
     expect(busyDevices([se('m1', Lamp.active), se('m1', Lamp.active), se('m2', Lamp.idle), se('m3', Lamp.active)]), 2);
     expect(busyDevices([se('m1', Lamp.waiting)]), 0);
