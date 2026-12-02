@@ -45,14 +45,10 @@ class SpeechHostAuto(
     }
 
     override fun interrupt() {
-        when (active) {
-            "wx" -> wx.interrupt()
-            "system" -> system.interrupt()
-            else -> {
-                wx.interrupt()
-                system.interrupt()
-            }
-        }
+        // Always interrupt both engines so wx's 10 s warm microphone is closed immediately when the app pauses,
+        // even if the last press ran on the system recogniser.
+        wx.interrupt()
+        system.interrupt()
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -145,6 +141,8 @@ class SpeechHostAuto(
             return
         }
         if (system.mode != null) {
+            // Release any warm WxRecorder before handing the microphone to SpeechRecognizer.
+            wx.closeMic("switching to system")
             if (wx.isSupported) wx.triggerBackgroundPrepare()
             active = "system"
             system.start(call, result)
