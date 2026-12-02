@@ -151,7 +151,8 @@ void main() {
         expect(find.descendant(of: find.byKey(const Key('block-m1/desktop:')), matching: sw), findsOneWidget);
         expect(find.descendant(of: find.byKey(const Key('block-m1/a')), matching: find.text('不锁屏')), findsNothing);
         expect(find.byKey(const Key('no-lock-m2')), findsNothing);
-        expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1'))).value, isTrue);
+        expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).icon, Icons.lock_open);
+        expect(find.byKey(const Key('no-lock-word-m1')), findsOneWidget);
         expect(tester.widget<Tooltip>(sw).message, startsWith('一直亮着，不会自动锁屏'));
         await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
         await tester.pump();

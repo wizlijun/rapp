@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/session_port.dart';
+import 'package:rapp/ai_usage_model.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/load_model.dart';
 import 'package:rapp/ui/device_os.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -26,11 +28,39 @@ void main() {
     expect((c.online, c.devices), (2, 3));
   });
 
-  test('scopeCounts: active, waiting, idle; the rest is not counted', () {
-    final c = scopeCounts([
-      for (final l in [Lamp.active, Lamp.active, Lamp.waiting, Lamp.idle, Lamp.disconnected, Lamp.notOpened]) se('m', l)
-    ]);
-    expect((c.active, c.waiting, c.idle), (2, 1, 1));
+  test('badgeName: two CJK characters, else initials up to four, else two letters', () {
+    expect(badgeName('书房 Mac'), '书房');
+    expect(badgeName('ゲーム機'), 'ゲー');
+    expect(badgeName('MacBook Pro'), 'MBP');
+    expect(badgeName("Bruce's MacBook Air"), 'BMBA');
+    expect(badgeName('gpu-box-2'), 'GB2');
+    expect(badgeName('mini'), 'MI');
+    expect(badgeName('GPU'), 'GP');
+    expect(badgeName('mac12'), 'M12');
+    expect(badgeName('build server one two three'), 'BSOT');
+    expect(badgeName('  '), '?');
+  });
+
+  test('busyDevices: devices with an active session, each once', () {
+    expect(busyDevices([se('m1', Lamp.active), se('m1', Lamp.active), se('m2', Lamp.idle), se('m3', Lamp.active)]), 2);
+    expect(busyDevices([se('m1', Lamp.waiting)]), 0);
+  });
+
+  test('tightestLoad: the lowest 余力; a load without one is skipped', () {
+    const a = DeviceLoad(at: 1, headroom: 70, term: true);
+    const b = DeviceLoad(at: 1, headroom: 30, term: true);
+    const none = DeviceLoad(at: 1, term: true);
+    expect(tightestLoad([a, none, b]), same(b));
+    expect(tightestLoad([none]), isNull);
+    expect(tightestLoad([]), isNull);
+  });
+
+  test('computeToday adds tasks, busy time and cost over devices', () {
+    AiUsage u(int tasks, int busy, double equiv, {bool backfilling = false}) => AiUsage(
+        backfilling: backfilling, today: AiPeriod(tasks: tasks, busyMin: busy, cost: AiCost(equiv: equiv)));
+    expect(computeToday([]), (value: '—', sub: ''));
+    expect(computeToday([u(3, 120, 10), u(4, 252, 31.3)]), (value: '6.2h', sub: '7 个任务 · ≈\$41.3'));
+    expect(computeToday([u(3, 120, 10), u(0, 0, 0, backfilling: true)]), (value: '—', sub: '统计中…'));
   });
 
   test('waiting is counted when present', () {

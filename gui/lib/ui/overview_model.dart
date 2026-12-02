@@ -1,5 +1,7 @@
 // Overview (全景) model: counts, device columns, window word and resource sentences. Pure Dart.
+import '../ai_usage_model.dart';
 import '../hub_client.dart';
+import '../load_model.dart';
 import 'device_os.dart';
 import 'lamp.dart';
 import 'main_state.dart';
@@ -24,10 +26,39 @@ OverviewCounts overviewCounts(List<SessionEntry> entries, {required int online, 
   );
 }
 
-/// The scope head's counts: 活动, 等你, 空闲 among [entries] (the ones inside the scope).
-({int active, int waiting, int idle}) scopeCounts(List<SessionEntry> entries) {
-  int n(Lamp l) => entries.where((e) => e.lamp == l).length;
-  return (active: n(Lamp.active), waiting: n(Lamp.waiting), idle: n(Lamp.idle));
+/// The 设备 block's 在忙: devices with a session at work (lamp 活动) among [entries].
+int busyDevices(Iterable<SessionEntry> entries) => {for (final e in entries) if (e.lamp == Lamp.active) e.id}.length;
+
+/// The tightest of [loads] (the lowest 余力), for the 设备 block; null when none says its 余力.
+DeviceLoad? tightestLoad(Iterable<DeviceLoad> loads) {
+  DeviceLoad? out;
+  for (final l in loads) {
+    final h = l.headroom;
+    if (h != null && (out == null || h < out.headroom!)) out = l;
+  }
+  return out;
+}
+
+/// The 今日算力 block over several devices' AI 用量: busy time as the value (「6.2h」), tasks and cost under it
+/// (「7 个任务 · ≈$41.3」), in the first device's currency. 「统计中…」 while any is still backfilling; 「—」 with none.
+({String value, String sub}) computeToday(List<AiUsage> all) {
+  if (all.isEmpty) return (value: '—', sub: '');
+  if (all.any((u) => u.backfilling)) return (value: '—', sub: '统计中…');
+  var tasks = 0, busy = 0;
+  double? real, equiv;
+  var unpriced = false;
+  for (final u in all) {
+    final d = u.today ?? const AiPeriod();
+    tasks += d.tasks;
+    busy += d.busyMin;
+    if (d.cost.real != null) real = (real ?? 0) + d.cost.real!;
+    if (d.cost.equiv != null) equiv = (equiv ?? 0) + d.cost.equiv!;
+    unpriced = unpriced || d.cost.unpriced;
+  }
+  final first = all.first;
+  final cost = aiCostWord(AiCost(real: real, equiv: equiv, unpriced: unpriced),
+      currency: first.currency, perUsd: first.perUsd);
+  return (value: aiHours(busy), sub: ['$tasks 个任务', ?cost].join(' · '));
 }
 
 class DeviceColumn {
@@ -133,6 +164,30 @@ List<DeviceColumn> deviceColumns({
     ));
   }
   return cols;
+}
+
+/// A folded device's badge name: two CJK or kana characters when the name has them (「书房 Mac」 → 「书房」); else the
+/// initials of its words, camel-case parts and numbers, up to four (「MacBook Pro」 → 「MBP」, 「gpu-box-2」 → 「GB2」);
+/// a single word gives its first two letters (「mini」 → 「MI」).
+String badgeName(String name) {
+  final s = name.trim();
+  if (s.isEmpty) return '?';
+  final cjk = RegExp(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]');
+  final wide = [for (final m in cjk.allMatches(s)) m[0]!];
+  if (wide.isNotEmpty) return wide.take(2).join();
+  // 「Bruce's MacBook」: the possessive is not a word.
+  final plain = s.replaceAll(RegExp(r"['’]s\b"), '');
+  final parts = [
+    for (final m in RegExp(r'[0-9]+|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[A-Z]').allMatches(plain)) m[0]!,
+  ];
+  final digits = RegExp(r'^[0-9]+$');
+  if (parts.isEmpty) return String.fromCharCodes(s.runes.take(2)).toUpperCase();
+  if (parts.length == 1) {
+    final w = parts.single;
+    return (digits.hasMatch(w) ? w : w.substring(0, w.length < 2 ? w.length : 2)).toUpperCase();
+  }
+  final out = [for (final p in parts) digits.hasMatch(p) ? p : p[0].toUpperCase()].join();
+  return out.length > 4 ? out.substring(0, 4) : out;
 }
 
 /// K2: only from two windows on.
