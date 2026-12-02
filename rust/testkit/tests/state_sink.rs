@@ -140,3 +140,38 @@ async fn no_sink_no_notice() {
     assert!(sinks(&a).await.is_empty());
     assert!(!c.home.path().join("state-sinks.json").exists());
 }
+
+/// A lists B but never logged in to it, and B shares its center service (and something else). A still finds B's
+/// center service and reaches it through a map of its own (center spec §11: the relay key is the gate for it); B lets
+/// A in as a guest and pairs nothing.
+#[tokio::test]
+async fn a_center_is_reached_without_logging_in() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let key = rapp_wire::Key::new_local();
+    let (center, _e1) = echo().await;
+    let (other, _e2) = echo().await;
+    let b = start_on(29510, &key, Some(json!([{"port": center, "local": 29515, "kind": "state"}, {"port": other, "local": 29516}]))).await;
+    let a = start_on(29500, &key, None).await;
+    let hosts = json!([{"id": b.id, "name": b.id, "lan": [a_addr(&b.svc).to_string()]}]);
+    std::fs::write(a.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    let r = ipc(&a, json!({"cmd":"hosts"})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    wait_sinks(&a, &[&b.id]).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let url = loop {
+        let r = ipc(&a, json!({"cmd":"state"})).await;
+        if let Some(u) = r["url"].as_str() {
+            break u.to_string();
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no url: {r}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap_or_else(|_| panic!("{url}"));
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    tcp.write_all(b"hi").await.unwrap();
+    tcp.shutdown().await.unwrap();
+    let mut back = Vec::new();
+    tokio::time::timeout(WAIT, tcp.read_to_end(&mut back)).await.unwrap().unwrap();
+    assert_eq!(back, b"hi", "through {url}");
+    assert!(!b.home.path().join("paired.json").exists() || std::fs::read_to_string(b.home.path().join("paired.json")).unwrap().trim() == "[]");
+}

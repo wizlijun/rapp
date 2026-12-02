@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rapp_conn::{e2e_accept, e2e_connect, hello_server, read_welcome, send_hello, send_hello_with, Door, Facts, Me, Paired, Pipe, Tries};
+use rapp_conn::{e2e_accept, e2e_connect, hello_server, read_welcome, send_hello, send_hello_guest, send_hello_with, Door, Facts, Me, Paired, Pipe, Tries};
 use rapp_net::line::{read_json, read_line, write_json};
 use rapp_wire::{Fp, Identity, Key};
 use serde_json::json;
@@ -56,6 +56,45 @@ async fn same_key_trusts_and_pairs() {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(home.path().join("paired.json")).unwrap()).unwrap();
     assert_eq!(v[0]["fp"], r.b.fp.to_string());
     assert_eq!(v[0]["name"], "bee");
+}
+
+/// A device that proved the key but never gave the password gets in as a guest of the center service when it
+/// asks to (center spec §11), and is not paired: everything else still needs the password.
+#[tokio::test]
+async fn a_center_guest_gets_in_on_the_key_alone_and_is_not_paired() {
+    let mut r = rig().await;
+    let key = Key::new_local();
+    let home = tempfile::tempdir().unwrap();
+    let paired = Paired::load(home.path()).unwrap();
+    send_hello_guest(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
+    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+    assert!(g.guest && !g.newly && !g.logged_in);
+    read_welcome(&mut r.bp, &r.bf, Some(&key), A_ID, None).await.unwrap();
+    assert!(!paired.contains(&r.b.fp));
+    assert!(!home.path().join("paired.json").exists());
+}
+
+#[tokio::test]
+async fn a_center_guest_still_needs_the_key() {
+    let mut r = rig().await;
+    let (ka, kb) = (Key::new_local(), Key::new_local());
+    let home = tempfile::tempdir().unwrap();
+    let paired = Paired::load(home.path()).unwrap();
+    send_hello_guest(&mut r.bp, &r.bf, &me("", "bee", Some(&kb))).await.unwrap();
+    let e = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&ka)), &paired, &door(&Tries::new())).await.err().unwrap();
+    assert_eq!(e.to_string(), "not trusted");
+}
+
+#[tokio::test]
+async fn a_paired_device_asking_as_a_guest_is_no_guest() {
+    let mut r = rig().await;
+    let key = Key::new_local();
+    let home = tempfile::tempdir().unwrap();
+    let paired = Paired::load(home.path()).unwrap();
+    paired.add(&r.b.fp, "bee").unwrap();
+    send_hello_guest(&mut r.bp, &r.bf, &me("", "bee", Some(&key))).await.unwrap();
+    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+    assert!(!g.guest);
 }
 
 #[tokio::test]

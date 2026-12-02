@@ -34,7 +34,15 @@ pub struct Greeted {
     pub newly: bool,
     /// This time the device got in with the password.
     pub logged_in: bool,
+    /// The device proved the key but never gave the password, and asked in as a guest ([`GUEST_CENTER`]): it may
+    /// reach this computer's center service only (center spec §11: the relay key is the gate for it). Not added to
+    /// `paired.json`.
+    pub guest: bool,
 }
+
+/// The hello's `guest` value of a device that, when it has not logged in here, would take the center service alone
+/// rather than be refused (`password required`). An older A ignores it and refuses as before.
+pub const GUEST_CENTER: &str = "center";
 
 /// B's first line. Written without waiting for the reply, so the request can follow at once.
 pub async fn send_hello(s: &mut Pipe, f: &Facts, me: &Me<'_>) -> Result<()> {
@@ -43,6 +51,16 @@ pub async fn send_hello(s: &mut Pipe, f: &Facts, me: &Me<'_>) -> Result<()> {
 
 /// `send_hello` that also carries the password of the controlled computer, if one is given.
 pub async fn send_hello_with(s: &mut Pipe, f: &Facts, me: &Me<'_>, password: Option<&str>) -> Result<()> {
+    write_json(s, &hello_line(f, me, password, false)).await
+}
+
+/// `send_hello` from a device's own service (ports, the center service, sink notices): where it has not logged in,
+/// it asks to be let in as a guest of the center service ([`GUEST_CENTER`]).
+pub async fn send_hello_guest(s: &mut Pipe, f: &Facts, me: &Me<'_>) -> Result<()> {
+    write_json(s, &hello_line(f, me, None, true)).await
+}
+
+fn hello_line(f: &Facts, me: &Me<'_>, password: Option<&str>, guest: bool) -> Value {
     let mut v = json!({"op": "hello", "name": me.name});
     if let Some(k) = me.key {
         v["proof"] = proof(&k.trust(), f).into();
@@ -50,7 +68,10 @@ pub async fn send_hello_with(s: &mut Pipe, f: &Facts, me: &Me<'_>, password: Opt
     if let Some(p) = password {
         v["password"] = p.into();
     }
-    write_json(s, &v).await
+    if guest {
+        v["guest"] = GUEST_CENTER.into();
+    }
+    v
 }
 
 /// B reads A's reply to the hello.
@@ -118,33 +139,36 @@ pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired,
         _ => false,
     };
     let name = v["name"].as_str().unwrap_or("").to_string();
-    let (mut newly, mut logged_in) = (false, false);
+    let (mut newly, mut logged_in, mut guest) = (false, false, false);
     if !known {
         if !proof_ok {
             return refuse(s, "not trusted").await;
         }
         // An unreadable list cannot be added to: the key alone has to do.
         if !paired.is_broken() {
-            let given = match v["password"].as_str() {
-                Some(p) if !p.is_empty() => p,
-                _ => return refuse(s, "password required").await,
-            };
-            match door.tries.judge(given, door.password, Instant::now()) {
-                Pass::Ok => {}
-                miss => {
-                    tokio::time::sleep(door.wrong_delay).await;
-                    let _ = write_json(s, &err("bad password")).await;
-                    if miss == Pass::Locked {
-                        return Err(LockStarted.into());
+            match v["password"].as_str() {
+                Some(given) if !given.is_empty() => {
+                    match door.tries.judge(given, door.password, Instant::now()) {
+                        Pass::Ok => {}
+                        miss => {
+                            tokio::time::sleep(door.wrong_delay).await;
+                            let _ = write_json(s, &err("bad password")).await;
+                            if miss == Pass::Locked {
+                                return Err(LockStarted.into());
+                            }
+                            bail!("bad password");
+                        }
                     }
-                    bail!("bad password");
+                    // The password checked may be one changed since: then it no longer opens the door.
+                    if !paired.add_since(&f.peer, &name, door.generation)? {
+                        return refuse(s, "bad password").await;
+                    }
+                    (newly, logged_in) = (true, true);
                 }
+                // No password: the center service alone (center spec §11), when that is what was asked for.
+                _ if v["guest"] == GUEST_CENTER => guest = true,
+                _ => return refuse(s, "password required").await,
             }
-            // The password checked may be one changed since: then it no longer opens the door.
-            if !paired.add_since(&f.peer, &name, door.generation)? {
-                return refuse(s, "bad password").await;
-            }
-            (newly, logged_in) = (true, true);
         }
     }
     let mut reply = json!({"id": me.id, "name": me.name});
@@ -152,7 +176,7 @@ pub async fn hello_server(s: &mut Pipe, f: &Facts, me: &Me<'_>, paired: &Paired,
         reply["proof"] = Value::String(proof(&k.trust(), f));
     }
     write_json(s, &ok(reply)).await?;
-    Ok(Greeted { name, fp: f.peer, newly, logged_in })
+    Ok(Greeted { name, fp: f.peer, newly, logged_in, guest })
 }
 
 async fn refuse(s: &mut Pipe, why: &'static str) -> Result<Greeted> {

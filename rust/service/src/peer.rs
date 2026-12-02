@@ -41,7 +41,7 @@ pub async fn accept_loop(state: Arc<State>, endpoint: Endpoint) {
 async fn serve_conn(state: Arc<State>, conn: Connection) {
     let remote = conn.remote_address();
     let private = is_private(remote.ip());
-    let mut peer = Peer { addr: remote.to_string(), name: None, path: if private { "lan" } else { "direct" }, fp: None };
+    let mut peer = Peer { addr: remote.to_string(), name: None, path: if private { "lan" } else { "direct" }, fp: None, guest: false };
     // Registered before any check, so a password change while B is still saying hello closes it.
     state.conns.add_quic(&conn);
     if alpn(&conn).as_deref() == Some(ALPN_DEVICE) {
@@ -149,7 +149,14 @@ pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &
         }
     };
     peer.name = Some(clean_name(&greeted.name)).filter(|n| !n.is_empty());
-    let result = if greeted.logged_in { "logged_in" } else { "known" };
+    peer.guest = greeted.guest;
+    let result = if greeted.logged_in {
+        "logged_in"
+    } else if greeted.guest {
+        "guest"
+    } else {
+        "known"
+    };
     state.log.event(Lvl::Info, "trust", peer.fields(json!({"fp": greeted.fp.to_string(), "result": result})));
     Ok(())
 }
@@ -219,10 +226,38 @@ fn list_apps_reply(
     ok(r)
 }
 
+/// A guest that has not logged in since (a login on another connection puts its fingerprint in `paired.json`, and
+/// then this connection is as good as any).
+pub(crate) fn still_guest(state: &State, peer: &Peer) -> bool {
+    peer.guest && !peer.fp.is_some_and(|fp| state.paired.contains(&fp))
+}
+
+/// What a guest may ask (center spec §11: holding the relay key is the gate for the center service, while all else
+/// on this computer needs its password): a ping, the sink notices that spread where the center service is, the
+/// share list (only the center service's share is in it for a guest), and a forward to a port shared as the center
+/// service (kind `state`, the share `crate::companion` makes for it). Not `mux`: `relay_link` serves that before `serve_value`, and each request inside it comes back here.
+pub(crate) fn guest_may(state: &State, v: &Value) -> bool {
+    match serde_json::from_value::<Op>(v.clone()) {
+        Ok(Op::Ping | Op::StateSink { .. } | Op::ListShares) => true,
+        Ok(Op::Forward { port }) => is_center_share(state, port),
+        _ => false,
+    }
+}
+
+/// Whether `port` is shared as this device's center service (kind `state`).
+pub(crate) fn is_center_share(state: &State, port: u16) -> bool {
+    state.shares.get(port).is_some_and(|s| s.kind.as_deref() == Some("state"))
+}
+
 /// The request `v`, already read from `s`. `mux` is not served here (it is only meaningful as the
 /// first request of a relayed stream, `channel::serve`): on a direct connection, or inside a
 /// channel, it is an unknown op.
 pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) -> Result<()> {
+    if still_guest(state, &peer) && !guest_may(state, &v) {
+        // What it asked is named (never its arguments): the 访问记录 says what a guest tried.
+        state.log.event(Lvl::Info, "guest_refused", peer.fields(json!({"op": v["op"]})));
+        return reply_and_finish(&mut s, err("password required")).await;
+    }
     match serde_json::from_value(v) {
         Ok(Op::ListApps) => {
             let r = match workers::list_apps(state).await {

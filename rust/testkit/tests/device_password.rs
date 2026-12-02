@@ -663,3 +663,48 @@ async fn a_renamed_host_is_saved_under_its_new_name_on_the_next_hello() {
     assert_eq!(saved_hosts(home.path())[0]["name"], "书房");
     hub.finish().await;
 }
+
+// ---- the center service's guests (center spec §11) ----
+
+/// A device that never logged in, asking in as a guest of the center service: it may ping, list the shares (the
+/// center service's alone) and reach the port shared as the center service; anything else is still
+/// `password required`, and it is not paired.
+#[tokio::test]
+async fn a_center_guest_reaches_the_center_share_only() {
+    use common::sharing::{echo, share_file};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (center, _e1) = echo().await;
+    let (other, _e2) = echo().await;
+    let (a, key) = common::sharing::start_sharing(|home| {
+        share_file(home, json!([{"port": center, "kind": "state"}, {"port": other}]));
+    })
+    .await;
+    let (_bd, b) = device();
+    let ask = |request: Value| {
+        let (a, b, key) = (&a, &b, &key);
+        async move {
+            let conn = dial2(a_addr(&a.svc), b).await;
+            let mut pipe = hello_and_send_guest(&conn, b, &a.id, key, request).await.unwrap();
+            let r = tokio::time::timeout(WAIT, rapp_net::line::read_json(&mut pipe)).await.unwrap().unwrap();
+            (r, pipe, conn)
+        }
+    };
+    assert_eq!(ask(json!({"op":"ping"})).await.0["ok"], true);
+    let (r, ..) = ask(json!({"op":"list_apps"})).await;
+    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
+    let (r, ..) = ask(json!({"op":"forward","port":other})).await;
+    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
+    let (r, ..) = ask(json!({"op":"list_shares"})).await;
+    let ports: Vec<u64> = r["shares"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|s| s["port"].as_u64().unwrap()).collect();
+    assert_eq!(ports, [center as u64], "{r}");
+    let (r, mut pipe, _conn) = ask(json!({"op":"forward","port":center})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    pipe.write_all(b"hi").await.unwrap();
+    pipe.shutdown().await.unwrap();
+    let mut back = Vec::new();
+    tokio::time::timeout(WAIT, pipe.read_to_end(&mut back)).await.unwrap().unwrap();
+    assert_eq!(back, b"hi");
+    trust(a.home.path(), &b.fp, "guest").await;
+    assert!(paired_fps(a.home.path()).is_empty(), "a guest is not paired");
+    assert!(!events(a.home.path(), "guest_refused").is_empty());
+}

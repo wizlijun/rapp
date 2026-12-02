@@ -141,7 +141,9 @@ impl Forwards {
 /// `{"ok":true,"shares":[{"port","note"?}]}`: the shares this device may use, sorted by port.
 pub async fn serve_list(state: &Arc<State>, mut s: Pipe, peer: Peer) -> Result<()> {
     let caller = Caller { fp: peer.fp.as_ref(), server: false };
-    let reply = match offered(&caller, true, &state.shares.list()) {
+    // A guest (crate::peer::guest_may) sees the center service's share alone.
+    let shares: Vec<Share> = state.shares.list().into_iter().filter(|s| !crate::peer::still_guest(state, &peer) || s.kind.as_deref() == Some("state")).collect();
+    let reply = match offered(&caller, true, &shares) {
         Ok(shares) => ok(json!({"shares": shares.into_iter().map(listed).collect::<Vec<Value>>()})),
         Err(d) => {
             state.forward_log.refused(&peer, None, d.as_str());
