@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../quick/quick_sync.dart';
+import 'center_part.dart';
 import 'device_names.dart';
 import 'state_config.dart';
 import 'state_link.dart';
@@ -206,10 +207,27 @@ class StateSync extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Every other kind of data kept with the center service (sync spec §5): attached, detached and told the pushes
+  /// along with [quick] and [names].
+  final List<CenterPart> parts = [];
+
+  /// Adds [p]; attached at once when connected.
+  void addPart(CenterPart p) {
+    parts.add(p);
+    final link = _link;
+    if (status == StateStatus.connected && link != null) unawaited(p.attach(link));
+  }
+
+  /// What the service keeps, in bytes per builtin (`size` of the last health; empty from an older one).
+  Map<String, int> get centerSize => _link?.size ?? const {};
+
   void _cancelAll() {
     out.detach();
     names?.detach();
-    quick?.suspend(); // the link below is closed; the 快捷区 line keeps what it showed until the next try settles
+    quick?.suspend();
+    for (final p in parts) {
+      p.suspend();
+    } // the link below is closed; the 快捷区 line keeps what it showed until the next try settles
     _timer?.cancel();
     _timer = null;
     _refetch?.cancel();
@@ -241,6 +259,9 @@ class StateSync extends ChangeNotifier {
     if (s == StateStatus.off || s == StateStatus.none) {
       quick?.detach(reachable: true);
       names?.detach();
+      for (final p in parts) {
+        p.detach(reachable: true);
+      }
     }
     if (s != status) debugPrint('state_sync: ${s.name}');
     status = s;
@@ -332,6 +353,9 @@ class StateSync extends ChangeNotifier {
     }
     final n = names;
     if (n != null) unawaited(n.attach(link));
+    for (final p in parts) {
+      unawaited(p.attach(link));
+    }
   }
 
   void _attachOut(StateLink link) => out.attach(link, {'devices': _devices, if (_hasDesks) 'desks': desks});
@@ -349,6 +373,9 @@ class StateSync extends ChangeNotifier {
       return;
     }
     quick?.detach(reachable: false);
+    for (final p in parts) {
+      p.detach(reachable: false);
+    }
     _set(StateStatus.unreachable);
     final secs = _backoff[_attempt < _backoff.length ? _attempt : _backoff.length - 1];
     _attempt++;
@@ -447,6 +474,9 @@ class StateSync extends ChangeNotifier {
         final w = e['what'];
         if (w is String && w.startsWith('prefs.')) quick?.onPush(e);
         if (w == 'devices.name') names?.onWatch(e);
+        for (final p in parts) {
+          p.onPush(e);
+        }
         return false;
     }
     return true;

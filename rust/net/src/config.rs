@@ -75,7 +75,7 @@ pub fn pointer_file() -> PathBuf {
     platform_config_dir().join(POINTER_FILE)
 }
 
-/// This device's private dir (secrets, logs, state); never in git.
+/// This device's private dir (secrets, logs, state); never synced.
 pub fn local(root: &Path) -> PathBuf {
     root.join("local")
 }

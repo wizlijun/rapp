@@ -53,15 +53,21 @@ class PanesDoc {
 
   /// [dir] is the prefs dir; null or a bad file gives an empty document. A broken layout is skipped.
   static PanesDoc load(String? dir) {
+    if (dir == null) return PanesDoc();
+    final path = '$dir/$panesFile';
+    final j = _readJson(path);
+    if (j is! Map) {
+      _keepBad(path);
+      return PanesDoc();
+    }
+    return fromJson(j) ?? PanesDoc();
+  }
+
+  /// The document in [j] (a file's contents, or the synced copy); null when [j] is not a map.
+  static PanesDoc? fromJson(Object? j) {
+    if (j is! Map) return null;
     final out = PanesDoc();
-    if (dir == null) return out;
     try {
-      final path = '$dir/$panesFile';
-      final j = _readJson(path);
-      if (j is! Map) {
-        _keepBad(path);
-        return out;
-      }
       final ls = j['layouts'];
       if (ls is List) {
         final seen = <String>{};
@@ -84,6 +90,13 @@ class PanesDoc {
       return PanesDoc();
     }
   }
+
+  /// What goes to the center service: the layouts, their order and the deletes; not the local `at` or other keys.
+  Map<String, Object?> toSynced() => {
+        'layouts': [for (final l in layouts) l.toJson()],
+        'order': order,
+        'gone': gone,
+      };
 
   /// Writes at once (the debounce is the caller's). Throws [FileSystemException].
   Future<void> save(String dir) => _write('$dir/$panesFile', {

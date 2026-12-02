@@ -46,7 +46,7 @@ String defaultSpeechModelPath(Map<String, String> env, String os) {
   return '$cache/rapp/speech/ggml-base.bin';
 }
 
-/// A verified model in the user's cache, separate from the git-backed rApp data directory.
+/// A verified model in the user's cache, separate from the rApp data directory.
 class LinuxSpeechModel {
   LinuxSpeechModel({
     File? file,

@@ -213,6 +213,23 @@ class AppProfileStore extends ChangeNotifier {
     return out;
   }
 
+  /// Told after every change made here (not after [replaceMine]): the sync sends it (sync spec §5 `apps`).
+  void Function()? onCommit;
+
+  /// The profiles taken from the center service: saved and shown, not sent back.
+  void replaceMine(List<AppProfile> mine) {
+    _mine
+      ..clear()
+      ..addAll(mine);
+    try {
+      _save();
+      if (problem == appsSaveProblem) problem = null;
+    } catch (_) {
+      problem = appsSaveProblem;
+    }
+    notifyListeners();
+  }
+
   void _commit() {
     try {
       _save();
@@ -221,6 +238,7 @@ class AppProfileStore extends ChangeNotifier {
       problem = appsSaveProblem;
     }
     notifyListeners();
+    onCommit?.call();
   }
 
   /// Writes through a temp file and a rename so a failed write leaves the old file whole.

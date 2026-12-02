@@ -58,7 +58,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
-pub use data::{DataOpts, SyncStatus};
 pub use ai_usage::AiUsageOpts;
 pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
@@ -162,8 +161,8 @@ pub struct Opts {
     pub runner: Arc<dyn Runner>,
     /// None turns the updater off (not running from a `.app`).
     pub update: Option<UpdateOpts>,
-    /// None: no `device.json`, no git (the testkit).
-    pub data: Option<DataOpts>,
+    /// The data root, for `devices/<id>/device.json`; None: none is written (the testkit).
+    pub data_root: Option<PathBuf>,
     /// The LAN addresses registered on the relay; None: this machine's own (`rapp_net::addr::lan_addrs`).
     pub advertise_lan: Option<Vec<String>>,
     /// How often the `forward_sum` lines are written (`forward_log::SUM_EVERY` in the real service).
@@ -402,7 +401,7 @@ impl Service {
             forward_priority: opts.forward_priority,
             channels: opts.channels,
             pacer: pace::Pacer::new(opts.pacing),
-            own_name: own_name::OwnName::new(&name, opts.data.as_ref().map(|d| d.root.clone())),
+            own_name: own_name::OwnName::new(&name, opts.data_root.clone()),
             outbound: rapp_conn::dial::Outbound::new(client_ep, identity.clone(), name).with_id(own_id),
             activity: Default::default(),
             load: opts.load.is_some().then(|| Arc::new(load::Load::new())),
@@ -452,14 +451,11 @@ impl Service {
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
         ];
-        if let Some(data) = opts.data {
+        if let (Some(root), Some(id)) = (&opts.data_root, id.as_deref()) {
             let name = state.own_name.name.get();
-            if let Some(id) = id.as_deref() {
-                if let Err(e) = data::write_device_json(&data.root, id, &name) {
-                    state.log.event(Lvl::Warn, "data_error", json!({"step": "device.json", "err": format!("{e:#}")}));
-                }
+            if let Err(e) = data::write_device_json(root, id, &name) {
+                state.log.event(Lvl::Warn, "data_error", json!({"step": "device.json", "err": format!("{e:#}")}));
             }
-            tasks.push(data::spawn(data, state.own_name.name.clone(), state.log.clone()));
         }
         // The components that are on (系统资源 by default); `stop` cuts them off.
         state.components.start_all(&state);

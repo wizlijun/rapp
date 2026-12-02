@@ -91,6 +91,40 @@ void main() {
       expect(link.prefs, isFalse);
     });
 
+    test('health reads open prefs, the new builtins and the sizes', () async {
+      handler = (r) => json(
+          r,
+          r.uri.path == '/v1/routes'
+              ? {
+                  'routes': [
+                    {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': true},
+                    {'name': 'inputs', 'kind': 'builtin', 'v': 1},
+                    {'name': 'pins', 'kind': 'builtin', 'v': 1},
+                    {'name': 'rules', 'kind': 'builtin', 'v': 1},
+                  ],
+                }
+              : {...health(), 'size': {'prefs': 10, 'inputs': 20}});
+      expect(await link.health(), isTrue);
+      expect([link.prefs, link.prefsOpen, link.inputs, link.pins, link.rules], [true, true, true, true, true]);
+      expect(link.size, {'prefs': 10, 'inputs': 20});
+      handler = (r) => json(r, r.uri.path == '/v1/routes' ? withPrefs : health());
+      await link.health();
+      expect([link.prefsOpen, link.inputs, link.pins, link.rules], [false, false, false, false]);
+      expect(link.size, isEmpty);
+    });
+
+    test('call returns every status with its JSON', () async {
+      handler = (r) async {
+        r.response.statusCode = 409;
+        r.response.write(jsonEncode({'at': 3, 'echo': await utf8.decoder.bind(r).join()}));
+        await r.response.close();
+      };
+      final (s, j) = await link.call('PUT', '/pins/v1/item/x', query: {'a': '1'}, body: {'text': '你'});
+      expect(s, 409);
+      expect((j as Map)['at'], 3);
+      expect(jsonDecode(j['echo'] as String), {'text': '你'});
+    });
+
     test('prefsAll parses the store, paths keep a manual base path', () async {
       final seen = <String>[];
       handler = (r) {

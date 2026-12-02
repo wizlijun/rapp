@@ -30,8 +30,7 @@ whatever its `at`, and records when the service received it.
 - 413 `{"error":"too large"}`: the body is over 4096 bytes.
 - 405: another method. 404: another path.
 
-A name not written again for 90 days (by the service's clock) is dropped without a push. Devices
-write their own name again when they connect and once a day, so a device in use does not expire.
+Names are kept for ever: the service never drops one by itself (sync spec §7.10).
 
 ## Watch
 

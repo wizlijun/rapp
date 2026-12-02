@@ -688,7 +688,7 @@ impl LanA {
                 log_dir: self.home.path().join("logs"),
                 runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
                 update: None,
-                data: None,
+                data_root: None,
                 advertise_lan: None,
                 forward_sum_every: Duration::from_secs(600),
                 forward_priority: rapp_conn::relay::FORWARD_PRIORITY,

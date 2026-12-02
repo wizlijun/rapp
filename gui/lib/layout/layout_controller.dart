@@ -303,7 +303,22 @@ class LayoutControl {
     _viewTimer = Timer(saveDelay, _writeView);
   }
 
+  /// Told after every change to [panes] made here (not after [replacePanes]): the sync sends it.
+  void Function()? onPanesChanged;
+
+  /// The layouts taken from the center service: written at once; a loaded layout that is gone is unloaded.
+  void replacePanes(PanesDoc p) {
+    panes = p;
+    if (view.loaded != null && _byId(view.loaded!) == null) {
+      view.loaded = null;
+      _saveView();
+    }
+    if (peekKey != null && !keys.contains(peekKey)) peekKey = null;
+    unawaited(_writePanes());
+  }
+
   void _savePanes() {
+    onPanesChanged?.call();
     _panesTimer?.cancel();
     _panesTimer = null;
     if (_closed) {

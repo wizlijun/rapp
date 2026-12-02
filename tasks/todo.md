@@ -1591,6 +1591,28 @@ macOS、Linux、Duo、iPad 各一遍。
 - [x] 对齐 macOS `0.15.59`（`feat/quick-stay`）并完成 Windows B 段 `rapp-host-core` 在 Linux x86_64 上的全量验证：快捷区开关在桌面端输入面板展开与收起时均固定在右下角按钮列（`[快捷区开关] [输入/收起] [语音]`）且鼠标点击不丢失焦点、选区与 Fcitx5/IBus 未上屏预编辑；补充 `gui/test/embed/input_dock_test.dart` Linux 桌面带语音常驻对齐测试；全工作区 20 个 crate（含 `rapp-host-core`、`libz-sys` `stock-zlib`、Swift 样本对拍及 `host_session` 71 项集成测试）与 3,648 项 Flutter 测试在 Linux 上全部通过。
 - [x] `v0.15.59`（源码 `a1b9135c`）双格式包逐字节对比（42 文件 / 15 个 ELF）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json`、`website/README.md`）。详见 `docs/superpowers/plans/2026-11-27-linux-01559-parity.md`。
 
+## 设备之间的数据全部经中心服务同步，不再用 git（规格 `docs/superpowers/specs/2026-12-02-rapp-center-sync-design.md`，分支 `feat/center-sync`，2026-12-02）
+
+- [x] 常用语交不上去：请求体按 Latin-1 编码，中文就失败（`1dee5f9e`，已发）
+- [x] app：布局、项目和常用、我的 app 配置、状态规则（带历史版本）、钉住的文字、输入历史经中心服务同步；同步日志；设置里「同步」一节、清理页、多开中心服务提醒
+- [x] 中心服务：prefs 放开名字（`open`）、`inputs`/`pins`/`rules` 内置能力、`health.size`、去掉 usage 90 天过期
+- [x] 去掉 git：rapp-service 不再提交、推拉；README、设置页「版本」、钉住提示
+- 实机检查（两台 Mac + iPhone，同一个中心服务）：
+  - [ ] 1 一台改常用语，另一台和 iPhone 马上换成新的；中心服务上 `rapp center prefs` 看得到 `phrases`
+  - [ ] 2 两台各建一个同名项目（各加不同成员）→ 升级后第一次接上，只剩一个项目，成员是两台的并集；旧的输入历史还归在这个项目下
+  - [ ] 3 两台同时改两个不同的布局，都留下；一台删一个布局，另一台也没了
+  - [ ] 4 一台改「我的 app 配置」，另一台生效
+  - [ ] 5 一台改一个状态规则文件，另一台 30 秒内换成新的；「同步 › 状态规则的历史版本」里看得到旧版，「恢复这一版」后各台都换回去
+  - [ ] 6 Mac 上钉住一段文字，iPhone 剪贴板里出现；取消固定后各台都没了
+  - [ ] 7 iPhone 上看得到 Mac 上发过的话（输入历史）；断网写的话连上后补交
+  - [ ] 8 「同步 › 清理…」删掉某个月以前的输入历史，各台都没了
+  - [ ] 9 网里开两个中心服务，「同步」里出现提醒，「关掉它」后只剩一个
+  - [ ] 10 `~/Library/Logs/rapp/sync.log` 里每次交上去都有状态码，没有任何内容
+  - [ ] 11 新装的数据目录里没有 `.git`；老的 `.git` 原样在
+- [ ] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。请跑一次 `scripts/check-windows.ps1`
+- 已知与本分支无关、在分支起点就失败的：`rapp-svc-windows` 两个测试（Mac 上）、`rapp-testkit --test reply_term`；`rapp-hub-ffi` 在全量并行时偶发（单独跑 10/10 过）
+- 没做：常用标题 `titles`（等常用标题实现）
+
 ## 中心服务 G1（规格 `docs/superpowers/specs/2026-11-27-rapp-center-design.md`，计划 `docs/superpowers/plans/2026-11-27-rapp-center-g1.md`，分支 `feat/center-g1`，2026-11-27）
 
 - **G3（`prefs`）不要另做**：2026-11-27 用户定，`prefs` 由快捷区第一行的第二期来做（分支 `feat/quick-row`，规格 `2026-11-27-rapp-quick-row-design.md` §10.2），同步五样：常用语、按键动作、键盘布局、星标、使用次数。合并规则以那份规格为准。中心服务规格 §8 已在那条分支上标成历史。

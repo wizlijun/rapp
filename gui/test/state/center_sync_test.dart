@@ -1,0 +1,434 @@
+// The center sync parts against an in-memory center (sync spec §7.0): DocSync with keyed docs, workspace migration
+// and same-name folding, rules versions, pins, inputs.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/pages/sync_section.dart';
+import 'package:rapp/state/center_part.dart';
+import 'package:rapp/state/doc_sync.dart';
+import 'package:rapp/state/inputs_sync.dart';
+import 'package:rapp/state/keyed_doc.dart';
+import 'package:rapp/state/pins_sync.dart';
+import 'package:rapp/state/rules_sync.dart';
+import 'package:rapp/state/state_link.dart';
+import 'package:rapp/state/workspace_sync.dart';
+import 'package:rapp/ui/workspace_store.dart';
+
+/// The center's prefs (open names), rules, pins and inputs in memory, per §7.0.
+class FakeCenter extends StateLink {
+  FakeCenter({this.store = 's1'}) : super(Uri.parse('http://fake')) {
+    prefs = prefsOpen = rules = pins = inputs = true;
+  }
+  String store;
+  final docs = <String, ({int at, Object? data})>{};
+  final ruleVersions = <String, List<Map<String, Object?>>>{};
+  final pinItems = <String, ({int at, String text})>{};
+  final pinGone = <String, int>{};
+  final records = <({int seq, Map rec})>[];
+  int seq = 0;
+  final calls = <String>[];
+
+  Object? _j(Object? o) => jsonDecode(jsonEncode(o));
+
+  @override
+  Future<Map<String, Object?>> prefsAll() async => {
+        'store': store,
+        for (final e in docs.entries) e.key: {'at': e.value.at, 'data': _j(e.value.data)},
+      };
+
+  Map<String, Object?>? _current(String name) {
+    final vs = ruleVersions[name];
+    if (vs == null || vs.isEmpty) return null;
+    final s = [...vs]..sort((a, b) => (a['at'] as int) != (b['at'] as int)
+        ? (a['at'] as int).compareTo(b['at'] as int)
+        : (a['device'] as String).compareTo(b['device'] as String));
+    return s.last;
+  }
+
+  @override
+  Future<(int, Object?)> call(String method, String path, {Map<String, String>? query, Object? body}) async {
+    calls.add('$method $path');
+    final b = _j(body);
+    final seg = Uri.parse(path).pathSegments;
+    if (seg[0] == 'prefs' && method == 'PUT') {
+      final m = b as Map;
+      final cur = docs[seg[2]];
+      if ((cur?.at ?? 0) != m['base']) return (409, {'at': cur?.at ?? 0, 'data': _j(cur?.data)});
+      docs[seg[2]] = (at: m['at'] as int, data: m['data']);
+      return (204, null);
+    }
+    if (seg[0] == 'rules') {
+      if (seg[2] == 'all') {
+        final packs = <String, Object?>{}, gone = <String, Object?>{};
+        for (final n in ruleVersions.keys) {
+          final c = _current(n)!;
+          if (c['deleted'] == true) {
+            gone[n] = {'at': c['at'], 'device': c['device']};
+          } else {
+            packs[n] = {'at': c['at'], 'device': c['device'], 'text': c['text']};
+          }
+        }
+        return (200, {'store': store, 'packs': packs, 'gone': gone});
+      }
+      final name = seg[3];
+      if (seg.length == 4 && method == 'PUT') {
+        final m = b as Map;
+        (ruleVersions[name] ??= []).add({'at': m['at'], 'device': m['device'], 'text': m['text']});
+        return (200, {'current': _current(name)!['at']});
+      }
+      if (seg.length == 4 && method == 'DELETE') {
+        (ruleVersions[name] ??= []).add({'at': int.parse(query!['at']!), 'device': query['device'], 'deleted': true});
+        return (200, {'current': _current(name)!['at']});
+      }
+      if (seg.length == 5 && method == 'GET') {
+        final vs = [...?ruleVersions[name]]..sort((a, b) => (b['at'] as int).compareTo(a['at'] as int));
+        return (200, {
+          'versions': [for (final v in vs) {'at': v['at'], 'device': v['device'], 'size': '${v['text'] ?? ''}'.length, 'deleted': v['deleted'] == true}],
+        });
+      }
+      if (seg.length == 5 && method == 'DELETE') {
+        final before = int.parse(query!['before']!);
+        final cur = _current(name);
+        final vs = ruleVersions[name]!;
+        final n = vs.length;
+        vs.removeWhere((v) => (v['at'] as int) < before && !identical(v, cur));
+        return (200, {'dropped': n - vs.length});
+      }
+      if (seg.length == 6) {
+        final at = int.parse(seg[5]);
+        final v = ruleVersions[name]!.firstWhere((v) => v['at'] == at && v['device'] == query!['device']);
+        return (200, v);
+      }
+    }
+    if (seg[0] == 'pins') {
+      if (seg[2] == 'all') {
+        return (200, {
+          'store': store,
+          'items': {for (final e in pinItems.entries) e.key: {'at': e.value.at}},
+          'gone': pinGone,
+        });
+      }
+      final id = seg[3];
+      final cur = pinItems[id]?.at ?? 0, g = pinGone[id] ?? 0;
+      if (method == 'GET') {
+        final p = pinItems[id];
+        return p == null ? (404, null) : (200, {'at': p.at, 'text': p.text});
+      }
+      if (method == 'PUT') {
+        final m = b as Map;
+        if ((m['at'] as int) <= cur || (m['at'] as int) <= g) return (409, {'at': cur});
+        pinItems[id] = (at: m['at'] as int, text: m['text'] as String);
+        return (204, null);
+      }
+      if (method == 'DELETE') {
+        final at = int.parse(query!['at']!);
+        if (at <= cur) return (409, {'at': cur});
+        pinItems.remove(id);
+        pinGone[id] = at;
+        return (204, null);
+      }
+    }
+    if (seg[0] == 'inputs') {
+      if (seg[2] == 'add') {
+        for (final r in ((b as Map)['records'] as List)) {
+          records.removeWhere((x) => x.rec['id'] == (r as Map)['id']);
+          records.add((seq: ++seq, rec: r as Map));
+        }
+        return (200, {'seq': seq});
+      }
+      if (seg[2] == 'since') {
+        final from = int.parse(query!['seq']!);
+        final out = [for (final r in records) if (r.seq > from) {'seq': r.seq, 'rec': r.rec}];
+        return (200, {'store': store, 'seq': out.isEmpty ? seq : out.last['seq'], 'more': false, 'records': out});
+      }
+      if (seg[2] == 'drop') {
+        final before = (b as Map)['before'] as String;
+        final n = records.length;
+        records.removeWhere((r) => (r.rec['ts'] as String).substring(0, 7).compareTo(before) < 0);
+        return (200, {'dropped': n - records.length});
+      }
+    }
+    return (404, {'error': 'not found'});
+  }
+}
+
+/// A plain keyed doc for DocSync.
+class MemDoc extends SyncedDoc {
+  MemDoc(this.name);
+  @override
+  final String name;
+  @override
+  String get label => name;
+  KeyedDoc book = KeyedDoc();
+  int _at = 0;
+  @override
+  int get at => _at;
+  @override
+  Object? get data => book.toJson();
+  void edit(List<MapEntry<String, Object?>> items) {
+    final now = stamp!();
+    if (book.stamp(items, now)) {
+      _at = now;
+      onChange!();
+    }
+  }
+
+  @override
+  void adopt(int at, Object? data) {
+    book = KeyedDoc.fromJson(data)!;
+    _at = at;
+  }
+
+  @override
+  Object? merge(Object? mine, Object? theirs, {required bool first}) =>
+      mergeKeyed(KeyedDoc.fromJson(mine)!, KeyedDoc.fromJson(theirs)!).toJson();
+  @override
+  bool readable(Object? data) => KeyedDoc.fromJson(data) != null;
+}
+
+Map<String, Object?> _vals(KeyedDoc d) => {for (final k in d.keys) k: d.items[k]!.v};
+
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('center_sync'));
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  group('keyed doc', () {
+    test('merge keeps both sides, is the same either way round, and a later delete wins', () {
+      final a = KeyedDoc(), b = KeyedDoc();
+      a.stamp([const MapEntry('x', 1), const MapEntry('y', 2)], 10);
+      b.stamp([const MapEntry('x', 1), const MapEntry('y', 2)], 10);
+      a.stamp([const MapEntry('x', 5), const MapEntry('y', 2)], 20); // edit x
+      b.stamp([const MapEntry('x', 1)], 30); // delete y
+      b.stamp([const MapEntry('x', 1), const MapEntry('z', 9)], 31); // add z
+      final m1 = mergeKeyed(a, b), m2 = mergeKeyed(b, a);
+      expect(jsonEncode(m1.toJson()), jsonEncode(m2.toJson()));
+      expect(_vals(m1), {'x': 5, 'z': 9});
+      expect(m1.gone['y'], 30);
+    });
+
+    test('an edit after a delete brings the item back; one before does not', () {
+      final a = KeyedDoc()..stamp([const MapEntry('x', 1)], 10);
+      final b = a.copy()..stamp([], 20);
+      final late = a.copy()..stamp([const MapEntry('x', 2)], 25);
+      final early = a.copy()..stamp([const MapEntry('x', 3)], 15);
+      expect(_vals(mergeKeyed(b, late)), {'x': 2});
+      expect(_vals(mergeKeyed(b, early)), isEmpty);
+    });
+  });
+
+  group('DocSync', () {
+    test('an empty service gets the local doc; a second device merges, both keep their items', () async {
+      final c = FakeCenter();
+      final d1 = MemDoc('workspace');
+      final s1 = DocSync(localDir: '${tmp.path}/a', docs: [d1], debounce: Duration.zero);
+      d1.edit([const MapEntry('p:1', 'one')]);
+      await s1.attach(c);
+      expect(c.docs['workspace'], isNotNull);
+      final d2 = MemDoc('workspace');
+      final s2 = DocSync(localDir: '${tmp.path}/b', docs: [d2], debounce: Duration.zero);
+      d2.edit([const MapEntry('p:2', 'two')]);
+      await s2.attach(c);
+      expect(_vals(KeyedDoc.fromJson(c.docs['workspace']!.data)!), {'p:1': 'one', 'p:2': 'two'});
+      expect(_vals(d2.book), {'p:1': 'one', 'p:2': 'two'});
+      // the first device takes the merged one on its next push
+      s1.onPush({'what': 'prefs.workspace', 'doc': {'at': c.docs['workspace']!.at, 'data': c.docs['workspace']!.data}});
+      await s1.attach(c);
+      expect(_vals(d1.book), {'p:1': 'one', 'p:2': 'two'});
+      expect(s1.items.single.state, SyncState.synced);
+      expect(s2.items.single.state, SyncState.synced);
+    });
+
+    test('both changed since the last sync: merged, not overwritten', () async {
+      final c = FakeCenter();
+      final d1 = MemDoc('apps'), d2 = MemDoc('apps');
+      final s1 = DocSync(localDir: '${tmp.path}/a', docs: [d1]), s2 = DocSync(localDir: '${tmp.path}/b', docs: [d2]);
+      d1.edit([const MapEntry('a', 1)]);
+      await s1.attach(c);
+      await s2.attach(c);
+      s1.detach(reachable: false);
+      s2.detach(reachable: false);
+      d1.edit([const MapEntry('a', 1), const MapEntry('b', 2)]);
+      d2.edit([const MapEntry('a', 1), const MapEntry('c', 3)]);
+      await s1.attach(c);
+      await s2.attach(c);
+      expect(_vals(KeyedDoc.fromJson(c.docs['apps']!.data)!), {'a': 1, 'b': 2, 'c': 3});
+    });
+
+    test('a service without open names: the doc stays here and says so', () async {
+      final c = FakeCenter()..prefsOpen = false;
+      final d = MemDoc('panes');
+      final s = DocSync(localDir: tmp.path, docs: [d]);
+      d.edit([const MapEntry('l', 1)]);
+      await s.attach(c);
+      expect(c.docs, isEmpty);
+      expect(s.items.single.state, SyncState.old);
+    });
+  });
+
+  group('workspace', () {
+    Workspace ws(List<String> names) => Workspace(projects: [for (final (i, n) in names.indexed) Project('id-$n-$i', n)]);
+
+    test('migrates the shared file with every item at 0 and keeps writing it', () {
+      final shared = '${tmp.path}/shared', dev = '${tmp.path}/dev';
+      saveWorkspace(shared, ws(['A']));
+      final d = WorkspaceDoc(deviceDir: () => dev, sharedDir: () => shared);
+      expect(d.at, 0);
+      expect(d.workspace.projects.single.name, 'A');
+      d.stamp = () => 100;
+      d.saved(ws(['A', 'B']));
+      expect(d.at, 100);
+      expect(File('$dev/workspace.json').existsSync(), isTrue);
+      expect(loadWorkspace(shared).workspace.projects.length, 2);
+      final again = WorkspaceDoc(deviceDir: () => dev, sharedDir: () => shared);
+      expect(again.at, 100);
+      expect(again.workspace.projects.map((p) => p.name), ['A', 'B']);
+    });
+
+    test('a first join folds a same-named project into the service one and notes the alias', () {
+      final mine = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('m1', 'rapp', [Member(const AppRef('d1', 'b1', 'x'))])])), 0);
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t1', 'rapp', [Member(const AppRef('d2', 'b2', 'y'))])])), 50);
+      final d = WorkspaceDoc(deviceDir: () => null, sharedDir: () => '${tmp.path}/s');
+      final merged = KeyedDoc.fromJson(d.merge(mine.toJson(), theirs.toJson(), first: true))!;
+      final w = workspaceOf(merged);
+      expect(w.projects.single.id, 't1');
+      expect(w.projects.single.members.map((m) => m.key), ['d2/b2', 'd1/b1']);
+      expect(merged.alias, {'m1': 't1'});
+    });
+  });
+
+  group('rules', () {
+    test('a change goes up as a version, the newest wins everywhere, the older one stays in the history', () async {
+      final c = FakeCenter();
+      final d1 = '${tmp.path}/r1', d2 = '${tmp.path}/r2';
+      Directory(d1).createSync();
+      Directory(d2).createSync();
+      File('$d1/claude.json').writeAsStringSync('{"v":1}');
+      File('$d1/claude.json').setLastModifiedSync(DateTime.fromMillisecondsSinceEpoch(1000));
+      var applied = 0;
+      final r1 = RulesSync(dir: () => d1, localDir: '${tmp.path}/l1', device: () => '111111111');
+      final r2 = RulesSync(dir: () => d2, localDir: '${tmp.path}/l2', device: () => '222222222', onApplied: () => applied++);
+      await r1.attach(c);
+      await r2.attach(c);
+      expect(File('$d2/claude.json').readAsStringSync(), '{"v":1}');
+      expect(applied, 1);
+      File('$d2/claude.json').writeAsStringSync('{"v":2}');
+      File('$d2/claude.json').setLastModifiedSync(DateTime.fromMillisecondsSinceEpoch(5000));
+      r2.changed();
+      await r2.attach(c);
+      await r1.attach(c);
+      expect(File('$d1/claude.json').readAsStringSync(), '{"v":2}');
+      final h = await r1.history('claude');
+      expect(h.length, 2);
+      expect(await r1.version('claude', h.last), '{"v":1}');
+      // restore the old one: a new version
+      await r1.restore('claude', '{"v":1}');
+      await r2.attach(c);
+      expect(File('$d2/claude.json').readAsStringSync(), '{"v":1}');
+      expect((await r1.history('claude')).length, 3);
+      // cleanup keeps the current one
+      final cur = (await r1.history('claude')).first;
+      expect(await r1.dropBefore('claude', cur.at + 1), 2);
+      expect((await r1.history('claude')).single.at, cur.at);
+    });
+
+    test('a delete goes to every device', () async {
+      final c = FakeCenter();
+      final d1 = '${tmp.path}/r1', d2 = '${tmp.path}/r2';
+      Directory(d1).createSync();
+      File('$d1/x.json').writeAsStringSync('{}');
+      final r1 = RulesSync(dir: () => d1, localDir: '${tmp.path}/l1', device: () => '1');
+      final r2 = RulesSync(dir: () => d2, localDir: '${tmp.path}/l2', device: () => '2');
+      await r1.attach(c);
+      await r2.attach(c);
+      expect(File('$d2/x.json').existsSync(), isTrue);
+      File('$d1/x.json').deleteSync();
+      await r1.attach(c);
+      await r2.attach(c);
+      expect(File('$d2/x.json').existsSync(), isFalse);
+    });
+  });
+
+  group('pins', () {
+    test('a pin shows on the other device, and an unpin removes it there', () async {
+      final c = FakeCenter();
+      final p1 = '${tmp.path}/c1', p2 = '${tmp.path}/c2';
+      Directory(p1).createSync();
+      File('$p1/20261202-120000-笔记.md').writeAsStringSync('你好');
+      final added = <String>[], removed = <String>[];
+      final s1 = PinsSync(dir: () => p1, localDir: '${tmp.path}/l1');
+      final s2 = PinsSync(dir: () => p2, localDir: '${tmp.path}/l2', onFiles: (a, r) {
+        added.addAll(a);
+        removed.addAll(r);
+      });
+      await s1.attach(c);
+      await s2.attach(c);
+      expect(File('$p2/20261202-120000-笔记.md').readAsStringSync(), '你好');
+      expect(added.single, endsWith('笔记.md'));
+      File('$p1/20261202-120000-笔记.md').deleteSync();
+      await s1.attach(c);
+      await s2.attach(c);
+      expect(File('$p2/20261202-120000-笔记.md').existsSync(), isFalse);
+      expect(removed.single, endsWith('笔记.md'));
+      // nothing comes back on later passes
+      await s1.attach(c);
+      expect(File('$p1/20261202-120000-笔记.md').existsSync(), isFalse);
+    });
+  });
+
+  group('inputs', () {
+    test('own records go up once; other devices come down into the cache; a drop removes old months here', () async {
+      final c = FakeCenter();
+      final own1 = '${tmp.path}/dev1/inputs', own2 = '${tmp.path}/dev2/inputs';
+      Directory(own1).createSync(recursive: true);
+      File('$own1/2026-11-30.jsonl').writeAsStringSync(
+          '${jsonEncode({'id': 'a', 'ts': '2026-11-30T10:00:00+09:00', 'from': {'id': '111'}, 'text': '旧的'})}\n'
+          '${jsonEncode({'id': 'b', 'ts': '2026-11-30T11:00:00+09:00', 'from': {'id': '111'}, 'text': '你好'})}\n'
+          '{"id":"torn"');
+      var news = 0;
+      final i1 = InputsSync(ownDir: () => own1, localDir: '${tmp.path}/l1', device: () => '111');
+      final i2 = InputsSync(ownDir: () => own2, localDir: '${tmp.path}/l2', device: () => '222', onNew: () => news++);
+      await i1.attach(c);
+      expect(c.records.length, 2);
+      await i1.attach(c);
+      expect(c.records.length, 2, reason: 'sent once');
+      await i2.attach(c);
+      final cached = File('${tmp.path}/l2/inputs-cache/111/2026-11-30.jsonl').readAsStringSync();
+      expect(const LineSplitter().convert(cached).length, 2);
+      expect(news, 1);
+      final dropped = await i2.drop('2026-12');
+      expect(dropped, 2);
+      expect(File('${tmp.path}/l2/inputs-cache/111/2026-11-30.jsonl').existsSync(), isFalse);
+      i1.onPush({'what': 'inputs.dropped', 'before': '2026-12'});
+      expect(File('$own1/2026-11-30.jsonl').existsSync(), isFalse);
+    });
+  });
+
+  test('a record taken out here is taken out on the other device', () async {
+    final c = FakeCenter();
+    final own1 = '${tmp.path}/dev1/inputs';
+    Directory(own1).createSync(recursive: true);
+    File('$own1/2026-12-01.jsonl').writeAsStringSync('${jsonEncode({'id': 'a', 'ts': '2026-12-01T10:00:00+09:00', 'from': {'id': '111'}, 'text': 'x'})}\n');
+    final i1 = InputsSync(ownDir: () => own1, localDir: '${tmp.path}/l1', device: () => '111');
+    final i2 = InputsSync(ownDir: () => null, localDir: '${tmp.path}/l2', device: () => '222');
+    await i1.attach(c);
+    await i2.attach(c);
+    File('$own1/2026-12-01.jsonl').writeAsStringSync('');
+    i1.removed('a');
+    await i1.attach(c);
+    await i2.attach(c);
+    final lines = [
+      for (final f in Directory('${tmp.path}/l2/inputs-cache/111').listSync().whereType<File>())
+        ...const LineSplitter().convert(f.readAsStringSync()),
+    ];
+    expect(lines.map(jsonDecode), contains(containsPair('deleted', true)));
+    expect(c.records.single.rec['deleted'], true);
+  });
+
+  test('size lines: per block and in all', () {
+    expect(sizeOver({'prefs': 1, 'inputs': 1}), isEmpty);
+    expect(sizeOver({'inputs': 600 << 20}), {'inputs'});
+    expect(sizeOver({'inputs': 499 << 20, 'pins': 63 << 20, 'state': 500 << 20}), {'total'});
+  });
+}

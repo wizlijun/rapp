@@ -15,6 +15,7 @@ import '../embed/rime_glue.dart';
 import '../pages/app_profiles_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/state_section.dart';
+import '../pages/sync_section.dart';
 import '../pages/global_sections.dart';
 import '../pages/local_section.dart';
 import '../pages/rime_settings_section.dart';
@@ -296,6 +297,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
             key: const ValueKey('state-service-local'), api: m, nameOf: state.deviceName, localId: m.status?.id),
       ),
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
+      if (state.stateSync != null)
+        SyncSection(
+          state: state,
+          centers: () async => sinkIds(await m.stateService()),
+          turnOff: (id) => m.stateService(to: id, on: false),
+        ),
       ListenableBuilder(
         listenable: widget.state,
         builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),
@@ -326,6 +333,12 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         ),
       // Whether the pad found the network's 中心服务 (through its share), as on the desktop's 本机.
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
+      if (state.stateSync != null)
+        SyncSection(
+          state: state,
+          centers: () async => centerIdsOf(hub?.portMaps ?? const []),
+          turnOff: hub == null ? null : (id) => hub.stateService(to: id, on: false),
+        ),
       ListenableBuilder(
         listenable: widget.state,
         builder: (context, _) => AppProfilesSection(store: widget.state.profiles, openFolder: _folderOpener(context)),

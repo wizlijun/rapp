@@ -2,22 +2,17 @@
 //! is `api/devices.md`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
 
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tokio::task::JoinHandle;
 
-use crate::builtin::{Builtin, Fut};
+use crate::builtin::{Builtin, Disk, Fut};
 use crate::entry::{now, reply, Body, Ctx};
 
-/// A name not written again for this long (seconds, by the service's clock) is dropped.
-pub const NAME_KEEP: u64 = 90 * 86_400;
-const EXPIRE_EVERY: Duration = Duration::from_secs(600);
 /// The most a body may take.
 const MAX_BODY: usize = 4096;
 const NAME_MAX: usize = 64;
@@ -75,13 +70,6 @@ impl Devices {
         self.devices.get(id).map(|e| Named { name: e.name.clone(), at: e.at })
     }
 
-    /// Drops every name not received for more than [`NAME_KEEP`]. True when something went.
-    pub fn expire(&mut self, now_secs: u64) -> bool {
-        let before = self.devices.len();
-        self.devices.retain(|_, e| now_secs.saturating_sub(e.put_at) <= NAME_KEEP);
-        self.devices.len() != before
-    }
-
     /// `GET /devices/v1/all`.
     pub fn all(&self) -> Value {
         let devices: Map<String, Value> =
@@ -113,8 +101,8 @@ impl Builtin for DevicesBlock {
         1
     }
 
-    fn file(&self) -> &'static str {
-        "devices.json"
+    fn disk(&self) -> Disk {
+        Disk::File("devices.json")
     }
 
     fn handle<'a>(&'a self, cx: &'a Ctx, req: Request<Incoming>, rest: &'a str) -> Fut<'a> {
@@ -125,28 +113,14 @@ impl Builtin for DevicesBlock {
         serde_json::to_vec(&*self.lock())
     }
 
-    /// With what has expired since the save dropped.
+    /// Names are kept for ever (sync spec §7.10: no automatic cleanup).
     fn load(&self, bytes: &[u8]) -> Result<(), String> {
-        let mut d = serde_json::from_slice::<Devices>(bytes).map_err(|_| "parse".to_string())?;
+        let d = serde_json::from_slice::<Devices>(bytes).map_err(|_| "parse".to_string())?;
         if d.devices.iter().any(|(id, e)| !is_id(id) || clean_name(&e.name).as_deref() != Some(e.name.as_str())) {
             return Err("parse".to_string());
         }
-        d.expire(now());
         *self.lock() = d;
         Ok(())
-    }
-
-    /// Expires old names every 10 minutes.
-    fn spawn(self: Arc<Self>, cx: Ctx) -> Option<JoinHandle<()>> {
-        Some(tokio::spawn(async move {
-            let mut tick = tokio::time::interval(EXPIRE_EVERY);
-            loop {
-                tick.tick().await;
-                if self.lock().expire(now()) {
-                    cx.mark();
-                }
-            }
-        }))
     }
 }
 

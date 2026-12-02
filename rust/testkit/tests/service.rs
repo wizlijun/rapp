@@ -446,7 +446,7 @@ async fn resident_appears_only_with_the_argument() {
         log_dir: home.path().join("logs"),
         runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
         update: None,
-        data: None,
+        data_root: None,
         advertise_lan: None,
         forward_sum_every: Duration::from_secs(600),
         forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
@@ -865,15 +865,7 @@ async fn input_blocked_is_logged_once_a_minute_without_content() {
 }
 
 #[tokio::test]
-async fn service_with_a_data_dir_commits_its_device_json() {
-    let git_env = vec![
-        ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
-        ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
-    ];
-    let have_git = std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have_git {
-        return;
-    }
+async fn service_with_a_data_dir_writes_its_device_json_and_no_git() {
     let (dir, bins) = (tempfile::tempdir().unwrap(), bins());
     let root = dir.path().join("rapp");
     rapp_net::datadir::prepare(&root, &dir.path().join("no-legacy")).unwrap();
@@ -888,12 +880,7 @@ async fn service_with_a_data_dir_commits_its_device_json() {
         log_dir: dir.path().join("logs"),
         runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
         update: None,
-        data: Some(rapp_service::DataOpts {
-            commit_every: Duration::from_millis(200),
-            git_env: git_env.clone(),
-            no_dev_tools: |_| false,
-            ..rapp_service::DataOpts::system(root.clone())
-        }),
+        data_root: Some(root.clone()),
         advertise_lan: None,
         forward_sum_every: Duration::from_secs(600),
         forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
@@ -909,21 +896,14 @@ async fn service_with_a_data_dir_commits_its_device_json() {
     .await
     .unwrap();
     let id = ipc_once(&svc, &home, json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
-    let path = format!("devices/{id}/device.json");
-    let git = |args: &[&str]| {
-        let out =
-            std::process::Command::new("git").current_dir(&root).args(args).envs(git_env.clone()).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !git(&["log", "--name-only", "--format="]).contains(&path) {
-        assert!(std::time::Instant::now() < deadline, "device.json never committed");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let shown = git(&["show", &format!("HEAD:{path}")]).to_lowercase();
+    let shown = std::fs::read_to_string(root.join("devices").join(&id).join("device.json")).unwrap().to_lowercase();
+    assert!(shown.contains("test-a"), "{shown}");
     for word in ["password", "secret", "key"] {
         assert!(!shown.contains(word), "{word} in device.json");
     }
+    // rapp no longer keeps the data root in git (center-sync spec §7.8).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!root.join(".git").exists() && !root.join(".gitignore").exists());
     svc.stop();
 }
 

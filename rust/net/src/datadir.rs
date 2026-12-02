@@ -1,4 +1,5 @@
-//! Creates the data root layout and copies the old config into it (spec §1–§2, R1–R5).
+//! Creates the data root layout and copies the old config into it (spec §1–§2, R1–R5). No `.gitignore`
+//! any more (center-sync spec §7.8); one already there is left alone.
 
 use crate::config::{device, local, read_json, shared, write_private};
 use anyhow::{Context, Result};
@@ -6,7 +7,6 @@ use std::path::Path;
 
 pub const README: &str = include_str!("datadir/README.md");
 pub const AGENT_README: &str = include_str!("datadir/agent-README.md");
-pub const GITIGNORE: &str = include_str!("datadir/gitignore");
 /// First line of `README.md`; how other code recognises a rapp data dir.
 pub const README_MARKER: &str = "# rapp 数据目录";
 pub const MIGRATED_FROM: &str = "migrated-from";
@@ -29,7 +29,6 @@ pub fn prepare(root: &Path, legacy: &Path) -> Result<bool> {
     crate::private::dir(&loc).with_context(|| format!("make private {}", loc.display()))?;
     for (path, text) in [
         (root.join("README.md"), README),
-        (root.join(".gitignore"), GITIGNORE),
         (root.join("agent/README.md"), AGENT_README),
     ] {
         if !path.exists() {
@@ -139,7 +138,8 @@ mod tests {
             assert!(root.join(d).is_dir(), "{d}");
         }
         assert!(read(&root.join("README.md")).starts_with(README_MARKER));
-        assert_eq!(read(&root.join(".gitignore")), GITIGNORE);
+        assert!(!README.contains("git"), "the README no longer talks about git");
+        assert!(!root.join(".gitignore").exists() && !root.join(".git").exists());
         assert_eq!(read(&root.join("agent/README.md")), AGENT_README);
         #[cfg(unix)]
         assert_eq!(mode(&root.join("local")), 0o700);
@@ -161,9 +161,13 @@ mod tests {
         let (_t, root, legacy) = dirs();
         put(&root.join("README.md"), "mine");
         put(&root.join("agent/README.md"), "mine too");
+        put(&root.join(".gitignore"), "files/\n");
+        put(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
         prepare(&root, &legacy).unwrap();
         assert_eq!(read(&root.join("README.md")), "mine");
         assert_eq!(read(&root.join("agent/README.md")), "mine too");
+        assert_eq!(read(&root.join(".gitignore")), "files/\n");
+        assert_eq!(read(&root.join(".git/HEAD")), "ref: refs/heads/main\n");
     }
 
     #[test]
@@ -271,56 +275,5 @@ mod tests {
         std::fs::set_permissions(&hosts, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(r.is_err());
         assert!(!root.join("local/service.json").exists());
-    }
-
-    #[test]
-    fn gitignore_keeps_secrets_and_binaries_out() {
-        use std::process::Command;
-        let git = |dir: &Path, args: &[&str]| {
-            Command::new("git")
-                .current_dir(dir)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .args(["-c", "user.name=t", "-c", "user.email=t"])
-                .args(args)
-                .output()
-        };
-        let (_t, root, legacy) = dirs();
-        prepare(&root, &legacy).unwrap();
-        match git(&root, &["init", "-b", "main"]) {
-            Ok(o) if o.status.success() => {}
-            _ => {
-                eprintln!("git not available; skipping");
-                return;
-            }
-        }
-        for f in [
-            "service.json",
-            "hosts.json",
-            "local/service.json",
-            "files/transfers/a.bin",
-            "shared/x.tmp",
-            "shared/workspace.json.bad",
-            "shared/workspace.json",
-            "clipboard/a.md",
-            "devices/1/gui.json",
-        ] {
-            put(&root.join(f), "x");
-        }
-        let out = git(&root, &["status", "--porcelain", "--untracked-files=all"]).unwrap();
-        let got: std::collections::BTreeSet<String> =
-            String::from_utf8(out.stdout).unwrap().lines().map(|l| l[3..].to_string()).collect();
-        let want: std::collections::BTreeSet<String> = [
-            ".gitignore",
-            "README.md",
-            "agent/README.md",
-            "shared/workspace.json",
-            "clipboard/a.md",
-            "devices/1/gui.json",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
-        assert_eq!(got, want);
     }
 }

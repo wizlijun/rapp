@@ -9,7 +9,7 @@
 //! macOS: `--resident system` without `--prelogin` says `hello` to `rapp-daemon` first, so the
 //! prelogin instance is stopped before this one goes online (design §5.3).
 
-use rapp_service::{autolock, DataOpts, LoadOpts, Opts, Service, SystemRunner, UpdateOpts, WORKER_IDLE};
+use rapp_service::{autolock, LoadOpts, Opts, Service, SystemRunner, UpdateOpts, WORKER_IDLE};
 use std::sync::Arc;
 
 #[cfg(any(target_os = "linux", windows))]
@@ -66,7 +66,7 @@ async fn main() {
         }
     }
     let home = rapp_net::config::local(&root);
-    let data = if args.prelogin { None } else { Some(DataOpts::system(root)) };
+    let data_root = if args.prelogin { None } else { Some(root) };
     let opts = Opts {
         home,
         bin_dir: if args.prelogin { None } else { rapp_net::bins::bin_dir_from_env() },
@@ -76,7 +76,7 @@ async fn main() {
         log_dir: rapp_net::log::log_dir(),
         runner: Arc::new(SystemRunner),
         // Only a service running from a `.app` updates itself.
-        data,
+        data_root,
         advertise_lan: None,
         forward_sum_every: rapp_service::forward_log::SUM_EVERY,
         forward_priority: rapp_conn::relay::FORWARD_PRIORITY,

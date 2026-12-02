@@ -278,6 +278,8 @@ mac
 
 ### 6.11 存储和同步（D9）
 
+> 2026-12-02：按 `2026-12-02-rapp-center-sync-design.md` §7.2 实现（`gui/lib/state/panes_sync.dart`）。下文「`gone` 30 天后清掉」作废：用户定不做任何自动清理，`gone` 一直留着。`titles` 还没做。
+
 - 中心服务 `prefs` 加两份文档【名字我定的】：
   - `panes`：`{ layouts: [Layout…], order: [id…], gone: {id: at} }`，`gone` 记删掉的布局，30 天后清掉；
   - `titles`：`{ items: [String…] }`，常用标题。

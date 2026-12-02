@@ -1,5 +1,5 @@
-//! `<dir>/<file>`, one file per builtin: file 0600, directory 0700. Writes go to `<file>.tmp` and
-//! are renamed over.
+//! `<dir>/<file>`, one file per builtin (or a directory of them): file 0600, directory 0700. Writes
+//! go to `<file>.tmp` and are renamed over, or are appended.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -28,15 +28,9 @@ pub fn write(dir: &Path, file: &str, bytes: &[u8]) -> std::io::Result<u64> {
     // On Windows there are no mode bits: the directory sits under the service's home
     // (`<data root>\local`), whose private access list (only the user, SYSTEM and
     // Administrators) new files inherit.
-    let mut b = fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    b.mode(0o700);
-    b.create(dir)?;
-    // `mode` above and below only applies to what is created now: a directory or a left-over
-    // tmp file that is already there keeps its mode unless it is set (spec §8.2).
-    #[cfg(unix)]
-    private(dir, 0o700)?;
+    // `mode` only applies to what is created now: a directory or a left-over tmp file that is
+    // already there keeps its mode unless it is set (spec §8.2).
+    make_dir(dir)?;
     let tmp = dir.join(format!("{file}.tmp"));
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -52,6 +46,52 @@ pub fn write(dir: &Path, file: &str, bytes: &[u8]) -> std::io::Result<u64> {
     drop(f);
     fs::rename(&tmp, dir.join(file))?;
     Ok(bytes.len() as u64)
+}
+
+/// Makes `dir` (and what leads to it) 0700 when it is not there, and sets it 0700 when it is.
+pub fn make_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    b.mode(0o700);
+    b.create(dir)?;
+    #[cfg(unix)]
+    private(dir, 0o700)?;
+    Ok(())
+}
+
+/// Appends `bytes` to `<dir>/<file>` (made 0600 when new) in one write, the directory made if
+/// needed.
+pub fn append(dir: &Path, file: &str, bytes: &[u8]) -> std::io::Result<()> {
+    make_dir(dir)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut f = opts.open(dir.join(file))?;
+    #[cfg(unix)]
+    if f.metadata()?.permissions().mode() & 0o777 != 0o600 {
+        f.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    f.write_all(bytes)?;
+    f.sync_data()
+}
+
+/// Removes `<dir>/<file>`; one that is not there is fine.
+pub fn remove(dir: &Path, file: &str) -> std::io::Result<()> {
+    match fs::remove_file(dir.join(file)) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The bytes of every file at or under `path`; 0 when there is nothing.
+pub fn size(path: &Path) -> u64 {
+    let Ok(m) = fs::symlink_metadata(path) else { return 0 };
+    if !m.is_dir() {
+        return m.len();
+    }
+    fs::read_dir(path).map_or(0, |rd| rd.flatten().map(|e| size(&e.path())).sum())
 }
 
 /// Sets `path` to `mode` when it has another.
@@ -124,6 +164,26 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir(d.path().join("state.json")).unwrap();
         assert!(read(d.path(), FILE).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn appended_files_are_private_and_sizes_add_up() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("data/inputs");
+        append(&dir, "a.ndjson", b"12").unwrap();
+        append(&dir, "a.ndjson", b"345").unwrap();
+        write(&dir, "meta.json", b"{}").unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&dir), mode(&dir.join("a.ndjson"))), (0o700, 0o600));
+        assert_eq!(fs::read(dir.join("a.ndjson")).unwrap(), b"12345");
+        assert_eq!(size(&dir), 7);
+        assert_eq!(size(&d.path().join("data")), 7);
+        assert_eq!(size(&dir.join("meta.json")), 2);
+        assert_eq!(size(&d.path().join("none")), 0);
+        remove(&dir, "a.ndjson").unwrap();
+        remove(&dir, "a.ndjson").unwrap();
+        assert_eq!(size(&dir), 2);
     }
 
     #[test]

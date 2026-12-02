@@ -1,18 +1,30 @@
 # rapp-center prefs API
 
-The quick-area settings every app shares (spec `2026-11-27-rapp-quick-row-design.md` §10.2).
-JSON over HTTP/1.1 under the `/prefs` prefix; listed in `GET /v1/routes` as
-`{"name":"prefs","kind":"builtin","v":1}`. An app that does not find it there (or gets 404 for
-`/v1/routes`) does not sync. Errors: `{"error": "..."}`.
+The settings every app shares (spec `2026-11-27-rapp-quick-row-design.md` §10.2, opened up by
+`2026-12-02-rapp-center-sync-design.md` §6). JSON over HTTP/1.1 under the `/prefs` prefix; listed
+in `GET /v1/routes` as `{"name":"prefs","kind":"builtin","v":1,"open":true}`. An app that does not
+find it there (or gets 404 for `/v1/routes`) does not sync. Errors: `{"error": "..."}`.
 
-Four **documents**, each `{"at": <u64>, "data": <any JSON>}`:
+`v` stays 1: apps from before only sync when it is 1, and the API is the same. `"open": true` says
+any name of the right shape is a document; a service without it takes only `phrases`, `keys`,
+`layout` and `stars` (and 404s the others), so an app that sees no `open` syncs only those.
+
+**Documents**, each `{"at": <u64>, "data": <any JSON>}`, by name. A name is
+`[a-z][a-z0-9-]{0,31}` and not `all`, `usage` or `store` (`store` would clash with that key in
+`GET /prefs/v1/all`). Names in use:
 
 | Name | data |
 |---|---|
 | `phrases` | the phrases and commands |
-| `keys` | the key actions |
-| `layout` | `{"rows": …}` |
+| `keys` | the key actions (apps from before) |
+| `layout` | the keyboard layout, `{"rows": …}` |
 | `stars` | starred item ids, in starring order |
+| `panes` | the screen layouts (layout spec §6.11) |
+| `workspace` | projects and favourites (sync spec §7.3) |
+| `apps` | my app settings |
+| `titles` | frequent titles (later) |
+
+The service takes any other valid name the same way; it does not look inside `data`.
 
 `at` is the writer's own time in milliseconds; the service stores it and compares it with `base`
 only, never with its own clock. The service does not look inside `data` (apps check it and treat a
@@ -20,19 +32,23 @@ bad one as missing). A missing document reads as `{"at":0,"data":null}`.
 
 **Usage** is per device: each device replaces only its own `{"at", "data"}`.
 
+Everything is kept for good: nothing expires, and there is no cleanup by the service. The number of
+documents and their total size are not limited; only one request's `data` is (256 KiB). Its size
+is in `GET /v1/health` (`size.prefs`).
+
 ## GET /prefs/v1/all
 
-200 `{"store":"<16 lowercase hex>","phrases":{at,data},"keys":…,"layout":…,"stars":…,"usage":{"<device>":{at,data},…}}`.
+200 `{"store":"<16 lowercase hex>","<name>":{at,data},…,"usage":{"<device>":{at,data},…}}`.
 A document that is not there is left out; `usage` is left out when no device has any. A first
-fetch on an empty service is just `{"store":"…"}`.
+fetch on an empty service is just `{"store":"…"}`. Apps ignore names they do not know.
 
 `store` is the service's identity, made at random the first time and kept in `prefs.json`. Without
 a data directory it is new on every start (apps then treat it as a service they have never met).
 
 ## GET /prefs/v1/<name>
 
-200 `{"at":…,"data":…}`, or `{"at":0,"data":null}` when it is not there. `<name>` is one of the
-four; anything else is 404.
+200 `{"at":…,"data":…}`, or `{"at":0,"data":null}` when it is not there. A `<name>` that is not a
+valid name is 404.
 
 ## PUT /prefs/v1/<name>
 
@@ -45,20 +61,18 @@ the writer believes the service has (0 for none).
 - 400 `{"error":"bad request"}`: not a JSON object, `at` or `base` missing or not a
   non-negative integer, or no `data`.
 - 413 `{"error":"too large"}`: `data` is over 256 KiB serialized (or the body over 256 KiB + 4 KiB).
-- 404 `{"error":"not found"}`: not one of the four names.
+- 404 `{"error":"not found"}`: not a valid name.
 
 ## PUT /prefs/v1/usage/<device>
 
 Body `{"at": <u64>, "data": <any>}`. Replaces that device's usage whole, always (whatever its
-`at`), and records when the service received it. `<device>` is not empty, has no `/` and is at
-most 128 characters.
+`at`). `<device>` is not empty, has no `/` and is at most 128 characters.
 
 - 204: stored.
 - 400 `{"error":"bad request"}`: a bad `<device>`, or a body as above without `at` or `data`.
 - 413 `{"error":"too large"}`: as above.
 
-A device's usage not received again for 90 days (by the service's clock) is dropped. Documents
-never expire.
+Usage is kept for good, like documents (it used to be dropped after 90 days without a write).
 
 ## Methods
 
@@ -74,15 +88,18 @@ data: {"what":"prefs.<name>","doc":{"at":…,"data":…}}
 data: {"what":"prefs.usage","device":"<device>","doc":{"at":…,"data":…}}
 ```
 
-A refused PUT (409, 400, 413) and expired usage push nothing. Apps that do not know a `what`
-ignore it. After a disconnect, fetch `GET /prefs/v1/all` again.
+A refused PUT (409, 400, 413) pushes nothing. Apps that do not know a `what` (or a name) ignore it.
+After a disconnect, fetch `GET /prefs/v1/all` again.
 
 ## On disk
 
 With a data directory: `prefs.json` there (0600, written about a second after a change, via
-`prefs.json.tmp`), `{"store":…,"docs":{"<name>":{at,data}},"usage":{"<device>":{"at","data","put_at"}}}`
-with `put_at` the receive time in Unix seconds. A file that cannot be read or parsed is moved to
-`prefs.json.bad` and `prefs` starts empty with a new `store` (log `load_failed`); the other
-builtins' files are not touched. Without a data directory nothing is written.
+`prefs.json.tmp`), `{"store":…,"docs":{"<name>":{at,data}},"usage":{"<device>":{at,data}}}`.
+Files from before carry a `put_at` with each usage; it is ignored. At load a document whose name is
+not valid is dropped (the rest loads). A file that cannot be read or parsed, or has no valid
+`store`, is moved to `prefs.json.bad` and `prefs` starts empty with a new `store` (log
+`load_failed`); the other builtins' files are not touched. Without a data directory nothing is
+written.
 
-Samples: `api/samples/prefs.ndjson` (a `GET /prefs/v1/all` reply, then two watch pushes).
+Samples: `api/samples/prefs.ndjson` (a `GET /prefs/v1/all` reply with `panes` and `workspace`,
+then watch pushes).

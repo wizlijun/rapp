@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../pages/android_update_section.dart';
 import '../pages/ios_local_section.dart';
 import '../pages/state_section.dart';
+import '../pages/sync_section.dart';
 import '../ui/components_page.dart' show openComponentsDevicesPage;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -62,6 +63,12 @@ class SettingsPage extends StatelessWidget {
                     if (hub != null)
                       IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
                     if (state.stateSync != null) StateSection(sync: state.stateSync!),
+                    if (state.stateSync != null)
+                      SyncSection(
+                        state: state,
+                        centers: () async => centerIdsOf(hub?.portMaps ?? const []),
+                        turnOff: hub == null ? null : (id) => hub.stateService(to: id, on: false),
+                      ),
                     // Android: the Pad shows it in 全局设置 (spec §13.2); the phone has no 全局设置, so here.
                     if (nav.update != null) AndroidUpdateSection(update: nav.update!),
                   ],
