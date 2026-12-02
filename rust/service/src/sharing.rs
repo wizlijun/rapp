@@ -321,7 +321,7 @@ mod tests {
     fn by_fields_say_who_set_it() {
         assert_eq!(By::Local.fields(json!({"port": 1})), json!({"port": 1, "by": "local"}));
         let fp: Fp = "ab".repeat(32).parse().unwrap();
-        let peer = Peer { addr: "1.2.3.4:5".into(), name: Some("mini".into()), path: "lan", fp: Some(fp) };
+        let peer = Peer { addr: "1.2.3.4:5".into(), name: Some("mini".into()), path: "lan", fp: Some(fp), guest: false };
         assert_eq!(
             By::Remote(&peer).fields(json!({"port": 1})),
             json!({"port": 1, "by": "abababab", "peer": "1.2.3.4:5", "path": "lan", "name": "mini"})

@@ -329,6 +329,23 @@ pub async fn hello_and_send_with(
     Ok(pipe)
 }
 
+/// `hello_and_send` from a device's own service that has not logged in: the hello asks in as a guest of the center
+/// service (center spec §11), with no password.
+pub async fn hello_and_send_guest(
+    conn: &Connection,
+    id: &rapp_wire::Identity,
+    a_id: &str,
+    key: &rapp_wire::Key,
+    request: Value,
+) -> anyhow::Result<Pipe> {
+    let facts = quic_facts(conn, &id.fp, Role::Client)?;
+    let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
+    rapp_conn::send_hello_guest(&mut pipe, &facts, &Me { id: "", name: "test-b", key: Some(key) }).await?;
+    write_json(&mut pipe, &request).await?;
+    tokio::time::timeout(WAIT, read_welcome(&mut pipe, &facts, Some(key), a_id, None)).await??;
+    Ok(pipe)
+}
+
 /// The device at `b_home` (its `device` identity, named as its `service.json` says, else `test-b`)
 /// logs in to `a` with the device password, so that from now on `a` lets it in on its own
 /// (device-password spec §5.1). A must trust a key: the one it holds is used.

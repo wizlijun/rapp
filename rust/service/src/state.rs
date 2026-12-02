@@ -22,6 +22,8 @@ pub struct Peer {
     pub path: &'static str,
     /// The device's fingerprint on a `rapp/2` connection; None on `rapp/1`.
     pub fp: Option<Fp>,
+    /// Let in without having logged in here, as a guest of the center service only (center spec §11, [`crate::peer::guest_may`]).
+    pub guest: bool,
 }
 
 impl Peer {

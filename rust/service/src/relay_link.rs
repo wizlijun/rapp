@@ -322,7 +322,7 @@ async fn answer(mut reply: Pipe) {
 /// One stream a device relayed to this one: TLS, the hello, then one request; or, when that
 /// request is `mux`, a channel carrying many.
 async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio) {
-    let mut peer = Peer { addr: from, name: None, path: "relay", fp: None };
+    let mut peer = Peer { addr: from, name: None, path: "relay", fp: None, guest: false };
     let greeted = std::sync::atomic::AtomicBool::new(false);
     let hello = async {
         let (mut pipe, facts) = e2e_accept(stream, &state.identity).await?;

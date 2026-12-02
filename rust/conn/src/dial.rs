@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::mux::{Mux, MuxStream, Reader, Writer};
 use crate::relay::{Found, RelayConn, RelaySaid, FORWARD_PRIORITY};
-use crate::{e2e_connect, quic_facts, read_welcome, send_hello, Accepted, Me, Pipe, Role};
+use crate::{e2e_connect, quic_facts, read_welcome, send_hello_guest, Accepted, Me, Pipe, Role};
 
 /// How long one LAN address may take to connect and welcome us. The addresses of one list are
 /// dialed at the same time, so this is also what a list of dead addresses costs.
@@ -583,7 +583,8 @@ impl Outbound {
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
         let name = self.name();
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
+        // A device's own service: where it has not logged in, the center service still lets it in (center spec §11).
+        send_hello_guest(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
@@ -605,7 +606,8 @@ impl Outbound {
         let tls = tokio::time::timeout(REPLY_WAIT, e2e_connect(stream, &self.identity));
         let (mut pipe, facts) = tls.await.map_err(|_| anyhow!("no reply"))?.map_err(|e| not_reached(relay_failure(e)))?;
         let name = self.name();
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
+        // A device's own service: where it has not logged in, the center service still lets it in (center spec §11).
+        send_hello_guest(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Mux).await?;
         let (mut r, w) = tokio::io::split(pipe);
         let fp = Arc::new(OnceLock::new());
@@ -662,7 +664,8 @@ impl Outbound {
         let facts = quic_facts(conn, &self.identity.fp, Role::Client)?;
         let mut pipe: Pipe = Box::new(bi(conn.open_bi().await?));
         let name = self.name();
-        send_hello(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
+        // A device's own service: where it has not logged in, the center service still lets it in (center spec §11).
+        send_hello_guest(&mut pipe, &facts, &Me { id: "", name: &name, key: Some(key) }).await?;
         write_json(&mut pipe, &Op::Ping).await?;
         let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
         let r = read_json(&mut pipe).await?;
