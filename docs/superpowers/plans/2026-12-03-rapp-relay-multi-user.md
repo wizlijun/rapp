@@ -30,6 +30,8 @@
 | I16 | `max_devices_per_tenant`（64）对 `default` 用户算不算 | 算。升级前已入网的设备不受影响（上限只在新入网时查）；一个 key 下超过 64 台的老 relay 要把这个数调大（README 写明） |
 | I18 | §10.1 写 Python 3.10+ | 写成 3.9 也能跑（macOS 自带的是 3.9），只用标准库；不用 3.10 的语法 |
 | I19 | 激活信的发信失败、删副本失败、重发的确认文字（§7.3–§7.6、§12.3） | 按规格的意思写在 CLI 里，测试钉住两封信的正文（§12.1 逐字） |
+| I20 | §11.1 让官网 Worker 加一个入口脚本 | `cf` 对带入口脚本的项目要另装构建工具（`@cloudflare/vite-plugin` 或 `wrangler`，后者要装 workerd，之前被拒），也不再接受 `cf deploy ./dist`，会打断发版 session 的部署。所以激活页、Worker、测试都做完，但 `cloudflare.config.ts` 不动、`build.mjs` 默认不带激活页（`RAPP_SITE_ACTIVATE=1` 才带）；接通步骤写在 `website/README.md`「Activation page」和 `tasks/todo.md`，由用户决定何时切换 |
+| I21 | 激活页的「暂时连不上」和 `/api/activate` 的回复码 | 200 `{endpoint,key}`；410 `invalid`；400 `bad request`（页面当作链接不完整）；429 限速、503 其他一切（页面都显示「暂时连不上」并让按钮可以再点）。没收到回复（连不上、断开、5 秒没回）才原样重发一次；收到 `busy` 之类不重发 |
 | I17 | 激活入口回完一行就关连接，客户端多发的字节会让 TCP 发 RST，回复可能丢 | 回复后先关写、再读掉对方剩下的（最多 4 KiB、最多 1 秒）再关 |
 
 ## M0 验证
@@ -67,6 +69,8 @@
 - [x] 完成：`python3 -m unittest discover -s tools/rapprelay-admin` 19 个测试过。端到端测出一个 relay 的问题：唯一的用户被重置后 relay 上一个 key 都没有，旧设备拿旧 key 回 `no key` 而不是 `key changed`（§8.2 表）。已修（`try_enroll` 对 stale 设备跳过"没有 key"的判断），补了 `tenants.rs` `the_only_user_reset_still_tells_its_old_devices_key_changed`
 
 ## M3 激活页（`website/`）
+
+- [x] 完成（未上线，I20）：`node --test website/` 33 个测试过，含对真 relay + probe 设备的端到端
 
 `activate.html`、`activate.js`、`activate-crypto.mjs`、Worker 入口 `worker.mjs`（`/api/activate`，其余交给静态资源）、`cloudflare.config.ts` 加入口和限速绑定、`build.mjs` 带上新文件、`_headers`；测试：向量、页面行为、假 relay
 
