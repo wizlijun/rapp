@@ -1,8 +1,11 @@
 // Copied unchanged from voicekey (https://github.com/J3n5en/voicekey), crates/wtlocal/src/stream.rs at
 // commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License,
-// Version 2.0 (licenses/voicekey-APACHE-2.0.txt). Only this header was added.
+// Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
+// Changed (short-utterance design, docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md): the stream
+// keeps the audio while a whole-segment final is still possible, and that final decodes `edges::shape` of it.
 //! 流式识别：说话中分块解码出中间结果（每块带前文/后文上下文重算，已定稿块不再变化）；
 //! 结束时整段一次解码出定稿，整段更准；太长时注意力开销平方增长，改用已定稿块 + 尾部
+use crate::edges;
 use crate::fbank::{Fbank, DIM};
 use crate::model::Model;
 use std::sync::Arc;
@@ -23,14 +26,21 @@ pub struct Stream {
     ids: Vec<u32>,
     s: usize,
     fresh: usize,
+    /// 整段定稿要用的原始音频；超过整段上限后不再需要，清空
+    pcm: Vec<i16>,
 }
 
 impl Stream {
     pub fn new(m: Arc<Model>) -> Self {
-        Stream { m, fb: Fbank::new(), feats: Vec::new(), ids: Vec::new(), s: 0, fresh: 0 }
+        Stream { m, fb: Fbank::new(), feats: Vec::new(), ids: Vec::new(), s: 0, fresh: 0, pcm: Vec::new() }
     }
 
     pub fn push(&mut self, pcm: &[i16]) {
+        if self.feats.len() <= WHOLE_MAX {
+            self.pcm.extend_from_slice(pcm);
+        } else if !self.pcm.is_empty() {
+            self.pcm = Vec::new();
+        }
         let n = self.feats.len();
         self.fb.push(pcm, &mut self.feats);
         self.fresh += self.feats.len() - n;
@@ -76,7 +86,12 @@ impl Stream {
 
     pub fn finish(mut self) -> String {
         if self.feats.len() <= WHOLE_MAX {
-            return tidy(&self.m.text(&self.m.forward(&self.feats)));
+            // 从开口前一点开始重算特征：开头的静音会让短句认错（edges.rs）
+            let pcm = edges::shape(&self.pcm);
+            let mut fb = Fbank::new();
+            let mut feats = Vec::new();
+            fb.push(&pcm, &mut feats);
+            return tidy(&self.m.text(&self.m.forward(&feats)));
         }
         if self.feats.len() > self.s {
             let tail = self.decode(PREV, self.feats.len(), PAD);

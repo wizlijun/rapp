@@ -3,6 +3,11 @@
 //!   wxasr <model dir> --live a.wav        push at real-time pace, print the partials (the app's pacing)
 //!   wxasr --unpack pack.apk <model dir>   unpack the official speech pack
 //! Wav files: 16 kHz, mono, 16-bit.
+//!
+//! The offline mode can stage each file as a press would record it (short-utterance design,
+//! docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md; scripts/wx-eval runs it), all in
+//! milliseconds unless said: LEAD_MS / TAIL_MS of quiet before and after, CLIP_MS cut from the start and
+//! CUT_END_MS from the end of the speech, GAIN_DB on the speech, and NOISE (RMS, 16-bit) of room noise over it all.
 use rapp_speech_wx::{pack, Model, Session, Stream};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -63,8 +68,46 @@ fn main() {
         );
         return;
     }
+    let envn = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let gain_db = std::env::var("GAIN_DB")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let (lead, tail, clip, noise) = (
+        envn("LEAD_MS") * 16,
+        envn("TAIL_MS") * 16,
+        envn("CLIP_MS") * 16,
+        envn("NOISE"),
+    );
     for f in &args[1..] {
-        let pcm = wav(f);
+        let sp = wav(f);
+        let cut = envn("CUT_END_MS") * 16;
+        let sp = &sp[clip.min(sp.len())..sp.len().saturating_sub(cut).max(clip.min(sp.len()))];
+        let mut seed: u64 = 0x9e3779b97f4a7c15;
+        let mut gauss = || {
+            let mut s = 0.0;
+            for _ in 0..12 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                s += (seed >> 11) as f64 / (1u64 << 53) as f64;
+            }
+            s - 6.0
+        };
+        let mut pcm: Vec<i16> = vec![0; lead];
+        pcm.extend_from_slice(sp);
+        pcm.resize(pcm.len() + tail, 0);
+        let gain = 10f64.powf(gain_db / 20.0);
+        for v in pcm.iter_mut() {
+            *v = (*v as f64 * gain + gauss() * noise as f64)
+                .round()
+                .clamp(-32768.0, 32767.0) as i16;
+        }
         let t = Instant::now();
         let mut s = Stream::new(m.clone());
         for c in pcm.chunks(320) {
