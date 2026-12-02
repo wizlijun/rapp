@@ -12,6 +12,7 @@ import 'package:rapp/layout/layout_store.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/project_positions.dart';
 import 'package:rapp/ui/session_model.dart' show Standby;
 import 'package:rapp/ui/workspace_store.dart';
 
@@ -164,37 +165,34 @@ void main() {
     expect((st.focusCell, st.currentKey, st.peekKey), (3, '111/c', null));
   });
 
-  test('switchProject keeps cells and focus when a layout is loaded', () async {
+  test('a layout made in P comes back with P, its cells and focus; openAll keeps them', () async {
     final st = await withThree();
     final p = st.createProject('P')!;
     st.addMember(p.id, AppRef('111', 'c', 'c'));
-    st.select('111/a');
-    st.newLayout(LayoutPreset.leftRight);
+    st.switchProject(p.id);
+    final id = st.newLayout(LayoutPreset.leftRight);
     st.placeInCell(2, '111/b');
     st.focusCellN(2);
-    st.switchProject(p.id);
     expect(st.currentProject, p.id);
-    expect(st.currentKey, '111/b');
-    expect(st.focusCell, 2);
-    expect([refOf(st, 1), refOf(st, 2)], ['111/a', '111/b']);
+    // 自由区 has no layout of its own: the single stage.
     st.switchFreeZone();
     expect(st.freeZone, isTrue);
-    expect(st.currentKey, '111/b');
-    expect(st.focusCell, 2);
+    expect(st.loadedLayout, isNull);
     st.openAll(p.id);
+    expect(st.currentProject, p.id);
+    expect(st.loadedLayout?.id, id);
     expect(st.currentKey, '111/b');
     expect(st.focusCell, 2);
-    expect([refOf(st, 1), refOf(st, 2)], ['111/a', '111/b']);
+    expect([refOf(st, 1), refOf(st, 2)], ['111/c', '111/b']);
   });
 
   test('focusing a cell outside the current project keeps the project and 自由区', () async {
     final st = await withThree();
     final p = st.createProject('P')!;
     st.addMember(p.id, AppRef('111', 'a', 'a'));
-    st.select('111/a');
-    st.newLayout(LayoutPreset.leftRight);
-    st.placeInCell(2, '111/b');
     st.switchProject(p.id);
+    final id = st.newLayout(LayoutPreset.leftRight);
+    st.placeInCell(2, '111/b');
     st.focusCellN(2);
     expect(st.currentKey, '111/b');
     expect(st.currentProject, p.id);
@@ -210,6 +208,7 @@ void main() {
     // 自由区: focusing a cell whose session is in a project stays in 自由区.
     st.focusCellN(2);
     st.switchFreeZone();
+    st.loadLayout(id); // 自由区 has no layout of its own yet
     expect(st.freeZone, isTrue);
     st.focusCellN(1);
     expect(st.currentKey, '111/a');
@@ -833,5 +832,98 @@ void main() {
         expect(st.peekKey, '111/term:pty:new');
       });
     }
+  });
+
+  group('the layout follows the scope (scope spec §4.5)', () {
+    /// Projects A (111/a) and B (111/b) over three open sessions.
+    Future<(MainState, String, String)> twoProjects() async {
+      final st = await withThree();
+      final a = st.createProject('A')!, b = st.createProject('B')!;
+      st.addMember(a.id, AppRef('111', 'a', 'a'));
+      st.addMember(b.id, AppRef('111', 'b', 'b'));
+      return (st, a.id, b.id);
+    }
+
+    test('§10 8a: each project gets its last layout back, focus and all; one never used is the single stage',
+        () async {
+      final (st, a, b) = await twoProjects();
+      st.switchProject(b);
+      final bTwo = st.newLayout(LayoutPreset.leftRight);
+      st.renameLayout(bTwo, 'B 双屏', '');
+      st.placeInCell(2, '111/c');
+      st.focusCellN(2);
+      expect(st.currentKey, '111/c');
+      // A has never had a layout: the single stage, on A's own session.
+      st.switchProject(a);
+      expect(st.loadedLayout, isNull);
+      expect(st.currentKey, '111/a');
+      final aQuad = st.newLayout(LayoutPreset.quad);
+      st.renameLayout(aQuad, 'A 四格', '');
+      expect(st.panes.layouts.firstWhere((l) => l.id == aQuad).projects, [a]);
+      // Back to B: 「B 双屏」 as it was left, focus on cell 2.
+      st.switchProject(b);
+      expect(st.loadedLayout?.id, bTwo);
+      expect(st.focusCell, 2);
+      expect(st.currentKey, '111/c');
+      expect([refOf(st, 1), refOf(st, 2)], ['111/b', '111/c']);
+      // A used 「A 四格」 last: it loads.
+      st.switchProject(a);
+      expect(st.loadedLayout?.id, aQuad);
+      expect(st.currentKey, '111/a');
+      // What each scope used is written down.
+      final saved = ProjectPositions.load(data.localDir).byProject;
+      expect(saved[a]?.layout, aQuad);
+      expect(saved[b]?.layout, bTwo);
+    });
+
+    test('a remembered layout that lost the project tag is not loaded', () async {
+      final (st, a, b) = await twoProjects();
+      st.switchProject(a);
+      final aQuad = st.newLayout(LayoutPreset.quad);
+      st.switchProject(b);
+      expect(st.loadedLayout, isNull);
+      st.tagLayout(aQuad, a, false);
+      st.switchProject(a);
+      expect(st.loadedLayout, isNull);
+      expect(st.currentKey, '111/a');
+    });
+
+    test('全部 and 自由区 each get their last layout back', () async {
+      final (st, a, _) = await twoProjects();
+      st.select('111/a');
+      final all = st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/b');
+      st.focusCellN(2);
+      st.switchFreeZone();
+      expect(st.loadedLayout, isNull);
+      expect(st.currentKey, '111/c');
+      final free = st.newLayout(LayoutPreset.quad);
+      st.switchProject(a);
+      expect(st.loadedLayout, isNull);
+      st.leaveProject();
+      expect(st.loadedLayout?.id, all);
+      expect(st.focusCell, 2);
+      expect(st.currentKey, '111/b');
+      st.switchFreeZone();
+      expect(st.loadedLayout?.id, free);
+      // A remembered layout that has since been deleted: the single stage.
+      st.deleteLayout(all);
+      st.leaveProject();
+      expect(st.loadedLayout, isNull);
+      expect(st.positions.freeZone.layout, free);
+    });
+
+    test('a session picked outside the project in the single stage takes 全部 and its layout, still on it', () async {
+      final (st, a, _) = await twoProjects();
+      st.select('111/b');
+      final all = st.newLayout(LayoutPreset.leftRight);
+      st.switchProject(a);
+      expect(st.loadedLayout, isNull);
+      st.select('111/c');
+      expect(st.currentProject, isNull);
+      expect(st.loadedLayout?.id, all);
+      expect(st.currentKey, '111/c');
+      expect(st.peekKey, '111/c');
+    });
   });
 }

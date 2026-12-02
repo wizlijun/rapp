@@ -5803,6 +5803,17 @@ void main() {
         expect(saved.containsKey(p.id), isFalse);
       });
 
+      test('reads the new root\'s layouts of 全部 and 自由区', () {
+        final st = make();
+        st.positions.all.layout = 'old-all';
+        st.positions.freeZone.layout = 'old-free';
+        Directory(d.sharedDir).createSync(recursive: true);
+        saveWorkspace(d.sharedDir, Workspace());
+        (ProjectPositions()..all.layout = 'new-all').save(d.localDir);
+        st.relocate(d);
+        expect((st.positions.all.layout, st.positions.freeZone.layout), ('new-all', null));
+      });
+
       test('a current or previous project the new root lacks is cleared, without an error', () {
         fakeAsync((a) {
           final st = make();

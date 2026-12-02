@@ -5985,15 +5985,21 @@ class MainState extends ChangeNotifier {
 
   /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded.
   void loadLayout(String id) {
-    if (!_layout.load(id)) return;
+    if (!_load(id)) return;
     _showStage();
+    notifyListeners();
+  }
+
+  /// Loads layout [id] onto the stage, its focus cell's session current; false when there is none. No notify.
+  bool _load(String id) {
+    if (!_layout.load(id)) return false;
     // A detached member stays detached: its cell shows the placeholder (Review Focus 5).
     currentKey = _layout.focusKey;
     final keys = _layout.keys;
     _cellSizes.removeWhere((k, _) => !keys.contains(k)); // sizes of cells in another layout
     _wantCells();
     _openCells();
-    notifyListeners();
+    return true;
   }
 
   /// 「不用布局」: back to the single stage on what is current, shown (from 全景 too).
@@ -6247,9 +6253,38 @@ class MainState extends ChangeNotifier {
     final now = scope;
     if (now == old) return;
     _scopeEpoch++;
+    _swapLayout(old, now);
     // The 需要你 button is gone in a scope with nothing waiting: its popover must not stay open behind it.
     if (corner == Corner.needs && now.filters && scopedNeeds.isEmpty) corner = null;
     if (!_disposed) _scopeChanges.value = now;
+  }
+
+  /// Where scope [s]'s last layout is kept; null for a project that is no longer there (deleted, or gone in a
+  /// relocate), whose position is not written.
+  ProjectPosition? _positionOf(Scope s) => switch (s.kind) {
+        ScopeKind.all => positions.all,
+        ScopeKind.freeZone => positions.freeZone,
+        ScopeKind.project => _project(s.projectId!) == null ? null : positions.of(s.projectId!),
+      };
+
+  /// The layout follows the scope (scope spec §4.5): [old]'s layout (none: null) is written down as it is left,
+  /// and [now]'s last one comes back if it is still there (and, for a project, still tagged with it); else the
+  /// single stage. One already loaded stays as it is. No notify.
+  void _swapLayout(Scope old, Scope now) {
+    final was = _layout.loaded?.id;
+    final left = _positionOf(old);
+    if (left != null && left.layout != was) {
+      left.layout = was;
+      _savePositions();
+    }
+    final id = _positionOf(now)?.layout;
+    final l = id == null ? null : layoutsInOrder.where((l) => l.id == id).firstOrNull;
+    final fits = l != null && (now.kind != ScopeKind.project || l.projects.contains(now.projectId));
+    if (fits) {
+      if (l.id != was) _load(l.id);
+    } else if (was != null) {
+      _unload();
+    }
   }
 
   /// The projects [key]'s session is a member of, in project order.
@@ -6335,9 +6370,13 @@ class MainState extends ChangeNotifier {
   /// After [relocate]: the new root's positions, and no current or previous project the new
   /// workspace lacks (§14 case 1).
   void _reloadProjectState() {
+    final loaded = ProjectPositions.load(data.localDir);
     positions.byProject
       ..clear()
-      ..addAll(ProjectPositions.load(data.localDir).byProject);
+      ..addAll(loaded.byProject);
+    positions
+      ..all = loaded.all
+      ..freeZone = loaded.freeZone;
     final ids = {for (final p in workspace.projects) p.id};
     positions.dropExcept(ids);
     if (!ids.contains(currentProject)) {
@@ -6368,11 +6407,11 @@ class MainState extends ChangeNotifier {
   /// there when the open fails (it retries), so they leave at once.
   void _followCurrentKey() {
     final id = currentProject, k = currentKey;
-    // A loaded layout mixes projects: its focus and peeks never change the filter (D3).
+    // A loaded layout mixes projects: its focus and peeks never change the scope.
     final inLayout = _layout.loaded != null;
     // A session in a project takes 自由区 back to 全部.
     if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && _inAnyProject(k)) {
-      _setScope(null, false);
+      _followToAll(k);
       return;
     }
     if (id == null || k == null) return;
@@ -6385,8 +6424,15 @@ class MainState extends ChangeNotifier {
       _positionsTimer = Timer(positionsSaveDelay, _savePositions);
     } else if (!inLayout && !_pending.containsKey(k)) {
       _leave();
-      _setScope(null, false);
+      _followToAll(k);
     }
+  }
+
+  /// The scope goes to 全部 after the session [k] picked outside it; 全部's layout comes back (§4.5) with [k] still
+  /// on the stage, in its cell or peeked at. No notify.
+  void _followToAll(String k) {
+    _setScope(null, false);
+    if (_layout.loaded != null) _route(k);
   }
 
   /// The session after [gone] (current, just ended) in [oldGroups], if [stillOpen]; null when none.
@@ -6465,7 +6511,7 @@ class MainState extends ChangeNotifier {
     final pos = positions.of(id);
     _setScope(id, false);
     grouping = Grouping.project;
-    // A loaded layout keeps its cells and focus: only the list and its filter change (D3).
+    // P's layout came back with the scope (§4.5) and keeps its focus; without one, where P was left.
     final inLayout = _layout.loaded != null;
     if (!inLayout) currentKey = resumeKey(p, pos.last, (k) => entryFor(k) != null);
     _showStage();

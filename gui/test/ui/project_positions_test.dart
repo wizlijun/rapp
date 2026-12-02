@@ -85,4 +85,49 @@ void main() {
     );
     if (!Platform.isWindows) Process.runSync('chmod', ['700', tmp.path]);
   });
+
+  group('layout per scope (scope spec §4.5)', () {
+    test('the three layouts round-trip, under version 1', () {
+      final a = ProjectPositions({'p': ProjectPosition(last: '1/a', layout: 'L1')});
+      a.all.layout = 'L2';
+      a.freeZone.layout = 'L3';
+      a.save(tmp.path);
+      expect(
+        File('${tmp.path}/$positionsFile').readAsStringSync(),
+        '{"version":1,"projects":{"p":{"last":"1/a","layout":"L1"}},"all":{"layout":"L2"},"free_zone":{"layout":"L3"}}',
+      );
+      final b = ProjectPositions.load(tmp.path);
+      expect(b.byProject['p']!.last, '1/a');
+      expect(b.byProject['p']!.layout, 'L1');
+      expect(b.all.layout, 'L2');
+      expect(b.freeZone.layout, 'L3');
+    });
+
+    test('an old file (no layout, no all) reads as before', () {
+      File('${tmp.path}/$positionsFile')
+          .writeAsStringSync('{"version":1,"projects":{"p":{"last":"1/a","left_at":"2026-11-14T01:02:03.000Z"}}}');
+      final b = ProjectPositions.load(tmp.path);
+      expect(b.byProject['p']!.last, '1/a');
+      expect(b.byProject['p']!.leftAt, DateTime.utc(2026, 11, 14, 1, 2, 3));
+      expect(b.byProject['p']!.layout, isNull);
+      expect(b.all.layout, isNull);
+      expect(b.freeZone.layout, isNull);
+    });
+
+    test('a layout that is not a string is none; the same entry keeps its last', () {
+      File('${tmp.path}/$positionsFile').writeAsStringSync(
+        '{"version":1,"projects":{"p":{"last":"1/a","layout":3}},"all":{"layout":3},"free_zone":7}',
+      );
+      final b = ProjectPositions.load(tmp.path);
+      expect(b.byProject['p']!.last, '1/a');
+      expect(b.byProject['p']!.layout, isNull);
+      expect(b.all.layout, isNull);
+      expect(b.freeZone.layout, isNull);
+    });
+
+    test('no layout for 全部 or 自由区 writes neither key', () {
+      ProjectPositions({'p': ProjectPosition(layout: 'L')}).save(tmp.path);
+      expect(File('${tmp.path}/$positionsFile').readAsStringSync(), '{"version":1,"projects":{"p":{"layout":"L"}}}');
+    });
+  });
 }
