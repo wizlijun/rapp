@@ -100,6 +100,17 @@ class InputsSync extends CenterPart {
     }
   }
 
+  /// Ids of this device's records the user took out, not yet told to the service.
+  final List<String> _removed = [];
+
+  /// The user took record [id] out of this device's history: every device drops it (a removal marker under the same
+  /// id replaces the record on the service).
+  void removed(String id) {
+    if (!_removed.contains(id)) _removed.add(id);
+    _save();
+    if (_link != null) _queue(_gen);
+  }
+
   /// A record was written here: send it soon (the next pass).
   void changed() {
     if (_link != null) _queue(_gen);
@@ -140,8 +151,23 @@ class InputsSync extends CenterPart {
       if (j['seq'] is int) _seq = j['seq'] as int;
       if (j['more'] != true) break;
     }
-    // Then push what is new here.
-    final ok = await _push(link, gen);
+    // Then push what is new here, and the removals.
+    var ok = await _push(link, gen);
+    if (ok && _removed.isNotEmpty && gen == _gen) {
+      final me = device();
+      final ts = clock().toUtc().toIso8601String();
+      final batch = [
+        for (final id in _removed) {'id': id, 'deleted': true, 'ts': ts, 'from': {'id': me}},
+      ];
+      final (st, _) = await link.call('POST', '/inputs/v1/add', body: {'records': batch});
+      if (gen != _gen) return;
+      log('inputs_removed', {'count': batch.length, 'status': st});
+      if (st == 200) {
+        _removed.clear();
+      } else {
+        ok = false;
+      }
+    }
     if (gen != _gen) return;
     _pendingSince = ok ? null : (_pendingSince ?? clock());
     _save();
@@ -295,6 +321,8 @@ class InputsSync extends CenterPart {
       if (j is! Map) return;
       if (j['store'] is String) _store = j['store'] as String;
       if (j['seq'] is int) _seq = j['seq'] as int;
+      final rm = j['removed'];
+      if (rm is List) _removed.addAll(rm.whereType<String>());
       final s = j['sent'];
       if (s is Map) {
         s.forEach((k, v) {
@@ -308,7 +336,7 @@ class InputsSync extends CenterPart {
     try {
       Directory(localDir).createSync(recursive: true);
       final tmp = File('$_file.tmp');
-      tmp.writeAsStringSync(jsonEncode({'store': _store, 'seq': _seq, 'sent': _sent}));
+      tmp.writeAsStringSync(jsonEncode({'store': _store, 'seq': _seq, 'sent': _sent, 'removed': _removed}));
       tmp.renameSync(_file);
     } catch (_) {}
   }

@@ -125,10 +125,13 @@ class InputEntry {
 
 /// A day file as last read: re-read only when its length or modification time changed.
 class _Read {
-  _Read(this.length, this.modified, this.entries);
+  _Read(this.length, this.modified, this.entries, [this.deleted = const {}]);
   final int length;
   final DateTime modified;
   final List<InputEntry> entries;
+
+  /// Ids another device took out (their removal markers in this file).
+  final Set<String> deleted;
 }
 
 class InputHistory extends ChangeNotifier {
@@ -182,8 +185,14 @@ class InputHistory extends ChangeNotifier {
             final name = f.uri.pathSegments.last;
             final day = name.substring(0, name.length - '.jsonl'.length);
             final entries = <InputEntry>[];
+            final deleted = <String>{};
             for (final line in const LineSplitter().convert(utf8.decode(await f.readAsBytes(), allowMalformed: true))) {
               if (line.trim().isEmpty) continue;
+              final gone = _deletedId(line);
+              if (gone != null) {
+                deleted.add(gone);
+                continue;
+              }
               final e = _parseLine(line, day, me);
               if (e == null) {
                 bad++;
@@ -191,7 +200,7 @@ class InputHistory extends ChangeNotifier {
                 entries.add(e);
               }
             }
-            _files[f.path] = _Read(st.size, st.modified, entries);
+            _files[f.path] = _Read(st.size, st.modified, entries, deleted);
             changed = true;
             read++;
           } catch (_) {
@@ -209,6 +218,20 @@ class InputHistory extends ChangeNotifier {
     if (read > 0 || bad > 0 || failed > 0) _log('rapp: 输入历史 读了 $read 个文件，跳过 $bad 行，$failed 个没读成');
     if (changed) _changed();
   }
+
+  /// A removal another device made (`{"id", "deleted": true}`, sync spec §7.6): its id; null for any other line.
+  static String? _deletedId(String line) {
+    if (!line.contains('"deleted"')) return null;
+    try {
+      final v = jsonDecode(line);
+      return v is Map && v['deleted'] == true && v['id'] is String ? v['id'] as String : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Told the id of each record of this device taken out (the sync tells the other devices).
+  void Function(String id)? onRemoved;
 
   static InputEntry? _parseLine(String line, String day, String? me) {
     try {
@@ -249,6 +272,9 @@ class InputHistory extends ChangeNotifier {
       for (final e in r.entries) {
         byId[e.id] = e;
       }
+    }
+    for (final r in _files.values) {
+      r.deleted.forEach(byId.remove);
     }
     final list = byId.values.toList()..sort(_newestFirst);
     return _all = List.unmodifiable(list);
@@ -311,6 +337,7 @@ class InputHistory extends ChangeNotifier {
       await InputLog.dropLine('${dd.inputsDir(me)}/${e.day}.jsonl', e.id);
     }
     _added.remove(e.id);
+    onRemoved?.call(e.id);
     _changed();
     await _scan(); // the file changed: read it again
   }

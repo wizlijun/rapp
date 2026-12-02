@@ -405,6 +405,27 @@ void main() {
     });
   });
 
+  test('a record taken out here is taken out on the other device', () async {
+    final c = FakeCenter();
+    final own1 = '${tmp.path}/dev1/inputs';
+    Directory(own1).createSync(recursive: true);
+    File('$own1/2026-12-01.jsonl').writeAsStringSync('${jsonEncode({'id': 'a', 'ts': '2026-12-01T10:00:00+09:00', 'from': {'id': '111'}, 'text': 'x'})}\n');
+    final i1 = InputsSync(ownDir: () => own1, localDir: '${tmp.path}/l1', device: () => '111');
+    final i2 = InputsSync(ownDir: () => null, localDir: '${tmp.path}/l2', device: () => '222');
+    await i1.attach(c);
+    await i2.attach(c);
+    File('$own1/2026-12-01.jsonl').writeAsStringSync('');
+    i1.removed('a');
+    await i1.attach(c);
+    await i2.attach(c);
+    final lines = [
+      for (final f in Directory('${tmp.path}/l2/inputs-cache/111').listSync().whereType<File>())
+        ...const LineSplitter().convert(f.readAsStringSync()),
+    ];
+    expect(lines.map(jsonDecode), contains(containsPair('deleted', true)));
+    expect(c.records.single.rec['deleted'], true);
+  });
+
   test('size lines: per block and in all', () {
     expect(sizeOver({'prefs': 1, 'inputs': 1}), isEmpty);
     expect(sizeOver({'inputs': 600 << 20}), {'inputs'});

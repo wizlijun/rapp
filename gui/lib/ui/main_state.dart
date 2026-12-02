@@ -7097,6 +7097,7 @@ class MainState extends ChangeNotifier {
       onNew: () => unawaited(history.refresh()),
       log: syncLog,
     );
+    history.onRemoved = inputsSync.removed;
     for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
       p.addListener(notifyListeners);
       stateSync?.addPart(p);
