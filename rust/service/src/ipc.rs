@@ -325,6 +325,7 @@ fn set_name(state: &State, name: &str) -> Value {
     let r = update(state, |c| c.name = name.to_string());
     if r["ok"] == true {
         state.outbound.set_name(name);
+        state.outbox.renamed();
     }
     r
 }

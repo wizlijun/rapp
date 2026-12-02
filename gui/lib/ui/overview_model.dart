@@ -100,7 +100,8 @@ List<DeviceColumn> deviceColumns({
     final es = of(h.id);
     cols.add(DeviceColumn(
       id: h.id,
-      name: h.name,
+      // The center service's name first (it follows a rename at once), as everywhere else.
+      name: name(h.id),
       lamp: p?.lamp ?? Lamp.connecting,
       word: p?.word ?? '连接中',
       path: pathOf(es),

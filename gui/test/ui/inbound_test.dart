@@ -31,6 +31,13 @@ void main() {
     expect(inboundWho(at('1.2.3.4:5', name: ''), hosts), '1.2.3.4:5');
   });
 
+  test('who: a saved device goes by the center service\'s name when it has one', () {
+    String? center(String id) => id == 'dev1' ? '书房 mini' : null;
+    expect(inboundWho(at('dev1', name: 'iPad'), hosts, nameOf: center), '书房 mini');
+    expect(inboundWho(at('dev1'), hosts, nameOf: (_) => null), 'mini');
+    expect(inboundSubtitle(at('dev1'), hosts, now, nameOf: center), '书房 mini · 12 秒');
+  });
+
   test('the subtitle says who and how long; a file transfer says so', () {
     expect(inboundSubtitle(at('dev1'), hosts, now), 'mini · 12 秒');
     expect(inboundSubtitle(at('dev1', side: true), hosts, now), 'mini · 12 秒 · 传文件');

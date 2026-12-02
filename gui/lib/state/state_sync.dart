@@ -55,6 +55,10 @@ class StateSync extends ChangeNotifier {
   List<Row> _devices = [];
   Map<String, Row> _desks = {};
 
+  /// Each device's name as the service last gave it, by device id: from the state, and from `session` and `device`
+  /// pushes (a device renamed there is pushed at once).
+  Map<String, String> _names = {};
+
   /// Whether the last `/v1/state` had a `desks` key: a P2 service (0.15.48–0.15.51) has none, and [out] then
   /// sends it nothing.
   bool _hasDesks = false;
@@ -120,6 +124,21 @@ class StateSync extends ChangeNotifier {
       if (d['id'] == deviceId) return d['fp'] as String?;
     }
     return null;
+  }
+
+  /// The name device [id] goes by in the center service; null when the service does not name it.
+  String? deviceName(String id) => _names[id];
+
+  /// Notes the id and name [from] (a device entry or a push) carries; a push that names no device keeps the name.
+  void _noteName(Row from) {
+    final id = from['id'];
+    final name = from['device'];
+    if (id is! String || name is! String) return;
+    if (name.trim().isEmpty) {
+      _names.remove(id);
+    } else {
+      _names[id] = name.trim();
+    }
   }
 
   String? idOf(String fp) {
@@ -202,6 +221,7 @@ class StateSync extends ChangeNotifier {
     _known = false;
     _devices = [];
     _desks = {};
+    _names = {};
     rows = [];
     needs = [];
   }
@@ -337,6 +357,8 @@ class StateSync extends ChangeNotifier {
         for (final x in d)
           if (x is Row) {...x, 'sessions': _sessions(x).map((s) => {...s}).toList()},
     ];
+    _names = {};
+    _devices.forEach(_noteName);
     final ds = st['desks'];
     _hasDesks = st.containsKey('desks');
     _desks = {
@@ -398,6 +420,8 @@ class StateSync extends ChangeNotifier {
         if (n is List) needs = n.whereType<Row>().toList();
       case 'seen':
         _onSeen(e);
+      case 'device':
+        _onDevice(e);
       case 'desk':
         final fp = e['fp'];
         final d = e['desk'];
@@ -437,9 +461,25 @@ class StateSync extends ChangeNotifier {
         if (e[k] is String) dev[k] = e[k];
       }
     }
+    _noteName(e);
     final list = _sessions(dev)..removeWhere((s) => s['session'] == id);
     if (row is Row) list.add({...row});
     dev['sessions'] = list;
+  }
+
+  /// A device's id or name changed (renamed there): its entry follows, and one the app had not seen is added.
+  void _onDevice(Row e) {
+    final fp = e['fp'];
+    if (fp is! String) return;
+    final dev = _devices.where((d) => d['fp'] == fp).firstOrNull;
+    if (dev != null) {
+      for (final k in ['id', 'device']) {
+        if (e[k] is String) dev[k] = e[k];
+      }
+    } else if (e['id'] is String) {
+      _devices.add({'fp': fp, 'id': e['id'], 'device': ?e['device'], 'sessions': <Row>[]});
+    }
+    _noteName(e);
   }
 
   void _refetchSoon() {

@@ -110,6 +110,18 @@ impl Hosts {
         Ok(true)
     }
 
+    /// Saves the name a saved host now says hello with (it was renamed there); true when that changed the file.
+    pub fn set_name(&self, id: &str, name: &str) -> Result<bool> {
+        let mut state = self.state.lock().unwrap();
+        let (path, list) = &mut *state;
+        match list.iter_mut().find(|h| h.id == id) {
+            Some(h) if h.name != name => h.name = name.to_string(),
+            _ => return Ok(false),
+        }
+        rapp_net::config::write_json(path, &*list)?;
+        Ok(true)
+    }
+
     /// Drops the password of a saved host (one saved the old way, now reached over `rapp/2`); true when
     /// that changed the file.
     pub fn clear_password(&self, id: &str) -> Result<bool> {
@@ -187,6 +199,17 @@ mod tests {
             json!([{"id": "1", "name": "a"}, {"id": "2", "name": "b", "lan": ["192.168.1.5:22028"]}])
         );
         assert!(!hosts.summary().to_string().contains("secret"));
+    }
+
+    #[test]
+    fn name_is_saved_only_when_it_changed_and_only_on_a_saved_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let hosts = Hosts::load(dir.path()).unwrap();
+        hosts.upsert(host("a")).unwrap();
+        assert!(hosts.set_name("1", "书房").unwrap());
+        assert!(!hosts.set_name("1", "书房").unwrap());
+        assert!(!hosts.set_name("gone", "x").unwrap());
+        assert_eq!(Hosts::load(dir.path()).unwrap().summary()[0]["name"], "书房");
     }
 
     #[test]

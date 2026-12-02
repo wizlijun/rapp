@@ -157,11 +157,16 @@ impl Store {
         let eid = ev.eid();
         let fp = ev.fp().to_string();
         let dev = self.devices.entry(fp.clone()).or_insert_with(|| Device { fp: fp.clone(), id: None, device: None, last: 0, sessions: BTreeMap::new() });
+        let named = (dev.id.clone(), dev.device.clone());
         if let Some(s) = ev.body.get("id").and_then(Value::as_str) {
             dev.id = Some(s.to_string());
         }
         if let Some(s) = ev.body.get("device").and_then(Value::as_str) {
             dev.device = Some(s.to_string());
+        }
+        // A device that names itself anew (本机名 changed there) is pushed, so watchers show the new name at once.
+        if (&dev.id, &dev.device) != (&named.0, &named.1) {
+            self.changes.push(device_change(dev));
         }
         dev.last = dev.last.max(ev.at);
         let via = ev.body.get("via").is_some();
@@ -461,6 +466,18 @@ fn row_json(r: &Row) -> Value {
 /// `device` that `state()` gives it (left out when unknown), so a watcher can place a device it has not seen yet.
 fn session_change(dev: &Device, session: &str, row: Option<&Row>) -> Value {
     let mut c = json!({"what": "session", "fp": dev.fp, "session": session, "row": row.map(row_json)});
+    if let Some(v) = &dev.id {
+        c["id"] = json!(v);
+    }
+    if let Some(v) = &dev.device {
+        c["device"] = json!(v);
+    }
+    c
+}
+
+/// `{"what":"device","fp","id"?,"device"?}`: the id and name a device now goes by, as `state()` gives them.
+fn device_change(dev: &Device) -> Value {
+    let mut c = json!({"what": "device", "fp": dev.fp});
     if let Some(v) = &dev.id {
         c["id"] = json!(v);
     }
@@ -774,6 +791,24 @@ mod tests {
         feed_one(&mut s, "fpB", "t1", "working", 900);
         let c = s.take_changes().into_iter().find(|c| c["what"] == "session").unwrap();
         assert!(c.get("id").is_none() && c.get("device").is_none(), "{c}");
+    }
+
+    #[test]
+    fn a_new_device_name_is_pushed_once() {
+        let mut s = st();
+        feed(&mut s, TERM, 2);
+        s.take_changes();
+        let named = |n: u64, device: &str| {
+            json!({"v":1,"fp":A,"id":"111111111","device":device,"epoch":"e2","n":n,"at":2000,"t":"snap","sessions":[]})
+        };
+        s.apply(parse_line(&named(1, "书房").to_string()).unwrap(), 2000);
+        let ch = s.take_changes();
+        let pushed: Vec<&Value> = ch.iter().filter(|c| c["what"] == "device").collect();
+        assert_eq!(pushed, [&json!({"what":"device","fp":A,"id":"111111111","device":"书房"})]);
+        assert_eq!(s.state()["devices"][0]["device"], "书房");
+        // The same name again moves nothing.
+        s.apply(parse_line(&named(2, "书房").to_string()).unwrap(), 2001);
+        assert!(!s.take_changes().iter().any(|c| c["what"] == "device"));
     }
 
     #[test]

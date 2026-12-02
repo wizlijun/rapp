@@ -1486,6 +1486,26 @@ void main() {
     expect(dy('column-m1'), lessThan(before));
   });
 
+  testWidgets('a device goes by the center service\'s name and follows it at once', (tester) async {
+    final sync = FakeStateSync(tmp.path);
+    addTearDown(sync.dispose);
+    await boot(tester, stateSync: sync);
+    await show(tester);
+    // Not in the center: the name saved when it was added.
+    expect(inside('column-m1', find.text('mini')), findsOneWidget);
+    sync.rename('m1', '书房 mini');
+    await tester.pump();
+    expect(inside('column-m1', find.text('书房 mini')), findsOneWidget);
+    expect(inside('column-m1', find.text('mini')), findsNothing);
+    expect(s.deviceName('m1'), '书房 mini');
+    // Folded, the strip follows too.
+    await tester.tap(find.byKey(const Key('column-m1-fold')));
+    await tester.pump();
+    sync.rename('m1', '客厅 mini');
+    await tester.pump();
+    expect(inside('column-m1', find.text('客厅 mini')), findsOneWidget);
+  });
+
   group('device column fold', () {
     testWidgets('every device folds to a strip and opens again; the fold is saved', (tester) async {
       await boot(tester);

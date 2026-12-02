@@ -285,6 +285,17 @@ class FakeStateSync extends StateSync {
   List<Map<String, Object?>> get desks => _desks;
   set desks(List<Map<String, Object?>> v) => _desks = v;
 
+  /// The device names the center service gives, by device id.
+  final names = <String, String>{};
+  @override
+  String? deviceName(String id) => names[id];
+
+  /// The center service renamed device [id]: listeners hear of it, as a `device` push does.
+  void rename(String id, String name) {
+    names[id] = name;
+    notifyListeners();
+  }
+
   @override
   String? fpOf(String deviceId) {
     for (final e in ids.entries) {

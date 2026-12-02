@@ -572,6 +572,7 @@ class _Column extends StatelessWidget {
             InboundGroup(
               sessions: monitor!.status?.sessions ?? const [],
               hosts: state.hub?.hosts ?? const [],
+              nameOf: state.knownName,
               now: state.now,
               onKick: monitor!.kick,
               labels: monitor!.labels == null

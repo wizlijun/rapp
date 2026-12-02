@@ -67,12 +67,14 @@ data: {"what":"queue","row":{"fp":"<fp>","epoch":"e1","n":3,"at":1764130020,"t":
 data: {"what":"need","needs":[{"fp":"<fp>","session":"<id>","since":1764130020,"kind":"permission"}]}
 data: {"what":"seen","fp":"<fp>","session":"<id>","at":1764130100}
 data: {"what":"seen","eid":"<eid>","at":1764130100,"handled":true}
+data: {"what":"device","fp":"<fp>","id":"<device id>","device":"<device name>"}
 ```
 
 - `session`: a session row as in `GET /v1/state`; `row: null` means the session is gone. A second app joining a proxy row's `vias`, or one of several leaving it, is not pushed (`api/events.md`); `GET /v1/state` has the current `vias`. `id` and `device` are that device's, as its entry in `GET /v1/state` carries them (left out when the device never sent them), so a watcher can place a device it did not have at its last fetch.
 - `queue`: a new queue row, as in `GET /v1/queue`.
 - `need`: the whole `needs` list of `GET /v1/state`, sent whenever it changes.
 - `seen`: a `PUT /v1/seen` mark; `handled` only when true.
+- `device`: a device's `id` or `device` (its name) changed, or a device named itself for the first time; both as its entry in `GET /v1/state` now carries them (a field it never sent is left out). Sent before the changes the same event brings.
 - `desk`: `{"what":"desk","fp":"<app fp>","desk":{"fp","device"?,"at","sessions":[...]}|null}`; `null` means the desk is gone. Not sent when only `at` moved.
 - `prefs.<name>`, `prefs.usage`: the `prefs` builtin's changes (`api/prefs.md`).
 
