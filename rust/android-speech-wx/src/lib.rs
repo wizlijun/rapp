@@ -98,7 +98,7 @@ impl Sink {
 /// The worker thread's body: load, then recognize; every failure becomes an ERROR event.
 fn work(dir: PathBuf, rx: mpsc::Receiver<Vec<i16>>, sink: Sink) {
     let done = catch_unwind(AssertUnwindSafe(|| match load(&dir) {
-        Ok(m) => run(Session::new(m), rx, |k, t| sink.emit(k, t)),
+        Ok(m) => run(Session::new(m).capture_for(&dir), rx, |k, t| sink.emit(k, t)),
         Err(e) => sink.emit(ERROR, &format!("{e:#}")),
     }));
     if done.is_err() {

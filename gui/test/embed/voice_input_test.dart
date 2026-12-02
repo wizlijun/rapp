@@ -452,4 +452,133 @@ void main() {
       expect(await voiceAvailable(speech), isFalse);
     });
   });
+  group('ready and the tail (voice-ready design 2026-12-02)', () {
+    Future<void> levels(VoiceInput v, List<double> xs) async {
+      for (final x in xs) {
+        await v.handle(MethodCall('level', {'value': x}));
+      }
+    }
+
+    test('ready turns true at the first level after ok, once a press, and says how long it took', () async {
+      mock(ok);
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      var fired = 0;
+      v.onReady = () => fired++;
+      await v.start();
+      expect(v.ready, isFalse);
+      expect(v.lastReady, isNull);
+      await levels(v, [0.1, 0.2]);
+      expect(v.ready, isTrue);
+      expect(fired, 1);
+      expect(v.lastReady!.fallback, isFalse);
+      expect(v.lastReady!.ms, greaterThanOrEqualTo(0));
+      await v.cancel();
+      await v.start();
+      expect(v.ready, isFalse, reason: 'each press starts not ready');
+      expect(v.lastReady, isNull);
+      await v.cancel();
+    });
+
+    test('words count as audio; an empty partial does not', () async {
+      mock(ok);
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      await v.start();
+      await v.handle(const MethodCall('partial', {'text': ''}));
+      expect(v.ready, isFalse);
+      await v.handle(const MethodCall('partial', {'text': '好'}));
+      expect(v.ready, isTrue);
+      await v.cancel();
+    });
+
+    test('no sign of audio for readyFallback: ready anyway, marked as the fallback', () {
+      fakeAsync((fa) {
+        mock(ok);
+        final v = VoiceInput(readyFallback: const Duration(milliseconds: 1500));
+        unawaited(v.start());
+        fa.flushMicrotasks();
+        fa.elapse(const Duration(milliseconds: 1400));
+        expect(v.ready, isFalse);
+        fa.elapse(const Duration(milliseconds: 200));
+        expect(v.ready, isTrue);
+        expect(v.lastReady!.fallback, isTrue);
+        unawaited(v.cancel());
+        fa.flushMicrotasks();
+        v.dispose();
+      });
+    });
+
+    test('released mid-word: native stop comes tailFor later, and the final still settles the stop', () {
+      fakeAsync((fa) {
+        mock(ok);
+        final v = VoiceInput(tailFor: const Duration(milliseconds: 300));
+        unawaited(v.start());
+        fa.flushMicrotasks();
+        unawaited(levels(v, [0.05, 0.6, 0.7, 0.65]));
+        fa.flushMicrotasks();
+        expect(v.speaking, isTrue);
+        String? got;
+        unawaited(v.stop().then((t) => got = t));
+        fa.flushMicrotasks();
+        expect(v.phase, VoicePhase.finishing);
+        expect(calls, isNot(contains('stop')));
+        fa.elapse(const Duration(milliseconds: 299));
+        expect(calls, isNot(contains('stop')));
+        fa.elapse(const Duration(milliseconds: 1));
+        expect(calls, contains('stop'));
+        unawaited(v.handle(const MethodCall('final', {'text': '好的'})));
+        fa.flushMicrotasks();
+        expect(got, '好的');
+        expect(v.lastTail, const Duration(milliseconds: 300));
+        v.dispose();
+      });
+    });
+
+    test('released after the words ended: native stop at once, no tail', () async {
+      mock(ok);
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      await v.start();
+      await levels(v, [0.05, 0.7, 0.6, 0.1, 0.06, 0.05]);
+      expect(v.speaking, isFalse);
+      final done = v.stop();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, contains('stop'));
+      await v.handle(const MethodCall('final', {'text': '好的'}));
+      expect(await done, '好的');
+      expect(v.lastTail, Duration.zero);
+    });
+
+    test('a level that never rises is not speech', () async {
+      mock(ok);
+      final v = VoiceInput();
+      addTearDown(v.dispose);
+      await v.start();
+      await levels(v, [0.3, 0.38, 0.35]);
+      expect(v.speaking, isFalse, reason: 'range under 0.15');
+      await v.cancel();
+    });
+
+    test('a cancel during the tail: native never gets the stop, and the stop settles empty', () {
+      fakeAsync((fa) {
+        mock(ok);
+        final v = VoiceInput(tailFor: const Duration(milliseconds: 300));
+        unawaited(v.start());
+        fa.flushMicrotasks();
+        unawaited(levels(v, [0.05, 0.7, 0.7]));
+        fa.flushMicrotasks();
+        String? got;
+        unawaited(v.stop().then((t) => got = t));
+        fa.flushMicrotasks();
+        unawaited(v.cancel());
+        fa.flushMicrotasks();
+        expect(got, '');
+        fa.elapse(const Duration(milliseconds: 400));
+        expect(calls, isNot(contains('stop')));
+        expect(v.phase, VoicePhase.idle);
+        v.dispose();
+      });
+    });
+  });
 }

@@ -17,6 +17,17 @@ enum VoiceStart { ok, asked, denied, unavailable, preparing, cancelled, noRespon
 
 enum VoicePhase { idle, starting, listening, finishing }
 
+/// When a press could be spoken into (voice-ready design §3.1, docs/superpowers/specs/2026-12-02-rapp-voice-ready-design.md).
+class VoiceReady {
+  const VoiceReady({required this.ms, this.fallback = false});
+
+  /// [VoiceInput.start] called to the first audio (the first `level`, or the first words).
+  final int ms;
+
+  /// No audio sign came in [VoiceInput.readyFallback]: taken as ready anyway.
+  final bool fallback;
+}
+
 /// How long one recording took natively; null where it did not happen (no partial, or no stop before the final).
 class VoiceTiming {
   const VoiceTiming({this.firstPartialMs, this.finalMs});
@@ -84,6 +95,8 @@ class VoiceInput extends ChangeNotifier {
     MethodChannel? channel,
     this.finalWait = const Duration(seconds: 1),
     this.maxLength = const Duration(minutes: 5),
+    this.readyFallback = const Duration(milliseconds: 1500),
+    this.tailFor = const Duration(milliseconds: 300),
   }) : _channel = channel ?? const MethodChannel('rapp/speech') {
     _channel.setMethodCallHandler(handle);
   }
@@ -158,6 +171,16 @@ class VoiceInput extends ChangeNotifier {
   /// Recording ends by itself this long after it began (`onMaxLength` fires once).
   final Duration maxLength;
 
+  /// After an `ok` start with no sign of audio this long, [ready] is taken as true anyway (every engine sends
+  /// `level`; this only keeps a press from waiting for ever).
+  final Duration readyFallback;
+
+  /// How much longer a [stop] records when the speaker was still talking at the release ([speaking]).
+  final Duration tailFor;
+
+  /// Fired once per press when [ready] turns true.
+  VoidCallback? onReady;
+
   /// Fired once when [maxLength] passes while listening.
   VoidCallback? onMaxLength;
 
@@ -178,6 +201,51 @@ class VoiceInput extends ChangeNotifier {
   // A native `final` that arrived while still listening (the recogniser ended early); the next `stop` returns it.
   bool _earlyFinal = false;
   final ValueNotifier<double> _level = ValueNotifier(0);
+  // Since the start: whether audio has come in, and the level's lowest, highest and last few values.
+  bool _ready = false;
+  Timer? _readyTimer, _tailTimer;
+  final Stopwatch _sinceStart = Stopwatch();
+  VoiceReady? _lastReady;
+  double? _floor, _peak;
+  final List<double> _recent = [];
+  Duration _lastTail = Duration.zero;
+
+  /// The press is taking audio: the first `level` (or words) came after the `ok`. Before it, what is said is
+  /// lost: the bubble says 「准备中…」 (voice-ready design §3.1).
+  bool get ready => _ready;
+
+  /// When the current or last press became [ready]; null when it never did. Cleared at each [start].
+  VoiceReady? get lastReady => _lastReady;
+
+  /// Since the current or last [start] (the press).
+  Duration get sinceStart => _sinceStart.elapsed;
+
+  /// How much longer the last [stop] recorded after the release ([tailFor] or zero).
+  Duration get lastTail => _lastTail;
+
+  /// The speaker sounds mid-word: of the last three levels the loudest is above the floor by 40 % of the press's
+  /// range, and the range is at least 0.15. Relative, as each engine scales its level differently.
+  bool get speaking {
+    final floor = _floor, peak = _peak;
+    if (floor == null || peak == null || _recent.isEmpty || peak - floor < 0.15) return false;
+    return _recent.reduce((a, b) => a > b ? a : b) >= floor + 0.4 * (peak - floor);
+  }
+
+  void _markReady({bool fallback = false}) {
+    if (_ready || _phase != VoicePhase.listening) return;
+    _ready = true;
+    _readyTimer?.cancel();
+    _lastReady = VoiceReady(ms: _sinceStart.elapsedMilliseconds, fallback: fallback);
+    notifyListeners();
+    onReady?.call();
+  }
+
+  void _heard(double v) {
+    _floor = _floor == null || v < _floor! ? v : _floor;
+    _peak = _peak == null || v > _peak! ? v : _peak;
+    _recent.add(v);
+    if (_recent.length > 3) _recent.removeAt(0);
+  }
 
   /// Microphone level, 0..1; 0 whenever the phase is not `listening`.
   ValueListenable<double> get level => _level;
@@ -204,6 +272,15 @@ class VoiceInput extends ChangeNotifier {
     _aborted = false;
     _earlyFinal = false;
     _lastTiming = null;
+    _ready = false;
+    _readyTimer?.cancel();
+    _lastReady = null;
+    _floor = _peak = null;
+    _recent.clear();
+    _lastTail = Duration.zero;
+    _sinceStart
+      ..reset()
+      ..start();
     _set(phase: VoicePhase.starting, text: '');
     VoiceStart r;
     try {
@@ -238,6 +315,7 @@ class VoiceInput extends ChangeNotifier {
       return r;
     }
     _maxTimer = Timer(maxLength, () => onMaxLength?.call());
+    _readyTimer = Timer(readyFallback, () => _markReady(fallback: true));
     _set(phase: VoicePhase.listening);
     return r;
   }
@@ -256,7 +334,22 @@ class VoiceInput extends ChangeNotifier {
       return text;
     }
     final done = _finalDone = Completer<String>();
+    // Released mid-word: keep recording a moment so the last syllable is not cut (voice-ready design §3.2).
+    final tail = _ready && speaking ? tailFor : Duration.zero;
+    _lastTail = tail;
+    _readyTimer?.cancel();
     _set(phase: VoicePhase.finishing);
+    if (tail > Duration.zero) {
+      // A cancel, an error or a final meanwhile settles this stop and cancels the timer.
+      _tailTimer = Timer(tail, () => unawaited(_nativeStop()));
+    } else {
+      await _nativeStop();
+    }
+    return done.future;
+  }
+
+  // The audio ends natively; the final (or, after [finalWait], the last partial) settles the stop.
+  Future<void> _nativeStop() async {
     _finalTimer = Timer(finalWait, () => _finish(_text));
     try {
       await _channel.invokeMethod<void>('stop');
@@ -265,7 +358,6 @@ class VoiceInput extends ChangeNotifier {
     } on MissingPluginException {
       _finish(_text);
     }
-    return done.future;
   }
 
   Future<void> cancel() async {
@@ -297,6 +389,8 @@ class VoiceInput extends ChangeNotifier {
   void _finish(String text) {
     _maxTimer?.cancel();
     _finalTimer?.cancel();
+    _readyTimer?.cancel();
+    _tailTimer?.cancel();
     final done = _finalDone;
     _finalDone = null;
     _set(phase: VoicePhase.idle, text: text);
@@ -320,7 +414,10 @@ class VoiceInput extends ChangeNotifier {
     if (_phase == VoicePhase.idle || _phase == VoicePhase.starting) return null;
     switch (call.method) {
       case 'partial':
-        _set(text: '${args['text'] ?? ''}');
+        final words = '${args['text'] ?? ''}';
+        // Words mean audio is coming in, whether or not the engine sent a level first.
+        if (words.isNotEmpty) _markReady();
+        _set(text: words);
       case 'final':
         if (_phase == VoicePhase.finishing) {
           _finish('${args['text'] ?? ''}');
@@ -330,7 +427,10 @@ class VoiceInput extends ChangeNotifier {
         }
       case 'level':
         if (_phase == VoicePhase.listening) {
-          _level.value = ((args['value'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+          final v = ((args['value'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+          _heard(v);
+          _markReady();
+          _level.value = v;
         }
       case 'timing':
         _lastTiming = VoiceTiming(
@@ -348,6 +448,8 @@ class VoiceInput extends ChangeNotifier {
   void dispose() {
     _maxTimer?.cancel();
     _finalTimer?.cancel();
+    _readyTimer?.cancel();
+    _tailTimer?.cancel();
     _channel.setMethodCallHandler(null);
     _level.dispose();
     _status.dispose();

@@ -50,6 +50,20 @@ class FakeVoice extends VoiceInput {
   /// What [lastTiming] answers: native's report for the recording.
   VoiceTiming? timing;
 
+  /// What [ready] answers: by default audio is in as soon as the start is `ok` (a fast microphone); a test
+  /// that wants 「准备中…」 sets it false and calls [hear] when the audio should come.
+  bool audio = true;
+
+  @override
+  bool get ready => audio;
+
+  /// The first audio comes in: [ready] turns true and [onReady] fires, as VoiceInput does at its first level.
+  void hear() {
+    audio = true;
+    notifyListeners();
+    onReady?.call();
+  }
+
   @override
   VoiceTiming? get lastTiming => timing;
   @override
@@ -117,7 +131,8 @@ FixResult fixPython(String t) => _python.fix(t);
 final _python = VoiceRules.compile(const [FixRule.replace('拍森', 'Python', FixSource.learned)]);
 
 /// The one line a release logs (D14 first step, D20): counts and milliseconds, never words.
-final voiceTimingLine = RegExp(r'^voice: first (\d+|-)ms, final (\d+|-)ms, fix \d+ in [\d.]+ms, out \d+ms$');
+final voiceTimingLine = RegExp(
+    r'^voice: ready (\d+ms( \(fallback\))?|-), first (\d+|-)ms, tail \d+ms, final (\d+|-)ms, fix \d+ in [\d.]+ms, out \d+ms$');
 
 void main() {
   late FakeTransport t;
@@ -1051,6 +1066,21 @@ void main() {
     await lift(tester, g);
   });
 
+  iosTest('the bubble says 准备中… until audio comes in; the haptic waits for it too', (tester) async {
+    voice.audio = false;
+    await tester.pumpWidget(layer());
+    final g = await press(tester);
+    expect(find.text('准备中…'), findsOneWidget);
+    expect(find.text('正在听…'), findsNothing);
+    expect(haptics, isNot(contains('HapticFeedbackType.mediumImpact')));
+    voice.hear();
+    await tester.pump();
+    expect(find.text('准备中…'), findsNothing);
+    expect(find.text('正在听…'), findsOneWidget);
+    expect(haptics.where((h) => h == 'HapticFeedbackType.mediumImpact').length, 1);
+    await lift(tester, g);
+  });
+
   group('VoiceHold without a pointer', () {
     late List<VoicePick?> ends;
     late int shown;
@@ -1099,6 +1129,28 @@ void main() {
         ]
       ]);
       expect(ends, [VoicePick.send]);
+    });
+
+    test('a release before any audio cancels, sends nothing and says when to start', () async {
+      voice.audio = false;
+      voice.stopResult = '你';
+      await h.start();
+      h.finish(VoicePick.send);
+      await Future<void>.delayed(Duration.zero);
+      expect(voice.cancelled, isTrue);
+      expect(voice.stops, 0);
+      expect(sends(), isEmpty);
+      expect(h.hint, voiceTooEarly);
+      expect(ends, [VoicePick.cancel]);
+    });
+
+    test('取消 before any audio is a plain cancel, without the hint', () async {
+      voice.audio = false;
+      await h.start();
+      h.finish(VoicePick.cancel);
+      await Future<void>.delayed(Duration.zero);
+      expect(voice.cancelled, isTrue);
+      expect(h.hint, isNull);
     });
 
     test('finish(cancel) drops the words', () async {
@@ -1404,7 +1456,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(lines, hasLength(1));
         expect(lines.single, matches(voiceTimingLine));
-        expect(lines.single, startsWith('voice: first 320ms, final 85ms, fix 2 in '));
+        expect(lines.single, startsWith('voice: ready -, first 320ms, tail 0ms, final 85ms, fix 2 in '));
         for (final w in ['打开', '拍森', 'Python', '说']) {
           expect(lines.single, isNot(contains(w)));
         }
@@ -1417,7 +1469,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(lines, hasLength(2));
         expect(lines.last, matches(voiceTimingLine));
-        expect(lines.last, startsWith('voice: first -ms, final -ms, fix 0 in '));
+        expect(lines.last, startsWith('voice: ready -, first -ms, tail 0ms, final -ms, fix 0 in '));
         await h.start();
         voice.partial('你好');
         h.finish(VoicePick.cancel);

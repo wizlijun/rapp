@@ -3,12 +3,13 @@
 //! is voicekey's `crates/wtlocal`, copied unchanged but for the dotprod dispatch in `kernels` (official design,
 //! docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md §3) and the final's audio in `stream` (short-utterance
 //! design, docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md), which [`edges`] shapes; this file
-//! adds [`Session`], which carries voicekey's `LocalEngine` pacing rules over unchanged, and the C interface the
-//! app calls.
+//! adds [`Session`], which carries voicekey's `LocalEngine` pacing rules over unchanged and can keep its recordings
+//! ([`capture`]), and the C interface the app calls.
 //!
 //! The model directory holds the official speech pack's `.xnet` file and `dict.decoder.utf8.txt`; it lives on
 //! the user's machine only, never in the repository or an install package: the app downloads the pack from
 //! WeChat's own address ([`wx_pack_info`]) and unpacks it ([`wx_unpack`]).
+pub mod capture;
 pub mod edges;
 // voicekey's files stay as copied (their headers say what changed), so this repository's lints do not apply to them.
 #[allow(clippy::all)]
@@ -51,6 +52,8 @@ pub struct Session {
     last: String,
     done: Instant,
     cost: Duration,
+    /// Where [`capture`] keeps this recording, when the user asked for it.
+    keep: Option<PathBuf>,
 }
 
 impl Session {
@@ -60,7 +63,14 @@ impl Session {
             last: String::new(),
             done: Instant::now(),
             cost: Duration::ZERO,
+            keep: None,
         }
+    }
+
+    /// Keeps the recording at the end when the model in `model_dir` has a capture folder next to it.
+    pub fn capture_for(mut self, model_dir: &Path) -> Self {
+        self.keep = capture::dir_for(model_dir);
+        self
     }
 
     /// 16 kHz mono samples.
@@ -85,7 +95,13 @@ impl Session {
     }
 
     pub fn finish(self) -> String {
-        self.s.finish()
+        let Some(dir) = self.keep else {
+            return self.s.finish();
+        };
+        let audio = self.s.audio().to_vec();
+        let text = self.s.finish();
+        let _ = capture::save(&dir, &audio, &text);
+        text
     }
 }
 
@@ -123,13 +139,19 @@ pub extern "C" fn wx_supported() -> bool {
     kernels::fast()
 }
 
+/// What `wx_load` hands out: the model and the directory it came from (a recording's capture folder is next to it).
+pub struct Loaded {
+    model: Arc<Model>,
+    dir: PathBuf,
+}
+
 /// Loads the model in `dir` (UTF-8 path). Null on failure, with the reason in `*err` (free with
 /// `wx_string_free`) when `err` is not null.
 ///
 /// # Safety
 /// `dir` is a NUL-terminated string or null; `err` is null or points to writable storage for one pointer.
 #[no_mangle]
-pub unsafe extern "C" fn wx_load(dir: *const c_char, err: *mut *mut c_char) -> *mut Arc<Model> {
+pub unsafe extern "C" fn wx_load(dir: *const c_char, err: *mut *mut c_char) -> *mut Loaded {
     let fail = |e: String| {
         if !err.is_null() {
             *err = into_c(e);
@@ -141,7 +163,10 @@ pub unsafe extern "C" fn wx_load(dir: *const c_char, err: *mut *mut c_char) -> *
     }
     let dir = CStr::from_ptr(dir).to_string_lossy().into_owned();
     match catch_unwind(|| load(Path::new(&dir), kernels::fast())) {
-        Ok(Ok(m)) => Box::into_raw(Box::new(Arc::new(m))),
+        Ok(Ok(m)) => Box::into_raw(Box::new(Loaded {
+            model: Arc::new(m),
+            dir: PathBuf::from(dir),
+        })),
         Ok(Err(e)) => fail(format!("{e:#}")),
         Err(_) => fail("model load panicked".into()),
     }
@@ -150,7 +175,7 @@ pub unsafe extern "C" fn wx_load(dir: *const c_char, err: *mut *mut c_char) -> *
 /// # Safety
 /// `model` is null or came from `wx_load` and was not freed. Sessions keep their own reference.
 #[no_mangle]
-pub unsafe extern "C" fn wx_model_free(model: *mut Arc<Model>) {
+pub unsafe extern "C" fn wx_model_free(model: *mut Loaded) {
     if !model.is_null() {
         drop(Box::from_raw(model));
     }
@@ -161,9 +186,9 @@ pub unsafe extern "C" fn wx_model_free(model: *mut Arc<Model>) {
 /// # Safety
 /// `model` is null or a live handle from `wx_load`.
 #[no_mangle]
-pub unsafe extern "C" fn wx_stream_new(model: *const Arc<Model>) -> *mut Session {
+pub unsafe extern "C" fn wx_stream_new(model: *const Loaded) -> *mut Session {
     match model.as_ref() {
-        Some(m) => Box::into_raw(Box::new(Session::new(m.clone()))),
+        Some(m) => Box::into_raw(Box::new(Session::new(m.model.clone()).capture_for(&m.dir))),
         None => ptr::null_mut(),
     }
 }

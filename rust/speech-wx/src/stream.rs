@@ -2,7 +2,9 @@
 // commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License,
 // Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
 // Changed (short-utterance design, docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md): the stream
-// keeps the audio while a whole-segment final is still possible, and that final decodes `edges::shape` of it.
+// keeps the audio while a whole-segment final is still possible, and that final decodes `edges::shape` of it;
+// until the first block is committed, a partial decodes the same (voice-ready design §3.3,
+// docs/superpowers/specs/2026-12-02-rapp-voice-ready-design.md).
 //! 流式识别：说话中分块解码出中间结果（每块带前文/后文上下文重算，已定稿块不再变化）；
 //! 结束时整段一次解码出定稿，整段更准；太长时注意力开销平方增长，改用已定稿块 + 尾部
 use crate::edges;
@@ -77,11 +79,24 @@ impl Stream {
     /// 中间结果：已定稿部分 + 尾部临时解码（前文减半以省算力）；去掉末尾标点，避免边说边打时句号反复增删
     pub fn partial(&mut self) -> String {
         self.fresh = 0;
+        if self.s == 0 {
+            // 还没有定稿块：和定稿一样解码 edges::shape 的音频，末尾照常补静音
+            let mut fb = Fbank::new();
+            let mut x = Vec::new();
+            fb.push(&edges::shape(&self.pcm), &mut x);
+            x.resize(x.len() + PAD, fb.silence());
+            return tidy(&self.m.text(&self.m.forward(&x))).trim_end_matches(PUNCT).to_string();
+        }
         let mut ids = self.ids.clone();
         if self.feats.len() > self.s {
             ids.extend(self.decode(PREV / 2, self.feats.len(), PAD));
         }
         tidy(&self.m.text(&ids)).trim_end_matches(PUNCT).to_string()
+    }
+
+    /// 整段定稿会用到的原始音频（超过整段上限后为空）
+    pub fn audio(&self) -> &[i16] {
+        &self.pcm
     }
 
     pub fn finish(mut self) -> String {

@@ -203,6 +203,21 @@ void main() {
     expect(look(reset), 0.7);
   });
 
+  desktopTest('press shows 准备中… until audio comes in, then 正在听…', (tester) async {
+    await view(tester);
+    await goLive(tester);
+    voice.audio = false;
+    await tester.pumpWidget(layer());
+    final g = await press(tester);
+    expect(find.text('准备中…'), findsOneWidget);
+    voice.hear();
+    await tester.pump();
+    expect(find.text('正在听…'), findsOneWidget);
+    await g.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
   desktopTest('press shows 正在听… then send', (tester) async {
     await view(tester);
     await goLive(tester);

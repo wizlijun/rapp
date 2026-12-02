@@ -8,6 +8,7 @@
 //! docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md; scripts/wx-eval runs it), all in
 //! milliseconds unless said: LEAD_MS / TAIL_MS of quiet before and after, CLIP_MS cut from the start and
 //! CUT_END_MS from the end of the speech, GAIN_DB on the speech, and NOISE (RMS, 16-bit) of room noise over it all.
+//! PARTIAL=1 prints the partial over all the audio instead of the final.
 use rapp_speech_wx::{pack, Model, Session, Stream};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -78,6 +79,7 @@ fn main() {
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(0.0);
+    let partial = envn("PARTIAL") == 1;
     let (lead, tail, clip, noise) = (
         envn("LEAD_MS") * 16,
         envn("TAIL_MS") * 16,
@@ -113,7 +115,8 @@ fn main() {
         for c in pcm.chunks(320) {
             s.push(c);
         }
-        let txt = s.finish();
+        // PARTIAL=1: what the bubble showed last (the partial on all the audio) instead of the final.
+        let txt = if partial { s.partial() } else { s.finish() };
         let name = std::path::Path::new(f)
             .file_stem()
             .unwrap_or_default()
