@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>切项目：布局和窗口自动跟着走</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0;background:#020A04}
+button{font:inherit;color:inherit;background:none;border:none;padding:0 12px;height:40px;cursor:pointer}
+.l{display:inline-block;width:10px;height:10px;flex:none;box-sizing:border-box}
+.on{border-radius:50%;background:#B6FFC8;box-shadow:0 0 6px #B6FFC8}
+.idle{border-radius:50%;border:2px solid #3FBF68}
+.wait{width:9px;height:9px;background:#F2FFF5;transform:rotate(45deg);animation:bl 1s steps(1) infinite}
+.off{border-radius:50%;border:2px dotted #3FBF68}
+@keyframes bl{50%{opacity:.25}}
+.row{display:flex;gap:12px;align-items:center;height:44px;padding:0 12px}
+.sel{background:#07200F}
+.q{color:#3FBF68}
+.sm{font-size:12px}
+.dot{width:6px;height:6px;border-radius:50%;background:#F2FFF5;display:inline-block;flex:none}
+.more{height:36px;display:flex;align-items:center;gap:8px;padding:0 12px;color:#3FBF68;font-size:13px}
+.pop{background:#020A04;border:1px solid #176A33;box-shadow:0 16px 40px rgba(0,0,0,.7);padding:6px 0}
+.bar{height:56px;display:flex;align-items:center;gap:4px;padding:0 8px;border-bottom:1px solid #0D3A1C}
+.cap{color:#3FBF68;font-size:12px}
+</style>
+</helmet>
+<div style="width:1280px;height:800px;box-sizing:border-box;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;color:#7DFF9E;font-size:14px;position:relative;overflow:hidden">
+<div style="padding:56px 64px;display:flex;align-items:center;gap:28px">
+<div style="flex:1;display:flex;flex-direction:column;gap:10px"><div class="cap">rapp-llm</div><div style="height:240px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;position:relative"><div style="border:1px solid #176A33"></div><div style="border:1px solid #176A33"></div><div style="position:absolute;right:-10px;bottom:-16px;width:110px;height:70px;border:1px solid #176A33;background:#041208"></div></div></div>
+<div class="q" style="font-size:20px">→</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px"><div class="cap" style="color:#7DFF9E">rapp</div><div style="height:240px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:4px"><div style="border:1px solid #7DFF9E"></div><div style="border:1px solid #176A33"></div><div style="border:1px solid #176A33"></div><div style="border:1px solid #176A33"></div></div></div>
+<div class="q" style="font-size:20px">⌃⌘[</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px"><div class="cap">rapp-llm</div><div style="height:240px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;position:relative"><div style="border:1px solid #176A33"></div><div style="border:1px solid #176A33"></div><div style="position:absolute;right:-10px;bottom:-16px;width:110px;height:70px;border:1px solid #176A33;background:#041208"></div></div></div>
+</div>
+<div class="cap" style="padding:0 64px">用户只做一件事：选项目。布局、独立窗口由系统收好、摆回，不问</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

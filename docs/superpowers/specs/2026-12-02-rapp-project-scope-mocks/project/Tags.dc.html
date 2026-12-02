@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>标签：点卡片上的记号勾选项目</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0;background:#020A04}
+button{font:inherit;color:inherit;background:none;border:none;padding:0 12px;height:40px;cursor:pointer}
+.l{display:inline-block;width:10px;height:10px;flex:none;box-sizing:border-box}
+.on{border-radius:50%;background:#B6FFC8;box-shadow:0 0 6px #B6FFC8}
+.idle{border-radius:50%;border:2px solid #3FBF68}
+.wait{width:9px;height:9px;background:#F2FFF5;transform:rotate(45deg);animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:.25}}
+.row{display:flex;gap:12px;align-items:center;height:44px;padding:0 12px}
+.rb{display:flex;gap:12px;align-items:center;height:44px;padding:0 12px;width:100%;text-align:left}
+.rb:hover{background:#07200F}
+.sel{background:#07200F}
+.q{color:#3FBF68}
+.sm{font-size:12px}
+.mk{color:#3FBF68;width:36px;text-align:right}
+.pop{background:#020A04;border:1px solid #176A33;box-shadow:0 16px 40px rgba(0,0,0,.7);padding:6px 0}
+.cap{color:#3FBF68;font-size:12px}
+</style>
+</helmet>
+<div style="width:1280px;height:800px;box-sizing:border-box;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;color:#7DFF9E;font-size:14px;position:relative;overflow:hidden">
+<div style="padding:48px 56px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:48px;align-items:start">
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="cap">① 每张卡片右端一个记号</div>
+<div class="pop">
+<div class="row"><span class="l on"></span>rapp 双屏<span class="q sm">布局</span><span style="flex:1"></span><span class="mk">#</span></div>
+<div class="row"><span class="l on"></span>claude · rapp<span style="flex:1"></span><span class="mk">#</span></div>
+<div class="row sel"><span class="l wait"></span><span style="font-weight:600">Claude</span><span style="flex:1"></span><span class="mk" style="color:#7DFF9E;font-weight:600">{{ markLabel }}</span></div>
+<div class="row"><span class="l idle"></span>zsh · scratch<span style="flex:1"></span><span class="mk" style="color:#176A33">#</span></div>
+</div>
+<div class="cap" style="line-height:1.9"># 在 1 个项目<br>#2 在 2 个项目<br>暗的：还没归项目</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="cap">② 点记号：勾选，可以连着点</div>
+<div class="pop">
+<sc-for list="{{ items }}" as="item" hint-placeholder-count="4">
+<button class="rb" onClick="{{ item.pick }}"><span style="width:14px">{{ item.mark }}</span>{{ item.name }}</button>
+</sc-for>
+<div style="height:1px;background:#0D3A1C;margin:4px 0"></div>
+<button class="rb q"><span style="width:14px"></span>新项目…</button>
+</div>
+<div class="cap" style="line-height:1.9">点一下勾上，再点一下取消<br>点外面关掉</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="cap">③ 立刻生效，不确认</div>
+<div class="pop" style="padding:0"><div class="row"><span style="flex:1">Claude 已移出 rapp</span><button>撤销</button></div></div>
+<div class="cap" style="line-height:1.9">取消当前项目：菜单关了卡片才移走<br>右键、长按卡片：同一个清单<br>会话、布局、全景的卡片都一样<br>⋯ 菜单里不再有「项目」</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+state = { on: ['rapp', 'rapp-llm'] };
+renderVals() {
+const on = this.state.on;
+const names = ['rapp', 'rapp-llm', 'notemd', 'arca'];
+const items = names.map((n) => ({
+name: n,
+mark: on.includes(n) ? '✓' : '',
+pick: () => this.setState({ on: on.includes(n) ? on.filter((x) => x !== n) : on.concat([n]) })
+}));
+return { items: items, markLabel: on.length > 1 ? '#' + on.length : '#' };
+}
+}
+</script>
+</body>
+</html>
