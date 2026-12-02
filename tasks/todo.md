@@ -2765,3 +2765,20 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   **待用户**：① 云控制台安全组放行 22026/tcp；② `cd website && npx cf auth login`；③ 部署一个只连 VPS 固定地址的探针 Worker（或者直接用 M3 的激活页），确认 `connect()` 能连到 `<relay>:22026`、收发一行
 - [ ] ④ Gmail 三种同意屏幕实测：**没能实测**，要管理员本人的 Google Cloud 项目和浏览器授权；「内部」还要 Workspace 组织。CLI 的授权（回环 + PKCE + `access_type=offline`）、发信、永久删除副本在 M2 按 Google 文档实现，用本机假 Gmail 服务器测。
   **待用户**：按 `tools/rapprelay-admin/README.md` 的步骤，用「测试中」「正式版（未验证）」「内部」各跑一次 `rapprelay-admin setup` + `add`，记下：要不要过 Google 验证、警告页长什么样、刷新令牌多久过期、「已发送」里的副本是否真的没了
+
+### M1–M4（2026-12-03）
+
+- [x] M1 服务层（`421a7619`、`fa6ffe20`）：用户目录、搬家、按 key 哈希入网、隔离、管理 API、`rapp-relay api`、TCP 激活入口
+- [x] M1b TCP 中继（`bdb81f88`）：TLS 1.3 + yamux，和 QUIC 逐项对照；bench：QUIC 1017 Mbit/s、TCP 10899 Mbit/s（本机回环）
+- [x] M2 `tools/rapprelay-admin`（`6dd7b81b`）：19 个测试，含本机 relay + 假 Gmail + node 激活 + probe 设备的全流程。顺带修了 relay：唯一的用户被重置后旧设备回 `key changed`
+- [x] M3 激活页（`a4658b62`）：`node --test website/` 33 个测试，含真 relay 端到端。**未上线**，见下
+- [x] M4 文档：`docker/relay/README.md`「Many users」、compose 注释、`smoke.sh` 第 9 项、relay 规格和配置规范跟改
+
+### 待用户（多用户上线前）
+
+- [ ] **云安全组放行 22026/tcp**（VPS 上 iptables 没拦，是云厂商那层）。不放行，激活链接一律「暂时连不上」
+- [ ] **发 relay 新镜像**：版本号和镜像标签归发版 session / 用户。新镜像在 Linux 上跑一次 `docker/relay/smoke.sh <image>`（本机没有 Docker，第 9 项只对本机编译的 relay 验证过）
+- [ ] **升级线上 relay**：先 `rapprelay-admin hash <你的邮箱> --ssh <relay>`，把结果填进 `RAPP_RELAY_ADMIN`，再换镜像（`docker/relay/README.md`「Many users」）。按 relay-vps-deploy 的规矩：留旧容器和数据卷备份以便回退
+- [ ] **接通激活页**（计划 I20）：官网现在是纯静态资源，加 Worker 入口后 `cf` 要另装构建工具（`wrangler` 或 `@cloudflare/vite-plugin`），发版的 `npx cf deploy ./dist` 也要跟着改。步骤在 `website/README.md`「Activation page」。切换前 `RAPP_SITE_ACTIVATE=1 node build.mjs` + `npx cf deploy --dry-run`；切换后同步改 CLAUDE.md 的发版第 5 步
+- [ ] **M0 ④ Gmail 实测**（见上）和**真端到端**：真发一封 → 点链接 → 生成 key → 设备用新 key 入网
+- [ ] 设备这一侧（app）走 TCP 中继：不在本次范围，relay 那边已就绪（`rust/relay/api/tcp.md`）

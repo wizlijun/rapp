@@ -76,4 +76,6 @@
 
 ## M4 收尾
 
+- [x] 文档跟改完；`smoke.sh` 第 9 项只对本机编译的 relay 验证过（本机没有 Docker）；上线事项见 `tasks/todo.md`「待用户（多用户上线前）」
+
 `docker/relay/README.md` 多用户一节、`docker-compose.yml` 注释、`smoke.sh`；规格 §17 的文档跟改；`tasks/todo.md` 记待用户实测的事；合并、推送

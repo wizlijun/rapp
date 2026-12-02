@@ -14,6 +14,13 @@
 - 本文取代 `2026-11-12-rapp-relay-security-requirements.md`（草稿）。
 - 本文修改 `2026-11-11-rapp-platform-design.md`（下称"平台规格"）的 D5、D8、§2.2–§2.4。
 
+> **2026-12-03 更新（多用户）。** `2026-12-03-rapp-relay-multi-user-design.md`（已确认、已实现）改了本文这几处，以那篇为准：
+> - §6.1、§6.2：一个 relay 可以有多把 key，每把一个用户（用户 id = relay 指纹 + 邮箱的 HMAC）；新用户的 key 由用户自己经激活页生成，relay 和管理员都看不到。§6.2 的"`rapp-relay key` 显示一次"只剩单 key 的 `users/default` 在用。
+> - §6.5、§10.2：管理命令多了 `api`（一行 JSON 一行回复，给 `rapprelay-admin` 用）和 `audit --tenant`；数据卷改成 `users/<用户 id>/{join,activation,devices.json,audit/}`、全局 `revoked.json`、`removed/`，旧数据卷升级时自动搬家。
+> - §1 "不做"里的 TCP 入口、§5.2、§12：relay 这一侧已做，多一个 22026/tcp：第一个字节 `{` 是激活入口，`0x16` 是 TCP 中继（TLS 1.3 + yamux，ALPN `rapp-relay-tcp/1`，`rust/relay/api/tcp.md`）。设备这一侧还没接。
+> - §9.2：连接数、每来源连接数对 QUIC 和 TCP 合起来算；新增 `max_devices_per_tenant`（64）、`max_tenants`（5000），`max_devices` 默认 10000。
+> - §14 租户一行：已实现，租户 = 用户 id，账号（邮箱）在 relay 之外；牵线、吊销名单、中心服务名单都只在同一个用户里。
+
 读法：每条决定后面标了是谁定的。"用户已定"带 U 号；"我定的"在 §19 汇总，等用户过目。
 
 ## 0. 用户的要求
@@ -257,7 +264,8 @@ rapp-relay devices                 列出入网的设备：ID、指纹、入网�
 rapp-relay revoke <ID 或指纹>       吊销；它的连接立刻断开，以后握手被拒
 rapp-relay unbind <ID>             解除 ID 和密钥的绑定
 rapp-relay enroll open|closed      打开或关闭入网
-rapp-relay audit [--since 7d] [--id …] [--event …]    查审计日志
+rapp-relay audit [--since 7d] [--id …] [--event …] [--tenant <用户 id>|relay]    查审计日志
+rapp-relay api                     管理 API：标准输入一行 JSON，标准输出一行回复（2026-12-03 多用户）
 rapp-relay check                   自检，给健康检查用
 ```
 

@@ -1,5 +1,8 @@
 # The relay on a Linux host. Host networking keeps the source addresses the relay rate-limits on.
-# Open 22026/udp in the firewall. Upgrade: docker compose pull && docker compose up -d
+# Open 22026/udp and 22026/tcp in the firewall (tcp: activation links and the TCP relay).
+# Upgrade: docker compose pull && docker compose up -d
+# Many users (README "Many users"): on the first start of a multi-user image, uncomment and fill in
+# RAPP_RELAY_ADMIN so your existing key and devices move under your own user id.
 services:
   rapp-relay:
     image: ghcr.io/wizlijun/rapp-relay:0.7.0
@@ -9,6 +12,8 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     user: "10001:10001"
+    # environment:
+    #   RAPP_RELAY_ADMIN: "<rapprelay-admin hash you@example.com>"
     volumes:
       - rapp-relay-data:/data
     restart: unless-stopped
