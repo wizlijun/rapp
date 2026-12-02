@@ -72,7 +72,7 @@ pub fn edges(pcm: &[i16]) -> Option<Edges> {
     })
 }
 
-/// The audio the final decodes: from [KEEP] before the onset, with the quiet after the speech topped up to [TAIL]
+/// The audio the final decodes, and a partial before the first committed block: from [KEEP] before the onset, with the quiet after the speech topped up to [TAIL]
 /// from the dropped leading quiet when there is enough of it. Unchanged when [edges] finds nothing, or when
 /// there is nothing to drop.
 pub fn shape(pcm: &[i16]) -> Cow<'_, [i16]> {

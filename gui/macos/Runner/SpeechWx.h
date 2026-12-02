@@ -22,7 +22,8 @@ char *wx_unpack(const char *pack, const char *dir);
 /// the reason in *err when err is not NULL.
 WxModel *wx_load(const char *dir, char **err);
 void wx_model_free(WxModel *model);
-/// Starts a recording; it keeps its own reference to the model.
+/// Starts a recording; it keeps its own reference to the model. When a `wx-capture` folder sits next to the model
+/// directory, the finished recording is kept there (rust/speech-wx capture.rs).
 WxStream *wx_stream_new(const WxModel *model);
 /// 16 kHz mono 16-bit samples.
 void wx_push(WxStream *stream, const int16_t *pcm, size_t n);

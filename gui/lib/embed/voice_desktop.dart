@@ -421,7 +421,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     final style = TextStyle(color: ink, fontSize: 17, height: 1.35);
     // Holding: the live words. Going out: the last of them (a cancel has cleared the recogniser's).
     final said = _hold.holding ? (_said = _hold.fixedText) : _said;
-    final words = said.isEmpty ? '正在听…' : voiceTail(said, style, width - 32, MediaQuery.textScalerOf(context));
+    final words = said.isEmpty ? voiceWaiting(voice) : voiceTail(said, style, width - 32, MediaQuery.textScalerOf(context));
     return KeyedSubtree(
       key: _bubbleBox,
       child: CustomPaint(
@@ -465,7 +465,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
                       level: voice.level.value,
                       levels: _levels,
                       color: ink,
-                      still: pick == VoicePick.cancel,
+                      still: pick == VoicePick.cancel || !voice.ready,
                     ),
                   ),
                 ),

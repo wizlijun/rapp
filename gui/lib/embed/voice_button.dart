@@ -28,6 +28,10 @@ bool get _linux => defaultTargetPlatform == TargetPlatform.linux;
 bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
 const voiceBlank = '没听清';
+const voiceTooEarly = '等出现「正在听…」再说';
+
+/// The bubble before any words: 「准备中…」 until audio comes in (say nothing yet), then 「正在听…」.
+String voiceWaiting(VoiceInput voice) => voice.ready ? '正在听…' : '准备中…';
 const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
 const voiceBusy = '上一段还在发送，已放进输入板';
 const voiceDenied = '需要麦克风和语音识别权限';
@@ -293,8 +297,10 @@ class VoiceHold extends ChangeNotifier {
         voice.onError = _interrupted;
         _said = fixedText;
         if (prefetch != null) voice.addListener(_onWords);
-        if (_touch) unawaited(HapticFeedback.mediumImpact());
+        // The haptic says 「说吧」: it waits for the audio, not for the recogniser's start (voice-ready design §3.1).
+        voice.onReady = _onReady;
         notifyListeners();
+        if (voice.ready) _onReady();
       case VoiceStart.asked:
         _pressed = false;
         _end(null);
@@ -387,6 +393,13 @@ class VoiceHold extends ChangeNotifier {
     if (code != 'interrupted') _setHint(voiceBlank);
   }
 
+  // Audio is coming in: 「准备中…」 turns 「正在听…」 and a touch press feels it.
+  void _onReady() {
+    if (!holding) return;
+    if (_touch) unawaited(HapticFeedback.mediumImpact());
+    notifyListeners();
+  }
+
   // New words while holding: the prefetch waits for the next pause.
   void _onWords() {
     if (!holding) return;
@@ -413,7 +426,13 @@ class VoiceHold extends ChangeNotifier {
     _pressed = false;
     voice.onMaxLength = null;
     voice.onError = null;
+    voice.onReady = null;
     _stopListening();
+    // Let go (to send or edit) before any audio came in: nothing was heard, and what was said is lost. A cancel,
+    // and a hint on when to start (voice-ready design §3.1). A 取消 or an interruption keeps its own way.
+    final early = !voice.ready && pick != VoicePick.cancel;
+    final heldMs = voice.sinceStart.inMilliseconds;
+    if (early) pick = VoicePick.cancel;
     final which = pick;
     final said = fixedText;
     if (which == VoicePick.cancel) {
@@ -428,6 +447,10 @@ class VoiceHold extends ChangeNotifier {
     switch (which) {
       case VoicePick.cancel:
         await voice.cancel();
+        if (early) {
+          log?.call('voice: released before any audio, ${heldMs}ms after the press');
+          _setHint(voiceTooEarly);
+        }
       case VoicePick.send || VoicePick.edit:
         final words = await voice.stop();
         // Run once more on the final words, timed for the log (the last partial's result is not reused).
@@ -488,7 +511,9 @@ class VoiceHold extends ChangeNotifier {
     if (l == null) return;
     final t = voice.lastTiming;
     final fixMs = (fixing.elapsedMicroseconds / 1000).toStringAsFixed(2);
-    l('voice: first ${t?.firstPartialMs ?? '-'}ms, final ${t?.finalMs ?? '-'}ms, '
+    final ready = voice.lastReady;
+    l('voice: ready ${ready == null ? '-' : '${ready.ms}ms${ready.fallback ? ' (fallback)' : ''}'}, '
+        'first ${t?.firstPartialMs ?? '-'}ms, tail ${voice.lastTail.inMilliseconds}ms, final ${t?.finalMs ?? '-'}ms, '
         'fix ${r.changes.length} in ${fixMs}ms, out ${out}ms');
   }
 
@@ -514,6 +539,7 @@ class VoiceHold extends ChangeNotifier {
     if (holding || _pressed) {
       voice.onMaxLength = null;
       voice.onError = null;
+      voice.onReady = null;
       unawaited(voice.cancel());
     }
     _end(null);
