@@ -1,4 +1,5 @@
 import AVFoundation
+import RappSession
 #if os(iOS)
 import Flutter
 import UIKit
@@ -27,6 +28,17 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   private(set) var generation = 0
   private var engine: AVAudioEngine?
   private var sessionActive = false
+  /// The microphone's format while `engine` runs.
+  private var micFormat: AVAudioFormat?
+  /// Where the tap's buffers go: the live recording, or the pre-roll while the microphone waits (design §6).
+  private let tap = MicTap(keep: SpeechPlugin.preRoll)
+  /// Turns the waiting microphone off.
+  private var cool: DispatchWorkItem?
+
+  /// How long the microphone stays on after a recording no longer needs it, so that the next press records at
+  /// once (voice ready design §6), and how much of the audio from just before that press it gets.
+  static let warmFor: TimeInterval = 10
+  static let preRoll: TimeInterval = 0.3
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -132,7 +144,7 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     }
     run.stopped = true
     run.stoppedAt = Self.now()
-    stopAudio()
+    park()
     run.finish()
     let grace = recognizer.finalGrace
     DispatchQueue.main.asyncAfter(deadline: .now() + grace) { [weak self, weak run] in
@@ -144,12 +156,12 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  /// Drops the current recording, if any, without telling Dart.
+  /// Drops the current recording, if any, without telling Dart. The microphone waits for the next press.
   private func end() {
     guard let run else { return }
     self.run = nil
     run.abort()
-    stopAudio()
+    park()
   }
 
   // MARK: - Events to Dart (main thread; events from a recording that is no longer current are dropped)
@@ -215,12 +227,15 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   #endif
 
   /// A call, Siri, Control Center or leaving the app: a live recording is cancelled and Dart told so.
-  /// A stopped one is only waiting for its text and keeps going.
+  /// A stopped one is only waiting for its text and keeps going. Either way the microphone goes off now.
   private func interrupt() {
     generation += 1
-    guard let run, !run.stopped else { return }
-    end()
-    channel.invokeMethod("error", arguments: ["code": "interrupted"])
+    if let run, !run.stopped {
+      end()
+      channel.invokeMethod("error", arguments: ["code": "interrupted"])
+    }
+    if engine != nil { log("voice: microphone off (interrupted)") }
+    stopAudio()
   }
 
   // MARK: - Permissions: the microphone here, the rest the engine's
@@ -259,9 +274,22 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
 
   // MARK: - Audio
 
-  /// Activates the session and starts the engine. `makeFeed` gets the microphone's format and returns what
-  /// each tapped buffer is handed to (on the audio thread), or nil to give up.
+  /// Activates the session and starts the engine, or takes the microphone still on from the last recording
+  /// (design §6). `makeFeed` gets the microphone's format and returns what each tapped buffer is handed to (on the
+  /// audio thread, or here for the audio kept from before the press), or nil to give up.
   func startAudio(_ makeFeed: (AVAudioFormat) -> ((AVAudioPCMBuffer) -> Void)?) -> Bool {
+    cool?.cancel()
+    cool = nil
+    if let engine, engine.isRunning, let micFormat, !tap.attached {
+      guard let feed = makeFeed(micFormat) else {
+        stopAudio()
+        return false
+      }
+      let before = tap.attach(feed)
+      log("voice: microphone already on, \(Int((before * 1000).rounded()))ms from before the press")
+      return true
+    }
+    stopAudio()  // Off, or stopped under us (another input device, the system): start it afresh.
     #if os(iOS)
     let session = AVAudioSession.sharedInstance()
     do {
@@ -285,16 +313,20 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       stopAudio()
       return false
     }
-    // The level goes to Dart at most every 50 ms; the tap is the only writer of `lastLevel`.
+    // The level goes to Dart at most every 50 ms, and only while a recording takes the audio; the tap is the
+    // only writer of `lastLevel`.
     var lastLevel = Date.distantPast
+    let tap = self.tap
+    tap.attach(feed)
     input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+      guard let feed = tap.take(buffer) else { return }
       feed(buffer)
       let now = Date()
       guard now.timeIntervalSince(lastLevel) >= 0.05, let rms = Self.rms(buffer) else { return }
       lastLevel = now
       let value = Self.level(rms: rms)
       DispatchQueue.main.async {
-        guard let self, self.engine != nil else { return }
+        guard let self, self.engine != nil, tap.attached else { return }
         self.channel.invokeMethod("level", arguments: ["value": value])
       }
     }
@@ -305,7 +337,23 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
       stopAudio()
       return false
     }
+    micFormat = format
     return true
+  }
+
+  /// The recording no longer takes the audio: the microphone stays on `warmFor`, keeping only the pre-roll,
+  /// then goes off unless a press took it (design §6).
+  private func park() {
+    guard engine != nil, tap.detach() else { return }
+    cool?.cancel()
+    let item = DispatchWorkItem { [weak self] in
+      guard let self, !self.tap.attached else { return }
+      self.cool = nil
+      self.stopAudio()
+      self.log("voice: microphone off after \(Int(Self.warmFor))s unused")
+    }
+    cool = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.warmFor, execute: item)
   }
 
   /// Microphone loudness 0...1: decibels of `rms`, -50 dB (or less) = 0, 0 dB = 1.
@@ -323,6 +371,10 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   }
 
   private func stopAudio() {
+    cool?.cancel()
+    cool = nil
+    tap.clear()
+    micFormat = nil
     if let engine {
       engine.inputNode.removeTap(onBus: 0)
       engine.stop()

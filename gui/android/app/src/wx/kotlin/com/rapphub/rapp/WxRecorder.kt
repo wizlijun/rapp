@@ -1,5 +1,5 @@
 // Adapted from voicekey (https://github.com/J3n5en/voicekey), src/android/app/src/main/java/j3/voicekey/Recorder.kt at commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License, Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
-// Changed: renamed, thread `rapp-mic`, the all-zeros check only logs (no callback), English messages.
+// Changed: renamed, thread `rapp-mic`, the all-zeros check only logs (no callback), English messages, `alive`.
 package com.rapphub.rapp
 
 import android.annotation.SuppressLint
@@ -60,6 +60,9 @@ class WxRecorder(
             }
         }
     }
+
+    /** Still reading: not stopped, and the microphone has not failed under it. */
+    val alive: Boolean get() = running && worker.isAlive
 
     fun stop() {
         running = false

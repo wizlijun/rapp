@@ -2630,7 +2630,10 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 最终识别剪掉开口前多余的安静（保留 75 ms），尾部安静不足 250 ms 时用剪下的底噪补齐（`rust/speech-wx/src/edges.rs`）。TTS 语料 11 种按键情况全部变好或持平，开口前 400 ms 时短句 CER 51.5/62.8 → 35.9/48.4（dev/test）
 - [ ] 真人录音验证：建 `~/rapp/local/wx-capture`（voice-ready 规格 §3.4），录 40 个短语（一按就说、停一下再说各一遍），在 `index.tsv` 第三列填实际说的话，跑 `scripts/wx-eval/real.py`
 - [x] 量话筒冷启动：Dart 日志 `voice: ready <ms>`（按下到第一个音量事件），各平台通用（`docs/superpowers/specs/2026-12-02-rapp-voice-ready-design.md`）
-- [ ] 真机读数：iPhone、安卓、Mac 各按 10 次，看 `voice: ready`；常在 300 ms 以上再考虑松手后保留话筒（voice-ready 规格 §2 B）
+- [ ] 真机读数：iPhone、安卓、Mac 各按 10 次，看 `voice: ready`（第一按是冷启动；10 秒内的再按应只有几十毫秒）
+- [x] 松手后话筒再开 10 秒，下次按下立刻能说、带上按下前 300 ms（voice-ready 规格 §6）：macOS、iOS 所有引擎，安卓只有 wx 测试构建（正式包是系统识别）；切走 app / 窗口失焦 / 来电立刻关
+- [ ] 真机看待命：Mac 菜单栏和 iPhone 的话筒指示灯在松手后 10 秒熄灭、切到别的 app 立刻熄灭；日志有 `microphone already on, 300ms from before the press`；iPhone 上松手后音乐 10 秒内恢复
+- [ ] Swift 的 `MicTapTests` 要在有 Xcode 的机器上跑一次 `swift test --filter MicTapTests`（写的机器只有命令行工具，没有 XCTest，是用替身跑过的）
 - [x] 话筒没准备好时气泡写「准备中…」，收到音频才写「正在听…」并震动；没准备好就松手提示「等出现「正在听…」再说」
 - [x] 松手时还在说就多录 300 ms（按音量判断，日志 `tail 300ms`）；真机上看触发频率，太频繁就调判断比例
 - [x] 临时文字（前 5 秒）也从开口前开始解码、补底噪尾巴：开口前 400 ms 时预览字错率 63.7/77.4 → 33.0/50.0
