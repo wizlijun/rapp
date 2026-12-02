@@ -433,6 +433,8 @@ class SessionBlock extends StatelessWidget {
         Standby.open => '没有打开',
         null => switch (entry.lamp) {
           Lamp.active => '活动',
+          // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
+          Lamp.disconnected when entry.takenOver && entry.reason != null => entry.reason!,
           Lamp.disconnected => entry.reason == null ? '已断开' : '已断开：${entry.reason}',
           final l => lampWord(l),
         },

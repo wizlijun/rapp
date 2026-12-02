@@ -50,7 +50,7 @@ import 'app_profile_store.dart';
 import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
-import 'term_status.dart' show programLamp, programWord, termAskWord;
+import 'term_status.dart' show programLamp, programWord, termAskWord, termLamp;
 import 'lifecycle.dart';
 import 'net_marker.dart' show weakRttMs;
 import 'pin_files.dart';
@@ -2531,6 +2531,14 @@ class MainState extends ChangeNotifier {
     return r == null || r.dead ? null : r.ps;
   }
 
+  /// The lamp of text terminal [app]'s live row on [device] ([termLamp]); null for another app, a row that is gone or
+  /// dead, or a device that dropped (its last list is stale).
+  Lamp? _termRowLamp(String device, String app) {
+    if (!isTermApp(app) || _offlineSince.containsKey(device)) return null;
+    final r = hub?.termLists[device]?.terms.where((r) => r.id == app).firstOrNull;
+    return r == null || r.dead ? null : termLamp(r, _now().millisecondsSinceEpoch ~/ 1000);
+  }
+
   /// A text terminal on [device] whose live row says its program waits for the person.
   bool _termBlocked(String device, String app) => _termPs(device, app)?.state == 'blocked';
 
@@ -2548,7 +2556,7 @@ class MainState extends ChangeNotifier {
       appName: r.app == 'desktop:' ? _desktopName(r.id) : r.appName,
       device: deviceName(r.id),
       path: r.path,
-      lamp: r.phase != Phase.disconnected && _termBlocked(r.id, r.app) ? Lamp.waiting : recordLamp(r, rs),
+      lamp: r.phase != Phase.disconnected && _termBlocked(r.id, r.app) ? Lamp.waiting : recordLamp(r, rs, termRow: _termRowLamp(r.id, r.app)),
       bytesPerSecond: r.phase == Phase.live ? rs?.bytesPerSecond : null,
       reason: r.phase == Phase.disconnected ? disconnectWord(r.reason) : null,
       takenOver: r.phase == Phase.disconnected && takenOver(r.reason),

@@ -188,4 +188,23 @@ void main() {
     r.phase = Phase.disconnected;
     expect(recordLamp(r, rs), Lamp.disconnected);
   });
+
+  test('a text terminal in no cell: connected once its panes come, its row says what it does', () {
+    final r = SessionRecord('111', 'term:pty:abc', 'zsh', 'lan')..phase = Phase.live;
+    final rs = RemoteSession(1, 'zsh');
+    expect(recordLamp(r, rs, termRow: Lamp.active), Lamp.connecting, reason: 'not connected yet');
+    rs.apply(const ReadyEvent(1, 'claude'));
+    expect(recordLamp(r, rs), Lamp.idle, reason: 'no screen asked for, no row: connected and quiet');
+    expect(recordLamp(r, rs, termRow: Lamp.waiting), Lamp.waiting);
+    expect(recordLamp(r, rs, termRow: Lamp.active), Lamp.active);
+  });
+
+  test('an app in no cell: what its host infers shows before any picture', () {
+    final r = SessionRecord('111', 'com.anthropic.claude', 'Claude', 'lan')..phase = Phase.live;
+    final rs = RemoteSession(1, 'Claude');
+    rs.apply(const ReadyEvent(1, 'Claude'));
+    expect(recordLamp(r, rs, termRow: Lamp.active), Lamp.connecting, reason: 'an app needs a picture or a state');
+    rs.apply(const AppStateEvent(1, '{"state":"working","health":"ok"}'));
+    expect(recordLamp(r, rs), Lamp.active);
+  });
 }
