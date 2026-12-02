@@ -14,6 +14,7 @@ use crate::pty::launch;
 use crate::pty::local::{self, Status};
 use crate::pty::saved;
 use crate::pty::sweep;
+use crate::pty::sysdialog;
 use crate::shells::{self, Shell};
 use crate::unread::Unread;
 use crate::wire::{Got, Lines, MAX_IN_LINE};
@@ -55,8 +56,16 @@ const NO_LAUNCHER: &str = "terminal app unavailable: a graphical desktop and ins
 const NO_SHELL: &str = "this shell is not found any more";
 /// `open`'s `from` for 新建: beside the terminal used last, else where the newest saved one was.
 const FROM_LAST: &str = "last";
+/// How often a new terminal looks for a system dialog on the screen while its window is awaited.
+const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
+
+/// The error for the system dialogs on this Mac's screen now ([`sysdialog::message`]); None when there are none.
+#[cfg(unix)]
+async fn dialog_up() -> Option<String> {
+    tokio::task::spawn_blocking(|| sysdialog::message(&sysdialog::on_screen())).await.ok().flatten()
+}
 
 pub struct ServeOpts {
     /// `term.json`, read afresh for every request.
@@ -788,9 +797,10 @@ impl Worker {
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
-        // A window that is slow to start may still read it after the wait: that one is left for the sweep.
+        // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
+        // held up by a system dialog: answered, the window starts after all.
         if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
-            || e == launch::START_TIMEOUT) {
+            || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
             let _ = std::fs::remove_file(&file);
         }
         res
@@ -895,11 +905,30 @@ impl Worker {
         } else {
             Vec::new()
         };
-        let started = tokio::task::spawn_blocking({
+        // A system dialog on that Mac (a permission prompt, a security check) holds the window up with nothing on the
+        // asker's screen: one already up refuses at once, one that comes up while opening or waiting ends the wait,
+        // and the error says what it is so the person goes to answer it. Not with a test launcher.
+        let watch = cfg!(target_os = "macos") && with.is_none();
+        if watch {
+            if let Some(m) = dialog_up().await {
+                return Err(m);
+            }
+        }
+        let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
             move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours)
-        })
-        .await;
+        });
+        let started = loop {
+            tokio::select! {
+                r = &mut opening => break r,
+                _ = tokio::time::sleep(DIALOG_EVERY), if watch => {
+                    // The open runs on (it is bounded) and its window, if it comes, is found by the sweep or a list.
+                    if let Some(m) = dialog_up().await {
+                        return Err(m);
+                    }
+                }
+            }
+        };
         let cut_off = match started {
             Ok(Ok(l)) => l == launch::Launched::CutOff,
             Ok(Err(e)) if e.to_string() == launch::NO_DESKTOP => return Err(launch::NO_DESKTOP.into()),
@@ -910,12 +939,20 @@ impl Worker {
             _ => return Err("could not open the terminal window".into()),
         };
         let end = tokio::time::Instant::now() + OPEN_WAIT;
+        let mut looked = tokio::time::Instant::now();
         loop {
             let found = local::scan(dir, token).await.into_iter().find(|s| s.ticket.as_deref() == Some(ticket));
             if let Some(s) = found {
                 return Ok(s);
             }
-            if tokio::time::Instant::now() >= end {
+            let now = tokio::time::Instant::now();
+            if watch && (now >= end || now - looked >= DIALOG_EVERY) {
+                looked = now;
+                if let Some(m) = dialog_up().await {
+                    return Err(m);
+                }
+            }
+            if now >= end {
                 return Err(if cut_off { launch::no_answer(&app) } else { NOT_STARTED }.into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
