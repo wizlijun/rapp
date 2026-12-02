@@ -15,6 +15,7 @@ rapp update status [--json]                     看升级状态
 rapp update rollback [--timeout 秒] [--json]    回到上一版
 rapp center                                     看中心服务
 rapp center on|off                              在这台上开、关中心服务
+rapp center prefs                               中心服务上存的各份设置：时间和大小（不显示内容）
 rapp load [设备…] [--top] [--json]   各设备的余力、各项数值、警告；不写设备名就列出全部，含本机
 rapp load pick [--json]              推荐一台设备，并说明原因
 rapp components [设备] [--json]               列出组件和状态（不写设备就是本机）
@@ -42,6 +43,8 @@ pub enum Cmd {
     /// `rapp center [on|off]` (`rapp state` is the old name): None shows, Some turns the center
     /// service on or off.
     Center { on: Option<bool> },
+    /// `rapp center prefs`: what the center service in use keeps, by name, time and size.
+    CenterPrefs,
     Load { devices: Vec<String>, top: bool, json: bool },
     LoadPick { json: bool },
     /// `rapp components …` (components spec §8.4).
@@ -99,6 +102,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         "update" => update(rest),
         name @ ("center" | "state") => match rest {
             [] => Ok(Cmd::Center { on: None }),
+            [w, rest @ ..] if w == "prefs" => match rest {
+                [] => Ok(Cmd::CenterPrefs),
+                [extra, ..] => Err(format!("多写了：{extra}")),
+            },
             [w, rest @ ..] if w == "on" || w == "off" => match rest {
                 [] => Ok(Cmd::Center { on: Some(w == "on") }),
                 [extra, ..] => Err(format!("多写了：{extra}")),
@@ -279,6 +286,15 @@ mod tests {
         assert_eq!(p("state x"), Err("不认识的命令：state x".into()));
         assert_eq!(p("state up"), Err("不认识的命令：state up".into()));
         assert_eq!(p("state on x"), Err("多写了：x".into()));
+    }
+
+    #[test]
+    fn center_prefs() {
+        assert_eq!(p("center prefs"), Ok(Cmd::CenterPrefs));
+        assert_eq!(p("state prefs"), Ok(Cmd::CenterPrefs));
+        assert_eq!(p("center prefs x"), Err("多写了：x".into()));
+        assert_eq!(p("center prefs --json"), Err("多写了：--json".into()));
+        assert!(USAGE.contains("rapp center prefs"));
     }
 
     #[test]

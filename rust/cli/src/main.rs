@@ -3,6 +3,7 @@
 //! `data-root` pointer, `~/rapp`); `$RAPP_LOCAL` names it directly (for tests).
 
 mod args;
+mod center;
 mod emit;
 // Called on Windows only; its tests run everywhere.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -160,6 +161,7 @@ async fn main() {
             }
             print!("{}", say::state(&r));
         }
+        Cmd::CenterPrefs => center::prefs().await,
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
         Cmd::Components { what, device, json } => components::run(what, device, json).await,
