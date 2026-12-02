@@ -104,7 +104,6 @@ void main() {
     expect(find.text('放进输入框'), findsNothing);
     await menu(tester, '01A');
     expect(find.text('从记录里去掉'), findsOneWidget);
-    expect(find.text('git 历史里还在'), findsOneWidget);
     await tester.tap(find.byKey(const Key('put-01A')));
     await tester.pumpAndSettle();
     expect(put, '跑一下部署脚本\n第二行');
@@ -255,12 +254,10 @@ void main() {
     expect(find.byKey(const Key('history-01A')), findsOneWidget);
     await menu(tester, '01B');
     expect(find.byKey(const Key('remove-01B')), findsOneWidget);
-    expect(find.text('git 历史里还在'), findsOneWidget);
     await tester.tapAt(Offset.zero); // close it
     await tester.pumpAndSettle();
     await menu(tester, '01A');
     expect(find.byKey(const Key('remove-01A')), findsNothing);
-    expect(find.text('git 历史里还在'), findsNothing);
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (c) async {
       if (c.method == 'Clipboard.setData') copied.add((c.arguments as Map)['text'] as String);

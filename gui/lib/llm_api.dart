@@ -1,4 +1,4 @@
-// The virtual network's LLM gateway (rapp-llm): where it is, its key (`local/llm.json`, 0600, never in git), a
+// The virtual network's LLM gateway (rapp-llm): where it is, its key (`local/llm.json`, 0600, never synced), a
 // connection test, and the small text APIs (`POST /v1/apps/<name>`). The gateway answers a success with the text
 // itself (200, text/plain, streamed or whole); anything else is a failure and the caller keeps the user's text.
 import 'dart:async';

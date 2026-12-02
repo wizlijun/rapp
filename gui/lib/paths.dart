@@ -64,7 +64,7 @@ class DataDir {
 
   String get _sep => os == 'windows' ? '\\' : '/';
 
-  /// This device's private dir (secrets, state); never in git.
+  /// This device's private dir (secrets, state); never synced.
   String get localDir => '$root${_sep}local';
 
   /// Shared between devices; holds `workspace.json` and `apps.json`.

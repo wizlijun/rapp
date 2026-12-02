@@ -1,6 +1,6 @@
 // Keeps the 快捷区 docs of [QuickPrefs] in step with the center service's `prefs` builtin (quick-row spec §10.2–
 // §10.4). The rules are quick_merge.dart's; this file does the I/O, the timers and the bookkeeping in
-// `<localDir>/quick-sync.json` (§10.1: not in git): which service (its store id), each doc's `synced` and the other
+// `<localDir>/quick-sync.json` (§10.1: never synced): which service (its store id), each doc's `synced` and the other
 // devices' usage copied from the service.
 import 'dart:async';
 import 'dart:convert';

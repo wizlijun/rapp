@@ -6,7 +6,7 @@ import '../embed/session_port.dart';
 import '../paths.dart';
 import 'resources_state.dart';
 
-const pinHint = '固定的条目存进了数据目录；文字会进 git 历史，取消固定只删文件，历史里还在';
+const pinHint = '固定的条目会同步到你所有的设备；取消固定后各台都会删掉';
 const pinHintMarker = 'pin-hint-shown';
 const restoredSource = '之前固定的';
 
