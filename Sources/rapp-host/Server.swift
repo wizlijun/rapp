@@ -23,6 +23,8 @@ final class Server {
     private var intakes: Set<Intake> = []
     /// Device names from rapp-service, by the peer port of its connection to this worker (R2).
     private var peerNames = PeerNames()
+    /// Peer ports rapp-service marked as probes (stdin `probe`), newest last; each is used once.
+    private var probePorts: [UInt16] = []
 
     init(options: HostServeOptions, output: WorkerOutput) {
         self.options = options
@@ -79,6 +81,17 @@ final class Server {
         queue.async { self.peerNames.set(name, for: port) }
     }
 
+    /// rapp-service's connection from local port `port` only reads the app's state (stdin `probe`): it opens the
+    /// app quietly, and it is refused while a session runs instead of taking it over.
+    func probe(port: UInt16) {
+        queue.async {
+            self.probePorts.removeAll { $0 == port }
+            self.probePorts.append(port)
+            if self.probePorts.count > peerNamesKept { self.probePorts.removeFirst(self.probePorts.count - peerNamesKept) }
+            self.output.emit(.probing(port: port))
+        }
+    }
+
     /// Another device just operated A (stdin `yield`): this session's input waits (R7, R8).
     func yieldTo(_ by: String) {
         queue.async { self.session?.yielded(to: by) }
@@ -117,7 +130,16 @@ final class Server {
         switch message {
         case let .hello(token, bundleID, _, _, _, _):
             let name: String?
-            if case let .hostPort(_, port) = connection.endpoint { name = peerNames[port.rawValue] } else { name = nil }
+            var probe = false
+            if case let .hostPort(_, port) = connection.endpoint {
+                name = peerNames[port.rawValue]
+                if let at = probePorts.firstIndex(of: port.rawValue) {
+                    probePorts.remove(at: at)
+                    probe = true
+                }
+            } else {
+                name = nil
+            }
             if let old = session {
                 // Only a hello that would itself be accepted takes over; any other leaves the running session alone (R4).
                 if case let .failure(error) = checkHello(token: token, bundleID: bundleID, expected: options.token,
@@ -125,12 +147,17 @@ final class Server {
                     reject(connection, "\(error)", notify: true)
                     return
                 }
+                // A probe only looks while nobody is looking: it never takes a session over.
+                if probe {
+                    reject(connection, "busy", notify: true)
+                    return
+                }
                 // Ends now, on this queue: its onEnd clears `session` and its side connections before the new one
                 // exists. One whose own hello failed is already ending with that reason; its onEnd leaves the new one be.
                 if old.started { old.takeOver(by: name) }
             }
             let newSession = Session(connection: connection, token: options.token, boundApp: options.app,
-                                     peerName: name, output: output, queue: queue) { [weak self] ended, reason, started in
+                                     peerName: name, quiet: probe, output: output, queue: queue) { [weak self] ended, reason, started in
                 guard let self else { return }
                 if started {
                     self.output.log("session ended: \(reason)")
@@ -240,6 +267,8 @@ final class Session {
     private let boundApp: String?
     /// The device name rapp-service announced for this connection, if any.
     private let peerName: String?
+    /// A probe's session (stdin `probe`): the app is not launched, raised or asked to reopen a window.
+    private let quiet: Bool
     private let output: WorkerOutput
     private let queue: DispatchQueue
     private let trackerQueue = DispatchQueue(label: "rapp.windows")
@@ -346,12 +375,13 @@ final class Session {
     private var lastWidth = 0
     private var lastHeight = 0
 
-    init(connection: NWConnection, token: String, boundApp: String?, peerName: String?, output: WorkerOutput,
-         queue: DispatchQueue, onEnd: @escaping (Session, String, Bool) -> Void) {
+    init(connection: NWConnection, token: String, boundApp: String?, peerName: String?, quiet: Bool = false,
+         output: WorkerOutput, queue: DispatchQueue, onEnd: @escaping (Session, String, Bool) -> Void) {
         self.connection = connection
         self.token = token
         self.boundApp = boundApp
         self.peerName = peerName
+        self.quiet = quiet
         self.output = output
         self.queue = queue
         self.onEnd = onEnd
@@ -701,11 +731,11 @@ final class Session {
             waitForUnlock(bundleID: bundleID)
             return
         }
-        let (fps, density) = (self.fps, Double(self.density))
+        let (fps, density, quiet) = (self.fps, Double(self.density), self.quiet)
         let trackerQueue = self.trackerQueue
         Task { [weak self] in
             do {
-                let found = try await WindowCapture.find(bundleID: bundleID)
+                let found = try await WindowCapture.find(bundleID: bundleID, quiet: quiet)
                 let display = found.display.frame
                 let tracker = WindowTracker(pid: found.app.processIdentifier, appName: found.app.localizedName,
                                             display: display)

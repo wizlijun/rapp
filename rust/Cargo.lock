@@ -2003,6 +2003,7 @@ dependencies = [
  "libc",
  "quinn",
  "rand 0.9.5",
+ "rapp-client-core",
  "rapp-conn",
  "rapp-net",
  "rapp-ports",

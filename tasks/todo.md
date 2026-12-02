@@ -2706,8 +2706,18 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 设备的服务连上 relay 后发 `center`（报自己的中心服务端口，没有就报 null），relay 把同一网里开着中心服务的设备名单推给发过 `center` 的连接（`centers`，带 seq）。PC 的服务把名单记进 sink 表（`from:"relay"`），手机的 hub 给名单里的每台建 kind=state 的本地端口。不用互相添加、不用密码（访客见 fix/center-guest）。
 
-- [ ] **relay 服务器要升级到带这个功能的版本**（`scripts/build-relay-image.sh` 出镜像再部署）。旧 relay 回 `bad request`，设备照旧只靠互相添加来找
+- [x] **relay 服务器要升级到带这个功能的版本**（`scripts/build-relay-image.sh` 出镜像再部署）。旧 relay 回 `bad request`，设备照旧只靠互相添加来找
+  - 2026-12-02 已部署：VPS 上 `rapp-relay` 容器换成 `ghcr.io/wizlijun/rapp-relay:0.15.112-45db150`（main 45db1501 的程序，Mac 上交叉编译成静态 musl，套在 0.13.1 镜像上；VPS 拉不到 Docker Hub，构建阶段跑不了）。这个标签只在 VPS 本地，没推 ghcr。旧容器留作 `rapp-relay-0.13.1-old`，数据卷备份在 `/root/rapp-relay-data-20261202-152542.tgz`。以后走正常流程（`build-relay-image.sh --push`）时把 ghcr 补上
 - [ ] 实机：一台 Mac 开着中心服务，另一台没添加它的 Mac：总览里中心服务几秒内能连上；service.log 里有 `"ev":"state_sink"…"from":"relay"`
 - [ ] 实机：中心服务那台关掉中心服务：另一台的中心服务状态变成没有（不会一直挂着连不上）
 - [ ] 实机：iPhone / 安卓没添加中心服务那台：同步能用；hub.log 里有 `relay_centers`
 - [ ] 实机：relay 重启：设备重连后名单照常（seq 按连接算，不会被旧 seq 挡住）
+
+## 会话列表看一眼没打开的串流会话（feat/peek-standby）
+
+打开「当前会话」下拉时，没打开的串流会话卡片（标签待命、别处开着）各看一眼：有设备在串流就写「在 X 上用着」，没人用就安静连上去按状态规则读一次状态（带「推断」）。同一张卡 60 秒内不重看，结果留 5 分钟；同一台设备一次只看一个。被控端连接先经 stdin `probe` 标记、等 `probing` 回执再 hello：不拉起、不抬到前台、不重开窗口，遇到别人的会话回 busy，不接管。
+
+- [ ] Windows / Linux 被控端的 `open_quiet` 还没做（host-core 默认拒绝），服务也只在 macOS 上真连；这两种设备现在只能回「在 X 上用着」
+- [ ] 实机：Mac A 上的 app 没人开着，B 打开下拉：卡片几秒内出现状态，A 的窗口不动、不抬前台，访问记录里没有这次连接
+- [ ] 实机：C 正在串流这个 app，B 打开下拉：卡片写「在 C 上用着」，C 的画面不断
+- [ ] 实机：看的同时 C 正好打开：C 照常拿到会话（看的那一下让路）

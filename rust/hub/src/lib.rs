@@ -11,6 +11,7 @@ mod labels;
 mod link;
 mod netmon;
 mod pause;
+mod peek;
 mod ports;
 mod presence;
 mod refusal;
@@ -548,6 +549,7 @@ impl Hub {
                 terms::command(self, c, v).await?
             }
             Some(c @ ("set_label" | "reset_label")) => labels::command(self, c, v).await?,
+            Some("peek") => peek::command(self, v).await?,
             Some("set_service") => services::command(self, v).await?,
             Some("no_lock") => services::no_lock(self, v).await?,
             _ => bail!("unknown cmd"),

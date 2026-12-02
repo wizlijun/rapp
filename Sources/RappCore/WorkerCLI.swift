@@ -213,6 +213,8 @@ public enum WorkerEvent: Equatable {
     /// B had A's system password typed at the lock screen (never the password itself).
     case unlock
     case exit(code: Int32, reason: String)
+    /// The `probe` command for `port` landed (peek spec): rapp-service may say hello on that connection now.
+    case probing(port: UInt16)
 
     public var jsonLine: String {
         switch self {
@@ -250,6 +252,8 @@ public enum WorkerEvent: Equatable {
             return RappCore.jsonLine(["event": "unlock"])
         case let .exit(code, reason):
             return RappCore.jsonLine(["event": "exit", "code": Int(code), "reason": reason])
+        case let .probing(port):
+            return RappCore.jsonLine(["event": "probing", "port": Int(port)])
         }
     }
 }
@@ -267,6 +271,8 @@ public enum WorkerCommand: Equatable {
     case kick, quit, focus
     case peer(port: UInt16, name: String)
     case yield(by: String)
+    /// rapp-service's connection from local port `port` is a probe (peek spec): it opens quietly and never takes over.
+    case probe(port: UInt16)
 }
 
 /// The command on one stdin line; nil if the line is not a JSON object with a known `cmd` and its fields.
@@ -284,6 +290,9 @@ public func parseWorkerCommand(_ line: String) -> WorkerCommand? {
     case "yield":
         guard let by = object["by"] as? String else { return nil }
         return .yield(by: by)
+    case "probe":
+        guard let port = object["port"] as? Int, let port = UInt16(exactly: port) else { return nil }
+        return .probe(port: port)
     default: return nil
     }
 }

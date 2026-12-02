@@ -123,6 +123,7 @@ final class CLIFixtures: XCTestCase {
         case let .inputBlocked(by): return ["type": "input_blocked", "by": by]
         case .unlock: return ["type": "unlock"]
         case let .exit(code, reason): return ["type": "exit", "code": Int(code), "reason": reason]
+        case let .probing(port): return ["type": "probing", "port": Int(port)]
         }
     }
 
@@ -163,6 +164,7 @@ final class CLIFixtures: XCTestCase {
             events.append(Self.stats(kbps))
         }
         events.append(Self.stats(3.3, rtt: 0, base: 0, latency: 0, weak: true, fulls: 1, enc: 0))
+        events.append(.probing(port: 50123))
         var cases: [[String: Any]] = []
         for (i, e) in events.enumerated() {
             cases.append(Self.c("event \(i)", ["fn": "event", "event": Self.event(e)], e.jsonLine))
@@ -240,6 +242,7 @@ final class CLIFixtures: XCTestCase {
         case .focus: return ["cmd": "focus"]
         case let .peer(port, name): return ["cmd": "peer", "port": Int(port), "name": name]
         case let .yield(by): return ["cmd": "yield", "by": by]
+        case let .probe(port): return ["cmd": "probe", "port": Int(port)]
         }
     }
 
@@ -259,6 +262,9 @@ final class CLIFixtures: XCTestCase {
             #"{"cmd":"peer","port":65535,"name":3}"#, #"{"cmd":"yield","by":""}"#, #"{"cmd":"yield","by":null}"#,
             #"{"cmd":"quit""#, "   ", "\t", "{}", #"{"CMD":"quit"}"#, #"{"cmd":"Quit"}"#, #"{"cmd":"quit"} x"#,
             "null", "3", #""quit""#, #"{"cmd":"kick"}"# + "\n", #"{"cmd":"yield","by":"aé\n"}"#,
+            // probe (peek spec): a port only.
+            #"{"cmd":"probe","port":50123}"#, #"{"cmd":"probe"}"#, #"{"cmd":"probe","port":70000}"#,
+            #"{"cmd":"probe","port":"50123"}"#, #"{"cmd":"probe","port":1.5}"#,
         ]
         var cases: [[String: Any]] = []
         for (i, line) in lines.enumerated() {

@@ -646,6 +646,12 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Clears session [app]'s label on device [id].
   Future<void> resetLabel(String id, String app) => _request({'cmd': 'reset_label', 'id': id, 'app': app}, 'label_reset');
 
+  /// 看一眼 (peek spec): what [app] on device [id] is doing, for a card of it not open here. [rules]: the state-rules
+  /// pack this app would send it (JSON), '' for none. The `peek` event: `in_use` `{name, id}`, `state` (the host's
+  /// report, JSON text), neither when nothing was learned, or `unsupported` from an older device.
+  Future<Map<String, dynamic>> peek(String id, String app, String rules) =>
+      _request({'cmd': 'peek', 'id': id, 'app': app, if (rules.isNotEmpty) 'rules': rules}, 'peek');
+
   void _onLabels(Map<String, dynamic> m) {
     final id = m['id'];
     if (id is! String) return;
