@@ -2,6 +2,7 @@ pub mod config;
 pub mod store;
 pub mod audit;
 pub mod limits;
+pub(crate) mod link;
 pub mod server;
 pub mod activate;
 pub mod admin;

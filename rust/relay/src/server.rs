@@ -25,15 +25,16 @@ use anyhow::{Context, Result};
 use rapp_net::log::{Log, Lvl};
 use rapp_wire::line::{err, ok, read_json, write_json};
 use rapp_wire::msg::{is_valid_id, Center, Push, Req, MAX_LAN, MAX_LAN_LEN};
-use rapp_wire::tls::{self, BiStream};
+use rapp_wire::tls;
 use rapp_wire::{join_hash, Fp, Identity};
 use serde_json::{json, Value};
-use tokio::io::{AsyncRead, AsyncWrite, BufReader, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf};
 
 use crate::admin::{self, Control};
 use crate::audit::Audit;
 use crate::config::{Config, Enroll};
 use crate::limits::{source_key, Backoff, Bucket, ConnGuard, Conns, Rate};
+use crate::link::{self, BiStream, Link, RecvStream, SendStream, TcpLimits, TcpLink};
 use crate::metrics::{MetricsServer, Stats};
 use crate::store::{short, Bind, Enrolled, InviteError, Registry, Revoked};
 
@@ -121,6 +122,9 @@ struct Shared {
     stats: Arc<Stats>,
     /// The activation entry's caps and allow list.
     activate: crate::activate::Gate,
+    /// Every TCP relay connection past its handshake, so `stop` can close them (QUIC's are the
+    /// endpoint's).
+    tcp_live: Mutex<HashMap<usize, Link>>,
 }
 
 /// The live connections. One lock covers both tables, so an admission, a `register` and a
@@ -164,7 +168,7 @@ struct Registered {
 
 /// One device connection, as its request streams see it.
 struct Peer {
-    conn: quinn::Connection,
+    conn: Link,
     fp: Fp,
     from: SocketAddr,
     /// The tenant the device is enrolled in; empty until it is. Changes when it enrolls with
@@ -189,7 +193,7 @@ impl Peer {
 
     /// Fixed for the connection's lifetime.
     fn key(&self) -> usize {
-        self.conn.stable_id()
+        self.conn.key()
     }
 }
 
@@ -233,6 +237,7 @@ impl Relay {
             relay_total: Arc::new(Bucket::new(l.relay_bps_total)),
             stats: Arc::default(),
             activate: crate::activate::Gate::new(config.activate.allow.clone()),
+            tcp_live: Mutex::default(),
             config,
         });
         let accept = tokio::spawn(accept_loop(shared.clone(), endpoint.clone()));
@@ -241,7 +246,7 @@ impl Relay {
                 let l = tokio::net::TcpListener::bind(at).await.with_context(|| format!("listen on tcp {at}"))?;
                 let bound = l.local_addr()?;
                 log_listening(&shared.log, bound);
-                (Some(bound), Some(tokio::spawn(tcp_accept_loop(shared.clone(), l, identity_tls(&identity, &shared.config)?))))
+                (Some(bound), Some(tokio::spawn(tcp_accept_loop(shared.clone(), l, tls::tcp_server(&identity)?))))
             }
             None => (None, None),
         };
@@ -287,6 +292,11 @@ impl Relay {
         accept.abort();
         s.going_away().await;
         endpoint.close(CLOSE_NORMAL.into(), b"stop");
+        let tcp: Vec<Link> = s.tcp_live().values().cloned().collect();
+        for c in &tcp {
+            c.close(CLOSE_NORMAL, b"stop");
+        }
+        let _ = tokio::time::timeout_at(deadline, futures::future::join_all(tcp.iter().map(|c| c.closed()))).await;
         // The connection tasks see the close in here: their `last_seen` and the audit lines of
         // splices that end with them come before the flush and `relay_stop`.
         let _ = tokio::time::timeout_at(deadline, endpoint.wait_idle()).await;
@@ -319,10 +329,10 @@ fn log_listening(log: &Log, addr: SocketAddr) {
     log.event(Lvl::Info, "listening_tcp", json!({"addr": addr.to_string()}));
 }
 
-/// The TLS server side of the TCP relay (§8.9; set up in M1b).
-fn identity_tls(_identity: &Identity, _config: &Config) -> Result<()> {
-    Ok(())
-}
+/// How long the TLS handshake on the TCP port may take (§8.9.2).
+const TLS_WAIT: Duration = Duration::from_secs(10);
+/// Nothing from a TCP device for this long: it is gone (QUIC's idle timeout).
+const TCP_IDLE: Duration = Duration::from_secs(30);
 
 /// How long a TCP connection has to send its first byte (§8.6).
 const FIRST_BYTE_WAIT: Duration = Duration::from_secs(3);
@@ -330,45 +340,85 @@ const FIRST_BYTE_WAIT: Duration = Duration::from_secs(3);
 /// The TCP port (§8.6): every connection is told apart by its first byte: `{` is an activation,
 /// `0x16` (a TLS handshake) the TCP relay; anything else, or nothing within 3 s, is closed.
 /// Until its first byte a connection holds a place under the device connection caps.
-async fn tcp_accept_loop(s: Arc<Shared>, listener: tokio::net::TcpListener, _tls: ()) {
+async fn tcp_accept_loop(s: Arc<Shared>, listener: tokio::net::TcpListener, tls: Arc<rustls::ServerConfig>) {
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls);
     loop {
-        let (st, from) = match listener.accept().await {
+        let (mut st, from) = match listener.accept().await {
             Ok(c) => c,
             Err(_) => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             }
         };
-        let s = s.clone();
+        let (s, acceptor) = (s.clone(), acceptor.clone());
         tokio::spawn(async move {
             let started = Instant::now();
-            let Ok(slot) = s.conns.admit(from.ip()) else {
-                s.limit("max_conns", None, from);
-                return;
-            };
+            let slot = s.conns.admit(from.ip());
             let _ = st.set_nodelay(true);
-            let mut st = st;
             let mut first = [0u8; 1];
-            let got = tokio::time::timeout(FIRST_BYTE_WAIT, tokio::io::AsyncReadExt::read(&mut st, &mut first)).await;
-            if !matches!(got, Ok(Ok(1))) {
+            let got = tokio::time::timeout(FIRST_BYTE_WAIT, st.peek(&mut first)).await;
+            if !matches!(got, Ok(Ok(1..))) {
                 return;
             }
             match first[0] {
                 b'{' => {
+                    // The activation entry has caps of its own.
                     drop(slot);
-                    if !s.activate.allowed(from.ip()) {
+                    if !s.activate.allowed(from.ip()) || st.read_exact(&mut first).await.is_err() {
                         return;
                     }
                     crate::activate::serve(st, b'{', from, started, &s.activate, &s.registry, &s.audit).await;
                 }
-                0x16 if s.config.tcp_relay => {
-                    // The TCP relay comes in M1b.
-                    drop(slot);
-                }
+                0x16 if s.config.tcp_relay => tcp_handshake(s, acceptor, st, from, slot).await,
                 _ => {}
             }
         });
     }
+}
+
+/// The TCP relay's handshake (§8.9.2): TLS 1.3 with the device's certificate, ALPN
+/// `rapp-relay-tcp/1`, within `TLS_WAIT`; then yamux, and the same `serve` as QUIC.
+async fn tcp_handshake(
+    s: Arc<Shared>,
+    acceptor: tokio_rustls::TlsAcceptor,
+    st: tokio::net::TcpStream,
+    from: SocketAddr,
+    slot: Result<ConnGuard, &'static str>,
+) {
+    let failed = |error: String, over: Option<&str>| {
+        Stats::add(&s.stats.handshake_failures, 1);
+        s.log.event(Lvl::Info, "handshake_failed", json!({"from": from.to_string(), "via": "tcp", "error": error}));
+        if let Some(what) = over {
+            s.limit(what, None, from);
+        }
+    };
+    let tls = match tokio::time::timeout(TLS_WAIT, acceptor.accept(st)).await {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return failed(e.to_string(), slot.err()),
+        Err(_) => return failed("handshake timeout".into(), slot.err()),
+    };
+    let (_, c) = tls.get_ref();
+    // A client that offers no ALPN at all gets through rustls; this one is not a device.
+    if c.alpn_protocol() != Some(tls::ALPN_RELAY_TCP) {
+        return failed("no alpn".into(), slot.err());
+    }
+    let fp = match tls::fp_of_certs(c.peer_certificates()) {
+        Ok(fp) => fp,
+        Err(e) => return failed(format!("{e:#}"), slot.err()),
+    };
+    let limits = TcpLimits { max_streams: s.config.limits.max_streams as usize, idle: TCP_IDLE };
+    let conn = Link::Tcp(TcpLink::start(tls, limits));
+    let guard = match slot {
+        Ok(g) => g,
+        Err(what) => {
+            s.limit(what, Some(&fp), from);
+            return conn.close(CLOSE_LIMIT, b"limit");
+        }
+    };
+    let key = conn.key();
+    s.tcp_live().insert(key, conn.clone());
+    serve(s.clone(), conn, fp, from, guard).await;
+    s.tcp_live().remove(&key);
 }
 
 async fn accept_loop(s: Arc<Shared>, endpoint: quinn::Endpoint) {
@@ -418,15 +468,15 @@ async fn handshake(s: Arc<Shared>, incoming: quinn::Incoming, slot: Result<ConnG
             return;
         }
     };
-    serve(s, conn, fp, from, guard).await;
+    serve(s, Link::Quic(conn), fp, from, guard).await;
 }
 
 /// Runs one admitted connection until it closes; `_slot` holds its place in the caps.
-async fn serve(s: Arc<Shared>, conn: quinn::Connection, fp: Fp, from: SocketAddr, _slot: ConnGuard) {
+async fn serve(s: Arc<Shared>, conn: Link, fp: Fp, from: SocketAddr, _slot: ConnGuard) {
     let known = s.registry.get(&fp);
     if s.registry.is_revoked(&fp) || known.as_ref().is_some_and(|d| d.revoked) {
         s.log.event(Lvl::Info, "revoked_refused", json!({"fp": fp.short(), "from": from.to_string()}));
-        conn.close(CLOSE_REVOKED.into(), b"revoked");
+        conn.close(CLOSE_REVOKED, b"revoked");
         return;
     }
     let tenant = known.as_ref().map(|d| d.tenant.clone()).unwrap_or_default();
@@ -436,7 +486,7 @@ async fn serve(s: Arc<Shared>, conn: quinn::Connection, fp: Fp, from: SocketAddr
     s.log.event(
         Lvl::Debug,
         "conn_open",
-        json!({"fp": fp.short(), "from": from.to_string(), "enrolled": peer.enrolled()}),
+        json!({"fp": fp.short(), "from": from.to_string(), "via": peer.conn.via(), "enrolled": peer.enrolled()}),
     );
     if peer.enrolled() {
         if !s.go_online(&peer) {
@@ -445,8 +495,8 @@ async fn serve(s: Arc<Shared>, conn: quinn::Connection, fp: Fp, from: SocketAddr
     } else {
         tokio::spawn(enroll_deadline(Duration::from_secs(s.config.limits.unenrolled_idle_secs), peer.clone()));
     }
-    while let Ok(pair) = peer.conn.accept_bi().await {
-        tokio::spawn(stream(s.clone(), peer.clone(), tls::bi(pair)));
+    while let Some(pair) = peer.conn.accept_bi().await {
+        tokio::spawn(stream(s.clone(), peer.clone(), link::bi(pair)));
     }
     s.go_offline(&peer);
     s.log.event(Lvl::Debug, "conn_closed", json!({"fp": fp.short(), "from": from.to_string()}));
@@ -457,7 +507,7 @@ async fn enroll_deadline(idle: Duration, peer: Arc<Peer>) {
     tokio::select! {
         _ = tokio::time::sleep(idle) => {
             if !peer.enrolled() {
-                peer.conn.close(CLOSE_NORMAL.into(), b"enroll timeout");
+                peer.conn.close(CLOSE_NORMAL, b"enroll timeout");
             }
         }
         _ = peer.conn.closed() => {}
@@ -516,6 +566,10 @@ impl Shared {
         }
     }
 
+    fn tcp_live(&self) -> MutexGuard<'_, HashMap<usize, Link>> {
+        self.tcp_live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn online(&self) -> MutexGuard<'_, Online> {
         self.online.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -529,17 +583,17 @@ impl Shared {
             let mut on = self.online();
             match self.registry.get(&peer.fp).filter(|_| !self.registry.is_revoked(&peer.fp)) {
                 Some(d) if d.stale => {
-                    peer.conn.close(CLOSE_KEY_CHANGED.into(), b"key changed");
+                    peer.conn.close(CLOSE_KEY_CHANGED, b"key changed");
                     return false;
                 }
                 Some(d) if !d.revoked => {}
                 _ => {
-                    peer.conn.close(CLOSE_REVOKED.into(), b"revoked");
+                    peer.conn.close(CLOSE_REVOKED, b"revoked");
                     return false;
                 }
             }
             // Closed already (an `enroll` that finished late): `go_offline` may have run.
-            if peer.conn.close_reason().is_some() {
+            if peer.conn.is_closed() {
                 return false;
             }
             on.all.insert(peer.key(), peer.clone());
@@ -624,8 +678,8 @@ impl Shared {
         for peer in peers {
             let push = push.clone();
             pushes.spawn(async move {
-                let send = push_uni(&peer.conn, &push).await?;
-                let _ = send.stopped().await;
+                let mut send = push_uni(&peer.conn, &push).await?;
+                send.stopped().await;
                 anyhow::Ok(())
             });
         }
@@ -659,7 +713,7 @@ impl Shared {
             (gone, rest.into_iter().filter(|p| p.tenant() == tenant).collect())
         };
         for p in &gone {
-            p.conn.close(CLOSE_REVOKED.into(), b"revoked");
+            p.conn.close(CLOSE_REVOKED, b"revoked");
         }
         self.push_revoked(rest);
         let mut rec = json!({"fp": fp.to_string()});
@@ -685,7 +739,7 @@ impl Shared {
             gone
         };
         for p in &gone {
-            p.conn.close(CLOSE_KEY_CHANGED.into(), b"key changed");
+            p.conn.close(CLOSE_KEY_CHANGED, b"key changed");
         }
         self.push_centers(tenant, None);
     }
@@ -704,7 +758,7 @@ impl Shared {
             closed
         };
         for p in &closed {
-            p.conn.close(CLOSE_REVOKED.into(), b"revoked");
+            p.conn.close(CLOSE_REVOKED, b"revoked");
         }
         Ok(Some(gone.len()))
     }
@@ -718,8 +772,8 @@ impl Shared {
         self.push_revoked(rest);
         self.push_centers(from, None);
         self.push_centers(to, None);
-        let rec = json!({"fp": peer.fp.to_string(), "from": peer.from.to_string()});
-        self.audit.user(from, "device_moved", json!({"fp": peer.fp.to_string(), "to": short(to), "from": peer.from.to_string()}), true);
+        let rec = json!({"fp": peer.fp.to_string(), "from": peer.from.to_string(), "via": peer.conn.via()});
+        self.audit.user(from, "device_moved", json!({"fp": peer.fp.to_string(), "to": short(to), "from": peer.from.to_string(), "via": peer.conn.via()}), true);
         let mut into = rec;
         into["was"] = short(from).into();
         self.audit.user(to, "device_moved", into, true);
@@ -747,7 +801,7 @@ impl Shared {
         self.audit.user(
             &peer.tenant(),
             "register",
-            json!({"fp": peer.fp.to_string(), "id": id, "from": peer.from.to_string(), "result": result}),
+            json!({"fp": peer.fp.to_string(), "id": id, "from": peer.from.to_string(), "via": peer.conn.via(), "result": result}),
             false,
         );
         match result {
@@ -771,15 +825,16 @@ impl Shared {
         // `bind_id` moves a device's ID: an entry of this device under another ID is stale now.
         on.by_id.retain(|k, r| k == id || r.peer.fp != peer.fp);
         // Closed already: `go_offline` may have run, and nothing would take the entry out again.
-        let old = match peer.conn.close_reason() {
-            Some(_) => None,
-            None => on.by_id.insert(id.to_string(), Registered { peer: peer.clone(), lan }),
+        let old = if peer.conn.is_closed() {
+            None
+        } else {
+            on.by_id.insert(id.to_string(), Registered { peer: peer.clone(), lan })
         };
         drop(on);
         let replaced = old.is_some_and(|o| {
             let other = o.peer.key() != peer.key();
             if other {
-                o.peer.conn.close(CLOSE_NORMAL.into(), b"replaced");
+                o.peer.conn.close(CLOSE_NORMAL, b"replaced");
             }
             other
         });
@@ -800,7 +855,7 @@ impl Shared {
         self.audit.user(
             &peer.tenant(),
             "connect",
-            json!({"fp": peer.fp.to_string(), "from": peer.from.to_string(), "to": id, "result": result}),
+            json!({"fp": peer.fp.to_string(), "from": peer.from.to_string(), "via": peer.conn.via(), "to": id, "result": result}),
             false,
         );
         res.unwrap_or_else(|e| err(&e))
@@ -883,7 +938,7 @@ impl Shared {
         let open = async {
             let (mut send, recv) = target.conn.open_bi().await?;
             write_json(&mut send, &push).await?;
-            anyhow::Ok(tls::bi((send, recv)))
+            anyhow::Ok(link::bi((send, recv)))
         };
         let Ok(Ok(to)) = tokio::time::timeout(INCOMING_WAIT, open).await else {
             self.relay_failed(peer, id, OFFLINE);
@@ -895,6 +950,7 @@ impl Shared {
             stats: self.stats.clone(),
             fp: peer.fp,
             from: peer.from,
+            via: peer.conn.via(),
             to: id.to_string(),
         };
         let per_stream = self.config.limits.relay_bps_per_stream;
@@ -944,7 +1000,7 @@ impl Shared {
         };
         // `locked` and `limit` attempts come from anyone with a certificate: no fsync for them.
         let urgent = !(result.starts_with("locked") || result == "limit");
-        let rec = json!({"fp": peer.fp.to_string(), "from": peer.from.to_string(), "result": result});
+        let rec = json!({"fp": peer.fp.to_string(), "from": peer.from.to_string(), "via": peer.conn.via(), "result": result});
         match &tenant {
             Some(t) => self.audit.user(t, "enroll", rec, urgent),
             None => self.audit.event("enroll", rec, urgent),
@@ -1137,7 +1193,7 @@ async fn introduce(target: &Peer, from: &Peer, max_line: usize) -> bool {
     let ask = async {
         let (mut send, recv) = target.conn.open_bi().await?;
         write_json(&mut send, &push).await?;
-        let _ = send.finish();
+        let _ = send.finish().await;
         read_json(&mut BufReader::new(recv), max_line).await
     };
     matches!(tokio::time::timeout(INCOMING_WAIT, ask).await, Ok(Ok(v)) if v["ok"] == true)
@@ -1145,10 +1201,10 @@ async fn introduce(target: &Peer, from: &Peer, max_line: usize) -> bool {
 
 /// One push on a fresh unidirectional stream, finished; returned so the caller can wait for it
 /// to be acknowledged.
-async fn push_uni(conn: &quinn::Connection, push: &Push) -> Result<quinn::SendStream> {
+async fn push_uni(conn: &Link, push: &Push) -> Result<SendStream> {
     let mut send = conn.open_uni().await?;
     write_json(&mut send, push).await?;
-    send.finish()?;
+    send.finish().await?;
     Ok(send)
 }
 
@@ -1199,6 +1255,7 @@ struct SpliceEnd {
     /// The initiator.
     fp: Fp,
     from: SocketAddr,
+    via: &'static str,
     /// The target ID.
     to: String,
 }
@@ -1213,7 +1270,7 @@ impl SpliceEnd {
         }
         let secs = took.as_millis() as f64 / 1000.0;
         let (fp, from) = (self.fp.to_string(), self.from.to_string());
-        let fields = json!({"fp": fp, "from": from, "to": self.to, "secs": secs, "up": up, "down": down});
+        let fields = json!({"fp": fp, "from": from, "via": self.via, "to": self.to, "secs": secs, "up": up, "down": down});
         self.audit.user(&self.tenant, "relayed", fields, false);
     }
 }
@@ -1252,8 +1309,8 @@ async fn splice_metered(a: BufReader<BiStream>, b: BiStream, own: &Bucket, total
 
 /// One metered direction: `first` (already read), then everything from `from`, then finish `to`.
 async fn pace(
-    from: &mut quinn::RecvStream,
-    to: &mut quinn::SendStream,
+    from: &mut RecvStream,
+    to: &mut SendStream,
     first: &[u8],
     buckets: [&Bucket; 2],
     n: &mut u64,
@@ -1267,14 +1324,18 @@ async fn pace(
         to.write_all(first).await?;
         *n += first.len() as u64;
     }
-    while let Some(k) = from.read(&mut buf).await? {
+    loop {
+        let k = from.read(&mut buf).await?;
+        if k == 0 {
+            break;
+        }
         for b in buckets {
             b.take(k).await;
         }
         to.write_all(&buf[..k]).await?;
         *n += k as u64;
     }
-    to.finish()?;
+    to.finish().await?;
     Ok(())
 }
 
@@ -1320,31 +1381,31 @@ fn reset(st: BufReader<BiStream>) {
 /// Resets the send half and stops the receive half, so the peer sees an error, not a clean end.
 fn reset_bi(st: BiStream) {
     let (mut recv, mut send) = st.into_inner();
-    let _ = send.reset(0u32.into());
-    let _ = recv.stop(0u32.into());
+    send.reset();
+    recv.stop();
 }
 
 async fn reply(st: BufReader<BiStream>, v: Value) {
     let (_recv, mut send) = st.into_inner().into_inner();
     if write_json(&mut send, &v).await.is_ok() {
-        let _ = send.finish();
+        let _ = send.finish().await;
     }
 }
 
 /// Replies, waits (briefly) until the peer has the whole reply, then closes the connection:
 /// closing at once would drop the reply. A wrong key closes with `CLOSE_KEY_CHANGED` (a stale
 /// device) or `CLOSE_BAD_KEY`, so the client knows to stop; any other failure with `CLOSE_LIMIT`.
-async fn reply_and_close(st: BufReader<BiStream>, v: Value, conn: &quinn::Connection) {
+async fn reply_and_close(st: BufReader<BiStream>, v: Value, conn: &Link) {
     let (code, reason): (u32, &[u8]) = match v["error"].as_str() {
         Some("key changed") => (CLOSE_KEY_CHANGED, b"key changed"),
         Some("bad key") => (CLOSE_BAD_KEY, b"bad key"),
         _ => (CLOSE_LIMIT, b"enroll failed"),
     };
     let (_recv, mut send) = st.into_inner().into_inner();
-    if write_json(&mut send, &v).await.is_ok() && send.finish().is_ok() {
+    if write_json(&mut send, &v).await.is_ok() && send.finish().await.is_ok() {
         let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
     }
-    conn.close(code.into(), reason);
+    conn.close(code, reason);
 }
 
 /// The key hash of `join_hex` (64 hex digits, either case); None for anything that does not decode.

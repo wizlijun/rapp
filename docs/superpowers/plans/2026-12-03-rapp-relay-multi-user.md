@@ -22,7 +22,13 @@
 | I8 | M4 "relay 镜像发新版本"、"官网随下次部署带上激活页" | 版本号、镜像标签、网站部署都归发版 session / 用户（CLAUDE.md）。M4 只写文档、合并、推送；线上升级写进 `tasks/todo.md` |
 | I9 | §21 M2/M3 的"真发一封、真激活、设备真入网" | 依赖 I5、I8，记为待用户实测；本机用假 Gmail、假 relay / 真 relay 跑完整流程 |
 | I10 | `tenants` 和 `devices` 里 `default` 目录 | 照常列出（`t` 为 `default`）；`tenant_get/invite/reset/remove` 不接受它（§8.5） |
-| I11 | 每用户审计的读取 | `audit` 命令不带 `tenant` 时读 relay 级的，带了读那个用户的；`rapp-relay audit` 命令行照旧读 relay 级的，加 `--tenant` |
+| I11 | 每用户审计的读取 | `audit` 命令和 `rapp-relay audit`：不带 `tenant` 读全部（relay 的和每个用户的，按时间合在一起）；`tenant` 是用户 id 时只读那个用户的；`tenant` 是 `"relay"`（命令行 `--tenant relay`）时只读 relay 自己的 |
+| I12 | `audit` 命令"按行流式返回"（§8.5）和"一行请求一行回复"的协议冲突 | 一行回完：`{"ok":true,"records":[…],"truncated":bool}`，只回最新的 10000 条，多了 `truncated` 为真。要全部就在 VPS 上用 `rapp-relay audit` |
+| I13 | TCP 中继"每流 1 MiB、每连接 4 MiB"（§8.9.3）在 yamux 上做不到 | yamux 规定每条流的窗口至少 256 KiB，`yamux` crate 还要求连接窗口 ≥ 256 KiB × 流数上限；流数到了上限它会断掉整条连接，而规格要的是"重置那一条流"。所以：relay 自己数设备开的流，第 129 条直接重置；yamux 的流数上限设为 2 × 128（另一半给 relay 开的推送和中继流）；每条流窗口固定 256 KiB（不自动增长，低于 1 MiB），连接窗口 = 256 × 256 KiB = 64 MiB，这是 yamux 的下限。中继流有背压，实际占用只取决于有多少流在等慢的一方（测试 `a_target_that_does_not_read_holds_the_sender_back`）。写进 `api/tcp.md` |
+| I14 | M1b "只改 `rust/relay/`"（§15），但 TLS 配置在 `rapp-wire` | 在 `rapp-wire::tls` 加 `ALPN_RELAY_TCP`、`tcp_server`、`tcp_client`、`fp_of_certs` 四个公开项，只加不改；设备那一侧以后直接用 |
+| I15 | 审计、日志里的 `via`（§8.9.4）会不会进回复 | 只进审计和运行日志，设备收到的回复一个字不变（U22；`tests/tcp.rs` 的 L2 对照会抓到） |
+| I16 | `max_devices_per_tenant`（64）对 `default` 用户算不算 | 算。升级前已入网的设备不受影响（上限只在新入网时查）；一个 key 下超过 64 台的老 relay 要把这个数调大（README 写明） |
+| I17 | 激活入口回完一行就关连接，客户端多发的字节会让 TCP 发 RST，回复可能丢 | 回复后先关写、再读掉对方剩下的（最多 4 KiB、最多 1 秒）再关 |
 
 ## M0 验证
 

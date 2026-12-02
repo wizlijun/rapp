@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::tcp::TcpDevice;
 use common::*;
 use rapp_wire::msg::{Push, Req};
 use rapp_wire::tls::BiStream;
@@ -44,7 +45,7 @@ impl Rng {
 }
 
 /// The target's end of a relayed stream: echoes what arrives, then finishes.
-async fn echo(mut st: BiStream) {
+async fn echo<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut st: S) {
     let _ = timeout(Duration::from_secs(5), async {
         let mut got = Vec::new();
         st.read_to_end(&mut got).await?;
@@ -115,6 +116,58 @@ async fn device(r: Arc<TestRelayHandle>, i: usize, stop: Arc<AtomicBool>, done: 
     }
 }
 
+/// The same life on the TCP relay (spec 2026-12-03 relay multi-user §21: a group of TCP devices).
+async fn device_tcp(r: Arc<TestRelayHandle>, i: usize, stop: Arc<AtomicBool>, done: Arc<AtomicU64>, ready: Arc<AtomicU64>) {
+    let id = Identity::generate().unwrap();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ (i as u64 + 1).wrapping_mul(0x1234_5678_9abc_def1));
+    let mut first = true;
+    while !stop.load(Ordering::Relaxed) {
+        let mut d = TcpDevice::dial_as(&r.0, same_identity(&id)).await.expect("dial over tcp");
+        assert_eq!(d.enroll(&r.0.key).await["ok"], true);
+        let v = d.register(&id_of(i), &[]).await;
+        assert_eq!(v["ok"], true, "{v}");
+        let mut pushes = std::mem::replace(&mut d.pushes, mpsc::unbounded_channel().1);
+        tokio::spawn(async move {
+            while let Some((p, st)) = pushes.recv().await {
+                if let (Push::Relayed { .. }, Some(st)) = (p, st) {
+                    tokio::spawn(echo(st));
+                }
+            }
+        });
+        if first {
+            first = false;
+            ready.fetch_add(1, Ordering::SeqCst);
+            while ready.load(Ordering::SeqCst) < DEVICES as u64 && !stop.load(Ordering::Relaxed) {
+                sleep(Duration::from_millis(50)).await;
+            }
+        }
+        for _ in 0..(200 + rng.below(200)) {
+            if stop.load(Ordering::Relaxed) || !d.is_open() {
+                break;
+            }
+            let mut j = rng.below(DEVICES as u64 - 1) as usize;
+            if j >= i {
+                j += 1;
+            }
+            let target = id_of(j);
+            let _ = d.raw(format!("{}
+", serde_json::to_string(&Req::Connect { id: target.clone() }).unwrap()).as_bytes()).await;
+            let payload = vec![0xa5u8; 20_000];
+            if let Ok(mut st) = d.relay_to_with(&target, &payload).await {
+                let _ = timeout(Duration::from_secs(5), async {
+                    st.shutdown().await?;
+                    let mut got = Vec::new();
+                    st.read_to_end(&mut got).await
+                })
+                .await;
+            }
+            done.fetch_add(1, Ordering::Relaxed);
+            sleep(Duration::from_millis(50 + rng.below(150))).await;
+        }
+        d.kill();
+    }
+}
+
 /// `TestRelay` is not Clone; the device tasks share one behind an `Arc`.
 struct TestRelayHandle(TestRelay);
 
@@ -133,7 +186,17 @@ async fn soak() {
     let done = Arc::new(AtomicU64::new(0));
     let ready = Arc::new(AtomicU64::new(0));
     let tasks: Vec<_> =
-        (0..DEVICES).map(|i| tokio::spawn(device(r.clone(), i, stop.clone(), done.clone(), ready.clone()))).collect();
+        (0..DEVICES)
+            .map(|i| {
+                let (r, stop, done, ready) = (r.clone(), stop.clone(), done.clone(), ready.clone());
+                // Every fourth device is on the TCP relay.
+                if i % 4 == 0 {
+                    tokio::spawn(device_tcp(r, i, stop, done, ready))
+                } else {
+                    tokio::spawn(device(r, i, stop, done, ready))
+                }
+            })
+            .collect();
 
     let start = Instant::now();
     let mut samples: Vec<(Duration, u64)> = Vec::new();

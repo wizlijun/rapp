@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use common::tcp::TcpDevice;
 use common::FakeDevice;
 use rapp_relay::admin;
 use rapp_wire::{Fp, Identity};
@@ -24,6 +25,8 @@ struct Proc {
 
 struct Usage {
     rss_mb: f64,
+    /// User + system time.
+    cpu_secs: f64,
 }
 
 impl Proc {
@@ -68,7 +71,8 @@ impl Proc {
         .unwrap();
         self.reaped = true;
         let bytes = if cfg!(target_os = "macos") { ru.ru_maxrss as f64 } else { ru.ru_maxrss as f64 * 1024.0 };
-        Usage { rss_mb: bytes / (1024.0 * 1024.0) }
+        let tv = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+        Usage { rss_mb: bytes / (1024.0 * 1024.0), cpu_secs: tv(ru.ru_utime) + tv(ru.ru_stime) }
     }
 }
 
@@ -87,6 +91,7 @@ struct BenchRelay {
     proc: Proc,
     _data: tempfile::TempDir,
     addr: SocketAddr,
+    tcp: SocketAddr,
     fp: Fp,
     key: rapp_wire::Key,
 }
@@ -103,8 +108,9 @@ async fn start_relay(env: &[(&str, &str)]) -> BenchRelay {
     let info = admin::call(data.path(), json!({"cmd": "info"})).await.unwrap();
     let fp: Fp = info["fp"].as_str().unwrap().parse().unwrap();
     let addr: SocketAddr = info["listen"].as_str().unwrap().parse().unwrap();
+    let tcp: SocketAddr = info["tcp"].as_str().unwrap().parse().unwrap();
     let key = admin::issue_key(data.path(), false).await.unwrap().expect("a new key");
-    BenchRelay { proc, _data: data, addr, fp, key }
+    BenchRelay { proc, _data: data, addr, tcp, fp, key }
 }
 
 impl BenchRelay {
@@ -119,7 +125,12 @@ impl BenchRelay {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn idle_memory_with_100_devices() {
-    let env = [("RAPP_RELAY_LIMIT_MAX_CONNS_PER_IP", "1000"), ("RAPP_RELAY_LIMIT_ENROLL_PER_IP_PER_MIN", "1000")];
+    let env = [
+        ("RAPP_RELAY_LIMIT_MAX_CONNS_PER_IP", "1000"),
+        ("RAPP_RELAY_LIMIT_ENROLL_PER_IP_PER_MIN", "1000"),
+        // All 100 are one user's.
+        ("RAPP_RELAY_LIMIT_MAX_DEVICES_PER_TENANT", "1000"),
+    ];
     let r = start_relay(&env).await;
     let mut devices = Vec::new();
     for i in 0..100 {
@@ -133,4 +144,89 @@ async fn idle_memory_with_100_devices() {
     drop(devices);
     println!("rss_mb={:.1}", u.rss_mb);
     assert!(u.rss_mb < 50.0, "idle relay peaked at {:.1} MB (limit 50)", u.rss_mb);
+}
+
+/// Bytes per relayed run of `tcp_vs_quic`.
+const BULK: usize = 256 << 20;
+
+/// One relay process, two devices on `tcp` or QUIC, `BULK` bytes from one to the other
+/// through the relay. Mbit/s, and the relay's CPU seconds per Gbit.
+async fn bulk(tcp: bool) -> (f64, f64) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let r = start_relay(&[]).await;
+    let id = "135792468";
+    let chunk = vec![0x5au8; 64 * 1024];
+    let (secs, got) = if tcp {
+        let a = TcpDevice::dial_to(r.tcp, &r.fp, Identity::generate().unwrap(), true).await.unwrap();
+        let mut b = TcpDevice::dial_to(r.tcp, &r.fp, Identity::generate().unwrap(), true).await.unwrap();
+        assert_eq!(a.enroll(&r.key).await["ok"], true);
+        assert_eq!(b.enroll(&r.key).await["ok"], true);
+        assert_eq!(b.register(id, &[]).await["ok"], true);
+        let mut up = a.relay_to_with(id, &[]).await.unwrap();
+        let (_, _, mut down) = b.next_relayed().await;
+        let t0 = std::time::Instant::now();
+        let send = async {
+            for _ in 0..BULK / chunk.len() {
+                up.get_mut().write_all(&chunk).await.unwrap();
+            }
+            up.get_mut().shutdown().await.unwrap();
+        };
+        let recv = async {
+            let mut n = 0usize;
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let k = down.read(&mut buf).await.unwrap();
+                if k == 0 {
+                    break n;
+                }
+                n += k;
+            }
+        };
+        let ((), n) = tokio::join!(send, recv);
+        (t0.elapsed().as_secs_f64(), n)
+    } else {
+        let a = r.device().await;
+        let mut b = r.device().await;
+        assert_eq!(b.register(id, &[]).await["ok"], true);
+        let mut up = a.relay_to(id).await.unwrap();
+        let (_, _, mut down) = b.next_relayed().await;
+        let t0 = std::time::Instant::now();
+        let send = async {
+            for _ in 0..BULK / chunk.len() {
+                up.get_mut().write_all(&chunk).await.unwrap();
+            }
+            up.get_mut().shutdown().await.unwrap();
+        };
+        let recv = async {
+            let mut n = 0usize;
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                let k = down.read(&mut buf).await.unwrap();
+                if k == 0 {
+                    break n;
+                }
+                n += k;
+            }
+        };
+        let ((), n) = tokio::join!(send, recv);
+        (t0.elapsed().as_secs_f64(), n)
+    };
+    assert_eq!(got, BULK);
+    let u = r.proc.finish().await;
+    let gbit = BULK as f64 * 8.0 / 1e9;
+    (gbit * 1000.0 / secs, u.cpu_secs / gbit)
+}
+
+/// §8.9.5 (spec 2026-12-03 relay multi-user): on a lossless link (loopback), TCP relaying moves at
+/// least 80 % of QUIC's bytes per second and costs the relay at most 120 % of QUIC's CPU per bit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn tcp_vs_quic() {
+    let (q_mbps, q_cpu) = bulk(false).await;
+    let (t_mbps, t_cpu) = bulk(true).await;
+    println!("quic: {q_mbps:.0} Mbit/s, {q_cpu:.2} cpu-s/Gbit");
+    println!("tcp:  {t_mbps:.0} Mbit/s, {t_cpu:.2} cpu-s/Gbit");
+    println!("tcp/quic: throughput {:.2}, cpu per bit {:.2}", t_mbps / q_mbps, t_cpu / q_cpu);
+    assert!(t_mbps >= 0.8 * q_mbps, "tcp {t_mbps:.0} Mbit/s < 80 % of quic {q_mbps:.0}");
+    assert!(t_cpu <= 1.2 * q_cpu, "tcp {t_cpu:.2} cpu-s/Gbit > 120 % of quic {q_cpu:.2}");
 }
