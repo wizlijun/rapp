@@ -187,7 +187,7 @@ pub fn run() -> Result<()> {
                 }
                 let gen = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
 
-                let (chosen_engine, model_arc, work, room_short) = {
+                let (chosen_engine, model_arc, model_dir, work, room_short) = {
                     let mut st = state.lock().unwrap();
                     let mut short = false;
                     let paths_clone = st.paths.clone();
@@ -210,7 +210,8 @@ pub fn run() -> Result<()> {
                         st.disk_short = true;
                         st.emit_status();
                     }
-                    (plan.engine, st.model.clone(), plan.work, short)
+                    let model_dir = st.paths.as_ref().map(|p| p.model.clone());
+                    (plan.engine, st.model.clone(), model_dir, plan.work, short)
                 };
 
                 if room_short {
@@ -242,9 +243,12 @@ pub fn run() -> Result<()> {
                             gen,
                             gen_counter.clone(),
                             model,
-                            stop_flag,
-                            cancel_flag,
-                            stopped_at,
+                            model_dir,
+                            ActiveRun {
+                                stop_flag,
+                                cancel_flag,
+                                stopped_at,
+                            },
                         );
                     }
                     _ => {
@@ -444,10 +448,14 @@ fn spawn_wx_recording(
     gen: u64,
     gen_counter: Arc<AtomicU64>,
     model: Arc<Model>,
-    stop_flag: Arc<AtomicBool>,
-    cancel_flag: Arc<AtomicBool>,
-    stopped_at: Arc<Mutex<Option<Instant>>>,
+    model_dir: Option<PathBuf>,
+    run: ActiveRun,
 ) {
+    let ActiveRun {
+        stop_flag,
+        cancel_flag,
+        stopped_at,
+    } = run;
     thread::spawn(move || {
         let started_at = Instant::now();
         let first_partial_ms: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -460,6 +468,9 @@ fn spawn_wx_recording(
 
         let decoder = thread::spawn(move || {
             let mut session = Session::new(model);
+            if let Some(dir) = model_dir {
+                session = session.capture_for(&dir);
+            }
             let mut last_partial = String::new();
             while let Ok(chunk) = pcm_rx.recv() {
                 if dec_cancel.load(Ordering::Relaxed)
