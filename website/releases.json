@@ -2,6 +2,117 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/latest.json",
+        "name": "latest.json",
+        "size": 1471
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-android-arm64.apk",
+        "name": "rapp-0.15.115-android-arm64.apk",
+        "size": 53248738
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-macos-arm64.pkg",
+        "name": "rapp-0.15.115-macos-arm64.pkg",
+        "size": 29713211
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-macos-arm64.zip",
+        "name": "rapp-0.15.115-macos-arm64.zip",
+        "size": 29728495
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-macos-x86_64.pkg",
+        "name": "rapp-0.15.115-macos-x86_64.pkg",
+        "size": 32162507
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-macos-x86_64.zip",
+        "name": "rapp-0.15.115-macos-x86_64.zip",
+        "size": 32173817
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.115",
+    "prerelease": false,
+    "published_at": "2026-12-02T11:53:38Z",
+    "tag_name": "v0.15.115"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.114-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64-setup.exe",
+        "name": "rapp-0.15.114-windows-x64-setup.exe",
+        "size": 23219813
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64.zip",
+        "name": "rapp-0.15.114-windows-x64.zip",
+        "size": 32631279
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.114",
+    "prerelease": false,
+    "published_at": "2026-12-02T08:47:57Z",
+    "tag_name": "v0.15.114"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.113-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64-setup.exe",
+        "name": "rapp-0.15.113-windows-x64-setup.exe",
+        "size": 23202143
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64.zip",
+        "name": "rapp-0.15.113-windows-x64.zip",
+        "size": 32566628
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.113",
+    "prerelease": false,
+    "published_at": "2026-12-02T07:24:15Z",
+    "tag_name": "v0.15.113"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.112-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64-setup.exe",
+        "name": "rapp-0.15.112-windows-x64-setup.exe",
+        "size": 23180019
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64.zip",
+        "name": "rapp-0.15.112-windows-x64.zip",
+        "size": 32520339
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.112",
+    "prerelease": false,
+    "published_at": "2026-12-02T06:47:13Z",
+    "tag_name": "v0.15.112"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/latest.json",
         "name": "latest.json",
         "size": 1169
