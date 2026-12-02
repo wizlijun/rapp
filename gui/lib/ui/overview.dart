@@ -15,6 +15,7 @@ import 'inbound.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
 import 'device_os.dart';
+import 'device_name_dialog.dart';
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
 import 'local_services.dart';
@@ -63,6 +64,7 @@ class Overview extends StatelessWidget {
           name: state.deviceName,
           localVersion: state.hub?.version,
           localOs: state.localOs,
+          localName: monitor?.status?.name,
         );
         final projectsFirst = state.prefs.first == FirstLayer.project;
         return Stack(children: [
@@ -360,12 +362,14 @@ class _FoldedColumn extends StatelessWidget {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall;
     final key = col.id ?? 'local';
+    // 本机's strip says 本机, not its name: in 56 wide that is what tells this computer from the rest.
+    final name = col.id == null ? '本机' : col.name;
     return SizedBox(
       key: Key('column-$key'),
       width: _foldedWidth,
       child: Semantics(
         button: true,
-        label: noLock ? '展开 ${col.name}，不锁屏开着' : '展开 ${col.name}',
+        label: noLock ? '展开 $name，不锁屏开着' : '展开 $name',
         excludeSemantics: true,
         onTap: onOpen,
         child: Material(
@@ -383,7 +387,7 @@ class _FoldedColumn extends StatelessWidget {
                 StatusLamp(col.lamp),
                 const SizedBox(height: 6),
                 Text(
-                  col.name,
+                  name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -449,12 +453,30 @@ class _Column extends StatelessWidget {
         ? null
         : noLockFor(app,
             id: id, load: load, mac: col.os == DeviceOs.macos, onSet: (on) => state.setNoLock(id, on), say: state.say);
-    final title = Text(
+    final name = Text(
       col.name,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(fontWeight: FontWeight.w600, color: col.offline ? t.muted : t.text),
     );
+    // 本机's name is where it is renamed: a tap opens the same box as 名称 on the 本机 settings page. Only with a
+    // service that has said its name (not on iOS/Android).
+    final m = monitor;
+    final current = m?.status?.name ?? '';
+    final title = id != null || m == null || current.isEmpty
+        ? name
+        : Semantics(
+            button: true,
+            label: '改名 ${col.name}',
+            excludeSemantics: true,
+            onTap: () => askDeviceName(context, current: current, save: m.setName),
+            child: InkWell(
+              key: const Key('column-local-name'),
+              borderRadius: BorderRadius.circular(t.r),
+              onTap: () => askDeviceName(context, current: current, save: m.setName),
+              child: Align(alignment: Alignment.centerLeft, child: name),
+            ),
+          );
     // The column's menu (「组件…」), where the device's components can be asked: 本机 only with a service.
     final components = componentsSourceOf(state, id);
     final menu = components == null ? null : _ColumnMenu(keyName: id ?? 'local', name: col.name, components: components);

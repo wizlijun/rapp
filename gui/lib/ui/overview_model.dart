@@ -67,6 +67,7 @@ List<DeviceColumn> deviceColumns({
   required String Function(String id) name,
   String? localVersion,
   DeviceOs localOs = DeviceOs.unknown,
+  String? localName,
 }) {
   String pathOf(List<SessionEntry> es) {
     for (final e in es) {
@@ -78,8 +79,18 @@ List<DeviceColumn> deviceColumns({
 
   List<SessionEntry> of(String id) => [for (final e in entries) if (e.id == id) e];
 
+  // 本机 goes by the name this computer's service gives it, as other devices list it; 本机 then moves beside the lamp.
+  // No service (iOS, Android) or no status yet: just 本机.
+  final named = localName?.trim() ?? '';
   final cols = <DeviceColumn>[
-    DeviceColumn(id: null, name: '本机', lamp: Lamp.active, word: '在线', path: '', entries: const [], version: localVersion,
+    DeviceColumn(
+        id: null,
+        name: named.isEmpty ? '本机' : named,
+        lamp: Lamp.active,
+        word: named.isEmpty ? '在线' : '本机 · 在线',
+        path: '',
+        entries: const [],
+        version: localVersion,
         os: localOs),
   ];
   final known = <String>{};

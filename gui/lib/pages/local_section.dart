@@ -13,6 +13,7 @@ import '../platform_caps.dart';
 import '../service_client.dart';
 import '../system_open.dart';
 import '../ui/controls.dart';
+import '../ui/device_name_dialog.dart';
 import '../ui/tokens.dart';
 import '../ui/lifecycle.dart' show disconnectWord;
 import '../ui/secure_text_field.dart';
@@ -547,7 +548,9 @@ class _LocalSectionState extends State<LocalSection> {
                 child: Text(line, style: TextStyle(color: RappTokens.of(context).accent)),
               ),
             ..._idRows(st),
-            _row('名称', st.name),
+            _row('名称', st.name,
+                trailing: _icon('edit-name', '修改本机名', Icons.edit,
+                    () => askDeviceName(context, current: st.name, save: m.setName))),
             _passwordRow(st.password),
             if (st.pairedUnreadable)
               Padding(

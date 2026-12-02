@@ -51,6 +51,16 @@ void main() {
     expect(cols[3].word, '连接中');
   });
 
+  test('本机 goes by its name once the service gives one, and says 本机 beside its lamp', () {
+    List<DeviceColumn> cols(String? localName) =>
+        deviceColumns(hosts: const [], probes: const {}, entries: const [], name: (id) => id, localName: localName);
+    expect((cols('书房 Mac')[0].name, cols('书房 Mac')[0].word), ('书房 Mac', '本机 · 在线'));
+    // No service (iOS, Android) or no status yet: just 本机.
+    for (final none in [null, '', '  ']) {
+      expect((cols(none)[0].name, cols(none)[0].word), ('本机', '在线'), reason: '$none');
+    }
+  });
+
   test('sessions on an unknown device get their own column', () {
     final cols = deviceColumns(
       hosts: const [HubHost('m1', 'A')],

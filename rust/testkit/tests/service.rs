@@ -219,6 +219,27 @@ async fn set_password_via_ipc() {
     assert!(cfg.get("relay").is_none());
 }
 
+/// 本机名 from the overview: trimmed, saved, shown in `status` and given to devices at once; an empty, overlong or
+/// control-character name is refused and changes nothing.
+#[tokio::test]
+async fn set_name_via_ipc() {
+    let a = service().await;
+    let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
+    assert_eq!(ipc.call(json!({"cmd":"set_name","name":"  书房 Mac  "})).await, json!({"ok":true}));
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["name"], "书房 Mac");
+    let cfg: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("service.json")).unwrap()).unwrap();
+    assert_eq!(cfg["name"], "书房 Mac");
+    let ep = b_endpoint();
+    let (_c, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":PASSWORD})).await;
+    assert_eq!(r, json!({"ok":true,"id":a.id,"name":"书房 Mac"}));
+    for bad in [json!(""), json!("   "), json!("a\nb"), json!("\u{202e}x"), json!("微".repeat(65)), json!(null)] {
+        let r = ipc.call(json!({"cmd":"set_name","name":bad})).await;
+        assert_eq!(r, json!({"ok":false,"error":"bad name"}), "{bad}");
+    }
+    assert_eq!(ipc.call(json!({"cmd":"status"})).await["name"], "书房 Mac");
+    assert_eq!(ipc.call(json!({"cmd":"set_name","name":"微".repeat(64)})).await, json!({"ok":true}));
+}
+
 #[tokio::test]
 async fn old_service_json_with_relay_fields_still_loads() {
     // A 0.5.5 service.json: relay1's address and operator key, and a secret that 0.6 no longer uses.

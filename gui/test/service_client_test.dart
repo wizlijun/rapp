@@ -20,6 +20,9 @@ class FakeService {
   final _subscribers = <Socket>[];
   final _all = <Socket>[];
   int sessions = 0;
+
+  /// This device's name in the status; `set_name` changes it unless [replies] holds a refusal.
+  String name = 'bruce-mac';
   Map<String, dynamic> extraStatus = {};
   List<String> lanIds = [];
   Map<String, dynamic> perms = {'screen_recording': true, 'accessibility': false};
@@ -89,6 +92,10 @@ class FakeService {
           s.write('${jsonEncode(replies['set_relay'] ?? {'ok': true})}\n');
         case 'set_password':
           s.write('${jsonEncode(replies['set_password'] ?? {'ok': true})}\n');
+        case 'set_name':
+          final r = replies['set_name'] ?? {'ok': true};
+          if (r['ok'] == true) name = '${m['name']}'.trim();
+          s.write('${jsonEncode(r)}\n');
         case 'kick':
           s.write('{"ok":true}\n');
         case 'history':
@@ -162,7 +169,7 @@ class FakeService {
   Map<String, dynamic> statusJson() => {
         'ok': true,
         'id': '123456789',
-        'name': 'bruce-mac',
+        'name': name,
         'password': 'ab12cd34',
         ...extraStatus,
         'lan_ids': lanIds,
