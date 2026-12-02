@@ -15,6 +15,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_menu.dart';
+import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/session_block.dart';
 import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/session_switcher.dart';
@@ -1470,7 +1471,7 @@ void main() {
       expect(find.text('mini · A'), findsOneWidget);
     });
 
-    testWidgets('the project menu shows with a project, ahead of the session list: 全部, projects, 自由区', (tester) async {
+    testWidgets('the project menu shows with a project, ahead of the session list: projects, 全部, 自由区', (tester) async {
       await boot(tester);
       expect(find.byKey(const Key('project-menu')), findsNothing); // no project: nothing to narrow to
       final a = s.createProject('写周报')!;
@@ -1498,9 +1499,11 @@ void main() {
       expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '写周报');
       await tester.tap(btn);
       await tester.pumpAndSettle();
-      final rows = ['project-row-all', 'project-row-free-zone', 'project-row-${a.id}', 'project-row-${b.id}'];
+      // Nothing to go back to yet: no ↩ row.
+      expect(find.byKey(const Key('project-row-back')), findsNothing);
+      final rows = ['project-row-${a.id}', 'project-row-${b.id}', 'project-row-all', 'project-row-free-zone'];
       final ys = [for (final k in rows) tester.getRect(find.byKey(Key(k))).top];
-      expect([...ys]..sort(), ys, reason: '全部, 自由区, then the projects');
+      expect([...ys]..sort(), ys, reason: 'the projects, then 全部 and 自由区');
       expect(find.descendant(of: find.byKey(const Key('project-row-all')), matching: find.text('全部')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('project-row-free-zone')), matching: find.text('自由区')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('project-row-all')), matching: find.byIcon(ProjectMenu.allIcon)), findsOneWidget);
@@ -1514,10 +1517,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(s.currentProject, b.id);
       expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '发版');
-      // The one left is marked 上一个.
+      // The one left heads the menu as ↩ 写周报, with its keys; no row says 上一个 any more.
       await tester.tap(btn);
       await tester.pumpAndSettle();
-      expect(find.descendant(of: find.byKey(Key('project-row-${a.id}')), matching: find.text('上一个')), findsOneWidget);
+      expect(find.text('上一个'), findsNothing);
+      final back = find.byKey(const Key('project-row-back'));
+      expect(find.descendant(of: back, matching: find.text('↩ 写周报')), findsOneWidget);
+      expect(find.descendant(of: back, matching: find.text('Ctrl+Alt+Shift+[')), findsOneWidget);
+      expect(tester.getRect(back).top, lessThan(tester.getRect(find.byKey(Key('project-row-${b.id}'))).top));
       await tester.tap(find.byKey(const Key('project-row-free-zone')));
       await tester.pumpAndSettle();
       expect((s.freeZone, s.currentProject), (true, null));
@@ -1536,6 +1543,115 @@ void main() {
       expect(find.byKey(const Key('project-menu')), findsNothing, reason: 'no project: all of it is 自由区');
       expect(s.freeZone, isFalse);
       await tester.pump(MainState.undoFor);
+      await tester.pump(MainState.cueFor);
+    });
+
+    testWidgets('pinned projects lead the menu; the ↩ row goes back to the previous project', (tester) async {
+      await boot(tester);
+      final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
+      s.togglePinned(b.id);
+      s.switchProject(a.id);
+      s.switchProject(b.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('project-menu')));
+      await tester.pumpAndSettle();
+      final rows = ['project-row-back', 'project-row-${b.id}', 'project-row-${a.id}', 'project-row-all', 'project-row-free-zone'];
+      final ys = [for (final k in rows) tester.getRect(find.byKey(Key(k))).top];
+      expect([...ys]..sort(), ys, reason: '↩, pinned first, then the rest, then 全部 and 自由区');
+      expect(find.descendant(of: find.byKey(const Key('project-row-back')), matching: find.text('↩ A')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('project-row-back')));
+      await tester.pumpAndSettle();
+      expect(s.currentProject, a.id);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, 'A');
+    });
+
+    testWidgets('the first project leaves you in 全部; the menu shows', (tester) async {
+      await boot(tester);
+      expect(find.byKey(const Key('project-menu')), findsNothing);
+      s.createProject('A');
+      await tester.pump();
+      expect(s.scope, const Scope.all());
+      expect(find.byKey(const Key('project-menu')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      expect(find.byKey(const Key('project-menu-dot')), findsNothing);
+    });
+
+    testWidgets('a dot by the name and on the row of a project waiting outside the scope', (tester) async {
+      await boot(tester);
+      await open(tester, 1, 't1');
+      await open(tester, 2, 't2');
+      await open(tester, 3, 't3');
+      final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('111', 't1', 't1'));
+      s.addMember(b.id, const AppRef('111', 't2', 't2'));
+      void block(String id) {
+        hub.termLists['111'] = TermList('111', terms: [
+          TermRow(id, id, 'claude', null, 1, 0, 0, false, false, ps: const TermPs('blocked', seq: 1)),
+        ]);
+        hub.notifyListeners();
+      }
+
+      // The 需要你 lamp blinks: pumpAndSettle would never settle.
+      Future<void> settle() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      final menu = find.byKey(const Key('project-menu'));
+      final dot = find.byKey(const Key('project-menu-dot'));
+      s.switchProject(a.id);
+      await tester.pump();
+      // Nothing waits outside: no dot anywhere.
+      expect(dot, findsNothing);
+      await tester.tap(menu);
+      await settle();
+      expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);
+      await tester.tap(find.byKey(Key('project-row-${a.id}')));
+      await settle();
+      block('t2');
+      await tester.pump();
+      expect(find.descendant(of: menu, matching: dot), findsOneWidget);
+      await tester.tap(menu);
+      await settle();
+      expect(find.descendant(of: find.byKey(Key('project-row-${b.id}')), matching: find.byKey(Key('project-dot-${b.id}'))),
+          findsOneWidget);
+      expect(find.byKey(Key('project-dot-${a.id}')), findsNothing);
+      expect(find.byKey(const Key('project-dot-free-zone')), findsNothing);
+      await tester.tap(find.byKey(Key('project-row-${a.id}')));
+      await settle();
+      // In B it waits inside: no dot. In 全部 nothing is outside: no dot either.
+      s.switchProject(b.id);
+      await tester.pump();
+      expect(dot, findsNothing);
+      s.leaveProject();
+      await tester.pump();
+      expect(dot, findsNothing);
+      await tester.tap(menu);
+      await settle();
+      expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);
+      await tester.tap(find.byKey(const Key('project-row-all')));
+      await settle();
+      // One in no project waits: in A the 自由区 row has the dot.
+      block('t3');
+      s.switchProject(a.id);
+      await tester.pump();
+      expect(dot, findsOneWidget);
+      await tester.tap(menu);
+      await settle();
+      expect(find.byKey(const Key('project-dot-free-zone')), findsOneWidget);
+      expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);
+      await tester.tap(find.byKey(Key('project-row-${a.id}')));
+      await settle();
+      // Compact: the dot sits on the icon's corner, inside the 48 the bar budgets.
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(body: Align(alignment: Alignment.topLeft, child: SizedBox(width: 48, child: ProjectMenu(state: s, compact: true)))),
+      ));
+      expect(tester.takeException(), isNull);
+      expect(find.descendant(of: menu, matching: dot), findsOneWidget);
+      expect(tester.getSize(menu).width, ProjectMenu.compactWidth);
       await tester.pump(MainState.cueFor);
     });
 

@@ -121,6 +121,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                 onShortcut: (key) {
                   switch (key) {
                     case '[': widget.state.step(-1);
+                    case 'project-back': widget.state.backToPreviousProject();
                     case ']': widget.state.step(1);
                     case 'o': widget.state.toggleOverview();
                     case 'd': widget.state.toggleDetach();

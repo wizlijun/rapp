@@ -35,6 +35,7 @@ import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
+import 'scope_keys.dart';
 import 'overview.dart';
 import 'side_panel.dart';
 import 'stage.dart';
@@ -386,7 +387,8 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         autofocus: true,
         // The layout's keys (D15) that bubbled up: the macOS picture and the terminal let them through. A picture
         // that would send them to A takes them first (see Picture).
-        onKeyEvent: (_, e) => layoutShortcut(e, state) ? KeyEventResult.handled : KeyEventResult.ignored,
+        onKeyEvent: (_, e) =>
+            layoutShortcut(e, state) || scopeShortcut(e, state) ? KeyEventResult.handled : KeyEventResult.ignored,
         child: Scaffold(
           // Z1: the soft keyboard covers the stage; the stage never resizes for it (A's windows keep their size).
           resizeToAvoidBottomInset: false,
