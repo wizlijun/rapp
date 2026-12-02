@@ -1384,6 +1384,7 @@ void main() {
     await tester.tap(find.byKey(Key('ov-project-${p.b}')));
     await tester.pump();
     expect(s.currentProject, p.b);
+    expect(s.overview, isTrue);
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {

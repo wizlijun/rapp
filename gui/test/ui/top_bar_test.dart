@@ -1473,9 +1473,9 @@ void main() {
       await tester.pumpAndSettle();
       // Nothing to go back to yet: no ↩ row.
       expect(find.byKey(const Key('project-row-back')), findsNothing);
-      final rows = ['project-row-${a.id}', 'project-row-${b.id}', 'project-row-all', 'project-row-free-zone'];
+      final rows = ['project-row-free-zone', 'project-row-${a.id}', 'project-row-${b.id}', 'project-row-all'];
       final ys = [for (final k in rows) tester.getRect(find.byKey(Key(k))).top];
-      expect([...ys]..sort(), ys, reason: 'the projects, then 全部 and 自由区');
+      expect([...ys]..sort(), ys, reason: '自由区 first, then the projects, then 全部');
       expect(find.descendant(of: find.byKey(const Key('project-row-all')), matching: find.text('全部')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('project-row-free-zone')), matching: find.text('自由区')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('project-row-all')), matching: find.byIcon(ProjectMenu.allIcon)), findsOneWidget);
@@ -1528,9 +1528,9 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('project-menu')));
       await tester.pumpAndSettle();
-      final rows = ['project-row-back', 'project-row-${b.id}', 'project-row-${a.id}', 'project-row-all', 'project-row-free-zone'];
+      final rows = ['project-row-free-zone', 'project-row-back', 'project-row-${b.id}', 'project-row-${a.id}', 'project-row-all'];
       final ys = [for (final k in rows) tester.getRect(find.byKey(Key(k))).top];
-      expect([...ys]..sort(), ys, reason: '↩, pinned first, then the rest, then 全部 and 自由区');
+      expect([...ys]..sort(), ys, reason: '自由区 first, then ↩, pinned first, then the rest, then 全部');
       expect(find.descendant(of: find.byKey(const Key('project-row-back')), matching: find.text('↩ A')), findsOneWidget);
       await tester.tap(find.byKey(const Key('project-row-back')));
       await tester.pumpAndSettle();

@@ -964,7 +964,7 @@ void main() {
       expect(opens(), isEmpty);
       expect(st.outsideLayouts.map((l) => l.id), containsAll([bTwo, picked]));
       st.openLayoutOutside(picked);
-      expect((st.currentProject, st.loadedLayout?.id), (b, picked));
+      expect((st.currentProject, st.loadedLayout?.id, st.overview), (b, picked, false));
       expect(opens(), isEmpty);
       expect(st.positions.of(b).layout, picked);
     });

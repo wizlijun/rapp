@@ -142,6 +142,37 @@ void main() {
       expect(row(a), findsNothing);
       await done(tester);
     });
+
+    testWidgets('自由区 is ticked when untagged; tapping 自由区 clears all project tags on a session or layout',
+        (tester) async {
+      final (a!, b!) = await scoped(tester);
+      // t3 has no project: 自由区 is ticked.
+      await tester.tap(mark('session', 't3'));
+      await tester.pump();
+      expect(find.byKey(const Key('tag-row-free-zone')), findsOneWidget);
+      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(find.byKey(const Key('tag-on-free-zone')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+
+      // claude is in both A and B: tapping 自由区 removes both in one tap.
+      await tester.tap(mark('session', 'claude'));
+      await tester.pump();
+      expect(tick(a), findsOneWidget);
+      expect(tick(b), findsOneWidget);
+      expect(find.byKey(const Key('tag-on-free-zone')), findsNothing);
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.projectsOf('111/claude'), isEmpty);
+      expect(tick(a), findsNothing);
+      expect(tick(b), findsNothing);
+      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await done(tester);
+    });
   });
 
   group('in a project', () {
@@ -364,6 +395,19 @@ void main() {
       await tester.tap(find.byKey(const Key('toast-undo')));
       await tester.pump();
       expect(s.layoutsInOrder.single.projects, [a.id, b.id]);
+      // Tapping 自由区 clears every project tag on the layout and offers undo for the current project.
+      await tester.tap(find.byKey(Key('tag-layout-$id')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, isEmpty);
+      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const Key('toast')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [a.id]);
       await tester.runAsync(s.flushLayout);
       await done(tester);
     });
