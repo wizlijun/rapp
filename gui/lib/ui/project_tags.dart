@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'controls.dart' show RappButton, RappMenuItem;
 import 'main_state.dart';
 import 'projects.dart' show orderedProjects;
+import 'scope.dart' show Scope, inScope;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef;
 
@@ -70,6 +71,7 @@ Future<void> showTagList(BuildContext context, Offset at,
       : state.tagsOfSession(sessionKey!);
   void tag(String project, bool on) =>
       layoutId != null ? state.tagLayout(layoutId, project, on) : state.tagSession(sessionKey!, app!, project, on);
+  void toFreeZone() => layoutId != null ? state.clearLayoutTags(layoutId) : state.clearSessionTags(sessionKey!);
   final name = _cardName(state, sessionKey: sessionKey, app: app, layoutId: layoutId);
   final current = state.currentProject;
   final had = current != null && tags().contains(current);
@@ -90,6 +92,7 @@ Future<void> showTagList(BuildContext context, Offset at,
         state: state,
         tags: tags,
         onTick: tag,
+        onFreeZone: toFreeZone,
         onCreate: (n) => state.createAndTag(n, sessionKey: sessionKey, app: app, layoutId: layoutId),
         extras: extras,
       )),
@@ -176,12 +179,14 @@ class _TagList extends StatefulWidget {
     required this.state,
     required this.tags,
     required this.onTick,
+    required this.onFreeZone,
     required this.onCreate,
     required this.extras,
   });
   final MainState state;
   final List<String> Function() tags;
   final void Function(String project, bool on) onTick;
+  final VoidCallback onFreeZone;
   final String? Function(String name) onCreate;
   final List<RappMenuItem<Object>> extras;
 
@@ -247,6 +252,7 @@ class _TagListState extends State<_TagList> {
       listenable: widget.state,
       builder: (context, _) {
         final tags = widget.tags();
+        final isFree = inScope(const Scope.freeZone(), tags, widget.state.projects);
         return Material(
           key: const Key('tag-list'),
           color: menu.color ?? t.bg,
@@ -271,6 +277,14 @@ class _TagListState extends State<_TagList> {
                       on: tags.contains(p.id),
                       onTap: () => widget.onTick(p.id, !tags.contains(p.id)),
                     ),
+                  _row(
+                    context,
+                    key: const Key('tag-row-free-zone'),
+                    tickKey: const Key('tag-on-free-zone'),
+                    label: MainState.freeZoneLabel,
+                    on: isFree,
+                    onTap: isFree ? () {} : widget.onFreeZone,
+                  ),
                   if (_naming)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),

@@ -6097,6 +6097,17 @@ class MainState extends ChangeNotifier {
   void tagSession(String key, AppRef app, String projectId, bool on) =>
       on ? addMember(projectId, app) : removeMember(projectId, key);
 
+  /// 「自由区」 in a session card's tick list: removes [key] from every project (one save).
+  void clearSessionTags(String key) {
+    var changed = false;
+    for (final p in workspace.projects) {
+      final before = p.members.length;
+      p.members.removeWhere((m) => m.key == key);
+      if (p.members.length != before) changed = true;
+    }
+    if (changed) _saveWorkspace();
+  }
+
   /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
   /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
   String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId}) {
@@ -6379,6 +6390,14 @@ class MainState extends ChangeNotifier {
         ? ([...l.projects]..insert((at ?? l.projects.length).clamp(0, l.projects.length), projectId))
         : [for (final p in l.projects) if (p != projectId) p];
     if (!_layout.setProjects(layoutId, next)) return;
+    notifyListeners();
+  }
+
+  /// 「自由区」 in a layout card's tick list: removes every project tag from [layoutId].
+  void clearLayoutTags(String layoutId) {
+    final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
+    if (l == null || l.projects.isEmpty) return;
+    if (!_layout.setProjects(layoutId, const [])) return;
     notifyListeners();
   }
 
