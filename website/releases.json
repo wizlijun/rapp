@@ -2,6 +2,45 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/latest.json",
+        "name": "latest.json",
+        "size": 1169
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-android-arm64.apk",
+        "name": "rapp-0.15.111-android-arm64.apk",
+        "size": 52769578
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-macos-arm64.pkg",
+        "name": "rapp-0.15.111-macos-arm64.pkg",
+        "size": 28842566
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-macos-arm64.zip",
+        "name": "rapp-0.15.111-macos-arm64.zip",
+        "size": 28863237
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-macos-x86_64.pkg",
+        "name": "rapp-0.15.111-macos-x86_64.pkg",
+        "size": 31165945
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-macos-x86_64.zip",
+        "name": "rapp-0.15.111-macos-x86_64.zip",
+        "size": 31181506
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.111",
+    "prerelease": false,
+    "published_at": "2026-12-02T05:36:23Z",
+    "tag_name": "v0.15.111"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/SHA256SUMS",
         "name": "SHA256SUMS",
         "size": 198
@@ -1074,7 +1113,7 @@
       {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json",
         "name": "latest.json",
-        "size": 916
+        "size": 1028
       }
     ],
     "draft": false,
