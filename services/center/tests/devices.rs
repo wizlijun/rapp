@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{get, post, put, recv, request, start, unix_now, watch};
-use rapp_center::devices::{clean_name, Devices, NAME_KEEP};
+use rapp_center::devices::{clean_name, Devices};
 use rapp_center::{serve, serve_with_log, Config, Log};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -112,25 +112,11 @@ async fn watch_pushes_a_changed_name_only() {
 }
 
 #[test]
-fn names_older_than_90_days_by_receive_time_are_dropped() {
+fn names_are_kept_however_old() {
     let day = 86_400;
-    assert_eq!(NAME_KEEP, 90 * day);
-    let t0 = 1_000 * day;
     let mut d = Devices::new();
-    // `at` is the app's: only when the service received it counts.
-    assert!(d.put("111111111", "old".into(), u64::MAX, t0));
-    d.put("222222222", "edge".into(), 0, t0 + 10 * day);
-    d.put("333333333", "new".into(), 0, t0 + 80 * day);
-    assert!(!d.expire(t0 + 90 * day));
-    assert!(d.expire(t0 + 90 * day + 1));
-    assert!(d.get("111111111").is_none() && d.get("222222222").is_some());
-    assert!(d.expire(t0 + 100 * day + 1));
-    assert!(d.get("222222222").is_none() && d.get("333333333").is_some());
-    // A write renews it, and an unchanged name is not "changed".
-    assert!(!d.put("333333333", "new".into(), 1, t0 + 150 * day));
-    assert!(!d.expire(t0 + 200 * day));
-    assert!(d.expire(t0 + 300 * day));
-    assert_eq!(d.all(), json!({"devices":{}}));
+    assert!(d.put("111111111", "old".into(), 1, 1_000 * day));
+    assert_eq!(d.all(), json!({"devices":{"111111111":{"name":"old","at":1}}}));
 }
 
 fn data_cfg(d: &tempfile::TempDir) -> Config {
@@ -138,7 +124,7 @@ fn data_cfg(d: &tempfile::TempDir) -> Config {
 }
 
 #[tokio::test]
-async fn names_survive_restart_and_expired_ones_do_not_come_back() {
+async fn names_survive_restart_however_old() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("data/devices.json");
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -161,11 +147,11 @@ async fn names_survive_restart_and_expired_ones_do_not_come_back() {
     assert!(file["devices"][ID]["put_at"].as_u64().unwrap().abs_diff(unix_now()) < 60);
     let addr = start(data_cfg(&d)).await;
     assert_eq!(get(addr, "/devices/v1/all").await.1, json!({"devices":{ID:{"name":"书房","at":5}}}));
-    // An old file: the expired one is gone at load.
+    // An old file: a name received long ago is still there (nothing expires, sync spec §7.10).
     let old = json!({"devices":{ID:{"name":"旧","at":1,"put_at":1},"987654321":{"name":"新","at":2,"put_at":unix_now()}}});
     std::fs::write(&path, old.to_string()).unwrap();
     let addr = start(data_cfg(&d)).await;
-    assert_eq!(get(addr, "/devices/v1/all").await.1, json!({"devices":{"987654321":{"name":"新","at":2}}}));
+    assert_eq!(get(addr, "/devices/v1/all").await.1, json!({"devices":{ID:{"name":"旧","at":1},"987654321":{"name":"新","at":2}}}));
 }
 
 #[tokio::test]
