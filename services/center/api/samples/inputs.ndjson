@@ -1,0 +1,5 @@
+{"store":"6d2e90a4c1b7f385","seq":3,"more":false,"records":[{"seq":2,"rec":{"id":"9f1c2a7e-0001","ts":"2026-12-02T10:15:30+08:00","from":{"id":"123456789"},"project":"pj1","text":"跑一下测试"}},{"seq":3,"rec":{"id":"9f1c2a7e-0002","ts":"2026-12-02T10:16:02+08:00","from":{"id":"987654321"},"text":"/compact"}}]}
+{"months":[{"month":"2026-11","count":0,"bytes":120},{"month":"2026-12","count":2,"bytes":255}]}
+{"what":"inputs.added","seq":3}
+{"what":"inputs.dropped","before":"2026-12"}
+{"dropped":0}

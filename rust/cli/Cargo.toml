@@ -16,6 +16,8 @@ rapp-net.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rapp-svc-macos = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

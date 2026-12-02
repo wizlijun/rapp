@@ -1,0 +1,6 @@
+{"store":"a17c3e9b0d5f2846","packs":{"claude":{"at":1764670000000,"device":"987654321","text":"{\n  \"rules\": [{\"match\": \"Do you want\", \"state\": \"blocked\"}, {\"match\": \"esc to interrupt\", \"state\": \"working\"}]\n}\n"}},"gone":{"old-tool":{"at":1764660000000,"device":"123456789"}}}
+{"versions":[{"at":1764670000000,"device":"987654321","size":113,"deleted":false},{"at":1764650000000,"device":"123456789","size":18,"deleted":false},{"at":1764600000000,"device":"123456789","size":62,"deleted":false}]}
+{"at":1764670000000,"device":"987654321","text":"{\n  \"rules\": [{\"match\": \"Do you want\", \"state\": \"blocked\"}, {\"match\": \"esc to interrupt\", \"state\": \"working\"}]\n}\n"}
+{"at":1764650000000,"device":"123456789","text":"{\n  \"rules\": []\n}\n"}
+{"at":1764600000000,"device":"123456789","text":"{\n  \"rules\": [{\"match\": \"Do you want\", \"state\": \"blocked\"}]\n}\n"}
+{"what":"rules.pack","name":"claude"}

@@ -13,7 +13,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 
-use crate::builtin::{Builtin, Fut};
+use crate::builtin::{Builtin, Disk, Fut};
 use crate::entry::{now, reply, Body, Ctx};
 use crate::Log;
 use event::parse_line;
@@ -49,8 +49,8 @@ impl Builtin for StateBlock {
         1
     }
 
-    fn file(&self) -> &'static str {
-        "state.json"
+    fn disk(&self) -> Disk {
+        Disk::File("state.json")
     }
 
     fn handle<'a>(&'a self, cx: &'a Ctx, req: Request<Incoming>, rest: &'a str) -> Fut<'a> {
