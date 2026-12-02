@@ -427,6 +427,16 @@ void main() {
       expect(find.bySemanticsLabel(RegExp(r'^B，空闲$')), findsOneWidget);
     });
 
+    testWidgets('a session another device opened says where it is in use, not 已断开', (tester) async {
+      await tester.pumpWidget(wrap(SidePanel(state: es, devicesTab: const Text('d'))));
+      await openThree(tester);
+      port.emit(const TrafficEvent(1, 100, 1));
+      port.emit(const DisconnectedEvent(1, 'host says: taken over by iPad'));
+      await tester.pump();
+      expect(textIn('111/a', '这个窗口在 iPad 上打开了'), findsOneWidget);
+      expect(find.textContaining('已断开：这个窗口'), findsNothing);
+    });
+
     testWidgets('total traffic sums live sessions', (tester) async {
       await tester.pumpWidget(wrap(SidePanel(state: es, devicesTab: const Text('d'))));
       await openThree(tester);

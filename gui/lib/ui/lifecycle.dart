@@ -3,6 +3,7 @@ import '../embed/remote_session.dart';
 import '../embed/stream_choice.dart';
 import '../history/record_id.dart';
 import '../hub_client.dart';
+import '../term/term_id.dart' show isTermApp;
 import '../term/term_wire.dart' show noSuchTextTerminal;
 import 'lamp.dart';
 import 'term_status.dart';
@@ -197,17 +198,26 @@ bool stopsAutoReconnect(String? raw) {
   return w == '你断开了' || w == '远端关闭了 app' || needsPassword(raw) || takenOver(raw);
 }
 
-Lamp recordLamp(SessionRecord r, RemoteSession? rs) {
+/// [r]'s lamp. [termRow]: for a text terminal, the lamp its device's list row gives ([termLamp]); null when the
+/// row is not known.
+Lamp recordLamp(SessionRecord r, RemoteSession? rs, {Lamp? termRow}) {
   switch (r.phase) {
     case Phase.disconnected:
       return Lamp.disconnected;
     case Phase.connecting:
       return Lamp.connecting;
     case Phase.live:
-      if (rs == null || !rs.sawFrame) return Lamp.connecting;
-      // What the host read off the app's screen drives the lamp like a program's own status does.
+      if (rs == null) return Lamp.connecting;
+      // What the host read off the app's screen drives the lamp like a program's own status does: it is connected
+      // once that comes, even before a picture (a session in no cell runs paused).
       final ps = rs.inferredPs;
-      if (ps != null) return programLamp(ps) == Lamp.disconnected ? Lamp.idle : programLamp(ps);
+      if (ps != null && (rs.sawFrame || rs.ready)) return programLamp(ps) == Lamp.disconnected ? Lamp.idle : programLamp(ps);
+      if (!rs.sawFrame) {
+        // A text terminal sends its screen only to a view that asks for it: one in no cell never does. Connected
+        // (its panes came) is enough, and its list row says what it is doing.
+        if (rs.ready && isTermApp(r.app)) return termRow ?? Lamp.idle;
+        return Lamp.connecting;
+      }
       return rs.idle ? Lamp.idle : Lamp.active;
   }
 }
