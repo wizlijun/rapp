@@ -47,8 +47,11 @@ use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::audit::Audit;
+use crate::config::Config;
 #[cfg(unix)]
 use crate::config::Enroll;
+#[cfg(unix)]
+use crate::store::{is_user_id, InviteError, DEFAULT};
 use crate::store::{Registry, Revoked};
 
 #[cfg(unix)]
@@ -71,6 +74,12 @@ const CALL_WAIT: Duration = Duration::from_secs(10);
 
 #[cfg(unix)]
 const BAD_REQUEST: &str = "bad request";
+/// The admin API's version in `info` (spec 2026-12-03 multi-user §8.5; 1 was the single-key relay).
+#[cfg(unix)]
+const API: u32 = 2;
+/// The most audit records one `audit` reply carries (the newest ones).
+#[cfg(unix)]
+const MAX_AUDIT: usize = 10_000;
 #[cfg(unix)]
 const NOT_FOUND: &str = "not found";
 
@@ -130,14 +139,54 @@ pub async fn issue_key(data: &Path, rotate: bool) -> Result<Option<Key>> {
     match v["error"].as_str() {
         _ if v["ok"] == true => Ok(Some(key)),
         Some("key exists") => Ok(None),
+        Some("multi-user") => bail!("已经是多用户模式，请用 rapprelay-admin 开通和重置用户"),
         _ => bail!("set_join: {}", v["error"]),
     }
+}
+
+#[cfg(unix)]
+/// `rapp-relay api`: every line of `input` is one admin request, sent to the relay serving `data`;
+/// its reply goes to `out` as one line. A line that is not a JSON object, or is too long, gets
+/// `bad request` and the next line is read; a relay that cannot be reached gets the error as the reply.
+pub async fn forward<R, W>(data: &Path, input: R, mut out: W) -> Result<()>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let mut lines = input.split(b'\n');
+    while let Some(line) = lines.next_segment().await? {
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(text) {
+            Ok(v) if v.is_object() && line.len() <= MAX_REQUEST => match call(data, v).await {
+                Ok(r) => r,
+                Err(e) => err(&format!("{e:#}")),
+            },
+            _ => err(BAD_REQUEST),
+        };
+        let mut b = serde_json::to_vec(&reply)?;
+        b.push(b'\n');
+        out.write_all(&b).await?;
+        out.flush().await?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
 /// What the admin commands need from the running relay.
 pub(crate) trait Control: Send + Sync {
-    fn registry(&self) -> &dyn Registry;
+    fn registry(&self) -> &Registry;
+    fn config(&self) -> &Config;
+    /// Distinct devices of `tenant` with a live enrolled connection.
+    fn online_of(&self, tenant: &str) -> usize;
+    /// `tenant_reset`: the store's reset, then every connection of the tenant is closed (code 4).
+    fn tenant_reset(&self, tenant: &str, id: &str, seal: &str) -> Result<(String, usize), crate::store::InviteError>;
+    /// `tenant_remove`: revokes and cuts off every device; how many (None: no such tenant).
+    fn tenant_remove(&self, tenant: &str) -> Result<Option<usize>>;
     fn audit(&self) -> &Audit;
     fn log(&self) -> &Log;
     /// Fingerprints with a live enrolled connection.
@@ -151,8 +200,9 @@ pub(crate) trait Control: Send + Sync {
     /// `rotate-key`'s change: marks every device stale, then stores `hash`, as one step with every
     /// enrollment (none checks the old key and enrolls after the marking). How many it marked.
     fn rotate_join(&self, hash: &str) -> Result<usize>;
-    /// Closes every enrolled connection (code 4, `key changed`) and takes it out of the live tables.
-    fn key_changed(&self);
+    /// Closes every enrolled connection of `tenant` (code 4, `key changed`) and takes it out of the
+    /// live tables.
+    fn key_changed(&self, tenant: &str);
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -160,21 +210,26 @@ pub(crate) struct Ctx {
     pub data: PathBuf,
     pub fp: Fp,
     pub listen: SocketAddr,
+    /// The TCP port actually bound (None: `tcp` is off).
+    pub tcp: Option<SocketAddr>,
     pub enroll_from_env: bool,
     pub relay: Arc<dyn Control>,
 }
 
 #[cfg(unix)]
 #[derive(Deserialize)]
-#[serde(tag = "cmd", rename_all = "snake_case")]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Cmd {
-    Info,
+    Info {},
     SetJoin {
         hash: String,
         #[serde(default)]
         rotate: bool,
     },
-    Devices,
+    Devices {
+        #[serde(default)]
+        tenant: Option<String>,
+    },
     Revoke {
         target: String,
     },
@@ -184,6 +239,47 @@ enum Cmd {
     Enroll {
         state: Enroll,
     },
+    TenantGet {
+        tenant: String,
+    },
+    TenantInvite {
+        tenant: String,
+        id: String,
+        seal: String,
+    },
+    TenantReset {
+        tenant: String,
+        id: String,
+        seal: String,
+    },
+    TenantRemove {
+        tenant: String,
+    },
+    Tenants {},
+    Audit {
+        #[serde(default)]
+        since: Option<String>,
+        #[serde(default)]
+        tenant: Option<String>,
+        #[serde(default)]
+        event: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
+    },
+}
+
+#[cfg(unix)]
+/// A request: the command, and who sent it (`by`, optional on any command: recorded as given in the
+/// audit of a change, never checked; the real identity is whoever could log in over SSH).
+fn parse_request(v: Value) -> Option<(Cmd, Option<String>)> {
+    let Value::Object(mut m) = v else { return None };
+    let by = match m.remove("by") {
+        None => None,
+        Some(Value::String(s)) if s.len() <= 64 && !s.chars().any(char::is_control) => Some(s),
+        Some(_) => return None,
+    };
+    let cmd = serde_json::from_value::<Cmd>(Value::Object(m)).ok()?;
+    Some((cmd, by))
 }
 
 #[cfg(unix)]
@@ -242,9 +338,9 @@ async fn connection(h: Arc<Handler>, st: UnixStream) {
     let reply = match tokio::time::timeout(REQUEST_WAIT, read_json(&mut r, MAX_REQUEST)).await {
         Err(_) => return,
         Ok(Err(_)) => err(BAD_REQUEST),
-        Ok(Ok(v)) => match serde_json::from_value::<Cmd>(v) {
-            Ok(cmd) => h.handle(cmd),
-            Err(_) => err(BAD_REQUEST),
+        Ok(Ok(v)) => match parse_request(v) {
+            Some((cmd, by)) => h.handle(cmd, by.as_deref()),
+            None => err(BAD_REQUEST),
         },
     };
     let _ = write_json(&mut w, &reply).await;
@@ -263,14 +359,140 @@ impl Handler {
         &*self.ctx.relay
     }
 
-    fn handle(&self, cmd: Cmd) -> Value {
+    fn handle(&self, cmd: Cmd, by: Option<&str>) -> Value {
         match cmd {
-            Cmd::Info => self.info(),
+            Cmd::Info {} => self.info(),
             Cmd::SetJoin { hash, rotate } => self.set_join(&hash, rotate),
-            Cmd::Devices => self.devices(),
+            Cmd::Devices { tenant } => self.devices(tenant.as_deref()),
             Cmd::Revoke { target } => self.revoke(&target),
             Cmd::Unbind { id } => self.unbind(&id),
             Cmd::Enroll { state } => self.enroll(state),
+            Cmd::TenantGet { tenant } => self.tenant_get(&tenant),
+            Cmd::TenantInvite { tenant, id, seal } => self.tenant_invite(&tenant, &id, &seal, by),
+            Cmd::TenantReset { tenant, id, seal } => self.tenant_reset(&tenant, &id, &seal, by),
+            Cmd::TenantRemove { tenant } => self.tenant_remove(&tenant, by),
+            Cmd::Tenants {} => self.tenants(),
+            Cmd::Audit { since, tenant, event, id } => self.audit(since.as_deref(), tenant.as_deref(), event.as_deref(), id.as_deref()),
+        }
+    }
+
+    /// Checks the three 64-hex arguments of `tenant_invite` / `tenant_reset` (§8.5).
+    fn check_invite(tenant: &str, id: &str, seal: &str) -> Option<Value> {
+        if !is_user_id(tenant) {
+            return Some(err("bad tenant"));
+        }
+        if !is_user_id(id) {
+            return Some(err("bad id"));
+        }
+        if !is_user_id(seal) {
+            return Some(err("bad seal"));
+        }
+        None
+    }
+
+    fn invite_error(&self, what: &str, e: InviteError) -> Value {
+        match e {
+            InviteError::NoTenant => err("no tenant"),
+            InviteError::IdInUse => err("id in use"),
+            InviteError::Active => err("tenant active"),
+            InviteError::Limit => {
+                self.relay().audit().event("limit", json!({"what": "max_tenants"}), false);
+                err("limit")
+            }
+            InviteError::Io(e) => self.failed(what, anyhow::anyhow!(e)),
+        }
+    }
+
+    fn tenant_get(&self, tenant: &str) -> Value {
+        if !is_user_id(tenant) {
+            return err("bad tenant");
+        }
+        let Some(info) = self.relay().registry().tenant_get(tenant) else { return ok(json!({"state": "none"})) };
+        let online = self.relay().online_of(tenant);
+        let mut v = json!({"state": info.state, "devices": info.devices, "online": online});
+        if info.state == "pending" {
+            v["expires"] = info.expires.into();
+        }
+        ok(v)
+    }
+
+    fn tenant_invite(&self, tenant: &str, id: &str, seal: &str, by: Option<&str>) -> Value {
+        if let Some(e) = Self::check_invite(tenant, id, seal) {
+            return e;
+        }
+        let cfg = self.relay().config();
+        let ttl = Duration::from_secs(u64::from(cfg.activate.ttl_hours) * 3600);
+        match self.relay().registry().invite(tenant, id, seal, ttl, cfg.limits.max_tenants) {
+            Ok(expires) => {
+                self.relay().audit().user(tenant, "tenant_invite", json!({"expires": expires, "by": by}), true);
+                ok(json!({"expires": expires}))
+            }
+            Err(e) => self.invite_error("tenant_invite", e),
+        }
+    }
+
+    fn tenant_reset(&self, tenant: &str, id: &str, seal: &str, by: Option<&str>) -> Value {
+        if let Some(e) = Self::check_invite(tenant, id, seal) {
+            return e;
+        }
+        match self.relay().tenant_reset(tenant, id, seal) {
+            Ok((expires, stale)) => {
+                self.relay().audit().user(tenant, "tenant_reset", json!({"expires": expires, "stale": stale, "by": by}), true);
+                ok(json!({"expires": expires, "stale": stale}))
+            }
+            Err(e) => self.invite_error("tenant_reset", e),
+        }
+    }
+
+    fn tenant_remove(&self, tenant: &str, by: Option<&str>) -> Value {
+        if !is_user_id(tenant) {
+            return err("bad tenant");
+        }
+        match self.relay().tenant_remove(tenant) {
+            Ok(Some(n)) => {
+                self.relay().audit().event("tenant_remove", json!({"tenant": tenant, "revoked": n, "by": by}), true);
+                ok(json!({"revoked": n}))
+            }
+            Ok(None) => err("no tenant"),
+            Err(e) => self.failed("tenant_remove", e),
+        }
+    }
+
+    fn tenants(&self) -> Value {
+        let list: Vec<Value> = self
+            .relay()
+            .registry()
+            .tenants()
+            .into_iter()
+            .map(|i| json!({"t": i.t, "state": i.state, "devices": i.devices, "online": self.relay().online_of(&i.t)}))
+            .collect();
+        ok(json!({"tenants": list}))
+    }
+
+    fn audit(&self, since: Option<&str>, tenant: Option<&str>, event: Option<&str>, id: Option<&str>) -> Value {
+        if tenant.is_some_and(|t| t != "relay" && !crate::store::is_tenant(t)) {
+            return err("bad tenant");
+        }
+        let since = match since.map(|s| crate::audit::parse_since(s, std::time::SystemTime::now())) {
+            Some(Err(_)) => return err("bad since"),
+            Some(Ok(t)) => Some(t),
+            None => None,
+        };
+        // No tenant: every directory; "relay": the relay's own; a user id: that user's.
+        let read = match tenant {
+            None => crate::audit::read(&self.ctx.data, since, id, event),
+            Some("relay") => crate::audit::read_in(&self.ctx.data, None, since, id, event),
+            Some(t) => crate::audit::read_in(&self.ctx.data, Some(t), since, id, event),
+        };
+        match read {
+            Ok(mut v) => {
+                let truncated = v.len() > MAX_AUDIT;
+                if truncated {
+                    v.drain(..v.len() - MAX_AUDIT);
+                }
+                ok(json!({"records": v, "truncated": truncated}))
+            }
+            Err(e) => self.failed("audit", e),
         }
     }
 
@@ -283,11 +505,17 @@ impl Handler {
 
     fn info(&self) -> Value {
         let r = self.relay();
+        let cfg = r.config();
         ok(json!({
             "version": VERSION,
+            "api": API,
             "fp": self.ctx.fp.to_string(),
             "listen": self.ctx.listen.to_string(),
+            "tcp": self.ctx.tcp.map_or("off".to_string(), |a| a.to_string()),
+            "tcp_relay": self.ctx.tcp.is_some() && cfg.tcp_relay,
+            "ttl_hours": cfg.activate.ttl_hours,
             "has_key": r.registry().join_hash().is_some(),
+            "tenants": r.registry().tenant_count(),
             "enroll": if r.enroll_open() { "open" } else { "closed" },
             "devices": r.registry().count(),
             "online": r.online_fps().len(),
@@ -300,6 +528,13 @@ impl Handler {
         }
         let _one = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let reg = self.relay().registry();
+        // The single key lives in `users/default`; a relay of users (no default) has no single key.
+        if !reg.has_tenant(DEFAULT) && reg.tenant_count() > 0 {
+            return err("multi-user");
+        }
+        if rotate && reg.join_hash().is_none() {
+            return err("no key");
+        }
         if !rotate && reg.join_hash().is_some() {
             return err("key exists");
         }
@@ -307,7 +542,7 @@ impl Handler {
             if let Err(e) = reg.set_join_hash(hash) {
                 return self.failed("set_join", e);
             }
-            self.relay().audit().event("key", json!({"hash": &hash[..8]}), true);
+            self.relay().audit().user(DEFAULT, "key", json!({"hash": &hash[..8]}), true);
             return ok(json!({}));
         }
         // Every device has to enter the new key.
@@ -315,20 +550,26 @@ impl Handler {
             Ok(n) => n,
             Err(e) => return self.failed("set_join", e),
         };
-        self.relay().key_changed();
-        self.relay().audit().event("rotate_key", json!({"hash": &hash[..8], "stale": n}), true);
+        self.relay().key_changed(DEFAULT);
+        self.relay().audit().user(DEFAULT, "rotate_key", json!({"hash": &hash[..8], "stale": n}), true);
         ok(json!({}))
     }
 
-    fn devices(&self) -> Value {
+    fn devices(&self, tenant: Option<&str>) -> Value {
+        if tenant.is_some_and(|t| !crate::store::is_tenant(t)) {
+            return err("bad tenant");
+        }
         let online = self.relay().online_fps();
-        let list: Vec<Value> = self
-            .relay()
-            .registry()
-            .list()
+        let reg = self.relay().registry();
+        let all = match tenant {
+            Some(t) => reg.list_tenant(t),
+            None => reg.list(),
+        };
+        let list: Vec<Value> = all
             .into_iter()
             .map(|d| {
                 json!({
+                    "tenant": d.tenant,
                     "fp": d.fp.to_string(),
                     "id": d.id,
                     "enrolled_at": d.enrolled_at,
@@ -388,7 +629,7 @@ impl Handler {
 #[cfg(unix)]
 /// A `revoke` target: an ID (9 digits), or a fingerprint or a prefix of one (8 to 64 hex digits,
 /// either case) that matches exactly one device. Anything else names no device: `not found`.
-fn resolve(reg: &dyn Registry, target: &str) -> Result<Fp, &'static str> {
+fn resolve(reg: &Registry, target: &str) -> Result<Fp, &'static str> {
     let t = target.trim();
     if is_valid_id(t) {
         return reg.by_id(t).map(|d| d.fp).ok_or(NOT_FOUND);

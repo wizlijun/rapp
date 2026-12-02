@@ -41,6 +41,7 @@ async fn closed(d: &FakeDevice) -> quinn::ConnectionError {
 async fn start_from_file(data: tempfile::TempDir, enroll_from_env: bool) -> TestRelay {
     let mut config = config::load(data.path(), &|_| None).expect("config loads");
     config.listen = "127.0.0.1:0".parse().unwrap();
+    config.tcp = Some("127.0.0.1:0".parse().unwrap());
     let opts = Opts {
         data: data.path().to_path_buf(),
         config: config.clone(),
@@ -281,7 +282,7 @@ async fn rotate_key_fails_without_showing_a_key_when_devices_json_cannot_be_writ
     let a = FakeDevice::enrolled(&r).await;
     // devices.json is replaced through `devices.tmp` next to it: a directory there blocks the save
     // (even as root, unlike a read-only file or dir) and leaves the `join` file writable.
-    let blocker = r.data.path().join("devices.tmp");
+    let blocker = r.data.path().join("users/default/devices.tmp");
     std::fs::create_dir(&blocker).unwrap();
     let res = timeout(WAIT, admin::issue_key(r.data.path(), true)).await.expect("reply within WAIT");
     std::fs::remove_dir(&blocker).unwrap();
@@ -308,7 +309,7 @@ async fn the_root_never_reaches_the_server_side() {
     let d = FakeDevice::dial(&r).await;
     assert_eq!(d.enroll(&key).await["ok"], true);
 
-    let join = std::fs::read_to_string(r.data.path().join("join")).unwrap();
+    let join = std::fs::read_to_string(r.data.path().join("users/default/join")).unwrap();
     assert_eq!(join.trim(), hash_of(&key));
 
     let TestRelay { relay, data, .. } = r;
@@ -409,8 +410,9 @@ async fn revoke_applies_even_when_it_cannot_be_saved() {
     // Saved at the next successful write: revoking again is a no-op, the flush at stop persists it.
     let TestRelay { relay, data, .. } = r;
     relay.stop().await;
-    let reopened = rapp_relay::store::FileRegistry::open(data.path()).unwrap();
-    assert!(rapp_relay::store::Registry::get(&reopened, &d.id.fp).unwrap().revoked);
+    let reopened = rapp_relay::store::Registry::open(data.path()).unwrap();
+    assert!(reopened.get(&d.id.fp).unwrap().revoked);
+    assert!(reopened.is_revoked(&d.id.fp));
 }
 
 #[tokio::test]
@@ -630,7 +632,7 @@ impl Server {
         let child = Command::new(BIN)
             .arg("--data")
             .arg(dirs.data())
-            .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+            .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
             .env_remove("RAPP_RELAY_ENROLL")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -784,7 +786,7 @@ fn cli_refuses_to_start_on_bad_config_and_names_the_item() {
     let out = Command::new(BIN)
         .arg("--data")
         .arg(dirs.data())
-        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
         .env("RAPP_RELAY_ENROLL", "maybe")
         .stdin(Stdio::null())
         .output()
@@ -801,7 +803,7 @@ fn cli_refuses_to_start_when_data_dir_is_unusable() {
     let out = Command::new(BIN)
         .arg("--data")
         .arg(&file)
-        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
         .env_remove("RAPP_RELAY_ENROLL")
         .stdin(Stdio::null())
         .output()

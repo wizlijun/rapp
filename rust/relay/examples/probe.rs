@@ -1,6 +1,7 @@
-//! `probe <host:port> <key> [--wait]`: enrolls a throwaway device on a relay, pinning the relay's
-//! fingerprint from the key, and prints the address the relay saw. With `--wait`, stays connected
-//! and prints every push as one JSON line.
+//! `probe <host:port> <key> [--wait] [--id <dir>]`: enrolls a device on a relay, pinning the relay's
+//! fingerprint from the key, and prints the address the relay saw. With `--wait`, stays connected,
+//! prints every push as one JSON line and, when the relay closes, `{"closed":<code>,"reason":"…"}`.
+//! With `--id`, the device keeps its identity in `<dir>` (a throwaway one otherwise).
 
 use std::net::ToSocketAddrs;
 use std::time::Duration;
@@ -17,15 +18,26 @@ use tokio::io::BufReader;
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let wait = args.iter().any(|a| a == "--wait");
-    let pos: Vec<&String> = args.iter().filter(|a| *a != "--wait").collect();
-    let [addr, key] = pos[..] else { bail!("usage: probe <host:port> <key> [--wait]") };
+    let id_dir = args.iter().position(|a| a == "--id").map(|i| args.get(i + 1).cloned());
+    let id_dir = match id_dir {
+        Some(Some(d)) => Some(d),
+        Some(None) => bail!("--id needs a directory"),
+        None => None,
+    };
+    let pos: Vec<&String> =
+        args.iter().filter(|a| *a != "--wait" && *a != "--id" && Some(*a) != id_dir.as_ref()).collect();
+    let [addr, key] = pos[..] else { bail!("usage: probe <host:port> <key> [--wait] [--id <dir>]") };
+    let identity = match &id_dir {
+        Some(d) => Identity::load_or_create(std::path::Path::new(d), "probe")?,
+        None => Identity::generate()?,
+    };
     let addr = addr.to_socket_addrs()?.next().with_context(|| format!("no address for {addr}"))?;
     let parsed: Key = key.parse()?;
     // A relay key starts with the relay fingerprint's prefix: pin the relay to it.
     let pin = parsed.relay.context("not a relay key")?;
 
     let endpoint = quinn::Endpoint::client(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }.parse()?)?;
-    let cc = tls::client_config(&Identity::generate()?, tls::ALPN_RELAY, Expect::Pin(pin))?;
+    let cc = tls::client_config(&identity, tls::ALPN_RELAY, Expect::Pin(pin))?;
     let conn = endpoint.connect_with(cc, addr, tls::SNI)?.await.with_context(|| format!("handshake with {addr}"))?;
 
     let (mut send, recv) = conn.open_bi().await?;
@@ -71,5 +83,9 @@ async fn main() -> Result<()> {
     }
     // Let the last push print before the process ends.
     tokio::time::sleep(Duration::from_millis(200)).await;
+    if let Some(quinn::ConnectionError::ApplicationClosed(c)) = conn.close_reason() {
+        let reason = String::from_utf8_lossy(&c.reason);
+        println!("{}", serde_json::json!({"closed": c.error_code.into_inner(), "reason": reason}));
+    }
     Ok(())
 }

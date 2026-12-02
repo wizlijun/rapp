@@ -73,3 +73,13 @@ a.platform-card:hover{border-color:var(--on);background:var(--raise);color:var(-
 .platform-note{font-size:9px;color:var(--muted);line-height:1.5;margin-top:4px;opacity:.9}
 @media(max-width:900px){.platform-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:640px){.downloads{padding:24px 0 28px}.platform-grid{grid-template-columns:1fr}.download-links{gap:12px}}
+
+/* Activation page. */
+.activate{padding:56px 0;max-width:720px}
+.activate h1{font-size:32px;margin:0 0 28px}
+.activate-value{display:inline-block;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);color:var(--on);word-break:break-all;user-select:all}
+.activate-copy{background:none;border:1px solid var(--line);color:var(--text);font:inherit;padding:6px 12px;cursor:pointer;border-radius:var(--radius)}
+.activate-warn{color:var(--on);font-weight:600}
+.activate-note{color:var(--muted)}
+.activate button.primary{cursor:pointer;font-family:inherit}
+.activate button.primary:disabled{opacity:.5;cursor:default}

@@ -1,5 +1,7 @@
 //! Audit log (spec §11): one JSON line per admission/identity/connection action, appended to
-//! `<data>/audit/YYYY-MM-DD.jsonl` (UTC day, mode 0600). Also mirrored to the run log.
+//! `YYYY-MM-DD.jsonl` (UTC day, mode 0600) in `<data>/audit/` for the relay's own events, or in
+//! `<data>/users/<tenant>/audit/` for a tenant's (spec 2026-12-03 multi-user §8.7). Retention and the
+//! size cap cover every directory together. Also mirrored to the run log (tenant ids cut to 8).
 use crate::config::AuditCfg;
 use anyhow::{Context, Result};
 use rapp_net::log::{timestamp, Log, Lvl};
@@ -14,18 +16,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const TENANT: &str = "default";
 const TICK: Duration = Duration::from_millis(250);
 
 struct Inner {
-    /// (day, line) waiting for the next write.
-    buf: Vec<(String, String)>,
-    probes: BTreeMap<(Fp, String), u64>,
+    /// (tenant, day, line) waiting for the next write.
+    buf: Vec<(Option<String>, String, String)>,
+    probes: BTreeMap<(String, Fp, String), u64>,
     healthy: bool,
     hour: u64,
 }
 
 struct Shared {
+    data: PathBuf,
     dir: PathBuf,
     cfg: AuditCfg,
     mirror: Log,
@@ -76,7 +78,7 @@ impl Audit {
         builder.mode(0o700);
         builder.create(&dir).with_context(|| format!("create {}", dir.display()))?;
         let inner = Inner { buf: Vec::new(), probes: BTreeMap::new(), healthy: true, hour: hour_of(SystemTime::now()) };
-        let a = Audit(Arc::new(Shared { dir, cfg: cfg.clone(), mirror, inner: Mutex::new(inner) }));
+        let a = Audit(Arc::new(Shared { data: data.to_path_buf(), dir, cfg: cfg.clone(), mirror, inner: Mutex::new(inner) }));
         a.prune(SystemTime::now());
         let weak: Weak<Shared> = Arc::downgrade(&a.0);
         let mut day = day_of(SystemTime::now());
@@ -109,22 +111,19 @@ impl Audit {
         if g.buf.is_empty() {
             return g.healthy;
         }
-        let mut by_day: BTreeMap<String, String> = BTreeMap::new();
-        for (day, line) in g.buf.drain(..) {
-            let s = by_day.entry(day).or_default();
+        let mut by_day: BTreeMap<(PathBuf, String), String> = BTreeMap::new();
+        for (tenant, day, line) in g.buf.drain(..) {
+            let s = by_day.entry((self.dir_for(tenant.as_deref()), day)).or_default();
             s.push_str(&line);
             s.push('\n');
         }
         let mut res = Ok(());
-        for (day, text) in by_day {
-            let path = self.0.dir.join(format!("{day}.jsonl"));
-            let mut options = OpenOptions::new();
-            options.append(true).create(true);
-            #[cfg(unix)]
-            options.mode(0o600);
-            let r = options
-                .open(&path)
-                .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.flush()));
+        for ((dir, day), text) in by_day {
+            let mut r = Self::append(&dir, &day, &text, dir != self.0.dir);
+            // A tenant directory that cannot take it: the relay's own keeps the line (it names the tenant).
+            if r.is_err() && dir != self.0.dir {
+                r = Self::append(&self.0.dir, &day, &text, false);
+            }
             if let Err(e) = r {
                 res = Err(e);
             }
@@ -136,30 +135,79 @@ impl Audit {
         g.healthy
     }
 
-    fn line(ev: &str, fields: &Value, now: SystemTime) -> Value {
+    fn append(dir: &Path, day: &str, text: &str, create: bool) -> std::io::Result<()> {
+        if create {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            builder.mode(0o700);
+            match builder.create(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        options.open(dir.join(format!("{day}.jsonl"))).and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.flush()))
+    }
+
+    /// Where a tenant's lines go: its own `audit/` while its directory exists (a removed tenant's
+    /// late lines go to the relay's, with the tenant named).
+    fn dir_for(&self, tenant: Option<&str>) -> PathBuf {
+        match tenant {
+            Some(t) if crate::store::is_tenant(t) => {
+                let home = self.0.data.join(crate::store::USERS).join(t);
+                if home.is_dir() {
+                    home.join("audit")
+                } else {
+                    self.0.dir.clone()
+                }
+            }
+            _ => self.0.dir.clone(),
+        }
+    }
+
+    fn line(ev: &str, fields: &Value, tenant: Option<&str>, now: SystemTime) -> Value {
         let mut m = match fields {
             Value::Object(m) => m.clone(),
             _ => Map::new(),
         };
+        m.remove("tenant");
         m.insert("t".into(), timestamp(now).into());
         m.insert("ev".into(), ev.into());
-        m.insert("tenant".into(), TENANT.into());
+        if let Some(t) = tenant {
+            m.insert("tenant".into(), t.into());
+        }
         Value::Object(m)
     }
 
-    /// Records an event. `urgent` writes it at once; otherwise it waits for the next flush (<= ~1 s).
-    /// Returns false when it could not be written.
+    /// Records one of the relay's own events (no tenant). `urgent` writes it at once; otherwise it
+    /// waits for the next flush (<= ~1 s). Returns false when it could not be written.
     pub fn event(&self, ev: &str, fields: Value, urgent: bool) -> bool {
+        self.record(None, ev, fields, urgent)
+    }
+
+    /// Records an event of tenant `tenant`, in its directory.
+    pub fn user(&self, tenant: &str, ev: &str, fields: Value, urgent: bool) -> bool {
+        self.record(Some(tenant), ev, fields, urgent)
+    }
+
+    fn record(&self, tenant: Option<&str>, ev: &str, fields: Value, urgent: bool) -> bool {
         let now = SystemTime::now();
-        let rec = Self::line(ev, &fields, now);
+        let rec = Self::line(ev, &fields, tenant, now);
         let mut mirror = match fields {
             Value::Object(m) => m,
             _ => Map::new(),
         };
+        if let Some(t) = tenant {
+            mirror.insert("tenant".into(), crate::store::short(t).into());
+        }
         mirror.insert("audit".into(), true.into());
         self.0.mirror.event(Lvl::Info, ev, Value::Object(mirror));
         let mut g = self.lock();
-        g.buf.push((day_of(now), rec.to_string()));
+        g.buf.push((tenant.map(String::from), day_of(now), rec.to_string()));
         if urgent {
             self.write_locked(&mut g)
         } else {
@@ -167,9 +215,9 @@ impl Audit {
         }
     }
 
-    /// Counts one online probe from `from` to target ID `to`.
-    pub fn probe(&self, from: &Fp, to: &str) {
-        *self.lock().probes.entry((*from, to.to_string())).or_insert(0) += 1;
+    /// Counts one online probe from `from` to target ID `to`, in `tenant`.
+    pub fn probe(&self, tenant: &str, from: &Fp, to: &str) {
+        *self.lock().probes.entry((tenant.to_string(), *from, to.to_string())).or_insert(0) += 1;
     }
 
     /// Writes the pending probe counts as `probes` lines and resets them.
@@ -178,9 +226,9 @@ impl Audit {
         let now = SystemTime::now();
         let mut g = self.lock();
         let probes = std::mem::take(&mut g.probes);
-        for ((from, to), n) in probes {
-            let rec = Self::line("probes", &json!({"from": from.to_string(), "to": to, "n": n}), now);
-            g.buf.push((day_of(now), rec.to_string()));
+        for ((tenant, from, to), n) in probes {
+            let rec = Self::line("probes", &json!({"from": from.to_string(), "to": to, "n": n}), Some(&tenant), now);
+            g.buf.push((Some(tenant), day_of(now), rec.to_string()));
         }
         self.write_locked(&mut g);
     }
@@ -196,11 +244,16 @@ impl Audit {
     }
 
     /// Deletes whole-day files older than `keep_days`, then the oldest ones while the total exceeds
-    /// `max_mb`. Today's file is never deleted. Records one `audit_prune` if anything went.
+    /// `max_mb`, across the relay's directory and every tenant's. Today's files are never deleted.
+    /// Records one `audit_prune` if anything went.
     pub fn prune(&self, now: SystemTime) {
         let today = day_of(now);
         let cutoff = day_of(now - Duration::from_secs(u64::from(self.0.cfg.keep_days) * 86_400));
-        let files = day_files(&self.0.dir);
+        let mut files = Vec::new();
+        for dir in audit_dirs(&self.0.data) {
+            files.extend(day_files(&dir.1));
+        }
+        files.sort();
         let mut total: u64 = files.iter().map(|f| f.2).sum();
         let limit = self.0.cfg.max_mb.saturating_mul(1024 * 1024);
         let mut gone = Vec::new();
@@ -210,22 +263,72 @@ impl Audit {
             }
             if (day < cutoff || total > limit) && fs::remove_file(&path).is_ok() {
                 total = total.saturating_sub(size);
-                gone.push(day);
+                if gone.last() != Some(&day) {
+                    gone.push(day);
+                }
             }
         }
+        gone.dedup();
         if !gone.is_empty() {
             self.event("audit_prune", json!({"days": gone}), true);
         }
     }
 }
 
-/// Reads the audit records in date order. `since` keeps records at or after that time; `id` matches
-/// the `id` or `to` field; `event` matches `ev`. Malformed lines are skipped.
+/// `7d` / `12h`: that long before `now`.
+pub fn parse_since(s: &str, now: SystemTime) -> Result<SystemTime> {
+    let bad = || anyhow::anyhow!("--since: bad value {s:?}, expected <N>d or <N>h");
+    let (n, mult) = if let Some(n) = s.strip_suffix('d') {
+        (n, 86_400)
+    } else if let Some(n) = s.strip_suffix('h') {
+        (n, 3_600)
+    } else {
+        return Err(bad());
+    };
+    let n: u64 = n.parse().map_err(|_| bad())?;
+    let secs = n.checked_mul(mult).ok_or_else(bad)?;
+    Ok(now.checked_sub(Duration::from_secs(secs)).unwrap_or(SystemTime::UNIX_EPOCH))
+}
+
+/// The relay's audit directory (tenant None) and every tenant's.
+fn audit_dirs(data: &Path) -> Vec<(Option<String>, PathBuf)> {
+    let mut v = vec![(None, data.join("audit"))];
+    if let Ok(rd) = fs::read_dir(data.join(crate::store::USERS)) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if crate::store::is_tenant(&name) {
+                v.push((Some(name), e.path().join("audit")));
+            }
+        }
+    }
+    v
+}
+
+/// Reads every audit record, the relay's and every tenant's, in time order. `since` keeps records
+/// at or after that time; `id` matches the `id` or `to` field; `event` matches `ev`. Malformed lines
+/// are skipped.
 pub fn read(data: &Path, since: Option<SystemTime>, id: Option<&str>, event: Option<&str>) -> Result<Vec<Value>> {
-    let dir = data.join("audit");
+    let mut out = Vec::new();
+    for (_, dir) in audit_dirs(data) {
+        out.extend(read_dir(&dir, since, id, event)?);
+    }
+    out.sort_by(|a, b| a["t"].as_str().cmp(&b["t"].as_str()));
+    Ok(out)
+}
+
+/// `read` for one directory: the relay's own (`tenant` None) or one tenant's.
+pub fn read_in(data: &Path, tenant: Option<&str>, since: Option<SystemTime>, id: Option<&str>, event: Option<&str>) -> Result<Vec<Value>> {
+    let dir = match tenant {
+        Some(t) => data.join(crate::store::USERS).join(t).join("audit"),
+        None => data.join("audit"),
+    };
+    read_dir(&dir, since, id, event)
+}
+
+fn read_dir(dir: &Path, since: Option<SystemTime>, id: Option<&str>, event: Option<&str>) -> Result<Vec<Value>> {
     let since = since.map(|s| (day_of(s), timestamp(s)));
     let mut out = Vec::new();
-    for (day, path, _) in day_files(&dir) {
+    for (day, path, _) in day_files(dir) {
         if since.as_ref().is_some_and(|(d, _)| day < *d) {
             continue;
         }
@@ -283,7 +386,7 @@ mod tests {
         assert!(a.event("enroll", json!({"fp":"ab","result":"ok","ev":"evil","tenant":"x","t":"y"}), true));
         let v = lines(d.path(), &today()).pop().unwrap();
         assert_eq!(v["ev"], "enroll");
-        assert_eq!(v["tenant"], "default");
+        assert!(v.get("tenant").is_none());
         assert!(v["t"].as_str().unwrap().ends_with('Z'));
         assert_eq!((v["fp"].as_str(), v["result"].as_str()), (Some("ab"), Some("ok")));
         assert!(a.healthy());
@@ -318,14 +421,14 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let a = Audit::open(d.path(), &cfg(), Log::none()).unwrap();
         for _ in 0..5 {
-            a.probe(&fp('a'), "id1");
+            a.probe("default", &fp('a'), "id1");
         }
         for _ in 0..2 {
-            a.probe(&fp('b'), "id1");
+            a.probe("default", &fp('b'), "id1");
         }
         a.flush_probes();
         a.flush_probes();
-        let v: Vec<Value> = lines(d.path(), &today()).into_iter().filter(|v| v["ev"] == "probes").collect();
+        let v = read(d.path(), None, None, Some("probes")).unwrap();
         assert_eq!(v.len(), 2);
         let n = |c: char| v.iter().find(|v| v["from"] == fp(c).to_string()).unwrap()["n"].as_u64().unwrap();
         assert_eq!((n('a'), n('b')), (5, 2));
@@ -420,5 +523,40 @@ mod tests {
         assert_eq!(read(d.path(), Some(since), None, None).unwrap().len(), 3);
         assert!(read(d.path(), Some(SystemTime::now() + Duration::from_secs(3600)), None, None).unwrap().is_empty());
         assert!(read(&d.path().join("nope"), None, None, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tenant_lines_go_to_the_tenants_directory_while_it_exists() {
+        let d = tempfile::tempdir().unwrap();
+        let t = "e".repeat(64);
+        fs::create_dir_all(d.path().join("users").join(&t)).unwrap();
+        let a = Audit::open(d.path(), &cfg(), Log::none()).unwrap();
+        a.user(&t, "enroll", json!({"fp": "ab"}), true);
+        a.event("relay_start", json!({}), true);
+        let mine = read_in(d.path(), Some(&t), None, None, None).unwrap();
+        assert_eq!((mine.len(), mine[0]["tenant"].as_str()), (1, Some(t.as_str())));
+        let relay = read_in(d.path(), None, None, None, None).unwrap();
+        assert_eq!((relay.len(), relay[0]["ev"].as_str()), (1, Some("relay_start")));
+        assert_eq!(read(d.path(), None, None, None).unwrap().len(), 2);
+        let p = d.path().join("users").join(&t).join("audit");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o700);
+        // Removed: later lines go to the relay's directory, naming the tenant.
+        fs::remove_dir_all(d.path().join("users").join(&t)).unwrap();
+        a.user(&t, "connect", json!({}), true);
+        let relay = read_in(d.path(), None, None, None, Some("connect")).unwrap();
+        assert_eq!(relay[0]["tenant"].as_str(), Some(t.as_str()));
+        assert!(!d.path().join("users").join(&t).exists());
+    }
+
+    #[test]
+    fn the_size_cap_covers_every_directory() {
+        let d = tempfile::tempdir().unwrap();
+        let t = "e".repeat(64);
+        fs::create_dir_all(d.path().join("users").join(&t).join("audit")).unwrap();
+        let a = Audit::open(d.path(), &AuditCfg { max_mb: 0, ..cfg() }, Log::none()).unwrap();
+        let old = day_of(SystemTime::now() - Duration::from_secs(86_400 * 2));
+        fs::write(d.path().join("users").join(&t).join(format!("audit/{old}.jsonl")), "x").unwrap();
+        a.prune(SystemTime::now());
+        assert!(!d.path().join("users").join(&t).join(format!("audit/{old}.jsonl")).exists());
     }
 }

@@ -34,10 +34,32 @@ npx cf deploy ./dist
 
 `npx cf deploy ./dist --dry-run` checks without uploading. `npx cf workers deployments list --worker rapphub-site` lists deployments; to roll back, point a new deployment at an earlier version with `npx cf workers deployments create`.
 
+## Activation page (not live yet)
+
+`activate.html` / `activate.js` turn an emailed activation link into a user's relay key; `worker.mjs` + `activate-api.mjs` answer `POST /api/activate` by sealing the key's hash to the relay's TCP activation entry with `connect()` (spec `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md` §11). All of it is tested locally (`node --test website/`), including against a real relay.
+
+It is **not deployed by the normal flow**: `node build.mjs` leaves the page out, and `cloudflare.config.ts` still describes an assets-only site, so `npx cf deploy ./dist` is unchanged. A Worker entry makes `cf` require a build tool (`@cloudflare/vite-plugin` or `wrangler`) and drop the `./dist` positional, so turning it on is a deliberate one-time change:
+
+1. `npm install --save-dev wrangler` (or the Vite plugin) in `website/`.
+2. In `cloudflare.config.ts`: `import { bindings, defineConfig } from "cf/config"`, and in `worker`:
+   ```ts
+   entrypoint: "./worker.mjs",
+   assets: { notFoundHandling: "404-page", runWorkerFirst: ["/api/*", "/activate", "/activate.html"] },
+   bindings: {
+     ASSETS: bindings.assets(),
+     ACTIVATE_LIMIT: bindings.rateLimit({ namespace: "2026120301", simple: { limit: 10, period: 60 } }),
+   },
+   ```
+   plus the assets directory (`dist`) the way the chosen build tool expects it.
+3. Build with `RAPP_SITE_ACTIVATE=1 node build.mjs`, check with `npx cf deploy --dry-run`, then deploy and update the release steps in `CLAUDE.md`.
+4. Try it: `https://rapphub.com/activate?relay=…` from a real invitation (`tools/rapprelay-admin`).
+
+Without `ACTIVATE_LIMIT` the API refuses every request. It never logs bodies and uses no storage.
+
 Checks:
 
 ```sh
-node --test website/releases.test.mjs
-node --check website/app.js
+node --test website/
+node --check website/app.js website/activate.js website/worker.mjs
 shellcheck website/install-relay.sh
 ```

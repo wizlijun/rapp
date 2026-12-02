@@ -2759,3 +2759,32 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.116`–`v0.15.118`，基于 `v0.15.119`（`76672387`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.119](https://github.com/wizlijun/rapp/releases/tag/v0.15.119) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 12 项全平台资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.116`–`0.15.119`（中心服务全面多端同步 `prefs`/`inputs`/`pins`/`rules` 与无 git 数据目录、中文 UTF-8 提交修复、`rapp center prefs`、`host-linux` 看一眼安静探测 L1–L4、总览等宽指标块/工牌折叠/安静锁图标及项目范围细节优化）：更新 `scripts/test-linux-bundle.py` 校验 `/v1/health` `size`、6 块 `/v1/routes` 内置能力（含 `prefs.open=true`）与 `rapp center prefs` 冒烟、更新 `scripts/test-linux-launcher.py` 与 `scripts/package-linux.sh`（去除 git 依赖说明与 `optdepends`）；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A unused-mut`（共享 `rust/service/src/lib.rs:441` 在非 macOS 有 1 处无害 `unused_mut` 警告，未改共享文件以遵守路径边界）、`rapp-center`/`rapp-cli`/`rapp-service`/`rapp-net` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,448 项全量测试（`+5448 ~7` 零失败一次通过）。
 - [x] `v0.15.119`（源码 `8303d6a1`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 6 块中心路由、`rapp center prefs`、`rapp components`/`tokens`、`rapp/2` 密码轮换）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.119` 全部 12 项资产及 `v0.15.116`–`v0.15.118`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015119-parity.md`。
+
+## relay 多用户（规格 `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md`，计划 `docs/superpowers/plans/2026-12-03-rapp-relay-multi-user.md`，分支 `feat/relay-multi-user`）
+
+### M0 验证（2026-12-03）
+
+- [x] ① 三份实现对 `rust/relay/api/samples/vectors.json` 逐字节一致：Rust `cargo test -p rapp-relay --test vectors` 4 项、Python `python3 -m unittest discover -s tools/rapprelay-admin` 3 项、JavaScript `node --test website/activate.test.mjs` 4 项全过。根 `[7;16]` 的 key 哈希和 `key.rs` `derivation_is_pinned` 一致
+- [x] ② `ssh -i … root@<relay> docker exec -i rapp-relay …`（线上 0.15.112 镜像，只读操作）：两行标准输入原样往返（约 0.6 秒）；300 行 / 30 万字节一次送达；远端退出码照传（`false` → 1）；容器不存在时 docker 报错、退出码 1；relay 不认识的命令打用法到输出；连不上的主机 ssh 退出码 255；超时由调用方掐断。
+  **发现**：ssh 把参数用空格拼成一条命令交给远端 shell 再拆一次（`ssh h docker exec -i c sh -c 'exit 3'` 在远端变成 `sh -c exit 3`，退出码 0）。所以"参数逐个传给 ssh"本身不防注入，起作用的是字符白名单：CLI 拼进远端命令的每个值（容器名）都必须只含 `[A-Za-z0-9_.-]`，固定词之外不传任何别的东西；请求内容只走标准输入
+- [ ] ③ Worker `connect()` 到 VPS：**没能实测**。VPS 的 22026/tcp 从外面连不上：本机 iptables 没拦，是云厂商安全组没放行（同一时刻 22/tcp 通）；临时 Worker 部署（`cf deploy --temporary-account`）和本机 workerd 运行时都被本机权限检查拦下。`cf` 未登录。
+  **待用户**：① 云控制台安全组放行 22026/tcp；② `cd website && npx cf auth login`；③ 部署一个只连 VPS 固定地址的探针 Worker（或者直接用 M3 的激活页），确认 `connect()` 能连到 `<relay>:22026`、收发一行
+- [ ] ④ Gmail 三种同意屏幕实测：**没能实测**，要管理员本人的 Google Cloud 项目和浏览器授权；「内部」还要 Workspace 组织。CLI 的授权（回环 + PKCE + `access_type=offline`）、发信、永久删除副本在 M2 按 Google 文档实现，用本机假 Gmail 服务器测。
+  **待用户**：按 `tools/rapprelay-admin/README.md` 的步骤，用「测试中」「正式版（未验证）」「内部」各跑一次 `rapprelay-admin setup` + `add`，记下：要不要过 Google 验证、警告页长什么样、刷新令牌多久过期、「已发送」里的副本是否真的没了
+
+### M1–M4（2026-12-03）
+
+- [x] M1 服务层（`421a7619`、`fa6ffe20`）：用户目录、搬家、按 key 哈希入网、隔离、管理 API、`rapp-relay api`、TCP 激活入口
+- [x] M1b TCP 中继（`bdb81f88`）：TLS 1.3 + yamux，和 QUIC 逐项对照；bench：QUIC 1017 Mbit/s、TCP 10899 Mbit/s（本机回环）
+- [x] M2 `tools/rapprelay-admin`（`6dd7b81b`）：19 个测试，含本机 relay + 假 Gmail + node 激活 + probe 设备的全流程。顺带修了 relay：唯一的用户被重置后旧设备回 `key changed`
+- [x] M3 激活页（`a4658b62`）：`node --test website/` 33 个测试，含真 relay 端到端。**未上线**，见下
+- [x] M4 文档：`docker/relay/README.md`「Many users」、compose 注释、`smoke.sh` 第 9 项、relay 规格和配置规范跟改
+
+### 待用户（多用户上线前）
+
+- [ ] **云安全组放行 22026/tcp**（VPS 上 iptables 没拦，是云厂商那层）。不放行，激活链接一律「暂时连不上」
+- [ ] **发 relay 新镜像**：版本号和镜像标签归发版 session / 用户。新镜像在 Linux 上跑一次 `docker/relay/smoke.sh <image>`（本机没有 Docker，第 9 项只对本机编译的 relay 验证过）
+- [ ] **升级线上 relay**：先 `rapprelay-admin hash <你的邮箱> --ssh <relay>`，把结果填进 `RAPP_RELAY_ADMIN`，再换镜像（`docker/relay/README.md`「Many users」）。按 relay-vps-deploy 的规矩：留旧容器和数据卷备份以便回退
+- [ ] **接通激活页**（计划 I20）：官网现在是纯静态资源，加 Worker 入口后 `cf` 要另装构建工具（`wrangler` 或 `@cloudflare/vite-plugin`），发版的 `npx cf deploy ./dist` 也要跟着改。步骤在 `website/README.md`「Activation page」。切换前 `RAPP_SITE_ACTIVATE=1 node build.mjs` + `npx cf deploy --dry-run`；切换后同步改 CLAUDE.md 的发版第 5 步
+- [ ] **M0 ④ Gmail 实测**（见上）和**真端到端**：真发一封 → 点链接 → 生成 key → 设备用新 key 入网
+- [ ] 设备这一侧（app）走 TCP 中继：不在本次范围，relay 那边已就绪（`rust/relay/api/tcp.md`）

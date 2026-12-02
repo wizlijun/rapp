@@ -21,6 +21,8 @@ pub const ALPN_DEVICE: &[u8] = b"rapp/2";
 /// The end-to-end TLS inside a relayed stream.
 pub const ALPN_E2E: &[u8] = b"rapp-e2e/1";
 pub const SNI: &str = "rapp";
+/// The TCP relay (TLS 1.3 + yamux on the relay's TCP port; relay/api/tcp.md).
+pub const ALPN_RELAY_TCP: &[u8] = b"rapp-relay-tcp/1";
 
 /// What the client accepts from the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +127,22 @@ pub fn client_config(id: &Identity, alpn: &[u8], expect: Expect) -> Result<quinn
     let mut cc = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
     cc.transport_config(Arc::new(transport()));
     Ok(cc)
+}
+
+/// The relay's side of the TCP relay: TLS 1.3 only, a client certificate is mandatory and must be
+/// backed by its key, ALPN `rapp-relay-tcp/1` only.
+pub fn tcp_server(id: &Identity) -> Result<Arc<rustls::ServerConfig>> {
+    Ok(Arc::new(server_tls(id, provider(), true, vec![ALPN_RELAY_TCP.to_vec()])?))
+}
+
+/// A device dialing the TCP relay: shows its certificate, checks the relay against `expect`.
+pub fn tcp_client(id: &Identity, expect: Expect) -> Result<Arc<rustls::ClientConfig>> {
+    Ok(Arc::new(client_tls(id, expect, ALPN_RELAY_TCP)?))
+}
+
+/// The fingerprint of the first certificate in `certs` (what a rustls peer showed).
+pub fn fp_of_certs(certs: Option<&[CertificateDer<'_>]>) -> Result<Fp> {
+    Fp::of_cert(certs.and_then(|c| c.first()).ok_or_else(|| anyhow!("peer showed no certificate"))?)
 }
 
 /// The fingerprint of the certificate the peer showed in the handshake.

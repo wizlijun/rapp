@@ -29,10 +29,65 @@ Show the key once, then enter it on every device:
 A second call fails: the key is shown only once (`rotate-key` makes a new one).
 Upgrade: edit the tag in `docker-compose.yml`, then `docker compose pull && docker compose up -d`.
 
+## Many users / 多用户
+
+One relay can now serve many people. Each person gets their own key by email; nobody else sees it, and you can
+reset one person without touching the others. You run it from your own computer with `tools/rapprelay-admin`.
+一个 relay 可以给很多人用。每人凭邮箱拿到自己的 key，别人看不到；重置一个人，不影响其他人。在自己电脑上用
+`tools/rapprelay-admin` 操作。
+
+**Upgrade once / 升级一次**
+
+1. Work out your own user id, from your computer:
+   在自己电脑上算出你的用户 id：
+
+       tools/rapprelay-admin/rapprelay-admin hash you@example.com --ssh ops@relay.example.com
+
+2. Add it to the relay's environment, switch to the new image and start it. In `docker-compose.yml`:
+   填进 relay 的环境变量，换新镜像、启动。在 `docker-compose.yml` 里：
+
+       environment:
+         RAPP_RELAY_ADMIN: "<the 64 hex digits from step 1>"
+
+   On start the relay moves your key and devices under that id. Your devices keep working and keep their IDs; no
+   new key to enter. Without the variable the data moves to `users/default`: it works the same, but cannot be
+   reset by email later.
+   启动时 relay 把原来的 key 和设备搬到这个 id 下。设备照常连、ID 不变，不用重新输 key。不填的话数据搬进
+   `users/default`，照样能用，只是以后不能按邮箱重置。
+
+3. **Open `22026/tcp` too**, in the host firewall and the cloud provider's security group. Activation links need
+   it. `22026/udp` stays as it is.
+   **防火墙和云服务商的安全组都要多放行 `22026/tcp`**，激活链接要用它。`22026/udp` 照旧。
+
+Check / 检查：`docker exec rapp-relay rapp-relay --help | grep api` prints the `api` line.
+
+**Every day / 日常** — on your computer, not on the VPS: `rapprelay-admin add <email>` opens a user and mails an
+activation link; `rapprelay-admin reset <email>` cuts that user's devices off and mails a new link. See
+`tools/rapprelay-admin/README.md`.
+在自己电脑上，不在 VPS 上：`rapprelay-admin add <邮箱>` 开通并发激活信；`rapprelay-admin reset <邮箱>` 断开这个人的
+设备、发新的激活信。
+
+**More than 64 devices on one key / 一个 key 超过 64 台设备** — each user may enroll up to 64 devices. Devices
+already enrolled are not affected; to allow more new ones, set `"limits": {"max_devices_per_tenant": 200}` in
+`/data/config.json` and restart.
+每个用户最多入网 64 台。已经入网的不受影响；要更多，在 `/data/config.json` 里写
+`"limits": {"max_devices_per_tenant": 200}`，重启。
+
+**Going back to the old image / 退回旧镜像** — the old image looks for the key at the top of `/data`. Stop the
+relay, copy `users/<your id>/join` and `users/<your id>/devices.json` back to `/data/`, then start the old image.
+Users opened by email are not seen by the old image.
+旧镜像在 `/data` 顶层找 key。先停掉 relay，把 `users/<你的 id>/join`、`users/<你的 id>/devices.json` 拷回
+`/data/`，再启动旧镜像。按邮箱开通的用户，旧镜像看不到。
+
+**Later: name the default data after you / 以后再把 default 改成你的 id** — stop the relay, rename
+`/data/users/default` to `/data/users/<your id>`, start it again.
+停掉 relay，把 `/data/users/default` 改名为 `/data/users/<你的 id>`，再启动。
+
 ## Back up
 
 Back up `/data`. The files that matter most are `relay.key` (the relay's identity: lose it and every device
-has to be re-keyed) and `devices.json` (the enrolled devices). `audit/` is the audit log.
+has to be re-keyed), `users/` (each user's key hash and devices) and `revoked.json` (revoked devices). `audit/`
+and `users/*/audit/` are the audit logs.
 
     docker run --rm -v rapp-relay-data:/data -v "$PWD":/backup alpine tar czf /backup/rapp-relay-data.tgz -C /data .
 
@@ -156,20 +211,21 @@ Run as `docker exec rapp-relay rapp-relay <command>`. `--data <dir>` defaults to
 | Command | What it does |
 |---|---|
 | (none) | run the relay |
-| `key` | make the key and show it once |
+| `key` | make the key and show it once (the single-key user, `users/default`; on a relay of email users, use `rapprelay-admin` instead) |
 | `rotate-key` | replace the key and show the new one once; every device is disconnected and must enter the new key (see [Changing the key](#changing-the-key--换-key)) |
-| `devices` | list the enrolled devices |
+| `devices` | list the enrolled devices, with the user each belongs to |
 | `revoke <ID or fingerprint>` | revoke a device (8+ hex digits of the fingerprint work) |
 | `unbind <ID>` | free an ID |
 | `enroll open\|closed` | let new devices enroll, or not |
-| `audit [--since <N>d\|<N>h] [--id <ID>] [--event <name>]` | print audit records |
+| `audit [--since <N>d\|<N>h] [--id <ID>] [--event <name>] [--tenant <user id>\|relay]` | print audit records: all, one user's, or the relay's own |
+| `api` | the admin API, one JSON line in and one out; `rapprelay-admin` calls it over `ssh … docker exec -i` |
 | `check` | health check: exit 0 when the relay answers (the image's HEALTHCHECK) |
 | `--version` | print the version |
 
 ## Checks and build
 
 - `docker/relay/smoke.sh <image>` runs the image on this machine (bridge network, a free port above 30000) and
-  prints PASS/FAIL for eight items. On a Mac, Docker
+  prints PASS/FAIL for nine items. On a Mac, Docker
   runs in a VM that does not forward UDP to the host, so the probe is built and run in a container that shares the
   relay container's network. It removes only container `rapp-relay-smoke` and volume `rapp-relay-smoke-data`.
 - `scripts/build-relay-image.sh <version> [--multi] [--push]` runs `cargo audit`, then builds. `--multi` builds

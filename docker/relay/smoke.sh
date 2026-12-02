@@ -20,13 +20,14 @@ FAILED=0
 PORT=$(python3 -c 'import random,socket
 for _ in range(200):
     p = random.randint(30001, 39999)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        s.bind(("127.0.0.1", p)); print(p); break
+        u.bind(("127.0.0.1", p)); t.bind(("127.0.0.1", p)); print(p); break
     except OSError:
         pass
     finally:
-        s.close()')
+        u.close(); t.close()')
 [ -n "$PORT" ] || { echo "no free port" >&2; exit 2; }
 
 cat > "$WORK/override.yml" <<EOF
@@ -37,7 +38,8 @@ services:
     network_mode: bridge
     environment:
       RAPP_RELAY_LISTEN: "0.0.0.0:$PORT"
-    ports: ["127.0.0.1:$PORT:$PORT/udp"]
+      RAPP_RELAY_TCP: "0.0.0.0:$PORT"
+    ports: ["127.0.0.1:$PORT:$PORT/udp", "127.0.0.1:$PORT:$PORT/tcp"]
     healthcheck:
       test: ["CMD", "rapp-relay", "check"]
       interval: 2s
@@ -150,6 +152,27 @@ if [ "$old" -ge 1 ] && [ "$old_stop" -ge 1 ]; then
   pass "7 audit records survive down/up ($old enroll, $old_stop relay_stop)"
 else
   fail "7 persistence" "enroll=$old relay_stop=$old_stop"
+fi
+
+# 9. multi-user: the admin API speaks api 2, and the TCP activation entry answers an unknown id with invalid
+api=$(echo '{"cmd":"info"}' | docker exec -i "$C" rapp-relay api 2>/dev/null)
+act=$(python3 - "$PORT" <<'PY'
+import json, socket, sys
+line = b'{"op":"activate","id":"' + b"0" * 64 + b'","box":"' + b"A" * 80 + b'"}\n'
+try:
+    with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5) as s:
+        s.sendall(line)
+        got = s.makefile("rb").readline()
+    v = json.loads(got)
+    print("invalid" if v == {"ok": False, "error": "invalid"} else got.decode().strip())
+except (OSError, ValueError) as e:
+    print("error: %s" % e)
+PY
+)
+if echo "$api" | grep -q '"api":2' && [ "$act" = invalid ]; then
+  pass "9 admin API is api 2, activation entry on $PORT/tcp answers invalid"
+else
+  fail "9 multi-user" "api: $api / activate: $act"
 fi
 
 # 8. size, uncompressed and gzipped (limit: 10 MB compressed)

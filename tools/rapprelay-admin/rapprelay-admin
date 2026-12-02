@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""rapprelay-admin: the demo admin tool for a multi-user rapp relay.
+
+Opens users by email, resets them, and nothing else: setup, add, reset, hash, gmail login/logout.
+Spec: docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md (§7, §10, §12).
+
+Standard library only. Keeps nothing but the relay address and the Gmail credentials
+(~/.config/rapprelay-admin/): no keys, no activation codes, no email list, no user ids.
+"""
+
+import base64
+import getpass
+import hashlib
+import hmac
+import http.server
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+
+API = 2
+DEFAULT_CONTAINER = "rapp-relay"
+DEFAULT_ACTIVATE_URL = "https://rapphub.com/activate"
+SCOPES = ["https://www.googleapis.com/auth/gmail.send", "https://mail.google.com/"]
+# Tests point these at a fake.
+GOOGLE = {
+    "auth": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token": "https://oauth2.googleapis.com/token",
+    "revoke": "https://oauth2.googleapis.com/revoke",
+    "gmail": "https://gmail.googleapis.com/gmail/v1/users/me",
+}
+LOGIN_WAIT = 300
+
+USAGE = """用法：
+  rapprelay-admin                      第一次运行：设置；以后：显示这段说明
+  rapprelay-admin setup                重新设置（relay、接入点、Gmail）
+  rapprelay-admin add [邮箱]            开通一个用户，给他发激活信
+  rapprelay-admin reset <邮箱> [--yes <邮箱>]
+                                       重置一个用户：旧 key 失效、设备断开，发新的激活信
+  rapprelay-admin hash <邮箱> [--ssh <地址>] [--container <名字>]
+                                       打出这个邮箱在 relay 上的用户 id（升级时填 RAPP_RELAY_ADMIN）
+  rapprelay-admin gmail login|logout   重新授权 Gmail / 作废并删除 Gmail 凭证
+"""
+
+
+class Fail(Exception):
+    """A failure the admin should read: printed as it is, exit 1."""
+
+
+class CredsInvalid(Exception):
+    """The Gmail refresh token no longer works (revoked, or expired after 7 days in testing)."""
+
+
+# ---------------------------------------------------------------- derivations (§6, vectors.json)
+
+
+def normalize_email(email):
+    return email.strip().lower()
+
+
+def user_id(relay_fp, email):
+    """hex(HMAC-SHA256(relay fingerprint, "rapp user/1" || 0 || normalized email)); relay_fp is 32 bytes."""
+    msg = b"rapp user/1\x00" + normalize_email(email).encode("ascii")
+    return hmac.new(relay_fp, msg, hashlib.sha256).hexdigest()
+
+
+def hkdf(ikm, label):
+    """HKDF-SHA-256, empty salt, info = label, 32 bytes (as rust/wire/src/key.rs)."""
+    prk = hmac.new(b"", ikm, hashlib.sha256).digest()
+    return hmac.new(prk, label.encode("ascii") + b"\x01", hashlib.sha256).digest()
+
+
+def b32(data):
+    return base64.b32encode(data).decode("ascii").rstrip("=").lower()
+
+
+def new_code():
+    return secrets.token_bytes(32)
+
+
+def from_code(code):
+    """(activation id hex, seal key hex) for a 32-byte activation code."""
+    return hkdf(code, "rapp activate id/1").hex(), hkdf(code, "rapp activate seal/1").hex()
+
+
+def activation_link(activate_url, endpoint, relay_fp, code):
+    """<page>?relay=<endpoint>#<code b32>.<fp first 16 bytes b32> (§7.4): the part after # never
+    reaches a server."""
+    relay = urllib.parse.quote(endpoint, safe=":[]")
+    return "%s?relay=%s#%s.%s" % (activate_url, relay, b32(code), b32(relay_fp[:16]))
+
+
+# ---------------------------------------------------------------- input checks (§10.3)
+
+SSH_RE = re.compile(r"^[A-Za-z0-9._@:\[\]%-]+$")
+CONTAINER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+HOST_RE = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)$")
+
+
+def check_email(s):
+    """The normalized email, or Fail: ASCII, exactly one @, no whitespace or control characters
+    (it goes into a mail header)."""
+    e = normalize_email(s or "")
+    ok = (
+        0 < len(e) <= 254
+        and all(33 <= ord(c) < 127 for c in e)
+        and e.count("@") == 1
+        and all(e.split("@"))
+    )
+    if not ok:
+        raise Fail("邮箱格式不对：%r（只能是 ASCII，恰好一个 @，不能有空格）" % s)
+    return e
+
+
+def check_ssh(s):
+    s = (s or "").strip()
+    if not s or s.startswith("-") or not SSH_RE.match(s):
+        raise Fail("ssh 地址格式不对：%r（比如 ops@relay.example.com）" % s)
+    return s
+
+
+def check_container(s):
+    s = (s or "").strip()
+    if not s or s.startswith("-") or not CONTAINER_RE.match(s):
+        raise Fail("容器名只能用字母、数字和 _ . -：%r" % s)
+    return s
+
+
+def check_endpoint(s):
+    """host:port, the port 1-65535."""
+    s = (s or "").strip()
+    host, sep, port = s.rpartition(":")
+    if not sep or not HOST_RE.match(host) or not port.isdigit() or not 0 < int(port) < 65536:
+        raise Fail("接入点格式不对：%r（主机:端口，比如 relay.example.com:22026）" % s)
+    return s
+
+
+def who():
+    """The local user name, for the "by" field of relay audit lines."""
+    try:
+        name = getpass.getuser()
+    except Exception:
+        name = "rapprelay-admin"
+    name = "".join(c for c in name if c.isprintable())[:64]
+    return name or "rapprelay-admin"
+
+
+# ---------------------------------------------------------------- what is kept (§10.2)
+
+
+def home():
+    return os.environ.get("RAPPRELAY_ADMIN_HOME") or os.path.join(os.path.expanduser("~"), ".config", "rapprelay-admin")
+
+
+def _path(name):
+    return os.path.join(home(), name)
+
+
+def _read(name):
+    try:
+        with open(_path(name)) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def _write(name, value):
+    d = home()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    os.chmod(d, 0o700)
+    tmp = _path(name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(value, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, _path(name))
+
+
+def load_config():
+    return _read("config.json")
+
+
+def need_config():
+    cfg = load_config()
+    if not cfg:
+        raise Fail("还没有设置。先运行：rapprelay-admin setup")
+    return cfg
+
+
+# ---------------------------------------------------------------- talking to the relay (§8.5)
+
+
+def relay_argv(r):
+    """ssh <addr> docker exec -i <container> rapp-relay api, one argument each (never a shell
+    string). "command" (a list) replaces it, for a relay on this machine and for tests."""
+    if r.get("command"):
+        return list(r["command"])
+    env = os.environ.get("RAPPRELAY_ADMIN_RELAY_COMMAND")
+    if env:
+        return json.loads(env)
+    ssh = check_ssh(r.get("ssh"))
+    container = check_container(r.get("container") or DEFAULT_CONTAINER)
+    return ["ssh", "--", ssh, "docker", "exec", "-i", container, "rapp-relay", "api"]
+
+
+class Relay:
+    """One "rapp-relay api" process for the whole run: a JSON line out, a JSON line back."""
+
+    def __init__(self, r):
+        argv = relay_argv(r)
+        try:
+            self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        except OSError as e:
+            raise Fail("运行不了 %s：%s" % (argv[0], e))
+        self.calls = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        try:
+            self.p.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+        self.p.stdout.close()
+
+    def call(self, req):
+        self.calls.append(req.get("cmd"))
+        line = json.dumps(req, separators=(",", ":")).encode() + b"\n"
+        try:
+            self.p.stdin.write(line)
+            self.p.stdin.flush()
+            reply = self.p.stdout.readline()
+        except (BrokenPipeError, OSError):
+            reply = b""
+        if not reply:
+            raise Fail("relay 没有回应。检查 ssh 能不能登录、容器名对不对、relay 有没有在运行。")
+        try:
+            return json.loads(reply)
+        except ValueError:
+            raise Fail("relay 回了看不懂的东西：%r" % reply[:200])
+
+    def info(self):
+        v = self.call({"cmd": "info"})
+        if not v.get("ok"):
+            raise Fail("relay 出错：%s" % v.get("error"))
+        if int(v.get("api") or 1) < API:
+            raise Fail("relay 太旧（管理 API %s），请先升级 relay 镜像。" % (v.get("api") or 1))
+        return v
+
+    def change(self, req):
+        """A command that changes the relay, with who ran it."""
+        req = dict(req)
+        req["by"] = who()
+        return self.call(req)
+
+
+# ---------------------------------------------------------------- Gmail (§12)
+
+
+def _b64url(data):
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def request(method, url, form=None, body=None, token=None, timeout=30):
+    """(status, parsed JSON or None). Never raises on an HTTP status."""
+    headers = {}
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw, status = resp.read(), resp.status
+    except urllib.error.HTTPError as e:
+        raw, status = e.read(), e.code
+    except (urllib.error.URLError, OSError) as e:
+        raise Fail("连不上 %s：%s" % (urllib.parse.urlsplit(url).netloc, e))
+    try:
+        return status, (json.loads(raw) if raw else None)
+    except ValueError:
+        return status, None
+
+
+def open_browser(url):
+    print("在浏览器里打开下面的地址，登录发信用的 Gmail，点「允许」：")
+    print("  " + url)
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
+class Gmail:
+    def __init__(self, cfg):
+        g = cfg.get("gmail") or {}
+        self.client_id = g.get("client_id")
+        self.client_secret = g.get("client_secret")
+        self.sender = g.get("from")
+        if not (self.client_id and self.client_secret and self.sender):
+            raise Fail("Gmail 还没设置好。运行：rapprelay-admin setup")
+        self._token = None
+
+    def login(self):
+        """Browser + loopback redirect on 127.0.0.1 + PKCE + state; one callback, then the server
+        closes. Saves the refresh token in gmail.json."""
+        verifier = _b64url(secrets.token_bytes(32))
+        challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
+        state = secrets.token_urlsafe(16)
+        got = {}
+
+        class Callback(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                if urllib.parse.urlsplit(self.path).path != "/" or "state" not in q:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                ok = hmac.compare_digest(q["state"][0], state) and "code" in q
+                got["code"] = q["code"][0] if ok else None
+                got["error"] = None if ok else (q.get("error") or ["state 对不上"])[0]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(("授权完成，可以关掉这个页面。" if ok else "授权没有完成。").encode())
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Callback)
+        server.timeout = 1
+        redirect = "http://127.0.0.1:%d" % server.server_address[1]
+        url = GOOGLE["auth"] + "?" + urllib.parse.urlencode(
+            {
+                "client_id": self.client_id,
+                "redirect_uri": redirect,
+                "response_type": "code",
+                "scope": " ".join(SCOPES),
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "state": state,
+                "access_type": "offline",
+                "prompt": "consent",
+            }
+        )
+        try:
+            open_browser(url)
+            until = time.time() + LOGIN_WAIT
+            while "code" not in got and time.time() < until:
+                server.handle_request()
+        finally:
+            server.server_close()
+        if not got.get("code"):
+            raise Fail("Gmail 授权没有完成：%s" % (got.get("error") or "等了 5 分钟没等到"))
+        status, v = request(
+            "POST",
+            GOOGLE["token"],
+            form={
+                "code": got["code"],
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "redirect_uri": redirect,
+                "grant_type": "authorization_code",
+                "code_verifier": verifier,
+            },
+        )
+        if status != 200 or not v or not v.get("refresh_token"):
+            raise Fail("换取 Gmail 令牌失败：HTTP %s %s" % (status, (v or {}).get("error", "")))
+        granted = set((v.get("scope") or "").split())
+        missing = [s for s in SCOPES if s not in granted]
+        if missing:
+            raise Fail("授权时少勾了权限：%s。重新运行 rapprelay-admin gmail login，全部勾上。" % " ".join(missing))
+        _write(
+            "gmail.json",
+            {
+                "refresh_token": v["refresh_token"],
+                "scope": v.get("scope"),
+                "authorized_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+        )
+        self._token = v.get("access_token")
+        print("Gmail 授权好了。")
+
+    def access_token(self):
+        if self._token:
+            return self._token
+        saved = _read("gmail.json")
+        if not saved or not saved.get("refresh_token"):
+            raise CredsInvalid()
+        status, v = request(
+            "POST",
+            GOOGLE["token"],
+            form={
+                "refresh_token": saved["refresh_token"],
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "grant_type": "refresh_token",
+            },
+        )
+        if status == 400 and (v or {}).get("error") in ("invalid_grant", "unauthorized_client"):
+            raise CredsInvalid()
+        if status != 200 or not v or not v.get("access_token"):
+            raise Fail("刷新 Gmail 令牌失败：HTTP %s %s" % (status, (v or {}).get("error", "")))
+        self._token = v["access_token"]
+        return self._token
+
+    def ensure(self):
+        """Working credentials before anything changes on the relay (§10.3): if they no longer
+        work, a fresh browser login first."""
+        try:
+            self.access_token()
+        except CredsInvalid:
+            print("Gmail 授权已失效（被撤销，或者测试中的应用 7 天到期），先重新授权。")
+            self.login()
+            self.access_token()
+
+    def send(self, to, subject, text):
+        """Sends, then deletes the copy in Sent for good. True when the copy is gone; raises Fail
+        when nothing was sent."""
+        msg = EmailMessage()
+        msg["From"] = self.sender
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.set_content(text, charset="utf-8")
+        raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+        status, v = request("POST", GOOGLE["gmail"] + "/messages/send", body={"raw": raw}, token=self.access_token())
+        if status != 200 or not v or not v.get("id"):
+            err = (v or {}).get("error") or ""
+            if isinstance(err, dict):
+                err = err.get("message") or ""
+            raise Fail("Gmail 发信失败：HTTP %s %s" % (status, err))
+        status, _ = request("DELETE", GOOGLE["gmail"] + "/messages/" + urllib.parse.quote(v["id"]), token=self.access_token())
+        return status in (200, 204)
+
+    def logout(self):
+        saved = _read("gmail.json")
+        if saved and saved.get("refresh_token"):
+            status, _ = request("POST", GOOGLE["revoke"], form={"token": saved["refresh_token"]})
+            if status != 200:
+                print("提示：Google 没有确认作废（HTTP %s），本机的凭证照样删掉。" % status)
+        try:
+            os.remove(_path("gmail.json"))
+        except FileNotFoundError:
+            pass
+        print("已作废并删除 Gmail 凭证。")
+
+
+SENT_COPY_LEFT = """
+⚠ 「已发送」里还留着这封信，它带着激活链接。
+  请到 Gmail 里把它永久删除（先删除，再到「已删除邮件」里永久删除），
+  或者对这个用户再运行一次 add / reset，换一个链接。"""
+
+
+# ---------------------------------------------------------------- the mails (§12.1)
+
+
+def activation_mail(link, ttl):
+    return (
+        "开通你的 rapp",
+        "你好，\n\n"
+        "管理员为你开通了 rapp。请在 %d 小时内打开下面的链接，生成你的 key：\n\n"
+        "%s\n\n"
+        "这个链接只能用一次。打开后点「生成我的 key」，页面会显示接入点和 key，\n"
+        "在你的每台设备上打开 rapp：设备 → 本机，填进去即可。\n\n"
+        "如果链接打不开、已过期，或者提示已经用过，请联系管理员。\n" % (ttl, link),
+    )
+
+
+def reset_mail(link, ttl, when):
+    return (
+        "你的 rapp key 已重置",
+        "你好，\n\n"
+        "管理员重置了你的 rapp key。之前的 key 已于 %s 失效，\n"
+        "你的设备会提示「中继换了 key」。\n\n"
+        "请在 %d 小时内打开下面的链接，生成新的 key：\n\n"
+        "%s\n\n"
+        "然后在每台设备上点「输入新 key」，填入新 key。\n\n"
+        "如果这次重置不是你要求的，请联系管理员。\n" % (when.strftime("%Y-%m-%d %H:%M UTC"), ttl, link),
+    )
+
+
+def test_mail():
+    return (
+        "rapprelay-admin 测试信",
+        "这是一封测试信：rapprelay-admin 能用这个账号发信了。\n\n里面没有任何激活链接。\n",
+    )
+
+
+# ---------------------------------------------------------------- prompts
+
+
+def ask(prompt):
+    return input(prompt)
+
+
+def yes(prompt):
+    return ask(prompt).strip().lower() in ("y", "yes")
+
+
+def hours(td):
+    h = max(0, int(round(td.total_seconds() / 3600)))
+    return "%d 小时" % h if h else "不到 1 小时"
+
+
+def parse_time(s):
+    """The relay's UTC times, with or without fractions of a second."""
+    s = re.sub(r"\.\d+Z$", "Z", s)
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+# ---------------------------------------------------------------- commands
+
+
+class Session:
+    """What a command needs: the config, the relay, its info and fingerprint, and Gmail."""
+
+    def __init__(self, cfg, relay):
+        self.cfg = cfg
+        self.relay = relay
+        self.info = relay.info()
+        self.fp = bytes.fromhex(self.info["fp"])
+        self.ttl = int(self.info.get("ttl_hours") or 24)
+        self.gmail = Gmail(cfg)
+
+    def tenant(self, email):
+        uid = user_id(self.fp, email)
+        v = self.relay.call({"cmd": "tenant_get", "tenant": uid})
+        if not v.get("ok"):
+            raise Fail("relay 出错：%s" % v.get("error"))
+        return uid, v
+
+    def link(self, code):
+        r = self.cfg["relay"]
+        return activation_link(self.cfg.get("activate_url") or DEFAULT_ACTIVATE_URL, r["endpoint"], self.fp, code)
+
+    def invite(self, cmd, uid):
+        """tenant_invite / tenant_reset with a fresh code: (code, reply)."""
+        for _ in range(3):
+            code = new_code()
+            aid, seal = from_code(code)
+            v = self.relay.change({"cmd": cmd, "tenant": uid, "id": aid, "seal": seal})
+            if v.get("error") != "id in use":
+                break
+        if not v.get("ok"):
+            e = v.get("error")
+            if e == "limit":
+                raise Fail("relay 上的用户数到了上限（limits.max_tenants）。")
+            raise Fail("relay 拒绝了：%s" % e)
+        return code, v
+
+    def mail(self, to, subject_text):
+        subject, text = subject_text
+        kept = not self.gmail.send(to, subject, text)
+        return kept
+
+
+def cmd_add(email=None):
+    cfg = need_config()
+    if not email:
+        email = ask("请输入新用户的邮箱：")
+    email = check_email(email)
+    with Relay(cfg["relay"]) as relay:
+        s = Session(cfg, relay)
+        uid, st = s.tenant(email)
+        if st["state"] == "none":
+            return new_user(s, email, uid)
+        if st["state"] == "pending":
+            return resend(s, email, uid, st, confirmed=False)
+        return confirm_reset(s, email, uid, st, confirmed=False)
+
+
+def new_user(s, email, uid):
+    s.gmail.ensure()
+    code, _ = s.invite("tenant_invite", uid)
+    try:
+        kept = s.mail(email, activation_mail(s.link(code), s.ttl))
+    except Fail as e:
+        s.relay.change({"cmd": "tenant_remove", "tenant": uid})
+        raise Fail("%s\n激活信没发出去，已经撤销这次开通。修好以后重跑 add 即可。" % e)
+    print("已给 %s 发出激活信（用户 id %s…），%d 小时内有效。%s" % (email, uid[:8], s.ttl, "发件箱未留底。" if not kept else ""))
+    if kept:
+        print(SENT_COPY_LEFT)
+    return 0
+
+
+def resend(s, email, uid, st, confirmed):
+    expires = parse_time(st["expires"])
+    now = datetime.now(timezone.utc)
+    sent = expires - timedelta(hours=s.ttl)
+    if expires > now:
+        when = "激活信 %s前发出，%s后过期" % (hours(now - sent), hours(expires - now))
+    else:
+        when = "激活信 %s前发出，已经过期" % hours(now - sent)
+    print("%s 已经开通过，但还没激活（%s）。" % (email, when))
+    if not confirmed and not yes("重新发一封会让之前那封里的链接失效。要重新发吗？[y/N] "):
+        print("已取消。")
+        return 0
+    s.gmail.ensure()
+    code, _ = s.invite("tenant_invite", uid)
+    try:
+        kept = s.mail(email, activation_mail(s.link(code), s.ttl))
+    except Fail as e:
+        raise Fail("%s\n之前的链接已经失效，新的激活信没发出去。修好以后再运行一次 add %s。" % (e, email))
+    print("已给 %s 重新发出激活信，%d 小时内有效，之前的链接失效了。%s" % (email, s.ttl, "发件箱未留底。" if not kept else ""))
+    if kept:
+        print(SENT_COPY_LEFT)
+    return 0
+
+
+RESET_WARNING = """⚠ {email} 已经是用户了（{devices} 台设备，{online} 台在线）。
+
+  重置会：
+  - 让他现在的 key 立刻失效，他的 {devices} 台设备马上断开；
+  - 给他发一封新的激活信，他要打开链接拿新 key；
+  - 他要在每台设备上输入新 key 才能再用。
+
+  只有在 key 可能泄露、设备丢失，或者他确实没拿到 key 时才需要重置。
+  丢了设备：重置不会吊销那台设备，请先在 relay 上吊销它（rapp-relay revoke <设备 ID>），再重置。
+"""
+
+
+def confirm_reset(s, email, uid, st, confirmed):
+    print(RESET_WARNING.format(email=email, devices=st.get("devices", 0), online=st.get("online", 0)))
+    if not confirmed:
+        typed = ask("  要重置 %s 吗？输入邮箱确认，直接回车取消：" % email)
+        if normalize_email(typed) != email:
+            print("已取消，什么都没改。")
+            return 0
+    s.gmail.ensure()
+    code, v = s.invite("tenant_reset", uid)
+    when = datetime.now(timezone.utc)
+    stale = v.get("stale", 0)
+    try:
+        kept = s.mail(email, reset_mail(s.link(code), s.ttl, when))
+    except Fail as e:
+        raise Fail(
+            "%s\n已经重置（断开 %d 台设备），但重置信没发出去。修好以后再运行一次 reset %s：这时还没激活，会直接重发。"
+            % (e, stale, email)
+        )
+    print("已重置 %s：断开 %d 台设备，新的激活信已发出，%d 小时内有效。%s" % (email, stale, s.ttl, "发件箱未留底。" if not kept else ""))
+    if kept:
+        print(SENT_COPY_LEFT)
+    return 0
+
+
+def cmd_reset(email, confirm=None):
+    cfg = need_config()
+    email = check_email(email)
+    if confirm is not None and normalize_email(confirm) != email:
+        raise Fail("--yes 后面的邮箱和要重置的不一样。")
+    with Relay(cfg["relay"]) as relay:
+        s = Session(cfg, relay)
+        uid, st = s.tenant(email)
+        if st["state"] == "none":
+            raise Fail("没有这个用户：%s。要开通请用 add。" % email)
+        if st["state"] == "pending":
+            return resend(s, email, uid, st, confirmed=confirm is not None)
+        return confirm_reset(s, email, uid, st, confirmed=confirm is not None)
+
+
+def cmd_hash(email, ssh=None, container=None):
+    email = check_email(email)
+    if ssh:
+        r = {"ssh": check_ssh(ssh), "container": check_container(container or DEFAULT_CONTAINER)}
+    else:
+        cfg = load_config()
+        if not cfg:
+            raise Fail("还没有设置。加上 --ssh <relay 的 ssh 地址>，或者先运行 rapprelay-admin setup。")
+        r = cfg["relay"]
+    with Relay(r) as relay:
+        info = relay.call({"cmd": "info"})
+        if not info.get("ok") or not info.get("fp"):
+            raise Fail("读不到 relay 的指纹：%s" % info.get("error"))
+        print(user_id(bytes.fromhex(info["fp"]), email))
+    return 0
+
+
+GMAIL_HELP = """
+接下来设置发激活信用的 Gmail。建议专门开一个只用来发 rapp 激活信的 Gmail 或 Workspace 账号。
+
+  1. 打开 https://console.cloud.google.com/ ，新建（或选一个）项目。
+  2. 「API 和服务」→「库」，搜 Gmail API，启用。
+  3. 「OAuth 同意屏幕」：Workspace 选「内部」；个人 Gmail 选「外部」，并发布为「正式版」
+     （否则授权 7 天就过期，到时候本工具会让你重新登录一次）。
+  4. 「凭据」→「创建凭据」→「OAuth 客户端 ID」，应用类型选「桌面应用」。
+  5. 把客户端 ID 和客户端密钥填在下面。
+
+授权时会要两项权限：发信，以及「永久删除」——每封激活信发出后立刻从「已发送」里删掉，
+不留底，免得有人在发件箱里抢先用掉别人的激活链接。
+"""
+
+
+def cmd_setup():
+    print("先做几步设置。每一步出错都会停下，重新运行 setup 即可。\n")
+    cfg = load_config() or {}
+    r = dict(cfg.get("relay") or {})
+    if os.environ.get("RAPPRELAY_ADMIN_RELAY_COMMAND"):
+        print("1/5 relay：用 RAPPRELAY_ADMIN_RELAY_COMMAND 里的命令连。")
+    else:
+        r["ssh"] = check_ssh(ask("1/5 relay 的 ssh 地址（比如 ops@relay.example.com）：") or r.get("ssh"))
+        r["container"] = check_container(ask("    容器名 [%s]：" % DEFAULT_CONTAINER) or DEFAULT_CONTAINER)
+    with Relay(r) as relay:
+        info = relay.info()
+    print("    连上了：relay %s，指纹 %s…" % (info.get("version"), info["fp"][:16]))
+
+    r["endpoint"] = check_endpoint(ask("2/5 接入点（用户设备上填的地址，比如 relay.example.com:22026）："))
+    host, _, port = r["endpoint"].rpartition(":")
+    try:
+        socket.create_connection((host.strip("[]"), int(port)), timeout=3).close()
+        print("    %s/tcp 能连上。" % r["endpoint"])
+    except OSError:
+        print("    ⚠ 连不上 %s/tcp。激活要用它：请在防火墙和云服务商的安全组里放行 %s/tcp（UDP 那条照旧）。" % (r["endpoint"], port))
+
+    print(GMAIL_HELP)
+    g = dict(cfg.get("gmail") or {})
+    g["client_id"] = (ask("3/5 客户端 ID：") or g.get("client_id") or "").strip()
+    g["client_secret"] = (ask("    客户端密钥：") or g.get("client_secret") or "").strip()
+    g["from"] = check_email(ask("    发件地址（就是要授权的那个 Gmail）：") or g.get("from"))
+    if not g["client_id"] or not g["client_secret"]:
+        raise Fail("客户端 ID 和密钥都要填。")
+    cfg = {"relay": r, "activate_url": cfg.get("activate_url") or DEFAULT_ACTIVATE_URL, "gmail": g}
+    _write("config.json", cfg)
+
+    print("4/5 授权 Gmail。")
+    gm = Gmail(cfg)
+    gm.login()
+
+    if yes("5/5 要给 %s 发一封测试信吗？[y/N] " % g["from"]):
+        subject, text = test_mail()
+        kept = not gm.send(g["from"], subject, text)
+        print("测试信发出去了。" + ("" if not kept else "（「已发送」里的副本没删掉，它不带链接，可以不管。）"))
+    print("\n设置好了。开通用户：rapprelay-admin add <邮箱>")
+    return 0
+
+
+def cmd_gmail(sub):
+    cfg = need_config()
+    if sub == "login":
+        Gmail(cfg).login()
+        return 0
+    if sub == "logout":
+        Gmail(cfg).logout()
+        return 0
+    raise Fail("gmail 后面是 login 或 logout。")
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if not args:
+            if load_config():
+                print(USAGE)
+                return 0
+            return cmd_setup()
+        cmd, rest = args[0], args[1:]
+        if cmd in ("-h", "--help", "help"):
+            print(USAGE)
+            return 0
+        if cmd == "setup" and not rest:
+            return cmd_setup()
+        if cmd == "add" and len(rest) <= 1:
+            return cmd_add(rest[0] if rest else None)
+        if cmd == "reset" and len(rest) == 1:
+            return cmd_reset(rest[0])
+        if cmd == "reset" and len(rest) == 3 and rest[1] == "--yes":
+            return cmd_reset(rest[0], confirm=rest[2])
+        if cmd == "hash" and rest:
+            opts = {"--ssh": None, "--container": None}
+            it = iter(rest[1:])
+            for a in it:
+                if a not in opts:
+                    raise Fail("hash 不认识 %s" % a)
+                opts[a] = next(it, None)
+                if opts[a] is None:
+                    raise Fail("%s 后面要跟一个值" % a)
+            return cmd_hash(rest[0], opts["--ssh"], opts["--container"])
+        if cmd == "gmail" and len(rest) == 1:
+            return cmd_gmail(rest[0])
+        print(USAGE, file=sys.stderr)
+        return 2
+    except Fail as e:
+        print("错误：%s" % e, file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\n已取消。", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

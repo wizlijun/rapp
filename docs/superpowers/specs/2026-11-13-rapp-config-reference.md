@@ -302,6 +302,11 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 | 配置项 | 环境变量 | 默认 | 意思 |
 |---|---|---|---|
 | `listen` | `RAPP_RELAY_LISTEN` | `0.0.0.0:22026` | 监听的地址和端口（UDP） |
+| `tcp` | `RAPP_RELAY_TCP` | `0.0.0.0:22026` | TCP 端口：激活入口和 TCP 中继（多用户规格 §8.6、§8.9）；`off` 不听 |
+| `tcp_relay` | `RAPP_RELAY_TCP_RELAY` | `true` | TCP 端口上是否接 TCP 中继（`on`/`off`/`true`/`false`/`1`/`0`）；关掉时只剩激活入口 |
+| `activate.ttl_hours` | `RAPP_RELAY_ACTIVATE_TTL_HOURS` | `24` | 激活链接多少小时内有效（1–720） |
+| `activate.allow` | `RAPP_RELAY_ACTIVATE_ALLOW`（逗号分隔） | 空（谁都能连） | 激活入口只放行这些 CIDR |
+| —（只有环境变量） | `RAPP_RELAY_ADMIN` | 无 | 升级时把单 key 的数据搬到这个用户 id 下（64 位小写十六进制，`rapprelay-admin hash <邮箱>` 算出）；格式不对拒绝启动；搬完以后不再起作用 |
 | `enroll` | `RAPP_RELAY_ENROLL` | `open` | `open` 接受新设备入网；`closed` 不接受 |
 | `log` | `RAPP_RELAY_LOG` | `info` | 运行日志的级别：`info` 或 `debug` |
 | `audit.keep_days` | `RAPP_RELAY_AUDIT_KEEP_DAYS` | `180` | 审计日志留多少天 |
@@ -312,7 +317,9 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 | `limits.max_conns_per_ip` | `RAPP_RELAY_LIMIT_MAX_CONNS_PER_IP` | `16` | 每个来源地址的连接数 |
 | `limits.max_streams` | `RAPP_RELAY_LIMIT_MAX_STREAMS` | `128` | 每条连接的并发流 |
 | `limits.max_relayed_per_device` | `RAPP_RELAY_LIMIT_MAX_RELAYED_PER_DEVICE` | `32` | 每台设备同时被中继的流 |
-| `limits.max_devices` | `RAPP_RELAY_LIMIT_MAX_DEVICES` | `1024` | 入网设备数 |
+| `limits.max_devices` | `RAPP_RELAY_LIMIT_MAX_DEVICES` | `10000` | 入网设备数（所有用户合计） |
+| `limits.max_devices_per_tenant` | `RAPP_RELAY_LIMIT_MAX_DEVICES_PER_TENANT` | `64` | 每个用户的入网设备数，只在新入网时查；单 key 升级上来的 relay 也算 |
+| `limits.max_tenants` | `RAPP_RELAY_LIMIT_MAX_TENANTS` | `5000` | 用户数（`tenant_invite` 超了回 `limit`） |
 | `limits.unenrolled_idle_secs` | `RAPP_RELAY_LIMIT_UNENROLLED_IDLE_SECS` | `10` | 没入网的连接，连上以后多少秒内没入网就断；入网失败（口令错、锁定、限速等）也立刻断开这条连接，要重试得重新连 |
 | `limits.enroll_per_ip_per_min` | `RAPP_RELAY_LIMIT_ENROLL_PER_IP_PER_MIN` | `10` | 没入网的连接，每个来源地址每分钟几次 |
 | `limits.max_line` | `RAPP_RELAY_LIMIT_MAX_LINE` | `8192` | 一行请求最长多少字节（规格 §9.2 的 8 KiB） |
@@ -327,21 +334,25 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 
 - 配置里出现不认识的项，或者值不合法：relay 拒绝启动，并说明是哪一项。写错一个字不会被悄悄忽略。除 `lock_after`、`lock_max_secs`、`relay_bps_per_stream`、`relay_bps_total`（`0` 表示不限或不退避）以外，数字限额都不能小于 `1`。
 - 启动时把生效的配置记一行，运行日志和审计日志（`relay_start`）各一份。
-- 命令行参数只有 `--data`（数据目录，默认 `/data`）和子命令：`key`、`rotate-key`、`devices`、`revoke <ID|指纹>`、`unbind <ID>`、`enroll open|closed`、`audit [--since <N>d|<N>h] [--id <ID>] [--event <名字>]`、`check`、`--version`。不带子命令就是运行 relay。
+- 命令行参数只有 `--data`（数据目录，默认 `/data`）和子命令：`key`、`rotate-key`、`devices`、`revoke <ID|指纹>`、`unbind <ID>`、`enroll open|closed`、`audit [--since <N>d|<N>h] [--id <ID>] [--event <名字>] [--tenant <用户 id>|relay]`、`api`（管理 API，一行请求一行回复，`rapprelay-admin` 经 ssh + `docker exec -i` 调用；协议见 `rust/relay/api/admin.md`）、`check`、`--version`。不带子命令就是运行 relay。`key`、`rotate-key` 只管 `users/default`（单 key 的用户）；按邮箱开通的用户用 `rapprelay-admin`。
 - `enroll open|closed` 命令立刻生效，并且只把 `enroll` 这一项写进 `<数据目录>/config.json`（文件里其余的项不动；没有文件就新建，权限 0600），所以重启后还在。如果 relay 是带着环境变量 `RAPP_RELAY_ENROLL` 启动的，重启后环境变量会盖过它，命令会打印一行警告。写文件失败时，开关已经生效，回复是 `applied but not saved: <原因>`。`revoke` 也一样：登记簿写不进去（比如磁盘满）时，吊销照样生效、设备被断开，回复是 `applied but not saved: <原因>`，审计里那行 `revoke` 带 `saved: false`，relay 停止时会再写一次。
 
-**数据卷 `/data`**（规格 §10.2）。文件 0600，目录 0700。备份整个数据卷；最要紧的是 `relay.key` 和 `devices.json`。
+**数据卷 `/data`**（规格 §10.2）。文件 0600，目录 0700。备份整个数据卷；最要紧的是 `relay.key` 和 `users/`。多用户以后（2026-12-03 规格 §8.1）每个用户一个目录，旧数据卷升级时自动搬进来（同规格 §14）。
 
 | 文件 | 是什么 | 丢了会怎样 | 机密 |
 |---|---|---|---|
 | `relay.key`、`relay.crt` | relay 自己的密钥和证书 | 所有设备上的 key 都对不上了，要换 key | **机密**（`relay.key`） |
-| `join` | 入网口令的哈希 | 没法入网新设备，换 key 即可；已入网的不受影响 | **机密**（哈希） |
-| `devices.json` | 登记簿：指纹、ID、租户、入网时间、是否吊销 | 设备要重新入网；ID 的归属丢失 | |
+| `users/<用户 id 或 default>/join` | 这个用户 key 的入网口令哈希 | 这个用户没法入网新设备，重置即可；已入网的不受影响 | **机密**（哈希） |
+| `users/<…>/activation` | 未激活时的激活记录（激活 id、封装钥匙、过期时间） | 激活链接失效，重发即可 | **机密** |
+| `users/<…>/devices.json` | 这个用户的登记簿：指纹、ID、入网时间、是否吊销 | 这些设备要重新入网；ID 的归属丢失 | |
+| `users/<…>/audit/` | 这个用户的审计日志 | 同 `audit/` | |
+| `revoked.json` | 全局吊销名单（指纹、时间） | 吊销过的设备能拿 key 重新入网 | |
+| `removed/` | 删掉的用户目录，过保留期自动清掉 | — | |
 | `config.json` | 配置（可以没有） | 回到默认值 | |
-| `audit/` | 审计日志，`YYYY-MM-DD.jsonl`，一天一个 | 审计记录没了，不影响运行 | |
+| `audit/` | relay 自己的审计日志，`YYYY-MM-DD.jsonl`，一天一个 | 审计记录没了，不影响运行 | |
 | `admin.sock` | 管理命令用的套接字 | 重启后重建 | |
 
-agent 规则：不改 `relay.key`、`join`、`devices.json`（程序自管；要吊销、解绑用 `revoke`、`unbind` 命令）；`config.json` 可以手改，改前停 relay，改后启动，看运行日志里有没有报哪一项不合法（不合法会拒绝启动）。
+agent 规则：不改 `relay.key`、`users/` 里的任何文件、`revoked.json`（程序自管；要吊销、解绑用 `revoke`、`unbind` 命令）；`config.json` 可以手改，改前停 relay，改后启动，看运行日志里有没有报哪一项不合法（不合法会拒绝启动）。
 
 **Docker 部署**（规格 §12；文件在 `docker/relay/`，构建用 `scripts/build-relay-image.sh`）。发布物只有一个 Docker 镜像：
 
