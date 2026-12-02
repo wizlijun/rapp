@@ -27,15 +27,15 @@
 
      ```
      $ROOT/
-       README.md  .gitignore
-       shared/            所有设备共用（进 git）：apps.json  workspace.json  state_rules/*.json（“我的”状态规则包）
-       devices/<id>/      每台设备一份，只由这台设备写（进 git）：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）
-       agent/             用户和 agent 的内容（进 git），rapp 不动
-       clipboard/         钉住的文字条目，一条一个 .md（进 git）
-       files/             二进制，不进 git：transfers/（收发的文件）  clipboard/（钉住的图片和文件）
-       local/             本机私有，不进 git，0700：service.json  hosts.json  shares.json  maps.json  ipc.token  update.json  llm.json  drafts/（没发出去的草稿，《输入记录》§5.2）  ……（§3）
+       README.md
+       shared/            所有设备共用：apps.json  workspace.json  state_rules/*.json（“我的”状态规则包）
+       devices/<id>/      每台设备一份，只由这台设备写：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）
+       agent/             用户和 agent 的内容，rapp 不动，也不同步
+       clipboard/         钉住的文字条目，一条一个 .md
+       files/             二进制，rapp 不同步：transfers/（收发的文件）  clipboard/（钉住的图片和文件）
+       local/             本机私有，不同步，0700：service.json  hosts.json  shares.json  maps.json  ipc.token  update.json  llm.json  drafts/（没发出去的草稿，《输入记录》§5.2）  ……（§3）
      ```
-   - **进 git 的**：`shared/`、`devices/`、`agent/`、`clipboard/`、`README.md`、`.gitignore`。**不进 git 的**：`files/`、`local/`（写在 `.gitignore` 里）。rapp-service 在改动后 60 秒内合成一次提交（`rust/service/src/data.rs:41`）。
+   - **不再用 git**（《中心服务同步》`2026-12-02-rapp-center-sync-design.md` §7.8）：rapp 不建仓库、不提交、不推拉，新数据目录不写 `.gitignore`；已有的 `.git`、`.gitignore` 原样留着，rapp 不碰。设备之间的同步走中心服务（同步清单见那份规格 §5）；`agent/`、`files/` 不由 rapp 同步。下文零星的「进 git / 不进 git」只剩历史意义。
    - **机密只在 `local/`**。rapp 自己不往 `shared/`、`devices/`、`agent/`、`clipboard/` 里写口令、key、secret、token；agent 往这些目录写东西时也一样。例外是用户自己的话：`devices/<id>/inputs/` 里是写作面板发出去的原话，rapp 保证不了里面没有密钥，可能含私事，和钉住的剪贴板同样对待（《输入记录》§8）。
    - 路径函数：Rust `local`/`shared`/`device`/`files`（`rust/net/src/config.rs:79-93`），Dart `DataDir`（`gui/lib/paths.dart:60-72`）。
    - 文件先写临时文件再改名；机密文件权限 `0600`。Windows 上的“私有”（`local\`、日志目录、机密文件）是关掉继承、只给本人、SYSTEM 和 Administrators（`rust/net/src/private.rs`，Windows 设计 §13.2）；Windows 上各样东西放在哪见 Windows 设计 §13.1。
@@ -91,7 +91,7 @@
 | `check_updates` | 布尔 | `true` | 定时检查更新 | GUI（IPC `set_update`） | |
 | `forward_log` | 字符串 | 合并 | 端口分享的访问记录怎么写（`rust/service/src/config.rs:41-43`）：`each` 每条转发连接各记一行 `forward_open` 和 `forward`；其他值（默认 `summary`）按「来访设备 + 端口」合并，第一条立刻记，其余每 10 分钟一行 `forward_sum`。事件见可观测性规格 §4.1 | 手改 | |
 
-生效：手改后要重启 `rapp-service`。macOS：`launchctl kickstart -k gui/$(id -u)/com.rapp.service`（这会断开正在连着的会话，先问用户）。agent 改 `shared/` 和自己设备的 `devices/<id>/` 里的文件时，注意 rapp-service 一分钟内会把改动提交进 git。
+生效：手改后要重启 `rapp-service`。macOS：`launchctl kickstart -k gui/$(id -u)/com.rapp.service`（这会断开正在连着的会话，先问用户）。
 
 ### 2.2 `$ROOT/local/hosts.json`（B 存下的 A 列表）
 
@@ -170,7 +170,7 @@ agent 规则：**不直接改这个文件**。加、删设备走 GUI 的设备�
 
 ### 2.8 `$ROOT/clipboard/` 和 `$ROOT/files/clipboard/`（钉住的剪贴板）
 
-只有用户在 GUI 里「钉住」的条目才写盘，没钉住的只在内存里。文字：`clipboard/<时间>-<短标题>.md`，一条一个，进 git；图片和文件：`files/clipboard/`，不进 git。GUI 启动时读回来（`gui/lib/ui/pin_files.dart:37`），取消钉住就删这条的文件（`:77`）。agent 手删文件 = 取消钉住，下次 GUI 启动时生效；git 历史里还留着。不要往里写机密，不要把内容或标题抄进日志。
+只有用户在 GUI 里「钉住」的条目才写盘，没钉住的只在内存里。文字：`clipboard/<时间>-<短标题>.md`，一条一个；图片和文件：`files/clipboard/`。GUI 启动时读回来（`gui/lib/ui/pin_files.dart:37`），取消钉住就删这条的文件（`:77`）。agent 手删文件 = 取消钉住，下次 GUI 启动时生效。不要往里写机密，不要把内容或标题抄进日志。
 
 ### 2.9 `$ROOT/agent/`（agent 的上下文）
 
@@ -274,10 +274,10 @@ agent 规则：可以改，但要先关 GUI（GUI 退出时不回写这个文件
 | `$ROOT/local/previous/` | A | 升级前的旧版，用于回滚（`rust/service/src/update.rs:136`） | |
 | `$ROOT/local/last-dr` | A | 上次运行时的签名要求（一个字符串），升级时对照用（`rust/service/src/update.rs:242`） | |
 | `$ROOT/local/llm.json` | B | 全局设置「LLM 接入点」：`{"url","key"}`，虚拟网里 rapp-llm 网关的地址（如 `localhost:28001`，没写协议时当 `http://`）和它的 key（`gui/lib/llm_api.dart`）。GUI 在离开输入框、按回车或「测试」时整份写回（0600）。读不懂时当作没设置。「测试」带 key 请求 `GET /v1/apps` | key 是**机密** |
-| `$ROOT/local/sync.json` | A | rapp-service 写的 git 状态：`git`（`missing`、`local`、`synced`、`conflict`、`error`）、`last_commit`、`last_sync`、`error`（不含远端地址里的口令）；GUI 读（`rust/service/src/data.rs:49-55`） | |
+| `$ROOT/local/sync.json` | A | **不再写**（2026-12-02，中心服务同步规格 §7.8），已有的留着、没人读。以前是 rapp-service 写的 git 状态：`git`（`missing`、`local`、`synced`、`conflict`、`error`）、`last_commit`、`last_sync`、`error`（不含远端地址里的口令） | |
 | `$ROOT/local/migrated-from` | A、B | 搬家时写的旧目录路径，只是记录（`rust/net/src/datadir.rs:12`） | |
 | `$ROOT/local/project_positions.json` | B | 每个项目上次停在哪个会话、什么时候离开的：`{"version":1,"projects":{"<id>":{"last":"<会话键>","left_at":"<UTC 时间>"}}}`。不同步；已删项目的条目在启动和搬数据目录时丢掉（`gui/lib/ui/project_positions.dart`） | |
-| `$ROOT/local/pin-hint-shown` | B | 「钉住会进 git 历史」的提示已经显示过的标记，没有内容（`gui/lib/ui/pin_files.dart:10`）。删掉它，下次钉住时会再提示 | |
+| `$ROOT/local/pin-hint-shown` | B | 钉住的提示（「固定的条目会同步到你所有的设备；取消固定后各台都会删掉」）已经显示过的标记，没有内容（`gui/lib/ui/pin_files.dart:10`）。删掉它，下次钉住时会再提示 | |
 | `~/Library/Caches/rapp/update` | A（macOS） | 升级包下载缓存 | |
 | `%LOCALAPPDATA%\rapp\update`（没有 `LOCALAPPDATA` 时 `%USERPROFILE%\AppData\Local\rapp\update`）；装成系统服务时 `%ProgramData%\rapp\update`（没有 `ProgramData` 时 `C:\ProgramData\rapp\update`） | A（Windows） | 升级包下载缓存与登录前检查缓存 `prelogin-update.json`（`rust/service/src/supervise.rs` 的 `update_cache_dir_from`、`rust/svc-windows/src/update.rs`）。卸载时删除 | |
 | `<安装目录>\current`、`<安装目录>\switch.json` | A（Windows） | 当前版本目录名（一行 `app-<版本>`）与切换状态（`previous`、`failed`，仅 `rapp-svc` 原子写，`rust/svc-windows/src/switch.rs`）。安装参数 `/MODE=system\|user`、`/OWNER=<账户>`（静默装系统服务时必填） | |

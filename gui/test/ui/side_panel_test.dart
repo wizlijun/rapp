@@ -297,7 +297,7 @@ void main() {
   testWidgets('input history switch is on by default and saves', (tester) async {
     await tester.pumpWidget(wrap(panel()));
     expect(find.text('记下写作面板发出去的话'), findsOneWidget);
-    expect(find.text('存在数据目录的 inputs/ 里，会随 git 同步'), findsOneWidget);
+    expect(find.text('存在数据目录的 inputs/ 里，会同步到你所有的设备'), findsOneWidget);
     expect(s.prefs.inputHistory, true);
     await tester.ensureVisible(find.byKey(const Key('input-history')));
     await tester.tap(find.byKey(const Key('input-history')));

@@ -1,6 +1,4 @@
-// 数据目录: where rApp keeps its data, whether git is tracking it, and a way to open it.
-import 'dart:async';
-import 'dart:convert';
+// 数据目录: where rApp keeps its data, and a way to open it.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,43 +10,6 @@ import '../platform_caps.dart';
 import '../system_open.dart';
 import 'section_card.dart';
 import '../ui/controls.dart';
-
-/// R14: the words for `local/sync.json`.
-String syncStatusText(Map<String, dynamic>? sync, {DateTime Function(String) parse = DateTime.parse}) {
-  const none = '还没有版本记录';
-  switch (sync?['git']) {
-    case 'missing':
-      return '没装 git，文字没有版本记录';
-    case 'local':
-      return '只在本机';
-    case 'synced':
-      final s = sync!['last_sync'];
-      if (s is! String) return '已同步';
-      try {
-        final t = parse(s).toLocal();
-        String two(int n) => n.toString().padLeft(2, '0');
-        return '已同步 ${two(t.hour)}:${two(t.minute)}';
-      } catch (_) {
-        return '已同步';
-      }
-    case 'conflict':
-      return '同步有冲突，需要手工处理';
-    case 'error':
-      return '同步没成功：${sync!['error'] ?? ''}';
-    default:
-      return none;
-  }
-}
-
-/// `local/sync.json` as a map; null on any problem.
-Map<String, dynamic>? readSyncStatus(DataDir d) {
-  try {
-    final v = jsonDecode(File('${d.localDir}/sync.json').readAsStringSync());
-    return v is Map<String, dynamic> ? v : null;
-  } catch (_) {
-    return null;
-  }
-}
 
 /// Opens [path] in the platform file manager (iOS / Android: the share sheet).
 Future<void> openFolderDefault(String path) async {
@@ -78,32 +39,6 @@ class DataSection extends StatefulWidget {
 }
 
 class _DataSectionState extends State<DataSection> {
-  Timer? _timer;
-  Map<String, dynamic>? _sync;
-
-  @override
-  void initState() {
-    super.initState();
-    _sync = readSyncStatus(widget.data);
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _reread());
-  }
-
-  @override
-  void didUpdateWidget(DataSection old) {
-    super.didUpdateWidget(old);
-    if (old.data.root != widget.data.root) _reread();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  void _reread() {
-    if (mounted) setState(() => _sync = readSyncStatus(widget.data));
-  }
-
   Future<void> _open() async {
     try {
       await widget.openFolder(widget.data.root);
@@ -181,7 +116,6 @@ class _DataSectionState extends State<DataSection> {
   @override
   Widget build(BuildContext context) => SectionCard(title: '数据目录', children: [
         _row('位置', widget.data.root),
-        _row('版本', syncStatusText(_sync)),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,

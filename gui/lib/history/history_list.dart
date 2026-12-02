@@ -266,7 +266,6 @@ class _HistoryRow extends StatelessWidget {
         if (e.mine) ...[
           const RappMenuItem.divider(),
           RappMenuItem(key: Key('remove-${e.id}'), value: 'remove', label: '从记录里去掉', lead: icon(Icons.close)),
-          const RappMenuItem.caption(label: 'git 历史里还在'),
         ],
       ],
     );

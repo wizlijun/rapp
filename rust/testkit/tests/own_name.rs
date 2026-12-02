@@ -64,15 +64,7 @@ async fn after_set_name_the_hello_carries_the_new_name() {
 }
 
 #[tokio::test]
-async fn set_name_rewrites_device_json_and_signs_the_next_commit() {
-    let git_env = vec![
-        ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
-        ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
-    ];
-    let have_git = std::process::Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have_git {
-        return;
-    }
+async fn set_name_rewrites_device_json() {
     let (dir, bins) = (tempfile::tempdir().unwrap(), bins());
     let root = dir.path().join("rapp");
     rapp_net::datadir::prepare(&root, &dir.path().join("no-legacy")).unwrap();
@@ -87,12 +79,7 @@ async fn set_name_rewrites_device_json_and_signs_the_next_commit() {
         log_dir: dir.path().join("logs"),
         runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
         update: None,
-        data: Some(rapp_service::DataOpts {
-            commit_every: Duration::from_millis(200),
-            git_env: git_env.clone(),
-            no_dev_tools: |_| false,
-            ..rapp_service::DataOpts::system(root.clone())
-        }),
+        data_root: Some(root.clone()),
         advertise_lan: None,
         forward_sum_every: Duration::from_secs(600),
         forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
@@ -114,26 +101,6 @@ async fn set_name_rewrites_device_json_and_signs_the_next_commit() {
     let r = ipc_once(&svc, &home, json!({"cmd":"set_name","name":"书房"})).await;
     assert_eq!(r, json!({"ok":true}));
     assert_eq!(name_in(&device), "书房", "rewritten at once");
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git").current_dir(&root).args(args).envs(git_env.clone()).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let committed = |what: String, want: &'static str| {
-        let git = &git;
-        async move {
-            let deadline = std::time::Instant::now() + WAIT;
-            while !git(&["show", &format!("HEAD:{what}")]).contains(want) {
-                assert!(std::time::Instant::now() < deadline, "{what} never committed");
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        }
-    };
-    committed(format!("devices/{id}/device.json"), "书房").await;
-    // The round that took it may have begun before the rename and signed with the old name; a
-    // change made after it is signed with the new one.
-    std::fs::write(root.join("clipboard").join("after.md"), "x").unwrap();
-    committed("clipboard/after.md".into(), "x").await;
-    assert_eq!(git(&["log", "-1", "--format=%s|%ae"]).trim(), "自动保存（书房）|书房");
     svc.stop();
 }
 

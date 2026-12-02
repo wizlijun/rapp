@@ -6,6 +6,8 @@
 
 ## 0. 决定
 
+> **已被取代（2026-12-02）**：D2、D6、D7（根目录是 git 仓库、rapp-service 自动提交、有 remote 就推拉）和 D5 代价一栏「git 历史里还有」的提示，由《设备之间的数据全部经中心服务同步》`2026-12-02-rapp-center-sync-design.md` §7.8 取代：rapp 不再用 git，新数据目录不写 `.gitignore`，设置页「数据目录」一节去掉「版本」一行，`local/sync.json` 不再写；设备之间的同步全部走中心服务。用户已有的 `.git`、`.gitignore` 原样留着，rapp 不再碰。下文其余决定里「进 git / 不进 git」的说法只剩历史意义；`local/` 仍只在本机，机密仍只在 `local/`（D4 不变）。
+
 | # | 决定 | 为什么 | 代价 |
 |---|---|---|---|
 | D1 | 根目录 `~/rapp`（Windows `%USERPROFILE%\rapp`）。环境变量 `RAPP_HOME` 仍可改（意思从「配置目录」变成「数据根目录」） | 用户要「专门的目录」：放在家目录下看得见、好找，不藏在 Library 里 | 家目录多一个文件夹 |
@@ -63,7 +65,7 @@
 
 - **路径**：Rust `rapp_net::config` 和 Dart `paths.dart` 各有一份同样的规则（根、`local()`、`shared()`、`device(id)`、`files()`），Swift 的上传目录跟 `RAPP_DOWNLOADS` → `RAPP_HOME/files/transfers` → `~/rapp/files/transfers`。
 - **建目录和搬家**：谁先启动谁做（service、hub、GUI 都调同一段逻辑，幂等）；`README.md`、`.gitignore`、`agent/README.md` 不存在才写。
-- **git**：只有 rapp-service 做（D6、D7）；GUI 设置页「数据目录」一节显示路径、「打开数据目录」按钮、git 状态（没装 git / 只在本机 / 已同步 HH:MM / 同步有冲突）。
+- **git**（已取代，见 §0 开头的说明）：只有 rapp-service 做（D6、D7）；GUI 设置页「数据目录」一节显示路径、「打开数据目录」按钮、git 状态（没装 git / 只在本机 / 已同步 HH:MM / 同步有冲突）。
 - **剪贴板钉住**：GUI 的「资源」里钉住时写 `clipboard/` 或 `files/clipboard/`；取消钉住删文件。启动时把 `clipboard/` 里的读回来当钉住的条目。
 
 ## 4. 不做
