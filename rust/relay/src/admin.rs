@@ -220,7 +220,7 @@ pub(crate) struct Ctx {
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 enum Cmd {
-    Info,
+    Info {},
     SetJoin {
         hash: String,
         #[serde(default)]
@@ -255,7 +255,7 @@ enum Cmd {
     TenantRemove {
         tenant: String,
     },
-    Tenants,
+    Tenants {},
     Audit {
         #[serde(default)]
         since: Option<String>,
@@ -361,7 +361,7 @@ impl Handler {
 
     fn handle(&self, cmd: Cmd, by: Option<&str>) -> Value {
         match cmd {
-            Cmd::Info => self.info(),
+            Cmd::Info {} => self.info(),
             Cmd::SetJoin { hash, rotate } => self.set_join(&hash, rotate),
             Cmd::Devices { tenant } => self.devices(tenant.as_deref()),
             Cmd::Revoke { target } => self.revoke(&target),
@@ -371,7 +371,7 @@ impl Handler {
             Cmd::TenantInvite { tenant, id, seal } => self.tenant_invite(&tenant, &id, &seal, by),
             Cmd::TenantReset { tenant, id, seal } => self.tenant_reset(&tenant, &id, &seal, by),
             Cmd::TenantRemove { tenant } => self.tenant_remove(&tenant, by),
-            Cmd::Tenants => self.tenants(),
+            Cmd::Tenants {} => self.tenants(),
             Cmd::Audit { since, tenant, event, id } => self.audit(since.as_deref(), tenant.as_deref(), event.as_deref(), id.as_deref()),
         }
     }
@@ -470,7 +470,7 @@ impl Handler {
     }
 
     fn audit(&self, since: Option<&str>, tenant: Option<&str>, event: Option<&str>, id: Option<&str>) -> Value {
-        if tenant.is_some_and(|t| !crate::store::is_tenant(t)) {
+        if tenant.is_some_and(|t| t != "relay" && !crate::store::is_tenant(t)) {
             return err("bad tenant");
         }
         let since = match since.map(|s| crate::audit::parse_since(s, std::time::SystemTime::now())) {
@@ -478,7 +478,13 @@ impl Handler {
             Some(Ok(t)) => Some(t),
             None => None,
         };
-        match crate::audit::read_in(&self.ctx.data, tenant, since, id, event) {
+        // No tenant: every directory; "relay": the relay's own; a user id: that user's.
+        let read = match tenant {
+            None => crate::audit::read(&self.ctx.data, since, id, event),
+            Some("relay") => crate::audit::read_in(&self.ctx.data, None, since, id, event),
+            Some(t) => crate::audit::read_in(&self.ctx.data, Some(t), since, id, event),
+        };
+        match read {
             Ok(mut v) => {
                 let truncated = v.len() > MAX_AUDIT;
                 if truncated {

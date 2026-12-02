@@ -41,6 +41,7 @@ async fn closed(d: &FakeDevice) -> quinn::ConnectionError {
 async fn start_from_file(data: tempfile::TempDir, enroll_from_env: bool) -> TestRelay {
     let mut config = config::load(data.path(), &|_| None).expect("config loads");
     config.listen = "127.0.0.1:0".parse().unwrap();
+    config.tcp = Some("127.0.0.1:0".parse().unwrap());
     let opts = Opts {
         data: data.path().to_path_buf(),
         config: config.clone(),
@@ -631,7 +632,7 @@ impl Server {
         let child = Command::new(BIN)
             .arg("--data")
             .arg(dirs.data())
-            .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+            .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
             .env_remove("RAPP_RELAY_ENROLL")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -785,7 +786,7 @@ fn cli_refuses_to_start_on_bad_config_and_names_the_item() {
     let out = Command::new(BIN)
         .arg("--data")
         .arg(dirs.data())
-        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
         .env("RAPP_RELAY_ENROLL", "maybe")
         .stdin(Stdio::null())
         .output()
@@ -802,7 +803,7 @@ fn cli_refuses_to_start_when_data_dir_is_unusable() {
     let out = Command::new(BIN)
         .arg("--data")
         .arg(&file)
-        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0")
+        .env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0")
         .env_remove("RAPP_RELAY_ENROLL")
         .stdin(Stdio::null())
         .output()

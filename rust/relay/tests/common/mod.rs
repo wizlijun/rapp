@@ -41,7 +41,8 @@ fn opts(data: &TempDir, config: &Config) -> Opts {
 /// A relay on `127.0.0.1:0` with a fresh data dir and no join hash: `key` is not set on it.
 pub async fn start_relay_without_key(tweak: impl FnOnce(&mut Config)) -> TestRelay {
     let data = tempfile::tempdir().unwrap();
-    let mut config = Config { listen: "127.0.0.1:0".parse().unwrap(), ..Config::default() };
+    let mut config =
+        Config { listen: "127.0.0.1:0".parse().unwrap(), tcp: Some("127.0.0.1:0".parse().unwrap()), ..Config::default() };
     tweak(&mut config);
     let relay = Relay::start(opts(&data, &config)).await.expect("relay starts");
     let key = Key::new_for_relay(&relay.fp);
@@ -289,5 +290,100 @@ async fn read_push(recv: &mut quinn::RecvStream) -> Result<Push> {
         if line.len() > 8192 {
             bail!("push line too long");
         }
+    }
+}
+
+// ------------------------------------------------------------ users (spec 2026-12-03 multi-user)
+
+struct Len32;
+impl ring::hkdf::KeyType for Len32 {
+    fn len(&self) -> usize {
+        32
+    }
+}
+
+pub fn hkdf(ikm: &[u8], label: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let label = [label.as_bytes()];
+    ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[]).extract(ikm).expand(&label, Len32).unwrap().fill(&mut out).unwrap();
+    out
+}
+
+pub fn hex(b: &[u8]) -> String {
+    data_encoding::HEXLOWER.encode(b)
+}
+
+/// A fresh activation code's (id, seal) as hex, the way the admin CLI makes them.
+pub fn new_activation() -> (String, String) {
+    let code: [u8; 32] = std::array::from_fn(|_| rand_byte());
+    (hex(&hkdf(&code, "rapp activate id/1")), hex(&hkdf(&code, "rapp activate seal/1")))
+}
+
+fn rand_byte() -> u8 {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 1];
+    ring::rand::SystemRandom::new().fill(&mut b).unwrap();
+    b[0]
+}
+
+/// A random user id (64 hex).
+pub fn new_tenant() -> String {
+    hex(&std::array::from_fn::<u8, 32, _>(|_| rand_byte()))
+}
+
+/// The `box` the activation page sends: nonce ‖ AES-256-GCM(seal, key hash, aad = id), base64url.
+pub fn seal_box(seal_hex: &str, id: &str, key_hash: &[u8; 32]) -> String {
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+    let seal = data_encoding::HEXLOWER.decode(seal_hex.as_bytes()).unwrap();
+    let nonce: [u8; 12] = std::array::from_fn(|_| rand_byte());
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &seal).unwrap());
+    let mut buf = key_hash.to_vec();
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(id.as_bytes()), &mut buf).unwrap();
+    let mut raw = nonce.to_vec();
+    raw.extend_from_slice(&buf);
+    data_encoding::BASE64URL_NOPAD.encode(&raw)
+}
+
+pub fn key_hash_bytes(k: &Key) -> [u8; 32] {
+    data_encoding::HEXLOWER.decode(join_hash(&k.join()).as_bytes()).unwrap().try_into().unwrap()
+}
+
+/// One line to the activation entry and its reply (None: closed without one).
+pub async fn tcp_line(addr: SocketAddr, line: &[u8]) -> Option<Value> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut st = tokio::net::TcpStream::connect(addr).await.ok()?;
+    st.write_all(line).await.ok()?;
+    let mut out = Vec::new();
+    tokio::time::timeout(WAIT, st.read_to_end(&mut out)).await.ok()?.ok()?;
+    serde_json::from_slice(out.split(|&c| c == b'\n').next()?).ok()
+}
+
+pub async fn activate(r: &TestRelay, id: &str, b: &str) -> Option<Value> {
+    let line = format!("{}\n", json!({"op": "activate", "id": id, "box": b}));
+    tcp_line(r.relay.tcp_addr.expect("tcp on"), line.as_bytes()).await
+}
+
+pub async fn admin(r: &TestRelay, req: Value) -> Value {
+    tokio::time::timeout(WAIT, rapp_relay::admin::call(r.data.path(), req)).await.expect("admin reply").expect("admin call")
+}
+
+/// Opens tenant `t` and activates it with a new key, the whole way: invite, box, TCP. The key.
+pub async fn new_user(r: &TestRelay, t: &str) -> Key {
+    let (id, seal) = new_activation();
+    let v = admin(r, json!({"cmd": "tenant_invite", "tenant": t, "id": id, "seal": seal})).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let key = Key::new_for_relay(&r.relay.fp);
+    let v = activate(r, &id, &seal_box(&seal, &id, &key_hash_bytes(&key))).await.expect("a reply");
+    assert_eq!(v["ok"], true, "{v}");
+    key
+}
+
+impl FakeDevice {
+    /// Dials and enrolls with `key`.
+    pub async fn enrolled_with(r: &TestRelay, key: &Key) -> FakeDevice {
+        let d = FakeDevice::dial(r).await;
+        let v = d.enroll(key).await;
+        assert_eq!(v["ok"], true, "{v}");
+        d
     }
 }

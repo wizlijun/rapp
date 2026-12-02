@@ -81,6 +81,9 @@ pub struct Opts {
 pub struct Relay {
     /// The address the endpoint is bound to.
     pub addr: SocketAddr,
+    /// The TCP port's address (activation entry, TCP relay); None when `tcp` is off.
+    pub tcp_addr: Option<SocketAddr>,
+    tcp_task: Option<tokio::task::JoinHandle<()>>,
     /// The relay identity's fingerprint (what devices pin).
     pub fp: Fp,
     shared: Arc<Shared>,
@@ -116,6 +119,8 @@ struct Shared {
     /// All relayed bytes together (`relay_bps_total`).
     relay_total: Arc<Bucket>,
     stats: Arc<Stats>,
+    /// The activation entry's caps and allow list.
+    activate: crate::activate::Gate,
 }
 
 /// The live connections. One lock covers both tables, so an admission, a `register` and a
@@ -227,12 +232,22 @@ impl Relay {
             relayed: Arc::default(),
             relay_total: Arc::new(Bucket::new(l.relay_bps_total)),
             stats: Arc::default(),
+            activate: crate::activate::Gate::new(config.activate.allow.clone()),
             config,
         });
         let accept = tokio::spawn(accept_loop(shared.clone(), endpoint.clone()));
+        let (tcp_addr, tcp_task) = match shared.config.tcp {
+            Some(at) => {
+                let l = tokio::net::TcpListener::bind(at).await.with_context(|| format!("listen on tcp {at}"))?;
+                let bound = l.local_addr()?;
+                log_listening(&shared.log, bound);
+                (Some(bound), Some(tokio::spawn(tcp_accept_loop(shared.clone(), l, identity_tls(&identity, &shared.config)?))))
+            }
+            None => (None, None),
+        };
         let fp = identity.fp;
         let relay: Arc<dyn Control> = shared.clone();
-        admin.serve(admin::Ctx { data, fp, listen: addr, tcp: None, enroll_from_env, relay });
+        admin.serve(admin::Ctx { data, fp, listen: addr, tcp: tcp_addr, enroll_from_env, relay });
         let metrics = match shared.config.metrics {
             Some(m) => {
                 let s = shared.clone();
@@ -241,7 +256,7 @@ impl Relay {
             None => None,
         };
         let stats_task = tokio::spawn(stats_loop(shared.clone()));
-        Ok(Relay { addr, fp, shared, endpoint, accept, admin, metrics, stats_task })
+        Ok(Relay { addr, tcp_addr, tcp_task, fp, shared, endpoint, accept, admin, metrics, stats_task })
     }
 
     /// Where the Prometheus endpoint is listening, if `metrics` is configured.
@@ -260,10 +275,13 @@ impl Relay {
     /// audit line.
     pub async fn stop_with(self, reason: &str) {
         let deadline = tokio::time::Instant::now() + STOP_WAIT;
-        let Relay { shared: s, endpoint, accept, admin, metrics, stats_task, .. } = self;
+        let Relay { shared: s, endpoint, accept, admin, metrics, stats_task, tcp_task, .. } = self;
         drop(admin);
         drop(metrics);
         stats_task.abort();
+        if let Some(t) = tcp_task {
+            t.abort();
+        }
         // Refuses new connections; the existing ones stay up for the push.
         endpoint.set_server_config(None);
         accept.abort();
@@ -294,6 +312,62 @@ impl Relay {
     /// revocation: it is applied, audited with `saved: false`, and reported in `save_error`.
     pub async fn revoke(&self, fp: &Fp) -> Revoked {
         self.shared.revoke(fp)
+    }
+}
+
+fn log_listening(log: &Log, addr: SocketAddr) {
+    log.event(Lvl::Info, "listening_tcp", json!({"addr": addr.to_string()}));
+}
+
+/// The TLS server side of the TCP relay (§8.9; set up in M1b).
+fn identity_tls(_identity: &Identity, _config: &Config) -> Result<()> {
+    Ok(())
+}
+
+/// How long a TCP connection has to send its first byte (§8.6).
+const FIRST_BYTE_WAIT: Duration = Duration::from_secs(3);
+
+/// The TCP port (§8.6): every connection is told apart by its first byte: `{` is an activation,
+/// `0x16` (a TLS handshake) the TCP relay; anything else, or nothing within 3 s, is closed.
+/// Until its first byte a connection holds a place under the device connection caps.
+async fn tcp_accept_loop(s: Arc<Shared>, listener: tokio::net::TcpListener, _tls: ()) {
+    loop {
+        let (st, from) = match listener.accept().await {
+            Ok(c) => c,
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+        let s = s.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let Ok(slot) = s.conns.admit(from.ip()) else {
+                s.limit("max_conns", None, from);
+                return;
+            };
+            let _ = st.set_nodelay(true);
+            let mut st = st;
+            let mut first = [0u8; 1];
+            let got = tokio::time::timeout(FIRST_BYTE_WAIT, tokio::io::AsyncReadExt::read(&mut st, &mut first)).await;
+            if !matches!(got, Ok(Ok(1))) {
+                return;
+            }
+            match first[0] {
+                b'{' => {
+                    drop(slot);
+                    if !s.activate.allowed(from.ip()) {
+                        return;
+                    }
+                    crate::activate::serve(st, b'{', from, started, &s.activate, &s.registry, &s.audit).await;
+                }
+                0x16 if s.config.tcp_relay => {
+                    // The TCP relay comes in M1b.
+                    drop(slot);
+                }
+                _ => {}
+            }
+        });
     }
 }
 

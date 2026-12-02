@@ -95,7 +95,7 @@ struct BenchRelay {
 async fn start_relay(env: &[(&str, &str)]) -> BenchRelay {
     let data = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rapp-relay"));
-    cmd.arg("--data").arg(data.path()).env("RAPP_RELAY_LISTEN", "127.0.0.1:0");
+    cmd.arg("--data").arg(data.path()).env("RAPP_RELAY_LISTEN", "127.0.0.1:0").env("RAPP_RELAY_TCP", "127.0.0.1:0");
     for (k, v) in env {
         cmd.env(k, v);
     }
