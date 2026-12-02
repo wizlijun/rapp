@@ -69,7 +69,7 @@ async fn service_with_ai(home: &Path, bins: &Path, user: &Path) -> rapp_service:
         log_dir: home.join("logs"),
         runner: Arc::new(FakeRunner::new()),
         update: None,
-        data: None,
+        data_root: None,
         advertise_lan: None,
         forward_sum_every: Duration::from_secs(600),
         forward_priority: rapp_conn::relay::FORWARD_PRIORITY,

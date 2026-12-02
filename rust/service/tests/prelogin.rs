@@ -114,7 +114,7 @@ fn base_opts(home: PathBuf, log_dir: PathBuf, bin_dir: Option<PathBuf>, gui: Opt
         log_dir,
         runner: Arc::new(SystemRunner),
         update: None,
-        data: None,
+        data_root: None,
         advertise_lan: None,
         forward_sum_every: Duration::from_secs(60),
         forward_priority: 0,
