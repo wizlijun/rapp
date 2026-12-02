@@ -1,0 +1,146 @@
+{
+  "comment": "spec 2026-12-03-rapp-relay-multi-user §6, §8.6; regenerate with gen-vectors.mjs",
+  "user_id": [
+    {
+      "relay_fp": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "email": "alice@example.com",
+      "normalized": "alice@example.com",
+      "user_id": "b2896f6351820d0e2ca24047b09959a0cc1f4e3b01e5c7c028fc8a929af02214"
+    },
+    {
+      "relay_fp": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "email": "  Alice@Example.COM\n",
+      "normalized": "alice@example.com",
+      "user_id": "b2896f6351820d0e2ca24047b09959a0cc1f4e3b01e5c7c028fc8a929af02214"
+    },
+    {
+      "relay_fp": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "email": "bob.smith+rapp@corp.example.org",
+      "normalized": "bob.smith+rapp@corp.example.org",
+      "user_id": "2f86d5e1fdc1b67f0d2afb2f556ae8207c46fa2c5d8e2a82dd86a2dfd0ec1e67"
+    },
+    {
+      "relay_fp": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "email": "X@Y.Z",
+      "normalized": "x@y.z",
+      "user_id": "6e1273b556f43366714e0c1a428465ff2c1c9dd654693e2f8bbb3bdce72775dc"
+    },
+    {
+      "relay_fp": "fff8f1eae3dcd5cec7c0b9b2aba49d968f88817a736c655e575049423b342d26",
+      "email": "alice@example.com",
+      "normalized": "alice@example.com",
+      "user_id": "9cc0d052436cf1f2e312cc3b89eefbde0ee5b3f033b608d115568d839c5b5165"
+    },
+    {
+      "relay_fp": "fff8f1eae3dcd5cec7c0b9b2aba49d968f88817a736c655e575049423b342d26",
+      "email": "  Alice@Example.COM\n",
+      "normalized": "alice@example.com",
+      "user_id": "9cc0d052436cf1f2e312cc3b89eefbde0ee5b3f033b608d115568d839c5b5165"
+    },
+    {
+      "relay_fp": "fff8f1eae3dcd5cec7c0b9b2aba49d968f88817a736c655e575049423b342d26",
+      "email": "bob.smith+rapp@corp.example.org",
+      "normalized": "bob.smith+rapp@corp.example.org",
+      "user_id": "7750f853b4b246f64b0254ec61ab70238ec7ea0e956a51d9d7e58a215bed4d85"
+    },
+    {
+      "relay_fp": "fff8f1eae3dcd5cec7c0b9b2aba49d968f88817a736c655e575049423b342d26",
+      "email": "X@Y.Z",
+      "normalized": "x@y.z",
+      "user_id": "ab550f75a3197f3eecf4f83b06af60d5c5294635cd0dceb68c2c2b60a4c1240d"
+    },
+    {
+      "relay_fp": "abababababababababababababababababababababababababababababababab",
+      "email": "alice@example.com",
+      "normalized": "alice@example.com",
+      "user_id": "48aeffc4aab76467544fd3adcfb3fce5f071bdafbae260f34dc3d9f95b75a11e"
+    },
+    {
+      "relay_fp": "abababababababababababababababababababababababababababababababab",
+      "email": "  Alice@Example.COM\n",
+      "normalized": "alice@example.com",
+      "user_id": "48aeffc4aab76467544fd3adcfb3fce5f071bdafbae260f34dc3d9f95b75a11e"
+    },
+    {
+      "relay_fp": "abababababababababababababababababababababababababababababababab",
+      "email": "bob.smith+rapp@corp.example.org",
+      "normalized": "bob.smith+rapp@corp.example.org",
+      "user_id": "ea225ec65520c50074d1552495e741337a495af581fe7e4440d230719ef309c2"
+    },
+    {
+      "relay_fp": "abababababababababababababababababababababababababababababababab",
+      "email": "X@Y.Z",
+      "normalized": "x@y.z",
+      "user_id": "f75126447aff9f75b9328b1328e4133c1e7fa84ca7eab55c70e51c02b5217d08"
+    }
+  ],
+  "activation": [
+    {
+      "code": "0104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e",
+      "code_b32": "aecaocqncajrmgi4d4rckkblfyytinz2hvaegrsjjrhvevkylnpa",
+      "id": "ba5c10ddff6a2f9e132884f05af3c2142935eace4205f1b831b89796c3aca5d7",
+      "seal": "a596afd23e04cd82ae53da132d7a40a341581bebd899b9b7cf4e54b579603e29"
+    },
+    {
+      "code": "0000000000000000000000000000000000000000000000000000000000000000",
+      "code_b32": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "3e1ae77a717e5c8e7c21981691ef08c71ccb5138bd6ffcaaffbf079006688f1a",
+      "seal": "43946c9ea061de7410fce5dd7128ca12e62c418b4c7700fea927151f287b028d"
+    },
+    {
+      "code": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
+      "code_b32": "777p37h37l47r57w6x2ph4xr6dx653pm5pvot2hh43s6jy7c4hqa",
+      "id": "02fcd6f634915ff933a65f18926256c17030af3b77c07fc5014fc071613e6cf1",
+      "seal": "d12db675774106c0a40562b1efbe8a5d08229d25915984b280c74608ba4b6350"
+    }
+  ],
+  "key": [
+    {
+      "fp16": null,
+      "fp16_b32": null,
+      "root": "07070707070707070707070707070707",
+      "key": null,
+      "key_hash": "0c52152483a912303ea10b96adcec3a86805677f2ff52fbd47fece6154ab66bf"
+    },
+    {
+      "fp16": "000102030405060708090a0b0c0d0e0f",
+      "fp16_b32": "aaaqeayeaudaocajbifqydiob4",
+      "root": "000b16212c37424d58636e79848f9aa5",
+      "key": "rappaaaqeayeaudaocajbifqydiob4aawfrbfq3uetkymnxhtbeptksq",
+      "key_hash": "29494609b6a7538825c628e9560894ae543700a7490b4d483b468d69065b72fd"
+    },
+    {
+      "fp16": "fff8f1eae3dcd5cec7c0b9b2aba49d96",
+      "fp16_b32": "774pd2xd3tk45r6axgzkxje5sy",
+      "root": "00000000000000000000000000000000",
+      "key": "rapp774pd2xd3tk45r6axgzkxje5syaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "key_hash": "85aa092aecb15711072446c05d120c6bd092823603c5d5b21b0e590fd26967ec"
+    }
+  ],
+  "box": [
+    {
+      "seal": "a596afd23e04cd82ae53da132d7a40a341581bebd899b9b7cf4e54b579603e29",
+      "id": "ba5c10ddff6a2f9e132884f05af3c2142935eace4205f1b831b89796c3aca5d7",
+      "nonce": "000102030405060708090a0b",
+      "key_hash": "0c52152483a912303ea10b96adcec3a86805677f2ff52fbd47fece6154ab66bf",
+      "box": "AAECAwQFBgcICQoLAnCW_E2E84SzxfyU_pLzr8C90DjRO1zbDvJjnHwg9IwgEmRF0QJxqNEOXQCayu_p",
+      "proof": "6683b345f1e41eec7a45d60c10f364b29ca3446398e34ee1fe5f595f0cf2cdb5"
+    },
+    {
+      "seal": "43946c9ea061de7410fce5dd7128ca12e62c418b4c7700fea927151f287b028d",
+      "id": "3e1ae77a717e5c8e7c21981691ef08c71ccb5138bd6ffcaaffbf079006688f1a",
+      "nonce": "0c0d0e0f1011121314151617",
+      "key_hash": "29494609b6a7538825c628e9560894ae543700a7490b4d483b468d69065b72fd",
+      "box": "DA0ODxAREhMUFRYXgM7ye3Kg0WKgMErDBQ2Iq9-l78FToGB0S9L_WegM7iOaXYVo-R44BAvd6YnXDYwE",
+      "proof": "5ab968afddb617bd513ba23938d1b79b88099c1dd7412ed6cf69338b7d47edc8"
+    },
+    {
+      "seal": "d12db675774106c0a40562b1efbe8a5d08229d25915984b280c74608ba4b6350",
+      "id": "02fcd6f634915ff933a65f18926256c17030af3b77c07fc5014fc071613e6cf1",
+      "nonce": "18191a1b1c1d1e1f20212223",
+      "key_hash": "85aa092aecb15711072446c05d120c6bd092823603c5d5b21b0e590fd26967ec",
+      "box": "GBkaGxwdHh8gISIj_17GLPCTuaeJWk650l4s7dsiQOYDLxP6zdYELUR__-cC6kLYVhvzvXpXV1MzYUV6",
+      "proof": "84b4b7059b716004ba8e7b7f8624ab1fe6e724818e5b78d34b81dd2d34645e89"
+    }
+  ]
+}

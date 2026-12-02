@@ -13,6 +13,7 @@ rapp-net.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
 quinn.workspace = true
 data-encoding.workspace = true
+ring.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

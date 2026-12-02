@@ -1984,6 +1984,7 @@ dependencies = [
  "quinn",
  "rapp-net",
  "rapp-wire",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

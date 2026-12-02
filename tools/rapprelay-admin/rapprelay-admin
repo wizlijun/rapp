@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""rapprelay-admin: the demo admin tool for a multi-user rapp relay.
+
+Spec: docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md (§7, §10, §12).
+Standard library only. Keeps nothing but the relay address and the Gmail credentials.
+"""
+
+import base64
+import hashlib
+import hmac
+import secrets
+
+# ---------------------------------------------------------------- derivations (§6, vectors.json)
+
+
+def normalize_email(email):
+    return email.strip().lower()
+
+
+def user_id(relay_fp, email):
+    """hex(HMAC-SHA256(relay fingerprint, "rapp user/1" || 0 || normalized email)); relay_fp is 32 bytes."""
+    msg = b"rapp user/1\x00" + normalize_email(email).encode("ascii")
+    return hmac.new(relay_fp, msg, hashlib.sha256).hexdigest()
+
+
+def hkdf(ikm, label):
+    """HKDF-SHA-256, empty salt, info = label, 32 bytes (as rust/wire/src/key.rs)."""
+    prk = hmac.new(b"", ikm, hashlib.sha256).digest()
+    return hmac.new(prk, label.encode("ascii") + b"\x01", hashlib.sha256).digest()
+
+
+def b32(data):
+    return base64.b32encode(data).decode("ascii").rstrip("=").lower()
+
+
+def new_code():
+    return secrets.token_bytes(32)
+
+
+def from_code(code):
+    """(activation id hex, seal key hex) for a 32-byte activation code."""
+    return hkdf(code, "rapp activate id/1").hex(), hkdf(code, "rapp activate seal/1").hex()
