@@ -6129,6 +6129,8 @@ class MainState extends ChangeNotifier {
     final now = scope;
     if (now == old) return;
     _scopeEpoch++;
+    // The 需要你 button is gone in a scope with nothing waiting: its popover must not stay open behind it.
+    if (corner == Corner.needs && now.filters && scopedNeeds.isEmpty) corner = null;
     if (!_disposed) _scopeChanges.value = now;
   }
 

@@ -351,6 +351,44 @@ void main() {
       expect(find.byKey(const Key('needs-count')), findsNothing);
     });
 
+    testWidgets('a popover left open does not come back with the scope', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(b.id);
+      await tt.pump();
+      await openNeeds(tt);
+      expect(s.corner, Corner.needs);
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('needs-you')), findsNothing);
+      expect(s.corner, isNull);
+      s.switchProject(b.id);
+      await tt.pump();
+      expect(s.corner, isNull);
+      expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
+    });
+
+    testWidgets('the fold is collapsed again after a scope switch', (tt) async {
+      tester = tt;
+      await setUpScoped(tt);
+      s.switchProject(a.id);
+      await tt.pump();
+      await openNeeds(tt);
+      await tt.tap(find.byKey(const Key('other-fold-needs')));
+      await tt.pump();
+      expect(find.textContaining('t2 @ mini'), findsOneWidget);
+      s.leaveProject();
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('other-fold-needs')), findsOneWidget);
+      expect(find.textContaining('t2 @ mini'), findsNothing);
+    });
+
     testWidgets('a row under 其他 goes to its own project', (tt) async {
       tester = tt;
       await setUpScoped(tt);
