@@ -5830,6 +5830,22 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
+  /// [key]'s member of project [projectId] and its place there (for an undo to put back as it was); null when none.
+  ({Member member, int index})? memberAt(String projectId, String key) {
+    final ms = _project(projectId)?.members;
+    final i = ms?.indexWhere((m) => m.key == key) ?? -1;
+    return i < 0 ? null : (member: ms![i], index: i);
+  }
+
+  /// Puts [member] back into project [projectId] at [index] (or the end), its 备注 with it: the undo of a
+  /// [removeMember]. Nothing when the project is gone or has the app already.
+  void restoreMember(String projectId, Member member, int index) {
+    final p = _project(projectId);
+    if (p == null || p.members.any((m) => m.key == member.key)) return;
+    p.members.insert(index.clamp(0, p.members.length), member);
+    _saveWorkspace();
+  }
+
   void setTask(String projectId, String key, String task) {
     final p = _project(projectId);
     if (p == null) return;
@@ -6020,12 +6036,15 @@ class MainState extends ChangeNotifier {
 
   /// Tags layout [layoutId] with project [projectId] ([on]) or takes the tag off: its [Layout.projects], saved and
   /// synced with its label. Nothing for a layout or (to add) a project that is not there.
-  void tagLayout(String layoutId, String projectId, bool on) {
+  /// A tag added goes [at] that place among its tags (an undo puts it back where it was), else last.
+  void tagLayout(String layoutId, String projectId, bool on, {int? at}) {
     final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
     if (l == null) return;
     final has = l.projects.contains(projectId);
     if (on == has || (on && _project(projectId) == null)) return;
-    final next = on ? [...l.projects, projectId] : [for (final p in l.projects) if (p != projectId) p];
+    final next = on
+        ? ([...l.projects]..insert((at ?? l.projects.length).clamp(0, l.projects.length), projectId))
+        : [for (final p in l.projects) if (p != projectId) p];
     if (!_layout.setProjects(layoutId, next)) return;
     notifyListeners();
   }

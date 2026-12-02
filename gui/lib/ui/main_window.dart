@@ -490,7 +490,6 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                               ),
                             ),
                           ),
-                        // On top of everything on the stage (the side panel too: a shell opens from there).
                         // 「<名字> 已移出 <项目> · 撤销」 (scope spec §5.1).
                         Positioned(
                           left: 0,
@@ -498,6 +497,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                           bottom: 16,
                           child: Center(child: ScopeToast(state: state)),
                         ),
+                        // On top of everything on the stage (the side panel too: a shell opens from there).
                         Positioned.fill(key: const Key('wait-card-layer'), child: WaitCard(waits: state.waits)),
                       ]);
                     },

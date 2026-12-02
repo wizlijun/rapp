@@ -196,6 +196,26 @@ void main() {
       await done(tester);
     });
 
+    testWidgets('撤销 puts the member back as it was: its 备注, its place', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.setTask(a.id, '111/t1', '写周报');
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(mark('session', 't1'));
+      await tester.pump();
+      await tester.tap(row(a));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(s.projects.first.members.map((m) => m.key), ['111/claude']);
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      final members = s.projects.firstWhere((p) => p.id == a.id).members;
+      expect(members.map((m) => m.key), ['111/t1', '111/claude'], reason: 'back first, where it was');
+      expect(members.first.task, '写周报');
+      await done(tester);
+    });
+
     testWidgets('新项目… makes a project, ticks it, and the scope stays', (tester) async {
       final (a!, _) = await scoped(tester);
       s.switchProject(a.id);
@@ -249,6 +269,44 @@ void main() {
     });
   });
 
+  group('常用', () {
+    testWidgets('a 常用 tile not open has its 「#」; a tap or a right-click ticks it into a project', (tester) async {
+      final (a!, b!) = await scoped(tester);
+      s.toggleFavorite('111', 'notes', 'Notes');
+      await tester.pump();
+      final m = mark('favorite', 'notes');
+      expect(find.descendant(of: m, matching: find.text('#')), findsOneWidget);
+      expect(tester.getSize(m), const Size(44, 44));
+      await tester.tap(m);
+      await tester.pump();
+      expect(s.favorites.single.key, '111/notes', reason: 'the tap on 「#」 did not open it');
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOf('111/notes').map((p) => p.id), [a.id]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.tap(card('favorite', 'notes'), buttons: kSecondaryButton);
+      await tester.pump();
+      expect(tick(a), findsOneWidget);
+      await tester.tap(row(b));
+      await tester.pump();
+      expect(s.projectsOf('111/notes').map((p) => p.id), [a.id, b.id]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.descendant(of: mark('favorite', 'notes'), matching: find.text('#2')), findsOneWidget);
+      await done(tester);
+    });
+
+    testWidgets('with no project a 常用 tile has no 「#」', (tester) async {
+      await scoped(tester, projects: false);
+      s.toggleFavorite('111', 'notes', 'Notes');
+      await tester.pump();
+      expect(card('favorite', 'notes'), findsOneWidget);
+      expect(mark('favorite', 'notes'), findsNothing);
+      await done(tester);
+    });
+  });
+
   group('layouts', () {
     testWidgets('ticking B on a layout card puts B in its projects, saved', (tester) async {
       await tester.runAsync(boot);
@@ -275,6 +333,38 @@ void main() {
       final s2 = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs());
       addTearDown(s2.dispose);
       expect(s2.layoutsInOrder.single.projects, [b.id]);
+      await done(tester);
+    });
+
+    testWidgets('in A, 撤销 after unticking A on a layout puts A back in its place', (tester) async {
+      await tester.runAsync(boot);
+      final a = project('A', ['t1']);
+      final b = project('B', ['t2']);
+      final id = s.newLayout(LayoutPreset.leftRight);
+      s.tagLayout(id, a.id, true);
+      s.tagLayout(id, b.id, true);
+      s.switchProject(a.id);
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 360,
+        child: Column(children: [
+          ListenableBuilder(
+            listenable: s,
+            builder: (context, _) => LayoutCard(state: s, layout: s.layoutsInOrder.single, index: 0),
+          ),
+          ScopeToast(state: s),
+        ]),
+      )));
+      await tester.tap(find.byKey(Key('tag-layout-$id')));
+      await tester.pump();
+      await tester.tap(row(a));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [b.id]);
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [a.id, b.id]);
+      await tester.runAsync(s.flushLayout);
       await done(tester);
     });
 

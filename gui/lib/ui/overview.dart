@@ -631,6 +631,7 @@ class _Column extends StatelessWidget {
             for (final (i, f) in favorites.indexed) ...[
               if (i > 0) const SizedBox(height: 8),
               FavoriteBlock(
+                state: state,
                 favorite: f,
                 label: state.labelOf(f),
                 verb: state.favoriteVerb(f),

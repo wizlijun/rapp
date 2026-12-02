@@ -129,6 +129,7 @@ class SessionsTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: FavoriteBlock(
+                state: state,
                 favorite: f,
                 label: state.labelOf(f),
                 verb: state.favoriteVerb(f),

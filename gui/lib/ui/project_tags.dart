@@ -73,6 +73,10 @@ Future<void> showTagList(BuildContext context, Offset at,
   final name = _cardName(state, sessionKey: sessionKey, app: app, layoutId: layoutId);
   final current = state.currentProject;
   final had = current != null && tags().contains(current);
+  // As the card is in the current project now, for 撤销 to put back: the session's member with its 备注 and place,
+  // or the layout's tag at its place.
+  final member = current == null || layoutId != null ? null : state.memberAt(current, sessionKey!);
+  final place = current == null ? -1 : tags().indexOf(current);
   final nav = Navigator.of(context);
   final themes = InheritedTheme.capture(from: context, to: nav.context);
   final box = nav.context.findRenderObject() as RenderBox?;
@@ -98,7 +102,17 @@ Future<void> showTagList(BuildContext context, Offset at,
   // Took the current project off: it is in 「其他」 now, and the foot of the stage says so (scope spec §5.1).
   if (had && state.currentProject == current && !tags().contains(current)) {
     final project = state.projects.where((p) => p.id == current).firstOrNull;
-    if (project != null) state.showToast('$name 已移出 ${project.name}', () => tag(current, true));
+    if (project != null) {
+      state.showToast('$name 已移出 ${project.name}', () {
+        if (layoutId != null) {
+          state.tagLayout(layoutId, current, true, at: place);
+        } else if (member != null) {
+          state.restoreMember(current, member.member, member.index);
+        } else {
+          tag(current, true);
+        }
+      });
+    }
   }
 }
 

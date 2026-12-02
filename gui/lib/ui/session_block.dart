@@ -586,8 +586,13 @@ class FavoriteBlock extends StatelessWidget {
     this.device,
     this.middle,
     this.role = '常用',
+    this.state,
   });
   final AppRef favorite;
+
+  /// With projects, its 「#」 ([TagMark], keyed `tag-<keyPrefix>-<key>`) and the tick list on a right-click or a
+  /// long-press too (scope spec §5.1): a 常用 tile not open is tagged as its session is.
+  final MainState? state;
   final String label, verb;
   final VoidCallback? onTap;
 
@@ -606,14 +611,18 @@ class FavoriteBlock extends StatelessWidget {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final radius = BorderRadius.circular(t.r);
-    return SizedBox(
+    final s = state;
+    final tagged = s != null && s.projects.isNotEmpty;
+    Future<void> tagList(BuildContext context, Offset at) =>
+        showTagList(context, at, state: s!, sessionKey: favorite.key, app: favorite);
+    Widget block = SizedBox(
       key: Key('$keyPrefix-${favorite.key}'),
       height: device == null ? 48 : sessionBlockHeight,
       child: Semantics(
         button: true,
         enabled: onTap != null,
         label: '${role.isEmpty ? '' : '$role '}$label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
-        excludeSemantics: middle == null,
+        excludeSemantics: middle == null && !tagged,
         container: true,
         onTap: onTap,
         child: Material(
@@ -624,7 +633,7 @@ class FavoriteBlock extends StatelessWidget {
             child: CustomPaint(
               foregroundPainter: DashedOutline(t.line, t.r),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: EdgeInsets.only(left: 10, right: tagged ? 2 : 10),
                 child: Row(
                   children: [
                     const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
@@ -648,6 +657,12 @@ class FavoriteBlock extends StatelessWidget {
                     ),
                     ?middle,
                     if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+                    if (tagged)
+                      TagMark(
+                        count: s.tagsOfSession(favorite.key).length,
+                        markKey: Key('tag-$keyPrefix-${favorite.key}'),
+                        onTap: (at) => tagList(context, at),
+                      ),
                   ],
                 ),
               ),
@@ -656,5 +671,14 @@ class FavoriteBlock extends StatelessWidget {
         ),
       ),
     );
+    if (tagged) {
+      block = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: (d) => tagList(context, d.globalPosition),
+        onLongPressStart: (d) => tagList(context, d.globalPosition),
+        child: block,
+      );
+    }
+    return block;
   }
 }
