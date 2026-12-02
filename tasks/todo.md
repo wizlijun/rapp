@@ -2721,3 +2721,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 实机：Mac A 上的 app 没人开着，B 打开下拉：卡片几秒内出现状态，A 的窗口不动、不抬前台，访问记录里没有这次连接
 - [ ] 实机：C 正在串流这个 app，B 打开下拉：卡片写「在 C 上用着」，C 的画面不断
 - [ ] 实机：看的同时 C 正好打开：C 照常拿到会话（看的那一下让路）
+
+## Linux 0.15.115 版本跟随对齐与发布（2026-12-02）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.112`–`v0.15.114`，基于 `v0.15.115`（`da8eac6b` / `977c250b`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.115](https://github.com/wizlijun/rapp/releases/tag/v0.15.115) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.112`–`0.15.115`（服务端组件注册表与默认关闭的 `ai_usage` AI 用量卡片/详情/设置、语音准备就绪与 300ms 尾音延录、经 relay 自动发现中心服务与访客访问、总览本机改名、会话列表待命探测与终端灯态修复）：在 `scripts/linux/rapp` 与 `scripts/test-linux-launcher.py` 补齐 `components`、`tokens`、`statusline` 三条 CLI 子命令分发，在 `scripts/test-linux-bundle.py` 补充 `rapp components --json` / `components on|off ai_usage` / `rapp tokens --json` 隔离冒烟，更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`/`rapp-service`/`rapp-hub`/`rapp-conn` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,425 项全量测试（`+5425 ~4` 零失败一次通过）。
+- [x] `v0.15.115`（源码 `748d4588`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp components` / `rapp tokens`、`rapp/2` 密码轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.115` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015115-parity.md`。
