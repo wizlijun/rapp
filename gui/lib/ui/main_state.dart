@@ -5983,9 +5983,11 @@ class MainState extends ChangeNotifier {
   /// Writes the layout saves still waiting (quit: before the process ends).
   Future<void> flushLayout() => _layout.flush();
 
-  /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded.
+  /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded. The scope's layout
+  /// from now on (§4.5).
   void loadLayout(String id) {
     if (!_load(id)) return;
+    _noteLayout();
     _showStage();
     notifyListeners();
   }
@@ -6006,6 +6008,7 @@ class MainState extends ChangeNotifier {
   void unloadLayout() {
     if (_layout.loaded == null) return;
     _unload();
+    _noteLayout();
     _showStage();
     notifyListeners();
   }
@@ -6059,15 +6062,17 @@ class MainState extends ChangeNotifier {
   void openLayoutOutside(String id) {
     final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
     if (l == null) return;
-    if (!inScope(scope, l.projects, projects)) {
-      final to = scopeFor(l.projects, projects);
-      if (to.kind == ScopeKind.project) {
-        switchProject(to.projectId!);
-      } else {
-        switchFreeZone();
-      }
+    if (inScope(scope, l.projects, projects)) {
+      loadLayout(id);
+      return;
     }
-    loadLayout(id);
+    // The scope change loads [id] itself, never the layout the new scope last had (whose cells would open).
+    final to = scopeFor(l.projects, projects);
+    if (to.kind == ScopeKind.project) {
+      switchProject(to.projectId!, layout: id);
+    } else {
+      switchFreeZone(layout: id);
+    }
   }
 
   /// The rule-made title (D22) of [l], the [index]-th layout in the order.
@@ -6245,15 +6250,16 @@ class MainState extends ChangeNotifier {
   ValueListenable<Scope> get scopeChanges => _scopeChanges;
   final _scopeChanges = ValueNotifier<Scope>(const Scope.all());
 
-  /// Every change of [currentProject] or [freeZone] comes through here. No notify of the state.
-  void _setScope(String? project, bool free) {
+  /// Every change of [currentProject] or [freeZone] comes through here; [layout] is the one the user picked to go
+  /// with it, else the new scope's own comes back (§4.5). No notify of the state.
+  void _setScope(String? project, bool free, {String? layout}) {
     final old = scope;
     _currentProject = project;
     _freeZone = project == null && free;
     final now = scope;
     if (now == old) return;
     _scopeEpoch++;
-    _swapLayout(old, now);
+    _swapLayout(old, now, layout);
     // The 需要你 button is gone in a scope with nothing waiting: its popover must not stay open behind it.
     if (corner == Corner.needs && now.filters && scopedNeeds.isEmpty) corner = null;
     if (!_disposed) _scopeChanges.value = now;
@@ -6267,21 +6273,39 @@ class MainState extends ChangeNotifier {
         ScopeKind.project => _project(s.projectId!) == null ? null : positions.of(s.projectId!),
       };
 
-  /// The layout follows the scope (scope spec §4.5): [old]'s layout (none: null) is written down as it is left,
-  /// and [now]'s last one comes back if it is still there (and, for a project, still tagged with it); else the
-  /// single stage. One already loaded stays as it is. No notify.
-  void _swapLayout(Scope old, Scope now) {
+  /// The zoom each scope was left with, and the layout it was on; in memory only (§4.5).
+  final Map<Scope, ({String layout, bool zoom})> _zoomLeft = {};
+
+  /// The current scope's layout is the one on the stage now (none: null): written when it changes (§4.5).
+  void _noteLayout() {
+    final pos = _positionOf(scope), id = _layout.loaded?.id;
+    if (pos == null || pos.layout == id) return;
+    pos.layout = id;
+    _savePositions();
+  }
+
+  /// The layout follows the scope (scope spec §4.5). [old]'s zoom is kept as it is left. [target] (the user's pick)
+  /// loads and becomes [now]'s layout; else [now]'s last one comes back if it is still there (and, for a project,
+  /// still tagged with it), with the zoom it was left with; else the single stage. One already loaded stays loaded.
+  /// No notify.
+  void _swapLayout(Scope old, Scope now, String? target) {
     final was = _layout.loaded?.id;
-    final left = _positionOf(old);
-    if (left != null && left.layout != was) {
-      left.layout = was;
-      _savePositions();
+    if (was == null) {
+      _zoomLeft.remove(old);
+    } else {
+      _zoomLeft[old] = (layout: was, zoom: _layout.view.zoom);
+    }
+    if (target != null && _load(target)) {
+      _noteLayout();
+      return;
     }
     final id = _positionOf(now)?.layout;
     final l = id == null ? null : layoutsInOrder.where((l) => l.id == id).firstOrNull;
     final fits = l != null && (now.kind != ScopeKind.project || l.projects.contains(now.projectId));
     if (fits) {
       if (l.id != was) _load(l.id);
+      final z = _zoomLeft[now];
+      if (z != null && z.layout == l.id && z.zoom != _layout.view.zoom) _layout.toggleZoom();
     } else if (was != null) {
       _unload();
     }
@@ -6501,15 +6525,16 @@ class MainState extends ChangeNotifier {
   }
 
   /// 切到 project [id]: grouped by project, it stops on the session last used there (§6.1) and
-  /// shows the cue (§6.2). Opens nothing.
-  void switchProject(String id) {
+  /// shows the cue (§6.2). P's last layout comes back (§4.5), or [layout] when one is picked with it (from 「其他」);
+  /// opens nothing else.
+  void switchProject(String id, {String? layout}) {
     final p = _project(id);
     if (p == null) return;
     final back = currentProject != id;
     if (currentProject != null && back) _leave();
     if (previousProject == id) previousProject = null;
     final pos = positions.of(id);
-    _setScope(id, false);
+    _setScope(id, false, layout: layout);
     grouping = Grouping.project;
     // P's layout came back with the scope (§4.5) and keeps its focus; without one, where P was left.
     final inLayout = _layout.loaded != null;
@@ -6550,11 +6575,12 @@ class MainState extends ChangeNotifier {
   }
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
-  /// current session if it is one of them, else the first. Opens nothing.
-  void switchFreeZone() {
+  /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
+  /// is picked with it; opens nothing else.
+  void switchFreeZone({String? layout}) {
     if (freeZone) return;
     _leave();
-    _setScope(null, true);
+    _setScope(null, true, layout: layout);
     grouping = Grouping.project;
     final keys = freeZoneKeys;
     if (_layout.loaded == null && !keys.contains(currentKey)) currentKey = keys.firstOrNull;
@@ -6600,7 +6626,7 @@ class MainState extends ChangeNotifier {
     }
     hint = openAllHint(p, plan, deviceName);
     if (first != null) {
-      // A loaded layout keeps its cells and focus (D3).
+      // A layout that came back with the project keeps its focus (§4.5).
       if (_layout.loaded == null) currentKey = first;
       _showStage();
     }

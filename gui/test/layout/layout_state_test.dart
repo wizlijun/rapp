@@ -165,7 +165,7 @@ void main() {
     expect((st.focusCell, st.currentKey, st.peekKey), (3, '111/c', null));
   });
 
-  test('a layout made in P comes back with P, its cells and focus; openAll keeps them', () async {
+  test('a layout made in P is reloaded when 全部打开 switches back to P, its cells and focus as left', () async {
     final st = await withThree();
     final p = st.createProject('P')!;
     st.addMember(p.id, AppRef('111', 'c', 'c'));
@@ -924,6 +924,70 @@ void main() {
       expect(st.loadedLayout?.id, all);
       expect(st.currentKey, '111/c');
       expect(st.peekKey, '111/c');
+    });
+
+    test('a zoomed layout comes back zoomed, an unzoomed one unzoomed', () async {
+      final (st, a, b) = await twoProjects();
+      st.switchProject(b);
+      final bTwo = st.newLayout(LayoutPreset.leftRight);
+      st.toggleLayoutZoom();
+      expect(st.layoutZoom, isTrue);
+      st.switchProject(a);
+      expect(st.layoutZoom, isFalse);
+      final aQuad = st.newLayout(LayoutPreset.quad);
+      expect(st.layoutZoom, isFalse);
+      st.switchProject(b);
+      expect((st.loadedLayout?.id, st.layoutZoom), (bTwo, true));
+      st.toggleLayoutZoom();
+      st.switchProject(a);
+      expect((st.loadedLayout?.id, st.layoutZoom), (aQuad, false));
+      st.toggleLayoutZoom();
+      st.switchProject(b);
+      expect((st.loadedLayout?.id, st.layoutZoom), (bTwo, false));
+      st.switchProject(a);
+      expect((st.loadedLayout?.id, st.layoutZoom), (aQuad, true));
+    });
+
+    test('a layout picked in 其他 loads with its scope; the one that scope last had opens nothing', () async {
+      final (st, a, b) = await twoProjects();
+      List<Map<String, dynamic>> opens() => [for (final m in t.sent) if (m['cmd'] == 'open') m];
+      st.switchProject(b);
+      final bTwo = st.newLayout(LayoutPreset.leftRight);
+      st.placeInCell(2, '111/x'); // not open; the device is not seen online yet, so it waits
+      st.switchProject(a);
+      final picked = st.newLayout(LayoutPreset.quad);
+      st.tagLayout(picked, b, true);
+      st.tagLayout(picked, a, false);
+      st.unloadLayout();
+      t.emit({'event': 'presence', 'id': '111', 'online': true});
+      await pump();
+      expect(opens(), isEmpty);
+      expect(st.outsideLayouts.map((l) => l.id), containsAll([bTwo, picked]));
+      st.openLayoutOutside(picked);
+      expect((st.currentProject, st.loadedLayout?.id), (b, picked));
+      expect(opens(), isEmpty);
+      expect(st.positions.of(b).layout, picked);
+    });
+
+    test('a load or 不用布局 is written for the scope at once; a layout the app starts with is not 全部\'s', () async {
+      final (st, a, _) = await twoProjects();
+      st.switchProject(a);
+      final quad = st.newLayout(LayoutPreset.quad);
+      expect(ProjectPositions.load(data.localDir).byProject[a]?.layout, quad);
+      st.unloadLayout();
+      expect(ProjectPositions.load(data.localDir).byProject[a]?.layout, isNull);
+      st.loadLayout(quad);
+      await st.flushLayout();
+      // Quit in A with the layout loaded, start again: 全部 with it on the stage (the saved view).
+      final again = make();
+      expect((again.currentProject, again.loadedLayout?.id), (null, quad));
+      again.switchProject(a);
+      expect(again.loadedLayout?.id, quad);
+      again.leaveProject();
+      // 全部 never had a layout of its own: the single stage, and none written down for it.
+      expect(again.loadedLayout, isNull);
+      expect(again.positions.all.layout, isNull);
+      expect(ProjectPositions.load(data.localDir).all.layout, isNull);
     });
   });
 }
