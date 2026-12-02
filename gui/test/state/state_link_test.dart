@@ -104,6 +104,30 @@ void main() {
       expect(seen, ['/state/prefs/v1/all']);
     });
 
+    test('bodies with Chinese go out as UTF-8 (putPref, putUsage, putDeviceName)', () async {
+      final bodies = <Object?>[];
+      final types = <String?>[];
+      handler = (r) async {
+        types.add(r.headers.contentType?.charset);
+        bodies.add(jsonDecode(await utf8.decoder.bind(r).join()));
+        r.response.statusCode = 204;
+        await r.response.close();
+      };
+      await link.putPref('phrases', at: 2, base: 0, data: [
+        {'text': '继续', 'id': 'a'},
+      ]);
+      await link.putUsage('dev', at: 1, data: {'t:标题': {'2026-12-02': 1}});
+      await link.putDeviceName('dev', name: '小布的 Mac', at: 1);
+      await link.putDesk('fp', {'title': '写作面板'});
+      expect(bodies, [
+        {'at': 2, 'base': 0, 'data': [{'text': '继续', 'id': 'a'}]},
+        {'at': 1, 'data': {'t:标题': {'2026-12-02': 1}}},
+        {'name': '小布的 Mac', 'at': 1},
+        {'title': '写作面板'},
+      ]);
+      expect(types, everyElement('utf-8'));
+    });
+
     test('putPref: 204 null, 409 doc, 500 error, body shape', () async {
       String? method;
       String? path;

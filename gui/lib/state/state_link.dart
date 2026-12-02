@@ -243,14 +243,19 @@ class StateLink {
     if (status < 200 || status >= 300) throw StateLinkError(status);
   }
 
-  /// Sends a request and returns the status and the reply body, whatever the status.
+  /// Sends a request and returns the status and the reply body, whatever the status. The body always goes out as
+  /// UTF-8 and says so: `write` would encode it as Latin-1 (the default for a type without a charset) and throw on
+  /// any Chinese, which kept every 常用语 list, device name, window title and event with Chinese off the service.
   Future<(int, String)> _sendRaw(String method, Uri url, String body, String contentType) async {
     final c = _client();
     try {
       return await _run(() async {
         final req = await c.openUrl(method, url);
-        req.headers.contentType = ContentType.parse(contentType);
-        req.write(body);
+        final type = ContentType.parse(contentType);
+        req.headers.contentType = ContentType(type.primaryType, type.subType, charset: 'utf-8');
+        final bytes = utf8.encode(body);
+        req.contentLength = bytes.length;
+        req.add(bytes);
         final res = await req.close();
         final text = await utf8.decoder.bind(res).join();
         return (res.statusCode, text);
