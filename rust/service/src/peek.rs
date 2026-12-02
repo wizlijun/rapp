@@ -26,8 +26,9 @@ pub const REPORT_WAIT: Duration = Duration::from_secs(6);
 /// Larger messages end the look (a picture of a big window in grey is far smaller).
 const MAX_MESSAGE: usize = 64 << 20;
 
-/// Whether this device's worker can open an app quietly: only the macOS host can yet (`WindowCapture.find(quiet:)`).
-const QUIET_HOST: bool = cfg!(target_os = "macos");
+/// Whether this device's worker can open an app quietly (`WindowCapture.find(quiet:)` on macOS,
+/// `WindowsPlatform::open_quiet` on Windows).
+const QUIET_HOST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
 /// Looks waiting for their worker's `probing`: app, local port, who to tell.
 static MARKS: Mutex<Vec<(String, u16, oneshot::Sender<()>)>> = Mutex::new(Vec::new());
