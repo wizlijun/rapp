@@ -28,7 +28,12 @@ import java.io.File
  * ("speech available: ..."). Everything runs on the main thread, and each result is answered once.
  * [mode] keeps the recognizer the check chose: [ON_DEVICE] or [DEFAULT] (null: not available).
  */
-class SpeechHost(private val app: Application, messenger: BinaryMessenger, private val host: AndroidHost) {
+class SpeechHost(
+    private val app: Application,
+    messenger: BinaryMessenger,
+    private val host: AndroidHost,
+    registerChannel: Boolean = true,
+) {
     private val channel = MethodChannel(messenger, "rapp/speech")
     private val main = Handler(Looper.getMainLooper())
 
@@ -47,7 +52,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
     private var gen = 0
 
     init {
-        channel.setMethodCallHandler(::handle)
+        if (registerChannel) channel.setMethodCallHandler(::handle)
     }
 
     /** From MainActivity.onCreate / onDestroy: the permission prompt goes through this window. */
@@ -88,13 +93,15 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
 
     private fun debuggable() = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
-    private fun available(result: MethodChannel.Result) {
+    private fun available(result: MethodChannel.Result) = probeAvailable { result.success(it) }
+
+    internal fun probeAvailable(done: (Boolean) -> Unit) {
         mode = null
         silent = false
         val dead = File(app.filesDir, DEAD)
         if (dead.exists()) {
             log("off, rule 5 (recorded by an earlier run)")
-            result.success(false)
+            done(false)
             return
         }
         if (debuggable()) {
@@ -103,7 +110,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
                 mode = DEFAULT
                 silent = hook == "silent"
                 log("on, debug hook $hook (no rule)")
-                result.success(true)
+                done(true)
                 return
             }
         }
@@ -114,7 +121,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         }
         if (services.isEmpty()) {
             log("off, rule 3 (no recognition service)")
-            result.success(false)
+            done(false)
             return
         }
         val intent = speechIntent()
@@ -124,7 +131,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
             if (ok) {
                 mode = ON_DEVICE
                 log("on, rule 1 (on-device, $language installed)")
-                result.success(true)
+                done(true)
             } else {
                 default(intent) { ok2 ->
                     if (ok2) {
@@ -133,7 +140,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
                     } else {
                         log("off, rule 4 (no $language recognition)")
                     }
-                    result.success(ok2)
+                    done(ok2)
                 }
             }
         }
@@ -189,7 +196,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         channel.invokeMethod(name, args)
     }
 
-    private fun start(call: MethodCall, result: MethodChannel.Result) {
+    internal fun start(call: MethodCall, result: MethodChannel.Result) {
         cur?.let {
             reply(it, "cancelled")
             endPress(it, "replaced by a new press")
@@ -244,7 +251,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
     }
 
     /** Hand let go. Before the `ok` there is nothing to finish, so that is a cancel. */
-    private fun stop() {
+    internal fun stop() {
         val p = cur ?: return
         if (!p.ok) return cancel()
         if (p.stopped) return
@@ -257,7 +264,7 @@ class SpeechHost(private val app: Application, messenger: BinaryMessenger, priva
         main.postDelayed(t, STOP_WAIT_MS)
     }
 
-    private fun cancel() {
+    internal fun cancel() {
         val p = cur ?: return
         reply(p, "cancelled")
         endPress(p, "cancel")

@@ -9,10 +9,12 @@ import android.graphics.Rect
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
@@ -26,6 +28,9 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 /**
  * One FlutterEngine for the whole process, made here and kept in [FlutterEngineCache]. The system can
@@ -147,6 +152,7 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
             }
             // NameNotFoundException is a checked exception the channel does not catch; a crash for a label is too much.
             "version" -> result.success(try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (_: Exception) { "" })
+            "net" -> probeNetwork(result)
             "hardwareKeyboard" -> result.success(attachedOf(app.resources.configuration))
             "openSettings" -> {
                 start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
@@ -260,5 +266,91 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
         }
         // On the main thread, where the channel must be called.
         cm.registerDefaultNetworkCallback(cb, Handler(Looper.getMainLooper()))
+    }
+
+    /**
+     * One system HTTP probe plus current [ConnectivityManager] capabilities, matching iOS `IosPlugin.net`.
+     * On OEM ROMs (Huawei/Honor/Xiaomi) where the user revoked per-app network access, activeNetwork is absent
+     * or restricted, or socket connect fails with EPERM/EACCES/ENETUNREACH/SecurityException; a timeout or HTTP
+     * error on an unrestricted Wi-Fi does NOT count as blocked so LAN-only use still boots.
+     */
+    private fun probeNetwork(result: MethodChannel.Result) {
+        val started = SystemClock.uptimeMillis()
+        val main = Handler(Looper.getMainLooper())
+        thread(name = "rapp-android-net") {
+            val cm = app.getSystemService(ConnectivityManager::class.java)
+            val active = try { cm?.activeNetwork } catch (_: SecurityException) { null }
+            val caps = try { active?.let { cm?.getNetworkCapabilities(it) } } catch (_: SecurityException) { null }
+            val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            val expensive = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            val notRestricted = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) != false
+
+            var status = 0
+            var error = ""
+            try {
+                val c = URL(NET_PROBE_URL).openConnection() as HttpURLConnection
+                c.connectTimeout = NET_PROBE_TIMEOUT_MS
+                c.readTimeout = NET_PROBE_TIMEOUT_MS
+                c.useCaches = false
+                c.instanceFollowRedirects = false
+                try {
+                    status = c.responseCode
+                } finally {
+                    c.disconnect()
+                }
+            } catch (t: Throwable) {
+                error = buildString {
+                    append(t.javaClass.simpleName)
+                    t.message?.takeIf { it.isNotEmpty() }?.let { append(": ").append(it) }
+                    t.cause?.let { cause ->
+                        append(" (").append(cause.javaClass.simpleName)
+                        cause.message?.takeIf { it.isNotEmpty() }?.let { append(": ").append(it) }
+                        append(")")
+                    }
+                }
+            }
+            val ok = error.isEmpty() && status == 200
+            val blocked = isNetworkBlocked(
+                ok = ok,
+                error = error,
+                hasActiveNetwork = active != null,
+                notRestricted = notRestricted,
+            )
+            val reply = mapOf(
+                "ok" to ok,
+                "status" to status,
+                "error" to error,
+                "ms" to (SystemClock.uptimeMillis() - started).toInt(),
+                "wifi" to wifi,
+                "cellular" to cellular,
+                "expensive" to expensive,
+                "blocked" to blocked,
+            )
+            main.post { result.success(reply) }
+        }
+    }
+
+    companion object {
+        private const val NET_PROBE_URL = "https://captive.apple.com/hotspot-detect.html"
+        private const val NET_PROBE_TIMEOUT_MS = 5_000
+
+        internal fun isNetworkBlocked(
+            ok: Boolean,
+            error: String,
+            hasActiveNetwork: Boolean,
+            notRestricted: Boolean,
+        ): Boolean {
+            if (ok) return false
+            if (!hasActiveNetwork || !notRestricted) return true
+            val lower = error.lowercase()
+            return lower.contains("securityexception") ||
+                lower.contains("eperm") ||
+                lower.contains("eacces") ||
+                lower.contains("permission denied") ||
+                lower.contains("operation not permitted") ||
+                lower.contains("enetunreach") ||
+                lower.contains("network is unreachable")
+        }
     }
 }

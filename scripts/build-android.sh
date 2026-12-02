@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Android build. Usage: build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
+# Android build. Usage: [RAPP_SPEECH=wx|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
 #   debug    debug-signed  -> gui/build/app/outputs/flutter-apk/app-debug.apk (last line: its path)
 #   release  release-signed -> dist/rapp-<version>-android-arm64.apk (last lines: sha256, size, path); key from scripts/android-keygen.sh
-# RAPP_SPEECH=wx: the WeChat offline speech build (wx offline ASR design §5.5), never released: adds
-#   librapp_speech_wx.so and the wx Kotlin sources, no in-app updater; release output dist/wx/rapp-<version>-wx-android-arm64.apk.
-#   Unset or anything else: the official build, checked to carry none of it.
+#   RAPP_SPEECH=wx (default, official build, aligned with macOS/iOS official design 2026-12-01): carries
+#     librapp_speech_wx.so and SpeechHostAuto (WeChat offline model once downloaded + automatic fallback to
+#     Android's system recognizer), never bundles any model files (.xnet / dict.decoder.utf8.txt).
+#   RAPP_SPEECH=system: system recognizer only (escape hatch; no librapp_speech_wx.so, no wx Kotlin classes).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 usage() {
-  echo "usage: build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]" >&2
+  echo "usage: [RAPP_SPEECH=wx|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]" >&2
   exit 2
 }
 mode="${1:-debug}"
@@ -25,8 +26,15 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-wx=0
-[ "${RAPP_SPEECH:-}" = wx ] && wx=1
+speech_mode="${RAPP_SPEECH:-wx}"
+case "$speech_mode" in
+wx) wx=1 ;;
+system) wx=0 ;;
+*)
+  echo "RAPP_SPEECH is wx or system, not '$speech_mode'" >&2
+  exit 2
+  ;;
+esac
 override=()
 if [ -n "$name$number" ]; then
   [ -n "$name" ] && [ -n "$number" ] || usage
@@ -121,9 +129,9 @@ if [ "$bad" != 0 ]; then
   exit 1
 fi
 
-# A wx library left from an earlier wx build must never reach the official APK.
+# A stale wx library from an earlier build must never leak into a system-only APK.
 rm -f "$dst/librapp_speech_wx.so"
-speech=()
+speech=(--android-project-arg rapp.speech=system --dart-define=RAPP_SPEECH=system)
 if [ "$wx" = 1 ]; then
   # +dotprod only here: the model's int8 kernels need it, librapp_android.so must run on every arm64 phone.
   (cd "$repo/rust" && CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+dotprod" \
@@ -163,8 +171,12 @@ status=0
 [ "$status" = 0 ] || exit "$status"
 apk="$repo/gui/build/app/outputs/flutter-apk/app-$mode.apk"
 
-# what went into the APK matches the switch
+# what went into the APK matches the switch, and no speech model files are ever bundled
 listing="$(unzip -l "$apk")"
+if printf '%s\n' "$listing" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt'; then
+  echo "FAIL: the APK carries speech model files (.xnet or dict.decoder.utf8.txt)" >&2
+  exit 1
+fi
 if [ "$wx" = 1 ]; then
   if ! printf '%s\n' "$listing" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_wx\.so'; then
     echo "FAIL: the wx APK has no lib/arm64-v8a/librapp_speech_wx.so" >&2
@@ -173,7 +185,7 @@ if [ "$wx" = 1 ]; then
   echo "speech: wx"
 else
   if printf '%s\n' "$listing" | /usr/bin/grep -q 'librapp_speech_wx\.so'; then
-    echo "FAIL: the official APK carries librapp_speech_wx.so" >&2
+    echo "FAIL: the system-only APK carries librapp_speech_wx.so" >&2
     exit 1
   fi
   [ -x "$bt/dexdump" ] || { echo "找不到 dexdump：${bt}/dexdump（装 build-tools;36.0.0）" >&2; exit 1; }
@@ -182,8 +194,8 @@ else
     printf '%s\n' "$dex" | tail -5 >&2
     exit 1
   }
-  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'WxNative|SpeechHostWx'; then
-    echo "FAIL: the official APK's dex has wx classes (WxNative|SpeechHostWx)" >&2
+  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'WxNative|SpeechHostWx|SpeechHostAuto'; then
+    echo "FAIL: the system-only APK's dex has wx classes (WxNative|SpeechHostWx|SpeechHostAuto)" >&2
     exit 1
   fi
   echo "speech: system"
@@ -208,14 +220,8 @@ if [ "$mode" = release ]; then
     exit 1
   }
   ver="${name:-$(sed -n 's/^version: \([0-9.]*\).*/\1/p' "$repo/gui/pubspec.yaml")}"
-  if [ "$wx" = 1 ]; then
-    # not the official name: package-macos.sh only takes dist/rapp-<version>-android-arm64.apk
-    mkdir -p "$repo/dist/wx"
-    out="$repo/dist/wx/rapp-$ver-wx-android-arm64.apk"
-  else
-    mkdir -p "$repo/dist"
-    out="$repo/dist/rapp-$ver-android-arm64.apk"
-  fi
+  mkdir -p "$repo/dist"
+  out="$repo/dist/rapp-$ver-android-arm64.apk"
   cp "$apk" "$out"
   apk="$out"
   echo "sha256 $(shasum -a 256 "$apk" | cut -d' ' -f1)"

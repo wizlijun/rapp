@@ -46,11 +46,13 @@ void main() {
     expect(await IosChannel(channel).hardwareKeyboardAttached(), isTrue);
   });
 
-  test('only "not connected" blocks the boot; a timeout or an HTTP error lets the hub try', () {
+  test('only "not connected" or explicit blocked=true blocks the boot; a timeout or an HTTP error lets the hub try', () {
     expect(const MobileNet(ok: true, status: 200).blocked, isFalse);
     expect(const MobileNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1009 "offline"').blocked, isTrue);
     expect(const MobileNet(ok: false, error: 'Error Domain=NSURLErrorDomain Code=-1001 "timed out"').blocked, isFalse);
     expect(const MobileNet(ok: false, status: 503).blocked, isFalse);
+    expect(const MobileNet(ok: false, error: 'SocketException: EPERM', blocked: true).blocked, isTrue);
+    expect(const MobileNet(ok: false, error: 'SocketTimeoutException', blocked: false).blocked, isFalse);
   });
 
   test('the data root is Application Support/rapp', () {

@@ -40,16 +40,18 @@ abstract class MobilePaths {
   String get dataRoot;
 }
 
-/// The answer of `net`: whether one system HTTP request got through (China-region iOS devices: the 无线数据 prompt).
+/// The answer of `net`: whether one system HTTP request got through (iOS 无线数据 / Android per-app network block).
 class MobileNet {
-  const MobileNet({required this.ok, this.status = 0, this.error = ''});
+  const MobileNet({required this.ok, this.status = 0, this.error = '', bool? blocked}) : _blockedOverride = blocked;
   final bool ok;
   final int status;
   final String error;
+  final bool? _blockedOverride;
 
-  /// Nothing can get out (NSURLErrorNotConnectedToInternet, what the 无线数据 refusal gives): the app waits. A
-  /// timeout or an HTTP error is not this; the hub then tries on its own.
-  bool get blocked => !ok && error.contains('Code=-1009');
+  /// Nothing can get out (iOS NSURLErrorNotConnectedToInternet Code=-1009, or Android reporting `blocked: true`
+  /// when per-app network access is revoked/absent): the app waits. A timeout or an HTTP error is not this; the
+  /// hub then tries on its own.
+  bool get blocked => _blockedOverride ?? (!ok && error.contains('Code=-1009'));
 }
 
 abstract class MobileChannel {
