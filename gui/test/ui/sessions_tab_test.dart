@@ -8,7 +8,10 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/session_block.dart';
 import 'package:rapp/ui/sessions_tab.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -110,5 +113,121 @@ void main() {
     await boot(tester, [macDesk], status: StateStatus.unreachable);
     expect(find.text('别处开着'), findsNothing);
     expect(find.byKey(const Key('elsewhere-m1/com.x')), findsNothing);
+  });
+
+  group('scope', () {
+    /// A: t1, claude; B: t2, claude; t3 in no project; all four open on mini (111), in 全部.
+    Future<(Project, Project)> scoped(WidgetTester tester) async {
+      t = FakeTransport();
+      final hub = HubClient(t);
+      t.emit({
+        'event': 'hosts',
+        'hosts': [
+          {'id': '111', 'name': 'mini'},
+        ],
+      });
+      await tester.runAsync(flush);
+      s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs());
+      await tester.runAsync(() async {
+        for (final (i, b) in ['t1', 't2', 't3', 'claude'].indexed) {
+          t.emit({'event': 'opened', 'sid': i + 1, 'id': '111', 'app': b, 'path': 'lan'});
+        }
+        await flush();
+      });
+      Project project(String name, List<String> bundles) {
+        final p = s.createProject(name)!;
+        for (final b in bundles) {
+          s.addMember(p.id, AppRef('111', b, b));
+        }
+        return p;
+      }
+
+      final a = project('A', ['t1', 'claude']);
+      final b = project('B', ['t2', 'claude']);
+      await tester.pumpWidget(wrap(SizedBox(width: 360, height: 700, child: SessionsTab(state: s))));
+      await tester.pump();
+      return (a, b);
+    }
+
+    /// Lets the position saves and the cue run out before the test ends.
+    Future<void> done(WidgetTester tester) => tester.pump(const Duration(seconds: 10));
+
+    Finder card(String prefix, String app) => find.byKey(Key('$prefix-111/$app'));
+
+    testWidgets('in A only A\'s sessions show; the rest fold into 其他 N, and opening one goes to its project',
+        (tester) async {
+      final (a, b) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      expect(card('session', 't1'), findsOneWidget);
+      expect(card('session', 'claude'), findsOneWidget);
+      expect(card('session', 't2'), findsNothing);
+      expect(card('session', 't3'), findsNothing);
+      // Only A's group: the shared Claude is not listed again under B.
+      expect(find.byKey(Key('group-${b.id}')), findsNothing);
+      expect(find.text('其他 2'), findsOneWidget);
+      expect(card('other', 't2'), findsNothing);
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(card('other', 't2'), findsOneWidget);
+      expect(card('other', 't3'), findsOneWidget);
+      await tester.tap(card('other', 't2'));
+      await tester.pump();
+      expect(s.scope, Scope.project(b.id));
+      expect(s.currentKey, '111/t2');
+      expect(card('session', 't2'), findsOneWidget);
+      // B's outside: t1 and t3; folded again after the switch.
+      expect(find.text('其他 2'), findsOneWidget);
+      expect(card('other', 't1'), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('全部 lists everything as before, with no 其他', (tester) async {
+      await scoped(tester);
+      expect(s.scope, const Scope.all());
+      expect(find.byKey(const Key('other-fold')), findsNothing);
+      expect(find.byType(SessionBlock), findsNWidgets(4));
+      await done(tester);
+    });
+
+    testWidgets('a scope switch folds 其他 again', (tester) async {
+      final (a, b) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(card('other', 't3'), findsOneWidget);
+      s.switchProject(b.id);
+      await tester.pump();
+      s.switchProject(a.id);
+      await tester.pump();
+      expect(find.text('其他 2'), findsOneWidget);
+      expect(card('other', 't3'), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('something waiting outside puts a dot on 其他', (tester) async {
+      final (a, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      expect(find.byKey(const Key('other-fold-dot')), findsNothing);
+      s.hub!.termLists['111'] = TermList('111', terms: [
+        TermRow('t2', 't2', 'claude', null, 1, 0, 0, false, false, ps: const TermPs('blocked', seq: 1)),
+      ]);
+      s.hub!.notifyListeners();
+      await tester.pump();
+      expect(find.byKey(const Key('other-fold-dot')), findsOneWidget);
+      await done(tester);
+    });
+
+    testWidgets('自由区 shows t3; the project members fold into 其他', (tester) async {
+      await scoped(tester);
+      s.switchFreeZone();
+      await tester.pump();
+      expect(card('session', 't3'), findsOneWidget);
+      expect(card('session', 't1'), findsNothing);
+      expect(find.text('其他 3'), findsOneWidget);
+      await done(tester);
+    });
   });
 }

@@ -349,9 +349,13 @@ class SessionBlock extends StatelessWidget {
     this.showDevice = false,
     this.grow = false,
     this.middle,
+    this.outside = false,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// A card in 「其他」: a tap first takes the scope to where its session belongs (scope spec §4.3).
+  final bool outside;
 
   /// Between the text and the verb ([SessionCard.middle]): the 桌面 card's 不锁屏.
   final Widget? middle;
@@ -440,7 +444,10 @@ class SessionBlock extends StatelessWidget {
     final askPassword = rec == null ? null : enterPasswordFor(context, state, rec);
     void onTap() {
       if (standby != null) {
+        if (outside) state.enterScopeOf(entry.key);
         state.openStandby(entry);
+      } else if (outside) {
+        state.openOutside(entry.key);
       } else {
         state.select(entry.key);
       }

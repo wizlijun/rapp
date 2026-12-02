@@ -28,9 +28,13 @@ String layoutSecondLine(MainState state, Layout l) {
 }
 
 class LayoutCard extends StatelessWidget {
-  const LayoutCard({super.key, required this.state, required this.layout, required this.index, this.onTap});
+  const LayoutCard(
+      {super.key, required this.state, required this.layout, required this.index, this.onTap, this.outside = false});
   final MainState state;
   final Layout layout;
+
+  /// A card in 「其他」: a tap first takes the scope to the layout's first project (scope spec §4.3).
+  final bool outside;
 
   /// Its place in the list, for the rule-made title.
   final int index;
@@ -87,7 +91,7 @@ class LayoutCard extends StatelessWidget {
       note: layout.note,
       selected: state.loadedLayout?.id == layout.id,
       onTap: () {
-        state.loadLayout(layout.id);
+        outside ? state.openLayoutOutside(layout.id) : state.loadLayout(layout.id);
         onTap?.call();
       },
       // Right-click and long-press open the same menu as ⋯.

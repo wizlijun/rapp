@@ -2023,8 +2023,24 @@ class MainState extends ChangeNotifier {
 
   // ---- sessions ----
   /// What every session list shows: the open sessions, then the labelled ones that are not open ([standbyEntries]),
-  /// each at the end of its group.
-  List<SessionGroup> get groups => standLast(groupSessions(listed, grouping, projects: projects, first: currentProject));
+  /// each at the end of its group. Only those in the [scope] (scope spec §4.2); in project P only P's group, so a
+  /// member P shares is not listed again under its other projects. In 全部 every one, as before.
+  List<SessionGroup> get groups {
+    final s = scope;
+    final p = s.projectId == null ? null : _project(s.projectId!);
+    final inside = s.filters ? [for (final e in listed) if (_sessionInScope(e.key)) e] : listed;
+    return standLast(groupSessions(inside, grouping, projects: p == null ? projects : [p], first: currentProject));
+  }
+
+  /// [listed] outside the [scope], in its order: what 「其他」 holds. Empty in 全部.
+  List<SessionEntry> get outsideEntries =>
+      scope.filters ? [for (final e in listed) if (!_sessionInScope(e.key)) e] : const [];
+
+  bool _sessionInScope(String key) => inScope(scope, tagsOfSession(key), projects);
+
+  /// Splits session-keyed [items] by the [scope], keeping order; in 全部 all are inside.
+  ({List<T> inside, List<T> outside}) splitByScope<T>(Iterable<T> items, String Function(T) keyOf) =>
+      splitScope(items, scope, projects, (x) => tagsOfSession(keyOf(x)));
 
   /// The open sessions, then [standbyEntries]: what the overview's columns and the top bar's list show.
   List<SessionEntry> get listed => [..._entries, ...standbyEntries];
@@ -5909,6 +5925,27 @@ class MainState extends ChangeNotifier {
   /// The layouts in the user's order (§6.10); any the order misses go last.
   List<Layout> get layoutsInOrder => _layout.ordered;
 
+  /// [layoutsInOrder] tagged into the [scope] (scope spec §3.2: a layout's tags are its [Layout.projects]).
+  List<Layout> get scopedLayouts => [for (final l in layoutsInOrder) if (inScope(scope, l.projects, projects)) l];
+
+  /// [layoutsInOrder] outside the [scope]: what 「其他」 holds with the sessions. Empty in 全部.
+  List<Layout> get outsideLayouts => [for (final l in layoutsInOrder) if (!inScope(scope, l.projects, projects)) l];
+
+  /// Layout [id] from 「其他」: the scope goes to its first project (none: 自由区), then it loads.
+  void openLayoutOutside(String id) {
+    final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
+    if (l == null) return;
+    if (!inScope(scope, l.projects, projects)) {
+      final to = scopeFor(l.projects, projects);
+      if (to.kind == ScopeKind.project) {
+        switchProject(to.projectId!);
+      } else {
+        switchFreeZone();
+      }
+    }
+    loadLayout(id);
+  }
+
   /// The rule-made title (D22) of [l], the [index]-th layout in the order.
   String layoutAutoName(Layout l, int index) =>
       autoName(l, dirOf: (r) => projectsOf(r.key).firstOrNull?.name ?? '', index: index);
@@ -6134,6 +6171,21 @@ class MainState extends ChangeNotifier {
   void openOutside(String key) {
     _enterScopeOf(tagsOfSession(key), key);
     select(key);
+  }
+
+  /// Takes the scope to where [key]'s session belongs, opening nothing: before a card from 「其他」 that is not
+  /// open (a standing one, a favourite) opens. Nothing when it is in the scope already.
+  void enterScopeOf(String key) => _enterScopeOf(tagsOfSession(key), key);
+
+  /// Some session, terminal or app row of [outsideNeeds] is one of [keys]' sessions.
+  bool waitingOutside(Iterable<String> keys) {
+    final ks = keys.toSet();
+    if (ks.isEmpty) return false;
+    return outsideNeeds.any((n) => switch (n.kind) {
+          NeedKind.session || NeedKind.app => ks.contains(n.target),
+          NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
+          NeedKind.device || NeedKind.resource => false,
+        });
   }
 
   /// Takes the scope to where [tags] belong unless they are in it; a project stops on [key] there.

@@ -1,13 +1,16 @@
-// Sessions tab of the side panel: grouping switch and the session cards the overview uses.
+// Sessions tab of the side panel: grouping switch and the session cards the overview uses. In a project or 自由区 only
+// what is in the scope is listed; the rest (sessions, 别处开着, 常用) folds into one 「其他 N」 at the bottom.
 import 'package:flutter/material.dart';
 
 import 'main_state.dart';
+import 'other_fold.dart';
 import 'session_block.dart';
 import 'session_model.dart';
 import 'session_row.dart' show SessionGroupTitle;
 import 'tab_chip.dart';
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'tokens.dart';
+import 'workspace_store.dart' show AppRef;
 
 class SessionsTab extends StatelessWidget {
   const SessionsTab({super.key, required this.state});
@@ -20,8 +23,13 @@ class SessionsTab extends StatelessWidget {
       listenable: state,
       builder: (context, _) {
         final groups = state.groups;
-        final idle = state.idleFavorites;
-        final elsewhere = state.elsewhereEntries;
+        final outside = state.outsideEntries;
+        final elsewhere = state.splitByScope(state.elsewhereEntries, (e) => e.key);
+        final idle = state.splitByScope(state.idleFavorites, (f) => f.key);
+        final others = outside.length + elsewhere.outside.length + idle.outside.length;
+        final waiting = others > 0 &&
+            state.waitingOutside([for (final e in outside) e.key, for (final e in elsewhere.outside) e.key]);
+        final outsideGroups = standLast(groupSessions(outside, state.grouping, projects: state.projects));
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -47,7 +55,7 @@ class SessionsTab extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
                 children: [
-                  if (groups.isEmpty)
+                  if (groups.isEmpty && outside.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(2),
                       child: Text(
@@ -55,48 +63,19 @@ class SessionsTab extends StatelessWidget {
                         style: TextStyle(color: t.muted),
                       ),
                     ),
-                  for (final g in groups) ...[
-                    g.projectId == null
-                        ? SessionGroupTitle(g.title)
-                        : SessionGroupTitle(g.title, key: Key('group-${g.projectId}'), onTap: () => state.switchProject(g.projectId!)),
-                    for (final e in g.entries)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: SessionBlock(
-                          state: state,
-                          entry: e,
-                          keyPrefix: 'session',
-                          showDevice: state.grouping != Grouping.device,
-                        ),
-                      ),
-                  ],
-                  if (elsewhere.isNotEmpty) ...[
-                    const SessionGroupTitle('别处开着', key: Key('group-elsewhere')),
-                    for (final e in elsewhere)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: SessionBlock(state: state, entry: e, keyPrefix: 'elsewhere'),
-                      ),
-                  ],
-                  if (idle.isNotEmpty) ...[
-                    const SessionGroupTitle('常用', key: Key('group-favorites')),
-                    for (final f in idle)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: FavoriteBlock(
-                          favorite: f,
-                          label: state.labelOf(f),
-                          verb: state.favoriteVerb(f),
-                          keyPrefix: 'favorite',
-                          device: state.deviceName(f.device),
-                          onTap: state.hubUsable
-                              ? () => state.favoriteVerb(f) == '恢复'
-                                  ? showTermRestore(context, state, f.device)
-                                  : state.openFavorite(f)
-                              : null,
-                        ),
-                      ),
-                  ],
+                  ..._groups(groups, 'session'),
+                  ..._elsewhere(elsewhere.inside, ''),
+                  ..._favorites(context, idle.inside, ''),
+                  OtherFold(
+                    count: others,
+                    waiting: waiting,
+                    resetToken: state.scopeEpoch,
+                    children: [
+                      ..._groups(outsideGroups, 'other', outside: true),
+                      ..._elsewhere(elsewhere.outside, 'other-', outside: true),
+                      ..._favorites(context, idle.outside, 'other-', outside: true),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -105,4 +84,64 @@ class SessionsTab extends StatelessWidget {
       },
     );
   }
+
+  /// The session groups, each card keyed `<prefix>-<key>`; [outside] cards take the scope with them.
+  List<Widget> _groups(List<SessionGroup> groups, String prefix, {bool outside = false}) => [
+        for (final g in groups) ...[
+          g.projectId == null
+              ? SessionGroupTitle(g.title)
+              : SessionGroupTitle(g.title,
+                  key: Key('${outside ? 'other-' : ''}group-${g.projectId}'),
+                  onTap: () => state.switchProject(g.projectId!)),
+          for (final e in g.entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: SessionBlock(
+                state: state,
+                entry: e,
+                keyPrefix: prefix,
+                showDevice: state.grouping != Grouping.device,
+                outside: outside,
+              ),
+            ),
+        ],
+      ];
+
+  /// 别处开着, under its title; keys start with [prefix].
+  List<Widget> _elsewhere(List<SessionEntry> entries, String prefix, {bool outside = false}) => [
+        if (entries.isNotEmpty) ...[
+          SessionGroupTitle('别处开着', key: Key('${prefix}group-elsewhere')),
+          for (final e in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: SessionBlock(state: state, entry: e, keyPrefix: '${prefix}elsewhere', outside: outside),
+            ),
+        ],
+      ];
+
+  /// 常用, under its title; keys start with [prefix]. An [outside] one takes the scope to its session's first.
+  List<Widget> _favorites(BuildContext context, List<AppRef> favorites, String prefix, {bool outside = false}) => [
+        if (favorites.isNotEmpty) ...[
+          SessionGroupTitle('常用', key: Key('${prefix}group-favorites')),
+          for (final f in favorites)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: FavoriteBlock(
+                favorite: f,
+                label: state.labelOf(f),
+                verb: state.favoriteVerb(f),
+                keyPrefix: '${prefix}favorite',
+                device: state.deviceName(f.device),
+                onTap: state.hubUsable
+                    ? () {
+                        if (outside) state.enterScopeOf(f.key);
+                        state.favoriteVerb(f) == '恢复'
+                            ? showTermRestore(context, state, f.device)
+                            : state.openFavorite(f);
+                      }
+                    : null,
+              ),
+            ),
+        ],
+      ];
 }
