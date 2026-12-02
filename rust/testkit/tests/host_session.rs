@@ -182,6 +182,40 @@ fn second_hello_takes_over() {
 }
 
 #[test]
+fn a_probe_never_takes_over() {
+    let (_platform, host) = serve();
+    let first = ready(&host, 0);
+    let mut probe = Controller::connect(host.port());
+    host.command(&probe.probe_line());
+    // The command is read on the worker's stdin thread; give it time to land before the hello.
+    std::thread::sleep(Duration::from_millis(100));
+    probe.hello(TOKEN, FAKE_APP, "probe", 0, 1);
+    probe.wait_for(|m| is_error(m, "busy"));
+    let rejected = host.wait_event("rejected");
+    assert_eq!(rejected["reason"], "busy");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!first.is_closed(), "the probe took the running session over");
+    // The mark is used up: the same port is a plain session next time.
+    let _next = ready(&host, 0);
+}
+
+#[test]
+fn a_probe_opens_quietly_and_a_plain_hello_takes_it_over() {
+    let (platform, host) = serve();
+    let mut probe = Controller::connect(host.port());
+    host.command(&probe.probe_line());
+    std::thread::sleep(Duration::from_millis(100));
+    probe.hello(TOKEN, FAKE_APP, "probe", 0, 1);
+    probe.wait_for(|m| matches!(m, Incoming::Ready(..)));
+    assert!(platform.log().iter().any(|l| l == "open quietly"), "{:?}", platform.log());
+    // Anyone who really opens the app takes it from the probe.
+    let mut second = Controller::connect(host.port());
+    second.hello(TOKEN, FAKE_APP, "iPad", 0, 15);
+    probe.wait_for(|m| matches!(m, Incoming::Error(e) if e.starts_with("taken over")));
+    second.wait_for(|m| matches!(m, Incoming::Ready(..)));
+}
+
+#[test]
 fn kick_ends_the_session() {
     let (_platform, host) = serve();
     let mut c = ready(&host, 0);

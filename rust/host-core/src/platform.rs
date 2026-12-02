@@ -98,6 +98,13 @@ pub trait Platform: Send + Sync {
     /// locked: the session then announces the main display.
     fn locked_app_windows(&self, app: &str) -> Option<Vec<Rect>>;
     fn open(&self, target: &Target) -> Result<Parts, OpenError>;
+    /// A probe's open (peek spec, `WindowCapture.find(quiet:)`): an app that is not running or shows no window
+    /// fails, and nothing on A is launched, raised or asked to reopen. A platform that cannot open that way
+    /// refuses, so a probe never disturbs A.
+    fn open_quiet(&self, target: &Target) -> Result<Parts, OpenError> {
+        let _ = target;
+        Err(OpenError::Other("quiet open unsupported".to_string()))
+    }
 }
 
 /// One session's handles on the platform.

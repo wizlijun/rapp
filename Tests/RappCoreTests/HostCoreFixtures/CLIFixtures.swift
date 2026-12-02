@@ -240,6 +240,7 @@ final class CLIFixtures: XCTestCase {
         case .focus: return ["cmd": "focus"]
         case let .peer(port, name): return ["cmd": "peer", "port": Int(port), "name": name]
         case let .yield(by): return ["cmd": "yield", "by": by]
+        case let .probe(port): return ["cmd": "probe", "port": Int(port)]
         }
     }
 
@@ -259,6 +260,9 @@ final class CLIFixtures: XCTestCase {
             #"{"cmd":"peer","port":65535,"name":3}"#, #"{"cmd":"yield","by":""}"#, #"{"cmd":"yield","by":null}"#,
             #"{"cmd":"quit""#, "   ", "\t", "{}", #"{"CMD":"quit"}"#, #"{"cmd":"Quit"}"#, #"{"cmd":"quit"} x"#,
             "null", "3", #""quit""#, #"{"cmd":"kick"}"# + "\n", #"{"cmd":"yield","by":"aé\n"}"#,
+            // probe (peek spec): a port only.
+            #"{"cmd":"probe","port":50123}"#, #"{"cmd":"probe"}"#, #"{"cmd":"probe","port":70000}"#,
+            #"{"cmd":"probe","port":"50123"}"#, #"{"cmd":"probe","port":1.5}"#,
         ]
         var cases: [[String: Any]] = []
         for (i, line) in lines.enumerated() {

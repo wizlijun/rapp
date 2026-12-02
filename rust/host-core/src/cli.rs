@@ -466,6 +466,9 @@ pub enum WorkerCommand {
     Focus,
     Peer { port: u16, name: String },
     Yield { by: String },
+    /// rapp-service's connection from local port `port` is a probe (peek spec): it opens quietly and never takes
+    /// over (`WorkerCLI.swift` `.probe`).
+    Probe { port: u16 },
 }
 
 /// Swift's `object["port"] as? Int` on a JSONSerialization value: any JSON number that is a
@@ -509,6 +512,10 @@ pub fn parse_worker_command(line: &str) -> Option<WorkerCommand> {
         "yield" => {
             let by = object.get("by")?.as_str()?;
             Some(WorkerCommand::Yield { by: by.to_string() })
+        }
+        "probe" => {
+            let port = swift_as_int(object.get("port")?)?;
+            Some(WorkerCommand::Probe { port: u16::try_from(port).ok()? })
         }
         _ => None,
     }

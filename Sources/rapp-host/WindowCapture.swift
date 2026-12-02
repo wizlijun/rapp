@@ -47,19 +47,21 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Finds the app's largest normal on-screen window. Launches the app if it
     /// is not running; if it runs but shows no window (closed windows are often
     /// only hidden), asks it once to reopen. Gives up after 10 seconds in all,
-    /// including any ScreenCaptureKit call that never returns.
-    static func find(bundleID: String) async throws -> FoundApp {
+    /// including any ScreenCaptureKit call that never returns. `quiet` (a probe) leaves A as it is: an app that
+    /// is not running or shows no window fails, and nothing is raised; it gives up after 2 seconds.
+    static func find(bundleID: String, quiet: Bool = false) async throws -> FoundApp {
         var running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
         if running == nil {
+            if quiet { throw HostError("\(bundleID) is not running") }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
                 throw HostError("no app with bundle id \(bundleID) is installed")
             }
             running = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
         guard let app = running else { throw HostError("could not start \(bundleID)") }
-        app.activate()
+        if !quiet { app.activate() }
 
-        let deadline = Date().addingTimeInterval(10)
+        let deadline = Date().addingTimeInterval(quiet ? 2 : 10)
         var askedToReopen = false
         repeat {
             let content: SCShareableContent
@@ -81,7 +83,7 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 else { throw HostError("macOS reports no display") }
                 return FoundApp(app: app, scApp: scApp, window: best, display: display)
             }
-            if !askedToReopen, let url = app.bundleURL {
+            if !quiet, !askedToReopen, let url = app.bundleURL {
                 askedToReopen = true
                 // Same as `open -b <bundle-id>`: a running app gets a reopen event.
                 let cfg = NSWorkspace.OpenConfiguration()

@@ -343,5 +343,48 @@
       "by" : "aé\n",
       "cmd" : "yield"
     }
+  },
+  {
+    "in" : {
+      "fn" : "command",
+      "line" : "{\"cmd\":\"probe\",\"port\":50123}"
+    },
+    "name" : "command 38",
+    "out" : {
+      "cmd" : "probe",
+      "port" : 50123
+    }
+  },
+  {
+    "in" : {
+      "fn" : "command",
+      "line" : "{\"cmd\":\"probe\"}"
+    },
+    "name" : "command 39",
+    "out" : null
+  },
+  {
+    "in" : {
+      "fn" : "command",
+      "line" : "{\"cmd\":\"probe\",\"port\":70000}"
+    },
+    "name" : "command 40",
+    "out" : null
+  },
+  {
+    "in" : {
+      "fn" : "command",
+      "line" : "{\"cmd\":\"probe\",\"port\":\"50123\"}"
+    },
+    "name" : "command 41",
+    "out" : null
+  },
+  {
+    "in" : {
+      "fn" : "command",
+      "line" : "{\"cmd\":\"probe\",\"port\":1.5}"
+    },
+    "name" : "command 42",
+    "out" : null
   }
 ]

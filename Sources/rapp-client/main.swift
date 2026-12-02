@@ -284,7 +284,7 @@ case let .connect(address, json):
             switch command {
             case .quit: DispatchQueue.main.async { output.finish(ExitCode.ok, "quit") }
             case .focus: DispatchQueue.main.async { delegate.raiseWindows() }
-            case .kick, .peer, .yield: break
+            case .kick, .peer, .yield, .probe: break
             }
         }, onEOF: { DispatchQueue.main.async { output.finish(ExitCode.ok, "stdin closed") } })
     }

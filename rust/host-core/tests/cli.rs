@@ -282,6 +282,7 @@ enum JWorkerCommand {
     Focus,
     Peer { port: u16, name: String },
     Yield { by: String },
+    Probe { port: u16 },
 }
 
 fn jworker(c: &WorkerCommand) -> JWorkerCommand {
@@ -291,6 +292,7 @@ fn jworker(c: &WorkerCommand) -> JWorkerCommand {
         WorkerCommand::Focus => JWorkerCommand::Focus,
         WorkerCommand::Peer { port, name } => JWorkerCommand::Peer { port: *port, name: name.clone() },
         WorkerCommand::Yield { by } => JWorkerCommand::Yield { by: by.clone() },
+        WorkerCommand::Probe { port } => JWorkerCommand::Probe { port: *port },
     }
 }
 

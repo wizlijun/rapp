@@ -82,6 +82,8 @@ pub struct Session {
     pub(crate) tx: Sender<Event>,
     pub(crate) peer: Option<SocketAddr>,
     pub(crate) peer_name: Option<String>,
+    /// A probe's session (stdin `probe`): the app opens with `Platform::open_quiet`.
+    pub(crate) quiet: bool,
     /// Shared with the server: whether a valid hello opened this session.
     started_flag: Arc<AtomicBool>,
     /// Cleared at the end: background threads (reader, window poll, capture) stop.
@@ -189,6 +191,7 @@ impl Session {
         stream: TcpStream,
         peer: Option<SocketAddr>,
         peer_name: Option<String>,
+        quiet: bool,
         first: Message,
         parser: MessageParser,
     ) -> SessionHandle {
@@ -208,6 +211,7 @@ impl Session {
             tx: tx.clone(),
             peer,
             peer_name,
+            quiet,
             started_flag: started,
             alive: alive.clone(),
             greeted: false,
@@ -636,8 +640,10 @@ impl Session {
         let platform = self.inner.platform.clone();
         let tx = self.tx.clone();
         let alive = self.alive.clone();
+        let quiet = self.quiet;
         std::thread::spawn(move || {
-            let opened = platform.open(&Target::App(app));
+            let target = Target::App(app);
+            let opened = if quiet { platform.open_quiet(&target) } else { platform.open(&target) };
             if alive.load(Ordering::SeqCst) {
                 Session::post(&tx, Box::new(move |s: &mut Session| s.app_opened(opened)));
             }

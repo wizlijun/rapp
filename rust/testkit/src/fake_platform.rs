@@ -595,6 +595,18 @@ impl Platform for FakePlatform {
         s.locked_windows.clone()
     }
 
+    /// Logs `open quietly`, then: an app that is not running fails, else as `open`.
+    fn open_quiet(&self, target: &Target) -> Result<Parts, OpenError> {
+        {
+            let mut s = self.st();
+            s.log.push("open quietly".to_string());
+            if matches!(target, Target::App(_)) && !s.alive {
+                return Err(OpenError::Other(format!("{FAKE_APP} is not running")));
+            }
+        }
+        self.open(target)
+    }
+
     fn open(&self, target: &Target) -> Result<Parts, OpenError> {
         let mut s = self.st();
         match target {
