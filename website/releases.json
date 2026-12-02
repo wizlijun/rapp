@@ -2,6 +2,78 @@
   {
     "assets": [
       {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.118-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64-setup.exe",
+        "name": "rapp-0.15.118-windows-x64-setup.exe",
+        "size": 23220180
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64.zip",
+        "name": "rapp-0.15.118-windows-x64.zip",
+        "size": 32632972
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.118",
+    "prerelease": false,
+    "published_at": "2026-12-02T15:29:04Z",
+    "tag_name": "v0.15.118"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.117-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64-setup.exe",
+        "name": "rapp-0.15.117-windows-x64-setup.exe",
+        "size": 23228698
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64.zip",
+        "name": "rapp-0.15.117-windows-x64.zip",
+        "size": 32640649
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.117",
+    "prerelease": false,
+    "published_at": "2026-12-02T15:02:34Z",
+    "tag_name": "v0.15.117"
+  },
+  {
+    "assets": [
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.116-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64-setup.exe",
+        "name": "rapp-0.15.116-windows-x64-setup.exe",
+        "size": 23221055
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64.zip",
+        "name": "rapp-0.15.116-windows-x64.zip",
+        "size": 32631111
+      }
+    ],
+    "draft": false,
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.116",
+    "prerelease": false,
+    "published_at": "2026-12-02T14:29:35Z",
+    "tag_name": "v0.15.116"
+  },
+  {
+    "assets": [
+      {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/latest.json",
         "name": "latest.json",
         "size": 1471
@@ -40,6 +112,21 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-omarchy-x86_64.tar.gz",
         "name": "rapp-0.15.115-omarchy-x86_64.tar.gz",
         "size": 30086846
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64-SHA256SUMS",
+        "name": "rapp-0.15.115-windows-x64-SHA256SUMS",
+        "size": 198
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64-setup.exe",
+        "name": "rapp-0.15.115-windows-x64-setup.exe",
+        "size": 23222532
+      },
+      {
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64.zip",
+        "name": "rapp-0.15.115-windows-x64.zip",
+        "size": 32626686
       },
       {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-omarchy-0.15.115-1-x86_64.pkg.tar.zst",
@@ -1269,7 +1356,7 @@
       {
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json",
         "name": "latest.json",
-        "size": 916
+        "size": 456
       }
     ],
     "draft": false,
