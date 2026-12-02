@@ -137,6 +137,7 @@ impl Audit {
 
     fn append(dir: &Path, day: &str, text: &str, create: bool) -> std::io::Result<()> {
         if create {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             builder.mode(0o700);
