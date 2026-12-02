@@ -64,6 +64,20 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     private var cur: Press? = null
     private var gen = 0
 
+    /**
+     * The microphone (voice ready design §6): opened by a press, kept on [WARM_MS] after the press no longer takes its
+     * audio so that the next press records at once, then closed ([cool]); closed at once by [interrupt]. Main thread.
+     */
+    private var mic: WxRecorder? = null
+
+    /** Guards [sink] and [pre], which the `rapp-mic` thread reads for every frame. */
+    private val route = Any()
+
+    /** The press the microphone's frames go to; null between presses, when they go to [pre]. */
+    private var sink: Press? = null
+    private val pre = PreRoll(PRE_MS * WxRecorder.RATE / 1000)
+    private val cool = Runnable { closeMic("unused for ${WARM_MS / 1000} s") }
+
     init {
         channel.setMethodCallHandler(::handle)
     }
@@ -270,7 +284,6 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
      */
     private class Press(val gen: Int, val result: MethodChannel.Result) {
         var h = 0L
-        var rec: WxRecorder? = null
         var answered = false
         var ok = false
         var ended = false
@@ -293,10 +306,50 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         p.result.success(s)
     }
 
-    private fun stopRecorder(p: Press) {
-        val r = p.rec ?: return
-        p.rec = null
-        try { r.stop() } catch (e: Exception) { log("recorder stop threw ${e.javaClass.simpleName}") }
+    /** The `rapp-mic` thread's frame: to the press taking the audio, else kept for the next one. */
+    private fun onPcm(pcm: FloatArray, n: Int) = synchronized(route) {
+        val p = sink
+        if (p == null) pre.add(pcm, n) else push(p, pcm, minOf(n, pcm.size))
+    }
+
+    private fun push(p: Press, pcm: FloatArray, n: Int) {
+        p.samples.addAndGet(n.toLong())
+        synchronized(p) { if (p.h != 0L) WxNative.push(p.h, pcm, n) }
+    }
+
+    /** Levels only while a press takes the audio: Dart's 正在听… and bars follow them. */
+    private fun onLevel(v: Float) {
+        val p = synchronized(route) { sink } ?: return
+        main.post { emit(p, "level", mapOf("value" to v.toDouble())) }
+    }
+
+    /** [p] takes the microphone's audio: first what was kept from before, then every frame, nothing lost. Milliseconds kept. */
+    private fun attach(p: Press): Int = synchronized(route) {
+        val kept = pre.drain()
+        for (f in kept) push(p, f, f.size)
+        sink = p
+        kept.sumOf { it.size } * 1000 / WxRecorder.RATE
+    }
+
+    /** [p] takes no more audio: the microphone stays on [WARM_MS] for the next press. Only the first call counts. */
+    private fun park(p: Press) {
+        val was = synchronized(route) { (sink === p).also { if (it) sink = null } }
+        if (!was) return
+        main.removeCallbacks(cool)
+        main.postDelayed(cool, WARM_MS)
+    }
+
+    /** The microphone off now, keeping nothing. A press still taking its audio gets no more. */
+    private fun closeMic(why: String) {
+        main.removeCallbacks(cool)
+        val m = mic ?: return
+        mic = null
+        synchronized(route) {
+            sink = null
+            pre.clear()
+        }
+        try { m.stop() } catch (e: Exception) { log("recorder stop threw ${e.javaClass.simpleName}") }
+        log("microphone off: $why")
     }
 
     /** Releases the handle, once per press. Events may still come from the worker; [live] drops them. */
@@ -310,7 +363,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         if (p.ended) return
         p.ended = true
         p.graceTask?.let { main.removeCallbacks(it) }
-        stopRecorder(p)
+        park(p)
         free(p)
         if (cur === p) cur = null
         log("end: $why")
@@ -402,20 +455,22 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
             return
         }
         p.h = h
-        try {
-            p.rec = WxRecorder(
-                onPcm = { pcm, n ->
-                    p.samples.addAndGet(n.toLong())
-                    synchronized(p) { if (p.h != 0L) WxNative.push(p.h, pcm, minOf(n, pcm.size)) }
-                },
-                onLevel = { v -> main.post { emit(p, "level", mapOf("value" to v.toDouble())) } },
-            )
-        } catch (e: Exception) {
-            log("start: recorder failed: ${e.message}")
-            reply(p, "unavailable")
-            endPress(p, "recorder failed")
-            return
+        main.removeCallbacks(cool)
+        val warm = mic?.alive == true
+        if (!warm) {
+            // Off, or failed under us: open it afresh. Until the press attaches, its frames are kept, not lost.
+            if (mic != null) closeMic("stopped reading")
+            try {
+                mic = WxRecorder(onPcm = ::onPcm, onLevel = ::onLevel)
+            } catch (e: Exception) {
+                log("start: recorder failed: ${e.message}")
+                reply(p, "unavailable")
+                endPress(p, "recorder failed")
+                return
+            }
         }
+        val ms = attach(p)
+        if (warm) log("start: microphone already on, ${ms}ms from before the press")
         reply(p, "ok")
     }
 
@@ -459,7 +514,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         if (p.stopped) return
         p.stopped = true
         p.stoppedAt = SystemClock.uptimeMillis()
-        stopRecorder(p)
+        park(p)
         synchronized(p) { if (p.h != 0L) WxNative.finish(p.h) }
         val t = Runnable {
             if (!live(p)) return@Runnable
@@ -476,17 +531,22 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         endPress(p, "cancel")
     }
 
-    /** As SpeechHost.interrupt: a live recording ends with `interrupted`; a stopped one keeps waiting for its text. */
+    /**
+     * As SpeechHost.interrupt: a live recording ends with `interrupted`; a stopped one keeps waiting for its text.
+     * Either way the microphone goes off now: it is never on while the app is not in front.
+     */
     override fun interrupt() {
-        val p = cur ?: return
-        if (p.stopped) return
-        if (p.ok) {
-            emit(p, "error", mapOf("code" to "interrupted"))
-            endPress(p, "interrupted (activity paused)")
-        } else {
-            reply(p, "cancelled")
-            endPress(p, "interrupted before ok")
+        val p = cur
+        if (p != null && !p.stopped) {
+            if (p.ok) {
+                emit(p, "error", mapOf("code" to "interrupted"))
+                endPress(p, "interrupted (activity paused)")
+            } else {
+                reply(p, "cancelled")
+                endPress(p, "interrupted before ok")
+            }
         }
+        closeMic("activity paused")
     }
 
     companion object {
@@ -496,6 +556,10 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         /** unpack's work dir next to [DIR] (rust/speech-wx pack.rs: `dir.with_extension("tmp")`). */
         const val TMP = "wx-asr.tmp"
         const val FINAL_GRACE_MS = 5_000L
+
+        /** How long the microphone stays on after a press, and how much from before a press the next one gets (design §6). */
+        const val WARM_MS = 10_000L
+        const val PRE_MS = 300
         const val FINAL_WAIT_MS = 5100
         const val DENIED = "需要麦克风权限"
         const val NO_DOTPROD = "这台手机跑不了离线语音模型"
