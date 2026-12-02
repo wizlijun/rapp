@@ -174,8 +174,12 @@ cards matching session cards in the session dropdown, global settings
 on-demand `下载`/`重试`, and live download progress via `LinuxSpeechChannel`),
 hardened no-follow config reads (`read_nofollow`) and `rapp owner` CLI
 dispatch, cross-platform candidate-channel isolation (`rapp/linux_candidates`),
-one-click paste buttons in relay address/key dialogs, and remote macOS Ghostty
-/ Terminal consent hints share the macOS 0.15.104 layout and rules.
+one-click paste buttons in relay address/key dialogs, binary (1024-step)
+memory display in load bars, foldable remote overview columns with aligned
+headers and layout switching from overview, unified 9-digit device IDs with
+automatic collision rotation, runtime device rename synced through
+`rapp-center` `/devices/v1/…` (and `devices.json`), and remote macOS Ghostty
+/ Terminal consent hints share the macOS 0.15.109 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
