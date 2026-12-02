@@ -4195,11 +4195,32 @@ class MainState extends ChangeNotifier {
     return app == 'Terminal' ? '终端' : app;
   }
 
-  /// Whether the failed terminal open [e] is macOS asking on the host (the wait card keeps that up longer).
-  /// [e] is from this machine's service when the open or front ran here.
+  /// The host refused a new terminal because a system dialog is up on its screen (a permission prompt, a security
+  /// check): `a system dialog is up on that Mac (<owner>)[: <what it says>]`.
+  @visibleForTesting
+  static bool isDialogUp(String message) => message.startsWith(_dialogPrefix);
+
+  static const _dialogPrefix = 'a system dialog is up on that Mac';
+
+  /// The dialog of an [isDialogUp] message as the user is told it: 系统框「what it says」, or what kind of box it
+  /// is when its words could not be read.
+  static String _dialogWhat(String message) {
+    final m = RegExp(r'^a system dialog is up on that Mac \(([^)]*)\)(?:: (.*))?$', dotAll: true).firstMatch(message);
+    final text = m?.group(2)?.trim() ?? '';
+    if (text.isNotEmpty) return '系统框「$text」';
+    return switch (m?.group(1)) {
+      'universalAccessAuthWarn' => '辅助功能授权框',
+      'CoreServicesUIAgent' => '打开前的安全确认框',
+      'SecurityAgent' => '要输入密码的框',
+      _ => '一个系统提示框',
+    };
+  }
+
+  /// Whether the failed terminal open [e] is macOS asking on the host, or a system dialog up there (the wait card
+  /// keeps that up longer). [e] is from this machine's service when the open or front ran here.
   static bool consentError(Object e) => switch (e) {
-        HubException(:final message) => isConsentAsk(message),
-        ServiceException(:final message) => message == termFrontConsent || isConsentAsk(message),
+        HubException(:final message) => isConsentAsk(message) || isDialogUp(message),
+        ServiceException(:final message) => message == termFrontConsent || isConsentAsk(message) || isDialogUp(message),
         _ => false,
       };
 
@@ -4216,7 +4237,7 @@ class MainState extends ChangeNotifier {
   /// After a terminal open on [id] failed with [e]: when macOS is asking on that device, its desktop comes up so the
   /// prompt can be answered there — not for this machine (the prompt is on this screen) nor a device without one.
   void _showConsentPrompt(String id, Object e) {
-    if (e is! HubException || !isConsentAsk(e.message)) return;
+    if (e is! HubException || !(isConsentAsk(e.message) || isDialogUp(e.message))) return;
     if (id == localLoadId || !_hasGraphicalApps(id)) return;
     // The prompt comes up on whichever of its screens is active: one of them already on the stage stays there.
     final r = currentRecord;
@@ -4236,6 +4257,9 @@ class MainState extends ChangeNotifier {
   static String newTermWords(Object e) => switch (e) {
         StateError(:final message) => message,
         // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
+        // A system dialog on the host held the window up: what it says, so the user knows what to answer there.
+        HubException(:final message) when isDialogUp(message) =>
+          '被控 Mac 上弹出了${_dialogWhat(message)}，挡住了新建终端：请到那台 Mac 的桌面上处理，处理完再新建',
         HubException(:final message) when isConsentAsk(message) =>
           '被控 Mac 上弹出了授权框「“rApp”想要控制“${consentApp(message)}”」：请在那台 Mac 上点「允许」${_twoPrompts(message)}，点完再新建',
         // The host's tab script was cut off and no window came: most likely macOS asking for permission.
@@ -4263,6 +4287,8 @@ class MainState extends ChangeNotifier {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
           '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+        ServiceException(:final message) when isDialogUp(message) =>
+          '屏幕上弹出了${_dialogWhat(message)}，挡住了新建终端：处理完再试一次',
         ServiceException(:final message) when consentError(e) => localConsentWords(message),
         // The tab script was cut off: a prompt on this Mac most likely went unanswered (serve says "that Mac").
         ServiceException(:final message) when message.contains('allow rApp to control ') =>

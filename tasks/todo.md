@@ -2637,3 +2637,15 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 话筒没准备好时气泡写「准备中…」，收到音频才写「正在听…」并震动；没准备好就松手提示「等出现「正在听…」再说」
 - [x] 松手时还在说就多录 300 ms（按音量判断，日志 `tail 300ms`）；真机上看触发频率，太频繁就调判断比例
 - [x] 临时文字（前 5 秒）也从开口前开始解码、补底噪尾巴：开口前 400 ms 时预览字错率 63.7/77.4 → 33.0/50.0
+
+## ⌘T / 新建终端被系统弹框挡住（分支 `fix/term-system-dialog`，2026-12-02）
+
+用户：「cmd+T 新建终端时，还是有很多电脑弹警告，但是没有被抓住，导致无提示，等待窗口后依然无法创建」。本机 service.log 里 2026-12-01 17:34 那次就是：日志里 UserNotificationCenter 起了一个框（同时 tccd 说缺 apple-events entitlement 的 x86_64 包不弹自动化授权），rapp-term 只报「Terminal did not answer」。改法：rapp-term 新建前、跑开标签脚本时、等窗口时每 0.5 秒看一次屏幕上 UserNotificationCenter / universalAccessAuthWarn / CoreServicesUIAgent / SecurityAgent 的窗口（窗口表不要权限），有辅助功能权限时读出框里的字和按钮；有框就立刻报 `a system dialog is up on that Mac (<进程>): <原文>`，GUI 说「被控 Mac 上弹出了系统框「…」，挡住了新建终端」并切到它的桌面。.command 文件留着，框点掉后窗口照样能起来。
+
+- [x] `sysdialog` 单测 4 条；GUI 新增 2 条（先红后绿）；rapp-term 全量、workspace clippy、flutter analyze 通过；flutter 全量只剩 main 上就有的 Windows 那条和一条负载偶发（单跑通过）
+- [x] 本机冒烟：弹一个 UserNotificationCenter 的框，探针抓到 `(UserNotificationCenter)`（测试进程没有辅助功能权限，所以没读出字）
+- [ ] 1 正式包装上后，在被控 Mac 上让 rApp 的辅助功能开着，⌘T 碰到授权框：提示里带框里的原文和按钮名
+- [ ] 2 被控 Mac 上没开辅助功能：提示说「一个系统提示框」，照样切到桌面
+- [ ] 3 框点掉以后：刚才那个终端标签自己开出来（不用再按），或者再按一次能开
+- [ ] 4 被控 Mac 上开着一个不相干的系统框（比如别的 app 的警告）：新建会被挡并说出这个框；关掉后恢复
+- [ ] 5 本机给本机新建：只提示，不切桌面

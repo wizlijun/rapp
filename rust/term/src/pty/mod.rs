@@ -15,6 +15,7 @@ pub mod reply;
 pub mod resume;
 pub mod shell;
 pub mod sweep;
+pub mod sysdialog;
 pub mod title;
 pub mod view;
 pub mod wintitle;

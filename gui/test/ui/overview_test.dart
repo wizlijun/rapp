@@ -370,13 +370,13 @@ void main() {
     expect(MainState.newTermWords(HubException(asking)), contains('点「允许」'));
   });
 
-  Future<void> newTermAsked(WidgetTester tester, {Future<void> Function()? go}) async {
+  Future<void> newTermAsked(WidgetTester tester, {Future<void> Function()? go, String error = asking}) async {
     s.prefs.termOpen['m1'] = 'text';
     s.hub!.termLists['m1'] = TermList('m1', hosts: [TermHost(null, launchers: const ['Terminal'])]);
     final inner = t.onSend!;
     t.onSend = (m) {
       if (m['cmd'] == 'open_term') {
-        t.emit({'event': 'error', 'req': m['req'], 'error': asking});
+        t.emit({'event': 'error', 'req': m['req'], 'error': error});
       } else if (m['cmd'] == 'terms') {
         t.emit({'event': 'terms', 'req': m['req'], 'id': m['id'], 'terms': [], 'hosts': [{'host': null, 'launchers': ['Terminal']}]});
       } else {
@@ -411,6 +411,37 @@ void main() {
     expect(s.waits.outcome!.asks, isTrue);
     expect(s.waits.outcome!.text, startsWith('被控 Mac 上弹出了授权框'));
     expect(s.hint, contains('授权框'));
+    expect(s.hint, endsWith('已切到它的桌面'));
+    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['desktop:']);
+  });
+
+  const dialogUp = 'a system dialog is up on that Mac (UserNotificationCenter): “System Events”想要访问… 「不允许」「允许」';
+  const dialogBlank = 'a system dialog is up on that Mac (CoreServicesUIAgent)';
+
+  testWidgets('a system dialog on the host is named with what it says', (tester) async {
+    await boot(tester);
+    expect(MainState.isDialogUp(dialogUp), isTrue);
+    expect(MainState.isDialogUp(asking), isFalse);
+    final words = MainState.newTermWords(HubException(dialogUp));
+    expect(words, startsWith('被控 Mac 上弹出了系统框「“System Events”想要访问… 「不允许」「允许」」'));
+    expect(words, contains('到那台 Mac 的桌面上处理'));
+    expect(MainState.newTermWords(HubException(dialogBlank)), contains('打开前的安全确认框'));
+    expect(MainState.newTermWords(HubException('a system dialog is up on that Mac (UserNotificationCenter)')),
+        contains('一个系统提示框'));
+    final local = MainState.localTermWords(ServiceException(dialogUp));
+    expect(local, startsWith('屏幕上弹出了系统框「'));
+    expect(local, isNot(contains('被控 Mac')));
+    expect(MainState.consentError(HubException(dialogUp)), isTrue);
+    expect(MainState.consentError(ServiceException(dialogBlank)), isTrue);
+  });
+
+  testWidgets('new_term_into_a_system_dialog: ⌘T held up by a system dialog says what it is and shows the desktop',
+      (tester) async {
+    await boot(tester);
+    await newTermAsked(tester, go: () => s.newTermFrom('m1', 'last'), error: dialogUp);
+    expect(s.waits.outcome!.asks, isTrue);
+    expect(s.waits.outcome!.text, startsWith('被控 Mac 上弹出了系统框「'));
+    expect(s.hint, contains('“System Events”想要访问…'));
     expect(s.hint, endsWith('已切到它的桌面'));
     expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['desktop:']);
   });
