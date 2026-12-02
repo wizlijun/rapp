@@ -24,7 +24,7 @@ async fn health_is_v2_and_says_it_has_routes() {
 #[tokio::test]
 async fn routes_lists_the_builtins() {
     let addr = start(Config::default()).await;
-    assert_eq!(get(addr, "/v1/routes").await, (200, json!({"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1}]})));
+    assert_eq!(get(addr, "/v1/routes").await, (200, json!({"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1},{"name":"devices","kind":"builtin","v":1}]})));
     assert_eq!(request(addr, "POST", "/v1/routes", "").await.0, 405);
 }
 

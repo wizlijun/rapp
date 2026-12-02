@@ -1,7 +1,8 @@
-//! rapp-center (中心服务): one port for every builtin service; today the state queue and the shared
-//! quick-area settings (`prefs`). Listens on 127.0.0.1 only.
+//! rapp-center (中心服务): one port for every builtin service; today the state queue, the shared
+//! quick-area settings (`prefs`) and each device's name (`devices`). Listens on 127.0.0.1 only.
 
 mod builtin;
+pub mod devices;
 pub mod disk;
 mod entry;
 pub mod prefs;

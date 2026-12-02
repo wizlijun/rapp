@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
+import 'package:rapp/ui/lifecycle.dart' show disconnectWord;
 
 import 'fakes.dart';
 
@@ -28,6 +29,78 @@ void main() {
     setUp(() {
       t = FakeTransport();
       hub = HubClient(t);
+    });
+
+    test('id_taken calls onIdTaken with the id', () async {
+      final got = <String>[];
+      hub.onIdTaken = got.add;
+      t.emit({'event': 'id_taken', 'id': '123456789'});
+      await Future<void>.delayed(Duration.zero);
+      expect(got, ['123456789']);
+    });
+
+    test('setName sends set_name and waits for name_set', () async {
+      final f = hub.setName('客厅 iPad');
+      final cmd = t.sent.last;
+      expect(cmd, {'cmd': 'set_name', 'name': '客厅 iPad', 'req': anything});
+      t.emit({'event': 'name_set', 'req': cmd['req']});
+      await f;
+    });
+
+    test('setName throws the hub refusal', () async {
+      final f = hub.setName(' ');
+      t.emit({'event': 'error', 'error': 'bad name', 'req': t.sent.last['req']});
+      await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
+    });
+
+    test('restart moves to a new transport and drops the old one', () async {
+      final t2 = FakeTransport();
+      await hub.restart(() => t2);
+      expect(t.closed, isTrue);
+      expect(hub.alive, isTrue);
+      t.emit({'event': 'id_taken', 'id': '1'}); // the old one is not listened to
+      t2.emit({'event': 'hosts', 'hosts': [], 'me': 'fp'});
+      await Future<void>.delayed(Duration.zero);
+      expect(hub.meFp, 'fp');
+      hub.netChanged();
+      expect(t2.sent.last['cmd'], 'net_changed');
+    });
+
+    test('restart under the one hub slot: the old hub ends before the new one starts', () async {
+      final slot = FakeHubSlot();
+      final hub = HubClient(slot.start());
+      await hub.restart(slot.start);
+      expect(slot.started.length, 2);
+      expect(slot.started.first.closed, isTrue);
+      expect(hub.alive, isTrue);
+      expect(hub.lastError, isNull);
+      hub.netChanged();
+      expect(slot.started.last.sent.last['cmd'], 'net_changed');
+      expect(slot.started.first.sent, isEmpty);
+    });
+
+    test('a restart whose start fails leaves the hub down and says why', () async {
+      final slot = FakeHubSlot();
+      final hub = HubClient(slot.start());
+      var told = 0;
+      hub.addListener(() => told++);
+      final open = expectLater(hub.setName('客厅'), throwsA(isA<HubException>()), reason: 'the open request is let go');
+      slot.fail = HubException('hub 的参数不对');
+      await expectLater(hub.restart(slot.start), throwsA(isA<HubException>()));
+      await open;
+      expect(slot.started.single.closed, isTrue);
+      expect(hub.alive, isFalse);
+      expect(hub.lastError, isNotNull);
+      expect(disconnectWord(hub.lastError), 'rapp-hub 没能重启，重新打开 app 试试', reason: 'shown in the UI\'s words');
+      expect(told, greaterThan(0));
+      hub.netChanged(); // goes nowhere: neither to the closed hub nor as an error
+      expect(slot.started.single.sent.where((m) => m['cmd'] == 'net_changed'), isEmpty);
+      await expectLater(hub.setName('x'), throwsA(isA<HubException>()));
+      // A later restart that starts works.
+      slot.fail = null;
+      await hub.restart(slot.start);
+      expect(hub.alive, isTrue);
+      expect(hub.lastError, isNull);
     });
 
     test('open with embed sends the flag and keeps port and token', () async {

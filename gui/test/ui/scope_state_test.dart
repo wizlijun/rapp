@@ -1,0 +1,194 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart';
+import 'package:rapp/paths.dart';
+import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/workspace_store.dart';
+
+import '../fakes.dart';
+
+void main() {
+  late FakeTransport t;
+  late HubClient hub;
+  late Directory tmp;
+  final now = DateTime(2026, 12, 2, 9);
+
+  Future<void> pump() => Future<void>.delayed(Duration.zero);
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('scope_state_test');
+    t = FakeTransport();
+    hub = HubClient(t);
+    t.emit({
+      'event': 'hosts',
+      'hosts': [
+        {'id': '111', 'name': 'mini'},
+        {'id': '222', 'name': ''},
+      ],
+    });
+    await pump();
+  });
+
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  MainState make() {
+    final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
+    addTearDown(st.dispose);
+    return st;
+  }
+
+  Project project(MainState st, String name, List<String> bundles) {
+    final p = st.createProject(name)!;
+    for (final b in bundles) {
+      st.addMember(p.id, AppRef('111', b, b));
+    }
+    return p;
+  }
+
+  Future<void> open(List<String> bundles) async {
+    for (final (i, b) in bundles.indexed) {
+      t.emit({'event': 'opened', 'sid': i + 1, 'id': '111', 'app': b, 'path': 'lan'});
+    }
+    await pump();
+  }
+
+  /// A: t1, claude; B: t2, claude; t3 in no project. All four open.
+  Future<(MainState, Project, Project)> setup() async {
+    final st = make();
+    await open(['t1', 't2', 't3', 'claude']);
+    final a = project(st, 'A', ['t1', 'claude']);
+    final b = project(st, 'B', ['t2', 'claude']);
+    return (st, a, b);
+  }
+
+  void blockTerm(String id) {
+    hub.termLists['111'] = TermList('111', terms: [
+      TermRow(id, id, 'claude', null, 1, 0, 0, false, false, ps: const TermPs('blocked', seq: 1)),
+    ]);
+    hub.notifyListeners();
+  }
+
+  test('scope follows currentProject / freeZone; the epoch and the notifier move on a real change only', () async {
+    final (st, a, b) = await setup();
+    expect(st.scope, const Scope.all());
+    final seen = <Scope>[];
+    st.scopeChanges.addListener(() => seen.add(st.scopeChanges.value));
+    final e0 = st.scopeEpoch;
+    st.switchProject(a.id);
+    expect(st.scope, Scope.project(a.id));
+    expect(st.scopeEpoch, e0 + 1);
+    expect(st.scopeChanges.value, Scope.project(a.id));
+    st.switchProject(a.id);
+    expect(st.scopeEpoch, e0 + 1);
+    // A to B is one change, not two (no 全部 in between).
+    st.switchProject(b.id);
+    expect(st.scopeEpoch, e0 + 2);
+    expect(seen, [Scope.project(a.id), Scope.project(b.id)]);
+    st.switchFreeZone();
+    expect(st.scope, const Scope.freeZone());
+    expect(st.scopeEpoch, e0 + 3);
+    st.leaveProject();
+    expect(st.scope, const Scope.all());
+    expect(st.scopeEpoch, e0 + 4);
+    st.leaveProject();
+    expect(st.scopeEpoch, e0 + 4);
+    st.switchProject(a.id);
+    st.deleteProject(a.id);
+    expect(st.scope, const Scope.all());
+    expect(st.scopeEpoch, e0 + 6);
+    expect(st.scopeChanges.value, const Scope.all());
+  });
+
+  test('a session outside the project takes the scope to 全部', () async {
+    final (st, a, _) = await setup();
+    st.switchProject(a.id);
+    final e = st.scopeEpoch;
+    st.select('111/t3');
+    expect(st.scope, const Scope.all());
+    expect(st.scopeEpoch, e + 1);
+    expect(st.scopeChanges.value, const Scope.all());
+  });
+
+  test('tags of sessions and needs', () async {
+    final (st, a, b) = await setup();
+    expect(st.tagsOfSession('111/claude'), [a.id, b.id]);
+    expect(st.tagsOfSession('111/t3'), isEmpty);
+    blockTerm('t2');
+    final n = st.needs.singleWhere((n) => n.kind == NeedKind.terminal);
+    expect(st.tagsOfNeed(n), [b.id]);
+    t.emit({'event': 'presence', 'id': '222', 'online': true});
+    t.emit({'event': 'presence', 'id': '222', 'online': false});
+    await pump();
+    final d = st.needs.singleWhere((n) => n.kind == NeedKind.device);
+    expect(st.tagsOfNeed(d), isNull);
+  });
+
+  test('needs split by scope; device needs stay inside everywhere', () async {
+    final (st, a, b) = await setup();
+    blockTerm('t2');
+    t.emit({'event': 'presence', 'id': '222', 'online': true});
+    t.emit({'event': 'presence', 'id': '222', 'online': false});
+    await pump();
+    final term = st.needs.singleWhere((n) => n.kind == NeedKind.terminal);
+    final dev = st.needs.singleWhere((n) => n.kind == NeedKind.device);
+    // 全部: everything inside, nothing outside.
+    expect(st.scopedNeeds.map((n) => n.target), st.needs.map((n) => n.target));
+    expect(st.outsideNeeds, isEmpty);
+    expect(st.othersWaiting, isFalse);
+    st.switchProject(a.id);
+    expect(st.scopedNeeds.map((n) => n.target), [dev.target]);
+    expect(st.outsideNeeds.map((n) => n.target), [term.target]);
+    expect(st.needInScope(term), isFalse);
+    expect(st.needInScope(dev), isTrue);
+    expect(st.othersWaiting, isTrue);
+    expect(st.projectWaiting(b.id), isTrue);
+    expect(st.projectWaiting(a.id), isFalse);
+    expect(st.freeZoneWaiting, isFalse);
+    expect(st.needs, hasLength(2));
+    expect(st.needCount, 2);
+    st.switchProject(b.id);
+    expect(st.scopedNeeds.map((n) => n.target), containsAll([dev.target, term.target]));
+    expect(st.othersWaiting, isFalse);
+    st.switchFreeZone();
+    expect(st.scopedNeeds.map((n) => n.target), [dev.target]);
+    expect(st.othersWaiting, isTrue);
+  });
+
+  test('a need in no project waits in 自由区', () async {
+    final (st, a, _) = await setup();
+    blockTerm('t3');
+    expect(st.freeZoneWaiting, isTrue);
+    expect(st.projectWaiting(a.id), isFalse);
+    st.switchFreeZone();
+    expect(st.scopedNeeds, hasLength(1));
+    expect(st.othersWaiting, isFalse);
+  });
+
+  test('openOutside switches to the session\'s project, or 自由区, and stops on it', () async {
+    final (st, a, b) = await setup();
+    st.switchProject(a.id);
+    st.openOutside('111/t2');
+    expect(st.scope, Scope.project(b.id));
+    expect(st.currentKey, '111/t2');
+    expect(st.previousProject, a.id);
+    expect(st.positions.of(b.id).last, '111/t2');
+    st.openOutside('111/t3');
+    expect(st.scope, const Scope.freeZone());
+    expect(st.currentKey, '111/t3');
+  });
+
+  test('goToNeed outside the scope switches to it first', () async {
+    final (st, a, b) = await setup();
+    blockTerm('t2');
+    st.switchProject(a.id);
+    final n = st.needs.singleWhere((n) => n.kind == NeedKind.terminal);
+    st.goToNeed(n);
+    await pump();
+    expect(st.scope, Scope.project(b.id));
+    expect(st.currentKey, '111/t2');
+    expect(st.previousProject, a.id);
+  });
+}

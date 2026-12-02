@@ -3,6 +3,6 @@ package com.rapphub.rapp
 import android.app.Application
 import io.flutter.plugin.common.BinaryMessenger
 
-/** The wx build (`rapp.speech=wx`): the WeChat offline model ([SpeechHostWx]). */
+/** The default official build (`rapp.speech=wx`): WeChat offline model with automatic fallback to system recognizer. */
 fun speechHost(app: Application, messenger: BinaryMessenger, host: AndroidHost): Speech =
-    SpeechHostWx(app, messenger, host)
+    SpeechHostAuto(app, messenger, host)

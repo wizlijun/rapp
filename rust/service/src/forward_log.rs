@@ -151,7 +151,7 @@ mod tests {
     use std::path::Path;
 
     fn peer(b: u8) -> Peer {
-        Peer { addr: "1.2.3.4:5".into(), name: Some("mini".into()), path: "lan", fp: Some(Fp([b; 32])), guest: false }
+        Peer { addr: "1.2.3.4:5".into(), name: Some("mini".into()), id: None, path: "lan", fp: Some(Fp([b; 32])), guest: false }
     }
 
     fn fl(dir: &Path) -> ForwardLog {
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(lines(&f, d.path(), "forward_refused").len(), 4);
 
         // a peer without a fingerprint is keyed by its address; different addresses are different peers
-        let anon = |addr: &str| Peer { addr: addr.into(), name: None, path: "lan", fp: None, guest: false };
+        let anon = |addr: &str| Peer { addr: addr.into(), name: None, id: None, path: "lan", fp: None, guest: false };
         f.refused_at(t0, &anon("9.9.9.9:1"), None, "not supported");
         f.refused_at(t0, &anon("9.9.9.9:1"), None, "not supported");
         assert_eq!(lines(&f, d.path(), "forward_refused").len(), 5);

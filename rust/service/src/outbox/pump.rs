@@ -85,8 +85,14 @@ pub async fn pump_with<D: Dial>(
             () = emit_woke(outbox) => {}
             step = run(&mut busy) => {
                 busy = None;
+                let was = st.connected;
                 if let Some(end) = st.done(step, log) {
                     break end;
+                }
+                if st.connected && !was {
+                    if let Some(o) = outbox {
+                        o.connected.notify_one();
+                    }
                 }
             }
         }
@@ -846,6 +852,24 @@ mod tests {
         let got = fake.taken();
         let e = got.iter().find(|l| l["t"] == "emit").unwrap();
         assert_eq!((e["src"].as_str(), e["level"].as_str()), (Some("emit"), Some("done")));
+    }
+
+    /// Each connection to the service wakes the outbox's `connected`: the name is written again then.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_is_told() {
+        let fake = Fake::new("rapp-state");
+        let dial = FakeDial::new(&fake, true);
+        let (tx, rx) = mpsc::channel(16);
+        let stats = Mutex::new(Stats::default());
+        let outbox = Outbox::new();
+        let drive = async {
+            tx.send((list("idle", 1, "x"), 1)).await.unwrap();
+            let told = tokio::time::timeout(Duration::from_secs(3600), outbox.connected.notified()).await;
+            assert!(told.is_ok(), "the connection was not told");
+            drop(tx);
+        };
+        let log = Log::none();
+        tokio::join!(pump_with(me(), rx, Some(&outbox), dial.clone(), &log, &stats), drive);
     }
 
     #[tokio::test(start_paused = true)]

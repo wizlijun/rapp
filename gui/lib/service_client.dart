@@ -38,7 +38,7 @@ class ServiceException implements Exception {
 bool passwordSavedAnyway(Object e) => e is ServiceException && e.message.startsWith('password saved');
 
 class ServiceSession {
-  const ServiceSession(this.sid, this.peer, this.app, this.path, this.since, {this.name, this.side = false});
+  const ServiceSession(this.sid, this.peer, this.app, this.path, this.since, {this.name, this.side = false, this.id});
   final Object sid;
   final String peer;
   final String app;
@@ -47,6 +47,9 @@ class ServiceSession {
 
   /// The name the peer declared in its hello ("自称", never checked); null when it gave none.
   final String? name;
+
+  /// The peer's device id when the service knows it; null (JSON null or absent) otherwise.
+  final String? id;
 
   /// A file-transfer side connection, not a viewing session.
   final bool side;
@@ -184,7 +187,7 @@ class ServiceStatus {
           .whereType<Map>()
           .map((s) => ServiceSession(s['sid'] as Object, '${s['peer'] ?? ''}', '${s['app'] ?? ''}',
               '${s['path'] ?? ''}', s['since'],
-              name: s['name'] is String ? s['name'] as String : null, side: s['side'] == true))
+              name: s['name'] is String ? s['name'] as String : null, side: s['side'] == true, id: s['id'] is String ? s['id'] as String : null))
           .toList(),
     );
   }
@@ -877,12 +880,6 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await refresh();
   }
 
-  /// Renames this device (本机名); [status] has the new name when this returns.
-  Future<void> setName(String name) async {
-    await _need().setName(name);
-    await refresh();
-  }
-
   Future<String> showKey() => _need().showKey();
 
   Future<void> kick(Object sid) async {
@@ -901,6 +898,20 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     } catch (_) {
       return null;
     }
+  }
+
+  /// Renames this computer (IPC `set_name`): true when the service took [name], false when it refused or is not
+  /// running, null when it is too old to know the command.
+  Future<bool?> setName(String name) async {
+    try {
+      await _need().request({'cmd': 'set_name', 'name': name});
+    } on ServiceException catch (e) {
+      return e.message == 'unknown cmd' ? null : false;
+    }
+    try {
+      await refresh();
+    } catch (_) {}
+    return true;
   }
 
   Future<void> checkPermissions({bool prompt = false}) async {

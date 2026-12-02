@@ -40,9 +40,25 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   @override
   Future<String> version() async => await _channel.invokeMethod<String>('version') ?? '';
 
-  /// Android has no per-app network prompt: never blocked, nothing to ask.
+  /// One system HTTP probe plus ConnectivityManager state (matches iOS `net`, catches Huawei/Honor/Xiaomi per-app
+  /// network blocks). Missing or null platform answer falls back to ok so headless/test setups are not blocked.
   @override
-  Future<MobileNet> net() async => const MobileNet(ok: true);
+  Future<MobileNet> net() async {
+    try {
+      final m = await _channel.invokeMapMethod<String, Object?>('net');
+      if (m == null) return const MobileNet(ok: true);
+      final status = m['status'];
+      final blocked = m['blocked'];
+      return MobileNet(
+        ok: m['ok'] == true,
+        status: status is int ? status : 0,
+        error: '${m['error'] ?? ''}',
+        blocked: blocked is bool ? blocked : null,
+      );
+    } on MissingPluginException {
+      return const MobileNet(ok: true);
+    }
+  }
 
   @override
   Future<void> openSettings() => _channel.invokeMethod<void>('openSettings');

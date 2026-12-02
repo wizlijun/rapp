@@ -60,7 +60,7 @@ class SettingsPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (hub != null)
-                      IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data),
+                      IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
                     if (state.stateSync != null) StateSection(sync: state.stateSync!),
                     // Android: the Pad shows it in 全局设置 (spec §13.2); the phone has no 全局设置, so here.
                     if (nav.update != null) AndroidUpdateSection(update: nav.update!),

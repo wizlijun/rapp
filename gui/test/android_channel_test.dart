@@ -29,9 +29,41 @@ void main() {
     expect(await ch.hardwareKeyboardAttached(), isTrue);
   });
 
-  test('net is always ok and never asks the platform', () async {
-    expect((await ch.net()).ok, isTrue);
-    expect(calls, isEmpty);
+  test('net asks the platform, parses blocked state, and falls back to ok without a handler', () async {
+    // Default setUp mock returns null -> falls back to ok=true, blocked=false.
+    final fallback = await ch.net();
+    expect(fallback.ok, isTrue);
+    expect(fallback.blocked, isFalse);
+    expect(calls.map((c) => c.$1), ['net']);
+
+    // MissingPluginException -> falls back to ok=true, blocked=false.
+    m.setMockMethodCallHandler(channel, null);
+    final missing = await ch.net();
+    expect(missing.ok, isTrue);
+    expect(missing.blocked, isFalse);
+
+    // OEM firewall / revoked per-app network -> blocked=true.
+    m.setMockMethodCallHandler(
+      channel,
+      (c) async => c.method == 'net'
+          ? {'ok': false, 'status': 0, 'error': 'SocketException: Permission denied', 'blocked': true}
+          : null,
+    );
+    final blocked = await ch.net();
+    expect(blocked.ok, isFalse);
+    expect(blocked.blocked, isTrue);
+    expect(blocked.error, contains('Permission denied'));
+
+    // Timeout on LAN-only Wi-Fi -> ok=false, blocked=false (lets hub try LAN/relay).
+    m.setMockMethodCallHandler(
+      channel,
+      (c) async => c.method == 'net'
+          ? {'ok': false, 'status': 0, 'error': 'SocketTimeoutException: timeout', 'blocked': false}
+          : null,
+    );
+    final timeout = await ch.net();
+    expect(timeout.ok, isFalse);
+    expect(timeout.blocked, isFalse);
   });
 
   test('share, openFile and showDownloads go over the channel', () async {

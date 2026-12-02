@@ -56,6 +56,8 @@ class _DeviceNameDialogState extends State<_DeviceNameDialog> {
           ServiceException(message: 'bad name') => deviceNameRule,
           // A service from before 本机名 could be changed.
           ServiceException(message: 'unknown cmd') => '后台服务版本太旧，更新后再改',
+          // What the rename said went wrong (the center, or a service too old), in words already.
+          final String said => said,
           _ => '没改成：${disconnectWord('$e')}',
         };
       });

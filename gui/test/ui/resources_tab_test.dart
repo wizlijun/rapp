@@ -16,6 +16,8 @@ import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/resources_tab.dart';
+import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -113,6 +115,123 @@ void main() {
     expect(y('剪贴板'), lessThan(y('文件')));
     expect(y('文件'), lessThan(y('输入历史')));
     expect(find.byType(InputHistoryList), findsOneWidget);
+  });
+
+  // Scope spec §6.2, §10 item 6b: what came from a session in A folds into 其他 elsewhere; pinned and restored stay.
+  testWidgets('clips and transfers from A fold into 其他 in B; pinned and restored show everywhere', (tester) async {
+    await boot(tester);
+    final a = s.createProject('A')!;
+    final b = s.createProject('B')!;
+    s.addMember(a.id, const AppRef('111', 'calc', 'Calculator'));
+    s.addMember(b.id, const AppRef('111', 'other', 'Other'));
+    s.switchProject(a.id);
+    port.emit(const ClipsEvent(1, [ClipRow(2, 'two', true), ClipRow(1, 'one', true)]));
+    port.emit(const TransferProgressEvent(1, 3, true, 'a.log', 10, 20, TransferState.running, null, null));
+    port.emit(const TransferProgressEvent(1, 4, true, 'b.log', 20, 20, TransferState.done, '/tmp/b.log', null));
+    await tester.runAsync(flush);
+    expect(s.resources.clips.map((e) => e.project), [a.id, a.id]);
+    expect(s.resources.running.single.project, a.id);
+    expect(s.resources.ended.single.project, a.id);
+    s.resources.pinned(1, 7); // clip 1 ('one') pinned
+    s.resources.addRestored(path: '/tmp/r', copy: 9, kind: ClipKind.text, title: '恢复的', at: DateTime(2026, 11, 1));
+
+    s.switchProject(b.id);
+    await show(tester);
+    await settle(tester);
+    expect(find.byKey(const Key('clip-1')), findsOneWidget, reason: 'pinned: everywhere');
+    expect(find.byKey(const Key('clip-3')), findsOneWidget, reason: 'restored: everywhere');
+    expect(find.byKey(const Key('clip-2')), findsNothing);
+    expect(inside('other-clips', find.text('其他 1')), findsOneWidget);
+    expect(find.byKey(const Key('run-1')), findsNothing);
+    expect(find.byKey(const Key('ended-2')), findsNothing);
+    expect(inside('other-files', find.text('其他 2')), findsOneWidget);
+    expect(find.text('没有进行中的传输'), findsNothing, reason: 'one is running, outside');
+    expect(find.text('这次启动还没有传过文件'), findsNothing, reason: 'one ended, outside');
+    await tester.tap(find.byKey(const Key('other-files')));
+    await tester.pump();
+    expect(find.byKey(const Key('run-1')), findsOneWidget);
+    expect(find.byKey(const Key('ended-2')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('other-clips')));
+    await tester.pump();
+    expect(find.byKey(const Key('clip-2')), findsOneWidget);
+
+    s.switchFreeZone();
+    await settle(tester);
+    expect(find.byKey(const Key('clip-2')), findsNothing, reason: 'a scope switch folds 其他 again');
+    expect(find.byKey(const Key('run-1')), findsNothing);
+    expect(find.byKey(const Key('clip-1')), findsOneWidget);
+    expect(find.byKey(const Key('clip-3')), findsOneWidget);
+
+    s.switchProject(a.id);
+    await settle(tester);
+    for (final k in ['clip-1', 'clip-2', 'clip-3', 'run-1', 'ended-2']) {
+      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+    }
+    expect(find.byKey(const Key('other-clips')), findsNothing);
+    expect(find.byKey(const Key('other-files')), findsNothing);
+
+    s.leaveProject();
+    await settle(tester);
+    for (final k in ['clip-1', 'clip-2', 'clip-3', 'run-1', 'ended-2']) {
+      expect(find.byKey(Key(k)), findsOneWidget, reason: k);
+    }
+    expect(find.byKey(const Key('other-clips')), findsNothing);
+    expect(find.byKey(const Key('other-files')), findsNothing);
+  });
+
+  testWidgets('a clip with no project follows its session now', (tester) async {
+    await boot(tester);
+    port.emit(const ClipsEvent(1, [ClipRow(1, 'one', true)])); // in 全部: no project
+    await tester.runAsync(flush);
+    expect(s.resources.clips.single.project, isNull);
+    final a = s.createProject('A')!;
+    final b = s.createProject('B')!;
+    s.addMember(b.id, const AppRef('111', 'other', 'Other'));
+    s.switchProject(b.id);
+    await show(tester);
+    await settle(tester);
+    expect(find.byKey(const Key('clip-1')), findsNothing);
+    expect(inside('other-clips', find.text('其他 1')), findsOneWidget);
+    expect(find.text('还没有剪贴板条目'), findsNothing, reason: 'there is one, in 其他');
+    s.addMember(a.id, const AppRef('111', 'calc', 'Calculator'));
+    s.switchProject(a.id);
+    await settle(tester);
+    expect(find.byKey(const Key('clip-1')), findsOneWidget);
+  });
+
+  testWidgets('input history folds by scope; a pick from 其他 stays in the scope', (tester) async {
+    await boot(tester);
+    final a = s.createProject('A')!;
+    final b = s.createProject('B')!;
+    s.addMember(a.id, const AppRef('111', 'calc', 'Calculator'));
+    s.addMember(b.id, const AppRef('111', 'calc', 'Calculator'));
+    Map<String, Object?> line(String id, String text, String project) => {
+          'id': id,
+          'ts': '2026-11-12T09:00:00+09:00',
+          'kind': 'sent',
+          'from': {'id': 'dev1', 'name': 'x'},
+          'host': {'id': '111', 'name': 'mini'},
+          'app': {'id': 'calc', 'name': 'Calculator'},
+          'session': '111/calc',
+          'project': {'id': project, 'name': project},
+          'text': text,
+        };
+    s.history.add(line('01A', '在 A 里', a.id));
+    s.history.add(line('01B', '在 B 里', b.id));
+    s.switchProject(b.id);
+    await show(tester);
+    await settle(tester);
+    expect(find.byKey(const Key('history-01B')), findsOneWidget);
+    expect(find.byKey(const Key('history-01A')), findsNothing);
+    expect(inside('other-history', find.text('其他 1')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('other-history')));
+    await tester.tap(find.byKey(const Key('other-history')));
+    await tester.pump();
+    await tester.ensureVisible(find.text('在 A 里'));
+    await tester.tap(find.text('在 A 里'));
+    await settle(tester);
+    expect(s.scope, Scope.project(b.id));
+    expect(s.currentRemote!.composer.draft, '在 A 里');
   });
 
   testWidgets('kind tags use the design language borders', (tester) async {

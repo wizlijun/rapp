@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/history/history_list.dart';
 import 'package:rapp/history/input_history.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../ui/helpers.dart';
 import '../ui/platform_helpers.dart';
@@ -45,6 +47,8 @@ void main() {
       String? host,
       void Function(String)? onPut,
       void Function(String)? onAddPhrase,
+      bool Function(InputEntry)? inScope,
+      Object resetToken = 0,
       double width = 600}) async {
     // Opening the list refreshes, which is real IO: let it run in real time.
     await tester.runAsync(() => tester.pumpWidget(wrap(SizedBox(
@@ -52,7 +56,14 @@ void main() {
           height: 1600,
           child: SingleChildScrollView(
             child: InputHistoryList(
-                history: h, session: session, host: host, onPut: onPut, onAddPhrase: onAddPhrase, clock: () => now),
+                history: h,
+                session: session,
+                host: host,
+                onPut: onPut,
+                onAddPhrase: onAddPhrase,
+                inScope: inScope,
+                resetToken: resetToken,
+                clock: () => now),
           ),
         ))));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
@@ -372,5 +383,99 @@ void main() {
     await tester.tap(find.byKey(const Key('add-phrase-01A')));
     await tester.pumpAndSettle();
     expect(added, ['跑一下测试']);
+  });
+
+  // Scope spec §10 item 5: a line typed into Claude in A is in A, and only in 「其他」 in B.
+  testWidgets('outside the scope a record goes into 其他; an old one follows its session now', (tester) async {
+    const claude = AppRef('h1', 'com.claude', 'Claude');
+    const t1 = AppRef('h1', 't1', 'zsh');
+    final projects = [
+      Project('a', 'A', [Member(claude), Member(t1)]),
+      Project('b', 'B', [Member(claude)]),
+    ];
+    day('dev1', '2026-11-15', [
+      {...rec('01A', '2026-11-15T09:00:00+09:00', '在 A 里打的', session: 'h1/com.claude'), 'project': {'id': 'a', 'name': 'A'}},
+      rec('01B', '2026-11-15T09:01:00+09:00', '旧的', session: 'h1/t1'),
+      {...rec('01C', '2026-11-15T09:02:00+09:00', '在 B 里打的', session: 'h1/com.claude'), 'project': {'id': 'b', 'name': 'B'}},
+    ]);
+    final h = await load(tester);
+    bool Function(InputEntry) scoped(Scope s) =>
+        (e) => inScope(s, recordTags(projects, project: e.projectId, sessionKey: e.session), projects);
+    final put = <String>[];
+
+    await show(tester, h, inScope: scoped(const Scope.project('a')), onPut: put.add);
+    expect(find.byKey(const Key('history-01A')), findsOneWidget);
+    expect(find.byKey(const Key('history-01B')), findsOneWidget);
+    expect(find.byKey(const Key('history-01C')), findsNothing);
+    expect(find.text('其他 1'), findsOneWidget);
+
+    await show(tester, h, inScope: scoped(const Scope.project('b')), onPut: put.add, resetToken: 1);
+    expect(find.byKey(const Key('history-01C')), findsOneWidget);
+    expect(find.byKey(const Key('history-01A')), findsNothing);
+    expect(find.byKey(const Key('history-01B')), findsNothing);
+    expect(find.text('其他 2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('other-history')));
+    await tester.pump();
+    expect(find.byKey(const Key('history-01A')), findsOneWidget);
+    expect(find.byKey(const Key('history-01B')), findsOneWidget);
+    // Inside 其他 a click still puts the text in; nothing else happens.
+    await tester.tap(find.text('在 A 里打的'));
+    await tester.pump();
+    expect(put, ['在 A 里打的']);
+    // Another scope folds it again.
+    await show(tester, h, inScope: scoped(const Scope.project('b')), onPut: put.add, resetToken: 2);
+    expect(find.byKey(const Key('history-01A')), findsNothing);
+    expect(find.text('其他 2'), findsOneWidget);
+
+    // Without a scope (全部): everything, no 其他.
+    await show(tester, h, onPut: put.add);
+    for (final id in ['01A', '01B', '01C']) {
+      expect(find.byKey(Key('history-$id')), findsOneWidget);
+    }
+    expect(find.byKey(const Key('other-history')), findsNothing);
+  });
+
+  testWidgets('with every record outside the scope, no 还没有输入记录 above 其他', (tester) async {
+    day('dev1', '2026-11-15', [rec('01A', '2026-11-15T09:00:00+09:00', '外面的')]);
+    final h = await load(tester);
+    await show(tester, h, inScope: (_) => false);
+    expect(find.text('其他 1'), findsOneWidget);
+    expect(find.text('还没有输入记录'), findsNothing);
+    await tester.enterText(find.byKey(const Key('history-search')), '没有这个');
+    await tester.pump();
+    expect(find.text('没有匹配的记录'), findsOneWidget, reason: 'both sides empty: it still says so');
+    expect(find.byKey(const Key('other-history')), findsNothing);
+  });
+
+  testWidgets('再显示 is for the records on show; 其他 has its own inside the fold', (tester) async {
+    day('dev1', '2026-11-15', [
+      for (var i = 0; i < 250; i++)
+        rec('id${i.toString().padLeft(3, '0')}', '2026-11-15T09:00:${(i % 60).toString().padLeft(2, '0')}+09:00', 'x$i'),
+    ]);
+    final h = await load(tester);
+    await show(tester, h, inScope: (_) => false);
+    expect(find.text('其他 250'), findsOneWidget);
+    expect(find.byKey(const Key('history-more')), findsNothing, reason: 'nothing over the limit is on show');
+    await tester.tap(find.byKey(const Key('other-history')));
+    await tester.pump();
+    expect(find.textContaining(RegExp(r'^x\d+$')), findsNWidgets(200));
+    await tester.ensureVisible(find.byKey(const Key('history-more-other')));
+    await tester.tap(find.byKey(const Key('history-more-other')));
+    await tester.pump();
+    expect(find.textContaining(RegExp(r'^x\d+$')), findsNWidgets(250));
+    expect(find.byKey(const Key('history-more-other')), findsNothing);
+  });
+
+  testWidgets('a record whose project is gone sits in the free zone', (tester) async {
+    final projects = [Project('b', 'B', [])];
+    day('dev1', '2026-11-15', [
+      {...rec('01A', '2026-11-15T09:00:00+09:00', '删掉的项目', session: 'h1/x'), 'project': {'id': 'gone', 'name': 'G'}},
+    ]);
+    final h = await load(tester);
+    await show(tester, h,
+        inScope: (e) => inScope(
+            const Scope.freeZone(), recordTags(projects, project: e.projectId, sessionKey: e.session), projects));
+    expect(find.byKey(const Key('history-01A')), findsOneWidget);
+    expect(find.byKey(const Key('other-history')), findsNothing);
   });
 }

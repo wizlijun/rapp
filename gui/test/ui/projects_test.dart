@@ -46,6 +46,14 @@ void main() {
       // A current project the session is not in changes nothing.
       expect(projectSubtitle(en('111/a'), [p1, p2], current: 'x'), 'mini · 写周报等 · 跑测试');
     });
+    test('in the current project only its own note shows, none when it is empty', () {
+      final p1 = Project('a', 'A', [Member(a)]);
+      final p2 = Project('b', 'B', [Member(a, '写文档')]);
+      expect(projectSubtitle(en('111/a'), [p1, p2], current: 'a'), 'mini · A等');
+      expect(projectSubtitle(en('111/a'), [p1, p2], current: 'b'), 'mini · B等 · 写文档');
+      // No current project: the first note there is, as before.
+      expect(projectSubtitle(en('111/a'), [p1, p2]), 'mini · A等 · 写文档');
+    });
   });
 
   test('plan: open, reconnect, skip and stop', () {

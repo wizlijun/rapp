@@ -12,7 +12,7 @@ const maxEnded = 50;
 final Object _restoredSid = Object();
 
 class ClipEntry {
-  ClipEntry(this.seq, this.key, this.sid, this.clip, this.kind, this.title, this.source, this.at);
+  ClipEntry(this.seq, this.key, this.sid, this.clip, this.kind, this.title, this.source, this.at, {this.project});
 
   /// Local, increasing; the UI and MainState point at entries by it.
   final int seq;
@@ -23,6 +23,9 @@ class ClipEntry {
   final String title;
   final String source;
   final DateTime at;
+
+  /// The current project when it came (scope spec §6.2), in memory only; null: it follows its session.
+  final String? project;
   bool pinned = false;
   bool pinning = false;
   int? copy;
@@ -34,7 +37,7 @@ class ClipEntry {
 
 class TransferRow {
   TransferRow(this.seq, this.sid, this.id, this.key, this.down, this.name, this.source, this.done, this.total,
-      this.state, {this.kind});
+      this.state, {this.kind, this.project});
 
   /// Local, increasing; the UI keys rows by it (a `(sid, id)` pair can come back after a restart).
   final int seq;
@@ -49,6 +52,9 @@ class TransferRow {
   /// Only on uploads: what was sent.
   final ClipKind? kind;
   final String source;
+
+  /// The current project when it started (scope spec §6.2), in memory only; null: it follows its session.
+  final String? project;
   int done, total;
   TransferState state;
   String? path;
@@ -81,11 +87,12 @@ class ResourcesState extends ChangeNotifier {
   List<TransferRow> get ended => List.unmodifiable(_ended);
 
   /// `rows` is the runner's whole table, newest first; only numbers this sid has not shown are added.
-  void addClips(String key, Object sid, String source, List<ClipRow> rows) {
+  /// [project]: the current project, kept on each new entry.
+  void addClips(String key, Object sid, String source, List<ClipRow> rows, {String? project}) {
     var added = false;
     for (final r in rows.reversed) {
       if (!_seen.add((sid, r.id))) continue;
-      _clips.insert(0, ClipEntry(_nextSeq++, key, sid, r.id, r.kind, r.title, source, _clock()));
+      _clips.insert(0, ClipEntry(_nextSeq++, key, sid, r.id, r.kind, r.title, source, _clock(), project: project));
       added = true;
     }
     if (!added) return;
@@ -154,8 +161,9 @@ class ResourcesState extends ChangeNotifier {
     return copy;
   }
 
-  /// [e]'s own sid is ignored: [sid] says which session it is.
-  void transfer(String key, Object sid, String source, TransferProgressEvent e) {
+  /// [e]'s own sid is ignored: [sid] says which session it is. [project]: the current project, kept only
+  /// when the row is new.
+  void transfer(String key, Object sid, String source, TransferProgressEvent e, {String? project}) {
     if (_finished.contains((sid, e.id))) return;
     TransferRow? row;
     for (final r in _running) {
@@ -164,7 +172,8 @@ class ResourcesState extends ChangeNotifier {
     if (row == null) {
       final kind = e.kind;
       final name = e.name.isEmpty && kind != null ? kindWord(kind) : e.name;
-      row = TransferRow(_nextRow++, sid, e.id, key, e.down, name, source, e.done, e.total, e.state, kind: kind);
+      row = TransferRow(_nextRow++, sid, e.id, key, e.down, name, source, e.done, e.total, e.state,
+          kind: kind, project: project);
       _running.add(row);
     }
     row

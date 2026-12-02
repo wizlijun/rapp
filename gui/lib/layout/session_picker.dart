@@ -16,7 +16,7 @@ Future<String?> showSessionPicker(BuildContext context, MainState state, {String
           width: 380,
           child: ListenableBuilder(
             listenable: state,
-            builder: (context, _) => sessionListGroups(state).isEmpty
+            builder: (context, _) => sessionListGroups(state, all: true).isEmpty
                 ? const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('还没有开着的会话'))
                 : SessionList(state, onPick: (key) => Navigator.pop(context, key)),
           ),

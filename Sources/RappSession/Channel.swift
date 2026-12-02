@@ -80,6 +80,8 @@ public enum ChannelCommand: Equatable {
     case attach(sid: Int64)
     /// Bring a detached session's windows to the front, the last key one as key.
     case raiseDetached(sid: Int64)
+    /// Hide a detached session's windows (outside the GUI's scope) or show them again where they were; no focus taken.
+    case setDetachedHidden(sid: Int64, hidden: Bool)
     /// The windows the GUI hides for this session (its app profile's rules); detached windows leave them out.
     case setHidden(sid: Int64, windows: [UInt32])
     /// Type `password` at A's lock screen (v10).
@@ -104,7 +106,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
     let known: Set<String> = ["start", "close", "mouse", "scroll", "key", "key_event", "latch", "resize", "select_window", "set_view", "set_stream",
                               "cancel_transfer", "picture_focus", "compose_replay", "clip_pick", "menu_pick", "move_top_left",
                               "composer_paste", "composer_attach", "composer_send", "composer_drop_block",
-                              "detach", "attach", "raise_detached", "fetch_clip", "copy_local", "drop_copy", "reveal",
+                              "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
                               "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "voice_end"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
@@ -222,6 +224,8 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
         return .attach(sid: sid)
     case "raise_detached":
         return .raiseDetached(sid: sid)
+    case "set_detached_hidden":
+        return .setDetachedHidden(sid: sid, hidden: try a.bool("hidden"))
     case "set_hidden":
         return .setHidden(sid: sid, windows: try a.windows())
     default:

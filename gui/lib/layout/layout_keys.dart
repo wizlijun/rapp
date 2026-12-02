@@ -26,16 +26,18 @@ bool layoutShortcut(KeyEvent e, MainState s) {
   if (s.loadedLayout == null) return false;
   final n = _cellKeys[k];
   if (n == null && k != PhysicalKeyboardKey.enter) return false;
-  if (!_chord()) return false;
+  if (!rappChord()) return false;
   _taken.add(k);
   n == null ? s.toggleLayoutZoom() : s.focusCellN(n);
   return true;
 }
 
-bool _chord() {
+/// rApp's chord (D15) is held: ⌃⌘ on a Mac, with ⇧ too when [shifted]; Ctrl+Alt+Shift elsewhere, where the chord
+/// has its Shift already and [shifted] changes nothing. AltGr does not count as Alt.
+bool rappChord({bool shifted = false}) {
   final hw = HardwareKeyboard.instance;
   if (defaultTargetPlatform == TargetPlatform.macOS) {
-    return hw.isControlPressed && hw.isMetaPressed && !hw.isAltPressed && !hw.isShiftPressed;
+    return hw.isControlPressed && hw.isMetaPressed && !hw.isAltPressed && hw.isShiftPressed == shifted;
   }
   final logical = hw.logicalKeysPressed;
   final altGr = logical.contains(LogicalKeyboardKey.altGraph) ||

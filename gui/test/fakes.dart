@@ -131,6 +131,21 @@ class FakeTransport implements HubTransport {
   }
 }
 
+/// The in-app hub's one slot (rust/hub-ffi `start_hub`): a start while the last hub is still open is refused,
+/// like rapp_hub_start's -1. [fail] makes every start throw.
+class FakeHubSlot {
+  final started = <FakeTransport>[];
+  Object? fail;
+
+  FakeTransport start() {
+    if (fail case final e?) throw e;
+    if (started.isNotEmpty && !started.last.closed) throw HubException('hub 已经在运行');
+    final t = FakeTransport();
+    started.add(t);
+    return t;
+  }
+}
+
 /// In-memory stand-in for the runner's `rapp/session` channel: records every call with its
 /// channel arguments and lets a test play runner events.
 class FakeSessionPort extends SessionPort {
@@ -286,13 +301,13 @@ class FakeStateSync extends StateSync {
   set desks(List<Map<String, Object?>> v) => _desks = v;
 
   /// The device names the center service gives, by device id.
-  final names = <String, String>{};
+  final centerNames = <String, String>{};
   @override
-  String? deviceName(String id) => names[id];
+  String? deviceName(String id) => centerNames[id];
 
   /// The center service renamed device [id]: listeners hear of it, as a `device` push does.
   void rename(String id, String name) {
-    names[id] = name;
+    centerNames[id] = name;
     notifyListeners();
   }
 

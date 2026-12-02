@@ -35,7 +35,9 @@ import 'log_model.dart';
 import 'log_screen.dart';
 import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
+import 'scope_keys.dart';
 import 'overview.dart';
+import 'project_tags.dart' show ScopeToast;
 import 'side_panel.dart';
 import 'stage.dart';
 import 'shares_section.dart';
@@ -280,6 +282,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           monitor: m,
           control: widget.control,
           data: widget.state.data,
+          names: widget.state.names,
         ),
       ),
       if (caps.showsPorts)
@@ -319,7 +322,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         ListenableBuilder(
           listenable: widget.state,
           builder: (context, _) =>
-              IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data),
+              IosLocalSection(hub: hub, prefs: state.prefs, onPrefs: state.savePrefs, data: state.data, names: state.names),
         ),
       // Whether the pad found the network's 中心服务 (through its share), as on the desktop's 本机.
       if (state.stateSync != null) StateSection(sync: state.stateSync!),
@@ -385,7 +388,8 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         autofocus: true,
         // The layout's keys (D15) that bubbled up: the macOS picture and the terminal let them through. A picture
         // that would send them to A takes them first (see Picture).
-        onKeyEvent: (_, e) => layoutShortcut(e, state) ? KeyEventResult.handled : KeyEventResult.ignored,
+        onKeyEvent: (_, e) =>
+            layoutShortcut(e, state) || scopeShortcut(e, state) ? KeyEventResult.handled : KeyEventResult.ignored,
         child: Scaffold(
           // Z1: the soft keyboard covers the stage; the stage never resizes for it (A's windows keep their size).
           resizeToAvoidBottomInset: false,
@@ -486,6 +490,13 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                               ),
                             ),
                           ),
+                        // 「<名字> 已移出 <项目> · 撤销」 (scope spec §5.1).
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 16,
+                          child: Center(child: ScopeToast(state: state)),
+                        ),
                         // On top of everything on the stage (the side panel too: a shell opens from there).
                         Positioned.fill(key: const Key('wait-card-layer'), child: WaitCard(waits: state.waits)),
                       ]);

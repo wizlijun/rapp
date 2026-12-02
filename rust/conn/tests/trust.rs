@@ -27,6 +27,11 @@ struct Rig {
 
 async fn rig() -> Rig {
     let (a, b) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    rig_of(a, b).await
+}
+
+/// A connection between the given two devices.
+async fn rig_of(a: Identity, b: Identity) -> Rig {
     let (x, y) = duplex(64 * 1024);
     let (acc, con) = tokio::join!(e2e_accept(x, &a), e2e_connect(y, &b));
     let ((ap, af), (bp, bf)) = (acc.unwrap(), con.unwrap());
@@ -326,4 +331,60 @@ mod password {
         assert!(!g.newly && !g.logged_in);
         assert!(!home.path().join("paired.json").exists());
     }
+}
+
+const B_ID: &str = "234567890";
+
+#[tokio::test]
+async fn hello_with_and_without_id_are_both_accepted() {
+    for (sent, want) in [(B_ID, Some(B_ID)), ("", None), ("12345", None), ("012345678", None), ("12345678x", None)] {
+        let mut r = rig().await;
+        let key = Key::new_local();
+        let home = tempfile::tempdir().unwrap();
+        let paired = Paired::load(home.path()).unwrap();
+        send_hello_with(&mut r.bp, &r.bf, &me(sent, "bee", Some(&key)), Some(PW)).await.unwrap();
+        let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+        assert_eq!(g.id.as_deref(), want, "sent {sent:?}");
+    }
+}
+
+#[tokio::test]
+async fn hello_line_has_id_only_when_given() {
+    let (x, mut y) = duplex(64 * 1024);
+    let mut p: rapp_conn::Pipe = Box::new(x);
+    let r = rig().await;
+    send_hello(&mut p, &r.bf, &me(B_ID, "bee", None)).await.unwrap();
+    let v = read_json(&mut y).await.unwrap();
+    assert_eq!(v["id"], B_ID);
+    send_hello(&mut p, &r.bf, &me("", "bee", None)).await.unwrap();
+    let v = read_json(&mut y).await.unwrap();
+    assert!(v.get("id").is_none());
+}
+
+#[tokio::test]
+async fn paired_json_keeps_the_id_and_a_hello_without_one_does_not_clear_it() {
+    let key = Key::new_local();
+    let home = tempfile::tempdir().unwrap();
+    let paired = Paired::load(home.path()).unwrap();
+    let read = || -> serde_json::Value { serde_json::from_slice(&std::fs::read(home.path().join("paired.json")).unwrap()).unwrap() };
+    let (da, db) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let ids = || (Identity::load_or_create(da.path(), "device").unwrap(), Identity::load_or_create(db.path(), "device").unwrap());
+    let (a, b) = ids();
+    let mut r = rig_of(a, b).await;
+    send_hello_with(&mut r.bp, &r.bf, &me(B_ID, "bee", Some(&key)), Some(PW)).await.unwrap();
+    let g = hello_server(&mut r.ap, &r.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+    assert!(g.newly);
+    assert_eq!(read()[0]["id"], B_ID);
+    // Same device again, no id: the stored one stays.
+    let mut r2 = { let (a, b) = ids(); rig_of(a, b).await };
+    send_hello(&mut r2.bp, &r2.bf, &me("", "bee", Some(&key))).await.unwrap();
+    let g = hello_server(&mut r2.ap, &r2.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+    assert_eq!(g.id, None);
+    assert_eq!(read()[0]["id"], B_ID);
+    // A new id from a known device replaces it.
+    let mut r3 = { let (a, b) = ids(); rig_of(a, b).await };
+    send_hello(&mut r3.bp, &r3.bf, &me("345678901", "bee", Some(&key))).await.unwrap();
+    hello_server(&mut r3.ap, &r3.af, &me(A_ID, "ay", Some(&key)), &paired, &door(&Tries::new())).await.unwrap();
+    assert_eq!(read()[0]["id"], "345678901");
+    assert_eq!(Paired::load(home.path()).unwrap().id_of(&r.b.fp).as_deref(), Some("345678901"));
 }

@@ -232,7 +232,8 @@ async fn set_name_via_ipc() {
     let ep = b_endpoint();
     let (_c, r) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":PASSWORD})).await;
     assert_eq!(r, json!({"ok":true,"id":a.id,"name":"书房 Mac"}));
-    for bad in [json!(""), json!("   "), json!("a\nb"), json!("\u{202e}x"), json!("微".repeat(65)), json!(null)] {
+    // The rule is the center's (`clean_device_name`, shared samples): bidi marks are allowed there.
+    for bad in [json!(""), json!("   "), json!("a\nb"), json!("微".repeat(65)), json!(null)] {
         let r = ipc.call(json!({"cmd":"set_name","name":bad})).await;
         assert_eq!(r, json!({"ok":false,"error":"bad name"}), "{bad}");
     }

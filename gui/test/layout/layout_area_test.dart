@@ -10,12 +10,15 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_card.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/layout/layout_stage.dart';
+import 'package:rapp/layout/session_picker.dart';
 import 'package:rapp/layout/layout_store.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/session_block.dart';
 import 'package:rapp/ui/top_bar.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -488,5 +491,125 @@ void main() {
     s = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs());
     expect(s.panes.order, [c, b, a]);
     expect(s.panes.layouts.map((l) => l.id).toSet(), {a, b, c});
+  });
+
+  group('scope', () {
+    /// Re-tags layout [id] with [projects] (the 「#」 list is a later step).
+    void tag(String id, List<String> projects) {
+      final ls = s.panes.layouts;
+      final i = ls.indexWhere((l) => l.id == id);
+      final l = ls[i];
+      ls[i] = Layout(
+          id: l.id,
+          title: l.title,
+          note: l.note,
+          root: l.root,
+          projects: projects,
+          shapeAt: l.shapeAt,
+          labelAt: l.labelAt);
+    }
+
+    testArea('in A the area lists A\'s layouts; the rest fold with the sessions into 其他 N; picking one goes there',
+        (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.addMember(b.id, const AppRef('111', 'Safari', 'Safari'));
+      final x = s.newLayout(LayoutPreset.leftRight);
+      final y = s.newLayout(LayoutPreset.topBottom);
+      tag(x, [a.id]);
+      tag(y, [b.id]);
+      s.unloadLayout();
+      s.switchProject(a.id);
+      await tester.pump();
+      await openList(tester);
+      expect(find.byKey(Key('layout-$x')), findsOneWidget);
+      expect(find.byKey(Key('layout-$y')), findsNothing);
+      expect(find.byKey(const ValueKey('switch-111/Mail')), findsOneWidget);
+      expect(find.byKey(const ValueKey('switch-111/Safari')), findsNothing);
+      // Outside: Safari, Notes, Maps and layout Y.
+      expect(find.text('其他 4'), findsOneWidget);
+      expect(find.byKey(Key('other-layout-$y')), findsNothing);
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(find.byKey(Key('other-layout-$y')), findsOneWidget);
+      expect(find.byKey(const ValueKey('other-switch-111/Safari')), findsOneWidget);
+      // The layouts come before the sessions.
+      expect(tester.getRect(find.byKey(Key('other-layout-$y'))).top,
+          lessThan(tester.getRect(find.byKey(const ValueKey('other-switch-111/Safari'))).top));
+      await tester.tap(find.byKey(Key('other-layout-$y')));
+      await tester.pumpAndSettle();
+      expect(s.scope, Scope.project(b.id));
+      expect(s.loadedLayout?.id, y);
+      expect(s.corner, isNull);
+    });
+
+    testArea('an outside session in the dropdown takes the scope to its project', (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.addMember(b.id, const AppRef('111', 'Safari', 'Safari'));
+      s.switchProject(a.id);
+      await tester.pump();
+      await openList(tester);
+      expect(find.text('其他 3'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('other-switch-111/Safari')));
+      await tester.pumpAndSettle();
+      expect(s.scope, Scope.project(b.id));
+      expect(s.currentKey, '111/Safari');
+      expect(s.corner, isNull);
+    });
+
+    testArea('the dropdown\'s 其他 stays open while a session in the scope opens', (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.addMember(a.id, const AppRef('111', 'Calendar', 'Calendar'));
+      s.switchProject(a.id);
+      await tester.pump();
+      await openList(tester);
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('other-switch-111/Safari')), findsOneWidget);
+      await tester.runAsync(() async {
+        t.emit({'event': 'opened', 'sid': 5, 'id': '111', 'app': 'Calendar', 'path': 'lan'});
+        await flush();
+      });
+      await tester.pump();
+      expect(find.byKey(const ValueKey('switch-111/Calendar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('other-switch-111/Safari')), findsOneWidget);
+    });
+
+    testArea('全部 shows every layout and no 其他', (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      final x = s.newLayout(LayoutPreset.leftRight);
+      tag(x, [a.id]);
+      s.newLayout(LayoutPreset.topBottom);
+      await tester.pump();
+      await openList(tester);
+      expect(find.byType(LayoutCard), findsNWidgets(2));
+      expect(find.byKey(const Key('other-fold')), findsNothing);
+    });
+
+    testArea('the cell picker lists every session whatever the scope', (tester) async {
+      await four(tester);
+      final a = s.createProject('A')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.switchProject(a.id);
+      await tester.pumpWidget(wrap(Builder(
+          builder: (context) =>
+              TextButton(onPressed: () => showSessionPicker(context, s), child: const Text('pick')))));
+      await tester.tap(find.text('pick'));
+      await tester.pumpAndSettle();
+      for (final k in ['111/Mail', '111/Safari', '222/Notes', '333/Maps']) {
+        expect(find.byKey(Key('pick-$k')), findsOneWidget);
+      }
+      expect(find.byKey(const Key('other-fold')), findsNothing);
+    });
   });
 }

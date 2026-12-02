@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/quick/quick_prefs.dart';
 import 'package:rapp/quick/quick_sync.dart';
+import 'package:rapp/state/device_names.dart';
 import 'package:rapp/state/state_config.dart';
 import 'package:rapp/state/state_link.dart';
 import 'package:rapp/state/state_out.dart';
@@ -28,7 +29,9 @@ class FakeLink extends StateLink {
   FakeLink(super.base);
   bool healthy = true;
   bool hasPrefs = false;
+  bool hasDevices = false;
   int prefsAllCalls = 0;
+  int devicesAllCalls = 0;
   Map<String, Object?> stateBody = {'devices': [], 'needs': []};
   Map<String, Object?> queueBody = {'events': [], 'more': false};
   Object? seenError;
@@ -48,7 +51,18 @@ class FakeLink extends StateLink {
     healthCalls++;
     calls.add('health');
     prefs = hasPrefs;
+    devices = hasDevices;
     return healthy;
+  }
+
+  @override
+  Future<Map<String, Object?>> devicesAll() async {
+    devicesAllCalls++;
+    return {
+      'devices': {
+        '222222222': {'name': '书房', 'at': 1},
+      },
+    };
   }
 
   /// Every PUT tried over this link (`closed:<name>` once it is closed); [served] is the service's copy, shared by
@@ -808,6 +822,52 @@ void main() {
     await settle();
     expect(out.snapshot!['desks'], isEmpty);
     sync.dispose();
+  });
+
+  group('device names', () {
+    late DeviceNames names;
+    setUp(() => names = DeviceNames(localDir: dir.path, selfId: null, putSelf: false));
+    tearDown(() => names.dispose());
+
+    StateSync makeN() => sync = StateSync(
+          localDir: dir.path,
+          find: () async => found,
+          names: names,
+          link: (u) {
+            final l = configure(FakeLink(u));
+            links.add(l);
+            return l;
+          },
+        );
+
+    test('a service with devices: names fetched, pushes forwarded; without: not available', () async {
+      configure = (l) => l..hasDevices = true;
+      makeN().start();
+      await settle();
+      links.single.watchCtl.add({'what': 'hello'});
+      await settle();
+      expect(names.available, isTrue);
+      expect(links.single.devicesAllCalls, 1);
+      expect(names.name('222222222'), '书房');
+      links.single.watchCtl.add({
+        'what': 'devices.name',
+        'id': '333333333',
+        'doc': {'name': 'iPad', 'at': 2},
+      });
+      await settle();
+      expect(names.name('333333333'), 'iPad');
+      sync.dispose();
+
+      links.clear();
+      configure = (l) => l;
+      makeN().start();
+      await settle();
+      links.single.watchCtl.add({'what': 'hello'});
+      await settle();
+      expect(names.available, isFalse);
+      expect(links.single.devicesAllCalls, 0);
+      expect(names.name('222222222'), '书房', reason: 'the cache stays');
+    });
   });
 
   group('quick sync', () {

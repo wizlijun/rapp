@@ -77,6 +77,7 @@ data: {"what":"device","fp":"<fp>","id":"<device id>","device":"<device name>"}
 - `device`: a device's `id` or `device` (its name) changed, or a device named itself for the first time; both as its entry in `GET /v1/state` now carries them (a field it never sent is left out). Sent before the changes the same event brings.
 - `desk`: `{"what":"desk","fp":"<app fp>","desk":{"fp","device"?,"at","sessions":[...]}|null}`; `null` means the desk is gone. Not sent when only `at` moved.
 - `prefs.<name>`, `prefs.usage`: the `prefs` builtin's changes (`api/prefs.md`).
+- `devices.name`: the `devices` builtin's change (`api/devices.md`).
 
 A watcher that falls more than 256 changes behind is disconnected. After any disconnect, fetch `GET /v1/state` and `GET /v1/queue` again: changes made while away are not replayed. To miss nothing, open the watch first and fetch once it says hello, holding the pushes that come meanwhile and applying them after the fetched state.
 

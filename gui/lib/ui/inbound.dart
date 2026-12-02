@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart';
 import '../labels.dart';
 import '../service_client.dart';
+import '../state/device_names.dart';
 import '../term/term_id.dart';
 import 'controls.dart';
 import 'lamp.dart';
@@ -19,14 +20,14 @@ String inboundTitle(String app) {
   return t == null ? app : termTitle(termDisplayName(t.name, t.host));
 }
 
-/// Who is in: a saved device's name (matched by id, as relayed sessions carry it; [nameOf] first, the center
-/// service's name for it), then the name the peer declared, then the peer as the service saw it.
-String inboundWho(ServiceSession s, List<HubHost> hosts, {String? Function(String id)? nameOf}) {
+/// Who is in: the name the center keeps for its id ([names]), a saved device's name (matched by id, as relayed
+/// sessions carry it), then the name the peer declared, then the peer as the service saw it.
+String inboundWho(ServiceSession s, List<HubHost> hosts, [DeviceNames? names]) {
+  final id = s.id;
+  final known = id == null ? null : names?.name(id);
+  if (known != null) return known;
   for (final h in hosts) {
-    if (h.id != s.peer) continue;
-    final named = nameOf?.call(h.id);
-    if (named != null && named.isNotEmpty) return named;
-    if (h.name.isNotEmpty) return h.name;
+    if (h.id == s.peer && h.name.isNotEmpty) return h.name;
   }
   final declared = s.name;
   return declared != null && declared.isNotEmpty ? declared : s.peer;
@@ -42,8 +43,8 @@ String inboundAge(Object? since, DateTime now) {
 }
 
 /// The card's second line.
-String inboundSubtitle(ServiceSession s, List<HubHost> hosts, DateTime now, {String? Function(String id)? nameOf}) =>
-    '${inboundWho(s, hosts, nameOf: nameOf)} · ${inboundAge(s.since, now)}${s.side ? ' · 传文件' : ''}';
+String inboundSubtitle(ServiceSession s, List<HubHost> hosts, DateTime now, [DeviceNames? names]) =>
+    '${inboundWho(s, hosts, names)} · ${inboundAge(s.since, now)}${s.side ? ' · 传文件' : ''}';
 
 /// This machine's labels, and how to change them (over the local service): the 本机 column's cards show them and
 /// their menu changes them (spec §7.4).
@@ -73,18 +74,18 @@ class InboundGroup extends StatefulWidget {
     required this.now,
     required this.onKick,
     this.labels,
-    this.nameOf,
+    this.names,
   });
   final List<ServiceSession> sessions;
   final List<HubHost> hosts;
-
-  /// A device's name where something better than the saved one is known (the center service's); null: the saved one.
-  final String? Function(String id)? nameOf;
   final DateTime Function() now;
   final Future<void> Function(Object sid) onKick;
 
   /// Null while the service has not said (or predates labels): no label shows and there is no menu.
   final LocalLabels? labels;
+
+  /// The names the center keeps; null before there is any.
+  final DeviceNames? names;
 
   @override
   State<InboundGroup> createState() => _InboundGroupState();
@@ -165,8 +166,8 @@ class _InboundGroupState extends State<InboundGroup> {
           _InboundCard(
             session: s,
             title: inboundTitle(s.app),
-            subtitle: inboundSubtitle(s, widget.hosts, now, nameOf: widget.nameOf),
-            spoken: '${inboundWho(s, widget.hosts, nameOf: widget.nameOf)}${s.side ? '，传文件' : ''}',
+            subtitle: inboundSubtitle(s, widget.hosts, now, widget.names),
+            spoken: '${inboundWho(s, widget.hosts, widget.names)}${s.side ? '，传文件' : ''}',
             onKick: () => _kick(s.sid),
             labels: labels,
           ),

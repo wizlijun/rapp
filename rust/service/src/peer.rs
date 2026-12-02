@@ -41,7 +41,7 @@ pub async fn accept_loop(state: Arc<State>, endpoint: Endpoint) {
 async fn serve_conn(state: Arc<State>, conn: Connection) {
     let remote = conn.remote_address();
     let private = is_private(remote.ip());
-    let mut peer = Peer { addr: remote.to_string(), name: None, path: if private { "lan" } else { "direct" }, fp: None, guest: false };
+    let mut peer = Peer { addr: remote.to_string(), name: None, id: None, path: if private { "lan" } else { "direct" }, fp: None, guest: false };
     // Registered before any check, so a password change while B is still saying hello closes it.
     state.conns.add_quic(&conn);
     if alpn(&conn).as_deref() == Some(ALPN_DEVICE) {
@@ -150,6 +150,7 @@ pub(crate) async fn greet(state: &State, pipe: &mut Pipe, facts: &Facts, peer: &
     };
     peer.name = Some(clean_name(&greeted.name)).filter(|n| !n.is_empty());
     peer.guest = greeted.guest;
+    peer.id = greeted.id.clone();
     let result = if greeted.logged_in {
         "logged_in"
     } else if greeted.guest {
@@ -410,7 +411,7 @@ async fn splice_session(
     // The worker learns who this is (by our end's port) before B can say hello (R2).
     if let (false, Some(name)) = (side, &peer.name) {
         let port = tcp.local_addr()?.port();
-        workers::tell(state, app, json!({"cmd": "peer", "port": port, "name": name}).to_string());
+        workers::tell(state, app, json!({"cmd": "peer", "port": port, "name": name, "id": peer.id}).to_string());
     }
     let reply = ok(json!({"token": token}));
     log_request(state, peer, open_fields(app, side), &reply);

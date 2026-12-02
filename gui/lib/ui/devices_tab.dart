@@ -247,10 +247,9 @@ class _DevicesTabState extends State<DevicesTab> {
   Lamp _lamp(String id) => state.probes[id]?.lamp ?? Lamp.connecting;
 
   SessionEntry? _session(String id, String app) {
-    for (final g in state.groups) {
-      for (final e in g.entries) {
-        if (e.key == '$id/$app' && e.standby == null) return e;
-      }
+    // Every listed session, whatever the scope: devices are not filtered (scope spec §3.2).
+    for (final e in state.listed) {
+      if (e.key == '$id/$app' && e.standby == null) return e;
     }
     return null;
   }

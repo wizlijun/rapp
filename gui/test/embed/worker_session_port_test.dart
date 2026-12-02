@@ -448,6 +448,42 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
   }, skip: Platform.isWindows);
 
+  test('set_detached_hidden goes to the native windows and tells whether they can be seen', () async {
+    const channel = MethodChannel('test/detached_hidden');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return call.method == 'init' ? true : null;
+    });
+    final link = FakeLink();
+    final port = WorkerSessionPort(OneLink(link), LinuxSessionHost(channel: channel), framePresented: () async {});
+    final events = <SessionEvent>[];
+    final sub = port.events.listen(events.add);
+    try {
+      await port.init();
+      port.seedSessionForTest(3, link);
+      port.setDetachedHidden(3, true);
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.where((c) => c.method == 'set_detached_hidden'), isEmpty, reason: 'not detached: nothing to hide');
+      await port.detach(3);
+      await Future<void>.delayed(Duration.zero);
+      expect(events.whereType<DetachedEvent>().single.detached, true);
+      for (final hidden in [true, false]) {
+        port.setDetachedHidden(3, hidden);
+        await Future<void>.delayed(Duration.zero);
+        expect(calls.last.method, 'set_detached_hidden');
+        expect(calls.last.arguments, {'sid': 3, 'hidden': hidden});
+        final seen = events.whereType<WindowVisibleEvent>().last;
+        expect((seen.sid, seen.visible), (3, !hidden));
+      }
+    } finally {
+      port.dispose();
+      await sub.cancel();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
+
   final worker = File('../rust/target/release/rapp-session').absolute.path;
   test('v13 hints survive real worker and reach detached native windows', () async {
     const channel = MethodChannel('rapp/linux');

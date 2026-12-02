@@ -13,6 +13,7 @@ import 'corner_popover.dart';
 import 'lamp.dart';
 import 'load_row.dart' show showLoadDetail;
 import 'main_state.dart';
+import 'other_fold.dart';
 import 'tokens.dart';
 
 class NeedsYouAnchor extends StatefulWidget {
@@ -32,18 +33,22 @@ class _NeedsYouAnchorState extends State<NeedsYouAnchor> {
     final t = RappTokens.of(context);
     return ListenableBuilder(
       listenable: _s,
-      builder: (context, _) => CornerPopover(
-        open: _s.corner == Corner.needs,
-        onClose: _s.closeCorner,
-        scrimKey: const Key('needs-scrim'),
-        popover: _NeedsList(state: _s),
-        child: _button(t),
-      ),
+      builder: (context, _) {
+        final needs = _s.scopedNeeds;
+        // In a project or 自由区 with nothing waiting there, the bar stays calm: no button.
+        if (_s.scope.filters && needs.isEmpty) return const SizedBox.shrink();
+        return CornerPopover(
+          open: _s.corner == Corner.needs,
+          onClose: _s.closeCorner,
+          scrimKey: const Key('needs-scrim'),
+          popover: _NeedsList(state: _s),
+          child: _button(t, needs),
+        );
+      },
     );
   }
 
-  Widget _button(RappTokens t) {
-    final needs = _s.needs;
+  Widget _button(RappTokens t, List<NeedItem> needs) {
     final n = needs.length;
     final sessions = needs.any((x) => x.kind == NeedKind.session);
     final terms = needs.any((x) => x.kind == NeedKind.terminal || x.kind == NeedKind.app);
@@ -119,17 +124,29 @@ class _NeedsList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
-    final needs = state.needs;
+    final needs = state.scopedNeeds;
+    final outside = state.outsideNeeds;
+    final fold = OtherFold(
+      key: const ValueKey('other-fold-needs-widget'),
+      foldKey: 'other-fold-needs',
+      count: outside.length,
+      waiting: true,
+      resetToken: state.scopeEpoch,
+      children: [for (final n in outside) _row(context, t, n)],
+    );
     if (needs.isEmpty) {
-      return Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(children: [
-          const StatusLamp(Lamp.active),
-          const SizedBox(width: 8),
-          Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
-        ]),
-      );
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            const StatusLamp(Lamp.active),
+            const SizedBox(width: 8),
+            Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
+          ]),
+        ),
+        if (outside.isNotEmpty) fold,
+      ]);
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -138,6 +155,7 @@ class _NeedsList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final n in needs) _row(context, t, n),
+          fold,
         ],
       ),
     );

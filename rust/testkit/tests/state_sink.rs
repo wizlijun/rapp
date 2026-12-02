@@ -191,7 +191,7 @@ async fn a_center_heard_of_stays_off_the_host_list() {
     wait_log(c.home.path(), "state_sink", |v| v["id"] == b.id.as_str() && v["on"] == true).await;
     // C's own tell round follows the change at once; give it time to run.
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(sinks(&c).await, [b.id.clone()]);
+    assert_eq!(sinks(&c).await, std::slice::from_ref(&b.id));
     let gone: Vec<Value> = log_events(c.home.path()).into_iter().filter(|v| v["ev"] == "state_sink" && v["from"] == "hosts").collect();
     assert!(gone.is_empty(), "{gone:?}");
 }

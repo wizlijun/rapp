@@ -264,7 +264,8 @@ impl Monitor {
 
     /// A new connection (ours, or one a request dialed): enrolled at once, or the relay's idle
     /// deadline for unenrolled connections closes it; measured at once. The backoff starts over
-    /// only once the relay took the enroll: a connection it turns away must not reset it.
+    /// only once the relay took the enroll: a connection it turns away must not reset it. Once
+    /// enrolled, a phone registers its id there (`register`), beside the measuring.
     async fn adopt(&mut self, hub: &Arc<Hub>, c: RelayConn, now: Instant) {
         self.conn = Some(c.clone());
         self.stall.reset();
@@ -273,6 +274,8 @@ impl Monitor {
             Ok(Ok(())) => {
                 self.backoff = BACKOFF_FIRST;
                 self.next_dial = now;
+                let (h, c) = (hub.clone(), c.clone());
+                tokio::spawn(async move { h.register_on(&c).await });
             }
             Ok(Err(e)) => {
                 hub.log.msg(Lvl::Warn, format_args!("relay enroll: {e:#}"));

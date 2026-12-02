@@ -10,6 +10,7 @@ import 'lamp.dart';
 import 'main_state.dart';
 import 'overview_model.dart' show windowsWord;
 import 'password_prompt.dart' show enterPasswordFor;
+import 'project_tags.dart';
 import 'session_model.dart';
 import '../term/term_id.dart' show isTermApp, termKindWord;
 import 'term_status.dart' show programWord;
@@ -56,22 +57,31 @@ class LabelMenuExtra {
   final Future<void> Function() onPick;
 }
 
-/// Opens the label menu at [at] (global): 改标题和备注… (a dialog), and 还原 when there is a label (at once, no
-/// confirming: one tap), then [extras].
-Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit,
-    {List<LabelMenuExtra> extras = const []}) async {
-  final pick = await showRappMenu<Object>(
-    context,
-    position: menuAt(context, at),
-    items: [
+/// The label menu's rows: 改标题和备注… (a dialog), and 还原 when there is a label (at once, no confirming: one tap),
+/// then [extras]. What a row gives goes to [onLabelPick].
+List<RappMenuItem<Object>> labelMenuItems(LabelEdit edit, {List<LabelMenuExtra> extras = const []}) => [
       RappMenuItem(key: const Key('label-edit'), value: 'edit', label: '改标题和备注…', enabled: !edit.offline),
       if (edit.label != null)
         RappMenuItem(key: const Key('label-reset'), value: 'reset', label: '还原', enabled: !edit.offline),
       for (final x in extras) RappMenuItem(key: x.key, value: x, label: x.label),
       if (edit.offline) const RappMenuItem.caption(label: '设备离线，连上后再改'),
-    ],
+    ];
+
+/// Opens the label menu ([labelMenuItems]) at [at] (global).
+Future<void> showLabelMenu(BuildContext context, Offset at, LabelEdit edit,
+    {List<LabelMenuExtra> extras = const []}) async {
+  final pick = await showRappMenu<Object>(
+    context,
+    position: menuAt(context, at),
+    items: labelMenuItems(edit, extras: extras),
   );
   if (pick == null || !context.mounted) return;
+  return onLabelPick(context, pick, edit);
+}
+
+/// Does what a row of [labelMenuItems] gave ([pick]).
+Future<void> onLabelPick(BuildContext context, Object pick, LabelEdit edit) async {
+  if (!context.mounted) return;
   if (pick is LabelMenuExtra) return pick.onPick();
   if (pick == 'edit') {
     await showDialog<void>(
@@ -187,7 +197,8 @@ class _LabelDialogState extends State<LabelDialog> {
 /// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
 /// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
 /// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
-/// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items.
+/// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
+/// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
 class SessionCard extends StatelessWidget {
   const SessionCard({
@@ -207,6 +218,8 @@ class SessionCard extends StatelessWidget {
     this.onTap,
     this.labels,
     this.menuExtras = const [],
+    this.onMenu,
+    this.mark,
     this.backdrop,
     this.border,
     this.titleColor,
@@ -230,6 +243,12 @@ class SessionCard extends StatelessWidget {
   final VoidCallback? onTap;
   final LabelEdit? labels;
   final List<LabelMenuExtra> menuExtras;
+
+  /// A right-click or a long-press, at the global position: in place of the label menu.
+  final void Function(BuildContext context, Offset at)? onMenu;
+
+  /// The 「#」 ([TagMark]), after [trailing]; null where there are no projects.
+  final Widget? mark;
   final Decoration? backdrop;
   final Color? border;
   final Color? titleColor;
@@ -256,7 +275,7 @@ class SessionCard extends StatelessWidget {
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: trailing == null ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          padding: EdgeInsets.only(left: 10, right: trailing == null && mark == null ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it.
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
@@ -298,6 +317,7 @@ class SessionCard extends StatelessWidget {
               ),
               ?middle,
               ?trailing,
+              ?mark,
             ],
           ),
           ),
@@ -327,11 +347,12 @@ class SessionCard extends StatelessWidget {
       ),
     );
     final l = labels;
-    if (l != null) {
+    final menu = onMenu ?? (l == null ? null : (c, at) => showLabelMenu(c, at, l, extras: menuExtras));
+    if (menu != null) {
       card = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (d) => showLabelMenu(context, d.globalPosition, l, extras: menuExtras),
-        onLongPressStart: (d) => showLabelMenu(context, d.globalPosition, l, extras: menuExtras),
+        onSecondaryTapUp: (d) => menu(context, d.globalPosition),
+        onLongPressStart: (d) => menu(context, d.globalPosition),
         child: card,
       );
     }
@@ -349,9 +370,13 @@ class SessionBlock extends StatelessWidget {
     this.showDevice = false,
     this.grow = false,
     this.middle,
+    this.outside = false,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// A card in 「其他」: a tap first takes the scope to where its session belongs (scope spec §4.3).
+  final bool outside;
 
   /// Between the text and the verb ([SessionCard.middle]): the 桌面 card's 不锁屏.
   final Widget? middle;
@@ -440,13 +465,29 @@ class SessionBlock extends StatelessWidget {
     final askPassword = rec == null ? null : enterPasswordFor(context, state, rec);
     void onTap() {
       if (standby != null) {
+        if (outside) state.enterScopeOf(entry.key);
         state.openStandby(entry);
+      } else if (outside) {
+        state.openOutside(entry.key);
       } else {
         state.select(entry.key);
       }
       this.onTap?.call();
       askPassword?.call();
     }
+
+    final labels = _labels();
+    // With projects: the 「#」 and its tick list, which a right-click opens too, the label items under it.
+    final tagged = state.projects.isNotEmpty;
+    Future<void> tagList(BuildContext context, Offset at, {LabelEdit? labels}) => showTagList(
+          context,
+          at,
+          state: state,
+          sessionKey: entry.key,
+          app: MainState.appRefOf(entry),
+          extras: labels == null ? const [] : labelMenuItems(labels),
+          onExtra: labels == null ? null : (v) => onLabelPick(context, v, labels),
+        );
 
     final verb = switch (standby) {
       Standby.stopped => '启动',
@@ -513,7 +554,15 @@ class SessionBlock extends StatelessWidget {
           if (verb != null && canAct) '点按$verb',
         ].join('，'),
         onTap: canAct ? onTap : null,
-        labels: _labels(),
+        labels: labels,
+        mark: tagged
+            ? TagMark(
+                count: state.tagsOfSession(entry.key).length,
+                markKey: Key('tag-$keyPrefix-${entry.key}'),
+                onTap: (at) => tagList(context, at),
+              )
+            : null,
+        onMenu: tagged ? (c, at) => tagList(c, at, labels: labels) : null,
         titleWrap: grow,
         working: _program == null
             ? null
@@ -537,8 +586,13 @@ class FavoriteBlock extends StatelessWidget {
     this.device,
     this.middle,
     this.role = '常用',
+    this.state,
   });
   final AppRef favorite;
+
+  /// With projects, its 「#」 ([TagMark], keyed `tag-<keyPrefix>-<key>`) and the tick list on a right-click or a
+  /// long-press too (scope spec §5.1): a 常用 tile not open is tagged as its session is.
+  final MainState? state;
   final String label, verb;
   final VoidCallback? onTap;
 
@@ -557,14 +611,18 @@ class FavoriteBlock extends StatelessWidget {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final radius = BorderRadius.circular(t.r);
-    return SizedBox(
+    final s = state;
+    final tagged = s != null && s.projects.isNotEmpty;
+    Future<void> tagList(BuildContext context, Offset at) =>
+        showTagList(context, at, state: s!, sessionKey: favorite.key, app: favorite);
+    Widget block = SizedBox(
       key: Key('$keyPrefix-${favorite.key}'),
       height: device == null ? 48 : sessionBlockHeight,
       child: Semantics(
         button: true,
         enabled: onTap != null,
         label: '${role.isEmpty ? '' : '$role '}$label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
-        excludeSemantics: middle == null,
+        excludeSemantics: middle == null && !tagged,
         container: true,
         onTap: onTap,
         child: Material(
@@ -575,7 +633,7 @@ class FavoriteBlock extends StatelessWidget {
             child: CustomPaint(
               foregroundPainter: DashedOutline(t.line, t.r),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: EdgeInsets.only(left: 10, right: tagged ? 2 : 10),
                 child: Row(
                   children: [
                     const ExcludeSemantics(child: StatusLamp(Lamp.notOpened)),
@@ -599,6 +657,12 @@ class FavoriteBlock extends StatelessWidget {
                     ),
                     ?middle,
                     if (onTap != null) ExcludeSemantics(child: Text(verb, style: small)),
+                    if (tagged)
+                      TagMark(
+                        count: s.tagsOfSession(favorite.key).length,
+                        markKey: Key('tag-$keyPrefix-${favorite.key}'),
+                        onTap: (at) => tagList(context, at),
+                      ),
                   ],
                 ),
               ),
@@ -607,5 +671,14 @@ class FavoriteBlock extends StatelessWidget {
         ),
       ),
     );
+    if (tagged) {
+      block = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapUp: (d) => tagList(context, d.globalPosition),
+        onLongPressStart: (d) => tagList(context, d.globalPosition),
+        child: block,
+      );
+    }
+    return block;
   }
 }

@@ -32,11 +32,13 @@ class WindowsSpeechChannel extends MethodChannel
            ) ??
            '${binDir(Platform.environment, Platform.resolvedExecutable)}${Platform.pathSeparator}rapp-speech.exe',
        isFocused = isFocused ?? (() => windowManager.isFocused()),
+       _customSpawn = spawn != null,
        _spawn = spawn ?? ((exe, args) => Process.start(exe, args)),
        super('rapp/windows-speech');
 
   final String executable;
   final Future<bool> Function() isFocused;
+  final bool _customSpawn;
   final Future<Process> Function(String, List<String>) _spawn;
   final Duration startWait, replyWait;
 
@@ -128,6 +130,7 @@ class WindowsSpeechChannel extends MethodChannel
   }
 
   Future<Process?> _doSpawn() async {
+    if (!_customSpawn && !File(executable).existsSync()) return null;
     try {
       final p = await _spawn(executable, const []);
       if (_disposed) {

@@ -13,12 +13,13 @@ import '../platform_caps.dart';
 import '../service_client.dart';
 import '../system_open.dart';
 import '../ui/controls.dart';
-import '../ui/device_name_dialog.dart';
 import '../ui/tokens.dart';
 import '../ui/lifecycle.dart' show disconnectWord;
 import '../ui/secure_text_field.dart';
 import '../service_control.dart';
+import '../state/device_names.dart';
 import 'permissions_panel.dart';
+import 'rename_device.dart';
 import 'section_card.dart';
 import 'linux_firewall_section.dart';
 import '../linux_firewall.dart';
@@ -66,6 +67,7 @@ class LocalSection extends StatefulWidget {
     required this.monitor,
     required this.control,
     required this.data,
+    this.names,
     this.openSettings = openSettingsPane,
     this.platform,
     this.firewallCheck = checkLinuxFirewall,
@@ -77,6 +79,9 @@ class LocalSection extends StatefulWidget {
   final ServiceController? control;
   /// The current data root; the caller passes `state.data` and rebuilds when it changes.
   final DataDir data;
+
+  /// The center's device names: 改名 goes through it (device-name spec §6.1). Null: no 改名 entry.
+  final DeviceNames? names;
   final Future<void> Function(Permission) openSettings;
 
   @override
@@ -294,6 +299,29 @@ class _LocalSectionState extends State<LocalSection> {
         _icon('copy-password', '复制密码', Icons.copy, () => _copy(pw, '密码')),
         _icon('edit-password', '修改密码', Icons.edit, () => _editPassword(pw)),
       ]));
+
+  /// 名称 and its 改名 pencil, grey with the reason under it while the center cannot take a name.
+  List<Widget> _nameRows(ServiceStatus st) {
+    final names = widget.names;
+    if (names == null) return [_row('名称', st.name)];
+    final blocked = renameBlocked(names, st.id);
+    return [
+      _row('名称', st.name, trailing: RenameEntry(blocked: blocked, onPressed: () => _rename(names, st))),
+      renameWhy(context, blocked),
+    ];
+  }
+
+  Future<void> _rename(DeviceNames names, ServiceStatus st) async {
+    final id = st.id;
+    if (id == null) return;
+    final name = await askDeviceName(context, st.name);
+    if (name == null || name == st.name) return;
+    final said = await renameDevice(names, id, name, (n) async {
+      final r = await m.setName(n);
+      return r == null ? upgradeServiceText : (r ? null : renameFailedText);
+    });
+    if (said != null) _say(said);
+  }
 
   Future<void> _editPassword(String current) async {
     final pw = TextEditingController(text: current);
@@ -525,7 +553,7 @@ class _LocalSectionState extends State<LocalSection> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([m, _resetFailed]),
+      listenable: Listenable.merge([m, _resetFailed, ?widget.names]),
       builder: (context, _) {
         final st = m.status;
         final buttons = Wrap(spacing: 8, children: [
@@ -538,6 +566,7 @@ class _LocalSectionState extends State<LocalSection> {
         ]);
         return Column(children: [
         SectionCard(title: '本机', children: [
+          IdChangedNotice(localDir: widget.data.localDir),
           // The service's state and its 启动 / 停止 / 重启 come first: they decide whether the rest means anything.
           _row('服务', st == null ? '未运行（${m.error ?? '连接中'}）' : '运行中'),
           Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: buttons),
@@ -548,9 +577,7 @@ class _LocalSectionState extends State<LocalSection> {
                 child: Text(line, style: TextStyle(color: RappTokens.of(context).accent)),
               ),
             ..._idRows(st),
-            _row('名称', st.name,
-                trailing: _icon('edit-name', '修改本机名', Icons.edit,
-                    () => askDeviceName(context, current: st.name, save: m.setName))),
+            ..._nameRows(st),
             _passwordRow(st.password),
             if (st.pairedUnreadable)
               Padding(

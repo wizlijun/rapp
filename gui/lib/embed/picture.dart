@@ -15,6 +15,7 @@ import '../platform_caps.dart' show pinchZoom;
 import '../ui/controls.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
+import '../ui/scope_keys.dart';
 import '../ui/rule_snack.dart';
 import '../ui/tokens.dart';
 import 'focus_gray.dart';
@@ -536,7 +537,9 @@ class _PictureState extends State<Picture> implements TouchSink {
           // The layout's keys come before A: the Windows / Linux port would send Ctrl+Alt+Shift+1 on.
           onKeyEvent: (_, event) => widget.frozen
               ? KeyEventResult.ignored
-              : layoutShortcut(event, widget.state) || widget.state.port?.handleKeyEvent(_sid, event) == true
+              : layoutShortcut(event, widget.state) ||
+                      scopeShortcut(event, widget.state) ||
+                      widget.state.port?.handleKeyEvent(_sid, event) == true
               ? KeyEventResult.handled
               : KeyEventResult.ignored,
           onFocusChange: (hasFocus) {

@@ -2257,12 +2257,12 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - [ ] 繁体中文系统：按 `cmn-Hant-TW` 识别，日志里 `language cmn-Hant-TW`。
 
 还没做的差距（大）：
-- [ ] 国内大多数安卓机没有可用的系统中文识别，语音按钮不出现，AI 整理和语音学习跟着没有。要么把微信离线引擎编进安卓，要么接厂商识别服务（审计第 1 节第 1 条）。
+- [x] 国内大多数安卓机没有可用的系统中文识别，语音按钮不出现，AI 整理和语音学习跟着没有。已对齐 macOS/iOS 正式版：安卓正式版默认带微信离线引擎（`SpeechHostAuto`，模型未就绪或无 dotprod 时自动回退系统识别，仅非计费 Wi-Fi 按需下载、不进 APK、保留应用内更新，`RAPP_SPEECH=system` 作退路）。
 - [ ] 安卓没有内置中文输入法：写作版不会自动切中文，实体键盘打中文靠系统输入法（审计第 1 节第 2 条）。
 - [ ] 捏合放大后局部串流外面没有底图，露空白、点那里不算点在画面上（审计第 1 节第 3 条；先看实机 1964 那条有多明显）。
 
 没查清的：
-- [ ] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（iOS 有探测和提示，安卓 `net()` 恒为可用）。
+- [x] 华为、小米、荣耀按应用关掉联网时 rApp 会怎样（安卓已对齐 iOS 实现 `rapp/android` `net` 探测 + `ConnectivityManager` 权限/限制检查，被系统或厂商防火墙拦截时弹「没有网络权限」与「设置」入口，纯局域网超时不误拦）。
 - [ ] iOS 的 Swift 会话层修过的几十个问题，只对照了 hello 顺序和断开原因两条；其余要逐个和 Rust 会话库对照，回前台慢（1768、1769）可能在这里。
 
 ## 安卓实体键盘用内置输入法（分支 `feat/android-rime`，规格 `docs/superpowers/specs/2026-11-30-rapp-android-rime-ime-design.md`）
@@ -2425,7 +2425,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - 触屏（手机/平板）上拖动排序还没做；现在长按打开菜单
 - 设备间布局顺序合并要取较晚的顺序（规格 §6.11）；L2 接同步时加 `order_at`，现在是取并集
 - 布局卡片的状态灯（各格里最急的状态，§6.10），以及离线/已结束格子的缩略图着色
-- 布局卡片上的「加入项目」和项目过滤（L2）
+- [x] 布局卡片上的「加入项目」和项目过滤（已随项目 scope 做完，见「项目 scope」）
 - iPad 上考虑用 ⌃⌘ 代替 Ctrl+Alt+Shift 做格子快捷键
 - 打开布局时自动打开格子里的会话：设备在线但打开失败的不重试；布局加载后再放进格子的会话不自动开（要用户在格子里选）
 - 焦点格的会话结束后，`_adoptFocusKey` 会把它重新设为当前（显示一样，只是不严格）；要严格就只收活的会话
@@ -2608,7 +2608,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），合并对齐 `0.15.102`–`0.15.103`，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.103](https://github.com/wizlijun/rapp/releases/tag/v0.15.103) GitHub Release（保留原有 macOS arm64 + Intel x86_64、Android `.apk`、`latest.json` 共 10 项资产及 `Latest` 标记；`v0.15.102` 为 Windows-only 发布）。
 - [x] 对齐 `0.15.102`–`0.15.103`（`rust/speech-linux` 中 `#[cfg(target_os = "windows")]` 隔离、`gui/lib/embed/linux_candidates.dart` 双端通道隔离保持 Linux `rapp/linux_candidates`、以及 macOS Intel x86_64 打包与官网选择器更新）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-speech-linux` 4/4 单测、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,175 项测试通过（含 `linux_candidates_test.dart`、`linux_speech_test.dart`、`windows_candidates_test.dart`、`windows_speech_test.dart` 148/148 全过）。
-- [ ] 上游跟进备注（不影响 Linux 运行态）：在 Linux 宿主机跑 `gui/test/ui/overview_test.dart:1780`（`TargetPlatform.windows` 变体）时，`gui/lib/ui/main_state.dart:250` 仅判 `caps.speechWorker && defaultTargetPlatform == TargetPlatform.windows` 而未判 `Platform.isWindows`，导致在 Linux 上误实例化 `WindowsSpeechChannel` 并在 `FakeAsync` 下调用 `Process.start` 遗留 pending timer；后续可在共享 `main_state.dart` 中补 `Platform.isWindows` 守卫。
+- [x] 上游跟进备注（不影响 Linux 运行态）：在 Linux 宿主机跑 `gui/test/ui/overview_test.dart:1780`（`TargetPlatform.windows` 变体）时，`gui/lib/ui/main_state.dart:250` 仅判 `caps.speechWorker && defaultTargetPlatform == TargetPlatform.windows` 而未判 `Platform.isWindows`，导致在 Linux 上误实例化 `WindowsSpeechChannel` 并在 `FakeAsync` 下调用 `Process.start` 遗留 pending timer；上游 `1975ae56` 已修复，Linux 宿主机 `0.15.109` 全量 5,230 项 Flutter 测试已 0 失败通过。
 - [x] `v0.15.103`（源码 `73f99fa7`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.103` 全部 10 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015103-parity.md`。
 
 ## Linux 0.15.104 版本跟随对齐与发布（2026-12-01）
@@ -2674,3 +2674,30 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [ ] 实机：一台没添加中心服务所在主机的设备，确认总览里中心服务能连上、名字和常用语等能同步；在中心所在主机的 service.log 里看到 `"result":"guest"`
 - [ ] 实机：同一台访客设备打开中心主机的 app 列表、终端，确认仍然要密码
+
+## 设备 id 统一与改名（2026-12-02）
+
+- [x] 中心服务内置 `devices`、hello 带 id、手机/pad hub 登记 id、`id taken` 自动换号、`set_name`、名字缓存与显示。规格：`docs/superpowers/specs/2026-12-02-rapp-device-id-and-name-design.md`。
+- [ ] I1 实机：只连局域网主机的手机，打开一次 app 后，relay 的设备列表里也有它的 id。
+- [ ] I1 实机：两台不同密钥的设备用同一个 id，后到的自动换号并提示；电脑上 GUI 的 hub 不登记。
+- [ ] I3 实机（两台电脑 + 一部手机）：一台改名，另两端几秒内看到。
+- [ ] I3 实机：断开中心服务后改名入口变灰；断开期间别台不更新，连回后补上。
+
+## Linux 0.15.109 版本跟随对齐与发布（2026-12-02）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），从 `v0.15.109`（`e4563181`）干净构建（跳过 Windows-only `v0.15.106` 与 `v0.15.110`），将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.109](https://github.com/wizlijun/rapp/releases/tag/v0.15.109) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.105`–`0.15.109`（`c4b95a0f` 统一 9 位设备 ID 与冲突换号、运行时设备改名同步、`rapp-center` 新增内置 `devices` 路由 `/devices/v1/…`，以及全览直开布局卡片、远程设备列折叠对齐、内存余力 1024 二进制步进与 `1975ae56` 修复 Windows 语音缺失二进制守卫）：更新 `scripts/test-linux-bundle.py` 覆盖 `/v1/routes` `devices` 与 `PUT /devices/v1/name/<id>` / `GET /devices/v1/all` 冒烟、更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-center`/`rapp-conn`/`rapp-hub`/`rapp-service`/`rapp-net` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,230 项全量测试（`+5230 ~4` 零失败一次通过）。
+- [x] `v0.15.109`（源码 `94afa6ae`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，cherry-pick 回 `main` 并同步仓库下载快照（`website/releases.json` 含 `v0.15.110`/`v0.15.109` 9 项资产/`v0.15.106`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015109-parity.md`。
+
+## 项目 scope（规格：`docs/superpowers/specs/2026-11-26-rapp-project-scope-refactor-design.md`）
+
+- [x] 全部 / 项目 / 自由区三种范围，卡片「#」、「其他 N」、全景项目行、⌃⌘⇧[ 回到上一个项目
+- [ ] Linux 独立窗口跟着 scope 藏起/回来（`rapp_windows.cc`）没在 Linux 上编译和跑过，需要验证
+- [ ] 手机的项目过滤以后做（`scope.dart` 的纯函数可以共用）
+- 全景的剪贴板/传输摘要仍按全部计数（定了：不跟 scope）
+
+## Linux 0.15.111 版本跟随对齐与发布（2026-12-02）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.111`（`91d1b791`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.111](https://github.com/wizlijun/rapp/releases/tag/v0.15.111) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 12 项全平台资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.111`（`feat/project-scope` 全部/项目/自由区范围过滤、「其他 N」折叠、卡片「#」标签、随 scope 过滤布局、`gui/linux/runner/rapp_windows.cc` 新增 `set_detached_hidden` / `scope_hidden` 独立窗口藏起与恢复在 Linux GTK3 Release 构建 0 警告编译通过、`Ctrl+Alt+Shift+[` 返回上一个项目快捷键，以及 `feat/android-ios-align`）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,333 项全量测试（`+5333 ~4` 零失败一次通过）。
+- [x] `v0.15.111`（源码 `08cd25e0`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.111` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015111-parity.md`。

@@ -48,6 +48,15 @@ void main() {
 
   InputHistory history() => InputHistory(data: () => data);
 
+  test('projectId reads project.id, else null', () {
+    InputEntry e(Object? p) =>
+        InputEntry.parse({...rec('01A', '2026-11-15T09:00:00+09:00', 't'), 'project': ?p}, me: 'dev1')!;
+    expect(e({'id': 'a', 'name': 'A'}).projectId, 'a');
+    expect(e(null).projectId, isNull);
+    expect(e('a').projectId, isNull);
+    expect(e({'id': 3}).projectId, isNull);
+  });
+
   test('aiOriginal reads the original', () {
     InputEntry e(Object? ai) =>
         InputEntry.parse({...rec('01A', '2026-11-15T09:00:00+09:00', '整理后'), 'ai': ?ai}, me: 'dev1')!;

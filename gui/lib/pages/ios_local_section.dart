@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 
+import '../data_dir.dart' show saveDeviceName, savedDeviceName;
 import '../hub_client.dart';
 import '../mobile_channel.dart';
 import '../paths.dart';
@@ -13,7 +14,9 @@ import '../ui/controls.dart';
 import '../ui/prefs.dart';
 import '../ui/resources_state.dart' show sizeText;
 import '../ui/tokens.dart' show controlGapOf;
+import '../state/device_names.dart';
 import 'local_section.dart' show keyMask;
+import 'rename_device.dart';
 import 'section_card.dart';
 
 /// Bytes of every file under [dir] (links not followed); 0 when it is missing or unreadable. Sync: run it off the
@@ -41,6 +44,7 @@ class IosLocalSection extends StatefulWidget {
     required this.prefs,
     required this.onPrefs,
     required this.data,
+    this.names,
     this.version,
   });
   final HubClient hub;
@@ -51,6 +55,9 @@ class IosLocalSection extends StatefulWidget {
 
   /// The data root; 数据用量 is its `files/`.
   final DataDir data;
+
+  /// The center's device names: 改名 goes through it (device-name spec §6.1). Null: no 改名 entry.
+  final DeviceNames? names;
 
   /// The app's version; null asks `rapp/ios`.
   final Future<String> Function()? version;
@@ -68,6 +75,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   void initState() {
     super.initState();
     widget.hub.addListener(_onHub);
+    widget.names?.addListener(_onNames);
     if (widget.hub.lastAccess == null) widget.hub.access().catchError((_) => const HubAccess(null, false, ''));
     dirBytesOffThread(widget.data.filesDir).then((n) {
       if (mounted) setState(() => _bytes = n);
@@ -80,6 +88,7 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   @override
   void dispose() {
     widget.hub.removeListener(_onHub);
+    widget.names?.removeListener(_onNames);
     super.dispose();
   }
 
@@ -89,6 +98,45 @@ class _IosLocalSectionState extends State<IosLocalSection> {
   void _onHub() {
     final a = widget.hub.lastAccess;
     if (a != _seen && mounted) setState(() => _seen = a);
+  }
+
+  void _onNames() {
+    if (mounted) setState(() {});
+  }
+
+  /// The name this device goes by: the one the person gave it (`service.json`), else the hub's.
+  String _name(HubAccess? a) => savedDeviceName(widget.data.localDir) ?? a?.name ?? '';
+
+  Future<void> _rename(DeviceNames names, String id, String current) async {
+    final name = await askDeviceName(context, current);
+    if (name == null || name == current) return;
+    final said = await renameDevice(names, id, name, (n) async {
+      try {
+        saveDeviceName(widget.data.localDir, n);
+      } catch (_) {
+        return renameFailedText;
+      }
+      // Kept in service.json: a hub that missed it takes it at its next start.
+      try {
+        await widget.hub.setName(n);
+        await widget.hub.access();
+      } catch (_) {}
+      return null;
+    });
+    if (mounted) setState(() {});
+    if (said != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(said)));
+  }
+
+  List<Widget> _nameRows(HubAccess? a) {
+    final names = widget.names;
+    final name = _name(a);
+    if (names == null) return [_row('本机名', Text(name))];
+    final id = names.selfId;
+    final blocked = renameBlocked(names, id);
+    return [
+      _row('本机名', Text(name), trailing: RenameEntry(blocked: blocked, onPressed: () => _rename(names, id!, name))),
+      renameWhy(context, blocked),
+    ];
   }
 
   void _setKeepAwake(bool on) {
@@ -129,9 +177,10 @@ class _IosLocalSectionState extends State<IosLocalSection> {
     final a = widget.hub.lastAccess;
     final bytes = _bytes;
     return SectionCard(title: '本机', children: [
+      IdChangedNotice(localDir: widget.data.localDir, reopen: true),
       _row('接入点', SelectableText(a?.relay ?? '未设置')),
       _keyRow(a),
-      _row('本机名', Text(a?.name ?? '')),
+      ..._nameRows(a),
       _row('数据用量', Text(bytes == null ? '计算中…' : sizeText(bytes))),
       _row('版本', Text(_version ?? '')),
       // Bounded, so the switch stays near its label.
