@@ -60,13 +60,26 @@ class StateLink {
   /// True when the last [health] found the `devices` builtin (v1) in `/v1/routes`: device names (`api/devices.md`).
   bool devices = false;
 
+  /// `prefs` takes any document name (`"open": true` on its route; sync spec §6). False: only the quick-area docs.
+  bool prefsOpen = false;
+
+  /// The `inputs`, `pins` and `rules` builtins (v1) are there (sync spec §7.0).
+  bool inputs = false, pins = false, rules = false;
+
+  /// Bytes each builtin keeps, from the last [health] (`size`); empty from a service that does not say.
+  Map<String, int> size = const {};
+
   /// True only for a 200 from a center service. Never throws. Also refreshes [prefs] and [devices].
   Future<bool> health() async {
     prefs = false;
     devices = false;
+    prefsOpen = inputs = pins = rules = false;
+    size = const {};
     try {
       final j = await _getJson(_uri('/v1/health'));
       if (j['name'] != 'rapp-state') return false;
+      final sz = j['size'];
+      if (sz is Map) size = {for (final e in sz.entries) if (e.key is String && e.value is int) e.key as String: e.value as int};
       if (j['routes'] == true) {
         try {
           final r = await _getJson(_uri('/v1/routes'));
@@ -74,9 +87,14 @@ class StateLink {
           bool has(String n) => list is List && list.any((e) => e is Map && e['name'] == n && e['v'] == 1);
           prefs = has('prefs');
           devices = has('devices');
+          prefsOpen = prefs && list is List && list.any((e) => e is Map && e['name'] == 'prefs' && e['open'] == true);
+          inputs = has('inputs');
+          pins = has('pins');
+          rules = has('rules');
         } catch (_) {
           prefs = false;
           devices = false;
+          prefsOpen = inputs = pins = rules = false;
         }
       }
       return true;
@@ -117,6 +135,20 @@ class StateLink {
       throw const StateLinkError(0);
     }
     throw StateLinkError(status);
+  }
+
+  /// Any call to the service: [path] from the root (`/pins/v1/all`), [body] sent as JSON when given. Returns the
+  /// status and the reply as JSON (null when empty or not JSON). Throws [StateLinkError] (0) only when the call itself
+  /// fails; every status comes back.
+  Future<(int, Object?)> call(String method, String path, {Map<String, String>? query, Object? body}) async {
+    final (status, text) = await _sendRaw(method, _uri(path, query), body == null ? '' : jsonEncode(body), 'application/json');
+    Object? j;
+    if (text.isNotEmpty) {
+      try {
+        j = jsonDecode(text);
+      } catch (_) {}
+    }
+    return (status, j);
   }
 
   /// Replaces this [device]'s usage whole.

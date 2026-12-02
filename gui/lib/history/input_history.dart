@@ -158,13 +158,19 @@ class InputHistory extends ChangeNotifier {
   Future<void> _scan() async {
     final dd = data();
     final me = dd.deviceId();
-    final devices = Directory(dd.devicesDir);
     final seen = <String>{};
     var changed = false, read = 0, bad = 0, failed = 0;
-    if (await devices.exists()) {
-      await for (final dev in devices.list(followLinks: false)) {
-        if (dev is! Directory) continue;
-        final inputs = Directory('${dev.path}/inputs');
+    // Each device's own folder, and other devices' records fetched from the center service (sync spec §7.6).
+    final dirs = <Directory>[];
+    for (final (root, sub) in [(dd.devicesDir, '/inputs'), ('${dd.localDir}/inputs-cache', '')]) {
+      final d = Directory(root);
+      if (!await d.exists()) continue;
+      await for (final dev in d.list(followLinks: false)) {
+        if (dev is Directory) dirs.add(Directory('${dev.path}$sub'));
+      }
+    }
+    {
+      for (final inputs in dirs) {
         if (!await inputs.exists()) continue;
         await for (final f in inputs.list(followLinks: false)) {
           if (f is! File || !f.path.endsWith('.jsonl')) continue;

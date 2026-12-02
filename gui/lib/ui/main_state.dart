@@ -30,7 +30,16 @@ import '../ai_usage_model.dart';
 import '../hub_client.dart';
 import '../state/state_out.dart' show AppReport;
 import '../state/device_names.dart';
+import '../pages/sync_section.dart' show sizeOver, bytesText;
+import '../state/apps_sync.dart';
+import '../state/doc_sync.dart';
+import '../state/inputs_sync.dart';
+import '../state/panes_sync.dart';
+import '../state/pins_sync.dart';
+import '../state/rules_sync.dart';
 import '../state/state_sync.dart';
+import '../state/sync_log.dart';
+import '../state/workspace_sync.dart';
 import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
 import '../quick/quick_sync.dart';
@@ -320,9 +329,12 @@ class MainState extends ChangeNotifier {
     hub?.askNet();
     _lastError = hub?.lastError;
     _netLevel = hub?.net?.level;
-    final loaded = loadWorkspace(data.sharedDir);
-    workspace = loaded.workspace;
-    if (loaded.problem != null) hint = loaded.problem!;
+    syncLog = SyncLog(Platform.isIOS || Platform.isAndroid
+        ? '${data.localDir}/logs'
+        : logDir(Platform.environment, Platform.operatingSystem));
+    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, onAdopt: _onWorkspaceAdopt);
+    workspace = workspaceDoc.workspace;
+    if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     this.profiles = profiles ?? AppProfileStore.load(data.sharedDir, null);
     final pp = this.profiles.problem;
     if (pp != null) hint = hint.isEmpty ? pp : '$hint；$pp';
@@ -334,6 +346,7 @@ class MainState extends ChangeNotifier {
       now: () => _now().millisecondsSinceEpoch,
       log: _log,
     );
+    _setUpSync();
     // A layout loaded when the app last ran comes back; its sessions open as their devices come online (§6.3).
     if (_layout.loaded != null) {
       currentKey = _layout.focusKey;
@@ -426,15 +439,17 @@ class MainState extends ChangeNotifier {
     }
     _loadRules();
     _forgetHotwords();
-    final loaded = loadWorkspace(d.sharedDir);
-    workspace = loaded.workspace;
-    if (loaded.problem != null) hint = loaded.problem!;
+    workspaceDoc.reload();
+    workspace = workspaceDoc.workspace;
+    if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
     profiles.removeListener(_onProfiles);
     profiles = AppProfileStore.loadWith(d.sharedDir, profiles.builtin);
     final pp = profiles.problem;
     if (pp != null) hint = hint.isEmpty ? pp : '$hint；$pp';
     profiles.addListener(_onProfiles);
+    profiles.onCommit = appsDoc.saved;
+    appsDoc.reload();
     StateRulesLibrary.load(d, _builtinStateRules).then((lib) {
       if (data.root == d.root) {
         stateRules = lib;
@@ -872,7 +887,38 @@ class MainState extends ChangeNotifier {
       _queue(HintRecord('中心服务连不上，先用本机的', _now()));
     }
     _markPushedRows(sync);
+    _checkCenterSize(sync.centerSize);
     notifyListeners();
+  }
+
+  /// The size lines crossed and already told (sync spec §7.10: once per line crossed, kept across starts).
+  Set<String>? _sizeTold;
+
+  void _checkCenterSize(Map<String, int> size) {
+    if (size.isEmpty) return;
+    final file = File('${data.localDir}/center-size-told.json');
+    var told = _sizeTold;
+    if (told == null) {
+      try {
+        final j = jsonDecode(file.readAsStringSync());
+        told = j is List ? {for (final e in j) if (e is String) e} : <String>{};
+      } catch (_) {
+        told = <String>{};
+      }
+    }
+    final over = sizeOver(size);
+    final fresh = over.difference(told);
+    final next = told.intersection(over).union(over);
+    if (fresh.isNotEmpty) {
+      final total = size.values.fold(0, (a, b) => a + b);
+      _queue(HintRecord('中心服务的数据有 ${bytesText(total)}，占得比较多，可以在「同步」里清理一下', _now()));
+    }
+    if (next.length != told.length || fresh.isNotEmpty) {
+      try {
+        file.writeAsStringSync(jsonEncode(next.toList()..sort()));
+      } catch (_) {}
+    }
+    _sizeTold = next;
   }
 
   /// Whether the center service feeds the queue and the needs (the phone home reads it to pick its rows).
@@ -5956,8 +6002,10 @@ class MainState extends ChangeNotifier {
   List<Project> get projects => workspace.projects;
 
   Project? _project(String id) {
+    // An id merged into another at a first join (sync spec §7.3) still finds its project: history keeps the old one.
+    final to = workspaceDoc.book.alias[id];
     for (final p in workspace.projects) {
-      if (p.id == id) return p;
+      if (p.id == id || p.id == to) return p;
     }
     return null;
   }
@@ -7012,10 +7060,105 @@ class MainState extends ChangeNotifier {
       ];
 
   void _saveWorkspace() {
-    try {
-      saveWorkspace(data.sharedDir, workspace);
-    } catch (e) {
-      hint = '项目和常用没有保存：${_fsReason(e)}';
+    workspaceDoc.saved(workspace);
+    final e = workspaceDoc.saveError;
+    if (e != null) hint = '项目和常用没有保存：${_fsReason(e)}';
+    notifyListeners();
+  }
+
+  // ---- sync with the center service (sync spec 2026-12-02) ----
+
+  /// One line per sync step, no contents (§7.4).
+  late final SyncLog syncLog;
+  late final WorkspaceDoc workspaceDoc;
+  late final AppsDoc appsDoc;
+  late final PanesSyncDoc panesDoc;
+  late final DocSync docSync;
+  late final RulesSync rulesSync;
+  late final PinsSync pinsSync;
+  late final InputsSync inputsSync;
+
+  void _setUpSync() {
+    appsDoc = AppsDoc(store: () => profiles, deviceDir: () => data.prefsDir());
+    profiles.onCommit = appsDoc.saved;
+    panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
+    _layout.onPanesChanged = panesDoc.saved;
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc], log: syncLog, clock: _now);
+    rulesSync = RulesSync(
+        dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
+    pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);
+    inputsSync = InputsSync(
+      ownDir: () {
+        final id = data.deviceId();
+        return id == null ? null : data.inputsDir(id);
+      },
+      localDir: data.localDir,
+      device: () => data.deviceId(),
+      onNew: () => unawaited(history.refresh()),
+      log: syncLog,
+    );
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+      p.addListener(notifyListeners);
+      stateSync?.addPart(p);
+    }
+  }
+
+  void _onWorkspaceAdopt(Workspace w, Map<String, String> alias) {
+    workspace = w;
+    // A project merged into a same-named one: the layouts tagged with the old id follow (§7.3).
+    for (final e in alias.entries) {
+      for (final l in [...layoutsInOrder]) {
+        if (!l.projects.contains(e.key)) continue;
+        final next = <String>[];
+        for (final p in l.projects) {
+          final q = p == e.key ? e.value : p;
+          if (!next.contains(q)) next.add(q);
+        }
+        _layout.setProjects(l.id, next);
+      }
+    }
+    positions.dropExcept({for (final p in workspace.projects) p.id});
+    _reloadProjectState();
+    notifyListeners();
+  }
+
+  void _onPanesAdopt() {
+    _cellsToOpen.clear();
+    if (_layout.loaded != null) {
+      currentKey = _layout.focusKey;
+      _wantCells();
+      _openCells();
+    }
+    notifyListeners();
+  }
+
+  void _reloadStateRules() {
+    final d = data;
+    StateRulesLibrary.load(d, _builtinStateRules).then((lib) {
+      if (_disposed || data.root != d.root) return;
+      stateRules = lib;
+      _resendRules();
+      notifyListeners();
+    });
+  }
+
+  /// Pins written or removed by the sync: shown as restored pins, or dropped like an unpin.
+  Future<void> _onPinFiles(List<String> added, List<String> removed) async {
+    final p = port;
+    for (final path in removed) {
+      for (final e in [...resources.clips]) {
+        if (e.path != path) continue;
+        e.path = null;
+        final copy = resources.unpin(e.seq, sessionEnded: e.ended);
+        if (copy != null) p?.dropCopy(copy);
+      }
+    }
+    if (p == null) return;
+    for (final path in added) {
+      final r = await p.loadPin(path);
+      if (_disposed) return;
+      if (r == null) continue;
+      resources.addRestored(path: path, copy: r.copy, kind: r.kind, title: pinTitle(path), at: pinTime(path) ?? DateTime.now());
     }
     notifyListeners();
   }
@@ -7069,6 +7212,7 @@ class MainState extends ChangeNotifier {
       e.path = null;
       final copy = resources.unpin(e.seq, sessionEnded: e.ended);
       if (copy != null) p.dropCopy(copy);
+      pinsSync.changed();
       return;
     }
     if (!canPin(e)) return;
@@ -7094,6 +7238,7 @@ class MainState extends ChangeNotifier {
         } else {
           now.path = path;
           _hintFirstPin();
+          pinsSync.changed();
         }
       }
     } else {
@@ -7187,6 +7332,10 @@ class MainState extends ChangeNotifier {
     names?.removeListener(notifyListeners);
     names?.dispose();
     quickSync?.dispose();
+    for (final p in [docSync, rulesSync, pinsSync, inputsSync]) {
+      stateSync?.parts.remove(p);
+      p.dispose();
+    }
     profiles.removeListener(_onProfiles);
     _portSub?.cancel();
     _termSub?.cancel();
