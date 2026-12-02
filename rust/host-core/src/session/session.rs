@@ -185,6 +185,8 @@ pub struct Session {
 impl Session {
     /// Starts the session thread and the reader thread for a connection whose first message
     /// (a hello) and any bytes after it are already read.
+    // One argument per thing the server knows of the connection; a struct would only be unpacked again here.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         inner: Arc<Inner>,
         id: u64,

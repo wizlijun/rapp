@@ -16,6 +16,14 @@ pub enum Op {
         name: Option<String>,
     },
     ListApps,
+    /// 看一眼 (peek spec): what `app` is doing, for a card of it that is not open on the asking device. In use: who
+    /// has it; else, with `rules` (the asker's state-rules pack for it, JSON), the first state the rules read off
+    /// it in a short quiet look. Old devices answer `unknown op`.
+    Peek {
+        app: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        rules: String,
+    },
     /// Read this device's logs (log screen spec §3); answered from `State::log_dir`.
     Logs(crate::logq::LogQuery),
     /// Presence probe: answered ok, never logged, starts nothing.
@@ -177,6 +185,14 @@ mod tests {
         let v = serde_json::to_value(Op::Auth { password: None, name: None }).unwrap();
         assert_eq!(v, json!({"op":"auth"}));
         assert_eq!(serde_json::to_value(Op::ListApps).unwrap(), json!({"op":"list_apps"}));
+        assert_eq!(
+            serde_json::to_value(Op::Peek { app: "com.x".into(), rules: String::new() }).unwrap(),
+            json!({"op":"peek","app":"com.x"})
+        );
+        assert_eq!(
+            serde_json::from_value::<Op>(json!({"op":"peek","app":"com.x","rules":"{}"})).unwrap(),
+            Op::Peek { app: "com.x".into(), rules: "{}".into() }
+        );
         assert_eq!(serde_json::to_value(Op::Ping).unwrap(), json!({"op":"ping"}));
         let op: Op = serde_json::from_value(json!({"op":"auth","password":"p"})).unwrap();
         assert_eq!(op, Op::Auth { password: Some("p".into()), name: None });

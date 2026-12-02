@@ -324,6 +324,17 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             crate::labels::request(state, &mut s, &peer, op).await
         }
         Ok(Op::Open { app, .. }) if rapp_term::id::is_term(&app) => crate::term::open(state, &mut s, &app, peer).await,
+        // 看一眼 (peek spec): polled from B's session list, so a success writes nothing; failures stay visible.
+        Ok(Op::Peek { app, rules }) => {
+            let r = match crate::peek::look(state, &app, &rules).await {
+                Ok(v) => ok(v),
+                Err(e) => err(&format!("{e:#}")),
+            };
+            if r["ok"] != true {
+                log_request(state, &peer, json!({"op": "peek", "app": app}), &r);
+            }
+            reply_and_finish(&mut s, r).await
+        }
         Ok(Op::Open { app, side }) => open(state, s, &app, side, peer).await,
         Ok(Op::ListShares) => crate::forward::serve_list(state, s, peer).await,
         Ok(op @ (Op::Shares | Op::Share { .. } | Op::Unshare { .. })) => crate::sharing::serve(state, s, op, peer).await,

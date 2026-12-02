@@ -25,6 +25,7 @@ mod outbox;
 mod own;
 mod own_name;
 mod pace;
+mod peek;
 mod peer;
 mod pipe;
 pub mod prelogin;

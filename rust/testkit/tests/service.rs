@@ -751,6 +751,27 @@ async fn takeover_logs_the_old_session_as_taken_over_by_the_new_device() {
 }
 
 #[tokio::test]
+async fn a_peek_at_an_app_in_use_names_who_and_leaves_it_alone() {
+    let a = service().await;
+    let home = a.home.path();
+    let ep = b_endpoint();
+    let (one, two) = (b_named(&ep, &a, "b-one").await, b_named(&ep, &a, "b-two").await);
+    let mut s1 = open_app(&one, "com.example.echo").await;
+    wait_log(home, "session_start", |v| v["name"] == "b-one").await;
+    let r = req(&two, json!({"op":"peek","app":"com.example.echo","rules":"{}"})).await;
+    assert_eq!(r["in_use"]["name"], "b-one", "{r}");
+    // Nothing went to the worker and the session goes on.
+    let stdin = stdin_lines(a.bins.path(), "com.example.echo");
+    assert!(stdin.iter().all(|v| v["cmd"] != "probe"), "{stdin:?}");
+    say(&mut s1, "still here").await;
+    // Nobody on it, and no rules: nothing to learn, nothing opened.
+    let r = req(&two, json!({"op":"peek","app":"com.example.other"})).await;
+    assert_eq!(r, json!({"ok": true}), "{r}");
+    // A look writes nothing in 访问记录.
+    assert!(log_events(home).iter().all(|e| e["op"] != "peek"), "{:?}", log_events(home));
+}
+
+#[tokio::test]
 async fn takeover_is_recorded_even_when_old_b_resets_its_stream() {
     let a = service().await;
     let home = a.home.path();
