@@ -28,7 +28,7 @@ struct Rig {
 
 async fn start() -> Rig {
     let data = tempfile::tempdir().unwrap();
-    let config = Config { listen: "127.0.0.1:0".parse().unwrap(), ..Config::default() };
+    let config = Config { listen: "127.0.0.1:0".parse().unwrap(), tcp: None, ..Config::default() };
     let opts = Opts {
         data: data.path().to_path_buf(),
         config,
@@ -400,7 +400,7 @@ async fn probe_of_a_stopped_relay_times_out() {
 #[tokio::test]
 async fn an_enrolled_connection_outlives_the_unenrolled_idle_deadline() {
     let data = tempfile::tempdir().unwrap();
-    let mut config = Config { listen: "127.0.0.1:0".parse().unwrap(), ..Config::default() };
+    let mut config = Config { listen: "127.0.0.1:0".parse().unwrap(), tcp: None, ..Config::default() };
     config.limits.unenrolled_idle_secs = 1;
     let opts = Opts { data: data.path().to_path_buf(), config, log: Log::file(data.path(), "relay.log"), enroll_from_env: false };
     let relay = Relay::start(opts).await.unwrap();

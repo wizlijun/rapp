@@ -635,7 +635,7 @@ impl RelayRig {
     /// for tests that open more forwards than that.
     pub async fn start_with_connect_limit(per_min: u32) -> RelayRig {
         let data = tempfile::tempdir().unwrap();
-        let mut config = rapp_relay::config::Config { listen: "127.0.0.1:0".parse().unwrap(), ..Default::default() };
+        let mut config = rapp_relay::config::Config { listen: "127.0.0.1:0".parse().unwrap(), tcp: None, ..Default::default() };
         config.limits.connect_per_target_per_min = per_min;
         let relay = Self::boot_config(data.path(), config).await;
         let key = rapp_wire::Key::new_for_relay(&relay.fp);
@@ -659,7 +659,7 @@ impl RelayRig {
     }
 
     async fn boot_with(data: &Path, listen: SocketAddr, enroll: rapp_relay::config::Enroll) -> rapp_relay::server::Relay {
-        Self::boot_config(data, rapp_relay::config::Config { listen, enroll, ..Default::default() }).await
+        Self::boot_config(data, rapp_relay::config::Config { listen, enroll, tcp: None, ..Default::default() }).await
     }
 
     async fn boot_config(data: &Path, config: rapp_relay::config::Config) -> rapp_relay::server::Relay {
