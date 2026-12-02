@@ -1994,12 +1994,93 @@ class MainState extends ChangeNotifier {
   void showCorner(Corner c) {
     if (corner == c) return;
     corner = c;
+    if (c == Corner.sessions) peekCards();
     notifyListeners();
   }
 
   void toggleCorner(Corner c) {
     corner = corner == c ? null : c;
+    if (corner == Corner.sessions) peekCards();
     notifyListeners();
+  }
+
+  // ---- 看一眼 (peek spec) ----
+
+  /// A card is looked at again only this long after its last look.
+  static const peekGap = Duration(seconds: 60);
+
+  /// What a look learned stands this long; then the card says 没有打开 again until the next look.
+  static const peekKept = Duration(minutes: 5);
+
+  /// The last look at each streaming card not open here, by `id/app`.
+  final Map<String, ({DateTime at, TermPs? ps, String? inUse})> _peeked = {};
+
+  /// Devices with looks under way (one look at a time each: a look may open the app's worker there).
+  final Set<String> _peekingOn = {};
+
+  /// Devices older than peek: never asked again in this run.
+  final Set<String> _peekUnsupported = {};
+
+  /// What the last look at [app] on [device] learned, while it stands ([peekKept]); null: nothing known.
+  ({DateTime at, TermPs? ps, String? inUse})? _peekOf(String device, String app) {
+    final p = _peeked['$device/$app'];
+    if (p == null || _now().difference(p.at) >= peekKept) return null;
+    return p;
+  }
+
+  /// The sessions list opened: each streaming app card not open here (labelled, or open on another desk) on a device
+  /// that is on line is looked at, unless it was within [peekGap]. A look never takes the app from anyone: the device
+  /// says who has it, or reads the app's state quietly when nobody does.
+  void peekCards() {
+    final h = hub;
+    if (h == null || !hubUsable) return;
+    final now = _now();
+    final due = <String, List<String>>{};
+    for (final e in [...standbyEntries, ...elsewhereEntries]) {
+      if (e.standby != Standby.open || isTermApp(e.app) || isDesktopApp(e.app)) continue;
+      if (deviceOffline(e.id) || _peekUnsupported.contains(e.id) || _peekingOn.contains(e.id)) continue;
+      final last = _peeked[e.key];
+      if (last != null && now.difference(last.at) < peekGap) continue;
+      final apps = due.putIfAbsent(e.id, () => []);
+      if (!apps.contains(e.app)) apps.add(e.app);
+    }
+    for (final MapEntry(key: id, value: apps) in due.entries) {
+      unawaited(_peekOn(id, apps));
+    }
+  }
+
+  Future<void> _peekOn(String id, List<String> apps) async {
+    _peekingOn.add(id);
+    try {
+      for (final app in apps) {
+        final h = hub;
+        if (h == null || !hubUsable || deviceOffline(id) || _disposed) return;
+        final rules = stateRules.choose(app, profiles.resolve(app).stateRules)?.json ?? '';
+        Map<String, dynamic> r;
+        try {
+          r = await h.peek(id, app, rules);
+        } catch (_) {
+          r = const {};
+        }
+        if (_disposed) return;
+        if (r['unsupported'] == true) {
+          _peekUnsupported.add(id);
+          return;
+        }
+        final use = r['in_use'];
+        String? inUse;
+        if (use is Map) {
+          final name = use['name'] is String ? use['name'] as String : '';
+          final who = use['id'] is String ? _deviceNameOr(use['id'] as String, name) : name;
+          inUse = who.isEmpty ? '另一台设备' : who;
+        }
+        final st = r['state'] is String ? AppState.parse(r['state'] as String) : null;
+        _peeked['$id/$app'] = (at: _now(), ps: inUse == null ? st?.ps : null, inUse: inUse);
+        notifyListeners();
+      }
+    } finally {
+      _peekingOn.remove(id);
+    }
   }
 
   void closeCorner() {
@@ -2284,6 +2365,7 @@ class MainState extends ChangeNotifier {
             name = termDisplayName(row.shown, row.host);
           }
         }
+        final peek = isTermApp(app) ? null : _peekOf(id, app);
         out.add(SessionEntry(
           sid: null,
           id: id,
@@ -2292,10 +2374,12 @@ class MainState extends ChangeNotifier {
           device: deviceName(id),
           path: '',
           lamp: Lamp.notOpened,
-          ps: standby == Standby.open ? _termPs(id, app) : null,
+          ps: standby == Standby.open ? _termPs(id, app) ?? peek?.ps : null,
+          inferred: peek?.ps != null,
           fg: standby == Standby.open ? termFg(id, app) : null,
           label: label,
           standby: standby,
+          openOn: peek?.inUse == null ? null : '在 ${peek!.inUse} 上用着',
         ));
       }
     }
@@ -2360,20 +2444,23 @@ class MainState extends ChangeNotifier {
     }
     return [
       for (final MapEntry(:key, value: (:id, :app, :name)) in firsts.entries)
-        SessionEntry(
-          sid: null,
-          id: id,
-          app: app,
-          appName: name,
-          device: deviceName(id),
-          path: '',
-          lamp: Lamp.notOpened,
-          ps: _termPs(id, app),
-          fg: termFg(id, app),
-          label: labelFor(id, app),
-          standby: Standby.open,
-          openOn: '在 ${where[key]!.join('、')} 上开着',
-        ),
+        if (isTermApp(app) ? null : _peekOf(id, app) case final peek)
+          SessionEntry(
+            sid: null,
+            id: id,
+            app: app,
+            appName: name,
+            device: deviceName(id),
+            path: '',
+            lamp: Lamp.notOpened,
+            ps: _termPs(id, app) ?? peek?.ps,
+            inferred: peek?.ps != null,
+            fg: termFg(id, app),
+            label: labelFor(id, app),
+            standby: Standby.open,
+            // A look that found it in use names the device streaming it, which a desk that only has it listed may not be.
+            openOn: peek?.inUse == null ? '在 ${where[key]!.join('、')} 上开着' : '在 ${peek!.inUse} 上用着',
+          ),
     ];
   }
 

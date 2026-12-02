@@ -517,7 +517,8 @@ class SessionBlock extends StatelessWidget {
       second = Row(
         children: [
           Flexible(
-            child: Text(_led(_status), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+            child: Text(entry.openOn == null ? _led(_status) : _openOnLine,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
           ),
           const SizedBox(width: 6),
           Text('推断', maxLines: 1, style: small),

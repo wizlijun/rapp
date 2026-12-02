@@ -15,6 +15,7 @@ import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/session_model.dart';
 import 'package:rapp/ui/sessions_tab.dart';
+import 'package:rapp/ui/term_status.dart' show programWord;
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -78,7 +79,7 @@ void main() {
   }
 
   /// m1 (mini) online with [apps] open; replies to label changes like a host would.
-  Future<void> boot(WidgetTester tester, {List<String> apps = const [], DeviceOs? localOs}) async {
+  Future<void> boot(WidgetTester tester, {List<String> apps = const [], DeviceOs? localOs, DateTime Function()? clock}) async {
     tt = tester;
     tester.view.physicalSize = const Size(1194, 834);
     tester.view.devicePixelRatio = 1;
@@ -105,7 +106,7 @@ void main() {
           t.emit({'event': 'label_reset', 'req': m['req'], 'id': m['id'], 'rev': 9});
       }
     };
-    s = MainState(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => epoch, localOs: localOs);
+    s = MainState(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), clock: clock ?? () => epoch, localOs: localOs);
     await tester.runAsync(() async {
       for (var i = 0; i < 8; i++) {
         await flush();
@@ -465,4 +466,74 @@ void main() {
       expect((open['app'], open['label_from']), ('ghostty', 'term:pty:gone'));
     });
   });
+
+  testWidgets('opening the sessions list looks at streaming cards not open here: what each does, or who uses it', (
+    tester,
+  ) async {
+    var now = epoch;
+    await boot(tester, apps: ['a'], clock: () => now);
+    final inner = t.onSend!;
+    t.onSend = (m) {
+      if (m['cmd'] != 'peek') return inner(m);
+      final r = <String, dynamic>{'event': 'peek', 'req': m['req'], 'id': m['id'], 'app': m['app']};
+      if (m['app'] == 'com.x.b') r['state'] = '{"state":"working"}';
+      if (m['app'] == 'com.x.c') r['in_use'] = {'name': 'iPad', 'id': null};
+      t.emit(r);
+    };
+    await table(1, {
+      'a': {'title': '写作', 'note': ''},
+      'com.x.b': {'title': '查资料', 'note': ''},
+      'com.x.c': {'title': '画图', 'note': ''},
+      'com.x.d': {'title': '记账', 'note': ''},
+    });
+    List<Map<String, dynamic>> peeks() => [for (final m in t.sent) if (m['cmd'] == 'peek') m];
+    expect(peeks(), isEmpty, reason: 'nothing is looked at before the list opens');
+
+    s.toggleCorner(Corner.sessions);
+    await settle(tester);
+    // One look per card not open here, never at an open one; the device gets them one after another.
+    expect(peeks().map((m) => m['app']), ['com.x.b', 'com.x.c', 'com.x.d']);
+    SessionEntry card(String app) => s.standbyEntries.singleWhere((e) => e.app == app);
+    expect((card('com.x.b').ps?.state, card('com.x.b').inferred, card('com.x.b').openOn), ('working', true, null));
+    expect((card('com.x.c').ps, card('com.x.c').openOn), (null, '在 iPad 上用着'));
+    expect((card('com.x.d').ps, card('com.x.d').openOn), (null, null), reason: 'nothing learned: 没有打开 as before');
+
+    await showOverview(tester);
+    expect(inside('block-m1/com.x.b', find.text(programWord(card('com.x.b').ps!))), findsOneWidget);
+    expect(inside('block-m1/com.x.b', find.text('推断')), findsOneWidget);
+    expect(inside('block-m1/com.x.c', find.textContaining('在 iPad 上用着')), findsOneWidget);
+    expect(inside('block-m1/com.x.d', find.text('没有打开')), findsOneWidget);
+
+    // Open again within a minute: no new looks. After it: looked at again.
+    s.toggleCorner(Corner.sessions);
+    s.toggleCorner(Corner.sessions);
+    await settle(tester);
+    expect(peeks(), hasLength(3));
+    now = epoch.add(const Duration(seconds: 61));
+    s.closeCorner();
+    s.toggleCorner(Corner.sessions);
+    await settle(tester);
+    expect(peeks(), hasLength(6));
+    // What a look learned stands five minutes.
+    now = epoch.add(const Duration(minutes: 7));
+    expect(card('com.x.b').ps, isNull);
+  });
+
+  testWidgets('a device older than peek is not asked again', (tester) async {
+    await boot(tester);
+    final inner = t.onSend!;
+    t.onSend = (m) {
+      if (m['cmd'] != 'peek') return inner(m);
+      t.emit({'event': 'peek', 'req': m['req'], 'id': m['id'], 'app': m['app'], 'unsupported': true});
+    };
+    await table(1, {
+      'com.x.b': {'title': '查资料', 'note': ''},
+      'com.x.c': {'title': '画图', 'note': ''},
+    });
+    s.toggleCorner(Corner.sessions);
+    await settle(tester);
+    expect(t.sent.where((m) => m['cmd'] == 'peek'), hasLength(1));
+    expect(s.standbyEntries.map((e) => e.openOn), [null, null]);
+  });
+
 }
