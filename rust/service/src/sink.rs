@@ -334,10 +334,12 @@ pub fn spawn(state: Arc<State>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut changes = state.sinks.subscribe();
         let mut told = Told::new();
+        // The host list as the last round read it: a device on it then and gone now was taken off.
+        let mut listed: Option<Vec<String>> = None;
         let mut due = any(&state);
         loop {
             if due {
-                round(&state, &mut told, &mut changes).await;
+                round(&state, &mut told, &mut listed, &mut changes).await;
             }
             let periodic = any(&state) || told.values().any(|v| !v.is_empty());
             tokio::select! {
@@ -353,16 +355,18 @@ fn any(state: &State) -> bool {
     state.sinks.local().is_some() || !state.sinks.remote().is_empty()
 }
 
-/// One round: drops the sinks of devices taken off `hosts.json`, then tells every known device
-/// what it was not told yet.
-async fn round(state: &Arc<State>, told: &mut Told, changes: &mut watch::Receiver<u64>) {
+/// One round: drops the sinks of devices taken off `hosts.json` since the last round (`listed`), then tells every
+/// known device what it was not told yet. A sink on a device that was never on the list stays: the relay key is all
+/// the center service asks for (center spec §11), so a device need not be added to be used for it.
+async fn round(state: &Arc<State>, told: &mut Told, listed: &mut Option<Vec<String>>, changes: &mut watch::Receiver<u64>) {
     let own = own_id(state);
-    if let Some(ids) = known_ids(&state.home) {
-        for (id, _) in state.sinks.remote() {
-            if !ids.contains(&id) {
-                forget(state, &id, "hosts");
-            }
-        }
+    let now = known_ids(&state.home);
+    let sinks: Vec<String> = state.sinks.remote().into_iter().map(|(id, _)| id).collect();
+    for id in taken_off(listed.as_deref(), now.as_deref(), &sinks) {
+        forget(state, &id, "hosts");
+    }
+    if now.is_some() {
+        *listed = now;
     }
     // This round sees the table as it is now, the forgets above included: they do not call for
     // another round. A change from here on does.
@@ -407,9 +411,28 @@ async fn round(state: &Arc<State>, told: &mut Told, changes: &mut watch::Receive
     state.log.event(Lvl::Info, "state_sink_told", json!({"sent": sent, "failed": failed}));
 }
 
+/// Of the devices with a sink (`sinks`), those on the host list `before` and not on `now`. No list now (no file,
+/// or one that cannot be read) takes nobody off; neither does a first look (`before` None).
+fn taken_off(before: Option<&[String]>, now: Option<&[String]>, sinks: &[String]) -> Vec<String> {
+    let (Some(before), Some(now)) = (before, now) else { return vec![] };
+    sinks.iter().filter(|id| before.contains(id) && !now.contains(id)).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_device_taken_off_the_list_loses_its_sink() {
+        let v = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sinks = v(&["111111111", "222222222"]);
+        // 222 was never listed: it stays.
+        assert_eq!(taken_off(Some(&v(&["111111111"])), Some(&v(&["111111111"])), &sinks), Vec::<String>::new());
+        // 111 was listed and is gone.
+        assert_eq!(taken_off(Some(&v(&["111111111", "333333333"])), Some(&v(&["333333333"])), &sinks), v(&["111111111"]));
+        assert_eq!(taken_off(None, Some(&v(&[])), &sinks), Vec::<String>::new());
+        assert_eq!(taken_off(Some(&v(&["111111111"])), None, &sinks), Vec::<String>::new());
+    }
 
     fn s(id: &str, port: u16) -> (String, u16) {
         (id.to_string(), port)

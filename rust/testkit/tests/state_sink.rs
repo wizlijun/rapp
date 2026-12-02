@@ -175,3 +175,23 @@ async fn a_center_is_reached_without_logging_in() {
     assert_eq!(back, b"hi", "through {url}");
     assert!(!b.home.path().join("paired.json").exists() || std::fs::read_to_string(b.home.path().join("paired.json")).unwrap().trim() == "[]");
 }
+
+/// C has a host list, but B (the center service) is not on it: what C hears of B stays (center spec §11: the relay
+/// key is all the center service asks for, no ID added by hand). Only a device taken off the list is forgotten.
+#[tokio::test]
+async fn a_center_heard_of_stays_off_the_host_list() {
+    let key = rapp_wire::Key::new_local();
+    let a = start_on(29530, &key, None).await;
+    let b = start_on(29540, &key, Some(state_share(29545))).await;
+    let c = start_on(29550, &key, None).await;
+    knows(&a, &[&b, &c]).await;
+    let hosts = json!([{"id": a.id, "name": a.id, "lan": [a_addr(&a.svc).to_string()]}]);
+    std::fs::write(c.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+    ipc(&a, json!({"cmd":"hosts"})).await;
+    wait_log(c.home.path(), "state_sink", |v| v["id"] == b.id.as_str() && v["on"] == true).await;
+    // C's own tell round follows the change at once; give it time to run.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(sinks(&c).await, [b.id.clone()]);
+    let gone: Vec<Value> = log_events(c.home.path()).into_iter().filter(|v| v["ev"] == "state_sink" && v["from"] == "hosts").collect();
+    assert!(gone.is_empty(), "{gone:?}");
+}
