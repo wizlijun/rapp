@@ -1,5 +1,5 @@
-// The layout area at the top of the session dropdown (design §6.10, D4): a card per layout, 「新建布局 ▾」 and,
-// while one is loaded, 「不用布局」.
+// The layout area at the top of the session dropdown (design §6.10, D4): a card per layout and 「新建布局 ▾」
+// (whose menu also offers 「不用布局」 while a layout is loaded).
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
@@ -145,37 +145,34 @@ void main() {
     expect(cell(2).left, greaterThan(cell(1).right));
     expect(cell(3).top, greaterThan(cell(1).bottom));
     expect(cell(4).left, greaterThan(cell(3).right));
-    expect(find.byKey(const Key('layout-off')), findsOneWidget);
+    expect(find.byKey(const Key('layout-off')), findsNothing);
   });
 
-  testArea('with layouts, 新建布局 and 不用布局 sit right-aligned on the 布局 title row', (tester) async {
+  testArea('with layouts, 新建布局 sits right-aligned on the 布局 title row and holds 不用布局 in its menu', (tester) async {
     await four(tester);
     final id = s.newLayout(LayoutPreset.leftRight);
     await tester.pump();
     await openList(tester);
     final title = tester.getRect(find.text('布局'));
     final add = tester.getRect(find.byKey(const Key('layout-new')));
-    final off = tester.getRect(find.byKey(const Key('layout-off')));
     final area = tester.getRect(find.byKey(const Key('layout-area')));
     final card = tester.getRect(find.byKey(Key('layout-$id')));
-    // One line: both actions beside the title, above the cards, 不用布局 at the right edge.
-    for (final k in ['layout-new', 'layout-off']) {
-      final label = tester.getRect(find.descendant(of: find.byKey(Key(k)), matching: find.byType(Text)));
-      expect(label.center.dy, closeTo(title.center.dy, 1));
-    }
-    for (final r in [add, off]) {
-      expect(r.bottom, lessThanOrEqualTo(card.top));
-      expect(r.height, lessThan(48));
-    }
+    // One line: 新建布局 beside the title, right-aligned, above the cards; 不用布局 lives inside its menu.
+    expect(find.byKey(const Key('layout-off')), findsNothing);
+    final label = tester.getRect(find.descendant(of: find.byKey(const Key('layout-new')), matching: find.byType(Text)));
+    expect(label.center.dy, closeTo(title.center.dy, 1));
+    expect(add.bottom, lessThanOrEqualTo(card.top));
+    expect(add.height, lessThan(48));
     expect(add.left, greaterThan(title.right));
-    expect(off.left, greaterThanOrEqualTo(add.right));
-    expect(off.right, closeTo(area.right, 1));
+    expect(add.right, closeTo(area.right, 1));
     // Nothing under the cards: the area ends with them.
     expect(area.bottom, closeTo(card.bottom, 1));
-    // 新建布局 still opens the presets.
+    // 新建布局 opens the presets and 不用布局 while a layout is loaded.
     await tester.tap(find.byKey(const Key('layout-new')));
     await tester.pumpAndSettle();
     expect(find.text('田字'), findsOneWidget);
+    expect(find.byKey(const Key('layout-off')), findsOneWidget);
+    expect(find.text('不用布局'), findsOneWidget);
   });
 
   testArea('the second line names the devices in cell order, … after two', (tester) async {
@@ -226,15 +223,20 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('cell-2')), findsOneWidget);
     await openList(tester);
+    await tester.tap(find.byKey(const Key('layout-new')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('layout-off')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(s.loadedLayout, isNull);
     expect(s.currentKey, '111/Mail');
     expect(s.corner, isNull);
     expect(find.byKey(const Key('cell-1')), findsNothing);
-    // The layout is still there to load again.
+    // The layout is still there to load again, and 不用布局 is no longer in the menu.
     await openList(tester);
     expect(find.byType(LayoutCard), findsOneWidget);
+    await tester.tap(find.byKey(const Key('layout-new')));
+    await tester.pumpAndSettle();
+    expect(find.text('田字'), findsOneWidget);
     expect(find.byKey(const Key('layout-off')), findsNothing);
   });
   testArea('with no session open, a loaded layout still opens the dropdown to 不用布局', (tester) async {
@@ -253,8 +255,10 @@ void main() {
     await tester.pumpWidget(wrap(host()));
     await openList(tester);
     expect(find.byType(LayoutCard), findsOneWidget);
+    await tester.tap(find.byKey(const Key('layout-new')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('layout-off')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(s.loadedLayout, isNull);
     expect(s.corner, isNull);
     expect(find.byKey(const Key('cell-1')), findsNothing);
