@@ -1,7 +1,7 @@
 // A layout as the session dropdown lists it (design §6.10): the one session card frame ([SessionCard]) with the
 // layout's own grid in small where the lamp goes, its title, and 「k 格 · 设备名…」 under it. Its ⋯, a right-click and a
 // long-press open the session cards' label menu (D11: 「改标题和备注…」, 「还原」 once it is named), with 「复制一份」
-// and 「删除」 after.
+// and 「删除」 after. With projects, its 「#」 (after ⋯) ticks them, and a right-click opens that list over the menu.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,6 +10,7 @@ import '../labels.dart';
 import '../ui/controls.dart' show RappButton;
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
+import '../ui/project_tags.dart';
 import '../ui/session_block.dart';
 import '../ui/tokens.dart';
 import 'layout_geometry.dart';
@@ -28,9 +29,13 @@ String layoutSecondLine(MainState state, Layout l) {
 }
 
 class LayoutCard extends StatelessWidget {
-  const LayoutCard({super.key, required this.state, required this.layout, required this.index, this.onTap});
+  const LayoutCard(
+      {super.key, required this.state, required this.layout, required this.index, this.onTap, this.outside = false});
   final MainState state;
   final Layout layout;
+
+  /// A card in 「其他」: a tap first takes the scope to the layout's first project (scope spec §4.3).
+  final bool outside;
 
   /// Its place in the list, for the rule-made title.
   final int index;
@@ -74,6 +79,16 @@ class LayoutCard extends StatelessWidget {
     final title = state.layoutName(layout, index);
     final second = layoutSecondLine(state, layout);
     final labels = _labels, extras = _extras(context, title);
+    // With projects: the 「#」 after ⋯, and a right-click opens its tick list with the label items under it.
+    final tagged = state.projects.isNotEmpty;
+    Future<void> tagList(BuildContext context, Offset at, {bool withLabels = false}) => showTagList(
+          context,
+          at,
+          state: state,
+          layoutId: layout.id,
+          extras: withLabels ? labelMenuItems(labels, extras: extras) : const [],
+          onExtra: withLabels ? (v) => onLabelPick(context, v, labels) : null,
+        );
     return SessionCard(
       frameKey: Key('frame-layout-${layout.id}'),
       lamp: Lamp.idle,
@@ -87,12 +102,20 @@ class LayoutCard extends StatelessWidget {
       note: layout.note,
       selected: state.loadedLayout?.id == layout.id,
       onTap: () {
-        state.loadLayout(layout.id);
+        outside ? state.openLayoutOutside(layout.id) : state.loadLayout(layout.id);
         onTap?.call();
       },
       // Right-click and long-press open the same menu as ⋯.
       labels: labels,
       menuExtras: extras,
+      onMenu: tagged ? (c, at) => tagList(c, at, withLabels: true) : null,
+      mark: tagged
+          ? TagMark(
+              count: layout.projects.where((id) => state.projects.any((p) => p.id == id)).length,
+              markKey: Key('tag-layout-${layout.id}'),
+              onTap: (at) => tagList(context, at),
+            )
+          : null,
       trailing: Semantics(
         button: true,
         label: '布局 $title 的菜单',

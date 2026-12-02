@@ -2425,7 +2425,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 - 触屏（手机/平板）上拖动排序还没做；现在长按打开菜单
 - 设备间布局顺序合并要取较晚的顺序（规格 §6.11）；L2 接同步时加 `order_at`，现在是取并集
 - 布局卡片的状态灯（各格里最急的状态，§6.10），以及离线/已结束格子的缩略图着色
-- 布局卡片上的「加入项目」和项目过滤（L2）
+- [x] 布局卡片上的「加入项目」和项目过滤（已随项目 scope 做完，见「项目 scope」）
 - iPad 上考虑用 ⌃⌘ 代替 Ctrl+Alt+Shift 做格子快捷键
 - 打开布局时自动打开格子里的会话：设备在线但打开失败的不重试；布局加载后再放进格子的会话不自动开（要用户在格子里选）
 - 焦点格的会话结束后，`_adoptFocusKey` 会把它重新设为当前（显示一样，只是不严格）；要严格就只收活的会话
@@ -2630,3 +2630,10 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），从 `v0.15.109`（`e4563181`）干净构建（跳过 Windows-only `v0.15.106` 与 `v0.15.110`），将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.109](https://github.com/wizlijun/rapp/releases/tag/v0.15.109) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.105`–`0.15.109`（`c4b95a0f` 统一 9 位设备 ID 与冲突换号、运行时设备改名同步、`rapp-center` 新增内置 `devices` 路由 `/devices/v1/…`，以及全览直开布局卡片、远程设备列折叠对齐、内存余力 1024 二进制步进与 `1975ae56` 修复 Windows 语音缺失二进制守卫）：更新 `scripts/test-linux-bundle.py` 覆盖 `/v1/routes` `devices` 与 `PUT /devices/v1/name/<id>` / `GET /devices/v1/all` 冒烟、更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-center`/`rapp-conn`/`rapp-hub`/`rapp-service`/`rapp-net` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,230 项全量测试（`+5230 ~4` 零失败一次通过）。
 - [x] `v0.15.109`（源码 `94afa6ae`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，cherry-pick 回 `main` 并同步仓库下载快照（`website/releases.json` 含 `v0.15.110`/`v0.15.109` 9 项资产/`v0.15.106`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015109-parity.md`。
+
+## 项目 scope（规格：`docs/superpowers/specs/2026-11-26-rapp-project-scope-refactor-design.md`）
+
+- [x] 全部 / 项目 / 自由区三种范围，卡片「#」、「其他 N」、全景项目行、⌃⌘⇧[ 回到上一个项目
+- [ ] Linux 独立窗口跟着 scope 藏起/回来（`rapp_windows.cc`）没在 Linux 上编译和跑过，需要验证
+- [ ] 手机的项目过滤以后做（`scope.dart` 的纯函数可以共用）
+- 全景的剪贴板/传输摘要仍按全部计数（定了：不跟 scope）

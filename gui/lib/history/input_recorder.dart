@@ -24,6 +24,7 @@ class SessionMeta {
     this.windowId,
     this.windowTitle,
     List<String>? projects,
+    this.project,
   }) : projects = projects ?? [];
 
   String key;
@@ -33,6 +34,9 @@ class SessionMeta {
   int? windowId;
   String? windowTitle;
   List<String> projects;
+
+  /// The current project when it was written (scope spec §6.1): only while the scope is a project.
+  final ({String id, String name})? project;
 
   Map<String, Object?> toJson() => {
         'key': key,
@@ -44,6 +48,7 @@ class SessionMeta {
         if (windowId != null) 'windowId': windowId,
         if (windowTitle != null) 'windowTitle': windowTitle,
         'projects': projects,
+        if (project case final p?) 'project': {'id': p.id, 'name': p.name},
       };
 
   /// Back from a draft file's `meta`; what is missing comes from [key] (`<host>/<app>`) or is empty.
@@ -52,6 +57,7 @@ class SessionMeta {
     final cut = key.indexOf('/');
     final ps = j['projects'];
     final w = j['windowId'];
+    final p = j['project'];
     return SessionMeta(
       key: s('key', key),
       hostId: s('hostId', cut < 0 ? key : key.substring(0, cut)),
@@ -62,6 +68,9 @@ class SessionMeta {
       windowId: w is int ? w : null,
       windowTitle: j['windowTitle'] is String ? j['windowTitle'] as String : null,
       projects: ps is List ? [for (final p in ps) if (p is String) p] : [],
+      project: p is Map && p['id'] is String && p['name'] is String
+          ? (id: p['id'] as String, name: p['name'] as String)
+          : null,
     );
   }
 }
@@ -513,6 +522,7 @@ class InputRecorder {
         'run': m.run,
         if (m.windowId != null) 'window': {'id': m.windowId, if (m.windowTitle != null) 'title': m.windowTitle},
         'projects': m.projects,
+        if (m.project case final p?) 'project': {'id': p.id, 'name': p.name},
         'text': text,
       };
 

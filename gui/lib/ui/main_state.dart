@@ -65,6 +65,7 @@ import 'secure_text_field.dart' show SecureInput;
 import '../llm_api.dart';
 import 'projects.dart';
 import 'resources_state.dart';
+import 'scope.dart';
 import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
@@ -1042,13 +1043,16 @@ class MainState extends ChangeNotifier {
       case NeedKind.terminal:
         if (!hubUsable) return;
         corner = null;
+        _enterScopeOf(tagsOfNeed(n)!, '${n.device}/${n.target}');
         openOrSwitch(n.device!, n.target, n.title!);
         notifyListeners();
       case NeedKind.session:
         corner = null;
+        _enterScopeOf(tagsOfNeed(n)!, n.target);
         select(n.target);
       case NeedKind.app:
         corner = null;
+        _enterScopeOf(tagsOfNeed(n)!, n.target);
         if (_records.containsKey(n.target) || n.device == null) {
           select(n.target);
         } else {
@@ -1281,6 +1285,10 @@ class MainState extends ChangeNotifier {
     if (corner == Corner.sessions && _entries.isEmpty && _layout.loaded == null && panes.layouts.isEmpty) {
       corner = null;
     }
+    // The 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there resolving): its
+    // popover must not stay open behind it.
+    if (corner == Corner.needs && scope.filters && scopedNeeds.isEmpty) corner = null;
+    _showDetachedInScope();
     _trackAttention();
     // Focus never stays on a session that is no longer current (mid-move, the old one is on the stage).
     if (pictureFocused != null && (currentRemote?.sid ?? current?.sid) != pictureFocused) {
@@ -2019,8 +2027,61 @@ class MainState extends ChangeNotifier {
 
   // ---- sessions ----
   /// What every session list shows: the open sessions, then the labelled ones that are not open ([standbyEntries]),
-  /// each at the end of its group.
-  List<SessionGroup> get groups => standLast(groupSessions(listed, grouping, projects: projects, first: currentProject));
+  /// each at the end of its group. Only those in the [scope] (scope spec §4.2); in project P only P's group, so a
+  /// member P shares is not listed again under its other projects. In 全部 every one, as before.
+  List<SessionGroup> get groups {
+    final s = scope;
+    final p = s.projectId == null ? null : _project(s.projectId!);
+    final inside = s.filters ? [for (final e in listed) if (_sessionInScope(e.key)) e] : listed;
+    return standLast(groupSessions(inside, grouping, projects: p == null ? projects : [p], first: currentProject));
+  }
+
+  /// [listed] outside the [scope], in its order: what 「其他」 holds. Empty in 全部.
+  List<SessionEntry> get outsideEntries =>
+      scope.filters ? [for (final e in listed) if (!_sessionInScope(e.key)) e] : const [];
+
+  /// [key]'s session is in the [scope], or was when its card's tick list opened ([holdInScope]).
+  bool _sessionInScope(String key) => _placed(key, () => inScope(scope, tagsOfSession(key), projects));
+
+  /// Splits session-keyed [items] by the [scope], keeping order; in 全部 all are inside. A held card
+  /// ([holdInScope]) stays on the side it was on.
+  ({List<T> inside, List<T> outside}) splitByScope<T>(Iterable<T> items, String Function(T) keyOf) {
+    final inside = <T>[], outside = <T>[];
+    for (final x in items) {
+      (_sessionInScope(keyOf(x)) ? inside : outside).add(x);
+    }
+    return (inside: inside, outside: outside);
+  }
+
+  /// Cards whose tick list is open (scope spec §5.1: a card moves only once the list closes): card id (a session's
+  /// key, or `layout:<id>`) to the side it was on, and the [scopeEpoch] then. Another scope ends the hold.
+  final _holds = <String, ({int epoch, bool inside})>{};
+
+  /// [cardId]'s side of the split: the held one while held in this scope, else [rule].
+  bool _placed(String cardId, bool Function() rule) {
+    final h = _holds[cardId];
+    return h != null && h.epoch == _scopeEpoch ? h.inside : rule();
+  }
+
+  /// Keeps card [cardId] (a session's key, or `layout:<id>`) on the side of every scope split it is on now, until
+  /// [releaseHold]: its tick list is open, and ticks must not move it under the list.
+  void holdInScope(String cardId) {
+    final bool inside;
+    if (cardId.startsWith('layout:')) {
+      final id = cardId.substring('layout:'.length);
+      final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
+      inside = l == null || inScope(scope, l.projects, projects);
+    } else {
+      inside = inScope(scope, tagsOfSession(cardId), projects);
+    }
+    _holds[cardId] = (epoch: _scopeEpoch, inside: inside);
+  }
+
+  /// The card's tick list closed: it goes where its tags put it now.
+  void releaseHold(String cardId) {
+    if (_holds.remove(cardId) == null) return;
+    if (!_disposed) notifyListeners();
+  }
 
   /// The open sessions, then [standbyEntries]: what the overview's columns and the top bar's list show.
   List<SessionEntry> get listed => [..._entries, ...standbyEntries];
@@ -2239,17 +2300,11 @@ class MainState extends ChangeNotifier {
 
   /// The keys [step] may stop on: the current project's members, the open sessions in no project
   /// ([freeZone]), or null (any session).
-  List<String>? get _stepWithin {
-    if (freeZone) return freeZoneKeys;
-    final p = currentProject == null ? null : _project(currentProject!);
-    return p == null ? null : projectKeys(p);
-  }
+  List<String>? get _stepWithin => _scopeKeys([for (final e in _entries) e.key]);
 
   /// The open sessions that belong to no project, in list order.
-  List<String> get freeZoneKeys {
-    final inProject = {for (final p in projects) ...projectKeys(p)};
-    return [for (final e in _entries) if (!inProject.contains(e.key)) e.key];
-  }
+  List<String> get freeZoneKeys =>
+      [for (final e in _entries) if (inScope(const Scope.freeZone(), tagsOfSession(e.key), projects)) e.key];
 
   /// How many open sessions [step] walks through.
   int get steppableCount {
@@ -2607,9 +2662,9 @@ class MainState extends ChangeNotifier {
         if (e is WindowsEvent) _syncHidden(rs);
         final start = _starts[e.sid];
         if (start != null && e is ClipsEvent) {
-          resources.addClips(moving.key, start, _sourceOf(moving), e.clips);
+          resources.addClips(moving.key, start, _sourceOf(moving), e.clips, project: currentProject);
         } else if (start != null && e is TransferProgressEvent) {
-          resources.transfer(moving.key, start, _sourceOf(moving), e);
+          resources.transfer(moving.key, start, _sourceOf(moving), e, project: currentProject);
         } else if (e is DetachedEvent) {
           // Still the hub's session until the swap, which carries the state over to the new one.
           if (_hubHas(e.sid)) hub!.note(e.sid, e.detached ? 'detach' : 'attach', rs.tabs.tabs.length);
@@ -2711,9 +2766,9 @@ class MainState extends ChangeNotifier {
     if (e is WindowsEvent) _syncHidden(rs);
     final start = _starts[e.sid];
     if (start != null && e is ClipsEvent) {
-      resources.addClips(r.key, start, _sourceOf(r), e.clips);
+      resources.addClips(r.key, start, _sourceOf(r), e.clips, project: currentProject);
     } else if (start != null && e is TransferProgressEvent) {
-      resources.transfer(r.key, start, _sourceOf(r), e);
+      resources.transfer(r.key, start, _sourceOf(r), e, project: currentProject);
     }
     if (e is DisconnectedEvent && r.phase != Phase.disconnected) {
       if (r.ending) {
@@ -2731,6 +2786,8 @@ class MainState extends ChangeNotifier {
     } else if (e is DetachedEvent) {
       _syncHidden(rs);
       if (e.detached) _syncNotice(r);
+      // A move of windows the scope hid: the new ones hide too, while the session is still outside.
+      if (_hideOnDetach.remove(e.sid) && e.detached && !_sessionInScope(r.key)) _setDetachedHidden(rs, true);
       // The hub logs one line per move (R10); keys typed on the stage no longer go to it.
       if (_reachable(r)) hub!.note(e.sid, e.detached ? 'detach' : 'attach', rs.tabs.tabs.length);
       if (e.detached && pictureFocused == e.sid) _blur();
@@ -3349,6 +3406,7 @@ class MainState extends ChangeNotifier {
     final shows = termPort?.owns(fresh) == true ? rs?.windows.isNotEmpty : rs?.windows.any((w) => w.hasPicture);
     if (rs == null || shows != true) return;
     final detached = remote[old]?.detached ?? false;
+    final hiddenByScope = remote[old]?.scopeHidden ?? false;
     // A frozen stage keeps its writing panel: open (and focused) before, open (and focused) after.
     final oldComposer = remote[old]?.composer;
     final keepOpen = r.frozen && oldComposer?.open == true;
@@ -3372,7 +3430,10 @@ class MainState extends ChangeNotifier {
         _sendFocus(fresh);
       }
       // A move keeps the session where the user put it: off the stage stays off.
-      if (detached && portOf(fresh)?.supportsDetach == true) unawaited(_detachSession(rs));
+      if (detached && portOf(fresh)?.supportsDetach == true) {
+        if (hiddenByScope) _hideOnDetach.add(fresh);
+        unawaited(_detachSession(rs));
+      }
     }
     _rerouteEnd(r, true);
   }
@@ -3578,7 +3639,14 @@ class MainState extends ChangeNotifier {
       windowId: w,
       windowTitle: w == null ? null : rs!.windows.where((x) => x.id == w).firstOrNull?.title,
       projects: [for (final p in projectsOf(r.key)) p.name],
+      project: _recordProject,
     );
+  }
+
+  /// The current project as an input record keeps it (scope spec §6.1); null in 全部 and 自由区.
+  ({String id, String name})? get _recordProject {
+    final p = currentProject == null ? null : _project(currentProject!);
+    return p == null ? null : (id: p.id, name: p.name);
   }
 
   /// The input record's session of terminal [row] on [device], for a reply sent without a view.
@@ -3592,6 +3660,7 @@ class MainState extends ChangeNotifier {
       appName: row.shown,
       run: '',
       projects: [for (final p in projectsOf(key)) p.name],
+      project: _recordProject,
     );
   }
 
@@ -4398,7 +4467,7 @@ class MainState extends ChangeNotifier {
       if (e.key == key && e.sid != null) {
         final rs = remote[e.sid];
         if (rs != null) {
-          if (rs.detached) portOf(e.sid!)?.raiseDetached(e.sid!);
+          if (rs.detached) _raiseDetached(rs);
         } else {
           hub!.focus(e.sid!);
         }
@@ -4648,7 +4717,7 @@ class MainState extends ChangeNotifier {
     } else {
       final rs = _stageRemote(r);
       // A terminal is never detached: it has no windows of its own to raise.
-      if (rs != null && rs.detached && !isTermApp(r.app)) portOf(rs.sid)!.raiseDetached(rs.sid);
+      if (rs != null && rs.detached && !isTermApp(r.app)) _raiseDetached(rs);
       if (!quiet) hint = '已切到 $appName';
       notifyListeners();
       if (r.app == 'desktop:' && !r.ending && r.phase == Phase.live) {
@@ -4665,7 +4734,7 @@ class MainState extends ChangeNotifier {
     if (e == null || sid == null || isTermApp(e.app) || e.lamp == Lamp.disconnected) return false;
     final rs = remote[sid];
     if (rs == null || !rs.detached) return false;
-    portOf(sid)!.raiseDetached(sid);
+    _raiseDetached(rs);
     return true;
   }
 
@@ -4674,7 +4743,7 @@ class MainState extends ChangeNotifier {
     if (embeds) {
       // The runner's own windows: raised with or without the hub.
       final rs = currentRemote;
-      if (rs != null && rs.detached && !currentDisconnected) portOf(rs.sid)!.raiseDetached(rs.sid);
+      if (rs != null && rs.detached && !currentDisconnected) _raiseDetached(rs);
       return;
     }
     final c = current;
@@ -5693,13 +5762,11 @@ class MainState extends ChangeNotifier {
       });
     }
     workspace.projects.removeWhere((p) => p.id == id);
-    if (currentProject == id) {
-      currentProject = null;
-      _setCue('');
-    }
+    final wasCurrent = currentProject == id;
+    if (wasCurrent) _setCue('');
     if (previousProject == id) previousProject = null;
     // No project left: everything is 自由区, so there is nothing to narrow to.
-    if (workspace.projects.isEmpty) freeZone = false;
+    _setScope(wasCurrent ? null : currentProject, freeZone && workspace.projects.isNotEmpty);
     if (positions.byProject.remove(id) != null) _savePositions();
     _saveWorkspace();
   }
@@ -5720,6 +5787,51 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
+  /// The 「#」 tick list on a session card: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
+  void tagSession(String key, AppRef app, String projectId, bool on) =>
+      on ? addMember(projectId, app) : removeMember(projectId, key);
+
+  /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
+  /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
+  String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId}) {
+    final p = createProject(name);
+    if (p == null) return null;
+    if (layoutId != null) {
+      tagLayout(layoutId, p.id, true);
+    } else if (sessionKey != null && app != null) {
+      tagSession(sessionKey, app, p.id, true);
+    }
+    return p.id;
+  }
+
+  /// The line at the foot of the stage (「<名字> 已移出 <项目> · 撤销」), for [undoFor]; null when none shows. Its
+  /// [undo] clears it.
+  ({String text, VoidCallback undo})? get toast => _toast;
+  ({String text, VoidCallback undo})? _toast;
+  Timer? _toastTimer;
+
+  /// Shows [text] with 撤销 doing [undo], in place of any toast before it.
+  void showToast(String text, VoidCallback undo) {
+    _toastTimer?.cancel();
+    _toastTimer = Timer(undoFor, _clearToast);
+    _toast = (
+      text: text,
+      undo: () {
+        _clearToast();
+        undo();
+      },
+    );
+    notifyListeners();
+  }
+
+  void _clearToast() {
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    if (_toast == null) return;
+    _toast = null;
+    if (!_disposed) notifyListeners();
+  }
+
   /// False when the project already has this app on this device.
   bool addMember(String projectId, AppRef app) {
     final p = _project(projectId);
@@ -5733,6 +5845,22 @@ class MainState extends ChangeNotifier {
     final p = _project(projectId);
     if (p == null) return;
     p.members.removeWhere((m) => m.key == key);
+    _saveWorkspace();
+  }
+
+  /// [key]'s member of project [projectId] and its place there (for an undo to put back as it was); null when none.
+  ({Member member, int index})? memberAt(String projectId, String key) {
+    final ms = _project(projectId)?.members;
+    final i = ms?.indexWhere((m) => m.key == key) ?? -1;
+    return i < 0 ? null : (member: ms![i], index: i);
+  }
+
+  /// Puts [member] back into project [projectId] at [index] (or the end), its 备注 with it: the undo of a
+  /// [removeMember]. Nothing when the project is gone or has the app already.
+  void restoreMember(String projectId, Member member, int index) {
+    final p = _project(projectId);
+    if (p == null || p.members.any((m) => m.key == member.key)) return;
+    p.members.insert(index.clamp(0, p.members.length), member);
     _saveWorkspace();
   }
 
@@ -5873,23 +6001,32 @@ class MainState extends ChangeNotifier {
   /// Writes the layout saves still waiting (quit: before the process ends).
   Future<void> flushLayout() => _layout.flush();
 
-  /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded.
+  /// Loads layout [id] and shows it: from 全景 too, and also when it is the one already loaded. The scope's layout
+  /// from now on (§4.5).
   void loadLayout(String id) {
-    if (!_layout.load(id)) return;
+    if (!_load(id)) return;
+    _noteLayout();
     _showStage();
+    notifyListeners();
+  }
+
+  /// Loads layout [id] onto the stage, its focus cell's session current; false when there is none. No notify.
+  bool _load(String id) {
+    if (!_layout.load(id)) return false;
     // A detached member stays detached: its cell shows the placeholder (Review Focus 5).
     currentKey = _layout.focusKey;
     final keys = _layout.keys;
     _cellSizes.removeWhere((k, _) => !keys.contains(k)); // sizes of cells in another layout
     _wantCells();
     _openCells();
-    notifyListeners();
+    return true;
   }
 
   /// 「不用布局」: back to the single stage on what is current, shown (from 全景 too).
   void unloadLayout() {
     if (_layout.loaded == null) return;
     _unload();
+    _noteLayout();
     _showStage();
     notifyListeners();
   }
@@ -5905,6 +6042,8 @@ class MainState extends ChangeNotifier {
   String newLayout(LayoutPreset p) {
     final k = currentKey;
     final id = _layout.create(p, first: k == null ? null : _cellRef(k));
+    // Made in project P: it is P's (scope spec §7, what is made takes the project it was made in).
+    if (currentProject case final project?) tagLayout(id, project, true);
     loadLayout(id);
     if (k != null) _attachForCell(k);
     return id;
@@ -5912,6 +6051,47 @@ class MainState extends ChangeNotifier {
 
   /// The layouts in the user's order (§6.10); any the order misses go last.
   List<Layout> get layoutsInOrder => _layout.ordered;
+
+  /// [layoutsInOrder] tagged into the [scope] (scope spec §3.2: a layout's tags are its [Layout.projects]); a held
+  /// one ([holdInScope]) stays where it was.
+  List<Layout> get scopedLayouts => [for (final l in layoutsInOrder) if (_layoutInScope(l)) l];
+
+  /// [layoutsInOrder] outside the [scope]: what 「其他」 holds with the sessions. Empty in 全部.
+  List<Layout> get outsideLayouts => [for (final l in layoutsInOrder) if (!_layoutInScope(l)) l];
+
+  bool _layoutInScope(Layout l) => _placed('layout:${l.id}', () => inScope(scope, l.projects, projects));
+
+  /// Tags layout [layoutId] with project [projectId] ([on]) or takes the tag off: its [Layout.projects], saved and
+  /// synced with its label. Nothing for a layout or (to add) a project that is not there.
+  /// A tag added goes [at] that place among its tags (an undo puts it back where it was), else last.
+  void tagLayout(String layoutId, String projectId, bool on, {int? at}) {
+    final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
+    if (l == null) return;
+    final has = l.projects.contains(projectId);
+    if (on == has || (on && _project(projectId) == null)) return;
+    final next = on
+        ? ([...l.projects]..insert((at ?? l.projects.length).clamp(0, l.projects.length), projectId))
+        : [for (final p in l.projects) if (p != projectId) p];
+    if (!_layout.setProjects(layoutId, next)) return;
+    notifyListeners();
+  }
+
+  /// Layout [id] from 「其他」: the scope goes to its first project (none: 自由区), then it loads.
+  void openLayoutOutside(String id) {
+    final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
+    if (l == null) return;
+    if (inScope(scope, l.projects, projects)) {
+      loadLayout(id);
+      return;
+    }
+    // The scope change loads [id] itself, never the layout the new scope last had (whose cells would open).
+    final to = scopeFor(l.projects, projects);
+    if (to.kind == ScopeKind.project) {
+      switchProject(to.projectId!, layout: id);
+    } else {
+      switchFreeZone(layout: id);
+    }
+  }
 
   /// The rule-made title (D22) of [l], the [index]-th layout in the order.
   String layoutAutoName(Layout l, int index) =>
@@ -6066,12 +6246,204 @@ class MainState extends ChangeNotifier {
   /// Where each project was left (`local/project_positions.json`).
   final ProjectPositions positions;
 
-  /// The current project's id; null when there is none (全部, or [freeZone]).
-  String? currentProject;
+  /// The current project's id; null when there is none (全部, or [freeZone]). Set through [_setScope].
+  String? get currentProject => _currentProject;
+  String? _currentProject;
 
   /// 自由区 (Free Zone): the sessions in no project, as if they were one: like a city's unplanned
   /// zone, where work grows freely before it settles into a project. Never with a [currentProject].
-  bool freeZone = false;
+  bool get freeZone => _freeZone;
+  bool _freeZone = false;
+
+  /// The scope (scope spec §3.1): 全部, project P or 自由区, from [currentProject] and [freeZone].
+  Scope get scope => _currentProject != null
+      ? Scope.project(_currentProject!)
+      : (_freeZone ? const Scope.freeZone() : const Scope.all());
+
+  /// One more each time [scope] really changes, whatever changed it.
+  int get scopeEpoch => _scopeEpoch;
+  int _scopeEpoch = 0;
+
+  /// The one place a scope change is told (spec §7); its value is the new scope.
+  ValueListenable<Scope> get scopeChanges => _scopeChanges;
+  final _scopeChanges = ValueNotifier<Scope>(const Scope.all());
+
+  /// Every change of [currentProject] or [freeZone] comes through here; [layout] is the one the user picked to go
+  /// with it, else the new scope's own comes back (§4.5). No notify of the state.
+  void _setScope(String? project, bool free, {String? layout}) {
+    final old = scope;
+    _currentProject = project;
+    _freeZone = project == null && free;
+    final now = scope;
+    if (now == old) return;
+    _scopeEpoch++;
+    _swapLayout(old, now, layout);
+    _scopeDetachedWindows();
+    if (!_disposed) _scopeChanges.value = now;
+  }
+
+  /// Detached windows follow the scope (scope spec §4.4): one whose session is outside it hides (not closed, still
+  /// connected) and shows again where it was in a scope it is in, or in 全部. Only windows: no session or scope
+  /// changes here (it runs mid-switch). A card unticked while its list is open waits for the next scope change.
+  void _scopeDetachedWindows() {
+    for (final rs in remote.values) {
+      if (!rs.detached) continue;
+      final key = (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
+      if (key != null) _setDetachedHidden(rs, !_sessionInScope(key));
+    }
+  }
+
+  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in with 「#」, a
+  /// project deleted while in 自由区, a member added any other way). Shows only: hiding is [_scopeDetachedWindows]'s,
+  /// on a scope change, so an unticked card's window never vanishes under the user. Runs on every notify; touches
+  /// nothing (and calls no port) unless a hidden window is now in scope.
+  void _showDetachedInScope() {
+    for (final rs in remote.values) {
+      if (!rs.detached || !rs.scopeHidden) continue;
+      final key = (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
+      if (key != null && _sessionInScope(key)) _setDetachedHidden(rs, false);
+    }
+  }
+
+  void _setDetachedHidden(RemoteSession rs, bool hidden) {
+    if (rs.scopeHidden == hidden) return;
+    rs.scopeHidden = hidden;
+    portOf(rs.sid)?.setDetachedHidden(rs.sid, hidden);
+  }
+
+  /// Brings a detached session's windows to the front; one the scope hid shows first (the tray and the Dock are
+  /// not scoped). The scope stays: the next change hides it again if it is outside.
+  void _raiseDetached(RemoteSession rs) {
+    _setDetachedHidden(rs, false);
+    portOf(rs.sid)?.raiseDetached(rs.sid);
+  }
+
+  /// Moved sessions (fresh sids) whose old windows the scope hid: their new windows hide too once detached.
+  final Set<Object> _hideOnDetach = {};
+
+  /// Where scope [s]'s last layout is kept; null for a project that is no longer there (deleted, or gone in a
+  /// relocate), whose position is not written.
+  ProjectPosition? _positionOf(Scope s) => switch (s.kind) {
+        ScopeKind.all => positions.all,
+        ScopeKind.freeZone => positions.freeZone,
+        ScopeKind.project => _project(s.projectId!) == null ? null : positions.of(s.projectId!),
+      };
+
+  /// The zoom each scope was left with, and the layout it was on; in memory only (§4.5).
+  final Map<Scope, ({String layout, bool zoom})> _zoomLeft = {};
+
+  /// The current scope's layout is the one on the stage now (none: null): written when it changes (§4.5).
+  void _noteLayout() {
+    final pos = _positionOf(scope), id = _layout.loaded?.id;
+    if (pos == null || pos.layout == id) return;
+    pos.layout = id;
+    _savePositions();
+  }
+
+  /// The layout follows the scope (scope spec §4.5). [old]'s zoom is kept as it is left. [target] (the user's pick)
+  /// loads and becomes [now]'s layout; else [now]'s last one comes back if it is still there (and, for a project,
+  /// still tagged with it), with the zoom it was left with; else the single stage. One already loaded stays loaded.
+  /// No notify.
+  void _swapLayout(Scope old, Scope now, String? target) {
+    final was = _layout.loaded?.id;
+    if (was == null) {
+      _zoomLeft.remove(old);
+    } else {
+      _zoomLeft[old] = (layout: was, zoom: _layout.view.zoom);
+    }
+    if (target != null && _load(target)) {
+      _noteLayout();
+      return;
+    }
+    final id = _positionOf(now)?.layout;
+    final l = id == null ? null : layoutsInOrder.where((l) => l.id == id).firstOrNull;
+    final fits = l != null && (now.kind != ScopeKind.project || l.projects.contains(now.projectId));
+    if (fits) {
+      if (l.id != was) _load(l.id);
+      final z = _zoomLeft[now];
+      if (z != null && z.layout == l.id && z.zoom != _layout.view.zoom) _layout.toggleZoom();
+    } else if (was != null) {
+      _unload();
+    }
+  }
+
+  /// The projects [key]'s session is a member of, in project order.
+  List<String> tagsOfSession(String key) => sessionTags(projects, key);
+
+  /// Which input-history records sit inside the current scope (null in 全部: all of them). Each session's tags are
+  /// read once per call, so make one per list build.
+  bool Function(InputEntry)? historyScope() {
+    final s = scope;
+    if (!s.filters) return null;
+    final ps = projects, tags = recordTagger(ps);
+    return (e) => inScope(s, tags(e.projectId, e.session), ps);
+  }
+
+  /// The tags of a 需要你 row: its session's; null for a device or resource row, which no scope hides.
+  List<String>? tagsOfNeed(NeedItem n) => switch (n.kind) {
+        NeedKind.session || NeedKind.app => tagsOfSession(n.target),
+        // A terminal row's target is the terminal's id: [goToNeed] opens it as `<device>/<id>`.
+        NeedKind.terminal => tagsOfSession('${n.device}/${n.target}'),
+        NeedKind.device || NeedKind.resource => null,
+      };
+
+  bool needInScope(NeedItem n) {
+    final tags = tagsOfNeed(n);
+    return tags == null || inScope(scope, tags, projects);
+  }
+
+  /// [needs] in the scope, in their order.
+  List<NeedItem> get scopedNeeds => [for (final n in needs) if (needInScope(n)) n];
+
+  /// [needs] outside the scope, in their order.
+  List<NeedItem> get outsideNeeds => [for (final n in needs) if (!needInScope(n)) n];
+
+  /// Some session, terminal or app row of 需要你 belongs to project [id].
+  bool projectWaiting(String id) => needs.any((n) => tagsOfNeed(n)?.contains(id) ?? false);
+
+  /// Some session, terminal or app row of 需要你 belongs to no project.
+  bool get freeZoneWaiting => needs.any((n) {
+        final tags = tagsOfNeed(n);
+        return tags != null && inScope(const Scope.freeZone(), tags, projects);
+      });
+
+  /// Something outside a narrowed scope waits.
+  bool get othersWaiting => scope.filters && outsideNeeds.isNotEmpty;
+
+  /// Opens [key] from 「其他」 (spec §4.3): the scope goes where it belongs (its first project, else
+  /// 自由区) and stops on it. One already in the scope is only selected.
+  void openOutside(String key) {
+    _enterScopeOf(tagsOfSession(key), key);
+    select(key);
+  }
+
+  /// Takes the scope to where [key]'s session belongs, opening nothing: before a card from 「其他」 that is not
+  /// open (a standing one, a favourite) opens. Nothing when it is in the scope already.
+  void enterScopeOf(String key) => _enterScopeOf(tagsOfSession(key), key);
+
+  /// Some session, terminal or app row of [outsideNeeds] is one of [keys]' sessions.
+  bool waitingOutside(Iterable<String> keys) {
+    final ks = keys.toSet();
+    if (ks.isEmpty) return false;
+    return outsideNeeds.any((n) => switch (n.kind) {
+          NeedKind.session || NeedKind.app => ks.contains(n.target),
+          NeedKind.terminal => ks.contains('${n.device}/${n.target}'),
+          NeedKind.device || NeedKind.resource => false,
+        });
+  }
+
+  /// Takes the scope to where [tags] belong unless they are in it; a project stops on [key] there.
+  void _enterScopeOf(List<String> tags, String key) {
+    if (inScope(scope, tags, projects)) return;
+    final to = scopeFor(tags, projects);
+    if (to.kind == ScopeKind.project) {
+      positions.of(to.projectId!).last = key;
+      switchProject(to.projectId!);
+    } else {
+      switchFreeZone();
+    }
+  }
+
   static const freeZoneLabel = '自由区';
   static const allLabel = '全部';
   String? previousProject;
@@ -6087,13 +6459,17 @@ class MainState extends ChangeNotifier {
   /// After [relocate]: the new root's positions, and no current or previous project the new
   /// workspace lacks (§14 case 1).
   void _reloadProjectState() {
+    final loaded = ProjectPositions.load(data.localDir);
     positions.byProject
       ..clear()
-      ..addAll(ProjectPositions.load(data.localDir).byProject);
+      ..addAll(loaded.byProject);
+    positions
+      ..all = loaded.all
+      ..freeZone = loaded.freeZone;
     final ids = {for (final p in workspace.projects) p.id};
     positions.dropExcept(ids);
     if (!ids.contains(currentProject)) {
-      currentProject = null;
+      _setScope(null, freeZone);
       _setCue('');
     }
     if (!ids.contains(previousProject)) previousProject = null;
@@ -6120,11 +6496,11 @@ class MainState extends ChangeNotifier {
   /// there when the open fails (it retries), so they leave at once.
   void _followCurrentKey() {
     final id = currentProject, k = currentKey;
-    // A loaded layout mixes projects: its focus and peeks never change the filter (D3).
+    // A loaded layout mixes projects: its focus and peeks never change the scope.
     final inLayout = _layout.loaded != null;
     // A session in a project takes 自由区 back to 全部.
-    if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && projects.any((p) => p.members.any((m) => m.key == k))) {
-      freeZone = false;
+    if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && _inAnyProject(k)) {
+      _followToAll(k);
       return;
     }
     if (id == null || k == null) return;
@@ -6137,22 +6513,40 @@ class MainState extends ChangeNotifier {
       _positionsTimer = Timer(positionsSaveDelay, _savePositions);
     } else if (!inLayout && !_pending.containsKey(k)) {
       _leave();
+      _followToAll(k);
     }
+  }
+
+  /// The scope goes to 全部 after the session [k] picked outside it; 全部's layout comes back (§4.5) with [k] still
+  /// on the stage, in its cell or peeked at. No notify.
+  void _followToAll(String k) {
+    _setScope(null, false);
+    if (_layout.loaded != null) _route(k);
   }
 
   /// The session after [gone] (current, just ended) in [oldGroups], if [stillOpen]; null when none.
   /// With a current project, only its members take part, so a session ending never leaves it.
   String? _nextAfterEnd(List<SessionGroup> oldGroups, String gone, bool Function(String key) stillOpen) {
-    final p = currentProject == null ? null : _project(currentProject!);
-    final keys = freeZone ? [for (final g in oldGroups) for (final e in g.entries) if (!_inAnyProject(e.key)) e.key] : (p == null ? null : projectKeys(p));
+    final keys = _scopeKeys([for (final g in oldGroups) for (final e in g.entries) e.key]);
     final within = keys == null ? null : [for (final k in keys) if (k == gone || stillOpen(k)) k];
     final next = stepKey(oldGroups, gone, 1, within: within);
     return next != null && next != gone && stillOpen(next) ? next : null;
   }
 
-  bool _inAnyProject(String key) => projects.any((p) => p.members.any((m) => m.key == key));
+  bool _inAnyProject(String key) => tagsOfSession(key).isNotEmpty;
 
-  /// Records where the current project was left; it becomes the previous one. No notify.
+  /// The keys a narrowed scope walks, in order: a project's members in its order, 自由区's from
+  /// [listed] (the open sessions in list order); null in 全部 (any session).
+  List<String>? _scopeKeys(Iterable<String> listed) {
+    final s = scope;
+    if (!s.filters) return null;
+    final p = s.projectId == null ? null : _project(s.projectId!);
+    if (s.kind == ScopeKind.project && p == null) return null;
+    return [for (final k in p == null ? listed : projectKeys(p)) if (inScope(s, tagsOfSession(k), projects)) k];
+  }
+
+  /// Records where the current project was left; it becomes the previous one; the caller sets the
+  /// new scope. No notify.
   void _leave() {
     final id = currentProject;
     if (id == null) return;
@@ -6161,7 +6555,6 @@ class MainState extends ChangeNotifier {
     final k = currentKey, p = _project(id);
     if (k != null && p != null && p.members.any((m) => m.key == k)) pos.last = k;
     previousProject = id;
-    currentProject = null;
     _setCue('');
     _savePositions();
   }
@@ -6197,18 +6590,18 @@ class MainState extends ChangeNotifier {
   }
 
   /// 切到 project [id]: grouped by project, it stops on the session last used there (§6.1) and
-  /// shows the cue (§6.2). Opens nothing.
-  void switchProject(String id) {
+  /// shows the cue (§6.2). P's last layout comes back (§4.5), or [layout] when one is picked with it (from 「其他」);
+  /// opens nothing else.
+  void switchProject(String id, {String? layout}) {
     final p = _project(id);
     if (p == null) return;
     final back = currentProject != id;
     if (currentProject != null && back) _leave();
-    freeZone = false;
     if (previousProject == id) previousProject = null;
     final pos = positions.of(id);
-    currentProject = id;
+    _setScope(id, false, layout: layout);
     grouping = Grouping.project;
-    // A loaded layout keeps its cells and focus: only the list and its filter change (D3).
+    // P's layout came back with the scope (§4.5) and keeps its focus; without one, where P was left.
     final inLayout = _layout.loaded != null;
     if (!inLayout) currentKey = resumeKey(p, pos.last, (k) => entryFor(k) != null);
     _showStage();
@@ -6242,16 +6635,17 @@ class MainState extends ChangeNotifier {
   void leaveProject() {
     if (currentProject == null && !freeZone) return;
     _leave();
-    freeZone = false;
+    _setScope(null, false);
     notifyListeners();
   }
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
-  /// current session if it is one of them, else the first. Opens nothing.
-  void switchFreeZone() {
+  /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
+  /// is picked with it; opens nothing else.
+  void switchFreeZone({String? layout}) {
     if (freeZone) return;
     _leave();
-    freeZone = true;
+    _setScope(null, true, layout: layout);
     grouping = Grouping.project;
     final keys = freeZoneKeys;
     if (_layout.loaded == null && !keys.contains(currentKey)) currentKey = keys.firstOrNull;
@@ -6297,7 +6691,7 @@ class MainState extends ChangeNotifier {
     }
     hint = openAllHint(p, plan, deviceName);
     if (first != null) {
-      // A loaded layout keeps its cells and focus (D3).
+      // A layout that came back with the project keeps its focus (§4.5).
       if (_layout.loaded == null) currentKey = first;
       _showStage();
     }
@@ -6513,6 +6907,7 @@ class MainState extends ChangeNotifier {
     _voiceKeys.close();
     _voiceEnds.close();
     composerZoom.dispose();
+    _scopeChanges.dispose();
     stageSide.dispose();
     waits.dispose();
     appLatch.dispose();
@@ -6537,6 +6932,7 @@ class MainState extends ChangeNotifier {
     _desktopTimer?.cancel();
     _cueTimer?.cancel();
     _undoTimer?.cancel();
+    _toastTimer?.cancel();
     _flushPositions();
     unawaited(_layout.close());
     for (final t in _unlockBusy.values) {

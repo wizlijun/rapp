@@ -375,6 +375,10 @@ class RemoteSession extends ChangeNotifier {
 
   /// Whether its detached windows can be seen; a new detach starts visible.
   bool windowVisible = true;
+
+  /// Whether MainState hid its detached windows for being outside the scope (scope spec §4.4); a new detach
+  /// starts shown.
+  bool scopeHidden = false;
   int bytesPerSecond = 0;
 
   /// Whether a picture frame has arrived yet, and how many seconds have passed since the last.
@@ -496,6 +500,7 @@ class RemoteSession extends ChangeNotifier {
       case DetachedEvent():
         detached = e.detached;
         windowVisible = true;
+        scopeHidden = false;
         final c = e.current;
         _pendingCurrent = null;
         if (!detached && c != null) {

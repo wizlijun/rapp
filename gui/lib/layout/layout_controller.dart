@@ -222,6 +222,24 @@ class LayoutControl {
     return true;
   }
 
+  /// Sets the projects layout [id] is tagged with (part of its label: [Layout.labelAt] moves); false when there is
+  /// none.
+  bool setProjects(String id, List<String> projects) {
+    final l = _byId(id);
+    if (l == null) return false;
+    _replace(Layout(
+      id: l.id,
+      title: l.title,
+      note: l.note,
+      root: l.root,
+      projects: List.unmodifiable(projects),
+      shapeAt: l.shapeAt,
+      labelAt: now(),
+      extra: l.extra,
+    ));
+    return true;
+  }
+
   /// A copy of layout [id] titled [title], right after it in the order, its cells holding the same sessions; not
   /// loaded. Null when there is no such layout.
   String? copy(String id, String title) {

@@ -16,6 +16,7 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/access_setup.dart';
 import 'package:rapp/ui/devices_tab.dart';
 import 'package:rapp/ui/shares_section.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,7 @@ import 'package:rapp/ui/side_panel.dart';
 import 'package:rapp/ui/top_bar.dart';
 
 import 'package:rapp/ui/unlock.dart';
+import 'package:rapp/ui/workspace_store.dart';
 import '../fakes.dart';
 import 'desktop_test.dart' show DesktopEnv;
 import 'helpers.dart';
@@ -886,6 +888,52 @@ void main() {
       expect(s.currentKey, '111/A');
       await press([LogicalKeyboardKey.metaLeft], LogicalKeyboardKey.bracketLeft);
       expect(s.currentKey, '111/A');
+    }
+  });
+
+  testWidgets('the shifted chord goes back to the previous project and does not step', (tester) async {
+    debugDefaultTargetPlatformOverride = Platform.isMacOS ? TargetPlatform.macOS : TargetPlatform.linux;
+    try {
+      await pump(tester);
+      t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'A', 'path': 'lan'});
+      t.emit({'event': 'opened', 'sid': 2, 'id': '111', 'app': 'B', 'path': 'lan'});
+      t.emit({'event': 'opened', 'sid': 3, 'id': '111', 'app': 'C', 'path': 'lan'});
+      await settle(tester);
+      final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('111', 'A', 'A'));
+      s.addMember(b.id, const AppRef('111', 'B', 'B'));
+      s.addMember(b.id, const AppRef('111', 'C', 'C'));
+      s.switchProject(b.id);
+      s.select('111/C');
+      await tester.pump();
+      Future<void> press() async {
+        final mods = Platform.isMacOS
+            ? [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.shiftLeft]
+            : [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.shiftLeft];
+        for (final m in mods) {
+          await tester.sendKeyDownEvent(m);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+        for (final m in mods.reversed) {
+          await tester.sendKeyUpEvent(m);
+        }
+        await tester.pump();
+      }
+
+      // No previous project: nothing happens, and it is not the previous session either.
+      await press();
+      expect((s.currentProject, s.currentKey), (b.id, '111/C'));
+      s.switchProject(a.id);
+      s.switchProject(b.id);
+      s.select('111/C');
+      await tester.pump();
+      await press();
+      expect(s.currentProject, a.id);
+      expect(s.currentKey, '111/A');
+      await tester.pump(MainState.cueFor);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
     }
   });
 

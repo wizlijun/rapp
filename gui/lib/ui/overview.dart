@@ -20,6 +20,7 @@ import 'os_mark.dart';
 import 'main_state.dart';
 import 'open_apps_menu.dart';
 import 'overview_model.dart';
+import 'other_fold.dart';
 import 'prefs.dart' show FirstLayer;
 import 'projects.dart' show orderedProjects;
 import 'session_block.dart';
@@ -51,23 +52,36 @@ class Overview extends StatelessWidget {
       builder: (context, _) {
         final entries = state.entries;
         final hosts = state.hub?.hosts ?? const [];
+        final scope = state.scope;
+        final scoped = scope.filters;
         final counts = overviewCounts(entries, online: state.onlineDevices, devices: state.deviceCount);
+        // In a project or the free zone the wall holds only what is in it.
+        final inScoped = scoped ? state.splitByScope(state.listed, (e) => e.key).inside : state.listed;
         final cols = deviceColumns(
           hosts: hosts,
           probes: state.probes,
           // The labelled sessions that are not open stand at the end of their device's column (not counted).
-          entries: state.listed,
+          entries: inScoped,
           name: state.deviceName,
           localVersion: state.hub?.version,
           localOs: state.localOs,
-        );
+        ).where((c) => !scoped || c.entries.isNotEmpty).toList();
+        final outProjects = scoped
+            ? [for (final p in orderedProjects(state.projects)) if (p.id != scope.projectId) p]
+            : const <Project>[];
         final projectsFirst = state.prefs.first == FirstLayer.project;
         return Stack(children: [
           Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
           // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
           // (iPad spec §7.2). With room to spare the project/resource row still sits at the bottom.
           CustomScrollView(key: const Key('overview'), slivers: [
-            SliverToBoxAdapter(child: _CountsRow(state: state, counts: counts)),
+            SliverToBoxAdapter(
+              child: scoped
+                  ? _ScopeHead(
+                      name: scope.projectId == null ? '自由区' : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
+                      counts: scopeCounts(inScoped))
+                  : _CountsRow(state: state, counts: counts),
+            ),
             if (state.noDevicesYet)
               SliverToBoxAdapter(
                 child: Padding(
@@ -109,11 +123,40 @@ class Overview extends StatelessWidget {
                             noLock: state.columnLoad(c.id, offline: c.offline)?.noLock == true,
                             onOpen: () => state.foldDevice(c.id!, false))
                       else
-                        _Column(state: state, col: c, monitor: monitor, onFold: () => state.foldDevice(c.id!, true)),
+                        _Column(
+                            state: state, col: c, monitor: monitor, scoped: scoped, onFold: () => state.foldDevice(c.id!, true)),
                   ],
                 ),
               ),
             ),
+            if (outProjects.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0),
+                  // Keyed: it stays open whatever changes around it.
+                  child: OtherFold(
+                    key: const ValueKey('ov-other-fold-widget'),
+                    foldKey: 'ov-other-fold',
+                    count: outProjects.length,
+                    label: '其他 ${outProjects.length} 个项目',
+                    // Only the projects in the fold light it: a wait in 自由区 is not behind it.
+                    waiting: outProjects.any((p) => state.projectWaiting(p.id)),
+                    resetToken: state.scopeEpoch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: _gap),
+                          child: Wrap(spacing: _gap, runSpacing: _gap, children: [
+                            for (final p in outProjects)
+                              _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
+                          ]),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (!projectsFirst)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -402,9 +445,38 @@ class _FoldedColumn extends StatelessWidget {
   }
 }
 
+/// The scope's head: its name, then 活动 · 等你 · 空闲, as words.
+class _ScopeHead extends StatelessWidget {
+  const _ScopeHead({required this.name, required this.counts});
+  final String name;
+  final ({int active, int waiting, int idle}) counts;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    return Padding(
+      key: const Key('ov-scope-head'),
+      padding: const EdgeInsets.fromLTRB(_gap * 2, _gap * 2, _gap * 2, _gap),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+        Flexible(
+          child: Text(name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: t.text, fontWeight: FontWeight.w600, fontSize: t.textSize + 3)),
+        ),
+        const SizedBox(width: 16),
+        Text('${counts.active} 活动 · ${counts.waiting} 等你 · ${counts.idle} 空闲', style: TextStyle(color: t.muted)),
+      ]),
+    );
+  }
+}
+
 class _Column extends StatelessWidget {
-  const _Column({required this.state, required this.col, this.monitor, this.onFold});
+  const _Column({required this.state, required this.col, this.monitor, this.onFold, this.scoped = false});
   final MainState state;
+
+  /// In a project or the free zone: only its sessions, no default cards or favourites.
+  final bool scoped;
   final DeviceColumn col;
   final ServiceMonitor? monitor;
 
@@ -431,13 +503,13 @@ class _Column extends StatelessWidget {
     final id = col.id;
     final small = Theme.of(context).textTheme.bodySmall;
     // 终端 first, 桌面 second on every remote device (user, 2026-11-30); they leave 常用 and the session list.
-    final defaults = id == null
+    final defaults = id == null || scoped
         ? null
         : deviceDefaults(id, entries: col.entries, terms: state.hub?.termLists[id], apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
     final entries = [for (final e in col.entries) if (!identical(e, defaults?.desk)) e];
     final favorites =
-        id == null ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
+        id == null || scoped ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
@@ -560,6 +632,7 @@ class _Column extends StatelessWidget {
             for (final (i, f) in favorites.indexed) ...[
               if (i > 0) const SizedBox(height: 8),
               FavoriteBlock(
+                state: state,
                 favorite: f,
                 label: state.labelOf(f),
                 verb: state.favoriteVerb(f),
@@ -654,7 +727,8 @@ class _ThirdLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final projects = orderedProjects(state.projects);
+    // In a scope the projects are 其他 N 个项目 under the wall; only the resources stay here.
+    final projects = state.scope.filters ? const <Project>[] : orderedProjects(state.projects);
     return SizedBox(
       height: 88 + 2 * _gap,
       child: Row(children: [
@@ -725,9 +799,12 @@ class _Cell extends StatelessWidget {
 }
 
 class _ProjectCell extends StatelessWidget {
-  const _ProjectCell({required this.state, required this.project});
+  const _ProjectCell({required this.state, required this.project, this.onTap});
   final MainState state;
   final Project project;
+
+  /// Default: show it in the projects tab. 其他 N 个项目 switches to it instead.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -736,7 +813,7 @@ class _ProjectCell extends StatelessWidget {
       cellKey: 'ov-project-${project.id}',
       width: _projectCellWidth,
       label: project.name,
-      onTap: () => state.showProject(project.id),
+      onTap: onTap ?? () => state.showProject(project.id),
       child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(
           project.name,

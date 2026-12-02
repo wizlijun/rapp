@@ -600,7 +600,7 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       }
     }
     if (s == null) return null;
-    if (!['close', 'attach', 'raise_detached', 'set_hidden', 'set_banner', 'composer_paste', 'composer_attach', 'composer_drop_block', 'composer_submitted'].contains(method) &&
+    if (!['close', 'attach', 'raise_detached', 'set_detached_hidden', 'set_hidden', 'set_banner', 'composer_paste', 'composer_attach', 'composer_drop_block', 'composer_submitted'].contains(method) &&
         s.disconnected) {
       return null;
     }
@@ -645,6 +645,14 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
         _emit(DetachedEvent(s.sid, false, current: s.selected));
       case 'raise_detached':
         if (s.detached) _nativeCall('raise', {'sid': sid});
+      case 'set_detached_hidden':
+        if (!s.detached) return null;
+        final hidden = args['hidden'] == true;
+        await host.detachChannel?.invokeMethod<void>('set_detached_hidden', {'sid': sid, 'hidden': hidden});
+        if (_disposed || s.closed || !s.detached) return null;
+        // Told here, not only by the windows: a hidden window may never report itself out of sight.
+        s.windowVisible = !hidden;
+        _emit(WindowVisibleEvent(s.sid, !hidden));
       case 'set_hidden':
         s.hidden = Set<int>.from(args['windows'] as List);
         await s.nativeWindows();

@@ -93,6 +93,8 @@ struct Session {
   int64_t sid;
   bool closing = false, disconnected = false, sending = false, secure = false;
   bool any_visible = true;
+  // Out of the GUI's scope (set_detached_hidden): the windows, and A's new ones, stay out of sight.
+  bool scope_hidden = false;
   std::map<int, std::unique_ptr<Window>> windows;
   GtkTextBuffer *buffer = gtk_text_buffer_new(nullptr);
   std::vector<Block> blocks, sent_blocks;
@@ -1163,6 +1165,7 @@ bool rapp_windows_method(RappWindows *manager, FlMethodCall *call) {
   const std::string method = fl_method_call_get_name(call);
   if (method != "detach" && method != "attach" && method != "windows" &&
       method != "frame" && method != "raise" && method != "menus" &&
+      method != "set_detached_hidden" &&
       method != "composer_insert" && method != "composer_done" &&
       method != "status" && method != "stream" && method != "clips" &&
       method != "focus" && method != "banner" && method != "composer_submitted" &&
@@ -1214,6 +1217,18 @@ bool rapp_windows_method(RappWindows *manager, FlMethodCall *call) {
     for (auto &w : s->windows)
       if (!w.second->popup)
         gtk_window_present(GTK_WINDOW(w.second->shell));
+  } else if (method == "set_detached_hidden") {
+    s->scope_hidden = get(args, "hidden") && fl_value_get_bool(get(args, "hidden"));
+    // Popups go before their windows and come back after them; nothing is presented (no focus taken).
+    for (int pass = 0; pass < 2; pass++)
+      for (auto &w : s->windows)
+        if (w.second->popup == (s->scope_hidden == (pass == 0))) {
+          if (s->scope_hidden)
+            gtk_widget_hide(w.second->shell);
+          else
+            gtk_widget_show(w.second->shell);
+        }
+    s->recheck_visible();
   } else if (method == "windows") {
     auto *table = get(args, "windows");
     std::vector<int> ids;
@@ -1266,7 +1281,10 @@ bool rapp_windows_method(RappWindows *manager, FlMethodCall *call) {
           gtk_popover_set_pointing_to(GTK_POPOVER(w->shell), &rect);
           gtk_widget_set_size_request(w->area, w->w, w->h - w->bar);
         }
-        gtk_widget_show_all(w->shell);
+        if (s->scope_hidden)
+          gtk_widget_show_all(gtk_bin_get_child(GTK_BIN(w->shell)));
+        else
+          gtk_widget_show_all(w->shell);
         composer_options(w);
         refresh_notice(w);
         gtk_widget_queue_draw(w->area);

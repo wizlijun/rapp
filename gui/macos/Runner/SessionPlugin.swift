@@ -400,10 +400,13 @@ final class SessionPlugin: NSObject, FlutterPlugin {
     case let .raiseDetached(sid):
       detached[sid]?.raise()
       result(nil)
+    case let .setDetachedHidden(sid, hidden):
+      detached[sid]?.setHidden(hidden)
+      result(nil)
     #else
     case .detach:
       result(FlutterError(code: "detach", message: "not on iOS", details: nil))
-    case .attach, .raiseDetached:
+    case .attach, .raiseDetached, .setDetachedHidden:
       result(nil)  // nothing is ever detached on iOS
     #endif
     case let .unlock(sid, password):

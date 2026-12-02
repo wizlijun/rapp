@@ -49,6 +49,13 @@ class InputEntry {
   /// Written by this device (only those can be taken out of the record).
   final bool mine;
 
+  /// `project.id`: the project it was typed in (scope spec §6.1); null when it has none or is not one.
+  String? get projectId {
+    final p = raw['project'];
+    final id = p is Map ? p['id'] : null;
+    return id is String ? id : null;
+  }
+
   /// Sent by a 常用语 tap (`source: phrase`): listed, but ↑ skips it.
   bool get phrase => raw['source'] == 'phrase';
 

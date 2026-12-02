@@ -183,6 +183,11 @@ static NSAttributedStringKey const RappChipMark=@"RappChipMark";
         }
         if([key isEqual:@"f"]){if(!event.isARepeat)[self.window toggleFullScreen:nil];return;}
     }
+    // ⌃⌘⇧[ (the [ key by where it sits; Shift makes it {): back to the previous project. ⌃⌘[ stays the session's.
+    if(flags==(NSEventModifierFlagControl|NSEventModifierFlagCommand|NSEventModifierFlagShift) && event.keyCode==33){
+        if(!event.isARepeat && owner.event)owner.event(@"shortcut",@"project-back",nil);
+        return;
+    }
     if((flags & ~NSEventModifierFlagShift)==NSEventModifierFlagCommand){
         NSString *key=event.charactersIgnoringModifiers;
         NSString *zoom=nil;

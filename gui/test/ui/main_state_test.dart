@@ -1951,6 +1951,134 @@ void main() {
       });
     });
 
+    group('detached windows follow the scope (scope spec §4.4)', () {
+      List<bool> hides(FakeSessionPort port, int sid) =>
+          [for (final c in port.calls) if (c.$1 == 'set_detached_hidden' && c.$2['sid'] == sid) c.$2['hidden'] as bool];
+
+      /// A holds a (sid 1), B holds aa (sid 2), both hold aaa (sid 3, the shared one).
+      (String, String) projectsAB(MainState st) {
+        final pa = st.createProject('A')!.id, pb = st.createProject('B')!.id;
+        st.addMember(pa, const AppRef('111', 'a', 'Calculator'));
+        st.addMember(pb, const AppRef('111', 'aa', 'Notes'));
+        st.addMember(pa, const AppRef('111', 'aaa', 'Notes'));
+        st.addMember(pb, const AppRef('111', 'aaa', 'Notes'));
+        return (pa, pb);
+      }
+
+      test('one outside the scope hides without closing and pauses; back in its scope or 全部 it shows', () {
+        env((a, t, port, st, hints) {
+          final (pa, pb) = projectsAB(st);
+          port.emit(TrafficEvent(2, 900, 3));
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          expect(hides(port, 2), [true]);
+          port.emit(const WindowVisibleEvent(2, false));
+          expect(sets(port, 2).last['fps'], 0);
+          expect(st.remote[2]!.detached, true);
+          expect(port.calls.where((c) => c.$1 == 'close'), isEmpty);
+          expect(t.sent.where((m) => m['cmd'] == 'close'), isEmpty);
+          st.switchProject(pb);
+          expect(hides(port, 2), [true, false]);
+          st.switchProject(pa);
+          st.leaveProject();
+          expect(hides(port, 2), [true, false, true, false]);
+        }, sessions: 3);
+      });
+
+      test('a shared member shows in each of its projects', () {
+        env((a, t, port, st, hints) {
+          final (pa, pb) = projectsAB(st);
+          port.emit(const DetachedEvent(3, true));
+          st.switchProject(pa);
+          st.switchProject(pb);
+          st.switchProject(pa);
+          expect(hides(port, 3), isEmpty);
+        }, sessions: 3);
+      });
+
+      test('unticking the current project keeps the window until the scope changes again', () {
+        env((a, t, port, st, hints) {
+          final (pa, _) = projectsAB(st);
+          port.emit(const DetachedEvent(1, true));
+          st.switchProject(pa);
+          st.tagSession('111/a', const AppRef('111', 'a', 'Calculator'), pa, false);
+          expect(hides(port, 1), isEmpty);
+          st.switchFreeZone();
+          expect(hides(port, 1), isEmpty, reason: 'in no project now: 自由区 holds it');
+          st.switchProject(pa);
+          expect(hides(port, 1), [true]);
+        }, sessions: 3);
+      });
+
+      test('opening a hidden one from 「其他」 takes the scope to it, and it shows', () {
+        env((a, t, port, st, hints) {
+          final (pa, pb) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          expect(hides(port, 2), [true]);
+          st.openOutside('111/aa');
+          expect(st.currentProject, pb);
+          expect(hides(port, 2), [true, false]);
+        }, sessions: 3);
+      });
+
+      test('ticked into the current project, a hidden one shows; the scope stays', () {
+        env((a, t, port, st, hints) {
+          final (pa, _) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          expect(hides(port, 2), [true]);
+          st.holdInScope('111/aa');
+          st.tagSession('111/aa', const AppRef('111', 'aa', 'Notes'), pa, true);
+          expect(hides(port, 2), [true], reason: 'held in 其他 while its tick list is open');
+          st.releaseHold('111/aa');
+          expect(hides(port, 2), [true, false]);
+          expect(st.currentProject, pa);
+          st.tagSession('111/aa', const AppRef('111', 'aa', 'Notes'), pa, false);
+          expect(hides(port, 2), [true, false], reason: 'unticking never hides a window outside a scope change');
+        }, sessions: 3);
+      });
+
+      test('a project deleted while in 自由区 lets its only-there windows show', () {
+        env((a, t, port, st, hints) {
+          final (_, pb) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchFreeZone();
+          expect(hides(port, 2), [true]);
+          st.deleteProject(pb);
+          expect(st.freeZone, true);
+          expect(hides(port, 2), [true, false]);
+        }, sessions: 3);
+      });
+
+      test('raised from the tray or Dock, a hidden one shows first; the scope stays', () {
+        env((a, t, port, st, hints) {
+          final (pa, _) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          final n = port.calls.length;
+          expect(st.raiseIfDetached('111/aa'), true);
+          expect([for (final c in port.calls.skip(n)) c.$1], ['set_detached_hidden', 'raise_detached']);
+          expect(hides(port, 2), [true, false]);
+          expect(st.currentProject, pa);
+          st.switchFreeZone();
+          expect(hides(port, 2), [true, false, true]);
+        }, sessions: 3);
+      });
+
+      test('attached and detached again, it starts shown', () {
+        env((a, t, port, st, hints) {
+          final (pa, _) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          port.emit(const DetachedEvent(2, false));
+          port.emit(const DetachedEvent(2, true));
+          st.leaveProject();
+          expect(hides(port, 2), [true], reason: 'the new windows were never hidden');
+        }, sessions: 3);
+      });
+    });
+
     test('an off-stage choice change sends mode at 1 fps; returning sends the chosen rate', () {
       env((a, t, port, st, hints) {
         st.remote[1]!.setChoice(const StreamChoice('duogray', 'original', 30));
@@ -4213,6 +4341,28 @@ void main() {
         });
       });
 
+      test('a detached window the scope hid stays hidden after the move', () {
+        move((a, t, port, st, hints, reopens) {
+          final p = st.createProject('P')!;
+          st.addMember(p.id, const AppRef('111', 'aa', 'App2'));
+          port.emit(const DetachedEvent(1, true));
+          a.flushMicrotasks();
+          st.switchProject(p.id);
+          bool hiddenLast(int sid) =>
+              port.calls.lastWhere((c) => c.$1 == 'set_detached_hidden' && c.$2['sid'] == sid).$2['hidden'] as bool;
+          expect(hiddenLast(1), true);
+          path(a, t, 'lan');
+          answer(a, t, reopens[0], 11, 'lan');
+          picture(a, port, 11);
+          expect(port.calls.where((c) => c.$1 == 'detach').last.$2['sid'], 11);
+          port.emit(const DetachedEvent(11, true));
+          a.flushMicrotasks();
+          expect(hiddenLast(11), true);
+          st.leaveProject();
+          expect(hiddenLast(11), false);
+        });
+      });
+
       test('an attached session is not detached by the move', () {
         move((a, t, port, st, hints, reopens) {
           path(a, t, 'lan');
@@ -5095,6 +5245,38 @@ void main() {
       expect(r['from'], {'id': 'dev1', 'name': 'bruce-tablet'});
     });
 
+    // Scope spec §6.1, §10 item 5: the project is the scope at the moment of the send.
+    test('a send in project A records project A; in 全部 and 自由区 none', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
+      final (st, _) = await start();
+      final a = st.createProject('A')!;
+      st.addMember(a.id, const AppRef('111', 'com.a', 'A'));
+      final rs = st.currentRemote!;
+      Future<Map<String, Object?>> send(String text) async {
+        final n = lines().length;
+        rs.composer.setDraft(text);
+        await rs.composer.submit();
+        rs.composer.done(1, null);
+        await until(() => lines().length == n + 1);
+        return lines().firstWhere((r) => r['text'] == text);
+      }
+
+      st.switchProject(a.id);
+      final inA = await send('在 A 里');
+      expect(inA['project'], {'id': a.id, 'name': 'A'});
+      expect(inA['projects'], ['A']);
+      expect(st.replyMeta('111', TermRow('t1', 'rapp', 'claude', null, 1, 0, 0, false, false)).project,
+          (id: a.id, name: 'A'));
+      st.leaveProject();
+      final inAll = await send('在全部里');
+      expect(inAll.containsKey('project'), false);
+      expect(inAll['projects'], ['A']);
+      expect(st.replyMeta('111', TermRow('t1', 'rapp', 'claude', null, 1, 0, 0, false, false)).project, isNull);
+      st.switchFreeZone();
+      final inFree = await send('在自由区里');
+      expect(inFree.containsKey('project'), false);
+    });
+
     test('a written record is in its session\'s recall at once (R2)', () async {
       pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, _) = await start();
@@ -5801,6 +5983,17 @@ void main() {
         expect(st.cue, isNotEmpty); // counted from the new root's leave
         expect(saved[r.id]!.last, '111/com.r');
         expect(saved.containsKey(p.id), isFalse);
+      });
+
+      test('reads the new root\'s layouts of 全部 and 自由区', () {
+        final st = make();
+        st.positions.all.layout = 'old-all';
+        st.positions.freeZone.layout = 'old-free';
+        Directory(d.sharedDir).createSync(recursive: true);
+        saveWorkspace(d.sharedDir, Workspace());
+        (ProjectPositions()..all.layout = 'new-all').save(d.localDir);
+        st.relocate(d);
+        expect((st.positions.all.layout, st.positions.freeZone.layout), ('new-all', null));
       });
 
       test('a current or previous project the new root lacks is cleared, without an error', () {

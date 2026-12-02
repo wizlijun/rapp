@@ -60,7 +60,7 @@ void main() {
   RemoteSession session(int sid, String app, {AfterSend after = AfterSend.none, bool record = true}) =>
       RemoteSession(sid, 'App $app', appId: app)..setProfile(ResolvedProfile(afterSend: after, recordInput: record));
 
-  SessionMeta meta(String host, String app, {String run = 'run1'}) => SessionMeta(
+  SessionMeta meta(String host, String app, {String run = 'run1', ({String id, String name})? project}) => SessionMeta(
       key: '$host/$app',
       hostId: host,
       hostName: 'host-$host',
@@ -69,7 +69,8 @@ void main() {
       run: run,
       windowId: 7,
       windowTitle: title,
-      projects: ['rapp']);
+      projects: ['rapp'],
+      project: project);
 
   // What the writing panel does on a send: submit, then hand the pieces to the port.
   Future<Outgoing?> send(RemoteSession rs, String text, {List<BlockChip> blocks = const []}) async {
@@ -97,6 +98,31 @@ void main() {
   }
 
   Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 100));
+
+  test('the project typed in goes into the record; none, no key (scope spec §6.1)', () async {
+    final rec = recorder();
+    final at = DateTime(2026, 12, 2, 9);
+    await rec.replied(meta('h1', 'com.a', project: (id: 'a', name: 'A')), '在 A 里', at);
+    await rec.replied(meta('h1', 'com.a'), '在全部里', at);
+    final l = lines();
+    expect(l.map((r) => r['text']), ['在 A 里', '在全部里']);
+    expect(l[0]['project'], {'id': 'a', 'name': 'A'});
+    expect(l[0]['projects'], ['rapp']);
+    expect(l[0]['v'], 1);
+    expect(l[1].containsKey('project'), false);
+    expect(l[1]['projects'], ['rapp']);
+    expect(l[1]['v'], 1);
+  });
+
+  test('a draft file\'s meta keeps the project', () {
+    final j = meta('h1', 'com.a', project: (id: 'a', name: 'A')).toJson();
+    expect(j['project'], {'id': 'a', 'name': 'A'});
+    expect(SessionMeta.fromJson('h1/com.a', j).project, (id: 'a', name: 'A'));
+    expect(SessionMeta.fromJson('h1/com.a', {...j, 'project': 'a'}).project, isNull);
+    expect(SessionMeta.fromJson('h1/com.a', {...j, 'project': {'id': 'a'}}).project, isNull);
+    expect(meta('h1', 'com.a').toJson().containsKey('project'), false);
+    expect(SessionMeta.fromJson('h1/com.a', meta('h1', 'com.a').toJson()).project, isNull);
+  });
 
   test('secure drafts and pending sends never reach disk, even when ACK arrives after blur', () async {
     final rec = recorder();

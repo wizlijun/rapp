@@ -51,7 +51,10 @@ class LayoutArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final layouts = state.layoutsInOrder;
+    // The scope's layouts only (the rest fold into the list's 「其他」); each keeps its place in the whole order, which
+    // its rule-made name and a drag go by.
+    final order = state.layoutsInOrder;
+    final layouts = state.scopedLayouts;
     final newButton = Builder(
       builder: (context) => _TitleAction(key: const Key('layout-new'), label: '新建布局 ▾', onTap: () => _new(context)),
     );
@@ -76,15 +79,16 @@ class LayoutArea extends StatelessWidget {
             );
           }
           return Wrap(runSpacing: 6, children: [
-            for (final (i, l) in layouts.indexed)
-              _Movable(
-                key: Key('layout-${l.id}'),
-                state: state,
-                id: l.id,
-                index: i,
-                width: w,
-                card: LayoutCard(state: state, layout: l, index: i, onTap: state.closeCorner),
-              ),
+            for (final l in layouts)
+              if (order.indexOf(l) case final i)
+                _Movable(
+                  key: Key('layout-${l.id}'),
+                  state: state,
+                  id: l.id,
+                  index: i,
+                  width: w,
+                  card: LayoutCard(state: state, layout: l, index: i, onTap: state.closeCorner),
+                ),
           ]);
         }),
       ],

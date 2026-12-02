@@ -10,6 +10,7 @@ import 'package:rapp/ui/load_row.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -258,5 +259,169 @@ void main() {
     await tester.pump();
     expect(st.currentKey, isNull);
     expect(st.corner, Corner.needs);
+  });
+
+  group('scope', () {
+    late Project a, b;
+
+    Map<String, dynamic> termsEv(List<(String, bool)> ts) => {
+          'event': 'terms', 'id': 'm1', 'hosts': [],
+          'terms': [
+            for (final (id, blocked) in ts)
+              {'id': 'term:pty:$id', 'name': id, 'command': 'zsh', 'activity': 1, if (blocked) 'ps': {'state': 'blocked', 'seq': 3}},
+          ],
+        };
+
+    // t2 (B only) and claude (A and B) wait; t1 is calm in A.
+    Future<void> setUpScoped(WidgetTester tester) async {
+      await setUpState(tester);
+      await emit(tester, termsEv([('t1', false), ('t2', true), ('claude', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.addMember(a.id, const AppRef('m1', 'term:pty:claude', 'claude'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:claude', 'claude'));
+      // Device m2 goes offline: a physical need, no scope hides it.
+      t.emit({'event': 'presence', 'id': 'm2', 'online': true});
+      await tester.runAsync(flush);
+      t.emit({'event': 'presence', 'id': 'm2', 'online': false});
+      await tester.runAsync(flush);
+      await tester.pump();
+    }
+
+    late WidgetTester tester;
+    String count() => tester.widget<Text>(find.byKey(const Key('needs-count'))).data!;
+
+    testWidgets('only the scope is counted; the rest folds into 其他', (tt) async {
+      tester = tt;
+      await setUpScoped(tt);
+      s.switchProject(a.id);
+      await tt.pump();
+      // claude + the offline device m2.
+      expect(count(), '2');
+      await openNeeds(tt);
+      expect(find.textContaining('claude @ mini'), findsOneWidget);
+      expect(find.textContaining('t2 @ mini'), findsNothing);
+      expect(find.byKey(const Key('other-fold-needs')), findsOneWidget);
+      expect(find.text('其他 1'), findsOneWidget);
+      expect(find.byKey(const Key('other-fold-needs-dot')), findsOneWidget);
+      await tt.tap(find.byKey(const Key('other-fold-needs')));
+      await tt.pump();
+      expect(find.textContaining('t2 @ mini'), findsOneWidget);
+      // A switch folds it again.
+      s.switchProject(b.id);
+      await tt.pump();
+      expect(count(), '3');
+      expect(find.byKey(const Key('other-fold-needs')), findsNothing);
+    });
+
+    testWidgets('devices show in every scope, never under 其他', (tt) async {
+      tester = tt;
+      await setUpScoped(tt);
+      await openNeeds(tt);
+      for (final go in [() => s.switchProject(a.id), () => s.switchProject(b.id), s.switchFreeZone, s.leaveProject]) {
+        go();
+        await tt.pump();
+        expect(find.byKey(const Key('need-row-m2')), findsOneWidget);
+      }
+    });
+
+    testWidgets('a scope with nothing waiting shows no button; 全部 always does', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      expect(find.byKey(const Key('needs-you')), findsOneWidget);
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('needs-you')), findsNothing);
+      s.switchProject(b.id);
+      await tt.pump();
+      expect(count(), '1');
+      s.leaveProject();
+      await tt.pump();
+      expect(count(), '1');
+      // Nothing waits at all: 全部 still has the calm button.
+      await emit(tt, termsEv([('t1', false), ('t2', false)]));
+      expect(find.byKey(const Key('needs-you')), findsOneWidget);
+      expect(find.byKey(const Key('needs-count')), findsNothing);
+    });
+
+    testWidgets('a popover left open does not come back with the scope', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(b.id);
+      await tt.pump();
+      await openNeeds(tt);
+      expect(s.corner, Corner.needs);
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('needs-you')), findsNothing);
+      expect(s.corner, isNull);
+      s.switchProject(b.id);
+      await tt.pump();
+      expect(s.corner, isNull);
+      expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
+    });
+
+    testWidgets('the last need of the scope resolving closes the popover; the next does not reopen it', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(b.id);
+      await tt.pump();
+      await openNeeds(tt);
+      expect(s.corner, Corner.needs);
+      await emit(tt, termsEv([('t1', false), ('t2', false)]));
+      expect(find.byKey(const Key('needs-you')), findsNothing);
+      expect(s.corner, isNull);
+      expect(s.currentProject, b.id);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      expect(count(), '1');
+      expect(s.corner, isNull);
+      expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
+    });
+
+    testWidgets('the fold is collapsed again after a scope switch', (tt) async {
+      tester = tt;
+      await setUpScoped(tt);
+      s.switchProject(a.id);
+      await tt.pump();
+      await openNeeds(tt);
+      await tt.tap(find.byKey(const Key('other-fold-needs')));
+      await tt.pump();
+      expect(find.textContaining('t2 @ mini'), findsOneWidget);
+      s.leaveProject();
+      s.switchProject(a.id);
+      await tt.pump();
+      expect(find.byKey(const Key('other-fold-needs')), findsOneWidget);
+      expect(find.textContaining('t2 @ mini'), findsNothing);
+    });
+
+    testWidgets('a row under 其他 goes to its own project', (tt) async {
+      tester = tt;
+      await setUpScoped(tt);
+      s.switchProject(a.id);
+      await tt.pump();
+      await openNeeds(tt);
+      await tt.tap(find.byKey(const Key('other-fold-needs')));
+      await tt.pump();
+      await tt.tap(find.byKey(const Key('need-row-term:pty:t2')));
+      await tt.pump();
+      expect(s.currentProject, b.id);
+    });
   });
 }

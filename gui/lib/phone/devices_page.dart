@@ -143,6 +143,7 @@ class _DeviceListState extends State<DeviceList> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: phoneTap),
                     child: FavoriteBlock(
+                      state: state,
                       favorite: f,
                       label: state.labelOf(f),
                       verb: state.favoriteVerb(f),

@@ -27,6 +27,7 @@ import '../platform_caps.dart';
 import '../system_open.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
+import '../ui/scope_keys.dart';
 import '../ui/tokens.dart';
 import 'end_term_dialog.dart';
 import 'sgr.dart' show TermLine;
@@ -965,7 +966,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     // A mouse hold on the voice button owns the keyboard (its Esc and Tab end the hold): none of it is the pane's.
     if (widget.state.voiceMouseHold == widget.session.sid) return KeyEventResult.handled;
     // The layout's keys before the pane: Ctrl+Alt+Shift+2 would go out as Ctrl-Alt-@.
-    if (layoutShortcut(e, widget.state)) return KeyEventResult.handled;
+    if (layoutShortcut(e, widget.state) || scopeShortcut(e, widget.state)) return KeyEventResult.handled;
     if (!_gateOn) return _termKey(node, e);
     final code = macKeyCode(e.physicalKey);
     if (code == null) return _termKey(node, e);
