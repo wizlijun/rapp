@@ -1285,6 +1285,10 @@ class MainState extends ChangeNotifier {
     if (corner == Corner.sessions && _entries.isEmpty && _layout.loaded == null && panes.layouts.isEmpty) {
       corner = null;
     }
+    // The 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there resolving): its
+    // popover must not stay open behind it.
+    if (corner == Corner.needs && scope.filters && scopedNeeds.isEmpty) corner = null;
+    _showDetachedInScope();
     _trackAttention();
     // Focus never stays on a session that is no longer current (mid-move, the old one is on the stage).
     if (pictureFocused != null && (currentRemote?.sid ?? current?.sid) != pictureFocused) {
@@ -6275,8 +6279,6 @@ class MainState extends ChangeNotifier {
     _scopeEpoch++;
     _swapLayout(old, now, layout);
     _scopeDetachedWindows();
-    // The 需要你 button is gone in a scope with nothing waiting: its popover must not stay open behind it.
-    if (corner == Corner.needs && now.filters && scopedNeeds.isEmpty) corner = null;
     if (!_disposed) _scopeChanges.value = now;
   }
 
@@ -6288,6 +6290,18 @@ class MainState extends ChangeNotifier {
       if (!rs.detached) continue;
       final key = (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
       if (key != null) _setDetachedHidden(rs, !_sessionInScope(key));
+    }
+  }
+
+  /// A window the scope hid shows again once its session is in the scope without a switch (ticked in with 「#」, a
+  /// project deleted while in 自由区, a member added any other way). Shows only: hiding is [_scopeDetachedWindows]'s,
+  /// on a scope change, so an unticked card's window never vanishes under the user. Runs on every notify; touches
+  /// nothing (and calls no port) unless a hidden window is now in scope.
+  void _showDetachedInScope() {
+    for (final rs in remote.values) {
+      if (!rs.detached || !rs.scopeHidden) continue;
+      final key = (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
+      if (key != null && _sessionInScope(key)) _setDetachedHidden(rs, false);
     }
   }
 

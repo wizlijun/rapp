@@ -78,7 +78,7 @@ class Overview extends StatelessWidget {
             SliverToBoxAdapter(
               child: scoped
                   ? _ScopeHead(
-                      name: scope.projectId == null ? '自由区' : state.projects.firstWhere((p) => p.id == scope.projectId).name,
+                      name: scope.projectId == null ? '自由区' : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
                       counts: scopeCounts(inScoped))
                   : _CountsRow(state: state, counts: counts),
             ),
@@ -139,7 +139,8 @@ class Overview extends StatelessWidget {
                     foldKey: 'ov-other-fold',
                     count: outProjects.length,
                     label: '其他 ${outProjects.length} 个项目',
-                    waiting: state.othersWaiting,
+                    // Only the projects in the fold light it: a wait in 自由区 is not behind it.
+                    waiting: outProjects.any((p) => state.projectWaiting(p.id)),
                     resetToken: state.scopeEpoch,
                     children: [
                       Align(

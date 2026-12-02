@@ -1372,6 +1372,29 @@ void main() {
     expect(find.byKey(Key('ov-project-${p.b}')), findsOneWidget);
   });
 
+  testWidgets('the 其他 N 个项目 dot lights only for a wait in a project in the fold', (tester) async {
+    final p = await twoProjects(tester);
+    await tester.runAsync(() async {
+      t.emit({
+        'event': 'terms',
+        'id': 'm1',
+        'terms': [
+          {'id': 'term:pty:z', 'name': 'zsh', 'command': 'claude', 'activity': 1, 'dead': false, 'ps': {'state': 'blocked', 'seq': 2}},
+        ],
+        'hosts': [],
+      });
+      await flush();
+    });
+    s.switchProject(p.a);
+    await show(tester);
+    expect(s.freeZoneWaiting, isTrue);
+    expect(find.text('其他 1 个项目'), findsOneWidget);
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsNothing, reason: 'the wait is in 自由区, not in 乙');
+    s.addMember(p.b, const AppRef('m1', 'term:pty:z', 'zsh'));
+    await tester.pump();
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsOneWidget);
+  });
+
   testWidgets('全部 with projects, and no projects: as before, nothing about scope', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);

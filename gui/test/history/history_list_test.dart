@@ -447,6 +447,25 @@ void main() {
     expect(find.byKey(const Key('other-history')), findsNothing);
   });
 
+  testWidgets('再显示 is for the records on show; 其他 has its own inside the fold', (tester) async {
+    day('dev1', '2026-11-15', [
+      for (var i = 0; i < 250; i++)
+        rec('id${i.toString().padLeft(3, '0')}', '2026-11-15T09:00:${(i % 60).toString().padLeft(2, '0')}+09:00', 'x$i'),
+    ]);
+    final h = await load(tester);
+    await show(tester, h, inScope: (_) => false);
+    expect(find.text('其他 250'), findsOneWidget);
+    expect(find.byKey(const Key('history-more')), findsNothing, reason: 'nothing over the limit is on show');
+    await tester.tap(find.byKey(const Key('other-history')));
+    await tester.pump();
+    expect(find.textContaining(RegExp(r'^x\d+$')), findsNWidgets(200));
+    await tester.ensureVisible(find.byKey(const Key('history-more-other')));
+    await tester.tap(find.byKey(const Key('history-more-other')));
+    await tester.pump();
+    expect(find.textContaining(RegExp(r'^x\d+$')), findsNWidgets(250));
+    expect(find.byKey(const Key('history-more-other')), findsNothing);
+  });
+
   testWidgets('a record whose project is gone sits in the free zone', (tester) async {
     final projects = [Project('b', 'B', [])];
     day('dev1', '2026-11-15', [

@@ -59,6 +59,9 @@ class _InputHistoryListState extends State<InputHistoryList> {
   late _Scope _scope;
   int _limit = historyPage;
 
+  /// The same for the records under 其他, which has its own 再显示 inside the fold.
+  int _outsideLimit = historyPage;
+
   bool _can(_Scope s) => switch (s) {
         _Scope.session => widget.session != null,
         _Scope.host => widget.host != null,
@@ -115,6 +118,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
         ? () => setState(() {
               _scope = s;
               _limit = historyPage;
+              _outsideLimit = historyPage;
             })
         : null;
     return Opacity(
@@ -142,7 +146,7 @@ class _InputHistoryListState extends State<InputHistoryList> {
         final inside = keep == null ? found : [for (final e in found) if (keep(e)) e];
         final outside = keep == null ? const <InputEntry>[] : [for (final e in found) if (!keep(e)) e];
         final shown = inside.length > _limit ? inside.sublist(0, _limit) : inside;
-        final shownOutside = outside.length > _limit ? outside.sublist(0, _limit) : outside;
+        final shownOutside = outside.length > _outsideLimit ? outside.sublist(0, _outsideLimit) : outside;
         final timeWidth = _timeWidth(context);
         Widget row(InputEntry e) =>
             _HistoryRow(key: Key('history-${e.id}'), entry: e, view: this, timeWidth: timeWidth);
@@ -153,7 +157,10 @@ class _InputHistoryListState extends State<InputHistoryList> {
             TextField(
               key: const Key('history-search'),
               controller: _query,
-              onChanged: (_) => _limit = historyPage,
+              onChanged: (_) {
+                _limit = historyPage;
+                _outsideLimit = historyPage;
+              },
               style: TextStyle(color: t.text),
               decoration: InputDecoration(
                 hintText: '搜索输入过的内容',
@@ -178,7 +185,8 @@ class _InputHistoryListState extends State<InputHistoryList> {
               ),
             if (shown.isNotEmpty) Divider(height: 1, thickness: 1, color: t.line),
             for (final e in shown) row(e),
-            if (inside.length > shown.length || outside.length > shownOutside.length)
+            // Only for the part on show: the folded 其他 has its own.
+            if (inside.length > shown.length)
               Align(
                 alignment: Alignment.centerRight,
                 child: RappButton.secondary(
@@ -192,7 +200,18 @@ class _InputHistoryListState extends State<InputHistoryList> {
               count: outside.length,
               resetToken: widget.resetToken,
               foldKey: 'other-history',
-              children: [for (final e in shownOutside) row(e)],
+              children: [
+                for (final e in shownOutside) row(e),
+                if (outside.length > shownOutside.length)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: RappButton.secondary(
+                      key: const Key('history-more-other'),
+                      label: '再显示 $historyPage 条',
+                      onPressed: () => setState(() => _outsideLimit += historyPage),
+                    ),
+                  ),
+              ],
             ),
           ],
         );

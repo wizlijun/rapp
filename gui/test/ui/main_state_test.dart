@@ -2022,6 +2022,35 @@ void main() {
         }, sessions: 3);
       });
 
+      test('ticked into the current project, a hidden one shows; the scope stays', () {
+        env((a, t, port, st, hints) {
+          final (pa, _) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchProject(pa);
+          expect(hides(port, 2), [true]);
+          st.holdInScope('111/aa');
+          st.tagSession('111/aa', const AppRef('111', 'aa', 'Notes'), pa, true);
+          expect(hides(port, 2), [true], reason: 'held in 其他 while its tick list is open');
+          st.releaseHold('111/aa');
+          expect(hides(port, 2), [true, false]);
+          expect(st.currentProject, pa);
+          st.tagSession('111/aa', const AppRef('111', 'aa', 'Notes'), pa, false);
+          expect(hides(port, 2), [true, false], reason: 'unticking never hides a window outside a scope change');
+        }, sessions: 3);
+      });
+
+      test('a project deleted while in 自由区 lets its only-there windows show', () {
+        env((a, t, port, st, hints) {
+          final (_, pb) = projectsAB(st);
+          port.emit(const DetachedEvent(2, true));
+          st.switchFreeZone();
+          expect(hides(port, 2), [true]);
+          st.deleteProject(pb);
+          expect(st.freeZone, true);
+          expect(hides(port, 2), [true, false]);
+        }, sessions: 3);
+      });
+
       test('raised from the tray or Dock, a hidden one shows first; the scope stays', () {
         env((a, t, port, st, hints) {
           final (pa, _) = projectsAB(st);

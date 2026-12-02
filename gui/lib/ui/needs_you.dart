@@ -133,29 +133,18 @@ class _NeedsList extends StatelessWidget {
       children: [for (final n in outside) _row(t, n)],
     );
     if (needs.isEmpty) {
-      if (outside.isNotEmpty) {
-        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(children: [
-              const StatusLamp(Lamp.active),
-              const SizedBox(width: 8),
-              Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
-            ]),
-          ),
-          fold,
-        ]);
-      }
-      return Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(children: [
-          const StatusLamp(Lamp.active),
-          const SizedBox(width: 8),
-          Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
-        ]),
-      );
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            const StatusLamp(Lamp.active),
+            const SizedBox(width: 8),
+            Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
+          ]),
+        ),
+        if (outside.isNotEmpty) fold,
+      ]);
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 6),

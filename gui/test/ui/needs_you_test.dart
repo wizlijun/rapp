@@ -373,6 +373,28 @@ void main() {
       expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
     });
 
+    testWidgets('the last need of the scope resolving closes the popover; the next does not reopen it', (tt) async {
+      tester = tt;
+      await setUpState(tt);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      a = s.createProject('A')!;
+      b = s.createProject('B')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+      s.addMember(b.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.switchProject(b.id);
+      await tt.pump();
+      await openNeeds(tt);
+      expect(s.corner, Corner.needs);
+      await emit(tt, termsEv([('t1', false), ('t2', false)]));
+      expect(find.byKey(const Key('needs-you')), findsNothing);
+      expect(s.corner, isNull);
+      expect(s.currentProject, b.id);
+      await emit(tt, termsEv([('t1', false), ('t2', true)]));
+      expect(count(), '1');
+      expect(s.corner, isNull);
+      expect(find.byKey(const Key('need-row-term:pty:t2')), findsNothing);
+    });
+
     testWidgets('the fold is collapsed again after a scope switch', (tt) async {
       tester = tt;
       await setUpScoped(tt);
