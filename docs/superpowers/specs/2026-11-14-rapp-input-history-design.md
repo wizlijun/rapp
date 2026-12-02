@@ -59,7 +59,7 @@
  "app":{"id":"com.apple.Terminal","name":"终端"},
  "session":"3a91…/com.apple.Terminal","run":"…",
  "window":{"id":4123,"title":"agent — zsh"},
- "projects":["rapp"],
+ "projects":["rapp"],"project":{"id":"7c2e…","name":"rapp"},
  "text":"可以，继续改。这一轮只做三件事：…",
  "blocks":[{"kind":"image","label":"图片 #1 1440×900","bytes":182044}],
  "result":"sent","after":"none","source":"typed"}
@@ -78,6 +78,7 @@
 | `run` | 这个会话这一次打开的标识。同一个 app 先后承载过很多段不同的对话，光靠 `session` 分不开；`run` 加窗口标题能分开（评审 A5）|
 | `window` | 发送那一刻当前标签的窗口 id 和标题 |
 | `projects` | 这个会话当时属于哪些项目，可以是空的 |
+| `project` | 可省略：打字时的当前项目，`{"id","name"}`。只在当前范围是某个项目时写；「全部」和自由区里不写。读的时候按 `id` 认项目，项目删了或 `id` 对不上就不属于任何现存项目；没有这个字段的记录跟着它的会话现在属于哪些项目。加了它 `v` 仍是 1（见 `2026-11-26-rapp-project-scope-refactor-design.md` §6.1） |
 | `text` | 文字全文 |
 | `blocks` | 块：种类、标签、大小、文件名。粘贴成块的长文字带全文（`text`）；图片和文件不带内容 |
 | `result` | `sent`、`partial`（带 `sentPieces`：发出了前几块）、`failed` |

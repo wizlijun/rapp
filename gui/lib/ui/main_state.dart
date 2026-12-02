@@ -2658,9 +2658,9 @@ class MainState extends ChangeNotifier {
         if (e is WindowsEvent) _syncHidden(rs);
         final start = _starts[e.sid];
         if (start != null && e is ClipsEvent) {
-          resources.addClips(moving.key, start, _sourceOf(moving), e.clips);
+          resources.addClips(moving.key, start, _sourceOf(moving), e.clips, project: currentProject);
         } else if (start != null && e is TransferProgressEvent) {
-          resources.transfer(moving.key, start, _sourceOf(moving), e);
+          resources.transfer(moving.key, start, _sourceOf(moving), e, project: currentProject);
         } else if (e is DetachedEvent) {
           // Still the hub's session until the swap, which carries the state over to the new one.
           if (_hubHas(e.sid)) hub!.note(e.sid, e.detached ? 'detach' : 'attach', rs.tabs.tabs.length);
@@ -2762,9 +2762,9 @@ class MainState extends ChangeNotifier {
     if (e is WindowsEvent) _syncHidden(rs);
     final start = _starts[e.sid];
     if (start != null && e is ClipsEvent) {
-      resources.addClips(r.key, start, _sourceOf(r), e.clips);
+      resources.addClips(r.key, start, _sourceOf(r), e.clips, project: currentProject);
     } else if (start != null && e is TransferProgressEvent) {
-      resources.transfer(r.key, start, _sourceOf(r), e);
+      resources.transfer(r.key, start, _sourceOf(r), e, project: currentProject);
     }
     if (e is DisconnectedEvent && r.phase != Phase.disconnected) {
       if (r.ending) {
@@ -3635,7 +3635,14 @@ class MainState extends ChangeNotifier {
       windowId: w,
       windowTitle: w == null ? null : rs!.windows.where((x) => x.id == w).firstOrNull?.title,
       projects: [for (final p in projectsOf(r.key)) p.name],
+      project: _recordProject,
     );
+  }
+
+  /// The current project as an input record keeps it (scope spec §6.1); null in 全部 and 自由区.
+  ({String id, String name})? get _recordProject {
+    final p = currentProject == null ? null : _project(currentProject!);
+    return p == null ? null : (id: p.id, name: p.name);
   }
 
   /// The input record's session of terminal [row] on [device], for a reply sent without a view.
@@ -3649,6 +3656,7 @@ class MainState extends ChangeNotifier {
       appName: row.shown,
       run: '',
       projects: [for (final p in projectsOf(key)) p.name],
+      project: _recordProject,
     );
   }
 

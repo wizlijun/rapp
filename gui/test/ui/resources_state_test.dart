@@ -190,4 +190,18 @@ void main() {
     expect(s.unpin(e.seq, sessionEnded: e.ended), 7);
     expect(s.entry(e.seq), isNull);
   });
+
+  test('a clip and a transfer keep the project they came in; a transfer only from its first event', () {
+    final s = make();
+    s.addClips('k', 1, 'A', [row(1)], project: 'a');
+    s.addClips('k', 1, 'A', [row(2), row(1)]);
+    expect(s.clips.map((e) => e.project), [null, 'a']);
+    s.transfer('k', 1, 'A', ev(1, 5, TransferState.running), project: 'a');
+    s.transfer('k', 1, 'A', ev(1, 5, TransferState.running, done: 10), project: 'b');
+    expect(s.running.single.project, 'a');
+    s.transfer('k', 1, 'A', ev(1, 5, TransferState.done, done: 20));
+    expect(s.ended.single.project, 'a');
+    s.transfer('k', 1, 'A', ev(1, 6, TransferState.running));
+    expect(s.running.single.project, isNull);
+  });
 }

@@ -11,7 +11,9 @@ import 'controls.dart';
 import 'lamp.dart';
 import '../platform_caps.dart';
 import 'main_state.dart';
+import 'other_fold.dart';
 import 'resources_state.dart';
+import 'scope.dart';
 import 'tokens.dart';
 
 class ResourcesTab extends StatelessWidget {
@@ -24,9 +26,14 @@ class ResourcesTab extends StatelessWidget {
       listenable: state,
       builder: (context, _) {
         final r = state.resources;
-        final clips = r.clips;
-        final running = r.running;
-        final ended = r.ended;
+        // What came from a session goes by the project it came in, else by its session's now (scope spec
+        // §3.2, §6.2); pinned and restored entries are put in by hand and show everywhere.
+        final scope = state.scope, projects = state.projects;
+        List<String> tags(String? project, String key) => recordTags(projects, project: project, sessionKey: key);
+        final clips = splitScope(r.clips, scope, projects, (e) => tags(e.project, e.key),
+            always: (e) => e.pinned || e.key.isEmpty);
+        final running = splitScope(r.running, scope, projects, (x) => tags(x.project, x.key));
+        final ended = splitScope(r.ended, scope, projects, (x) => tags(x.project, x.key));
         final key = state.currentRecord?.key;
         final remote = state.currentRemote;
         return Column(
@@ -36,8 +43,17 @@ class ResourcesTab extends StatelessWidget {
               child: _Half(
                 title: '剪贴板',
                 children: [
-                  if (clips.isEmpty) const _Empty('还没有剪贴板条目'),
-                  for (final e in clips) _ClipRow(key: Key('clip-${e.seq}'), state: state, entry: e),
+                  if (clips.inside.isEmpty) const _Empty('还没有剪贴板条目'),
+                  for (final e in clips.inside) _ClipRow(key: Key('clip-${e.seq}'), state: state, entry: e),
+                  OtherFold(
+                    key: const ValueKey('other-fold-clips'),
+                    count: clips.outside.length,
+                    resetToken: state.scopeEpoch,
+                    foldKey: 'other-clips',
+                    children: [
+                      for (final e in clips.outside) _ClipRow(key: Key('clip-${e.seq}'), state: state, entry: e),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -47,11 +63,21 @@ class ResourcesTab extends StatelessWidget {
                 title: '文件',
                 children: [
                   const _Sub('进行中'),
-                  if (running.isEmpty) const _Empty('没有进行中的传输'),
-                  for (final x in running) _RunningRow(key: Key('run-${x.seq}'), state: state, row: x),
+                  if (running.inside.isEmpty) const _Empty('没有进行中的传输'),
+                  for (final x in running.inside) _RunningRow(key: Key('run-${x.seq}'), state: state, row: x),
                   const _Sub('传过的'),
-                  if (ended.isEmpty) const _Empty('这次启动还没有传过文件'),
-                  for (final x in ended) _EndedRow(key: Key('ended-${x.seq}'), state: state, row: x),
+                  if (ended.inside.isEmpty) const _Empty('这次启动还没有传过文件'),
+                  for (final x in ended.inside) _EndedRow(key: Key('ended-${x.seq}'), state: state, row: x),
+                  OtherFold(
+                    key: const ValueKey('other-fold-files'),
+                    count: running.outside.length + ended.outside.length,
+                    resetToken: state.scopeEpoch,
+                    foldKey: 'other-files',
+                    children: [
+                      for (final x in running.outside) _RunningRow(key: Key('run-${x.seq}'), state: state, row: x),
+                      for (final x in ended.outside) _EndedRow(key: Key('ended-${x.seq}'), state: state, row: x),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -66,6 +92,8 @@ class ResourcesTab extends StatelessWidget {
                     host: key?.split('/').first,
                     onPut: remote == null ? null : (text) => putIntoComposer(remote, text),
                     onAddPhrase: touchPlatform(defaultTargetPlatform) ? state.addPhrase : null,
+                    inScope: scope.filters ? (e) => inScope(scope, tags(e.projectId, e.session), projects) : null,
+                    resetToken: state.scopeEpoch,
                   ),
                 ],
               ),

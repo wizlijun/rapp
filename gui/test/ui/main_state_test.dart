@@ -5216,6 +5216,38 @@ void main() {
       expect(r['from'], {'id': 'dev1', 'name': 'bruce-tablet'});
     });
 
+    // Scope spec §6.1, §10 item 5: the project is the scope at the moment of the send.
+    test('a send in project A records project A; in 全部 and 自由区 none', () async {
+      pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
+      final (st, _) = await start();
+      final a = st.createProject('A')!;
+      st.addMember(a.id, const AppRef('111', 'com.a', 'A'));
+      final rs = st.currentRemote!;
+      Future<Map<String, Object?>> send(String text) async {
+        final n = lines().length;
+        rs.composer.setDraft(text);
+        await rs.composer.submit();
+        rs.composer.done(1, null);
+        await until(() => lines().length == n + 1);
+        return lines().firstWhere((r) => r['text'] == text);
+      }
+
+      st.switchProject(a.id);
+      final inA = await send('在 A 里');
+      expect(inA['project'], {'id': a.id, 'name': 'A'});
+      expect(inA['projects'], ['A']);
+      expect(st.replyMeta('111', TermRow('t1', 'rapp', 'claude', null, 1, 0, 0, false, false)).project,
+          (id: a.id, name: 'A'));
+      st.leaveProject();
+      final inAll = await send('在全部里');
+      expect(inAll.containsKey('project'), false);
+      expect(inAll['projects'], ['A']);
+      expect(st.replyMeta('111', TermRow('t1', 'rapp', 'claude', null, 1, 0, 0, false, false)).project, isNull);
+      st.switchFreeZone();
+      final inFree = await send('在自由区里');
+      expect(inFree.containsKey('project'), false);
+    });
+
     test('a written record is in its session\'s recall at once (R2)', () async {
       pinDesktop(); // the default Android is touch: no hardware keyboard, so no Return after a send
       final (st, _) = await start();
