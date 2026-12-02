@@ -438,6 +438,7 @@ impl Service {
         update::on_start(&state).await;
         // Not in `tasks`: `stop` lets it close the child's stdin instead of aborting it; it ends by itself then.
         drop(no_lock::spawn(state.clone()));
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut tasks = vec![
             tokio::spawn(numbers::on_start(state.clone())),
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),

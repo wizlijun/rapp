@@ -181,17 +181,20 @@ automatic collision rotation, runtime device rename synced through
 `rapp-center` `/devices/v1/…` (and `devices.json`), project-scope filtering
 (全部 / 项目 / 自由区, 「其他 N」 folding, `#` project tags on cards,
 scope-following layouts, detached-window hide/restore via `set_detached_hidden`,
-and `Ctrl+Alt+Shift+[` back-to-previous-project shortcut), service components
-(`load` and opt-in `ai_usage` AI 用量 under 余力 / 组件 with `rapp components`,
-`rapp tokens`, and `rapp statusline`), hold-to-talk readiness / mid-word release
-tail, relay-backed center auto-discovery & guest access, session-list standby
-peek, and remote macOS Ghostty / Terminal consent hints share the macOS 0.15.115
-layout and rules.
+and `Ctrl+Alt+Shift+[` back-to-previous-project shortcut), service components (`load` and opt-in `ai_usage` AI 用量 under 余力 / 组件 with
+`rapp components`, `rapp tokens`, and `rapp statusline`), hold-to-talk
+readiness / mid-word release tail, relay-backed center auto-discovery & guest
+access, full center-service data sync (`prefs` open documents, `inputs` with
+synced deletions, `pins`, `rules`, UTF-8 Chinese payloads, `rapp center prefs`,
+and git-free data directory), equal overview metric blocks & folded device ID
+badges, quiet lock icon for `不锁屏`, session-list standby peek (including
+`host-linux` quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal
+consent hints share the macOS 0.15.119 layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.115); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.119); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -222,9 +225,9 @@ Linux can share ports and text terminals. New terminal windows require a graphic
 session, a supported terminal app, and a working systemd user manager.
 They run in separate transient user services and survive a rapp-service restart.
 Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp pipe`, `rapp term restore`
-(`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off`, with
-`rapp state` kept as an alias), `rapp load` (`pick` / `--top` / `--json`),
-`rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
+(`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off` /
+`prefs`, with `rapp state` kept as an alias), `rapp load` (`pick` / `--top` /
+`--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json`),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
@@ -239,7 +242,8 @@ does not prove that the network or firewall allows the connection.
 Local configuration and saved hosts are not included.
 The package does not automatically start a background service at installation.
 In rApp, open Local / 本机 and click Start / 启动 to install and enable the user
-systemd service. The service records text changes with git (install git to use it).
+systemd service. Multi-device data (layouts, projects, phrases, input history,
+pins, rules, apps) syncs through `rapp-center` without requiring git.
 Start/restart also refreshes the executable path after moving a portable bundle.
 Stop stops the current process; to turn off login startup, run:
   systemctl --user disable --now rapp-service.service
@@ -248,8 +252,8 @@ Data is in ~/rapp, or RAPP_HOME / the data-root pointer in $XDG_CONFIG_HOME/rapp
 (~/.config/rapp by default). Upgrading copies old configuration without deleting
 it, including saved hosts and projects from client-only installations.
 Pinned text survives restart in clipboard/; binary pins are in files/.
-Downloads use files/transfers/ (override with RAPP_DOWNLOADS). Credentials stay in local/ and are
-excluded from git. The Data directory / 数据目录 section can change the location.
+Downloads use files/transfers/ (override with RAPP_DOWNLOADS). Credentials stay in local/.
+The Data directory / 数据目录 section can change the location.
 Linux logs are in $XDG_STATE_HOME/rapp (~/.local/state/rapp by default).
 See BUILD-INFO.json for the exact source revision and build environment.
 ''')
@@ -266,7 +270,7 @@ arch=('x86_64')
 license=('GPL-3.0-only')
 url='https://github.com/wizlijun/rapp'
 depends=('glibc>=2.39' 'gcc-libs' 'gtk3' 'gtk4>=4.12' 'at-spi2-core' 'libxkbcommon' 'libayatana-appindicator' 'xdg-utils' 'systemd' 'libpulse')
-optdepends=('git: data directory version history and remote synchronization' 'xdotool: text insertion into an X11 host desktop')
+optdepends=('xdotool: text insertion into an X11 host desktop')
 provides=('rapp=$version')
 conflicts=('rapp')
 options=('!strip' '!debug')

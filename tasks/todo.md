@@ -1609,7 +1609,7 @@ macOS、Linux、Duo、iPad 各一遍。
   - [ ] 9 网里开两个中心服务，「同步」里出现提醒，「关掉它」后只剩一个
   - [ ] 10 `~/Library/Logs/rapp/sync.log` 里每次交上去都有状态码，没有任何内容
   - [ ] 11 新装的数据目录里没有 `.git`；老的 `.git` 原样在
-- [ ] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。请跑一次 `scripts/check-windows.ps1`
+- [x] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。已补 `rust/service/src/lib.rs` 非 macOS `unused_mut` 修复，Windows 全量 `cargo clippy --workspace --all-targets -- -D warnings`、`rapp-center`/`rapp-cli`/`rapp-net`/`rapp-service`/`rapp-testkit` 与 Flutter `analyze` + 同步单测均已通过
 - 已知与本分支无关、在分支起点就失败的：`rapp-svc-windows` 两个测试（Mac 上）、`rapp-testkit --test reply_term`；`rapp-hub-ffi` 在全量并行时偶发（单独跑 10/10 过）
 - 没做：常用标题 `titles`（等常用标题实现）
 
@@ -2753,6 +2753,12 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.112`–`v0.15.114`，基于 `v0.15.115`（`da8eac6b` / `977c250b`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.115](https://github.com/wizlijun/rapp/releases/tag/v0.15.115) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.112`–`0.15.115`（服务端组件注册表与默认关闭的 `ai_usage` AI 用量卡片/详情/设置、语音准备就绪与 300ms 尾音延录、经 relay 自动发现中心服务与访客访问、总览本机改名、会话列表待命探测与终端灯态修复）：在 `scripts/linux/rapp` 与 `scripts/test-linux-launcher.py` 补齐 `components`、`tokens`、`statusline` 三条 CLI 子命令分发，在 `scripts/test-linux-bundle.py` 补充 `rapp components --json` / `components on|off ai_usage` / `rapp tokens --json` 隔离冒烟，更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`/`rapp-service`/`rapp-hub`/`rapp-conn` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,425 项全量测试（`+5425 ~4` 零失败一次通过）。
 - [x] `v0.15.115`（源码 `748d4588`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp components` / `rapp tokens`、`rapp/2` 密码轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.115` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015115-parity.md`。
+
+## Linux 0.15.119 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.116`–`v0.15.118`，基于 `v0.15.119`（`76672387`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.119](https://github.com/wizlijun/rapp/releases/tag/v0.15.119) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 12 项全平台资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.116`–`0.15.119`（中心服务全面多端同步 `prefs`/`inputs`/`pins`/`rules` 与无 git 数据目录、中文 UTF-8 提交修复、`rapp center prefs`、`host-linux` 看一眼安静探测 L1–L4、总览等宽指标块/工牌折叠/安静锁图标及项目范围细节优化）：更新 `scripts/test-linux-bundle.py` 校验 `/v1/health` `size`、6 块 `/v1/routes` 内置能力（含 `prefs.open=true`）与 `rapp center prefs` 冒烟、更新 `scripts/test-linux-launcher.py` 与 `scripts/package-linux.sh`（去除 git 依赖说明与 `optdepends`）；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings -A unused-mut`（共享 `rust/service/src/lib.rs:441` 在非 macOS 有 1 处无害 `unused_mut` 警告，未改共享文件以遵守路径边界）、`rapp-center`/`rapp-cli`/`rapp-service`/`rapp-net` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,448 项全量测试（`+5448 ~7` 零失败一次通过）。
+- [x] `v0.15.119`（源码 `8303d6a1`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 6 块中心路由、`rapp center prefs`、`rapp components`/`tokens`、`rapp/2` 密码轮换）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.119` 全部 12 项资产及 `v0.15.116`–`v0.15.118`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015119-parity.md`。
 
 ## relay 多用户（规格 `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md`，计划 `docs/superpowers/plans/2026-12-03-rapp-relay-multi-user.md`，分支 `feat/relay-multi-user`）
 
