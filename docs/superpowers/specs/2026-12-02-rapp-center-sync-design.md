@@ -107,7 +107,7 @@
 
 - **名字放开**：`PUT/GET /prefs/v1/<名字>` 接受任何 `[a-z][a-z0-9-]{0,31}`，`usage` 和 `all` 仍是保留字。每次写入的 `data` 仍限 256 KiB（一次请求的大小，防坏客户端，超了回 413），份数和总量不设上限。
 - **不再自动清理**：去掉 `usage` 90 天没更新就清掉的规则（`USAGE_KEEP` 和定时的 `expire`）。数据一直留着，见 §7.10。
-- `/v1/routes` 里 `prefs` 的 `v` 从 1 变 2。app 看到 `v:1` 就只同步快捷区那三份，其余只存本机，设置页灰字「中心服务太旧，<哪几样>只存在本机」。
+- `/v1/routes` 里 `prefs` 仍是 `v:1`（今天的 app 只认 `v == 1`，改成 2 会让旧 app 停止同步），另加 `"open": true` 表示名字已放开。app 看到没有 `open` 的就只同步快捷区那三份，其余只存本机，设置页灰字「中心服务太旧，<哪几样>只存在本机」。
 - `load` 不再因为不认识的名字拒绝整个文件（今天 `prefs.json` 里多一个名字就整块读坏）。
 - `GET /prefs/v1/all`、watch 推送 `prefs.<名字>`、409 的语义都不变。旧 app 只看它认识的名字，多出来的忽略（`QuickSync.attach` 只遍历 `quickDocNames`，已核对）。
 - 改 `services/center/api/prefs.md` 和样本。
@@ -115,6 +115,8 @@
 ## 7. app 一侧
 
 ### 7.1 引擎 `CenterDocs`
+
+> 实现时的取舍（2026-12-02）：快捷区三份互相牵连（星标跟着常用语的 id 走），`QuickSync` 原样保留，只换掉它的 HTTP 那一层；新的文档（`panes`、`workspace`、`apps`）用新的 `DocSync`，规则和下面写的一样，记账在 `local/center-sync.json`。两边共用 `StateLink` 和同步日志。下面的接口形状留作参考。
 
 把 `QuickSync` 里和快捷区无关的部分提出来（`gui/lib/state/center_docs.dart`，名字留给实现者）：
 
@@ -189,6 +191,41 @@ abstract class SyncedDoc {
   - 两边都改过：两版都交上去，`at` 大的成为当前版，另一版留在历史里，不丢。
   - 规则设置页每个包加「历史版本」：列出时间和哪台设备改的；点开看内容；「恢复这一版」就是把它当一个新版本再交一次（`at` 用现在），恢复本身也留在历史里。
 - 中心服务太旧、没有 `rules`：规则只存本机，设置页说明。
+
+### 7.0 新内置能力的接口细节（三边按这里写）
+
+共同：
+- 每块有自己的 `store`（16 位小写十六进制，第一次建时随机生成、存盘），读接口都带回 `store`，app 靠它认出「换了中心服务」。
+- 名字和 id 放进路径时按 URL 编码；不能为空、不能含 `/` 和 `\\`、不能以 `.` 开头、最多 200 个字符；不合格回 400。
+- 错误都是 `{"error":"…"}`：400 bad request、404 not found、405 method not allowed、413 too large。
+- 一次请求的 body 最多 2 MiB（`inputs` 的 `add` 4 MiB）。
+- watch 推送都不带内容，app 收到后自己来取。
+- `GET /v1/health` 加 `"size":{"prefs":n,"state":n,"devices":n,"inputs":n,"pins":n,"rules":n}`，各块在盘上的字节数（没有数据目录时是内存里序列化后的大小）。
+- `/v1/routes` 里 `{"name":"inputs","kind":"builtin","v":1}`、`pins`、`rules` 同样。
+
+`inputs`：
+- `POST /inputs/v1/add` `{"records":[…]}`：每条是 JSON 对象，必须有字符串 `id`；最多 2000 条。每条给一个新的 `seq`（全局递增，从 1 开始）；同 `id` 已有的那条作废（`since` 不再给它）。回 200 `{"seq":<最后一个>}`。推 `{"what":"inputs.added","seq":n}`。
+- `GET /inputs/v1/since?seq=<n>&limit=<m>`：`seq > n` 且没作废的记录，按 `seq` 升序，最多 `m` 条（默认 1000，最大 5000）。回 `{"store":…,"seq":<这批最后一条的 seq，没有记录时是当前最大 seq>,"more":bool,"records":[{"seq":n,"rec":{…}}]}`。
+- `POST /inputs/v1/drop` `{"before":"YYYY-MM"}`：删掉月份早于它的全部记录。月份取记录的 `ts` 的前 7 个字符（`ts` 不是 `YYYY-MM…` 开头的，按收到的时间算）。回 200 `{"dropped":<条数>}`。推 `{"what":"inputs.dropped","before":"YYYY-MM"}`。只在用户手动清理时调。
+- `GET /inputs/v1/months`：`{"months":[{"month":"YYYY-MM","count":n,"bytes":n}]}`，给清理页用。
+- 存：`inputs/<YYYY-MM>.ndjson`，一行 `{"seq":n,"rec":{…}}`，只追加；作废的旧行留在文件里，启动时按 `id` 取 `seq` 最大的重建索引。`inputs/meta.json` 存 `store`。不自动删。
+
+`pins`：
+- `GET /pins/v1/all`：`{"store":…,"items":{"<id>":{"at":n}},"gone":{"<id>":n}}`（不带正文）。
+- `GET /pins/v1/item/<id>`：`{"at":n,"text":"…"}`，没有 404。
+- `PUT /pins/v1/item/<id>` `{"at":n,"text":"…"}`：`at` 大于已有那条的 `at` 和 `gone[id]` 就存，回 204，推 `{"what":"pins.item","id":…,"at":n}`；否则 409 `{"at":<已有的>}` 或 `{"gone":n}`。
+- `DELETE /pins/v1/item/<id>?at=<n>`：`n` 大于已有那条的 `at` 就删掉正文、记 `gone[id]=n`，回 204，推 `{"what":"pins.gone","id":…,"at":n}`；否则 409。没有这条时也记 `gone`（别台可能还有）。
+- 存：`pins.json`（0600，原子写）。`gone` 不清。
+
+`rules`：
+- 一个包按名字认（文件名去掉 `.json`）。一版 `{"at":n,"device":"<id>","text":"<文件原文>"}`，删除版 `{"at":n,"device":…,"deleted":true}`。
+- `GET /rules/v1/all`：`{"store":…,"packs":{"<name>":{"at","device","text"}},"gone":{"<name>":{"at","device"}}}`，每个包的当前版（`at` 最大的一版；同 `at` 时 `device` 字典序大的）。当前版是删除版的进 `gone`。
+- `PUT /rules/v1/pack/<name>` `{"at","device","text"}`：总是存成新的一版（同 `at` 同 `device` 的已有就覆盖那一版），回 200 `{"current":<当前版 at>}`；当前版变了才推 `{"what":"rules.pack","name":…}`。
+- `DELETE /rules/v1/pack/<name>?at=<n>&device=<id>`：存一个删除版，同上。
+- `GET /rules/v1/pack/<name>/history`：`{"versions":[{"at","device","size","deleted"}]}`，新的在前。
+- `GET /rules/v1/pack/<name>/v/<at>?device=<id>`：那一版 `{"at","device","text"|"deleted"}`。
+- `DELETE /rules/v1/pack/<name>/history?before=<at>`：删掉 `at < before` 的旧版本，当前版永远不删。回 200 `{"dropped":n}`。只在用户手动清理时调。
+- 存：`rules/<名字的十六进制>/<at>-<device>.json`，一版一个文件。`rules/meta.json` 存 `store`。
 
 ### 7.6 输入历史 `inputs`（中心服务新内置能力）
 
