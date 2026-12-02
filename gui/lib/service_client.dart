@@ -272,6 +272,10 @@ class ServiceConnection {
   Future<ServiceStatus> status() async => ServiceStatus.fromJson(await request({'cmd': 'status'}));
   Future<void> setPassword(String password) => request({'cmd': 'set_password', 'password': password});
 
+  /// This device's name, the one other devices list it by; the service trims it. Error: `bad name` (empty, over 64
+  /// characters, or with control characters).
+  Future<void> setName(String name) => request({'cmd': 'set_name', 'name': name});
+
   /// Empty [relay] / [key] clear them. Errors: `bad key`, `bad address`.
   Future<void> setRelay(String relay, String key) => request({'cmd': 'set_relay', 'relay': relay, 'key': key});
 
@@ -870,6 +874,12 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
 
   Future<void> setRelay(String relay, String key) async {
     await _need().setRelay(relay, key);
+    await refresh();
+  }
+
+  /// Renames this device (本机名); [status] has the new name when this returns.
+  Future<void> setName(String name) async {
+    await _need().setName(name);
     await refresh();
   }
 

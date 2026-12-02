@@ -1534,6 +1534,9 @@ void main() {
       await tester.pump();
       expect(tester.getSize(find.byKey(const Key('column-local'))).width, 220);
       expect(find.byKey(const Key('version-local')), findsOneWidget);
+      // No service here (iOS, Android): nothing to rename it with, so the name is plain 本机.
+      expect(inside('column-local', find.text('本机')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-name')), findsNothing);
       await tester.tap(find.byKey(const Key('column-local-fold')));
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
@@ -1584,6 +1587,73 @@ void main() {
 
     final one = [const ServiceSession(1, 'm1', 'desktop:', 'relay', null)];
     final two = [...one, const ServiceSession(2, 'm1', 'term:', 'relay', null)];
+
+    testWidgets('the open 本机 shows this computer\'s name; a tap on it renames it, and the column follows',
+        (tester) async {
+      await boot(tester);
+      final m = await showPc(tester);
+      m.setStatus(ServiceStatus(name: 'Studio', sessions: one));
+      await tester.pump();
+      expect(inside('column-local', find.text('Studio')), findsOneWidget);
+      expect(inside('column-local', find.text('本机 · 在线')), findsOneWidget);
+      // Same place and look as another device's name.
+      final local = tester.widget<Text>(inside('column-local', find.text('Studio')));
+      final other = tester.widget<Text>(inside('column-m1', find.text('mini')));
+      expect(local.style?.fontWeight, other.style?.fontWeight);
+      expect(local.style?.color, other.style?.color);
+      expect(tester.getTopLeft(find.byKey(const Key('os-mark-local'))).dy,
+          tester.getTopLeft(find.byKey(const Key('os-mark-m1'))).dy);
+      expect(find.bySemanticsLabel('改名 Studio'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('column-local-name')));
+      await tester.pumpAndSettle();
+      expect(find.text('修改本机名'), findsOneWidget);
+      final field = find.widgetWithText(TextField, 'Studio');
+      expect(field, findsOneWidget);
+      await tester.enterText(field, ' 书房 Mac ');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(m.named, [' 书房 Mac ']);
+      expect(find.text('修改本机名'), findsNothing);
+      expect(inside('column-local', find.text('书房 Mac')), findsOneWidget);
+      // Folded, the strip still reads 本机: it is the one this computer has.
+      await tester.tap(find.byKey(const Key('column-local-fold')));
+      await tester.pump();
+      expect(inside('column-local', find.text('本机')), findsOneWidget);
+      expect(find.bySemanticsLabel('展开 本机'), findsOneWidget);
+    });
+
+    testWidgets('a refused name keeps the box open and says why; 取消 changes nothing', (tester) async {
+      await boot(tester);
+      final m = await showPc(tester);
+      m.setStatus(ServiceStatus(name: 'Studio', sessions: one));
+      m.refuse = ServiceException('bad name');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('column-local-name')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Studio'), '   ');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(find.text('名字不能为空，不能有控制字符，最长 64 个字符'), findsOneWidget);
+      expect(find.text('修改本机名'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text('修改本机名'), findsNothing);
+      expect(inside('column-local', find.text('Studio')), findsOneWidget);
+    });
+
+    testWidgets('an unchanged name is not sent', (tester) async {
+      await boot(tester);
+      final m = await showPc(tester);
+      m.setStatus(ServiceStatus(name: 'Studio', sessions: one));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('column-local-name')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(m.named, isEmpty);
+      expect(find.text('修改本机名'), findsNothing);
+    });
 
     testWidgets('PC with nobody connected in: 本机 starts folded', (tester) async {
       await boot(tester);
@@ -1883,6 +1953,24 @@ class _Mon extends ServiceMonitor {
 
   @override
   Future<String?> stateHost() async => host;
+
+  /// The names `setName` was asked for; [refuse] makes it fail with that.
+  final named = <String>[];
+  Object? refuse;
+
+  void setStatus(ServiceStatus s) {
+    status = s;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setName(String name) async {
+    named.add(name);
+    if (refuse != null) throw refuse!;
+    final s = status;
+    status = ServiceStatus(id: s?.id, name: name.trim(), sessions: s?.sessions ?? const []);
+    notifyListeners();
+  }
 
   var opens = 0;
   final gate = Completer<String>();

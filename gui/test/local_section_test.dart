@@ -110,6 +110,27 @@ void main() {
     expect(find.textContaining('失败'), findsNothing);
   });
 
+  testWidgets('名称 renames this computer with the overview\'s box, and shows the new name', (tester) async {
+    svc = FakeService('tok');
+    await pump(tester);
+    expect(find.text('bruce-mac'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('edit-name')));
+    await tester.pumpAndSettle();
+    expect(find.text('修改本机名'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'bruce-mac'), '书房 Mac');
+    await tester.tap(find.text('保存'));
+    await tester.runAsync(() => until(() => svc.received.any((c) => c['cmd'] == 'set_name')));
+    // The reply, then the status read that follows it; the box closes once both are in.
+    for (var i = 0; i < 20 && find.text('修改本机名').evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(svc.received.lastWhere((c) => c['cmd'] == 'set_name'), {'cmd': 'set_name', 'name': '书房 Mac'});
+    expect(find.text('书房 Mac'), findsOneWidget);
+    expect(find.text('修改本机名'), findsNothing);
+  });
+
   testWidgets('an unreadable logged-in list shows a warning under 密码', (tester) async {
     svc = FakeService('tok')..extraStatus = {'paired_unreadable': true};
     await pump(tester);

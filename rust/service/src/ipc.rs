@@ -217,6 +217,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
+        "set_name" => set_name(state, cmd["name"].as_str().unwrap_or("")),
         "show_key" => ok(json!({"key": state.cfg.lock().unwrap().key})),
         "kick" => match cmd["sid"].as_u64() {
             Some(sid) if state.kick(sid) => ok(json!({})),
@@ -311,6 +312,21 @@ fn set_password(state: &State, password: &str) -> Value {
         None => ok(json!({})),
         Some(_) => err("password saved, but the list of logged-in devices could not be cleared on disk"),
     }
+}
+
+/// A new name for this device, the one other devices list it by (本机名, set from the overview): trimmed, and
+/// refused when empty, longer than `NAME_MAX` characters, or holding what `clean_name` drops from a peer's name
+/// (control and bidi characters). Devices that say hello from now on get it; so does this service's own hello.
+fn set_name(state: &State, name: &str) -> Value {
+    let name = name.trim();
+    if name.is_empty() || rapp_net::log::clean_name(name) != name {
+        return err("bad name");
+    }
+    let r = update(state, |c| c.name = name.to_string());
+    if r["ok"] == true {
+        state.outbound.set_name(name);
+    }
+    r
 }
 
 /// `host:port` with a numeric port 1-65535; no resolution here.
