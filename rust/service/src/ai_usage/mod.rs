@@ -90,12 +90,28 @@ impl Shared {
 
 /// The user whose files are read: their home, and who owns new files written there (when the service is not them).
 pub fn user_home(state: &State, opts: &AiUsageOpts) -> Result<(PathBuf, link::Owner), &'static str> {
-    if let Some(h) = &opts.home {
-        return Ok((h.clone(), None));
+    resolve_user_home(opts.home.as_deref(), state.prelogin, state.resident)
+}
+
+fn resolve_user_home(
+    opts_home: Option<&Path>,
+    prelogin: bool,
+    resident: Option<crate::supervise::Resident>,
+) -> Result<(PathBuf, link::Owner), &'static str> {
+    if let Some(h) = opts_home {
+        return Ok((h.to_path_buf(), None));
     }
-    if state.resident == Some(crate::supervise::Resident::System) {
+    if prelogin {
+        return Err("等用户登录");
+    }
+    // On Windows, non-prelogin system mode (`--resident system`) still runs `rapp-service.exe` inside the logged-in
+    // user's session via `CreateProcessAsUserW`, so `USERPROFILE` / `HOME` is already that user's own home.
+    #[cfg(not(windows))]
+    if resident == Some(crate::supervise::Resident::System) {
         return system_user();
     }
+    #[cfg(windows)]
+    let _ = resident;
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| (PathBuf::from(h), None)).ok_or("找不到用户目录")
 }
 
@@ -120,7 +136,7 @@ fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
     Ok((PathBuf::from(dir), Some((uid, pw.pw_gid))))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 fn system_user() -> Result<(PathBuf, link::Owner), &'static str> {
     Err("服务以系统身份运行时，这台设备暂时读不到用户的 AI 用量")
 }
@@ -720,5 +736,17 @@ mod tests {
         plans.insert("claude".to_string(), "none".to_string());
         let c = with_cost(&row, &plans)["cost"].clone();
         assert!(c.get("equiv").is_none(), "{c}");
+    }
+
+    #[test]
+    fn prelogin_waits_for_user_login() {
+        assert_eq!(resolve_user_home(None, true, Some(crate::supervise::Resident::System)), Err("等用户登录"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_mode_uses_current_user_home() {
+        let res = resolve_user_home(None, false, Some(crate::supervise::Resident::System));
+        assert!(res.is_ok(), "Windows system mode runs rapp-service as the logged-in user: {res:?}");
     }
 }
