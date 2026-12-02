@@ -642,3 +642,24 @@ async fn direct_session_alone_reports_a_password_change_at_once() {
 async fn relayed_session_alone_reports_a_password_change_at_once() {
     session_alone_reports_a_password_change(true).await;
 }
+
+/// A renamed device (本机名 changed on A) is saved under its new name by B's hub the next time it says hello to
+/// A, and the app is told with a `hosts` event before the answer.
+#[tokio::test]
+async fn a_renamed_host_is_saved_under_its_new_name_on_the_next_hello() {
+    let (a, key) = keyed_service().await;
+    let home = hub_home(&key);
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let r = hub.call(json!({"cmd":"add_host","id":at(&a),"password":PASSWORD,"req":1})).await;
+    assert_eq!(r, json!({"event":"host_added","id":a.id,"name":"test-a","req":1}));
+    hub.finish().await;
+    assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"set_name","name":"书房"})).await["ok"], true);
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    hub.send(json!({"cmd":"apps","id":a.id})).await;
+    let hosts = hub.next().await;
+    assert_eq!((&hosts["event"], &hosts["hosts"][0]["name"]), (&json!("hosts"), &json!("书房")), "{hosts}");
+    let r = hub.next().await;
+    assert_eq!(r["event"], "apps", "{r}");
+    assert_eq!(saved_hosts(home.path())[0]["name"], "书房");
+    hub.finish().await;
+}

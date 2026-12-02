@@ -630,10 +630,20 @@ impl Hub {
         refused.map_or(Ok(None), Err)
     }
 
-    /// Saves the fingerprint a host showed, logging a change (hex only, never key material). A saved change
-    /// goes out as a `hosts` event, so the app sees the device's new (or first) fingerprint. A host reached
-    /// over `rapp/2` never falls back to `rapp/1`: a password saved for it the old way is dropped.
+    /// Saves the name and the fingerprint a host showed, logging a fingerprint change (hex only, never key
+    /// material). A saved change goes out as a `hosts` event, so the app sees the device's new name or new (or
+    /// first) fingerprint. A host reached over `rapp/2` never falls back to `rapp/1`: a password saved for it the
+    /// old way is dropped.
     async fn remember_fp(&self, host: &Host, accepted: &Accepted) {
+        let mut changed = false;
+        // The name it says hello with now: renamed there (本机名), it is listed by the new name from this hello on.
+        let name = rapp_net::log::clean_name(&accepted.name);
+        if !name.is_empty() {
+            match self.hosts.set_name(&host.id, &name) {
+                Ok(c) => changed |= c,
+                Err(e) => self.log.msg(Lvl::Warn, format_args!("{}: cannot save host name: {e:#}", host.id)),
+            }
+        }
         if host.fp != Some(accepted.fp) {
             match self.hosts.set_fp(&host.id, accepted.fp) {
                 Ok(true) => {
@@ -641,11 +651,15 @@ impl Hub {
                         let (old, new) = (old.to_string(), accepted.fp.to_string());
                         self.log.event(Lvl::Warn, "host_key_changed", json!({"id": host.id, "old": old, "new": new}));
                     }
-                    self.emit(self.hosts_event(), &None).await;
+                    changed = true;
                 }
                 Ok(false) => {}
                 Err(e) => self.log.msg(Lvl::Warn, format_args!("{}: cannot save host fingerprint: {e:#}", host.id)),
             }
+        }
+        // One `hosts` event for both.
+        if changed {
+            self.emit(self.hosts_event(), &None).await;
         }
         if let Err(e) = self.hosts.clear_password(&host.id) {
             self.log.msg(Lvl::Warn, format_args!("{}: cannot drop the saved password: {e:#}", host.id));

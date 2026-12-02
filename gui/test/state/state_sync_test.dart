@@ -529,6 +529,55 @@ void main() {
     sync.dispose();
   });
 
+  test('device names come from the state, session pushes and device pushes, and go with the snapshot', () async {
+    configure = (l) => l
+      ..stateBody = {
+        'devices': [
+          {'fp': 'F', 'id': '111', 'device': 'mini', 'sessions': []},
+          {'fp': 'H', 'sessions': []},
+        ],
+        'needs': [],
+      };
+    make().start();
+    await settle();
+    final l = links.single;
+    l.watchCtl.add({'what': 'hello'});
+    await settle();
+    expect(sync.deviceName('111'), 'mini');
+    expect(sync.deviceName('999'), isNull);
+    var told = 0;
+    sync.addListener(() => told++);
+    // The device renamed itself: the center pushes its new name, the app is told at once.
+    l.watchCtl.add({'what': 'device', 'fp': 'F', 'id': '111', 'device': '书房 mini'});
+    await settle();
+    expect(sync.deviceName('111'), '书房 mini');
+    expect(told, 1);
+    // A device the app had not seen is placed by its id.
+    l.watchCtl.add({'what': 'device', 'fp': 'G', 'id': '222', 'device': 'pad'});
+    await settle();
+    expect((sync.deviceName('222'), sync.fpOf('222')), ('pad', 'G'));
+    l.watchCtl.add({
+      'what': 'session',
+      'fp': 'G',
+      'id': '222',
+      'device': 'iPad',
+      'session': 't5',
+      'row': {'session': 't5', 'state': 'working'},
+    });
+    await settle();
+    expect(sync.deviceName('222'), 'iPad');
+    // A push that names no device keeps the name; an empty one is no name.
+    l.watchCtl.add({'what': 'device', 'fp': 'G', 'id': '222'});
+    await settle();
+    expect(sync.deviceName('222'), 'iPad');
+    l.watchCtl.add({'what': 'device', 'fp': 'G', 'id': '222', 'device': ''});
+    await settle();
+    expect(sync.deviceName('222'), isNull);
+    await sync.setConfig(const StateConfig(StateMode.off));
+    expect(sync.deviceName('111'), isNull);
+    sync.dispose();
+  });
+
   test('a session push of an unknown device without id fetches the state again, once, a second later', () {
     fakeAsync((fa) {
       withState();

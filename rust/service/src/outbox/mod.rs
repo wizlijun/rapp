@@ -88,11 +88,13 @@ pub struct Outbox {
     emits: Mutex<VecDeque<Value>>,
     /// Woken when `emits` got one.
     emit_wake: Notify,
+    /// Woken when this device was renamed: the run starts again, so what it sends carries the new name.
+    rename: Notify,
 }
 
 impl Outbox {
     pub fn new() -> Outbox {
-        Outbox { stats: Mutex::default(), dest: Mutex::new(None), poke: Notify::new(), numbers: Numbers::default(), emits: Mutex::default(), emit_wake: Notify::new() }
+        Outbox { stats: Mutex::default(), dest: Mutex::new(None), poke: Notify::new(), numbers: Numbers::default(), emits: Mutex::default(), emit_wake: Notify::new(), rename: Notify::new() }
     }
 
     /// Queue an `emit` event body for the central service and wake the pump. False (nothing kept)
@@ -114,6 +116,12 @@ impl Outbox {
     /// What `emit` queued, oldest first.
     fn take_emits(&self) -> Vec<Value> {
         self.emits.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect()
+    }
+
+    /// This device was renamed (IPC `set_name`): the run for the chosen service starts again with the new name, so
+    /// the service hears it with the snap that follows (and pushes it to the apps watching it).
+    pub fn renamed(&self) {
+        self.rename.notify_one();
     }
 
     /// Terminal sessions may have been turned on: look at `term.json` now, not at the next retry.
@@ -200,6 +208,7 @@ async fn follow<R, F>(
         let end = loop {
             tokio::select! {
                 end = &mut running => break Some(end),
+                () = outbox.rename.notified() => break None,
                 changed = changes.changed() => {
                     if changed.is_err() {
                         return;
@@ -214,7 +223,7 @@ async fn follow<R, F>(
             // The run is over and its cache gone with it: `rapp center` must not show what it had.
             outbox.reset(Some(dest.clone()));
         }
-        // Stopped for another service (or none): start over at once. Gone: forget it, which is a
+        // Stopped for another service (or none), or for a rename: start over at once. Gone: forget it, which is a
         // change. Anything else (or a forget that changed nothing) waits for a change, so a
         // service that keeps ending is not run again and again.
         let forgot = match (&end, &dest) {
@@ -404,6 +413,31 @@ mod tests {
         let st = status_of(&outbox);
         assert_eq!(st, json!({"active":false,"cached":0,"sent":0,"dropped":0,"refused":0,"last_ok":null,"up":false,"dest":null}));
         assert_eq!(dests.lock().unwrap().len(), 1, "no new run without a service");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rename_starts_the_run_again_with_the_new_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        sinks.set_local(Some(8102));
+        let outbox = Outbox::new();
+        let runs = Mutex::new(0);
+        let run = |_: Dest| {
+            *runs.lock().unwrap() += 1;
+            std::future::pending::<PumpEnd>()
+        };
+        let drive = async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            assert_eq!(*runs.lock().unwrap(), 1);
+            outbox.renamed();
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        };
+        let log = Log::none();
+        tokio::select! {
+            _ = follow(&sinks, || None, &outbox, &log, |_| false, run) => panic!("follow ended"),
+            () = drive => {}
+        }
+        assert_eq!(*runs.lock().unwrap(), 2, "the run starts again, so its events carry the new name");
     }
 
     #[tokio::test(start_paused = true)]

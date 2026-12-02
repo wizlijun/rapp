@@ -2399,11 +2399,18 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  String deviceName(String id) {
+  /// Device [id]'s name: the center service's first, since a device renamed there is pushed at once; else the name
+  /// the hub saved (when it was added, or at its last hello); else the id. Every place that names a device reads it.
+  String deviceName(String id) => knownName(id) ?? id;
+
+  /// Like [deviceName], null when neither the center service nor the hub names the device.
+  String? knownName(String id) {
+    final center = stateSync?.deviceName(id);
+    if (center != null && center.isNotEmpty) return center;
     for (final h in hub?.hosts ?? const <HubHost>[]) {
-      if (h.id == id) return h.name.isEmpty ? h.id : h.name;
+      if (h.id == id) return h.name.isEmpty ? null : h.name;
     }
-    return id;
+    return null;
   }
 
   String appName(String id, String app) {
