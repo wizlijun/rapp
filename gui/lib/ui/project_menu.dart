@@ -1,5 +1,5 @@
 // The top bar's scope control, ahead of the session list: the button names the scope (a project, 全部 or 自由区),
-// and its menu switches: ↩ the previous project (with its keys), each project (pinned first), then 全部 and 自由区.
+// and its menu switches: 自由区 at the top, ↩ the previous project (with its keys), each project (pinned first), then 全部.
 // In a project or 自由区 a dot says something outside waits: by the name, and on the row of where it waits.
 // It shows once there is a project.
 import 'dart:math' as math;
@@ -112,6 +112,9 @@ class ProjectMenu extends StatelessWidget {
               ],
             ]),
             items: [
+              row('project-row-free-zone', freeZoneValue, freeZoneIcon, MainState.freeZoneLabel,
+                  dotKey: !state.freeZone && freeWaiting ? 'project-dot-free-zone' : null),
+              const RappMenuItem<String>.divider(),
               if (back != null) ...[
                 RappMenuItem<String>(
                   key: const Key('project-row-back'),
@@ -129,8 +132,6 @@ class ProjectMenu extends StatelessWidget {
                     dotKey: p.id != state.currentProject && waiting.contains(p.id) ? 'project-dot-${p.id}' : null),
               const RappMenuItem<String>.divider(),
               row('project-row-all', allValue, allIcon, MainState.allLabel),
-              row('project-row-free-zone', freeZoneValue, freeZoneIcon, MainState.freeZoneLabel,
-                  dotKey: !state.freeZone && freeWaiting ? 'project-dot-free-zone' : null),
             ],
             onSelected: (pick) {
               if (pick == now) return;
