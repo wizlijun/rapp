@@ -1,6 +1,7 @@
 // The 「不锁屏」 switch (no-lock spec §7): one per computer, in the middle of its 桌面 card (the open desktop session
 // or the 常用 desktop), on the card's own line. It shows only when the device's load carries `no_lock` (it can do
 // it) and the device has a 桌面 card; a long press (or hovering, with a mouse) shows what it does now.
+// Off, it is a quiet lock; a tap turns it into an open lock and 「不锁屏」 in the warn colour, and a tap turns it back.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -122,36 +123,38 @@ class _NoLockToggleState extends State<NoLockToggle> {
     final onChanged = _busy ? null : _set;
     final trouble = noLockTrouble(load);
     final hint = noLockHint(load, mac: widget.mac).join('\n');
-    final word = Theme.of(context).textTheme.bodySmall?.copyWith(color: trouble ? t.warn : t.muted);
-    // Its own tap target: a tap on the word or the switch flips it and never opens the card under it.
+    // On (and on but not held) is something to notice: the warn colour. Off is the quiet default, a lock.
+    final colour = value || trouble ? t.warn : t.muted;
+    final word = Theme.of(context).textTheme.bodySmall?.copyWith(color: colour);
+    final tap = onChanged == null ? null : () => onChanged(!value);
+    // Its own tap target: a tap on the lock or the word flips it and never opens the card under it.
     return Tooltip(
       key: Key('no-lock-${widget.id}'),
       message: hint,
       triggerMode: TooltipTriggerMode.longPress,
-      child: MergeSemantics(
-        child: Semantics(
-          hint: hint,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onChanged == null ? null : () => onChanged(!value),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Semantics(
+        button: true,
+        toggled: value,
+        enabled: tap != null,
+        label: '不锁屏',
+        hint: hint,
+        onTap: tap,
+        excludeSemantics: true,
+        child: GestureDetector(
+          key: Key('no-lock-tap-${widget.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: SizedBox(
+              height: 24,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text('不锁屏', key: Key('no-lock-word-${widget.id}'), maxLines: 1, style: word),
-                const SizedBox(width: 2),
-                // Material's switch is 52×32; at 0.73 it is the settings rows' switch.
-                SizedBox(
-                  width: 38,
-                  height: 24,
-                  child: FittedBox(
-                    child: Switch(
-                      key: Key('no-lock-switch-${widget.id}'),
-                      value: value,
-                      onChanged: onChanged,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-                ),
+                Icon(value ? Icons.lock_open : Icons.lock_outline,
+                    key: Key('no-lock-switch-${widget.id}'), size: 16, color: colour),
+                if (value) ...[
+                  const SizedBox(width: 3),
+                  Text('不锁屏', key: Key('no-lock-word-${widget.id}'), maxLines: 1, style: word),
+                ],
               ]),
             ),
           ),
