@@ -381,7 +381,7 @@ class SpeechHostWx(
     }
 
     /** The microphone off now, keeping nothing. A press still taking its audio gets no more. */
-    private fun closeMic(why: String) {
+    internal fun closeMic(why: String) {
         main.removeCallbacks(cool)
         val m = mic ?: return
         mic = null
