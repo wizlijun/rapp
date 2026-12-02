@@ -13,7 +13,7 @@ use windows::Win32::System::Shutdown::LockWorkStation;
 
 use crate::helper::client::HelperSlot;
 use crate::win::apps::{
-    ensure_app_running, list_applications, AppTargetOps, DesktopTargetOps,
+    ensure_app_running, ensure_app_running_quiet, list_applications, AppTargetOps, DesktopTargetOps,
 };
 use crate::win::capture::{AppCapture, DesktopCapture};
 use crate::win::clipboard::WinClipboardOps;
@@ -47,6 +47,34 @@ impl WindowsPlatform {
             None
         };
         Self { helper }
+    }
+
+    fn open_app_parts(
+        &self,
+        app_id: &str,
+        text: Option<Box<dyn rapp_host_core::state::detectors::TextReader>>,
+    ) -> Parts {
+        let target_ops = AppTargetOps::new(app_id.to_string());
+        Parts {
+            target: Box::new(target_ops),
+            windows: Box::new(WinWindowOps::with_helper(
+                Some(app_id.to_string()),
+                self.helper.clone(),
+            )),
+            capture: Box::new(AppCapture::with_helper(
+                app_id.to_string(),
+                self.helper.clone(),
+            )),
+            input: Box::new(WinInputOps::with_helper(self.helper.clone())),
+            input_source: Box::new(WinInputSourceOps::new()),
+            clipboard: Box::new(WinClipboardOps::new()),
+            controls: Box::new(WinControlOps::with_helper(
+                Some(app_id.to_string()),
+                self.helper.clone(),
+            )),
+            text,
+            lock: Box::new(WinLockOps::with_helper(self.helper.clone())),
+        }
     }
 }
 
@@ -149,25 +177,24 @@ impl Platform for WindowsPlatform {
             }
             Target::App(app_id) => {
                 ensure_app_running(app_id)?;
-                let target_ops = AppTargetOps::new(app_id.clone());
-                Ok(Parts {
-                    target: Box::new(target_ops),
-                    windows: Box::new(WinWindowOps::with_helper(
-                        Some(app_id.clone()),
-                        self.helper.clone(),
-                    )),
-                    capture: Box::new(AppCapture::with_helper(app_id.clone(), self.helper.clone())),
-                    input: Box::new(WinInputOps::with_helper(self.helper.clone())),
-                    input_source: Box::new(WinInputSourceOps::new()),
-                    clipboard: Box::new(WinClipboardOps::new()),
-                    controls: Box::new(WinControlOps::with_helper(
-                        Some(app_id.clone()),
-                        self.helper.clone(),
-                    )),
-                    text,
-                    lock: Box::new(WinLockOps::with_helper(self.helper.clone())),
-                })
+                Ok(self.open_app_parts(app_id, text))
             }
+        }
+    }
+
+    fn open_quiet(&self, target: &Target) -> Result<Parts, OpenError> {
+        // Never reattach a disconnected session or disturb the workstation during a quiet probe.
+        if let Some(err) = check_permissions().error {
+            return Err(err);
+        }
+        match target {
+            Target::App(app_id) => {
+                ensure_app_running_quiet(app_id)?;
+                let text = WinOcrReader::try_new()
+                    .map(|r| Box::new(r) as Box<dyn rapp_host_core::state::detectors::TextReader>);
+                Ok(self.open_app_parts(app_id, text))
+            }
+            Target::Desktop(_) => Err(OpenError::Other("quiet open is only for apps".to_string())),
         }
     }
 }

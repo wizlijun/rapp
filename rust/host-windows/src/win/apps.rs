@@ -303,6 +303,19 @@ pub fn ensure_app_running(target_id: &str) -> Result<(), OpenError> {
     }
 }
 
+/// Quiet check for probe sessions (`Platform::open_quiet`): succeeds only when `target_id` already has an
+/// eligible window; never launches the app, never raises or restores any window, and never waits.
+pub fn ensure_app_running_quiet(target_id: &str) -> Result<(), OpenError> {
+    if !valid_app_id(target_id) {
+        return Err(OpenError::NotFound(target_id.to_string()));
+    }
+    if !enumerate_windows(Some(target_id)).is_empty() {
+        Ok(())
+    } else {
+        Err(OpenError::Other(format!("{target_id} is not running")))
+    }
+}
+
 /// `TargetOps` for a desktop session (`desktop:` or `desktop:<display_id>`).
 pub struct DesktopTargetOps {
     display_id: u32,
@@ -443,5 +456,18 @@ impl TargetOps for AppTargetOps {
             return false;
         }
         resolve_window_owner(fg).is_some_and(|(_, id)| same_app(&id, &self.app_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_check_rejects_invalid_and_absent_apps_without_launching() {
+        assert!(matches!(ensure_app_running_quiet("not-an-exe"), Err(OpenError::NotFound(_))));
+        let missing = "rapp-nonexistent-probe-test-9f8e7d6c.exe";
+        let err = ensure_app_running_quiet(missing).unwrap_err();
+        assert_eq!(err, OpenError::Other(format!("{missing} is not running")));
     }
 }
