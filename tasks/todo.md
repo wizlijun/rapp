@@ -1609,6 +1609,8 @@ macOS、Linux、Duo、iPad 各一遍。
   - [ ] 9 网里开两个中心服务，「同步」里出现提醒，「关掉它」后只剩一个
   - [ ] 10 `~/Library/Logs/rapp/sync.log` 里每次交上去都有状态码，没有任何内容
   - [ ] 11 新装的数据目录里没有 `.git`；老的 `.git` 原样在
+- [ ] Windows 集成 session：去掉 git 时删了 `rust/service/src/data.rs` 里 git 模块内的两处 `cfg(windows)`（`core.autocrlf` 和它的测试），没有别的代码引用；`rapp center prefs` 在 Windows 上走 `cfg(not(unix))` 显示 UTC。请跑一次 `scripts/check-windows.ps1`
+- 已知与本分支无关、在分支起点就失败的：`rapp-svc-windows` 两个测试（Mac 上）、`rapp-testkit --test reply_term`；`rapp-hub-ffi` 在全量并行时偶发（单独跑 10/10 过）
 - 没做：常用标题 `titles`（等常用标题实现）
 
 ## 中心服务 G1（规格 `docs/superpowers/specs/2026-11-27-rapp-center-design.md`，计划 `docs/superpowers/plans/2026-11-27-rapp-center-g1.md`，分支 `feat/center-g1`，2026-11-27）
