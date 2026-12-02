@@ -2753,3 +2753,15 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.112`–`v0.15.114`，基于 `v0.15.115`（`da8eac6b` / `977c250b`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.115](https://github.com/wizlijun/rapp/releases/tag/v0.15.115) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.112`–`0.15.115`（服务端组件注册表与默认关闭的 `ai_usage` AI 用量卡片/详情/设置、语音准备就绪与 300ms 尾音延录、经 relay 自动发现中心服务与访客访问、总览本机改名、会话列表待命探测与终端灯态修复）：在 `scripts/linux/rapp` 与 `scripts/test-linux-launcher.py` 补齐 `components`、`tokens`、`statusline` 三条 CLI 子命令分发，在 `scripts/test-linux-bundle.py` 补充 `rapp components --json` / `components on|off ai_usage` / `rapp tokens --json` 隔离冒烟，更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`/`rapp-service`/`rapp-hub`/`rapp-conn` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,425 项全量测试（`+5425 ~4` 零失败一次通过）。
 - [x] `v0.15.115`（源码 `748d4588`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp components` / `rapp tokens`、`rapp/2` 密码轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.115` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015115-parity.md`。
+
+## relay 多用户（规格 `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md`，计划 `docs/superpowers/plans/2026-12-03-rapp-relay-multi-user.md`，分支 `feat/relay-multi-user`）
+
+### M0 验证（2026-12-03）
+
+- [x] ① 三份实现对 `rust/relay/api/samples/vectors.json` 逐字节一致：Rust `cargo test -p rapp-relay --test vectors` 4 项、Python `python3 -m unittest discover -s tools/rapprelay-admin` 3 项、JavaScript `node --test website/activate.test.mjs` 4 项全过。根 `[7;16]` 的 key 哈希和 `key.rs` `derivation_is_pinned` 一致
+- [x] ② `ssh -i … root@<relay> docker exec -i rapp-relay …`（线上 0.15.112 镜像，只读操作）：两行标准输入原样往返（约 0.6 秒）；300 行 / 30 万字节一次送达；远端退出码照传（`false` → 1）；容器不存在时 docker 报错、退出码 1；relay 不认识的命令打用法到输出；连不上的主机 ssh 退出码 255；超时由调用方掐断。
+  **发现**：ssh 把参数用空格拼成一条命令交给远端 shell 再拆一次（`ssh h docker exec -i c sh -c 'exit 3'` 在远端变成 `sh -c exit 3`，退出码 0）。所以"参数逐个传给 ssh"本身不防注入，起作用的是字符白名单：CLI 拼进远端命令的每个值（容器名）都必须只含 `[A-Za-z0-9_.-]`，固定词之外不传任何别的东西；请求内容只走标准输入
+- [ ] ③ Worker `connect()` 到 VPS：**没能实测**。VPS 的 22026/tcp 从外面连不上：本机 iptables 没拦，是云厂商安全组没放行（同一时刻 22/tcp 通）；临时 Worker 部署（`cf deploy --temporary-account`）和本机 workerd 运行时都被本机权限检查拦下。`cf` 未登录。
+  **待用户**：① 云控制台安全组放行 22026/tcp；② `cd website && npx cf auth login`；③ 部署一个只连 VPS 固定地址的探针 Worker（或者直接用 M3 的激活页），确认 `connect()` 能连到 `<relay>:22026`、收发一行
+- [ ] ④ Gmail 三种同意屏幕实测：**没能实测**，要管理员本人的 Google Cloud 项目和浏览器授权；「内部」还要 Workspace 组织。CLI 的授权（回环 + PKCE + `access_type=offline`）、发信、永久删除副本在 M2 按 Google 文档实现，用本机假 Gmail 服务器测。
+  **待用户**：按 `tools/rapprelay-admin/README.md` 的步骤，用「测试中」「正式版（未验证）」「内部」各跑一次 `rapprelay-admin setup` + `add`，记下：要不要过 Google 验证、警告页长什么样、刷新令牌多久过期、「已发送」里的副本是否真的没了
