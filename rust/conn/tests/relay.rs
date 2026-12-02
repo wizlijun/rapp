@@ -441,3 +441,54 @@ async fn a_pushed_stream_takes_its_priority_on_the_next_write() {
     tokio::time::timeout(WAIT, bs.read_exact(&mut buf)).await.unwrap().unwrap();
     assert_eq!(&buf, b"x");
 }
+
+/// The next `Centers` push, skipping the `Revoked` sent on admission.
+async fn centers(c: &RelayConn) -> (u64, Vec<(String, u16)>) {
+    match push_skipping_revoked(c).await {
+        Pushed::Centers { seq, centers } => (seq, centers.into_iter().map(|c| (c.id, c.port)).collect()),
+        _ => panic!("expected Centers"),
+    }
+}
+
+/// A serves the center service: B, which asked for the list, hears of it, and of its going; C, which never asked, is
+/// sent nothing (an older device closes on a push it does not know) and stays connected.
+#[tokio::test]
+async fn the_center_list_goes_to_those_that_asked() {
+    let r = start().await;
+    let (ea, eb, ec) = (endpoint(), endpoint(), endpoint());
+    let (ia, ib, ic) = (Identity::generate().unwrap(), Identity::generate().unwrap(), Identity::generate().unwrap());
+    let b = dial(&r, &eb, &ib).await;
+    b.register("223456789", &[]).await.unwrap();
+    b.center(None).await.unwrap();
+    // On asking, B is sent the list as it is: empty.
+    let (s0, list) = centers(&b).await;
+    assert!(list.is_empty());
+    let c = dial(&r, &ec, &ic).await;
+    c.register("323456789", &[]).await.unwrap();
+    let a = dial(&r, &ea, &ia).await;
+    a.center(Some(8102)).await.unwrap();
+    a.register(A_ID, &[]).await.unwrap();
+    let (s1, list) = centers(&b).await;
+    assert!(s1 > s0);
+    assert_eq!(list, [(A_ID.to_string(), 8102)]);
+    // A asked before it registered: it was sent the list then (empty), and again once registered (in either order).
+    let (x, y) = (centers(&a).await, centers(&a).await);
+    let newer = if x.0 > y.0 { x.1 } else { y.1 };
+    assert_eq!(newer, [(A_ID.to_string(), 8102)], "A asked too, so it hears of itself");
+    a.center(None).await.unwrap();
+    assert!(centers(&b).await.1.is_empty());
+    a.center(Some(8103)).await.unwrap();
+    assert_eq!(centers(&b).await.1, [(A_ID.to_string(), 8103)]);
+    a.close();
+    assert!(centers(&b).await.1.is_empty(), "gone with its connection");
+    // C was pushed nothing but the revocation list, and is still connected.
+    loop {
+        match tokio::time::timeout(Duration::from_millis(300), c.next_push()).await {
+            Ok(Ok(Pushed::Revoked(_))) => continue,
+            Ok(p) => panic!("C was pushed something: {:?}", p.map(|_| ())),
+            Err(_) => break,
+        }
+    }
+    assert!(!c.is_closed());
+    assert!(c.center(Some(0)).await.is_err(), "port 0 is refused");
+}

@@ -243,7 +243,7 @@ agent 规则：开、关走 `rapp center on|off`，不直接改文件。
 
 ### 2.13 `$ROOT/local/state-sinks.json`（已知的别的设备的中心服务）
 
-谁读写：`rapp-service`（`rust/service/src/sink.rs`，`Sinks`）。收到别的设备的 `StateSink` 请求、或看到分享表里有 `kind: "state"` 的项时记下来；忘掉时删掉。格式：数组，每项一台设备：`[{"id": "<设备 ID>", "port": 8102}]`。没有这个文件就是一台都不知道。读不懂时当作空，下一次改变就覆盖它。本机自己的中心服务不记在这里。规格：《rapp-state 设计》§7.2。
+谁读写：`rapp-service`（`rust/service/src/sink.rs`，`Sinks`）。收到别的设备的 `StateSink` 请求、或看到分享表里有 `kind: "state"` 的项时记下来；忘掉时删掉。格式：数组，每项一台设备：`[{"id": "<设备 ID>", "port": 8102}]`；relay 推来的名单里记下的那项多一个 `"relay": true`，relay 的名单里没了它就忘掉。没有这个文件就是一台都不知道。读不懂时当作空，下一次改变就覆盖它。本机自己的中心服务不记在这里。规格：《rapp-state 设计》§7.2。
 
 agent 规则：程序自管，不要改。
 

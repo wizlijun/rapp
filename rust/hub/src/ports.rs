@@ -44,6 +44,18 @@ pub(crate) struct HubPorts {
     kinds: Mutex<HashMap<(String, u16), String>>,
     /// The hub's pause, with `quiet_paused`: no connection is carried while paused.
     quiet: Option<tokio::sync::watch::Receiver<bool>>,
+    /// The relay's list of the devices serving the center service (`Pushed::Centers`, on a phone): the relay
+    /// connection and `seq` it came with, and (id, port) each. Each gets a map, added or not (center spec §11).
+    relay: Mutex<RelayCenters>,
+}
+
+/// The relay's list of center services as last heard (`HubPorts::relay_centers`).
+#[derive(Default)]
+struct RelayCenters {
+    /// The relay connection it came on (`RelayConn::id`): `seq` counts on one connection only.
+    conn: usize,
+    seq: u64,
+    list: Vec<(String, u16)>,
 }
 
 /// The table as told in the `ports` event: each map with its `kind` when the device's share list
@@ -105,6 +117,7 @@ pub(crate) fn start(hub: &Arc<Hub>, (first, count): (u16, u16)) -> Arc<HubPorts>
         told: Default::default(),
         kinds: Default::default(),
         quiet: hub.quiet_paused.then(|| hub.pause_watch()),
+        relay: Default::default(),
     });
     let known = rapp_ports::known_ids(&ports.home);
     ports.taken(ports.maps.start(known.as_deref(), &ports.serve()));
@@ -152,11 +165,36 @@ impl HubPorts {
         self.log.event(Lvl::Info, "ports_relisten", json!({"failed": failed}));
     }
 
-    /// Asks every known device for its shares, at once, and puts each answer in the table.
+    /// The relay's list of center services, from relay connection `conn` (a list with a `seq` not above the last one
+    /// of the same connection arrived late, and is dropped). The maps of a device it no longer lists, and that is not
+    /// a known device, go; then the table is asked again.
+    pub(crate) fn relay_centers(&self, conn: usize, seq: u64, list: Vec<(String, u16)>) {
+        let gone: Vec<String> = {
+            let mut r = self.relay.lock().unwrap();
+            if r.conn == conn && seq <= r.seq {
+                return;
+            }
+            let gone = r.list.iter().filter(|(id, _)| !list.iter().any(|(l, _)| l == id)).map(|(id, _)| id.clone()).collect();
+            *r = RelayCenters { conn, seq, list };
+            gone
+        };
+        let known = rapp_ports::known_ids(&self.home).unwrap_or_default();
+        for id in gone.iter().filter(|id| !known.contains(id)) {
+            self.maps.keep(id, &[]);
+            self.kinds.lock().unwrap().retain(|(d, _), _| d != id);
+        }
+        self.log.event(Lvl::Info, "relay_centers", json!({"seq": seq, "ids": self.relay.lock().unwrap().list.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>()}));
+        self.poke();
+    }
+
+    /// Asks every known device for its shares, at once, and puts each answer in the table; then maps the center
+    /// services the relay listed on devices that are not known.
     async fn ask_all(self: &Arc<Self>) {
-        if let Some(ids) = rapp_ports::known_ids(&self.home) {
-            self.maps.keep_devices(&ids);
+        let centers = self.relay.lock().unwrap().list.clone();
+        if let Some(mut ids) = rapp_ports::known_ids(&self.home) {
             self.seen.lock().unwrap().retain(|id, _| ids.contains(id));
+            ids.extend(centers.iter().map(|(id, _)| id.clone()));
+            self.maps.keep_devices(&ids);
         }
         // The maps whose port could not be had before.
         self.taken(self.maps.start(None, &self.serve()));
@@ -207,6 +245,11 @@ impl HubPorts {
         }
         if self.quiet.as_ref().is_some_and(|q| *q.borrow()) {
             return; // cut short by the pause: not a round to tell of
+        }
+        let avoid: Vec<u16> = self.seen.lock().unwrap().values().flatten().copied().collect();
+        for (id, port) in centers.iter().filter(|(id, _)| !hosts.iter().any(|h| h.id == *id)) {
+            self.kinds.lock().unwrap().insert((id.clone(), *port), "state".into());
+            rapp_ports::ensure_all(&self.maps, id, &[(*port, None)], &avoid, &[], &serve).await;
         }
         self.log.event(Lvl::Info, "ports_asked", json!({"asked": hosts.len(), "answered": answered}));
     }

@@ -213,6 +213,7 @@ trait Builtin: Send + Sync {
 
 - 和今天一样：只听回环，经端口分享访问，路上加密，能进网（持 relay key）就能用全部能力（[`security-posture`]：relay 是唯一门禁）。
 - 不要设备密码、也不要先添加那台设备：设备自己的服务连别的设备时 hello 带 `"guest":"center"`，对方验过 key、没给密码就当中心服务的访客放进来（不记进 `paired.json`），只许 ping、`state_sink`、`list_shares`（只列 kind=state）、`forward` 到 kind=state 的分享，别的回 `password required`。听说过的中心服务不因那台不在 `hosts.json` 里而忘掉，服务重启时它的映射也留着。
+- 找到中心服务也只要 relay：设备的服务向 relay 报自己的中心服务（`center`），relay 把同一网里开着中心服务的设备名单推给订阅的设备（`centers`，《relay 设计》§8）。PC 上记进 sink 表，手机的 hub 直接建本地端口。relay 因此知道哪台开着中心服务，不知道里面的任何内容。
 - llm 的 key 只在跑中心服务那台的 `routes.json` 里（0600），别的设备的 app 不再需要它。代价：网里任何设备都能经 `/llm/` 用 llm，不用 key。这和“有 key 即互信”一致。
 - 常用语里可能有私人内容：存在中心服务那台的盘上，0600。日志不记内容。
 

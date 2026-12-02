@@ -156,7 +156,7 @@ rapp emit（G8）          ┘                                    给：/v1/stat
 - `Share`（`rust/service/src/shares.rs:84`）加一个可选字段 `kind`，状态服务的分享写 `"kind":"state"`。`Op::Shares`、`Op::ListShares` 的回复和本机 IPC 的 `shares`、`hosts` 每项带上它。只加可选字段，旧设备忽略（`Share` 从全局分享号那一版起就不拒绝不认识的字段）。
 - ~~`rapp-service` 本来就定期问各设备分享了什么~~：**不对**。`rapp-service` 只在启动时（而且只在有分享缺号时）、`rapp hosts` 和 GUI 打开某台设备的分享页时问；纯服务器上没有 `hosts.json`，不知道该问谁。改成**知道的告诉别人**（用户 2026-11-26 选定）：
   - 设备之间加一个请求 `StateSink{id,port,on}`：“设备 `id` 的端口 `port` 上有（`on:false`：没了）状态服务”。
-  - 谁会知道：开状态服务的那台自己；任何一台在分享表的回复里（`rapp hosts`、分享页、启动时问号）看到 `kind:"state"` 的；收到 `StateSink` 的。
+  - 谁会知道：开状态服务的那台自己；任何一台在分享表的回复里（`rapp hosts`、分享页、启动时问号）看到 `kind:"state"` 的；收到 `StateSink` 的；连着 relay 的（2026-12-02 加：设备的服务连上 relay 后发 `center` 报自己的中心服务、订阅名单，relay 推来的 `centers` 名单里的都记下，记为“relay 告诉的”；名单里没了的、只忘掉 relay 告诉的那些。手机的 hub 也订阅，给名单里的每台建一个 kind=state 的本地端口）。这样连着同一个 relay 的设备不用互相添加也能找到中心服务。
   - 知道了（或者知道的变了）就告诉自己 `hosts.json` 里的每台设备，已经告诉过的不再说；有状态服务的时候每 5 分钟看一次 `hosts.json`，新加的、上次没告诉成的补上。收到的记进 `local/state-sinks.json`，重启后还认。
   - 忘掉：收到 `on:false`；再看到那台的分享表里没有它了；连过去被回“没有分享”；那台从 `hosts.json` 里删了（有这个文件时）。从没在 `hosts.json` 里的设备不算“删了”：用中心服务只要中继 key，不用先添加那台设备（中心服务规格 §11）。
   - 网里没有状态服务时，这些都不发生，流量不变。纯服务器上开的状态服务，要等一台有 GUI 的设备看过一次它的分享表（`rapp hosts` 或分享页）才传开；P2 做 app 接入时再看要不要借 `list_apps` 的回复带出来。
