@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -228,5 +229,57 @@ void main() {
     expect(st.overview, isTrue);
     st.openOutside('111/t2');
     expect((st.scope, st.currentKey, st.overview), (Scope.project(b.id), '111/t2', false));
+  });
+
+  test('new sessions and copied layouts created under a project scope default to that project', () async {
+    final (st, a, b) = await setup();
+    // Prepare hub responses for creating and opening a new terminal.
+    hub.termLists['111'] = TermList('111', terms: const [], hosts: const [
+      TermHost(null, launchers: ['Terminal']),
+    ]);
+    t.onSend = (cmd) {
+      final req = cmd['req'];
+      switch (cmd['cmd']) {
+        case 'open_term':
+          t.emit({'event': 'term_opened', 'req': req, 'id': '111', 'term': 'term:pty:new1'});
+        case 'terms':
+          t.emit({
+            'event': 'terms',
+            'req': req,
+            'id': '111',
+            'terms': [
+              {'id': 'term:pty:new1', 'name': 'zsh', 'activity': 1, 'dead': false},
+            ],
+            'hosts': [
+              {'launchers': ['Terminal']},
+            ],
+          });
+        case 'open':
+          t.emit({'event': 'opened', 'req': req, 'sid': 99, 'id': cmd['id'], 'app': cmd['app'], 'path': 'lan'});
+      }
+    };
+
+    // In project A: a newly created terminal joins project A and stays in project A.
+    st.switchProject(a.id);
+    await st.openText('111');
+    await pump();
+    await pump();
+    expect(st.tagsOfSession('111/term:pty:new1'), [a.id]);
+    expect(st.currentProject, a.id);
+
+    // Switching to an already-open session outside A does NOT add it to A.
+    await st.openOrSwitch('111', 't2', 't2');
+    expect(st.tagsOfSession('111/t2'), [b.id]);
+
+    // In project A: a new layout and a layout copied from B both get project A.
+    st.switchProject(b.id);
+    final bLayout = st.newLayout(LayoutPreset.leftRight);
+    expect(st.panes.layouts.firstWhere((l) => l.id == bLayout).projects, [b.id]);
+
+    st.switchProject(a.id);
+    final aLayout = st.newLayout(LayoutPreset.quad);
+    expect(st.panes.layouts.firstWhere((l) => l.id == aLayout).projects, [a.id]);
+    final copied = st.copyLayout(bLayout);
+    expect(st.panes.layouts.firstWhere((l) => l.id == copied).projects, containsAll([b.id, a.id]));
   });
 }

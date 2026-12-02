@@ -373,6 +373,7 @@ class _MemberRow extends StatelessWidget {
                                     m.app.device,
                                     m.app.bundle,
                                     m.app.name,
+                                    tagCurrentProject: id == s.currentProject,
                                   );
                                   s.closePanel();
                                 }
