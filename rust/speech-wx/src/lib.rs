@@ -1,13 +1,16 @@
 //! Speech recognition with WeChat IME's offline model (wx offline ASR design, docs/superpowers/specs/
 //! 2026-11-28-rapp-wx-offline-asr-design.md). The engine (`fbank`, `kernels`, `model`, `stream`, `xnet`, `pack`)
 //! is voicekey's `crates/wtlocal`, copied unchanged but for the dotprod dispatch in `kernels` (official design,
-//! docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md §3); this file adds only [`Session`], which
-//! carries voicekey's `LocalEngine` pacing rules over unchanged, and the C interface the app calls.
+//! docs/superpowers/specs/2026-12-01-rapp-wx-official-design.md §3) and the final's audio in `stream` (short-utterance
+//! design, docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md), which [`edges`] shapes; this file
+//! adds [`Session`], which carries voicekey's `LocalEngine` pacing rules over unchanged, and the C interface the
+//! app calls.
 //!
 //! The model directory holds the official speech pack's `.xnet` file and `dict.decoder.utf8.txt`; it lives on
 //! the user's machine only, never in the repository or an install package: the app downloads the pack from
 //! WeChat's own address ([`wx_pack_info`]) and unpacks it ([`wx_unpack`]).
-// voicekey's files stay byte-for-byte as copied, so this repository's lints do not apply to them.
+pub mod edges;
+// voicekey's files stay as copied (their headers say what changed), so this repository's lints do not apply to them.
 #[allow(clippy::all)]
 #[rustfmt::skip]
 mod fbank;
@@ -332,12 +335,16 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         // The official layout, minus the dictionary: an outer zip holding ime_asr_decoder_model.zip.
         let mut inner = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        inner.start_file("model/a.xnet", SimpleFileOptions::default()).unwrap();
+        inner
+            .start_file("model/a.xnet", SimpleFileOptions::default())
+            .unwrap();
         inner.write_all(b"x").unwrap();
         let inner = inner.finish().unwrap().into_inner();
         let pack = t.path().join("wx-asr.part");
         let mut outer = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
-        outer.start_file("ime_asr_decoder_model.zip", SimpleFileOptions::default()).unwrap();
+        outer
+            .start_file("ime_asr_decoder_model.zip", SimpleFileOptions::default())
+            .unwrap();
         outer.write_all(&inner).unwrap();
         outer.finish().unwrap();
         let dir = t.path().join("wx-asr");

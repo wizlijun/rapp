@@ -2625,3 +2625,10 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
     - [ ] 待实机：agy 接入后看一次 `~/.config/rapp/statusline/agy.json` 的真实字段，收紧 `quota::agy_windows`
     - [ ] Windows 系统服务模式下 AI 用量要在用户会话的 worker 里跑（组件规格 §7）；现在这种情况组件显示「部分可用」并写明原因
     - [ ] 发版前再核一次 OpenAI 价格（`ai_usage/price.rs`，gpt-5.3-codex / gpt-5.2 / gpt-5.5）
+
+## 微信离线语音：短句开头认错（2026-12-02，规格 `docs/superpowers/specs/2026-12-02-rapp-wx-short-utterance-design.md`）
+- [x] 最终识别剪掉开口前多余的安静（保留 75 ms），尾部安静不足 250 ms 时用剪下的底噪补齐（`rust/speech-wx/src/edges.rs`）。TTS 语料 11 种按键情况全部变好或持平，开口前 400 ms 时短句 CER 51.5/62.8 → 35.9/48.4（dev/test）
+- [ ] 真人录音验证：录 40 个短语（一按就说、停一下再说各一遍），`scripts/wx-eval/eval.py` 对比旧版和新版
+- [ ] 量话筒冷启动：`SpeechEngineWx`（macOS/iOS）和 `SpeechHostWx`（安卓）的结束日志里加“按下到第一块音频”的毫秒数，iPhone、安卓、Mac 各量 10 次；超过约 100 ms 就考虑预热或在松手后保留话筒一会儿
+- [ ] 松手后多录 200～300 ms：先看日志里松手时是否还在说话，再决定
+- [ ] 边说边出的临时文字仍然用旧的输入（开头的字可能先错、松手后改对）；如果用户在意，再给临时文字也做同样的处理
