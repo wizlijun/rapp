@@ -301,17 +301,24 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     desk_http.request('GET', '/v1/health')
                     health_resp = desk_http.getresponse()
                     health_json = json.loads(health_resp.read().decode('utf-8'))
+                    health_size = health_json.pop('size', None)
                     assert health_resp.status == 200 and health_json == {
                         'name': 'rapp-state', 'service': 'rapp-center', 'v': 2, 'routes': True,
                     }, (health_resp.status, health_json)
+                    assert isinstance(health_size, dict) and sorted(health_size.keys()) == [
+                        'devices', 'inputs', 'pins', 'prefs', 'rules', 'state',
+                    ], health_size
                     desk_http.request('GET', '/v1/routes')
                     routes_resp = desk_http.getresponse()
                     routes_json = json.loads(routes_resp.read().decode('utf-8'))
                     assert routes_resp.status == 200 and routes_json == {
                         'routes': [
                             {'name': 'state', 'kind': 'builtin', 'v': 1},
-                            {'name': 'prefs', 'kind': 'builtin', 'v': 1},
+                            {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True},
                             {'name': 'devices', 'kind': 'builtin', 'v': 1},
+                            {'name': 'inputs', 'kind': 'builtin', 'v': 1},
+                            {'name': 'pins', 'kind': 'builtin', 'v': 1},
+                            {'name': 'rules', 'kind': 'builtin', 'v': 1},
                         ],
                     }, (routes_resp.status, routes_json)
                     dev_put = json.dumps({'name': 'Omarchy Test', 'at': 1700000000002})
@@ -342,6 +349,8 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     stars_conflict_resp = desk_http.getresponse()
                     stars_conflict_doc = json.loads(stars_conflict_resp.read().decode('utf-8'))
                     assert stars_conflict_resp.status == 409 and stars_conflict_doc == stars_doc, (stars_conflict_resp.status, stars_conflict_doc)
+                    center_prefs = cli('center', 'prefs')
+                    assert 'stars' in center_prefs, center_prefs
                     prefs_file = local / 'center' / 'prefs.json'
                     prefs_deadline = time.monotonic() + 3
                     while not prefs_file.is_file() and time.monotonic() < prefs_deadline:

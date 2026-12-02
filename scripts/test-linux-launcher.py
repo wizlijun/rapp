@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['center'], 'rapp-cli'),
                          (['center', 'on'], 'rapp-cli'),
                          (['center', 'off'], 'rapp-cli'),
+                         (['center', 'prefs'], 'rapp-cli'),
                          (['state'], 'rapp-cli'),
                          (['state', 'on'], 'rapp-cli'),
                          (['state', 'off'], 'rapp-cli'),
