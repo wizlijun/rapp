@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::{get, post, put, recv, request, start, unix_now, watch};
-use rapp_center::prefs::{Prefs, USAGE_KEEP};
 use rapp_center::{serve, serve_with_log, Config, Log};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -25,7 +24,8 @@ fn doc(at: u64, base: u64, data: Value) -> String {
 async fn routes_list_prefs_v1() {
     let addr = start(Config::default()).await;
     let routes = get(addr, "/v1/routes").await.1;
-    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1})), "{routes}");
+    // Still v1 (the apps of before only sync on 1); `open` says any name is taken.
+    assert!(routes["routes"].as_array().unwrap().contains(&json!({"name":"prefs","kind":"builtin","v":1,"open":true})), "{routes}");
 }
 
 #[tokio::test]
@@ -75,10 +75,13 @@ async fn put_on_missing_with_nonzero_base_is_409_at_zero() {
 async fn unknown_name_is_404_bad_body_400_wrong_method_405() {
     let addr = start(Config::default()).await;
     let nf = (404, json!({"error":"not found"}));
-    for p in ["/prefs/v1/nope", "/prefs/v1/", "/prefs/v1/usage", "/prefs/v1/all/x", "/prefs/v1/phrases/x", "/prefs/v2/all", "/PREFS/v1/all"] {
+    let long = format!("/prefs/v1/a{}", "b".repeat(32));
+    for p in ["/prefs/v1/Nope", "/prefs/v1/1a", "/prefs/v1/a_b", "/prefs/v1/-a", "/prefs/v1/%61", long.as_str(), "/prefs/v1/", "/prefs/v1/usage",
+        "/prefs/v1/all/x", "/prefs/v1/phrases/x", "/prefs/v2/all", "/PREFS/v1/all"] {
         assert_eq!(get(addr, p).await, nf, "{p}");
     }
-    assert_eq!(put(addr, "/prefs/v1/nope", &doc(1, 0, json!(1))).await, (404, Some(json!({"error":"not found"}))));
+    assert_eq!(put(addr, "/prefs/v1/Nope", &doc(1, 0, json!(1))).await, (404, Some(json!({"error":"not found"}))));
+    assert_eq!(put(addr, "/prefs/v1/usage", &doc(1, 0, json!(1))).await, (404, Some(json!({"error":"not found"}))));
     assert_eq!(put(addr, "/prefs/v1/all", &doc(1, 0, json!(1))).await.0, 405);
     let bad = (400, Some(json!({"error":"bad request"})));
     for body in ["", "not json", "[]", r#"{"at":1,"base":0}"#, r#"{"at":1,"data":1}"#, r#"{"base":0,"data":1}"#,
@@ -192,8 +195,7 @@ async fn prefs_and_store_survive_restart_with_data_dir() {
     let file: Value = serde_json::from_slice(&std::fs::read(d.path().join("data/prefs.json")).unwrap()).unwrap();
     assert!(is_store(&file["store"]), "{file}");
     assert_eq!(file["docs"], json!({"phrases":{"at":5,"data":["a"]}}));
-    let put_at = file["usage"]["dev1"]["put_at"].as_u64().unwrap();
-    assert!(put_at.abs_diff(unix_now()) < 60, "{file}");
+    assert_eq!(file["usage"], json!({"dev1":{"at":8,"data":{"a":{}}}}));
     assert!(d.path().join("data/state.json").exists());
     let addr = start(data_cfg(&d)).await;
     let all = get(addr, "/prefs/v1/all").await.1;
@@ -249,26 +251,56 @@ async fn a_bad_prefs_file_is_moved_aside_and_state_still_loads() {
     assert_eq!(file["store"], all["store"]);
 }
 
-#[test]
-fn usage_older_than_90_days_by_receive_time_is_dropped() {
-    let day = 86_400;
-    assert_eq!(USAGE_KEEP, 90 * day);
-    let t0 = 1_000 * day;
-    let mut p = Prefs::new();
-    // `at` is the app's: only when the service received it counts.
-    p.put_usage("old", u64::MAX, json!({"a":{}}), t0);
-    p.put_usage("edge", 0, json!({"b":{}}), t0 + 10 * day);
-    p.put_usage("new", 0, json!({"c":{}}), t0 + 80 * day);
-    p.expire(t0 + 90 * day);
-    assert_eq!(p.all()["usage"].as_object().unwrap().keys().collect::<Vec<_>>(), ["edge", "new", "old"]);
-    p.expire(t0 + 90 * day + 1);
-    assert_eq!(p.all()["usage"].as_object().unwrap().keys().collect::<Vec<_>>(), ["edge", "new"]);
-    p.expire(t0 + 100 * day + 1);
-    assert_eq!(p.all()["usage"].as_object().unwrap().keys().collect::<Vec<_>>(), ["new"]);
-    p.expire(t0 + 200 * day);
-    assert!(p.all().get("usage").is_none());
-    // Documents never expire.
-    assert_eq!(p.put("phrases", 1, 0, json!([])), Ok(()));
-    p.expire(u64::MAX);
-    assert_eq!(p.all()["phrases"], json!({"at":1,"data":[]}));
+#[tokio::test]
+async fn any_name_of_the_right_shape_is_a_document() {
+    let addr = start(Config::default()).await;
+    let mut w = watch(addr).await;
+    assert_eq!(recv(&mut w).await, json!({"what":"hello"}));
+    let name = format!("a{}", "-9".repeat(15) + "z");
+    assert_eq!(name.len(), 32);
+    for n in ["panes", "workspace", "apps", "titles", name.as_str()] {
+        assert_eq!(get(addr, &format!("/prefs/v1/{n}")).await, (200, NONE()), "{n}");
+        assert_eq!(put(addr, &format!("/prefs/v1/{n}"), &doc(3, 0, json!({"k": n}))).await, (204, None), "{n}");
+        assert_eq!(recv(&mut w).await, json!({"what": format!("prefs.{n}"), "doc": {"at":3,"data":{"k": n}}}));
+        assert_eq!(get(addr, &format!("/prefs/v1/{n}")).await, (200, json!({"at":3,"data":{"k": n}})));
+        assert_eq!(put(addr, &format!("/prefs/v1/{n}"), &doc(4, 0, json!(1))).await, (409, Some(json!({"at":3,"data":{"k": n}}))));
+    }
+    let all = get(addr, "/prefs/v1/all").await.1;
+    assert_eq!(all["workspace"], json!({"at":3,"data":{"k":"workspace"}}));
+    assert_eq!(all[name.as_str()]["at"], 3);
+}
+
+#[tokio::test]
+async fn many_documents_and_a_large_total_are_taken() {
+    let addr = start(Config::default()).await;
+    // 64 documents of 100 KiB each: 6.4 MiB in all, no limit but each request's.
+    let data = json!("x".repeat(100 * 1024));
+    for i in 0..64 {
+        assert_eq!(put(addr, &format!("/prefs/v1/doc{i}"), &doc(1, 0, data.clone())).await, (204, None), "{i}");
+    }
+    let all = get(addr, "/prefs/v1/all").await.1;
+    assert_eq!(all.as_object().unwrap().len(), 65);
+    let size = get(addr, "/v1/health").await.1["size"]["prefs"].as_u64().unwrap();
+    assert!(size > 64 * 100 * 1024, "{size}");
+}
+
+/// Nothing expires: usage received long ago is still there after a restart.
+#[tokio::test]
+async fn old_usage_and_unknown_names_survive_a_load() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    let long_ago = unix_now() - 91 * 86_400;
+    let file = json!({"store":"0123456789abcdef",
+        "docs":{"phrases":{"at":1,"data":[]},"panes":{"at":2,"data":{"layouts":[]}},"Bad Name":{"at":3,"data":1}},
+        "usage":{"old":{"at":5,"data":{"a":{}},"put_at":long_ago},"older":{"at":6,"data":{},"put_at":1}}});
+    std::fs::write(dir.join("prefs.json"), file.to_string()).unwrap();
+    let addr = start(data_cfg(&d)).await;
+    let all = get(addr, "/prefs/v1/all").await.1;
+    assert_eq!(
+        all,
+        json!({"store":"0123456789abcdef","phrases":{"at":1,"data":[]},"panes":{"at":2,"data":{"layouts":[]}},
+            "usage":{"old":{"at":5,"data":{"a":{}}},"older":{"at":6,"data":{}}}})
+    );
+    assert!(!dir.join("prefs.json.bad").exists());
 }

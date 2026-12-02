@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::task::JoinHandle;
 
-use crate::builtin::{Builtin, Fut};
+use crate::builtin::{Builtin, Disk, Fut};
 use crate::entry::{now, reply, Body, Ctx};
 
 /// A name not written again for this long (seconds, by the service's clock) is dropped.
@@ -113,8 +113,8 @@ impl Builtin for DevicesBlock {
         1
     }
 
-    fn file(&self) -> &'static str {
-        "devices.json"
+    fn disk(&self) -> Disk {
+        Disk::File("devices.json")
     }
 
     fn handle<'a>(&'a self, cx: &'a Ctx, req: Request<Incoming>, rest: &'a str) -> Fut<'a> {

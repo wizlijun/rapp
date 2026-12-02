@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, Notify};
 
-use crate::builtin::{self, Builtin};
+use crate::builtin::{self, Builtin, Disk};
 use crate::disk;
 use crate::{Config, Log};
 
@@ -84,12 +84,12 @@ impl Ctx {
 }
 
 /// After a change, wait 1 s (batching further changes), then save a snapshot of the builtin.
-async fn saver(b: Arc<dyn Builtin>, dir: PathBuf, notify: Arc<Notify>, log: Log) {
+async fn saver(b: Arc<dyn Builtin>, dir: PathBuf, file: &'static str, notify: Arc<Notify>, log: Log) {
     loop {
         notify.notified().await;
         tokio::time::sleep(SAVE_AFTER).await;
         let written = match b.save() {
-            Ok(j) => disk::write(&dir, b.file(), &j),
+            Ok(j) => disk::write(&dir, file, &j),
             Err(e) => Err(std::io::Error::other(e)),
         };
         match written {
@@ -100,8 +100,8 @@ async fn saver(b: Arc<dyn Builtin>, dir: PathBuf, notify: Arc<Notify>, log: Log)
 }
 
 /// Takes back the builtin's file; one that cannot be read or loaded is moved aside.
-fn load(b: &dyn Builtin, dir: &Path, log: &Log) {
-    let why = match disk::read(dir, b.file()) {
+fn load(b: &dyn Builtin, dir: &Path, file: &str, log: &Log) {
+    let why = match disk::read(dir, file) {
         Ok(None) => return,
         Ok(Some(bytes)) => match b.load(&bytes) {
             Ok(()) => return,
@@ -109,7 +109,7 @@ fn load(b: &dyn Builtin, dir: &Path, log: &Log) {
         },
         Err(why) => why,
     };
-    disk::move_aside(dir, b.file());
+    disk::move_aside(dir, file);
     log.emit("load_failed", json!({"kind": why}));
 }
 
@@ -187,6 +187,8 @@ struct Mounted {
 struct Entry {
     cx: Ctx,
     blocks: Vec<Mounted>,
+    /// The data directory; None in memory mode.
+    data: Option<PathBuf>,
 }
 
 async fn route(e: &Entry, req: Request<Incoming>) -> Response<Body> {
@@ -196,7 +198,7 @@ async fn route(e: &Entry, req: Request<Incoming>) -> Response<Body> {
             return reply(StatusCode::METHOD_NOT_ALLOWED, json!({"error": "method not allowed"}));
         }
         return match path.as_str() {
-            "/v1/health" => reply(StatusCode::OK, health()),
+            "/v1/health" => reply(StatusCode::OK, e.health()),
             "/v1/routes" => reply(StatusCode::OK, e.routes()),
             _ => get_watch(&e.cx),
         };
@@ -218,15 +220,36 @@ fn prefixed(path: &str) -> (&str, &str) {
     }
 }
 
-/// `name` stays `rapp-state` for what checks it today (the outbox, the app).
-fn health() -> Value {
-    json!({"name": "rapp-state", "service": "rapp-center", "v": 2, "routes": true})
-}
-
 impl Entry {
+    /// `name` stays `rapp-state` for what checks it today (the outbox, the app). `size`: each
+    /// builtin's bytes on disk, or serialized in memory without a data directory.
+    fn health(&self) -> Value {
+        let size: serde_json::Map<String, Value> = self
+            .blocks
+            .iter()
+            .map(|m| {
+                let n = match (&self.data, m.b.disk()) {
+                    (Some(d), Disk::File(f) | Disk::Dir(f)) => disk::size(&d.join(f)),
+                    (None, _) => m.b.mem_size(),
+                };
+                (m.b.name().to_string(), json!(n))
+            })
+            .collect();
+        json!({"name": "rapp-state", "service": "rapp-center", "v": 2, "routes": true, "size": size})
+    }
+
     fn routes(&self) -> Value {
-        let routes: Vec<Value> =
-            self.blocks.iter().map(|m| json!({"name": m.b.name(), "kind": "builtin", "v": m.b.version()})).collect();
+        let routes: Vec<Value> = self
+            .blocks
+            .iter()
+            .map(|m| {
+                let mut r = json!({"name": m.b.name(), "kind": "builtin", "v": m.b.version()});
+                if let Value::Object(o) = &mut r {
+                    o.extend(m.b.route_extra());
+                }
+                r
+            })
+            .collect();
         json!({ "routes": routes })
     }
 }
@@ -244,12 +267,16 @@ pub async fn serve_with_log(cfg: Config, listener: TcpListener, log: Log) -> any
     let mut blocks = Vec::new();
     for b in builtin::table(&cfg) {
         let mut cx = base.clone();
-        if let Some(dir) = &cfg.data {
-            load(&*b, dir, &log);
-            let n = Arc::new(Notify::new());
-            cx.dirty = Some(n.clone());
-            tasks.push(Ends(tokio::spawn(saver(b.clone(), dir.clone(), n, log.clone()))));
-            cx.mark(); // the load may have expired rows
+        match (b.disk(), &cfg.data) {
+            (Disk::File(file), Some(dir)) => {
+                load(&*b, dir, file, &log);
+                let n = Arc::new(Notify::new());
+                cx.dirty = Some(n.clone());
+                tasks.push(Ends(tokio::spawn(saver(b.clone(), dir.clone(), file, n, log.clone()))));
+                cx.mark(); // the load may have expired rows
+            }
+            (Disk::File(_), None) => {}
+            (Disk::Dir(sub), data) => b.open(data.as_ref().map(|d| d.join(sub)), &log),
         }
         if let Some(t) = b.clone().spawn(cx.clone()) {
             tasks.push(Ends(t));
@@ -257,7 +284,7 @@ pub async fn serve_with_log(cfg: Config, listener: TcpListener, log: Log) -> any
         blocks.push(Mounted { b, cx });
     }
     let _tasks = tasks;
-    accept_loop(Arc::new(Entry { cx: base, blocks }), listener).await
+    accept_loop(Arc::new(Entry { cx: base, blocks, data: cfg.data.clone() }), listener).await
 }
 
 async fn accept_loop(e: Arc<Entry>, listener: TcpListener) -> anyhow::Result<()> {

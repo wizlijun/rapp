@@ -14,7 +14,11 @@ use tokio::net::{TcpListener, TcpStream};
 #[tokio::test]
 async fn health_says_who_it_is() {
     let addr = start(Config::default()).await;
-    assert_eq!(get(addr, "/v1/health").await, (200, json!({"name":"rapp-state","service":"rapp-center","v":2,"routes":true})));
+    let (c, h) = get(addr, "/v1/health").await;
+    assert_eq!(c, 200);
+    for (k, v) in [("name", json!("rapp-state")), ("service", json!("rapp-center")), ("v", json!(2)), ("routes", json!(true))] {
+        assert_eq!(h[k], v, "{h}");
+    }
     assert_eq!(get(addr, "/nope").await, (404, json!({"error":"not found"})));
 }
 
