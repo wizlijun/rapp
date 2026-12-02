@@ -2608,7 +2608,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），合并对齐 `0.15.102`–`0.15.103`，构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.103](https://github.com/wizlijun/rapp/releases/tag/v0.15.103) GitHub Release（保留原有 macOS arm64 + Intel x86_64、Android `.apk`、`latest.json` 共 10 项资产及 `Latest` 标记；`v0.15.102` 为 Windows-only 发布）。
 - [x] 对齐 `0.15.102`–`0.15.103`（`rust/speech-linux` 中 `#[cfg(target_os = "windows")]` 隔离、`gui/lib/embed/linux_candidates.dart` 双端通道隔离保持 Linux `rapp/linux_candidates`、以及 macOS Intel x86_64 打包与官网选择器更新）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-speech-linux` 4/4 单测、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,175 项测试通过（含 `linux_candidates_test.dart`、`linux_speech_test.dart`、`windows_candidates_test.dart`、`windows_speech_test.dart` 148/148 全过）。
-- [ ] 上游跟进备注（不影响 Linux 运行态）：在 Linux 宿主机跑 `gui/test/ui/overview_test.dart:1780`（`TargetPlatform.windows` 变体）时，`gui/lib/ui/main_state.dart:250` 仅判 `caps.speechWorker && defaultTargetPlatform == TargetPlatform.windows` 而未判 `Platform.isWindows`，导致在 Linux 上误实例化 `WindowsSpeechChannel` 并在 `FakeAsync` 下调用 `Process.start` 遗留 pending timer；后续可在共享 `main_state.dart` 中补 `Platform.isWindows` 守卫。
+- [x] 上游跟进备注（不影响 Linux 运行态）：在 Linux 宿主机跑 `gui/test/ui/overview_test.dart:1780`（`TargetPlatform.windows` 变体）时，`gui/lib/ui/main_state.dart:250` 仅判 `caps.speechWorker && defaultTargetPlatform == TargetPlatform.windows` 而未判 `Platform.isWindows`，导致在 Linux 上误实例化 `WindowsSpeechChannel` 并在 `FakeAsync` 下调用 `Process.start` 遗留 pending timer；上游 `1975ae56` 已修复，Linux 宿主机 `0.15.109` 全量 5,230 项 Flutter 测试已 0 失败通过。
 - [x] `v0.15.103`（源码 `73f99fa7`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `prefs`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.103` 全部 10 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-01-linux-015103-parity.md`。
 
 ## Linux 0.15.104 版本跟随对齐与发布（2026-12-01）
@@ -2625,9 +2625,15 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] I3 实机（两台电脑 + 一部手机）：一台改名，另两端几秒内看到。
 - [ ] I3 实机：断开中心服务后改名入口变灰；断开期间别台不更新，连回后补上。
 
+## Linux 0.15.109 版本跟随对齐与发布（2026-12-02）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），从 `v0.15.109`（`e4563181`）干净构建（跳过 Windows-only `v0.15.106` 与 `v0.15.110`），将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.109](https://github.com/wizlijun/rapp/releases/tag/v0.15.109) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.105`–`0.15.109`（`c4b95a0f` 统一 9 位设备 ID 与冲突换号、运行时设备改名同步、`rapp-center` 新增内置 `devices` 路由 `/devices/v1/…`，以及全览直开布局卡片、远程设备列折叠对齐、内存余力 1024 二进制步进与 `1975ae56` 修复 Windows 语音缺失二进制守卫）：更新 `scripts/test-linux-bundle.py` 覆盖 `/v1/routes` `devices` 与 `PUT /devices/v1/name/<id>` / `GET /devices/v1/all` 冒烟、更新 `scripts/package-linux.sh` `README-LINUX.txt`；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-center`/`rapp-conn`/`rapp-hub`/`rapp-service`/`rapp-net` 全部 Rust 单测与集成测试、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,230 项全量测试（`+5230 ~4` 零失败一次通过）。
+- [x] `v0.15.109`（源码 `94afa6ae`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，cherry-pick 回 `main` 并同步仓库下载快照（`website/releases.json` 含 `v0.15.110`/`v0.15.109` 9 项资产/`v0.15.106`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015109-parity.md`。
+
 ## 项目 scope（规格：`docs/superpowers/specs/2026-11-26-rapp-project-scope-refactor-design.md`）
 
 - [x] 全部 / 项目 / 自由区三种范围，卡片「#」、「其他 N」、全景项目行、⌃⌘⇧[ 回到上一个项目
 - [ ] Linux 独立窗口跟着 scope 藏起/回来（`rapp_windows.cc`）没在 Linux 上编译和跑过，需要验证
 - [ ] 手机的项目过滤以后做（`scope.dart` 的纯函数可以共用）
-- 全景的剪贴板/传输摘要仍按全部计数（我定的，不跟 scope）
+- 全景的剪贴板/传输摘要仍按全部计数（定了：不跟 scope）

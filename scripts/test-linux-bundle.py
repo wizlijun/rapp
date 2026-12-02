@@ -311,8 +311,20 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         'routes': [
                             {'name': 'state', 'kind': 'builtin', 'v': 1},
                             {'name': 'prefs', 'kind': 'builtin', 'v': 1},
+                            {'name': 'devices', 'kind': 'builtin', 'v': 1},
                         ],
                     }, (routes_resp.status, routes_json)
+                    dev_put = json.dumps({'name': 'Omarchy Test', 'at': 1700000000002})
+                    desk_http.request('PUT', '/devices/v1/name/123456789', body=dev_put, headers={'Content-Type': 'application/json'})
+                    dev_put_resp = desk_http.getresponse()
+                    dev_put_resp.read()
+                    assert dev_put_resp.status == 204, dev_put_resp.status
+                    desk_http.request('GET', '/devices/v1/all')
+                    dev_all_resp = desk_http.getresponse()
+                    dev_all = json.loads(dev_all_resp.read().decode('utf-8'))
+                    assert dev_all_resp.status == 200 and dev_all.get('devices', {}).get('123456789') == {
+                        'name': 'Omarchy Test', 'at': 1700000000002,
+                    }, (dev_all_resp.status, dev_all)
                     desk_http.request('GET', '/prefs/v1/all')
                     prefs_all_resp = desk_http.getresponse()
                     prefs_all = json.loads(prefs_all_resp.read().decode('utf-8'))
