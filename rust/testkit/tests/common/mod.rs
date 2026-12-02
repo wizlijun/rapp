@@ -440,6 +440,13 @@ impl Hub {
         Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), Some(map_ports), false, false)
     }
 
+    /// A phone's hub (iOS): it owns `service.json`'s relay and key, registers its id there, and listens on the
+    /// local ports of other devices' shares itself, from `map_ports`.
+    pub fn start_phone(home: &Path, bins: &Path, map_ports: (u16, u16)) -> Hub {
+        let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");
+        Hub::start_full(home, bins, None, Default::default(), log, Some(home.join("logs")), Some(map_ports), false, true)
+    }
+
     /// The hub of an app that goes quiet in the background (Android): `presence` `paused` stops its dials.
     pub fn start_quiet_with_presence(home: &Path, bins: &Path, every: Duration) -> Hub {
         let log = rapp_net::log::Log::file(&home.join("logs"), "hub.log");

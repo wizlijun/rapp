@@ -128,6 +128,7 @@ R1、R2 对应前三列的 T1–T4：都是"不能"。
 | relay 知道 | relay 不知道 |
 |---|---|
 | 每台设备的 ID、公钥指纹、公网地址、局域网地址 | key |
+| 哪台设备开着中心服务、在哪个端口（设备自己报的，`center`） | |
 | 谁在什么时候找过谁、走没走中继、中继了多久、多少字节 | 设备之间传的任何内容 |
 | | 设备名、设备上有什么 app、设备之间谁认识谁 |
 
@@ -322,6 +323,7 @@ key 是唯一的门，所以要能在不需要的时候把门关上。默认都�
 | `register` | 被控的一侧 | `{"op":"register","id":"123456789","lan":["192.168.1.5:22028"]}` | `{"ok":true,"id":"…"}`；错误 `id taken`、`not enrolled` |
 | `connect` | 操作的一侧 | `{"op":"connect","id":"…"}` | `{"ok":true,"lan":[…],"public":"1.2.3.4:22028"}`；错误 `unknown id`、`offline`、`locked, retry in 12s`、`not enrolled` |
 | `relay` | 操作的一侧 | `{"op":"relay","id":"…"}` | 成功时不回 JSON，直接对接；失败回 `unknown id`、`offline` |
+| `center` | 设备的服务、手机的 hub（2026-12-02 加） | `{"op":"center","port":8102}`；没开中心服务时 `port` 为 `null` 或不写 | `{"ok":true}`；`port` 为 0 回 `bad request`；旧 relay 回 `bad request`，设备就当没有这个功能。发过它的连接才收得到 `centers` |
 
 relay 发给设备：
 
@@ -331,6 +333,7 @@ relay 发给设备：
 | `relayed` | `{"op":"relayed","peer":"…","fp":"…"}` | 这一行之后，这条流就是对方发来的字节。设备在上面当 TLS 服务端 |
 | `revoked` | `{"op":"revoked","fps":["…"]}` | 设备连上时发一次，名单有变化时再发（§7.4） |
 | `going_away` | `{"op":"going_away","after_ms":3000}` | relay 要重启。设备等一会儿再重连，间隔带随机量 |
+| `centers` | `{"op":"centers","seq":7,"centers":[{"id":"…","port":8102}]}` | 只发给发过 `center` 的连接（旧设备收到不认识的推送会断开）：同一 tenant 里已注册、报了端口的设备。发了 `center` 时发一次当前名单，名单变了（有人报了或撤了、注册、下线）再发给所有订阅的。推送走各自的单向流，可能乱序：`seq` 在一个 relay 进程里递增，设备只认同一条连接上更大的 `seq` |
 
 任何请求都可能得到这个回复：
 

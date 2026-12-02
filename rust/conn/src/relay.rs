@@ -155,6 +155,12 @@ pub enum Pushed {
     },
     /// The relay's whole list of revoked fingerprints.
     Revoked(Vec<Fp>),
+    /// The devices on the relay that serve the center service; only after `center`. A smaller `seq` than one seen
+    /// is an older list that arrived late.
+    Centers {
+        seq: u64,
+        centers: Vec<rapp_wire::msg::Center>,
+    },
     GoingAway {
         after_ms: u64,
     },
@@ -221,6 +227,13 @@ impl RelayConn {
 
     pub async fn register(&self, id: &str, lan: &[String]) -> Result<()> {
         self.request_enrolling(&Req::Register { id: id.into(), lan: lan.to_vec() }).await?;
+        Ok(())
+    }
+
+    /// Tells the relay this device serves the center service on `port` (None: none), and asks for its list of them
+    /// (`Pushed::Centers`) from now on. A relay from before this refuses it (`bad request`): then no list comes.
+    pub async fn center(&self, port: Option<u16>) -> Result<()> {
+        self.request_enrolling(&Req::Center { port }).await?;
         Ok(())
     }
 
@@ -451,6 +464,7 @@ async fn uni_push(conn: quinn::Connection, mut recv: quinn::RecvStream, tx: mpsc
     let pushed = match read.ok().and_then(|r| r.ok()).map(|b| serde_json::from_slice::<Push>(b.trim_ascii())) {
         Some(Ok(Push::Revoked { fps })) => Pushed::Revoked(fps),
         Some(Ok(Push::GoingAway { after_ms })) => Pushed::GoingAway { after_ms },
+        Some(Ok(Push::Centers { seq, centers })) => Pushed::Centers { seq, centers },
         _ => {
             // Said here: the pump only sees its own close as `LocallyClosed`.
             let _ = tx.send(Pushed::Closed { code: 0, reason: "bad push".into() });

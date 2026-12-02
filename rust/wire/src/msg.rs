@@ -30,6 +30,20 @@ pub enum Req {
     Relay {
         id: String,
     },
+    /// This device serves the center service on `port` (None: it serves none), and from now on wants the relay's list
+    /// of them (`Push::Centers`). A relay sends that push to no connection that has not said this: an older device
+    /// would close on a push it does not know.
+    Center {
+        #[serde(default)]
+        port: Option<u16>,
+    },
+}
+
+/// One device on the relay that serves the center service.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Center {
+    pub id: String,
+    pub port: u16,
 }
 
 /// Relay → device. `peer` is the other side's `ip:port` as the relay sees it.
@@ -44,6 +58,10 @@ pub enum Push {
     Revoked { fps: Vec<Fp> },
     /// Unidirectional stream.
     GoingAway { after_ms: u64 },
+    /// Unidirectional stream, only to a connection that has sent `center`: every registered device of its tenant
+    /// that serves the center service, sent when that changes. Pushes can arrive out of order; `seq` grows with
+    /// each list the relay sends, so a list with a smaller `seq` than one already seen is old.
+    Centers { seq: u64, centers: Vec<Center> },
 }
 
 /// At most this many `lan` entries in `register`, each at most `MAX_LAN_LEN` bytes.
@@ -70,6 +88,14 @@ mod tests {
         assert!(serde_json::from_value::<Req>(json!({"op":"connect","id":"1","key":"x"})).is_err()); // extra field refused
         assert!(serde_json::from_value::<Req>(json!({"op":"open","app":"x"})).is_err());
         assert!(is_valid_id("123456789") && !is_valid_id("012345678") && !is_valid_id("12345678"));
+    }
+
+    #[test]
+    fn center_wire_format() {
+        assert_eq!(serde_json::to_value(Req::Center { port: Some(8102) }).unwrap(), json!({"op":"center","port":8102}));
+        assert_eq!(serde_json::from_value::<Req>(json!({"op":"center"})).unwrap(), Req::Center { port: None });
+        let p = Push::Centers { seq: 3, centers: vec![Center { id: "123456789".into(), port: 8102 }] };
+        assert_eq!(serde_json::to_value(&p).unwrap(), json!({"op":"centers","seq":3,"centers":[{"id":"123456789","port":8102}]}));
     }
 
     #[test]

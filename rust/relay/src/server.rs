@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result};
 use rapp_net::log::{Log, Lvl};
 use rapp_wire::line::{err, ok, read_json, write_json};
-use rapp_wire::msg::{is_valid_id, Push, Req, MAX_LAN, MAX_LAN_LEN};
+use rapp_wire::msg::{is_valid_id, Center, Push, Req, MAX_LAN, MAX_LAN_LEN};
 use rapp_wire::tls::{self, BiStream};
 use rapp_wire::{join_hash, Fp, Identity};
 use serde_json::{json, Value};
@@ -127,6 +127,30 @@ struct Online {
     all: HashMap<usize, Arc<Peer>>,
     /// Registered connections, by ID: whom `connect` (and Task 10's `relay`) reaches.
     by_id: HashMap<String, Registered>,
+    /// Connections that sent `center`, by `Peer::key`, with the port each serves the center service on (None:
+    /// none). Only these are sent `Push::Centers`.
+    centers: HashMap<usize, Option<u16>>,
+    /// The list last sent to each tenant.
+    centers_sent: HashMap<String, Vec<Center>>,
+    /// The `seq` of the last `Push::Centers`.
+    centers_seq: u64,
+}
+
+impl Online {
+    /// Every registered device of `tenant` that serves the center service, by ID.
+    fn centers_of(&self, tenant: &str) -> Vec<Center> {
+        let mut v: Vec<Center> = self
+            .by_id
+            .iter()
+            .filter(|(_, r)| r.peer.tenant == tenant)
+            .filter_map(|(id, r)| match self.centers.get(&r.peer.key()) {
+                Some(Some(port)) => Some(Center { id: id.clone(), port: *port }),
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
 }
 
 struct Registered {
@@ -391,6 +415,12 @@ impl Shared {
             _ if !peer.enrolled() => err("not enrolled"),
             Req::Register { id, lan } => self.register(peer, id, lan),
             Req::Connect { id } => self.connect(peer, &id).await,
+            Req::Center { port: Some(0) } => err(BAD_REQUEST),
+            Req::Center { port } => {
+                let first = self.online().centers.insert(peer.key(), port).is_none();
+                self.push_centers(&peer.tenant, first.then(|| peer.clone()));
+                ok(json!({}))
+            }
             // Enrolled `relay`s take over their stream in `stream`.
             Req::Relay { .. } => err(BAD_REQUEST),
         }
@@ -435,8 +465,10 @@ impl Shared {
         let was_online = {
             let mut on = self.online();
             on.by_id.retain(|_, r| r.peer.key() != peer.key());
+            on.centers.remove(&peer.key());
             on.all.remove(&peer.key()).is_some()
         };
+        self.push_centers(&peer.tenant, None);
         if was_online {
             self.seen(&peer.fp);
         }
@@ -450,6 +482,36 @@ impl Shared {
     /// Never waits on a device: every push runs on its own task, and a failed one is only logged.
     fn push_revoked(&self, peers: impl IntoIterator<Item = Arc<Peer>>) {
         let push = Arc::new(Push::Revoked { fps: self.registry.revoked() });
+        for peer in peers {
+            let (push, log) = (push.clone(), self.log.clone());
+            tokio::spawn(async move {
+                if let Err(e) = push_uni(&peer.conn, &push).await {
+                    let error = format!("{e:#}");
+                    log.event(Lvl::Debug, "push_failed", json!({"fp": peer.fp.short(), "error": error}));
+                }
+            });
+        }
+    }
+
+    /// Sends the center list of `tenant` to every connection of it that asked for it (`center`), when it differs from
+    /// the one sent last; to `new` alone (one that has just asked) when it does not. Like `push_revoked`, never waits
+    /// on a device.
+    fn push_centers(&self, tenant: &str, new: Option<Arc<Peer>>) {
+        let (push, peers) = {
+            let mut on = self.online();
+            let list = on.centers_of(tenant);
+            let peers: Vec<Arc<Peer>> = if on.centers_sent.get(tenant) != Some(&list) {
+                on.centers_sent.insert(tenant.to_string(), list.clone());
+                on.all.values().filter(|p| p.tenant == tenant && on.centers.contains_key(&p.key())).cloned().collect()
+            } else {
+                new.into_iter().collect()
+            };
+            if peers.is_empty() {
+                return;
+            }
+            on.centers_seq += 1;
+            (Arc::new(Push::Centers { seq: on.centers_seq, centers: list }), peers)
+        };
         for peer in peers {
             let (push, log) = (push.clone(), self.log.clone());
             tokio::spawn(async move {
@@ -555,7 +617,11 @@ impl Shared {
         );
         match result {
             "id taken" => err(result),
-            _ => ok(json!({"id": id})),
+            _ => {
+                // The device may serve the center service (it said so before registering), or have just moved IDs.
+                self.push_centers(&peer.tenant, None);
+                ok(json!({"id": id}))
+            }
         }
     }
 

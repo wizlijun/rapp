@@ -2701,3 +2701,13 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.111`（`91d1b791`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.111](https://github.com/wizlijun/rapp/releases/tag/v0.15.111) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 12 项全平台资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.111`（`feat/project-scope` 全部/项目/自由区范围过滤、「其他 N」折叠、卡片「#」标签、随 scope 过滤布局、`gui/linux/runner/rapp_windows.cc` 新增 `set_detached_hidden` / `scope_hidden` 独立窗口藏起与恢复在 Linux GTK3 Release 构建 0 警告编译通过、`Ctrl+Alt+Shift+[` 返回上一个项目快捷键，以及 `feat/android-ios-align`）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,333 项全量测试（`+5333 ~4` 零失败一次通过）。
 - [x] `v0.15.111`（源码 `08cd25e0`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.111` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015111-parity.md`。
+
+## 经 relay 找中心服务（feat/center-relay）
+
+设备的服务连上 relay 后发 `center`（报自己的中心服务端口，没有就报 null），relay 把同一网里开着中心服务的设备名单推给发过 `center` 的连接（`centers`，带 seq）。PC 的服务把名单记进 sink 表（`from:"relay"`），手机的 hub 给名单里的每台建 kind=state 的本地端口。不用互相添加、不用密码（访客见 fix/center-guest）。
+
+- [ ] **relay 服务器要升级到带这个功能的版本**（`scripts/build-relay-image.sh` 出镜像再部署）。旧 relay 回 `bad request`，设备照旧只靠互相添加来找
+- [ ] 实机：一台 Mac 开着中心服务，另一台没添加它的 Mac：总览里中心服务几秒内能连上；service.log 里有 `"ev":"state_sink"…"from":"relay"`
+- [ ] 实机：中心服务那台关掉中心服务：另一台的中心服务状态变成没有（不会一直挂着连不上）
+- [ ] 实机：iPhone / 安卓没添加中心服务那台：同步能用；hub.log 里有 `relay_centers`
+- [ ] 实机：relay 重启：设备重连后名单照常（seq 按连接算，不会被旧 seq 挡住）
