@@ -1,5 +1,5 @@
 // The layout area at the top of the session dropdown (design §6.10, D4): the 「布局」 title with 「新建布局 ▾」 (the
-// five presets) and, while a layout is loaded, 「不用布局」 right-aligned on its line, then a card per layout in the
+// five presets, and 「不用布局」 while a layout is loaded) right-aligned on its line, then a card per layout in the
 // panes order (wrapping when narrow). With no layout a dashed 「新建布局 ▾」 tile stands where the cards go. Every pick changes the stage, so the dropdown closes. With a mouse a
 // card dragged onto another takes its place in the order. Not with a finger yet: its long-press is the card's menu
 // and its plain drag scrolls the list.
@@ -25,27 +25,32 @@ const presetNames = {
 };
 
 
+const _unloadLayout = Object();
+
 class LayoutArea extends StatelessWidget {
   const LayoutArea(this.state, {super.key});
   final MainState state;
 
   Future<void> _new(BuildContext context) async {
     final box = context.findRenderObject() as RenderBox;
-    final p = await showRappMenu<LayoutPreset>(
+    final pick = await showRappMenu<Object>(
       context,
       position: menuAt(context, box.localToGlobal(box.size.bottomLeft(Offset.zero))),
       items: [
         for (final MapEntry(key: p, value: name) in presetNames.entries)
           RappMenuItem(key: Key('layout-preset-${p.name}'), value: p, label: name),
+        if (state.loadedLayout != null) ...[
+          const RappMenuItem.divider(),
+          const RappMenuItem(key: Key('layout-off'), value: _unloadLayout, label: '不用布局'),
+        ],
       ],
     );
-    if (p == null) return;
-    state.newLayout(p);
-    state.closeCorner();
-  }
-
-  void _off() {
-    state.unloadLayout();
+    if (pick == null) return;
+    if (pick is LayoutPreset) {
+      state.newLayout(pick);
+    } else if (identical(pick, _unloadLayout)) {
+      state.unloadLayout();
+    }
     state.closeCorner();
   }
 
@@ -62,12 +67,10 @@ class LayoutArea extends StatelessWidget {
       key: const Key('layout-area'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // The actions ride on the title's own line, right-aligned, so they cost no height (user 2026-11-30).
+        // The action rides on the title's own line, right-aligned, so it costs no height (user 2026-11-30).
         Row(children: [
           const Expanded(child: SessionGroupTitle('布局')),
           if (layouts.isNotEmpty) newButton,
-          if (state.loadedLayout != null)
-            _TitleAction(key: const Key('layout-off'), label: '不用布局', onTap: _off),
         ]),
         // As wide as the session cards under it: the whole row, one card per row, 6 apart like them (user 2026-11-30).
         LayoutBuilder(builder: (context, c) {

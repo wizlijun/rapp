@@ -5753,7 +5753,7 @@ void main() {
       expect(st.positions.of(p.id).leftAt, isNull);
     });
 
-    test('embedded: a failed open stays on stage (it retries), so the project is left', () {
+    test('embedded: a new session opened in a project joins that project even while retrying', () {
       fakeAsync((a) {
         final t = FakeTransport();
         final st = MainState(hub: HubClient(t), data: DataDir(tmp.path), prefs: UiPrefs(), port: FakeSessionPort(), clock: () => now);
@@ -5774,13 +5774,14 @@ void main() {
         a.flushMicrotasks();
         expect(st.currentKey, '111/z');
         expect(st.recordFor('111/z')!.phase, Phase.disconnected);
-        expect((st.currentProject, st.previousProject), (null, p.id));
+        expect(st.currentProject, p.id);
+        expect(st.tagsOfSession('111/z'), [p.id]);
         st.dispose();
         a.flushTimers();
       });
     });
 
-    test('an open of a session outside the project leaves the project once it opens', () async {
+    test('a new session opened in a project joins that project once it opens; tagCurrentProject: false leaves', () async {
       final st = make();
       await open(['com.a']);
       final p = project(st, 'P', ['com.a']);
@@ -5793,8 +5794,15 @@ void main() {
       expect(st.currentProject, p.id, reason: 'still opening');
       await opening;
       expect(st.currentKey, '111/com.z');
+      expect(st.currentProject, p.id);
+      expect(st.tagsOfSession('111/com.z'), [p.id]);
+      expect(st.positions.of(p.id).last, '111/com.z');
+
+      // Opening another project's session with tagCurrentProject: false does not add it to P and leaves P.
+      await st.openOrSwitch('111', 'com.other', 'Other', tagCurrentProject: false);
+      expect(st.currentKey, '111/com.other');
       expect((st.currentProject, st.previousProject), (null, p.id));
-      expect(st.positions.of(p.id).last, '111/com.a');
+      expect(st.tagsOfSession('111/com.other'), isEmpty);
     });
 
     test('「全部打开」 on another project switches to it', () async {

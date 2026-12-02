@@ -131,8 +131,7 @@ void main() {
 
   Finder inside(String key, Finder f) => find.descendant(of: find.byKey(Key(key)), matching: f);
 
-  Text numberOf(WidgetTester tester, String key) =>
-      tester.widget<Text>(find.descendant(of: find.byKey(Key(key)), matching: find.byType(Text)).first);
+  Text valueOf(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key('$key-value')));
 
   BoxDecoration deco(WidgetTester tester, String key) =>
       tester.widget<Container>(find.byKey(Key(key))).decoration! as BoxDecoration;
@@ -144,8 +143,9 @@ void main() {
     frame(1, bytes: 48000);
     port.emit(const DisconnectedEvent(2, 'user'));
     await show(tester);
-    expect(numberOf(tester, 'count-active').data, '1');
-    expect(numberOf(tester, 'count-disconnected').data, '1');
+    expect(valueOf(tester, 'count-busy').data, '1/0');
+    expect(valueOf(tester, 'count-waiting').data, '0');
+    expect(inside('count-waiting', find.text('已断开 1')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/a')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/b')), findsOneWidget);
     expect(inside('block-m1/a', find.text('48.0 KB/s')), findsOneWidget);
@@ -557,24 +557,24 @@ void main() {
     await boot(tester, apps: ['m1/a']);
     frame(1, bytes: 1000);
     await show(tester);
-    expect(numberOf(tester, 'count-idle').style!.color, tokens(tester).muted);
-    expect(numberOf(tester, 'count-active').style!.color, tokens(tester).text);
+    expect(valueOf(tester, 'count-waiting').style!.color, tokens(tester).muted);
+    expect(valueOf(tester, 'count-busy').style!.color, tokens(tester).text);
   });
 
-  testWidgets('a nonzero disconnected count is accent with backdrop', (tester) async {
+  testWidgets('a nonzero disconnected count lights the 等你 block: accent with backdrop', (tester) async {
     await boot(tester, apps: ['m1/a', 'm1/b']);
     port.emit(const DisconnectedEvent(2, 'user'));
     await show(tester);
     final tk = tokens(tester);
-    expect(deco(tester, 'frame-count-disconnected').border!.top.color, tk.accent);
+    expect(deco(tester, 'frame-count-waiting').border!.top.color, tk.accent);
     expect(
-      inside('count-disconnected', find.byType(DecoratedBox))
+      inside('count-waiting', find.byType(DecoratedBox))
           .evaluate()
           .any((e) => (e.widget as DecoratedBox).decoration is! BoxDecoration),
       isTrue,
     );
-    expect(deco(tester, 'frame-count-waiting').border!.top.color, tk.line);
-    expect(deco(tester, 'frame-count-active').border!.top.color, tk.line);
+    expect(deco(tester, 'frame-count-busy').border!.top.color, tk.line);
+    expect(deco(tester, 'frame-count-devices').border!.top.color, tk.line);
   });
 
   testWidgets('the current block is outlined in text colour, not accent', (tester) async {
@@ -1243,18 +1243,18 @@ void main() {
     await boot(tester, apps: ['m1/a']);
     port.emit(const DisconnectedEvent(1, 'user'));
     await show(tester);
-    await tester.tap(find.byKey(const Key('count-disconnected')));
+    await tester.tap(find.byKey(const Key('count-waiting')));
     await tester.pump();
     expect(s.corner, Corner.needs);
     s.closeCorner();
-    await tester.tap(find.byKey(const Key('count-online')));
+    await tester.tap(find.byKey(const Key('count-devices')));
     await tester.pump();
     expect(s.panel, PanelTab.devices);
-    expect(inside('count-active', find.byType(InkWell)), findsNothing);
-    expect(find.ancestor(of: find.byKey(const Key('count-active')), matching: find.byType(InkWell)), findsNothing);
+    expect(inside('count-busy', find.byType(InkWell)), findsNothing);
+    expect(find.ancestor(of: find.byKey(const Key('count-busy')), matching: find.byType(InkWell)), findsNothing);
   });
 
-  testWidgets('device online shows online/total with 本机, as many as the wall has columns', (tester) async {
+  testWidgets('the 设备 block shows busy/online, and the total under it while no load is known', (tester) async {
     hosts = [
       {'id': 'm1', 'name': 'mini'},
       {'id': 'm2', 'name': 'air'},
@@ -1262,21 +1262,42 @@ void main() {
     offline = {'m2'};
     await boot(tester);
     await show(tester);
-    expect(inside('count-online', find.text('2/3')), findsOneWidget);
+    expect(valueOf(tester, 'count-devices').data, '0/2');
+    expect(inside('count-devices', find.text('共 3 台')), findsOneWidget);
+  });
+
+  testWidgets('the 设备 block counts a device busy while a session on it is at work', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    frame(1);
+    await show(tester);
+    expect(valueOf(tester, 'count-devices').data, '1/2');
+  });
+
+  testWidgets('the first row spans the width in equal blocks; no 项目 block in 全部', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    await show(tester);
+    const keys = ['count-waiting', 'count-busy', 'count-devices', 'count-compute', 'count-traffic'];
+    final widths = {for (final k in keys) tester.getSize(find.byKey(Key(k))).width};
+    expect(widths, hasLength(1), reason: 'equal widths');
+    final row = tester.getRect(find.byKey(const Key('counts')));
+    expect(tester.getRect(find.byKey(const Key('count-waiting'))).left - row.left, 12);
+    expect(row.right - tester.getRect(find.byKey(const Key('count-traffic'))).right, 12);
+    expect(find.byKey(const Key('count-project')), findsNothing);
+    expect(valueOf(tester, 'count-compute').data, '—');
   });
 
   testWidgets('device online cell shows the offline lamp when every added device is off, active otherwise', (tester) async {
     offline = {'m1'};
     await boot(tester);
     await show(tester);
-    expect(inside('count-online', find.text('1/2')), findsOneWidget);
-    expect(tester.widget<StatusLamp>(inside('count-online', find.byType(StatusLamp))).kind, Lamp.offline);
+    expect(valueOf(tester, 'count-devices').data, '0/1');
+    expect(tester.widget<StatusLamp>(inside('count-devices', find.byType(StatusLamp))).kind, Lamp.offline);
     s.dispose();
     offline = {};
     await boot(tester);
     await show(tester);
-    expect(inside('count-online', find.text('2/2')), findsOneWidget);
-    expect(tester.widget<StatusLamp>(inside('count-online', find.byType(StatusLamp))).kind, Lamp.active);
+    expect(valueOf(tester, 'count-devices').data, '0/2');
+    expect(tester.widget<StatusLamp>(inside('count-devices', find.byType(StatusLamp))).kind, Lamp.active);
   });
 
   testWidgets('traffic cell uses formatRate and — without embedding', (tester) async {
@@ -1327,7 +1348,7 @@ void main() {
     await boot(tester, apps: ['m1/a']);
     port.emit(const DisconnectedEvent(1, 'user'));
     await show(tester);
-    for (final k in ['block-m1/a', 'open-apps-m2', 'count-disconnected', 'count-online']) {
+    for (final k in ['block-m1/a', 'open-apps-m2', 'count-waiting', 'count-devices']) {
       expect(tester.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48), reason: k);
     }
   });
@@ -1363,14 +1384,23 @@ void main() {
     return (a: a.id, b: b.id);
   }
 
-  testWidgets('in a project: its head, its devices and sessions, and 其他 N 个项目', (tester) async {
+  testWidgets('in a project: its blocks, its devices and sessions, and 其他 N 个项目', (tester) async {
     final p = await twoProjects(tester);
     s.switchProject(p.a);
     await show(tester);
-    expect(find.byKey(const Key('ov-scope-head')), findsOneWidget);
-    expect(inside('ov-scope-head', find.text('甲')), findsOneWidget);
-    expect(inside('ov-scope-head', find.textContaining('2 活动 · 0 等你 · 0 空闲')), findsOneWidget);
-    expect(find.byKey(const Key('counts')), findsNothing);
+    expect(find.byKey(const Key('counts')), findsOneWidget);
+    expect(valueOf(tester, 'count-project').data, '甲');
+    expect(inside('count-project', find.text('2 个会话')), findsOneWidget);
+    expect(valueOf(tester, 'count-waiting').data, '0');
+    expect(valueOf(tester, 'count-busy').data, '2/0');
+    // Only m1 holds the project's sessions.
+    expect(valueOf(tester, 'count-devices').data, '1/1');
+    expect(inside('count-devices', find.text('共 1 台')), findsOneWidget);
+    final widths = {
+      for (final k in ['count-project', 'count-waiting', 'count-busy', 'count-devices', 'count-compute', 'count-traffic'])
+        tester.getSize(find.byKey(Key(k))).width,
+    };
+    expect(widths, hasLength(1), reason: 'equal widths');
     expect(find.byKey(const Key('column-m1')), findsOneWidget);
     expect(find.byKey(const Key('column-m2')), findsNothing);
     expect(find.byKey(const Key('block-m1/a1')), findsOneWidget);
@@ -1384,14 +1414,15 @@ void main() {
     await tester.tap(find.byKey(Key('ov-project-${p.b}')));
     await tester.pump();
     expect(s.currentProject, p.b);
+    expect(s.overview, isTrue);
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
     final p = await twoProjects(tester);
     s.switchFreeZone();
     await show(tester);
-    expect(inside('ov-scope-head', find.text('自由区')), findsOneWidget);
-    expect(inside('ov-scope-head', find.textContaining('1 活动 · 0 等你 · 0 空闲')), findsOneWidget);
+    expect(valueOf(tester, 'count-project').data, '自由区');
+    expect(valueOf(tester, 'count-busy').data, '1/0');
     expect(find.byKey(const Key('column-m1')), findsNothing);
     expect(find.byKey(const Key('column-m2')), findsOneWidget);
     expect(find.byKey(const Key('block-m2/free')), findsOneWidget);
@@ -1430,7 +1461,7 @@ void main() {
     final p = await twoProjects(tester);
     await show(tester);
     expect(find.byKey(const Key('counts')), findsOneWidget);
-    expect(find.byKey(const Key('ov-scope-head')), findsNothing);
+    expect(find.byKey(const Key('count-project')), findsNothing);
     expect(find.byKey(const Key('ov-other-fold')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsOneWidget);
@@ -1590,12 +1621,13 @@ void main() {
     expect(inside('column-m1', find.text('书房 mini')), findsOneWidget);
     expect(inside('column-m1', find.text('mini')), findsNothing);
     expect(s.deviceName('m1'), '书房 mini');
-    // Folded, the strip follows too.
+    // Folded, the badge follows too: its initials, and the full name in its label.
     await tester.tap(find.byKey(const Key('column-m1-fold')));
     await tester.pump();
     sync.rename('m1', '客厅 mini');
     await tester.pump();
-    expect(inside('column-m1', find.text('客厅 mini')), findsOneWidget);
+    expect(inside('column-m1', find.text('客厅')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
   group('device column fold', () {
@@ -1606,12 +1638,39 @@ void main() {
       await tester.tap(find.byKey(const Key('column-m1-fold')));
       await tester.pump();
       expect(find.byKey(const Key('column-m1-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 56);
+      // A badge at an ID card's proportions.
+      expect(tester.getSize(find.byKey(const Key('column-m1'))), Size(60, 60 * 85.6 / 54));
+      expect(inside('column-m1', find.text('MI')), findsOneWidget);
       expect(s.prefs.foldedDevices, {'m1'});
       await tester.tap(find.byKey(const Key('column-m1-folded')));
       await tester.pump();
       expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
       expect(s.prefs.foldedDevices, isEmpty);
+    });
+
+    testWidgets('a folded badge shows a warning sign instead of its lamp while the load is tight', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsNothing);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsOneWidget);
+      await tester.runAsync(() async {
+        t.emit({
+          'event': 'load', 'id': 'm1', 'at': 1764100000, 'headroom': 4, 'tightest': 'disk', 'term': true,
+          'warnings': [
+            {'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'},
+          ],
+        });
+        await flush();
+      });
+      await tester.pump();
+      expect(find.byKey(const Key('column-m1-alert')), findsOneWidget);
+      expect(tester.widget<Icon>(find.byKey(const Key('column-m1-alert'))).color, tokens(tester).danger);
+      expect(inside('column-m1', find.byType(StatusLamp)), findsNothing);
+      expect(find.bySemanticsLabel('展开 mini，磁盘快满了'), findsOneWidget);
+      t.emit({'event': 'load', 'id': 'm1', 'gone': true});
+      await tester.pump();
     });
 
     testWidgets('an open 本机 lines up with the other devices: same name, lamp and load rows', (tester) async {
@@ -1625,12 +1684,12 @@ void main() {
   });
 
   group('local column fold', () {
-    testWidgets('no local service: the 本机 column starts folded, 56 wide', (tester) async {
+    testWidgets('no local service: the 本机 column starts folded, as a badge', (tester) async {
       hubVersion = '0.14.7';
       await boot(tester);
       await show(tester);
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
       expect(inside('column-local', find.text('本机')), findsOneWidget);
       expect(find.byKey(const Key('os-mark-local')), findsOneWidget);
       expect(inside('column-local', find.text('没有打开的 app')), findsNothing);
@@ -1732,7 +1791,7 @@ void main() {
       await tester.tap(find.byKey(const Key('column-local-fold')));
       await tester.pump();
       expect(inside('column-local', find.text('本机')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 本机'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'^展开 本机，')), findsOneWidget);
     });
 
     testWidgets('a refused name keeps the box open and says why; 取消 changes nothing', (tester) async {
@@ -1771,7 +1830,7 @@ void main() {
       await boot(tester);
       await showPc(tester);
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
     });
 
     testWidgets('PC opens 本机 while someone is connected in, folds when they leave', (tester) async {
@@ -1901,7 +1960,7 @@ void main() {
       await tester.pumpWidget(wrap(SizedBox(width: 1194, height: 700, child: Overview(state: s, monitor: m))));
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 56);
+      expect(tester.getSize(find.byKey(const Key('column-local'))).width, 60);
       expect(find.byKey(const Key('local-services')), findsNothing);
 
       m.set(one);
@@ -1944,14 +2003,16 @@ void main() {
           findsNothing);
       expect(find.descendant(of: desk, matching: find.byKey(const Key('no-lock-m1'))), findsOneWidget);
       expect(tester.getSize(desk).height, 48);
-      final word = tester.getRect(find.byKey(const Key('no-lock-word-m1')));
+      final word = tester.getRect(find.byKey(const Key('no-lock-switch-m1')));
       expect(word.left, greaterThan(tester.getRect(find.descendant(of: desk, matching: find.text('桌面'))).right));
       expect(word.right, lessThan(tester.getRect(find.descendant(of: desk, matching: find.text('打开'))).left));
-      expect(tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1'))).value, isFalse);
+      // Off: a lock, no word.
+      expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).icon, Icons.lock_outline);
+      expect(find.byKey(const Key('no-lock-word-m1')), findsNothing);
       // A long press shows what it does now.
       expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message, '没人连着时，会按系统设置熄屏、锁屏');
-      // A tap on the word flips it through the hub and does not open the desktop.
-      await tester.tap(find.byKey(const Key('no-lock-word-m1')));
+      // A tap on the lock flips it through the hub and does not open the desktop.
+      await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
       await tester.pump();
       expect(t.sent.where((x) => x['cmd'] == 'no_lock').map((x) => (x['id'], x['on'])), [('m1', true)]);
       expect(t.sent.where((x) => x['cmd'] == 'open'), isEmpty);
@@ -1973,24 +2034,16 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('folded_local_strip_shows_no_lock', (tester) async {
+    testWidgets('the folded 本机 badge carries no 不锁屏 mark', (tester) async {
       await boot(tester);
       final m = await showPc(tester);
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
-      expect(find.bySemanticsLabel('展开 本机，不锁屏开着'), findsOneWidget);
-      m.load = DeviceLoad.fromJson(noLockLine('local', false));
-      m.notifyListeners();
-      await tester.pump();
       expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
-      expect(find.bySemanticsLabel('展开 本机'), findsOneWidget);
-      // A tap still opens it.
-      m.load = DeviceLoad.fromJson(noLockLine('local', true));
-      m.notifyListeners();
-      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp(r'^展开 本机，')), findsOneWidget);
+      // A tap opens it.
       await tester.tap(find.byKey(const Key('column-local-folded')));
       await tester.pump();
       expect(find.byKey(const Key('column-local-fold')), findsOneWidget);
@@ -2003,9 +2056,9 @@ void main() {
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
-      // Folded strip shows the no-lock indicator when no sessions/terminals are open.
+      // The folded badge, without a 不锁屏 mark.
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
 
       // A local rapp terminal auto-opens the 本机 column with non-clickable rows on Linux and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:lin1', null)]));
@@ -2027,9 +2080,9 @@ void main() {
       m.load = DeviceLoad.fromJson(noLockLine('local', true));
       m.notifyListeners();
       await tester.pump();
-      // Folded strip shows the no-lock indicator when no sessions/terminals are open.
+      // The folded badge, without a 不锁屏 mark.
       expect(find.byKey(const Key('column-local-folded')), findsOneWidget);
-      expect(find.byKey(const Key('column-local-no-lock')), findsOneWidget);
+      expect(find.byKey(const Key('column-local-no-lock')), findsNothing);
 
       // A local rapp terminal auto-opens the 本机 column with clickable rows on Windows and no 不锁屏 switch (no 桌面 card).
       m.setTerms(terms([('term:pty:win1', null)]));

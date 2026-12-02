@@ -1097,7 +1097,7 @@ class MainState extends ChangeNotifier {
   void goToQueued(HintRecord r) {
     if (!r.goes || offlineWord(r.device!, r.app!) != null) return;
     corner = null;
-    openOrSwitch(r.device!, r.app!, r.title ?? r.app!);
+    openOrSwitch(r.device!, r.app!, r.title ?? r.app!, tagCurrentProject: false);
     notifyListeners();
   }
 
@@ -1343,6 +1343,7 @@ class MainState extends ChangeNotifier {
 
   Future<void> _openAgent(String id, String command) async {
     if (!hubUsable) return;
+    final project = currentProject;
     if (_termListMissing(id)) await _awaitTermList(id);
     if (!_newingText.add(id)) {
       hint = '正在新建终端，请稍候';
@@ -1365,7 +1366,9 @@ class MainState extends ChangeNotifier {
           } catch (_) {}
         }
         if (!typed) hint = '终端开好了，输入 $command 开始';
-        unawaited(openOrSwitch(id, term, row == null ? '已结束' : termDisplayName(row.shown, row.host)));
+        final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+        if (project != null) addMember(project, AppRef(id, term, shown));
+        unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
       });
     } catch (e) {
       if (_disposed) return;
@@ -1571,12 +1574,21 @@ class MainState extends ChangeNotifier {
   }
 
   /// The stage comes to the front: 全景, 日志 and the side panel give way. Every pick that changes what the stage
-  /// shows (a session, a project, a layout) goes through here, or it lands behind 全景 and looks like it did nothing.
+  /// shows (a session, a layout) goes through here, or it lands behind 全景 and looks like it did nothing.
   /// No notify.
   void _showStage() {
     panel = null;
     overview = false;
     logs = false;
+  }
+
+  /// 全景 comes to the front: 日志 and the side panel give way, and any focused picture blurs.
+  /// No notify.
+  void _showOverview() {
+    panel = null;
+    overview = true;
+    logs = false;
+    _blur();
   }
 
   /// How many windows (tabs) [key]'s session has; 0 for an unknown or unstarted one.
@@ -2520,6 +2532,7 @@ class MainState extends ChangeNotifier {
       return openOrSwitch(e.id, e.app, e.appName);
     }
     if (!hubUsable) return;
+    final project = currentProject;
     try {
       final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
       if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
@@ -2529,11 +2542,13 @@ class MainState extends ChangeNotifier {
         await hub?.terms(e.id);
       } catch (_) {}
       hint = '原来的目录没有记下，已在家目录新开';
-      notifyListeners();
       final row = hub?.termLists[e.id]?.terms.where((r) => r.id == term).firstOrNull;
+      final shown = row == null ? e.appName : termDisplayName(row.shown, row.host);
+      if (project != null) addMember(project, AppRef(e.id, term, shown));
+      notifyListeners();
       if (into != null) _placeReopened(into, '${e.id}/$term');
       // Quiet: 已打开 … would cover why it starts in the home directory (a failed open still says so).
-      unawaited(_open(e.id, term, row == null ? e.appName : termDisplayName(row.shown, row.host), quiet: true));
+      unawaited(_open(e.id, term, shown, quiet: true, tagCurrentProject: false));
     } catch (err) {
       if (_disposed) return;
       hint = newTermWords(err);
@@ -4236,8 +4251,10 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openOrSwitch(String id, String app, String appName) =>
-      app == termsEntry ? _openTerms(id) : _open(id, app, appName);
+  Future<void> openOrSwitch(String id, String app, String appName, {bool tagCurrentProject = true}) =>
+      app == termsEntry
+          ? _openTerms(id, tagCurrentProject: tagCurrentProject)
+          : _open(id, app, appName, tagCurrentProject: tagCurrentProject);
 
   /// What the 终端 entry on [id] opens now: it follows the device's 打开方式 (spec §2.2).
   TermsTarget _termsTargetOf(String id) => _targetWith(termsTarget, id);
@@ -4302,11 +4319,14 @@ class MainState extends ChangeNotifier {
   /// the count; a failure is the hint and the list refreshes, so what was not restored stays listed.
   Future<void> restoreSaved(String device, List<String> keys) async {
     if (!hubUsable || keys.isEmpty) return;
+    final project = currentProject;
     // The terminals that came up are opened, the first one selected; also when the restore stopped part way.
     void stage(List<String> ids) {
       for (final (i, id) in ids.indexed) {
         final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
-        unawaited(_open(device, id, row == null ? '已结束' : termDisplayName(row.shown, row.host), select: i == 0, quiet: true));
+        final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+        if (project != null) addMember(project, AppRef(device, id, shown));
+        unawaited(_open(device, id, shown, select: i == 0, quiet: true, tagCurrentProject: false));
       }
     }
 
@@ -4389,14 +4409,15 @@ class MainState extends ChangeNotifier {
   }
 
   /// The 终端 entry; [select] and [quiet] as for [_open].
-  Future<void> _openTerms(String id, {bool select = true, bool quiet = false, TermsTarget? target}) async {
+  Future<void> _openTerms(String id,
+      {bool select = true, bool quiet = false, TermsTarget? target, bool tagCurrentProject = true}) async {
     if (!hubUsable) return;
     if (target == null && _termListMissing(id)) await _awaitTermList(id);
     switch (target ?? _termsTargetOf(id)) {
       case OpenTerm(:final app, :final name):
-        return _open(id, app, name, select: select, quiet: quiet);
+        return _open(id, app, name, select: select, quiet: quiet, tagCurrentProject: tagCurrentProject);
       case OpenPixels(:final bundle, :final name):
-        return _open(id, bundle, name, select: select, quiet: quiet);
+        return _open(id, bundle, name, select: select, quiet: quiet, tagCurrentProject: tagCurrentProject);
       case NoTerminal():
         hint = '这台设备没有可用的终端窗口，请在设备上安装终端并登录桌面后重试';
         notifyListeners();
@@ -4408,7 +4429,8 @@ class MainState extends ChangeNotifier {
           return;
         }
         try {
-          await _waitTerm(id, '正在新建终端…', () => openText(id, shell: shell, from: newTermSource(id)));
+          await _waitTerm(id, '正在新建终端…',
+              () => openText(id, shell: shell, from: newTermSource(id), tagCurrentProject: tagCurrentProject));
         } catch (e) {
           if (_disposed) return;
           hint = newTermWords(e);
@@ -4596,8 +4618,10 @@ class MainState extends ChangeNotifier {
   /// Opens a text terminal window on [id], then switches to it without waiting for the session to connect; a
   /// refusal is thrown with the hub's words. [from]: the terminal it opens beside (its directory, shell and window).
   /// [into]: 「重开」's cell, which it goes into while that cell is still as it was (else it is only peeked at).
-  Future<void> openText(String id, {String? shell, String? from, ReopenSlot? into}) async {
+  Future<void> openText(String id,
+      {String? shell, String? from, ReopenSlot? into, bool tagCurrentProject = true}) async {
     if (!hubUsable) return;
+    final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
     final term = await hub!.openTerm(id, shell: shell, app: app, from: from);
     try {
@@ -4605,6 +4629,7 @@ class MainState extends ChangeNotifier {
     } catch (_) {}
     final row = hub?.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
     final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
+    if (project != null) addMember(project, AppRef(id, term, shown));
     // D21: in a layout whose focus cell is empty the new terminal goes straight into it; anywhere else [_route]
     // peeks at it.
     if (into != null) {
@@ -4612,7 +4637,7 @@ class MainState extends ChangeNotifier {
     } else if (_layout.loaded != null && _layout.focusKey == null) {
       _layout.place(_layout.focus, _cellRef('$id/$term'));
     }
-    unawaited(openOrSwitch(id, term, shown));
+    unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
   }
 
   /// The last text terminal each device showed on the stage this run (device id to term id).
@@ -4771,11 +4796,14 @@ class MainState extends ChangeNotifier {
 
   /// Opens [app] on [id], or switches to it if it is open. [select]: it becomes current and the
   /// panel closes; [quiet]: no 「已打开」 hint (failures still say why).
-  Future<void> _open(String id, String app, String appName, {bool select = true, bool quiet = false}) async {
+  Future<void> _open(String id, String app, String appName,
+      {bool select = true, bool quiet = false, bool tagCurrentProject = true}) async {
     if (!hubUsable) return;
     final key = '$id/$app';
     _batchEnded.remove(key);
-    if (embeds) return _openEmbedded(id, app, appName, select: select, quiet: quiet);
+    if (embeds) {
+      return _openEmbedded(id, app, appName, select: select, quiet: quiet, tagCurrentProject: tagCurrentProject);
+    }
     for (final e in _entries) {
       if (e.key == key && e.sid != null) {
         final rs = remote[e.sid];
@@ -4794,6 +4822,7 @@ class MainState extends ChangeNotifier {
       }
     }
     if (_pending.containsKey(key)) return;
+    final project = tagCurrentProject ? currentProject : null;
     _appNames[key] = appName;
     _pending[key] = SessionEntry(
       sid: null,
@@ -4817,6 +4846,7 @@ class MainState extends ChangeNotifier {
       await hub!.open(id, app);
       _pending.remove(key);
       if (!quiet) hint = '已打开 $appName @ ${deviceName(id)}';
+      if (project != null) addMember(project, AppRef(id, app, appName));
       // Opened while current: the leave or the remembered position waited for this.
       if (currentKey == key) _followCurrentKey();
     } catch (e) {
@@ -5003,15 +5033,13 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _openEmbedded(String id, String app, String appName, {bool select = true, bool quiet = false}) async {
+  Future<void> _openEmbedded(String id, String app, String appName,
+      {bool select = true, bool quiet = false, bool tagCurrentProject = true}) async {
     final key = '$id/$app';
     _appNames[key] = appName;
     final r = _records[key];
-    if (select) {
-      _route(key);
-      _showStage();
-    }
     if (r == null) {
+      final project = tagCurrentProject ? currentProject : null;
       final fresh = SessionRecord(id, app, appName, '');
       fresh.choice = profiles.resolve(app).stream;
       if (isDesktopScreen(app)) {
@@ -5023,18 +5051,29 @@ class MainState extends ChangeNotifier {
         }
       }
       _records[key] = fresh;
+      if (project != null) addMember(project, AppRef(id, app, appName));
+      if (select) {
+        _route(key);
+        _showStage();
+      }
       notifyListeners();
       await _connect(fresh, quiet: quiet);
-    } else if (r.phase == Phase.disconnected) {
-      await reconnect(key);
     } else {
-      final rs = _stageRemote(r);
-      // A terminal is never detached: it has no windows of its own to raise.
-      if (rs != null && rs.detached && !isTermApp(r.app)) _raiseDetached(rs);
-      if (!quiet) hint = '已切到 $appName';
-      notifyListeners();
-      if (r.app == 'desktop:' && !r.ending && r.phase == Phase.live) {
-        await _refreshDesktop(r);
+      if (select) {
+        _route(key);
+        _showStage();
+      }
+      if (r.phase == Phase.disconnected) {
+        await reconnect(key);
+      } else {
+        final rs = _stageRemote(r);
+        // A terminal is never detached: it has no windows of its own to raise.
+        if (rs != null && rs.detached && !isTermApp(r.app)) _raiseDetached(rs);
+        if (!quiet) hint = '已切到 $appName';
+        notifyListeners();
+        if (r.app == 'desktop:' && !r.ending && r.phase == Phase.live) {
+          await _refreshDesktop(r);
+        }
       }
     }
   }
@@ -6106,6 +6145,17 @@ class MainState extends ChangeNotifier {
   void tagSession(String key, AppRef app, String projectId, bool on) =>
       on ? addMember(projectId, app) : removeMember(projectId, key);
 
+  /// 「自由区」 in a session card's tick list: removes [key] from every project (one save).
+  void clearSessionTags(String key) {
+    var changed = false;
+    for (final p in workspace.projects) {
+      final before = p.members.length;
+      p.members.removeWhere((m) => m.key == key);
+      if (p.members.length != before) changed = true;
+    }
+    if (changed) _saveWorkspace();
+  }
+
   /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
   /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
   String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId}) {
@@ -6391,6 +6441,14 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 「自由区」 in a layout card's tick list: removes every project tag from [layoutId].
+  void clearLayoutTags(String layoutId) {
+    final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
+    if (l == null || l.projects.isEmpty) return;
+    if (!_layout.setProjects(layoutId, const [])) return;
+    notifyListeners();
+  }
+
   /// Layout [id] from 「其他」: the scope goes to its first project (none: 自由区), then it loads.
   void openLayoutOutside(String id) {
     final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
@@ -6428,6 +6486,7 @@ class MainState extends ChangeNotifier {
     final i = ls.indexWhere((l) => l.id == id);
     if (i < 0) return '';
     final c = _layout.copy(id, '${layoutName(ls[i], i)} 副本')!;
+    if (currentProject case final project?) tagLayout(c, project, true);
     notifyListeners();
     return c;
   }
@@ -6753,9 +6812,9 @@ class MainState extends ChangeNotifier {
     final to = scopeFor(tags, projects);
     if (to.kind == ScopeKind.project) {
       positions.of(to.projectId!).last = key;
-      switchProject(to.projectId!);
+      switchProject(to.projectId!, toOverview: false);
     } else {
-      switchFreeZone();
+      switchFreeZone(toOverview: false);
     }
   }
 
@@ -6906,8 +6965,8 @@ class MainState extends ChangeNotifier {
 
   /// 切到 project [id]: grouped by project, it stops on the session last used there (§6.1) and
   /// shows the cue (§6.2). P's last layout comes back (§4.5), or [layout] when one is picked with it (from 「其他」);
-  /// opens nothing else.
-  void switchProject(String id, {String? layout}) {
+  /// opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  void switchProject(String id, {String? layout, bool toOverview = true}) {
     final p = _project(id);
     if (p == null) return;
     final back = currentProject != id;
@@ -6919,7 +6978,11 @@ class MainState extends ChangeNotifier {
     // P's layout came back with the scope (§4.5) and keeps its focus; without one, where P was left.
     final inLayout = _layout.loaded != null;
     if (!inLayout) currentKey = resumeKey(p, pos.last, (k) => entryFor(k) != null);
-    _showStage();
+    if (layout != null || !toOverview) {
+      _showStage();
+    } else {
+      _showOverview();
+    }
     if (back) {
       final leftAt = pos.leftAt;
       var needs = 0, disconnected = 0;
@@ -6946,25 +7009,30 @@ class MainState extends ChangeNotifier {
     if (id != null) switchProject(id);
   }
 
-  /// 全部: back to no current project, every session.
+  /// 全部: back to no current project, every session, on 全景.
   void leaveProject() {
     if (currentProject == null && !freeZone) return;
     _leave();
     _setScope(null, false);
+    _showOverview();
     notifyListeners();
   }
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
   /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
-  /// is picked with it; opens nothing else.
-  void switchFreeZone({String? layout}) {
+  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  void switchFreeZone({String? layout, bool toOverview = true}) {
     if (freeZone) return;
     _leave();
     _setScope(null, true, layout: layout);
     grouping = Grouping.project;
     final keys = freeZoneKeys;
     if (_layout.loaded == null && !keys.contains(currentKey)) currentKey = keys.firstOrNull;
-    _showStage();
+    if (layout != null || !toOverview) {
+      _showStage();
+    } else {
+      _showOverview();
+    }
     notifyListeners();
   }
 

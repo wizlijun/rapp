@@ -25,23 +25,38 @@ void main() {
     )));
   }
 
-  Switch sw(WidgetTester tester) => tester.widget<Switch>(find.byKey(const Key('no-lock-switch-m1')));
+  /// Whether it shows on: an open lock and the word.
+  bool on(WidgetTester tester) {
+    final icon = tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).icon;
+    final word = find.byKey(const Key('no-lock-word-m1')).evaluate().isNotEmpty;
+    expect(word, icon == Icons.lock_open, reason: 'the word shows exactly with the open lock');
+    return word;
+  }
+
+  /// Whether it takes a tap now.
+  bool live(WidgetTester tester) => tester.widget<GestureDetector>(find.byKey(const Key('no-lock-tap-m1'))).onTap != null;
 
   String tip(WidgetTester tester) => tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).message!;
 
-  testWidgets('no_lock_toggle_is_one_word_and_a_switch_with_the_rest_on_long_press', (tester) async {
+  testWidgets('off is a quiet lock; on is an open lock and 不锁屏 in the warn colour; the rest on long press', (tester) async {
     await show(tester, noLockLoad(on: false));
-    expect(find.text('不锁屏'), findsOneWidget);
+    expect(find.text('不锁屏'), findsNothing);
+    expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).icon, Icons.lock_outline);
+    expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).color,
+        RappTokens.of(tester.element(find.byType(NoLockToggle))).muted);
     expect(find.text(_off), findsNothing);
     expect(tip(tester), _off);
     expect(tester.widget<Tooltip>(find.byKey(const Key('no-lock-m1'))).triggerMode, TooltipTriggerMode.longPress);
-    expect(sw(tester).value, isFalse);
-    // One line: no taller than the switch.
+    expect(on(tester), isFalse);
+    // One line, 24 tall.
     expect(tester.getSize(find.byKey(const Key('no-lock-m1'))).height, 24);
 
     await show(tester, noLockLoad(on: true));
     expect(tip(tester), '$_held\n$_lid');
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
+    final tk = RappTokens.of(tester.element(find.byType(NoLockToggle)));
+    expect(tester.widget<Text>(find.text('不锁屏')).style!.color, tk.warn);
+    expect(tester.widget<Icon>(find.byKey(const Key('no-lock-switch-m1'))).color, tk.warn);
 
     await show(tester, noLockLoad(on: true), mac: false);
     expect(tip(tester), _held);
@@ -57,12 +72,16 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  testWidgets('a tap on the word flips it too', (tester) async {
+  testWidgets('a tap on the lock turns it on, a tap on the word turns it off', (tester) async {
     final asked = <bool>[];
     await show(tester, noLockLoad(on: false), onSet: (on) async => asked.add(on));
-    await tester.tap(find.text('不锁屏'));
+    await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
     await tester.pump();
     expect(asked, [true]);
+    expect(on(tester), isTrue);
+    await tester.tap(find.text('不锁屏'));
+    await tester.pump();
+    expect(asked, [true, false]);
   });
 
   testWidgets('no_lock_toggle_absent_without_key', (tester) async {
@@ -95,34 +114,36 @@ void main() {
     await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
     await tester.pump();
     expect(asked, [true]);
-    expect(sw(tester).onChanged, isNull);
-    expect(sw(tester).value, isFalse);
+    expect(live(tester), isFalse);
+    expect(on(tester), isFalse);
     gate.complete();
+    // The answer lands after this frame; the next one shows it.
+    await tester.pump();
     await tester.pump();
     // The request went through: on, before the snapshot says so.
-    expect(sw(tester).value, isTrue);
-    expect(sw(tester).onChanged, isNotNull);
+    expect(on(tester), isTrue);
+    expect(live(tester), isTrue);
     // A snapshot that still says off within 15 s does not flip it back.
     await show(tester, noLockLoad(on: false), onSet: (_) async {});
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
     await show(tester, noLockLoad(on: true), onSet: (_) async {});
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
     // Followed: from here the snapshot rules.
     await show(tester, noLockLoad(on: false), onSet: (_) async {});
-    expect(sw(tester).value, isFalse);
+    expect(on(tester), isFalse);
   });
 
   testWidgets('a pending value the snapshots never confirm goes after 15 s', (tester) async {
     await show(tester, noLockLoad(on: false));
     await tester.tap(find.byKey(const Key('no-lock-switch-m1')));
     await tester.pump();
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
     await tester.pump(const Duration(seconds: 14));
     await show(tester, noLockLoad(on: false));
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
     await tester.pump(const Duration(seconds: 2));
     await show(tester, noLockLoad(on: false));
-    expect(sw(tester).value, isFalse);
+    expect(on(tester), isFalse);
   });
 
   testWidgets('no_lock_toggle_refusal_reverts', (tester) async {
@@ -132,8 +153,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(said, ['这台设备不能改它的设置']);
-    expect(sw(tester).value, isFalse);
-    expect(sw(tester).onChanged, isNotNull);
+    expect(on(tester), isFalse);
+    expect(live(tester), isTrue);
   });
 
   testWidgets('another failure says 失败 and reverts', (tester) async {
@@ -143,7 +164,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(said, ['失败：unknown op']);
-    expect(sw(tester).value, isTrue);
+    expect(on(tester), isTrue);
   });
 
   testWidgets('Linux desktop: 不锁屏 tap does not bubble to parent 桌面 card and omits Mac lid hint',
