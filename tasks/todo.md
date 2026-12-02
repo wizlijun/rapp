@@ -2706,7 +2706,8 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 设备的服务连上 relay 后发 `center`（报自己的中心服务端口，没有就报 null），relay 把同一网里开着中心服务的设备名单推给发过 `center` 的连接（`centers`，带 seq）。PC 的服务把名单记进 sink 表（`from:"relay"`），手机的 hub 给名单里的每台建 kind=state 的本地端口。不用互相添加、不用密码（访客见 fix/center-guest）。
 
-- [ ] **relay 服务器要升级到带这个功能的版本**（`scripts/build-relay-image.sh` 出镜像再部署）。旧 relay 回 `bad request`，设备照旧只靠互相添加来找
+- [x] **relay 服务器要升级到带这个功能的版本**（`scripts/build-relay-image.sh` 出镜像再部署）。旧 relay 回 `bad request`，设备照旧只靠互相添加来找
+  - 2026-12-02 已部署：VPS 上 `rapp-relay` 容器换成 `ghcr.io/wizlijun/rapp-relay:0.15.112-45db150`（main 45db1501 的程序，Mac 上交叉编译成静态 musl，套在 0.13.1 镜像上；VPS 拉不到 Docker Hub，构建阶段跑不了）。这个标签只在 VPS 本地，没推 ghcr。旧容器留作 `rapp-relay-0.13.1-old`，数据卷备份在 `/root/rapp-relay-data-20261202-152542.tgz`。以后走正常流程（`build-relay-image.sh --push`）时把 ghcr 补上
 - [ ] 实机：一台 Mac 开着中心服务，另一台没添加它的 Mac：总览里中心服务几秒内能连上；service.log 里有 `"ev":"state_sink"…"from":"relay"`
 - [ ] 实机：中心服务那台关掉中心服务：另一台的中心服务状态变成没有（不会一直挂着连不上）
 - [ ] 实机：iPhone / 安卓没添加中心服务那台：同步能用；hub.log 里有 `relay_centers`
