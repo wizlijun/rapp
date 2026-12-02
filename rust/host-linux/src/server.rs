@@ -9,7 +9,7 @@ use anyhow::{bail, ensure, Context, Result};
 use rapp_client_core::protocol::{id_packet, packet};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{BufRead, Read, Seek, SeekFrom, Write},
     net::{Shutdown, TcpListener, TcpStream},
     process::{Command, Stdio},
@@ -115,6 +115,7 @@ enum Event {
 struct Live {
     socket: TcpStream,
     settings: Settings,
+    quiet: bool,
     view: Option<(u32, rapp_client_core::protocol::Rect)>,
     transfers: Arc<Transfers>,
     clipboard: Option<Clipboard>,
@@ -244,11 +245,85 @@ fn handshake(
         }
     }
 }
+const MAX_PROBE_MARKS: usize = 16;
+
+/// Peer ports `rapp-service` marked as quiet standby probes (`stdin` `{"cmd":"probe","port":P}`).
+#[derive(Default)]
+struct ProbeMarks {
+    ports: VecDeque<u16>,
+}
+
+impl ProbeMarks {
+    fn parse_port(v: &Value) -> Option<u16> {
+        v["port"]
+            .as_u64()
+            .filter(|&p| p > 0 && p <= u16::MAX as u64)
+            .map(|p| p as u16)
+    }
+
+    fn mark(&mut self, port: u16) {
+        if let Some(pos) = self.ports.iter().position(|&p| p == port) {
+            self.ports.remove(pos);
+        }
+        if self.ports.len() >= MAX_PROBE_MARKS {
+            self.ports.pop_front();
+        }
+        self.ports.push_back(port);
+    }
+
+    fn take(&mut self, port: u16) -> bool {
+        if let Some(pos) = self.ports.iter().position(|&p| p == port) {
+            self.ports.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn probe_event(port: u16) -> Value {
+    json!({"event": "probing", "port": port})
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AcceptAction {
+    /// A probe arrived while a viewing session is active: reply `busy` and leave `live` alone.
+    RejectBusy,
+    /// Accept the connection (replacing any previous session only when `quiet` is false).
+    Start { quiet: bool },
+}
+
+fn accept_action(probes: &mut ProbeMarks, peer_port: u16, has_live: bool) -> AcceptAction {
+    let quiet = probes.take(peer_port);
+    if quiet && has_live {
+        AcceptAction::RejectBusy
+    } else {
+        AcceptAction::Start { quiet }
+    }
+}
+
+fn should_inhibit(quiet: bool) -> bool {
+    !quiet
+}
+
+fn should_start_clipboard(quiet: bool) -> bool {
+    !quiet
+}
+
+fn quiet_allows(input: &Input) -> bool {
+    matches!(
+        input,
+        Input::Ping(_) | Input::Ack(_) | Input::Stream(_) | Input::View(_) | Input::StateRules
+    )
+}
+
 fn end(live: &mut Option<Live>, desktop: &mut Desktop, reason: &str) {
     if let Some(mut old) = live.take() {
         let _ = old.send(&wire::text_packet(3, reason));
-        desktop.release();
-        emit(json!({"event":"session", "state":"ended", "reason": reason}));
+        if !old.quiet {
+            desktop.release();
+            emit(json!({"event":"session", "state":"ended", "reason": reason}));
+        }
     }
 }
 pub fn serve(opts: Options) -> Result<()> {
@@ -310,6 +385,7 @@ pub fn serve(opts: Options) -> Result<()> {
     emit(json!({"event":"listening", "port":port}));
     let mut live: Option<Live> = None;
     let mut names = HashMap::<u16, String>::new();
+    let mut probes = ProbeMarks::default();
     loop {
         while let Ok(event) = rx.try_recv() {
             match event {
@@ -323,6 +399,12 @@ pub fn serve(opts: Options) -> Result<()> {
                         return Ok(());
                     }
                     Some("kick") => end(&mut live, &mut desktop, "kicked"),
+                    Some("probe") => {
+                        if let Some(port) = ProbeMarks::parse_port(&v) {
+                            probes.mark(port);
+                            emit(probe_event(port));
+                        }
+                    }
                     Some("peer") => {
                         if let (Some(port), Some(name)) = (
                             v["port"].as_u64().filter(|p| *p <= 65535),
@@ -347,38 +429,57 @@ pub fn serve(opts: Options) -> Result<()> {
                     }
                     _ => {}
                 },
-                Event::Accepted(a) => {
-                    let name = names.remove(&a.socket.peer_addr()?.port());
+                Event::Accepted(mut a) => {
+                    let peer_port = a.socket.peer_addr()?.port();
+                    let quiet = match accept_action(&mut probes, peer_port, live.is_some()) {
+                        AcceptAction::RejectBusy => {
+                            let _ = a.socket.write_all(&wire::text_packet(3, "busy"));
+                            let _ = a.socket.shutdown(Shutdown::Both);
+                            continue;
+                        }
+                        AcceptAction::Start { quiet } => quiet,
+                    };
+                    let name = names.remove(&peer_port);
                     let reason =
                         name.map_or_else(|| "taken over".into(), |n| format!("taken over by {n}"));
                     end(&mut live, &mut desktop, &reason);
                     let now = Instant::now();
-                    let inhibit = Command::new("systemd-inhibit")
-                        .args([
-                            "--what=idle:sleep",
-                            "--mode=block",
-                            "--who=rapp",
-                            "--why=Remote desktop session",
-                            "cat",
-                        ])
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                        .ok();
+                    let inhibit = if should_inhibit(quiet) {
+                        Command::new("systemd-inhibit")
+                            .args([
+                                "--what=idle:sleep",
+                                "--mode=block",
+                                "--who=rapp",
+                                "--why=Remote desktop session",
+                                "cat",
+                            ])
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                            .ok()
+                    } else {
+                        None
+                    };
                     let directory = std::env::var_os("RAPP_DOWNLOADS")
                         .filter(|p| !p.is_empty())
                         .map(std::path::PathBuf::from)
                         .unwrap_or_else(|| rapp_net::config::home().join("files/transfers"));
                     let session_transfers = Arc::new(Transfers::new(directory));
-                    *transfers.lock().unwrap() = Some(Arc::downgrade(&session_transfers));
+                    *transfers.lock().unwrap() =
+                        (!quiet).then(|| Arc::downgrade(&session_transfers));
                     let windows = wire::window_table(&desktop.windows()?);
                     let mut l = Live {
                         socket: a.socket,
                         settings: a.settings,
+                        quiet,
                         view: None,
                         transfers: session_transfers,
-                        clipboard: Clipboard::start_for_application(clipboard_app.as_deref()).ok(),
+                        clipboard: if should_start_clipboard(quiet) {
+                            Clipboard::start_for_application(clipboard_app.as_deref()).ok()
+                        } else {
+                            None
+                        },
                         accessibility: crate::accessibility::Accessibility::start()?,
                         input_sources: crate::input_source::InputSources::start(),
                         target: Value::Null,
@@ -407,7 +508,9 @@ pub fn serve(opts: Options) -> Result<()> {
                         l.send(&packet(33, vec![0]))
                     })();
                     if start.is_ok() {
-                        emit(json!({"event":"session", "state":"started"}));
+                        if !l.quiet {
+                            emit(json!({"event":"session", "state":"started"}));
+                        }
                         live = Some(l);
                     }
                 }
@@ -637,7 +740,17 @@ fn handle(l: &mut Live, desktop: &mut Desktop, input: Input) -> Result<()> {
             }
             return Ok(());
         }
+        Input::StateRules => {
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("state rules: not supported on this host");
+            }
+            return Ok(());
+        }
         _ => {}
+    }
+    if l.quiet && !quiet_allows(&input) {
+        return Ok(());
     }
     let decision = l.gate.admit(&input, Instant::now());
     if let Some(by) = decision.notice {
@@ -768,12 +881,6 @@ fn handle(l: &mut Live, desktop: &mut Desktop, input: Input) -> Result<()> {
                 l.send(&wire::text_packet(26, &message))?;
             }
         }
-        Input::StateRules => {
-            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("state rules: not supported on this host");
-            }
-        }
         _ => {}
     }
     Ok(())
@@ -866,5 +973,58 @@ mod tests {
         let text = b"quotes ' and $HOME; $(touch nope)\n\xe4\xb8\xad\xe6\x96\x87";
         assert_eq!(command("cat", &[], Some(text)).unwrap(), text);
         assert!(command("false", &[], None).is_err());
+    }
+    #[test]
+    fn probe_marks_cap_at_16_and_consume_once() {
+        let mut marks = ProbeMarks::default();
+        assert_eq!(ProbeMarks::parse_port(&json!({"cmd": "probe", "port": 0})), None);
+        assert_eq!(ProbeMarks::parse_port(&json!({"cmd": "probe", "port": 70000})), None);
+        assert_eq!(ProbeMarks::parse_port(&json!({"cmd": "probe", "port": 45123})), Some(45123));
+        assert_eq!(probe_event(45123), json!({"event": "probing", "port": 45123}));
+        for p in 1000..1020 {
+            marks.mark(p);
+        }
+        // Oldest 4 ports evicted, newest 16 retained.
+        for p in 1000..1004 {
+            assert!(!marks.take(p), "evicted port {p}");
+        }
+        assert!(marks.take(1019));
+        assert!(!marks.take(1019), "each mark is consumed once");
+    }
+    #[test]
+    fn probe_busy_when_live_and_quiet_when_idle() {
+        let mut marks = ProbeMarks::default();
+        marks.mark(50001);
+        assert_eq!(accept_action(&mut marks, 50001, true), AcceptAction::RejectBusy);
+        assert!(!marks.take(50001), "rejected probe consumes its mark");
+
+        marks.mark(50002);
+        assert_eq!(
+            accept_action(&mut marks, 50002, false),
+            AcceptAction::Start { quiet: true }
+        );
+        // Normal viewer arriving while probe is live takes over cleanly.
+        assert_eq!(
+            accept_action(&mut marks, 50003, true),
+            AcceptAction::Start { quiet: false }
+        );
+        assert!(!should_inhibit(true));
+        assert!(should_inhibit(false));
+        assert!(!should_start_clipboard(true));
+        assert!(should_start_clipboard(false));
+    }
+    #[test]
+    fn quiet_session_blocks_activating_or_mutating_inputs() {
+        assert!(quiet_allows(&Input::Ping(1)));
+        assert!(quiet_allows(&Input::Ack(10)));
+        assert!(quiet_allows(&Input::StateRules));
+        assert!(quiet_allows(&Input::View(None)));
+        assert!(!quiet_allows(&Input::Key(0, 0, true)));
+        assert!(!quiet_allows(&Input::Mouse(0, 0, 1, 10.0, 10.0)));
+        assert!(!quiet_allows(&Input::Focus(1)));
+        assert!(!quiet_allows(&Input::Text("hi".into())));
+        assert!(!quiet_allows(&Input::Menu(vec![0, 1])));
+        assert!(!quiet_allows(&Input::Paste(1, wire::Paste::Text("x".into()))));
+        assert!(!quiet_allows(&Input::Close(1)));
     }
 }

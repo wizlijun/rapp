@@ -2720,7 +2720,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 打开「当前会话」下拉时，没打开的串流会话卡片（标签待命、别处开着）各看一眼：有设备在串流就写「在 X 上用着」，没人用就安静连上去按状态规则读一次状态（带「推断」）。同一张卡 60 秒内不重看，结果留 5 分钟；同一台设备一次只看一个。被控端连接先经 stdin `probe` 标记、等 `probing` 回执再 hello：不拉起、不抬到前台、不重开窗口，遇到别人的会话回 busy，不接管。
 
 - [x] Windows 被控端的安静打开（a19f39e0，0.15.114 起）
-- [ ] Linux 被控端（host-linux 自己的 server）还没有安静打开，服务在 Linux 上不真连；Linux 设备现在只能回「在 X 上用着」。要补的按规格 §6：L0 状态规则（前提）、L1 probe/probing、L2 busy 不动原会话、L3 安静会话、L5 打开 `QUIET_HOST`
+- [ ] Linux 被控端（`host-linux` 自己的 server）已完成规格 §6 的 **L1–L4**（stdin `probe` 16 端口标记与 `probing` 回执、已有会话时回 `busy` 不打扰原会话、探测会话安静运行不 `systemd-inhibit`/不起剪贴板/不暴露传输/不触发 `activate` 或 `focus_window`、Wayland `select_input` 不抢焦点，`host-linux` 单测覆盖）；待补 **L0 状态规则运行器**后再打开 **L5**（`QUIET_HOST`），目前 Linux 设备仍只回「在 X 上用着」
 - [ ] 实机：Windows A 上的 app 没人开着，B 打开下拉：卡片出现状态，A 的窗口不动
 - [ ] 实机：Mac A 上的 app 没人开着，B 打开下拉：卡片几秒内出现状态，A 的窗口不动、不抬前台，访问记录里没有这次连接
 - [ ] 实机：C 正在串流这个 app，B 打开下拉：卡片写「在 C 上用着」，C 的画面不断
