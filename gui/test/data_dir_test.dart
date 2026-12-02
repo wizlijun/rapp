@@ -194,7 +194,9 @@ void main() {
       expect(Directory('$root/$d').existsSync(), isTrue, reason: d);
     }
     expect(read('$root/README.md').startsWith(readmeMarker), isTrue);
-    expect(read('$root/.gitignore'), dataGitignore);
+    expect(File('$root/.gitignore').existsSync(), isFalse);
+    expect(Directory('$root/.git').existsSync(), isFalse);
+    expect(dataReadme, isNot(contains('git')));
     expect(read('$root/agent/README.md'), agentReadme);
     for (final s in ['id-changed.json', 'relay-registered.json', 'device-names.json', '不要把 `local/` 拷到别的电脑']) {
       expect(read('$root/README.md'), contains(s));
@@ -218,9 +220,13 @@ void main() {
   test('existing texts are kept', () {
     put('$root/README.md', 'mine');
     put('$root/agent/README.md', 'mine too');
+    put('$root/.gitignore', 'files/\n');
+    put('$root/.git/HEAD', 'ref: refs/heads/main\n');
     prepareDataDir(root, legacy);
     expect(read('$root/README.md'), 'mine');
     expect(read('$root/agent/README.md'), 'mine too');
+    expect(read('$root/.gitignore'), 'files/\n');
+    expect(read('$root/.git/HEAD'), 'ref: refs/heads/main\n');
   });
 
   test('migrates by the table and copies only', () {
@@ -325,7 +331,6 @@ void main() {
   test('templates match the Rust copies word for word', () {
     expect(dataReadme, File('../rust/net/src/datadir/README.md').readAsStringSync());
     expect(agentReadme, File('../rust/net/src/datadir/agent-README.md').readAsStringSync());
-    expect(dataGitignore, File('../rust/net/src/datadir/gitignore').readAsStringSync());
     expect(dataReadme.split('\n').first, readmeMarker);
   });
 
