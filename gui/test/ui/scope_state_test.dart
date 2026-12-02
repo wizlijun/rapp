@@ -190,5 +190,43 @@ void main() {
     expect(st.scope, Scope.project(b.id));
     expect(st.currentKey, '111/t2');
     expect(st.previousProject, a.id);
+    expect(st.overview, isFalse);
+  });
+
+  test('switching project or scope lands on overview; opening an outside session or layout stays on stage', () async {
+    final (st, a, b) = await setup();
+    st.select('111/t1');
+    expect(st.overview, isFalse);
+
+    st.showPanel(PanelTab.projects);
+    st.switchProject(a.id);
+    expect((st.overview, st.panel, st.logs), (true, null, false));
+
+    st.select('111/t1');
+    expect(st.overview, isFalse);
+    st.openLogs();
+    st.switchProject(b.id);
+    expect((st.overview, st.panel, st.logs), (true, null, false));
+
+    st.select('111/t2');
+    expect(st.overview, isFalse);
+    st.backToPreviousProject();
+    expect((st.currentProject, st.overview), (a.id, true));
+
+    st.select('111/t1');
+    expect(st.overview, isFalse);
+    st.switchFreeZone();
+    expect((st.freeZone, st.overview), (true, true));
+
+    st.select('111/t3');
+    expect(st.overview, isFalse);
+    st.leaveProject();
+    expect((st.scope, st.overview), (const Scope.all(), true));
+
+    // Picking a session from 其他 takes its scope and goes to the stage, not overview.
+    st.switchProject(a.id);
+    expect(st.overview, isTrue);
+    st.openOutside('111/t2');
+    expect((st.scope, st.currentKey, st.overview), (Scope.project(b.id), '111/t2', false));
   });
 }

@@ -1525,12 +1525,21 @@ class MainState extends ChangeNotifier {
   }
 
   /// The stage comes to the front: 全景, 日志 and the side panel give way. Every pick that changes what the stage
-  /// shows (a session, a project, a layout) goes through here, or it lands behind 全景 and looks like it did nothing.
+  /// shows (a session, a layout) goes through here, or it lands behind 全景 and looks like it did nothing.
   /// No notify.
   void _showStage() {
     panel = null;
     overview = false;
     logs = false;
+  }
+
+  /// 全景 comes to the front: 日志 and the side panel give way, and any focused picture blurs.
+  /// No notify.
+  void _showOverview() {
+    panel = null;
+    overview = true;
+    logs = false;
+    _blur();
   }
 
   /// How many windows (tabs) [key]'s session has; 0 for an unknown or unstarted one.
@@ -6705,9 +6714,9 @@ class MainState extends ChangeNotifier {
     final to = scopeFor(tags, projects);
     if (to.kind == ScopeKind.project) {
       positions.of(to.projectId!).last = key;
-      switchProject(to.projectId!);
+      switchProject(to.projectId!, toOverview: false);
     } else {
-      switchFreeZone();
+      switchFreeZone(toOverview: false);
     }
   }
 
@@ -6858,8 +6867,8 @@ class MainState extends ChangeNotifier {
 
   /// 切到 project [id]: grouped by project, it stops on the session last used there (§6.1) and
   /// shows the cue (§6.2). P's last layout comes back (§4.5), or [layout] when one is picked with it (from 「其他」);
-  /// opens nothing else.
-  void switchProject(String id, {String? layout}) {
+  /// opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  void switchProject(String id, {String? layout, bool toOverview = true}) {
     final p = _project(id);
     if (p == null) return;
     final back = currentProject != id;
@@ -6871,7 +6880,11 @@ class MainState extends ChangeNotifier {
     // P's layout came back with the scope (§4.5) and keeps its focus; without one, where P was left.
     final inLayout = _layout.loaded != null;
     if (!inLayout) currentKey = resumeKey(p, pos.last, (k) => entryFor(k) != null);
-    _showStage();
+    if (layout != null || !toOverview) {
+      _showStage();
+    } else {
+      _showOverview();
+    }
     if (back) {
       final leftAt = pos.leftAt;
       var needs = 0, disconnected = 0;
@@ -6898,25 +6911,30 @@ class MainState extends ChangeNotifier {
     if (id != null) switchProject(id);
   }
 
-  /// 全部: back to no current project, every session.
+  /// 全部: back to no current project, every session, on 全景.
   void leaveProject() {
     if (currentProject == null && !freeZone) return;
     _leave();
     _setScope(null, false);
+    _showOverview();
     notifyListeners();
   }
 
   /// 自由区: the sessions in no project, grouped by project so they sit together; it stops on the
   /// current session if it is one of them, else the first. Its last layout comes back (§4.5), or [layout] when one
-  /// is picked with it; opens nothing else.
-  void switchFreeZone({String? layout}) {
+  /// is picked with it; opens nothing else. Lands on 全景 unless [layout] was picked or [toOverview] is false.
+  void switchFreeZone({String? layout, bool toOverview = true}) {
     if (freeZone) return;
     _leave();
     _setScope(null, true, layout: layout);
     grouping = Grouping.project;
     final keys = freeZoneKeys;
     if (_layout.loaded == null && !keys.contains(currentKey)) currentKey = keys.firstOrNull;
-    _showStage();
+    if (layout != null || !toOverview) {
+      _showStage();
+    } else {
+      _showOverview();
+    }
     notifyListeners();
   }
 
