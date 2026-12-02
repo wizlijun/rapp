@@ -2637,3 +2637,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] Linux 独立窗口跟着 scope 藏起/回来（`rapp_windows.cc`）没在 Linux 上编译和跑过，需要验证
 - [ ] 手机的项目过滤以后做（`scope.dart` 的纯函数可以共用）
 - 全景的剪贴板/传输摘要仍按全部计数（定了：不跟 scope）
+
+## Linux 0.15.111 版本跟随对齐与发布（2026-12-02）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.111`（`91d1b791`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.111](https://github.com/wizlijun/rapp/releases/tag/v0.15.111) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 12 项全平台资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.111`（`feat/project-scope` 全部/项目/自由区范围过滤、「其他 N」折叠、卡片「#」标签、随 scope 过滤布局、`gui/linux/runner/rapp_windows.cc` 新增 `set_detached_hidden` / `scope_hidden` 独立窗口藏起与恢复在 Linux GTK3 Release 构建 0 警告编译通过、`Ctrl+Alt+Shift+[` 返回上一个项目快捷键，以及 `feat/android-ios-align`）：更新 `scripts/package-linux.sh` `README-LINUX.txt` 说明；完成 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 5,333 项全量测试（`+5333 ~4` 零失败一次通过）。
+- [x] `v0.15.111`（源码 `08cd25e0`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp/2` 设备密码配对与轮换、`rapp-center` `state`/`prefs`/`devices`）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.111` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-02-linux-015111-parity.md`。
