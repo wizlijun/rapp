@@ -305,13 +305,6 @@ class TopBar extends StatelessWidget {
       canInsert: state.canInsert,
       onCopy: state.copyLocal,
       onAllClips: () => state.showPanel(PanelTab.resources),
-      addTargets: [
-        for (final p in state.projects)
-          if (!p.members.any((m) => m.key == cur.key)) (p.id, p.name),
-      ],
-      onAddToProject: (id) => state.addMember(id, MainState.appRefOf(cur)),
-      canSaveProject: state.canSaveOpenAsProject,
-      onSaveProject: state.saveOpenAsProject,
       peekCells: peekCells(state, cur.key),
       onPlaceInCell: (n) => placePeek(state, cur.key, n),
       onBackToLayout: state.endPeek,

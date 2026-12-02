@@ -606,4 +606,11 @@ void main() {
       expect(find.text('远程剪贴板'), findsNothing);
     });
   });
+
+  testWidgets('no 加入项目 or 存成项目: projects are ticked on the card (scope spec §5.1)', (tester) async {
+    await open(tester);
+    expect(find.byKey(const Key('add-to-project')), findsNothing);
+    expect(find.byKey(const Key('add-save-project')), findsNothing);
+    expect(find.text('加入项目'), findsNothing);
+  });
 }

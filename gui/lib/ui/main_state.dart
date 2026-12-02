@@ -2036,11 +2036,48 @@ class MainState extends ChangeNotifier {
   List<SessionEntry> get outsideEntries =>
       scope.filters ? [for (final e in listed) if (!_sessionInScope(e.key)) e] : const [];
 
-  bool _sessionInScope(String key) => inScope(scope, tagsOfSession(key), projects);
+  /// [key]'s session is in the [scope], or was when its card's tick list opened ([holdInScope]).
+  bool _sessionInScope(String key) => _placed(key, () => inScope(scope, tagsOfSession(key), projects));
 
-  /// Splits session-keyed [items] by the [scope], keeping order; in 全部 all are inside.
-  ({List<T> inside, List<T> outside}) splitByScope<T>(Iterable<T> items, String Function(T) keyOf) =>
-      splitScope(items, scope, projects, (x) => tagsOfSession(keyOf(x)));
+  /// Splits session-keyed [items] by the [scope], keeping order; in 全部 all are inside. A held card
+  /// ([holdInScope]) stays on the side it was on.
+  ({List<T> inside, List<T> outside}) splitByScope<T>(Iterable<T> items, String Function(T) keyOf) {
+    final inside = <T>[], outside = <T>[];
+    for (final x in items) {
+      (_sessionInScope(keyOf(x)) ? inside : outside).add(x);
+    }
+    return (inside: inside, outside: outside);
+  }
+
+  /// Cards whose tick list is open (scope spec §5.1: a card moves only once the list closes): card id (a session's
+  /// key, or `layout:<id>`) to the side it was on, and the [scopeEpoch] then. Another scope ends the hold.
+  final _holds = <String, ({int epoch, bool inside})>{};
+
+  /// [cardId]'s side of the split: the held one while held in this scope, else [rule].
+  bool _placed(String cardId, bool Function() rule) {
+    final h = _holds[cardId];
+    return h != null && h.epoch == _scopeEpoch ? h.inside : rule();
+  }
+
+  /// Keeps card [cardId] (a session's key, or `layout:<id>`) on the side of every scope split it is on now, until
+  /// [releaseHold]: its tick list is open, and ticks must not move it under the list.
+  void holdInScope(String cardId) {
+    final bool inside;
+    if (cardId.startsWith('layout:')) {
+      final id = cardId.substring('layout:'.length);
+      final l = layoutsInOrder.where((l) => l.id == id).firstOrNull;
+      inside = l == null || inScope(scope, l.projects, projects);
+    } else {
+      inside = inScope(scope, tagsOfSession(cardId), projects);
+    }
+    _holds[cardId] = (epoch: _scopeEpoch, inside: inside);
+  }
+
+  /// The card's tick list closed: it goes where its tags put it now.
+  void releaseHold(String cardId) {
+    if (_holds.remove(cardId) == null) return;
+    if (!_disposed) notifyListeners();
+  }
 
   /// The open sessions, then [standbyEntries]: what the overview's columns and the top bar's list show.
   List<SessionEntry> get listed => [..._entries, ...standbyEntries];
@@ -5732,6 +5769,51 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
+  /// The 「#」 tick list on a session card: [key]'s session ([app]) joins project [projectId] ([on]) or leaves it.
+  void tagSession(String key, AppRef app, String projectId, bool on) =>
+      on ? addMember(projectId, app) : removeMember(projectId, key);
+
+  /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
+  /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
+  String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId}) {
+    final p = createProject(name);
+    if (p == null) return null;
+    if (layoutId != null) {
+      tagLayout(layoutId, p.id, true);
+    } else if (sessionKey != null && app != null) {
+      tagSession(sessionKey, app, p.id, true);
+    }
+    return p.id;
+  }
+
+  /// The line at the foot of the stage (「<名字> 已移出 <项目> · 撤销」), for [undoFor]; null when none shows. Its
+  /// [undo] clears it.
+  ({String text, VoidCallback undo})? get toast => _toast;
+  ({String text, VoidCallback undo})? _toast;
+  Timer? _toastTimer;
+
+  /// Shows [text] with 撤销 doing [undo], in place of any toast before it.
+  void showToast(String text, VoidCallback undo) {
+    _toastTimer?.cancel();
+    _toastTimer = Timer(undoFor, _clearToast);
+    _toast = (
+      text: text,
+      undo: () {
+        _clearToast();
+        undo();
+      },
+    );
+    notifyListeners();
+  }
+
+  void _clearToast() {
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    if (_toast == null) return;
+    _toast = null;
+    if (!_disposed) notifyListeners();
+  }
+
   /// False when the project already has this app on this device.
   bool addMember(String projectId, AppRef app) {
     final p = _project(projectId);
@@ -5917,6 +5999,8 @@ class MainState extends ChangeNotifier {
   String newLayout(LayoutPreset p) {
     final k = currentKey;
     final id = _layout.create(p, first: k == null ? null : _cellRef(k));
+    // Made in project P: it is P's (scope spec §7, what is made takes the project it was made in).
+    if (currentProject case final project?) tagLayout(id, project, true);
     loadLayout(id);
     if (k != null) _attachForCell(k);
     return id;
@@ -5925,11 +6009,26 @@ class MainState extends ChangeNotifier {
   /// The layouts in the user's order (§6.10); any the order misses go last.
   List<Layout> get layoutsInOrder => _layout.ordered;
 
-  /// [layoutsInOrder] tagged into the [scope] (scope spec §3.2: a layout's tags are its [Layout.projects]).
-  List<Layout> get scopedLayouts => [for (final l in layoutsInOrder) if (inScope(scope, l.projects, projects)) l];
+  /// [layoutsInOrder] tagged into the [scope] (scope spec §3.2: a layout's tags are its [Layout.projects]); a held
+  /// one ([holdInScope]) stays where it was.
+  List<Layout> get scopedLayouts => [for (final l in layoutsInOrder) if (_layoutInScope(l)) l];
 
   /// [layoutsInOrder] outside the [scope]: what 「其他」 holds with the sessions. Empty in 全部.
-  List<Layout> get outsideLayouts => [for (final l in layoutsInOrder) if (!inScope(scope, l.projects, projects)) l];
+  List<Layout> get outsideLayouts => [for (final l in layoutsInOrder) if (!_layoutInScope(l)) l];
+
+  bool _layoutInScope(Layout l) => _placed('layout:${l.id}', () => inScope(scope, l.projects, projects));
+
+  /// Tags layout [layoutId] with project [projectId] ([on]) or takes the tag off: its [Layout.projects], saved and
+  /// synced with its label. Nothing for a layout or (to add) a project that is not there.
+  void tagLayout(String layoutId, String projectId, bool on) {
+    final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
+    if (l == null) return;
+    final has = l.projects.contains(projectId);
+    if (on == has || (on && _project(projectId) == null)) return;
+    final next = on ? [...l.projects, projectId] : [for (final p in l.projects) if (p != projectId) p];
+    if (!_layout.setProjects(layoutId, next)) return;
+    notifyListeners();
+  }
 
   /// Layout [id] from 「其他」: the scope goes to its first project (none: 自由区), then it loads.
   void openLayoutOutside(String id) {
@@ -6677,6 +6776,7 @@ class MainState extends ChangeNotifier {
     _desktopTimer?.cancel();
     _cueTimer?.cancel();
     _undoTimer?.cancel();
+    _toastTimer?.cancel();
     _flushPositions();
     unawaited(_layout.close());
     for (final t in _unlockBusy.values) {

@@ -1177,44 +1177,16 @@ void main() {
       return session.evaluate().isNotEmpty ? session : find.byKey(const Key('traffic'));
     }
 
-    testWidgets('加入项目 lists projects that do not have the session yet and adds on tap', (tester) async {
-      final has = es.createProject('写周报')!;
-      es.addMember(has.id, const AppRef('111', 'Safari', 'Safari'));
-      final lacks = es.createProject('发版')!;
+    testWidgets('the stream menu has no 加入项目 or 存成项目, with projects or without', (tester) async {
+      es.createProject('写周报');
       await tester.pumpWidget(wrap(ebar()));
       await openApp(tester, 'Safari');
       await tester.tap(sessionMenu());
       await tester.pump();
-      await tester.ensureVisible(find.byKey(const Key('add-to-project')));
-      await tester.tap(find.byKey(const Key('add-to-project')));
-      await tester.pump();
-      expect(find.byKey(Key('add-to-${has.id}')), findsNothing);
-      expect(find.byKey(const Key('add-save-project')), findsOneWidget);
-      await tester.tap(find.byKey(Key('add-to-${lacks.id}')));
-      await tester.pump();
-      expect(es.projects.firstWhere((p) => p.id == lacks.id).members.single.key, '111/Safari');
-      expect(es.projects.firstWhere((p) => p.id == lacks.id).members.single.task, '');
-      expect(es.corner, isNull);
-    });
-
-    testWidgets('加入项目 with no projects offers only 存成项目, which names the project inline', (tester) async {
-      await tester.pumpWidget(wrap(ebar()));
-      await openApp(tester, 'Safari');
-      await tester.tap(sessionMenu());
-      await tester.pump();
-      await tester.ensureVisible(find.byKey(const Key('add-to-project')));
-      await tester.tap(find.byKey(const Key('add-to-project')));
-      await tester.pump();
-      expect(find.byWidgetPredicate((w) => w.key is ValueKey && (w.key as ValueKey).value.toString().startsWith('add-to-') && w.key != const Key('add-to-project')), findsNothing);
-      await tester.tap(find.byKey(const Key('add-save-project')));
-      await tester.pump();
-      await tester.enterText(find.byKey(const Key('save-project-name')), '写周报');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(es.projects.single.name, '写周报');
-      expect(es.projects.single.members.single.key, '111/Safari');
-      expect(es.currentProject, es.projects.single.id);
-      expect(es.corner, isNull);
+      expect(find.byKey(const Key('add-to-project')), findsNothing);
+      expect(find.byKey(const Key('add-save-project')), findsNothing);
+      expect(find.text('加入项目'), findsNothing);
+      expect(find.text('存成项目'), findsNothing);
     });
 
     testWidgets('opening needs closes the stream menu', (tester) async {

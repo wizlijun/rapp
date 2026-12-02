@@ -37,6 +37,7 @@ import '../phone/form.dart' show FormChoice;
 import 'main_state.dart';
 import 'scope_keys.dart';
 import 'overview.dart';
+import 'project_tags.dart' show ScopeToast;
 import 'side_panel.dart';
 import 'stage.dart';
 import 'shares_section.dart';
@@ -490,6 +491,13 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
                             ),
                           ),
                         // On top of everything on the stage (the side panel too: a shell opens from there).
+                        // 「<名字> 已移出 <项目> · 撤销」 (scope spec §5.1).
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 16,
+                          child: Center(child: ScopeToast(state: state)),
+                        ),
                         Positioned.fill(key: const Key('wait-card-layer'), child: WaitCard(waits: state.waits)),
                       ]);
                     },

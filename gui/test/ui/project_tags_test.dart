@@ -1,0 +1,382 @@
+// The 「#」 on every card (scope spec §5.1): a tick list of the projects, ticks at once, 新项目…, the undo toast
+// when the current project comes off, the same list on a right-click; and the MainState calls under it.
+import 'dart:io';
+
+import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart';
+import 'package:rapp/layout/layout_card.dart';
+import 'package:rapp/layout/layout_model.dart';
+import 'package:rapp/paths.dart';
+import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/project_tags.dart';
+import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/sessions_tab.dart';
+import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/ui/workspace_store.dart';
+
+import '../fakes.dart';
+import 'helpers.dart';
+
+void main() {
+  late FakeTransport t;
+  late MainState s;
+  late Directory tmp;
+
+  Future<void> flush() => Future<void>.delayed(Duration.zero);
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('project_tags_test'));
+  tearDown(() {
+    s.dispose();
+    tmp.deleteSync(recursive: true);
+  });
+
+  /// t1, t2, t3, claude open on mini (111), its label table come (so the label items show). In 全部.
+  Future<void> boot() async {
+    t = FakeTransport();
+    final hub = HubClient(t);
+    t.emit({
+      'event': 'hosts',
+      'hosts': [
+        {'id': '111', 'name': 'mini'},
+      ],
+    });
+    await flush();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs());
+    for (final (i, b) in ['t1', 't2', 't3', 'claude'].indexed) {
+      t.emit({'event': 'opened', 'sid': i + 1, 'id': '111', 'app': b, 'path': 'lan'});
+    }
+    t.emit({'event': 'labels', 'id': '111', 'rev': 1, 'labels': <String, Object?>{}});
+    await flush();
+  }
+
+  Project project(String name, List<String> bundles) {
+    final p = s.createProject(name)!;
+    for (final b in bundles) {
+      s.addMember(p.id, AppRef('111', b, b));
+    }
+    return p;
+  }
+
+  /// [boot], then with [projects] A: t1, claude and B: t2, claude; the 会话 tab with the toast under it.
+  Future<(Project?, Project?)> scoped(WidgetTester tester, {bool projects = true}) async {
+    await tester.runAsync(boot);
+    final a = projects ? project('A', ['t1', 'claude']) : null;
+    final b = projects ? project('B', ['t2', 'claude']) : null;
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 360,
+      height: 700,
+      child: Column(children: [
+        Expanded(child: SessionsTab(state: s)),
+        ScopeToast(state: s),
+      ]),
+    )));
+    await tester.pump();
+    return (a, b);
+  }
+
+  /// Lets the position saves, the cue and the toast run out before the test ends.
+  Future<void> done(WidgetTester tester) => tester.pump(const Duration(seconds: 10));
+
+  Finder mark(String prefix, String app) => find.byKey(Key('tag-$prefix-111/$app'));
+  Finder card(String prefix, String app) => find.byKey(Key('$prefix-111/$app'));
+  Finder row(Project p) => find.byKey(Key('tag-row-${p.id}'));
+  Finder tick(Project p) => find.byKey(Key('tag-on-${p.id}'));
+
+  group('the mark', () {
+    testWidgets('Claude says #2, t3 a # in the line colour; with no project there is none', (tester) async {
+      final (a!, b!) = await scoped(tester);
+      expect(find.descendant(of: mark('session', 'claude'), matching: find.text('#2')), findsOneWidget);
+      expect(find.descendant(of: mark('session', 't1'), matching: find.text('#')), findsOneWidget);
+      final hash = find.descendant(of: mark('session', 't3'), matching: find.text('#'));
+      expect(hash, findsOneWidget);
+      final tk = RappTokens.of(tester.element(hash));
+      expect(tester.widget<Text>(hash).style?.color, tk.line);
+      expect(tester.widget<Text>(find.descendant(of: mark('session', 't1'), matching: find.text('#'))).style?.color,
+          isNot(tk.line));
+      expect(tester.getSize(mark('session', 't3')), const Size(44, 44));
+      s.deleteProject(a.id);
+      s.deleteProject(b.id);
+      await tester.pump();
+      expect(mark('session', 't3'), findsNothing);
+      expect(mark('session', 'claude'), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('a tap lists the projects in order, ticks at once and stays open; Esc closes it', (tester) async {
+      final (a!, b!) = await scoped(tester);
+      await tester.tap(mark('session', 't3'));
+      await tester.pump();
+      expect(row(a), findsOneWidget);
+      expect(row(b), findsOneWidget);
+      expect(tester.getTopLeft(row(a)).dy, lessThan(tester.getTopLeft(row(b)).dy));
+      expect(tick(a), findsNothing);
+      expect(tick(b), findsNothing);
+      expect(tester.getSize(row(a)).height, 44);
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOf('111/t3').map((p) => p.id), [a.id]);
+      expect(row(a), findsOneWidget, reason: 'the list stays open');
+      expect(tick(a), findsOneWidget);
+      // and again: off
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOf('111/t3'), isEmpty);
+      expect(tick(a), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(row(a), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('a tap outside closes it', (tester) async {
+      final (a!, _) = await scoped(tester);
+      await tester.tap(mark('session', 't3'));
+      await tester.pump();
+      expect(row(a), findsOneWidget);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pump();
+      expect(row(a), findsNothing);
+      await done(tester);
+    });
+  });
+
+  group('in a project', () {
+    testWidgets('ticking A on t3 from 其他 brings it into A once the list closes', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      await tester.tap(mark('other', 't3'));
+      await tester.pump();
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(card('other', 't3'), findsOneWidget, reason: 'it stays where it is while the list is open');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(card('session', 't3'), findsOneWidget);
+      expect(card('other', 't3'), findsNothing);
+      expect(find.byKey(const Key('toast')), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('unticking A on t1 in A: it stays while open, then goes to 其他 with an undo', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      s.select('111/t1');
+      await tester.pump();
+      final title = s.entryFor('111/t1')!.title;
+      await tester.tap(mark('session', 't1'));
+      await tester.pump();
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.projectsOf('111/t1'), isEmpty);
+      expect(card('session', 't1'), findsOneWidget, reason: 'it moves only once the list closes');
+      expect(find.byKey(const Key('toast')), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(card('session', 't1'), findsNothing);
+      expect(find.text('其他 3'), findsOneWidget);
+      // The session on the stage stays, and so does the scope.
+      expect(s.scope, Scope.project(a.id));
+      expect(s.currentKey, '111/t1');
+      final toast = find.byKey(const Key('toast'));
+      expect(toast, findsOneWidget);
+      expect(find.descendant(of: toast, matching: find.text('$title 已移出 A · ')), findsOneWidget);
+      expect(s.toast!.text, '$title 已移出 A');
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      expect(s.projectsOf('111/t1').map((p) => p.id), [a.id]);
+      expect(card('session', 't1'), findsOneWidget);
+      expect(find.byKey(const Key('toast')), findsNothing);
+      await done(tester);
+    });
+
+    testWidgets('新项目… makes a project, ticks it, and the scope stays', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('other-fold')));
+      await tester.pump();
+      await tester.tap(mark('other', 't3'));
+      await tester.pump();
+      expect(find.text('新项目…'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tag-new')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const Key('tag-new-name')), 'C');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      final c = s.projects.singleWhere((p) => p.name == 'C');
+      expect(s.projectsOf('111/t3').map((p) => p.id), [c.id]);
+      expect(s.scope, Scope.project(a.id));
+      expect(tick(c), findsOneWidget, reason: 'the list stays, the new one ticked');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await done(tester);
+    });
+  });
+
+  group('right-click', () {
+    testWidgets('with projects: the tick list, then the label items', (tester) async {
+      final (a!, _) = await scoped(tester);
+      await tester.tap(card('session', 't3'), buttons: kSecondaryButton);
+      await tester.pump();
+      expect(row(a), findsOneWidget);
+      expect(find.byKey(const Key('label-edit')), findsOneWidget);
+      expect(find.text('改标题和备注…'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('label-edit')));
+      await tester.pumpAndSettle();
+      expect(row(a), findsNothing);
+      expect(find.textContaining('留空用默认'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('label-cancel')));
+      await tester.pumpAndSettle();
+      await done(tester);
+    });
+
+    testWidgets('with no project: the label menu as before', (tester) async {
+      await scoped(tester, projects: false);
+      await tester.tap(card('session', 't3'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('label-edit')), findsOneWidget);
+      expect(find.byKey(const Key('tag-new')), findsNothing);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      await done(tester);
+    });
+  });
+
+  group('layouts', () {
+    testWidgets('ticking B on a layout card puts B in its projects, saved', (tester) async {
+      await tester.runAsync(boot);
+      project('A', ['t1']);
+      final b = project('B', ['t2']);
+      final id = s.newLayout(LayoutPreset.leftRight);
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 360,
+        child: ListenableBuilder(
+          listenable: s,
+          builder: (context, _) => LayoutCard(state: s, layout: s.layoutsInOrder.single, index: 0),
+        ),
+      )));
+      final m = find.byKey(Key('tag-layout-$id'));
+      expect(find.descendant(of: m, matching: find.text('#')), findsOneWidget);
+      await tester.tap(m);
+      await tester.pump();
+      await tester.tap(row(b));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [b.id]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.runAsync(s.flushLayout);
+      final s2 = MainState(hub: HubClient(FakeTransport()), data: DataDir(tmp.path), prefs: UiPrefs());
+      addTearDown(s2.dispose);
+      expect(s2.layoutsInOrder.single.projects, [b.id]);
+      await done(tester);
+    });
+
+    test('a layout made in project A is tagged A; in 全部 or 自由区 none', () async {
+      await boot();
+      final a = project('A', ['t1']);
+      final inAll = s.newLayout(LayoutPreset.one);
+      expect(s.layoutsInOrder.firstWhere((l) => l.id == inAll).projects, isEmpty);
+      s.switchProject(a.id);
+      final inA = s.newLayout(LayoutPreset.one);
+      expect(s.layoutsInOrder.firstWhere((l) => l.id == inA).projects, [a.id]);
+      expect(s.scopedLayouts.map((l) => l.id), contains(inA));
+      s.switchFreeZone();
+      final inFree = s.newLayout(LayoutPreset.one);
+      expect(s.layoutsInOrder.firstWhere((l) => l.id == inFree).projects, isEmpty);
+      await s.flushLayout();
+    });
+  });
+
+  group('MainState', () {
+    test('tagSession adds and removes membership', () async {
+      await boot();
+      final a = project('A', []);
+      s.tagSession('111/t3', const AppRef('111', 't3', 't3'), a.id, true);
+      expect(s.tagsOfSession('111/t3'), [a.id]);
+      s.tagSession('111/t3', const AppRef('111', 't3', 't3'), a.id, false);
+      expect(s.tagsOfSession('111/t3'), isEmpty);
+    });
+
+    test('tagLayout adds once and removes; an unknown project or layout changes nothing', () async {
+      await boot();
+      final a = project('A', []);
+      final id = s.newLayout(LayoutPreset.one);
+      s.tagLayout(id, a.id, true);
+      s.tagLayout(id, a.id, true);
+      expect(s.layoutsInOrder.single.projects, [a.id]);
+      s.tagLayout(id, 'nope', true);
+      s.tagLayout('nope', a.id, true);
+      expect(s.layoutsInOrder.single.projects, [a.id]);
+      s.tagLayout(id, a.id, false);
+      expect(s.layoutsInOrder.single.projects, isEmpty);
+      await s.flushLayout();
+    });
+
+    test('createAndTag makes the project and tags the card, no scope change; an empty name does nothing', () async {
+      await boot();
+      final a = project('A', ['t1']);
+      s.switchProject(a.id);
+      expect(s.createAndTag('  ', sessionKey: '111/t3', app: const AppRef('111', 't3', 't3')), isNull);
+      expect(s.projects, hasLength(1));
+      final c = s.createAndTag('C', sessionKey: '111/t3', app: const AppRef('111', 't3', 't3'))!;
+      expect(s.tagsOfSession('111/t3'), [c]);
+      final id = s.newLayout(LayoutPreset.one);
+      final d = s.createAndTag('D', layoutId: id)!;
+      expect(s.layoutsInOrder.single.projects, [a.id, d]);
+      expect(s.scope, Scope.project(a.id));
+      await s.flushLayout();
+    });
+
+    test('a held card stays where it was in every split until it is released', () async {
+      await boot();
+      final a = project('A', ['t1']);
+      s.switchProject(a.id);
+      s.holdInScope('111/t1');
+      s.holdInScope('111/t3');
+      s.tagSession('111/t1', const AppRef('111', 't1', 't1'), a.id, false);
+      s.tagSession('111/t3', const AppRef('111', 't3', 't3'), a.id, true);
+      List<String> inside() => [for (final g in s.groups) for (final e in g.entries) e.key];
+      List<String> outside() => [for (final e in s.outsideEntries) e.key];
+      expect(inside(), contains('111/t1'));
+      expect(inside(), isNot(contains('111/t3')));
+      expect(outside(), contains('111/t3'));
+      expect([for (final e in s.splitByScope(s.listed, (e) => e.key).inside) e.key], contains('111/t1'));
+      s.releaseHold('111/t1');
+      s.releaseHold('111/t3');
+      expect(outside(), contains('111/t1'));
+      expect(inside(), contains('111/t3'));
+
+      final id = s.newLayout(LayoutPreset.one);
+      expect(s.scopedLayouts.map((l) => l.id), [id]);
+      s.holdInScope('layout:$id');
+      s.tagLayout(id, a.id, false);
+      expect(s.scopedLayouts.map((l) => l.id), [id]);
+      expect(s.outsideLayouts, isEmpty);
+      s.releaseHold('layout:$id');
+      expect(s.outsideLayouts.map((l) => l.id), [id]);
+      await s.flushLayout();
+    });
+
+    testWidgets('the toast goes after 5 seconds; undo runs once and clears it', (tester) async {
+      await tester.runAsync(boot);
+      var undone = 0;
+      s.showToast('t1 已移出 A', () => undone++);
+      expect(s.toast!.text, 't1 已移出 A');
+      await tester.pump(const Duration(seconds: 4));
+      expect(s.toast, isNotNull);
+      await tester.pump(const Duration(seconds: 2));
+      expect(s.toast, isNull);
+      s.showToast('t1 已移出 A', () => undone++);
+      s.toast!.undo();
+      expect(undone, 1);
+      expect(s.toast, isNull);
+    });
+  });
+}
