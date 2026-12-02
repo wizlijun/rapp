@@ -23,6 +23,8 @@ chmod +x "$T/cargo"
 
 bad_usage() { CARGO=$T/cargo bash scripts/build-android.sh bogus >/dev/null 2>&1; [ $? = 2 ]; }
 check "unknown mode is exit 2" bad_usage
+bad_speech() { RAPP_SPEECH=bogus CARGO=$T/cargo bash scripts/build-android.sh debug >/dev/null 2>&1; [ $? = 2 ]; }
+check "unknown RAPP_SPEECH is exit 2" bad_speech
 half_override() { CARGO=$T/cargo bash scripts/build-android.sh debug --build-name 0.0.1 >/dev/null 2>&1; [ $? = 2 ]; }
 check "--build-name without --build-number is exit 2" half_override
 no_key() {

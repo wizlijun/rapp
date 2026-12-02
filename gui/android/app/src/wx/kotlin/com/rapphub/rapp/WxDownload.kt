@@ -3,6 +3,7 @@
 package com.rapphub.rapp
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.util.Log
 import android.os.SystemClock
 import java.io.File
@@ -55,6 +56,10 @@ object WxDownload {
     }
 
     private fun install(app: Context, progress: (Long) -> Unit, unpacking: () -> Unit) {
+        val cm = app.getSystemService(ConnectivityManager::class.java)
+        if (cm != null && cm.isActiveNetworkMetered) {
+            throw Failed("wifi", "metered network")
+        }
         val (url, sizeText, md5) = WxNative.info().split("\n")
         val size = sizeText.trim().toLong()
         Log.i("rapp", "voice wx: downloading $size bytes")

@@ -8,16 +8,16 @@ void main() {
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('the official build keeps the system recognizer wording and wait', () {
-    final v = androidVoiceInput();
+  test('the system-only build keeps the system recognizer wording and wait', () {
+    final v = androidVoiceInput(wx: false);
     addTearDown(v.dispose);
     expect(v.languageHint, androidVoiceLanguageHint);
     expect(v.finalWait, const Duration(seconds: 2));
     expect(v.unavailableText, androidVoiceUnavailable);
   });
 
-  test('the wx build says it is the offline model and waits 5.1 s for the final', () {
-    final v = androidVoiceInput(wx: true);
+  test('the official default build carries wx auto-fallback wording and waits 5.1 s for the final', () {
+    final v = androidVoiceInput();
     addTearDown(v.dispose);
     expect(v.languageHint, androidWxLanguageHint);
     expect(v.finalWait, const Duration(milliseconds: 5100));
@@ -39,7 +39,7 @@ void main() {
     expect(v.languageHint, androidWxLanguageHint);
   });
 
-  test('the switch is off without --dart-define=RAPP_SPEECH=wx', () {
-    expect(androidSpeechWx, isFalse);
+  test('the wx auto-engine switch defaults to on unless --dart-define=RAPP_SPEECH=system', () {
+    expect(androidSpeechWx, isTrue);
   });
 }
