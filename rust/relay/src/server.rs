@@ -1029,7 +1029,9 @@ impl Shared {
         if !stale && !self.enroll_open.load(Ordering::Acquire) {
             return (None, Err("closed".into()));
         }
-        if !self.registry.has_any_join() {
+        // With no key left at all (the only user was just reset), a stale device still hears that
+        // its key changed, not that the relay has none.
+        if !stale && !self.registry.has_any_join() {
             return (None, Err("no key".into()));
         }
         let source = source_key(peer.from.ip()).to_string();

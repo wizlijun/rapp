@@ -197,6 +197,25 @@ async fn reset_cuts_off_one_user_and_the_new_key_brings_the_device_back_with_its
 }
 
 #[tokio::test]
+async fn the_only_user_reset_still_tells_its_old_devices_key_changed() {
+    // No key left on the relay at all: a stale device still hears "key changed", a new one "no key".
+    let r = start_relay_without_key(|_| {}).await;
+    let a = new_tenant();
+    let ka = new_user(&r, &a).await;
+    let ida = Identity::generate().unwrap();
+    let da = FakeDevice::dial_as(&r, same_identity(&ida)).await.unwrap();
+    assert_eq!(da.enroll(&ka).await["ok"], true);
+    let (id, seal) = new_activation();
+    let v = admin(&r, json!({"cmd": "tenant_reset", "tenant": a, "id": id, "seal": seal})).await;
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(closed_with(&da).await, Some(4));
+    let d = FakeDevice::dial_as(&r, same_identity(&ida)).await.unwrap();
+    assert_eq!(d.enroll(&ka).await, json!({"ok": false, "error": "key changed"}));
+    let other = FakeDevice::dial(&r).await;
+    assert_eq!(other.enroll(&ka).await, json!({"ok": false, "error": "no key"}));
+}
+
+#[tokio::test]
 async fn remove_revokes_frees_ids_and_keeps_the_directory_aside() {
     let r = start_relay_without_key(|_| {}).await;
     let (a, b) = (new_tenant(), new_tenant());

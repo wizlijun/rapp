@@ -28,6 +28,8 @@
 | I14 | M1b "只改 `rust/relay/`"（§15），但 TLS 配置在 `rapp-wire` | 在 `rapp-wire::tls` 加 `ALPN_RELAY_TCP`、`tcp_server`、`tcp_client`、`fp_of_certs` 四个公开项，只加不改；设备那一侧以后直接用 |
 | I15 | 审计、日志里的 `via`（§8.9.4）会不会进回复 | 只进审计和运行日志，设备收到的回复一个字不变（U22；`tests/tcp.rs` 的 L2 对照会抓到） |
 | I16 | `max_devices_per_tenant`（64）对 `default` 用户算不算 | 算。升级前已入网的设备不受影响（上限只在新入网时查）；一个 key 下超过 64 台的老 relay 要把这个数调大（README 写明） |
+| I18 | §10.1 写 Python 3.10+ | 写成 3.9 也能跑（macOS 自带的是 3.9），只用标准库；不用 3.10 的语法 |
+| I19 | 激活信的发信失败、删副本失败、重发的确认文字（§7.3–§7.6、§12.3） | 按规格的意思写在 CLI 里，测试钉住两封信的正文（§12.1 逐字） |
 | I17 | 激活入口回完一行就关连接，客户端多发的字节会让 TCP 发 RST，回复可能丢 | 回复后先关写、再读掉对方剩下的（最多 4 KiB、最多 1 秒）再关 |
 
 ## M0 验证
@@ -60,7 +62,9 @@
 
 ## M2 CLI（`tools/rapprelay-admin/`）
 
-单文件 Python 3.10+、只用标准库：`setup`、`add`、`reset`、`hash`、`gmail login/logout`；ssh 传参不拼 shell；Gmail 回环 + PKCE；发信后永久删除；README；测试用假 Gmail、本机 relay（`RAPPRELAY_ADMIN_TRANSPORT` 指向本机 `rapp-relay api`）
+单文件 Python 3.9+（I18）、只用标准库：`setup`、`add`、`reset`、`hash`、`gmail login/logout`；ssh 传参不拼 shell；Gmail 回环 + PKCE；发信后永久删除；README；测试用假 Gmail、本机 relay（`config.json` 的 `relay.command` 或环境变量 `RAPPRELAY_ADMIN_RELAY_COMMAND` 指向本机 `rapp-relay --data … api`；`RAPPRELAY_ADMIN_HOME` 换配置目录）、node 跑 `activate-crypto.mjs` 模拟激活、`probe --id` 当设备
+
+- [x] 完成：`python3 -m unittest discover -s tools/rapprelay-admin` 19 个测试过。端到端测出一个 relay 的问题：唯一的用户被重置后 relay 上一个 key 都没有，旧设备拿旧 key 回 `no key` 而不是 `key changed`（§8.2 表）。已修（`try_enroll` 对 stale 设备跳过"没有 key"的判断），补了 `tenants.rs` `the_only_user_reset_still_tells_its_old_devices_key_changed`
 
 ## M3 激活页（`website/`）
 
