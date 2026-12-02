@@ -414,6 +414,17 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 assert len(local_load['disks']) >= 1, local_load
                 picked = json.loads(cli('load', 'pick', '--json'))
                 assert picked['ok'] is True and picked['id'] == status['id'], picked
+                comps = json.loads(cli('components', '--json'))
+                assert comps['ok'] is True, comps
+                comp_ids = {c['id']: c for c in comps['components']}
+                assert 'load' in comp_ids and comp_ids['load']['on'] is True, comps
+                assert 'ai_usage' in comp_ids and comp_ids['ai_usage']['on'] is False, comps
+                comp_on = json.loads(cli('components', 'on', 'ai_usage', '--json'))
+                assert comp_on['ok'] is True and comp_on['component']['id'] == 'ai_usage' and comp_on['component']['on'] is True, comp_on
+                tokens_res = json.loads(cli('tokens', '--json'))
+                assert tokens_res['ok'] is True, tokens_res
+                comp_off = json.loads(cli('components', 'off', 'ai_usage', '--json'))
+                assert comp_off['ok'] is True and comp_off['component']['id'] == 'ai_usage' and comp_off['component']['on'] is False, comp_off
                 svc_log = (root / 'logs' / 'service.log').read_text()
                 assert 'Linux 后端' not in svc_log and '仅存本机加密表' not in svc_log, svc_log
                 assert 'linux-snap' not in svc_log and snap_key not in svc_log and str(root) not in svc_log, svc_log

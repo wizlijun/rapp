@@ -181,13 +181,17 @@ automatic collision rotation, runtime device rename synced through
 `rapp-center` `/devices/v1/…` (and `devices.json`), project-scope filtering
 (全部 / 项目 / 自由区, 「其他 N」 folding, `#` project tags on cards,
 scope-following layouts, detached-window hide/restore via `set_detached_hidden`,
-and `Ctrl+Alt+Shift+[` back-to-previous-project shortcut), and remote macOS
-Ghostty / Terminal consent hints share the macOS 0.15.111 layout and rules.
+and `Ctrl+Alt+Shift+[` back-to-previous-project shortcut), service components
+(`load` and opt-in `ai_usage` AI 用量 under 余力 / 组件 with `rapp components`,
+`rapp tokens`, and `rapp statusline`), hold-to-talk readiness / mid-word release
+tail, relay-backed center auto-discovery & guest access, session-list standby
+peek, and remote macOS Ghostty / Terminal consent hints share the macOS 0.15.115
+layout and rules.
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.111); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.115); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -220,8 +224,10 @@ They run in separate transient user services and survive a rapp-service restart.
 Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp pipe`, `rapp term restore`
 (`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off`, with
 `rapp state` kept as an alias), `rapp load` (`pick` / `--top` / `--json`),
-`rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json`), or `rapp update`
-(`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
+`rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
+(`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
+(`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json`),
+or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.
 No arguments opens the GUI; `./rapp-gui` opens it explicitly.
