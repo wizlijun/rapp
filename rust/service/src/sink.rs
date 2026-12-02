@@ -13,7 +13,7 @@ use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -38,6 +38,9 @@ pub enum Dest {
 struct Saved {
     id: String,
     port: u16,
+    /// Learned from the relay's list (`from_relay`): dropped when that list no longer has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    relay: bool,
 }
 
 #[derive(Default)]
@@ -46,6 +49,8 @@ struct Inner {
     local: Option<u16>,
     /// Other devices' sinks, by device ID.
     remote: BTreeMap<String, u16>,
+    /// Those of `remote` the relay's list told of (`from_relay`).
+    relayed: BTreeSet<String>,
     /// Notices that changed the table, not yet seen by the tell loop: (from host, id, port, on).
     heard: Vec<Heard>,
 }
@@ -80,15 +85,17 @@ impl Sinks {
 
     fn load_with(home: &Path, readonly: bool) -> (Sinks, Option<String>) {
         let path = home.join(FILE);
-        let (remote, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
+        let (saved, why) = match if readonly { rapp_net::config::read_nofollow(&path) } else { std::fs::read(&path) } {
             Ok(b) => match serde_json::from_slice::<Vec<Saved>>(&b) {
-                Ok(v) => (v.into_iter().map(|s| (s.id, s.port)).collect(), None),
-                Err(e) => (BTreeMap::new(), Some(e.to_string())),
+                Ok(v) => (v, None),
+                Err(e) => (vec![], Some(e.to_string())),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (BTreeMap::new(), None),
-            Err(e) => (BTreeMap::new(), Some(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (vec![], None),
+            Err(e) => (vec![], Some(e.to_string())),
         };
-        let inner = Inner { remote, ..Default::default() };
+        let relayed = saved.iter().filter(|s| s.relay).map(|s| s.id.clone()).collect();
+        let remote = saved.into_iter().map(|s| (s.id, s.port)).collect();
+        let inner = Inner { remote, relayed, ..Default::default() };
         (Sinks { path: (!readonly).then_some(path), inner: Mutex::new(inner), changed: watch::channel(0).0 }, why)
     }
 
@@ -121,20 +128,58 @@ impl Sinks {
         let mut inner = self.inner.lock().unwrap();
         let was = match port {
             Some(p) => inner.remote.insert(id.to_string(), p),
-            None => inner.remote.remove(id),
+            None => {
+                inner.relayed.remove(id);
+                inner.remote.remove(id)
+            }
         };
         if was == port {
             return None;
         }
         inner.heard.extend(heard);
-        let saved: Vec<Saved> = inner.remote.iter().map(|(id, port)| Saved { id: id.clone(), port: *port }).collect();
-        // A failed write keeps the table in memory; the next change writes it again.
-        if let Some(path) = &self.path {
-            let _ = rapp_net::config::write_json(path, &saved);
-        }
+        self.save(&inner);
         drop(inner);
         self.bump();
         port.or(was)
+    }
+
+    /// Writes the table. A failed write keeps it in memory; the next change writes it again.
+    fn save(&self, inner: &Inner) {
+        let saved: Vec<Saved> =
+            inner.remote.iter().map(|(id, port)| Saved { id: id.clone(), port: *port, relay: inner.relayed.contains(id) }).collect();
+        if let Some(path) = &self.path {
+            let _ = rapp_net::config::write_json(path, &saved);
+        }
+    }
+
+    /// The relay's whole list of devices serving a sink (`list`, this device's own one left out): each is learned
+    /// and marked as the relay's; one marked so that the list no longer has is dropped. Returns what changed: (id,
+    /// port, on).
+    fn relay_list(&self, list: &[(String, u16)]) -> Vec<Say> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut changed = Vec::new();
+        let gone: Vec<String> = inner.relayed.iter().filter(|id| !list.iter().any(|(l, _)| l == *id)).cloned().collect();
+        for id in gone {
+            inner.relayed.remove(&id);
+            if let Some(p) = inner.remote.remove(&id) {
+                changed.push((id, p, false));
+            }
+        }
+        let mut marked = false;
+        for (id, port) in list {
+            marked |= inner.relayed.insert(id.clone());
+            if inner.remote.insert(id.clone(), *port) != Some(*port) {
+                changed.push((id.clone(), *port, true));
+            }
+        }
+        if marked || !changed.is_empty() {
+            self.save(&inner);
+        }
+        drop(inner);
+        if !changed.is_empty() {
+            self.bump();
+        }
+        changed
     }
 
     fn bump(&self) {
@@ -146,7 +191,7 @@ impl Sinks {
         self.inner.lock().unwrap().remote.iter().map(|(id, port)| (id.clone(), *port)).collect()
     }
 
-    fn local(&self) -> Option<u16> {
+    pub(crate) fn local(&self) -> Option<u16> {
         self.inner.lock().unwrap().local
     }
 
@@ -265,6 +310,17 @@ fn answer(state: &State, op: Op, peer: &Peer) -> Value {
     let heard = from.map(|f| (f, id.clone(), port, on));
     change(state, &id, on.then_some(port), heard, "notice");
     ok(json!({}))
+}
+
+/// The relay's list of the devices on it that serve the center service (`Pushed::Centers`): learned, and the ones it
+/// told of before and no longer does are forgotten. No device has to be added for this (center spec §11).
+pub fn from_relay(state: &State, list: &[(String, u16)]) {
+    let own = own_id(state);
+    let list: Vec<(String, u16)> =
+        list.iter().filter(|(id, port)| is_id(id) && *port != 0 && Some(id) != own.as_ref()).cloned().collect();
+    for (id, port, on) in state.sinks.relay_list(&list) {
+        logged(state, &id, port, on, "relay");
+    }
 }
 
 /// The sink that is chosen: the first candidate.
@@ -436,6 +492,22 @@ mod tests {
 
     fn s(id: &str, port: u16) -> (String, u16) {
         (id.to_string(), port)
+    }
+
+    #[test]
+    fn the_relay_list_adds_and_takes_back_only_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sinks, _) = Sinks::load(dir.path());
+        assert!(sinks.learn("333333333", 8102)); // heard elsewhere
+        assert_eq!(sinks.relay_list(&[s("111111111", 8102)]), vec![("111111111".to_string(), 8102, true)]);
+        // Restarted: the mark is kept on disk.
+        let (sinks, _) = Sinks::load(dir.path());
+        assert_eq!(sinks.relay_list(&[]), vec![("111111111".to_string(), 8102, false)]);
+        assert_eq!(sinks.remote(), vec![s("333333333", 8102)], "what the relay never told of stays");
+        // Told by the relay, then gone from its list: dropped even though it was heard elsewhere first.
+        sinks.relay_list(&[s("333333333", 8102)]);
+        assert_eq!(sinks.relay_list(&[]), vec![("333333333".to_string(), 8102, false)]);
+        assert!(sinks.remote().is_empty());
     }
 
     #[test]

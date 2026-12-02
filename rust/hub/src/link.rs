@@ -363,7 +363,7 @@ impl Hub {
             *cache = None;
         }
         let conn = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack).await?;
-        crate::register::refuse_pushes(self.log.clone(), conn.clone());
+        crate::register::refuse_pushes(self.log.clone(), conn.clone(), self.ports.get().cloned());
         let key = Arc::new(key);
         *cache = Some(RelayCache { addr, key_text, fp: identity.fp, conn: conn.clone(), key: key.clone() });
         Ok(Some((conn, key)))
@@ -398,7 +398,7 @@ impl Hub {
         let (Some(addr), Some(key)) = (settings.relay, settings.key) else { return Ok(None) };
         let dial = RelayConn::dial_for(&self.ep, &addr, &key, &identity, self.dual_stack);
         let conn = self.unless_quiet(dial).await?;
-        crate::register::refuse_pushes(self.log.clone(), conn.clone());
+        crate::register::refuse_pushes(self.log.clone(), conn.clone(), self.ports.get().cloned());
         Ok(Some(conn))
     }
 

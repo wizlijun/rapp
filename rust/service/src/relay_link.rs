@@ -38,6 +38,8 @@ const PROBE_WAIT: Duration = Duration::from_secs(2);
 /// welcome before it asks would have to ask within what is left of it.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 const REPLY_WAIT: Duration = Duration::from_secs(5);
+/// How long the relay has to answer `center`.
+const CENTER_WAIT: Duration = Duration::from_secs(5);
 
 /// `lan` are the addresses registered on the relay (None: this machine's own).
 pub fn spawn(state: Arc<State>, lan: Option<Vec<String>>) -> JoinHandle<()> {
@@ -223,9 +225,21 @@ async fn session(
     every.tick().await;
     let mut pace = tokio::time::interval(crate::pace::TICK);
     pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The relay's list of center services (center spec §11): what was said of this device's own one (None: the relay
+    // does not know `center`), and the newest list seen.
+    let mut sinks = state.sinks.subscribe();
+    let mut said = say_center(state, conn, state.sinks.local()).await;
+    let mut seen_seq = 0;
     loop {
         let push = tokio::select! {
             p = conn.next_push() => p,
+            Ok(()) = sinks.changed(), if said.is_some() => {
+                let now = state.sinks.local();
+                if said != Some(now) {
+                    said = say_center(state, conn, now).await.or(said);
+                }
+                continue;
+            }
             _ = pace.tick() => {
                 log_pace(state, state.pacer.tick(Instant::now(), conn.stats().rtt));
                 continue;
@@ -259,6 +273,13 @@ async fn session(
             Ok(Pushed::Revoked(fps)) => {
                 state.log.event(Lvl::Info, "relay_revoked", json!({"count": fps.len()}));
             }
+            Ok(Pushed::Centers { seq, centers }) => {
+                if seq > seen_seq {
+                    seen_seq = seq;
+                    let list: Vec<(String, u16)> = centers.into_iter().map(|c| (c.id, c.port)).collect();
+                    crate::sink::from_relay(state, &list);
+                }
+            }
             Ok(Pushed::GoingAway { after_ms }) => return End::GoingAway(after_ms),
             // The first `Closed` is the end; a bad push may be followed by a second.
             Ok(Pushed::Closed { code: 2, .. }) => return End::Revoked,
@@ -269,6 +290,22 @@ async fn session(
                 return failed(&err, true);
             }
             Err(e) => return failed(&e, true),
+        }
+    }
+}
+
+/// Tells the relay where this device's own center service is (`port`, None: none), which also asks for the list of
+/// them. What was said, or None when the relay did not take it (one from before `center`, or no answer).
+async fn say_center(state: &State, conn: &RelayConn, port: Option<u16>) -> Option<Option<u16>> {
+    match tokio::time::timeout(CENTER_WAIT, conn.center(port)).await {
+        Ok(Ok(())) => Some(port),
+        Ok(Err(e)) => {
+            state.log.event(Lvl::Info, "relay_center", json!({"ok": false, "error": e.to_string()}));
+            None
+        }
+        Err(_) => {
+            state.log.event(Lvl::Info, "relay_center", json!({"ok": false, "error": "timeout"}));
+            None
         }
     }
 }

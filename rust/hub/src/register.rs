@@ -77,6 +77,13 @@ impl Hub {
                         Err(e) => self.log.event(Lvl::Warn, "relay_register", json!({"id": id, "error": format!("{e:#}")})),
                     }
                 }
+                // Asks for the relay's list of center services (center spec §11): an app with its own local ports maps
+                // each, so it finds one without adding its device. A relay from before this refuses it.
+                if self.ports.get().is_some() {
+                    if let Ok(Err(e)) = tokio::time::timeout(REGISTER_WAIT, conn.center(None)).await {
+                        self.log.event(Lvl::Info, "relay_center", json!({"ok": false, "error": format!("{e:#}")}));
+                    }
+                }
             }
             Ok(Err(e)) if e.chain().any(|c| c.to_string() == ID_TAKEN) => {
                 // Said once, even when two connections hear it at the same time.
@@ -108,8 +115,8 @@ pub(crate) async fn at_start(hub: Arc<Hub>) {
 
 /// Closes what the relay pushes on `conn` for as long as it lasts: a lookup of this device goes
 /// unanswered (the relay tells the asker `offline`), a stream relayed to it ends at once. One log
-/// line each, with the other side's address only.
-pub(crate) fn refuse_pushes(log: Log, conn: RelayConn) {
+/// line each, with the other side's address only. The relay's list of center services goes to `ports`.
+pub(crate) fn refuse_pushes(log: Log, conn: RelayConn, ports: Option<Arc<crate::ports::HubPorts>>) {
     tokio::spawn(async move {
         loop {
             let (kind, peer) = match conn.next_push().await {
@@ -122,6 +129,12 @@ pub(crate) fn refuse_pushes(log: Log, conn: RelayConn) {
                     ("relay", peer)
                 }
                 Ok(Pushed::Closed { .. }) | Err(_) => return,
+                Ok(Pushed::Centers { seq, centers }) => {
+                    if let Some(p) = &ports {
+                        p.relay_centers(conn.id(), seq, centers.into_iter().map(|c| (c.id, c.port)).collect());
+                    }
+                    continue;
+                }
                 Ok(Pushed::Revoked(_) | Pushed::GoingAway { .. }) => continue,
             };
             log.event(Lvl::Info, "relay_incoming_closed", json!({"kind": kind, "peer": peer}));
