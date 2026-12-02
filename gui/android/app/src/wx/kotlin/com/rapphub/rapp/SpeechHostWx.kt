@@ -32,7 +32,13 @@ fun hasAsimddp(cpuinfo: String): Boolean = cpuinfo.lineSequence().any { line ->
  * press (older [gen]) are dropped.
  */
 @Suppress("UNUSED_PARAMETER")
-class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, host: AndroidHost) : Speech {
+class SpeechHostWx(
+    private val app: Application,
+    messenger: BinaryMessenger,
+    host: AndroidHost,
+    registerChannel: Boolean = true,
+    private val onStateChanged: (() -> Unit)? = null,
+) : Speech {
     private val channel = MethodChannel(messenger, "rapp/speech")
     private val main = Handler(Looper.getMainLooper())
     private val dir = File(app.filesDir, DIR).path
@@ -65,7 +71,42 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     private var gen = 0
 
     init {
-        channel.setMethodCallHandler(::handle)
+        if (registerChannel) channel.setMethodCallHandler(::handle)
+    }
+
+    internal val isSupported: Boolean
+        get() {
+            check()
+            return blocked == null
+        }
+
+    internal val isLoaded: Boolean get() = loaded
+
+    internal val isBusy: Boolean get() = loading || downloading
+
+    internal fun unavailableReason(): String = blocked ?: if (diskShort) DISK_SHORT else NOT_READY
+
+    internal fun prepareAtLaunch() {
+        check()
+        // What a download killed with the app (or a failed one) left behind; nothing is downloading at launch.
+        if (!downloading && !WxDownload.busy) WxDownload.clean(app)
+        if (blocked == null) {
+            if (WxNative.ready(dir)) load() else roomShort()
+        }
+    }
+
+    /**
+     * Background model preparation triggered on a press that fell back to the system recogniser (official design
+     * 2026-12-01 §4): at most one background job at a time, never touches UI/reply.
+     */
+    internal fun triggerBackgroundPrepare() {
+        check()
+        if (blocked != null || loaded || loading || downloading) return
+        when {
+            WxNative.ready(dir) -> load()
+            roomShort() -> Unit
+            else -> download()
+        }
     }
 
     override fun attach(a: Activity) {
@@ -132,17 +173,12 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     }
 
     private fun engine(result: MethodChannel.Result) {
-        check()
-        // What a download killed with the app (or a failed one) left behind; nothing is downloading at launch.
-        if (!downloading && !WxDownload.busy) WxDownload.clean(app)
-        if (blocked == null) {
-            if (WxNative.ready(dir)) load() else roomShort()
-        }
+        prepareAtLaunch()
         result.success(mapOf(
             "name" to "wx",
             "final_wait_ms" to FINAL_WAIT_MS,
             "denied" to DENIED,
-            "unavailable" to (blocked ?: if (diskShort) DISK_SHORT else NOT_READY),
+            "unavailable" to unavailableReason(),
         ))
     }
 
@@ -164,7 +200,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
      * The `rapp/speech` `status` map for 「语音识别」 (voice engine status design 2026-12-01). This build has no
      * system recogniser to fall back on: the engine is `wx` once the model is loaded or loading, else `none`.
      */
-    private fun status(): Map<String, Any?> {
+    internal fun statusMap(): MutableMap<String, Any?> {
         check()
         val size = if (blocked == null) try { WxDownload.size() } catch (_: Throwable) { 0L } else 0L
         val m = mutableMapOf<String, Any?>("engine" to if (loaded || loading) "wx" else "none", "size" to size)
@@ -189,10 +225,15 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         return m
     }
 
-    private fun changed() = channel.invokeMethod("status", status())
+    private fun status(): Map<String, Any?> = statusMap()
+
+    private fun changed() {
+        val cb = onStateChanged
+        if (cb != null) cb() else channel.invokeMethod("status", status())
+    }
 
     /** 下载 / 重试: what a press with no model would start, now; nothing while a download or load runs. */
-    private fun downloadNow() {
+    internal fun downloadNow() {
         check()
         if (blocked != null || loaded || loading || downloading) return
         when {
@@ -321,7 +362,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         channel.invokeMethod(name, args)
     }
 
-    private fun start(result: MethodChannel.Result) {
+    internal fun start(result: MethodChannel.Result) {
         cur?.let {
             reply(it, "cancelled")
             endPress(it, "replaced by a new press")
@@ -453,7 +494,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
     }
 
     /** Hand let go. Before the `ok` there is nothing to finish, so that is a cancel. */
-    private fun stop() {
+    internal fun stop() {
         val p = cur ?: return
         if (!p.ok) return cancel()
         if (p.stopped) return
@@ -470,7 +511,7 @@ class SpeechHostWx(private val app: Application, messenger: BinaryMessenger, hos
         main.postDelayed(t, FINAL_GRACE_MS)
     }
 
-    private fun cancel() {
+    internal fun cancel() {
         val p = cur ?: return
         reply(p, "cancelled")
         endPress(p, "cancel")
