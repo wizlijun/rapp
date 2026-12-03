@@ -446,6 +446,46 @@ void main() {
   });
 
   group('ServiceMonitor', () {
+    test('ipcPortReader: ports.json, else 22029', () async {
+      final dir = Directory.systemTemp.createTempSync('rapp-ports');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final read = ipcPortReader(() => dir.path);
+      expect(read(), 22029);
+      final f = File('${dir.path}/ports.json');
+      f.writeAsStringSync('{"port":22030,"ipc_port":22031}');
+      expect(read(), 22031);
+      // service.json is not read: the GUI never did, and a macOS service always writes ports.json.
+      File('${dir.path}/service.json').writeAsStringSync('{"ipc_port":23000}');
+      for (final bad in ['{ nope', '[1]', '{"ipc_port":0}', '{"ipc_port":70000}', '{"ipc_port":"22031"}']) {
+        f.writeAsStringSync(bad);
+        expect(read(), 22029, reason: bad);
+      }
+    });
+
+    test('a ports.json nobody listens on, or a service with another token, reads as not running', () async {
+      final gone = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final nobody = gone.port;
+      await gone.close();
+      final other = FakeService('someone-else');
+      await other.start();
+      var at = nobody;
+      final m = ServiceMonitor(readToken: () async => 'tok-pj', readPort: () => at, retry: const Duration(milliseconds: 20));
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect((m.status, m.running), (null, false));
+      at = other.port;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect((m.status, m.running), (null, false));
+      // The port is read again on every connect: once the file says where this user's service is, it is found.
+      final svc = FakeService('tok-pj');
+      await svc.start();
+      at = svc.port;
+      await until(() => m.status != null);
+      expect(m.running, isTrue);
+      m.dispose();
+      await svc.stop();
+      await other.stop();
+    });
     test('setName: true when taken, false when refused, null from a service without set_name', () async {
       final svc = FakeService('tok-sn');
       await svc.start();

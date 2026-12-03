@@ -93,6 +93,7 @@ pub fn allowed_config(full: &Config) -> Config {
         key,
         forward_log: _,
         legacy_dropped: _,
+        name_defaulted: _,
     } = full;
     Config {
         id: id.clone(),
@@ -109,6 +110,7 @@ pub fn allowed_config(full: &Config) -> Config {
         key: key.clone(),
         forward_log: None,
         legacy_dropped: false,
+        name_defaulted: false,
     }
 }
 

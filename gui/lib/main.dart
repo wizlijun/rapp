@@ -88,7 +88,10 @@ Future<void> main(List<String> args) async {
   final textSize = await systemTextSize();
   // The token follows the current root: `state.data` once the window exists, `data` before.
   MainState? mainState;
-  final monitor = ServiceMonitor(readToken: tokenFileReader(() => (mainState?.data ?? data).localDir))..start();
+  final monitor = ServiceMonitor(
+      readToken: tokenFileReader(() => (mainState?.data ?? data).localDir),
+      readPort: ipcPortReader(() => (mainState?.data ?? data).localDir))
+    ..start();
 
   if (args.contains('--cm')) {
     await _showWindow(const Size(400, 320), 'rApp 连接管理');

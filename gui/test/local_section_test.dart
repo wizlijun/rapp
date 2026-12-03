@@ -194,6 +194,27 @@ void main() {
     expect(find.text('已复制 ID'), findsOneWidget);
   });
 
+  testWidgets('macOS: a moved port shows after the bare ID', (tester) async {
+    // Another account's rApp has 22028 on this Mac (multi-account design §3.5).
+    svc = FakeService('tok')..extraStatus = {'port': 22030, 'relay_addr': 'vps:22026', 'has_key': true};
+    await pump(tester, platform: TargetPlatform.macOS);
+    expect(find.text('123456789:22030'), findsOneWidget);
+    expect(find.text('123456789'), findsNothing);
+  });
+
+  testWidgets('macOS: the default port is not shown', (tester) async {
+    svc = FakeService('tok')..extraStatus = {'port': 22028};
+    await pump(tester, platform: TargetPlatform.macOS);
+    expect(find.text('123456789'), findsOneWidget);
+  });
+
+  testWidgets('off macOS the bare ID has no port', (tester) async {
+    svc = FakeService('tok')..extraStatus = {'port': 22030};
+    await pump(tester, platform: TargetPlatform.windows);
+    expect(find.text('123456789'), findsOneWidget);
+    expect(find.text('123456789:22030'), findsNothing);
+  });
+
   testWidgets('relay row shows address and state', (tester) async {
     svc = FakeService('tok')..extraStatus = {'relay_addr': 'vps:22026', 'relay': 'connected', 'has_key': true};
     await pump(tester);

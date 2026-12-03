@@ -12,7 +12,7 @@
 use rapp_service::{autolock, LoadOpts, Opts, Service, SystemRunner, UpdateOpts, WORKER_IDLE};
 use std::sync::Arc;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod instance;
 
 #[tokio::main]
@@ -36,6 +36,19 @@ async fn main() {
     // Keep it until process exit, including service shutdown and child cleanup.
     #[cfg(target_os = "linux")]
     let _instance = match instance::acquire() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            eprintln!("rapp-service: already running for this user");
+            return;
+        }
+        Err(e) => {
+            eprintln!("rapp-service: single-instance guard: {e}");
+            std::process::exit(1);
+        }
+    };
+    // macOS: per data root (`instance::acquire`), so the root is resolved first; nothing is written yet.
+    #[cfg(target_os = "macos")]
+    let _instance = match instance::acquire(args.prelogin, &rapp_net::config::home()) {
         Ok(Some(guard)) => guard,
         Ok(None) => {
             eprintln!("rapp-service: already running for this user");

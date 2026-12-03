@@ -250,8 +250,13 @@ class _LocalSectionState extends State<LocalSection> {
   Widget _icon(String key, String tip, IconData icon, VoidCallback onPressed) => IconButton(
       key: Key(key), tooltip: tip, icon: Icon(icon, size: 20, color: RappTokens.of(context).text), onPressed: onPressed);
 
-  Widget _idRow(String label, String id, String key) =>
-      _row(label, id, trailing: _icon(key, '复制 ID', Icons.copy, () => _copy(id, ' ID')));
+  Widget _idRow(String label, String id, String key, {String? shown}) =>
+      _row(label, shown ?? id, trailing: _icon(key, '复制 ID', Icons.copy, () => _copy(id, ' ID')));
+
+  /// macOS: the bare ID with this device's port after it when the port moved off 22028 (another account's rApp has
+  /// it, multi-account design §3.5); the LAN IDs carry it already. The copy stays the bare ID.
+  String? _withPort(ServiceStatus st, String id) =>
+      _platform == TargetPlatform.macOS && id == st.id && st.port != 22028 ? '$id:${st.port}' : null;
 
   /// One row per ID, each with its own copy button; the label only on the first. With a relay set the bare ID
   /// is the first row and the `id@ip` forms fold under one line.
@@ -259,12 +264,12 @@ class _LocalSectionState extends State<LocalSection> {
     if (!st.relaySet) {
       final ids = st.shownIds;
       if (ids.isEmpty) return [_row('ID', '（还没有）')];
-      return [for (final (i, id) in ids.indexed) _idRow(i == 0 ? 'ID' : '', id, 'copy-id-$i')];
+      return [for (final (i, id) in ids.indexed) _idRow(i == 0 ? 'ID' : '', id, 'copy-id-$i', shown: _withPort(st, id))];
     }
     final id = st.id;
     final lan = st.lanIds;
     return [
-      if (id == null) _row('ID', '（还没有）') else _idRow('ID', id, 'copy-id-0'),
+      if (id == null) _row('ID', '（还没有）') else _idRow('ID', id, 'copy-id-0', shown: _withPort(st, id)),
       if (lan.isNotEmpty) ...[
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
