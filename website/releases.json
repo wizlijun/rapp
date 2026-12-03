@@ -1,5 +1,95 @@
 [
   {
+    "tag_name": "v0.15.129",
+    "name": "rApp 0.15.129",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T11:56:16Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.129",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 835,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/latest.json"
+      },
+      {
+        "name": "rapp-0.15.129-android-arm64.apk",
+        "size": 53576750,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/rapp-0.15.129-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.129-macos-arm64.pkg",
+        "size": 29924963,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/rapp-0.15.129-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.129-macos-arm64.zip",
+        "size": 29943560,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/rapp-0.15.129-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.129-macos-x86_64.pkg",
+        "size": 32370625,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/rapp-0.15.129-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.129-macos-x86_64.zip",
+        "size": 32391303,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.129/rapp-0.15.129-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.128",
+    "name": "rApp 0.15.128",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T09:37:01Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.128",
+    "assets": [
+      {
+        "name": "rapp-0.15.128-windows-x64-setup.exe",
+        "size": 23366493,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.128/rapp-0.15.128-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.128-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.128/rapp-0.15.128-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.128-windows-x64.zip",
+        "size": 32822657,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.128/rapp-0.15.128-windows-x64.zip"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.127",
+    "name": "rApp 0.15.127",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T09:03:58Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.127",
+    "assets": [
+      {
+        "name": "rapp-0.15.127-windows-x64-setup.exe",
+        "size": 23347761,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.127/rapp-0.15.127-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.127-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.127/rapp-0.15.127-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.127-windows-x64.zip",
+        "size": 32811715,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.127/rapp-0.15.127-windows-x64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.126",
     "name": "rApp 0.15.126",
     "draft": false,
@@ -158,14 +248,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.124/rapp-0.15.124-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.124-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.124/rapp-0.15.124-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.124-windows-x64-setup.exe",
         "size": 23336376,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.124/rapp-0.15.124-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.124-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.124/rapp-0.15.124-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.124-windows-x64.zip",
@@ -228,14 +318,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.123/rapp-0.15.123-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.123-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.123/rapp-0.15.123-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.123-windows-x64-setup.exe",
         "size": 23334007,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.123/rapp-0.15.123-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.123-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.123/rapp-0.15.123-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.123-windows-x64.zip",
@@ -313,14 +403,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.122",
     "assets": [
       {
-        "name": "rapp-0.15.122-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.122-windows-x64-setup.exe",
         "size": 23340948,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.122-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.122-windows-x64.zip",
@@ -378,14 +468,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.120/rapp-0.15.120-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.120-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.120/rapp-0.15.120-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.120-windows-x64-setup.exe",
         "size": 23329750,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.120/rapp-0.15.120-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.120-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.120/rapp-0.15.120-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.120-windows-x64.zip",
@@ -448,14 +538,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.119/rapp-0.15.119-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.119-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.119/rapp-0.15.119-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.119-windows-x64-setup.exe",
         "size": 23334557,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.119/rapp-0.15.119-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.119-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.119/rapp-0.15.119-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.119-windows-x64.zip",
@@ -478,14 +568,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.118",
     "assets": [
       {
-        "name": "rapp-0.15.118-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.118-windows-x64-setup.exe",
         "size": 23220180,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.118-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.118/rapp-0.15.118-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.118-windows-x64.zip",
@@ -503,14 +593,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.117",
     "assets": [
       {
-        "name": "rapp-0.15.117-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.117-windows-x64-setup.exe",
         "size": 23228698,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.117-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.117/rapp-0.15.117-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.117-windows-x64.zip",
@@ -528,14 +618,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.116",
     "assets": [
       {
-        "name": "rapp-0.15.116-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.116-windows-x64-setup.exe",
         "size": 23221055,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.116-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.116/rapp-0.15.116-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.116-windows-x64.zip",
@@ -593,14 +683,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.115-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.115-windows-x64-setup.exe",
         "size": 23222532,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.115-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.115/rapp-0.15.115-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.115-windows-x64.zip",
@@ -623,14 +713,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.114",
     "assets": [
       {
-        "name": "rapp-0.15.114-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.114-windows-x64-setup.exe",
         "size": 23219813,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.114-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.114/rapp-0.15.114-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.114-windows-x64.zip",
@@ -648,14 +738,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.113",
     "assets": [
       {
-        "name": "rapp-0.15.113-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.113-windows-x64-setup.exe",
         "size": 23202143,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.113-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.113/rapp-0.15.113-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.113-windows-x64.zip",
@@ -673,14 +763,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.112",
     "assets": [
       {
-        "name": "rapp-0.15.112-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.112-windows-x64-setup.exe",
         "size": 23180019,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.112-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.112/rapp-0.15.112-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.112-windows-x64.zip",
@@ -738,14 +828,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.15.111-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-windows-x64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.111-windows-x64-setup.exe",
         "size": 22610534,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.111-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.111/rapp-0.15.111-windows-x64-SHA256SUMS"
       },
       {
         "name": "rapp-0.15.111-windows-x64.zip",
@@ -823,11 +913,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.110",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.110-windows-x64-setup.exe",
         "size": 22578150,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64-setup.exe"
@@ -836,6 +921,11 @@
         "name": "rapp-0.15.110-windows-x64.zip",
         "size": 31681370,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/SHA256SUMS"
       }
     ]
   },
@@ -848,11 +938,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.106",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.106/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.106-windows-x64-setup.exe",
         "size": 22536421,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.106/rapp-0.15.106-windows-x64-setup.exe"
@@ -861,6 +946,11 @@
         "name": "rapp-0.15.106-windows-x64.zip",
         "size": 31557725,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.106/rapp-0.15.106-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.106/SHA256SUMS"
       }
     ]
   },
@@ -873,11 +963,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.105",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.105/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.105-windows-x64-setup.exe",
         "size": 22536036,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.105/rapp-0.15.105-windows-x64-setup.exe"
@@ -886,6 +971,11 @@
         "name": "rapp-0.15.105-windows-x64.zip",
         "size": 31561311,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.105/rapp-0.15.105-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.105/SHA256SUMS"
       }
     ]
   },
@@ -1013,11 +1103,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.102",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.102/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.102-windows-x64-setup.exe",
         "size": 22534481,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.102/rapp-0.15.102-windows-x64-setup.exe"
@@ -1026,6 +1111,11 @@
         "name": "rapp-0.15.102-windows-x64.zip",
         "size": 31556992,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.102/rapp-0.15.102-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.102/SHA256SUMS"
       }
     ]
   },
@@ -1203,11 +1293,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.97",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 196,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.97-windows-x64-setup.exe",
         "size": 21984488,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/rapp-0.15.97-windows-x64-setup.exe"
@@ -1216,6 +1301,11 @@
         "name": "rapp-0.15.97-windows-x64.zip",
         "size": 30863066,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/rapp-0.15.97-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.97/SHA256SUMS"
       }
     ]
   },
@@ -1408,11 +1498,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.92",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 196,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.92/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.92-windows-x64-setup.exe",
         "size": 21981712,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.92/rapp-0.15.92-windows-x64-setup.exe"
@@ -1421,6 +1506,11 @@
         "name": "rapp-0.15.92-windows-x64.zip",
         "size": 30861152,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.92/rapp-0.15.92-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.92/SHA256SUMS"
       }
     ]
   },
@@ -1508,11 +1598,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.89",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 196,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.89-windows-x64-setup.exe",
         "size": 21949172,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/rapp-0.15.89-windows-x64-setup.exe"
@@ -1521,6 +1606,11 @@
         "name": "rapp-0.15.89-windows-x64.zip",
         "size": 30811982,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/rapp-0.15.89-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.89/SHA256SUMS"
       }
     ]
   },
@@ -1668,11 +1758,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.85",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 196,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.85/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.85-windows-x64-setup.exe",
         "size": 21873482,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.85/rapp-0.15.85-windows-x64-setup.exe"
@@ -1681,6 +1766,11 @@
         "name": "rapp-0.15.85-windows-x64.zip",
         "size": 30688620,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.85/rapp-0.15.85-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.85/SHA256SUMS"
       }
     ]
   },
@@ -1814,7 +1904,7 @@
     "assets": [
       {
         "name": "latest.json",
-        "size": 505,
+        "size": 517,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json"
       }
     ]
@@ -1828,11 +1918,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.80",
     "assets": [
       {
-        "name": "SHA256SUMS",
-        "size": 196,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.80-windows-x64-setup.exe",
         "size": 21460823,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/rapp-0.15.80-windows-x64-setup.exe"
@@ -1841,6 +1926,11 @@
         "name": "rapp-0.15.80-windows-x64.zip",
         "size": 29826796,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/rapp-0.15.80-windows-x64.zip"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 196,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.80/SHA256SUMS"
       }
     ]
   },
@@ -3363,6 +3453,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.28",
     "assets": [
       {
+        "name": "rapp-omarchy-0.15.28-1-x86_64.pkg.tar.zst",
+        "size": 24056654,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.28/rapp-omarchy-0.15.28-1-x86_64.pkg.tar.zst"
+      },
+      {
         "name": "rapp-0.15.28-omarchy-x86_64-SHA256SUMS",
         "size": 209,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.28/rapp-0.15.28-omarchy-x86_64-SHA256SUMS"
@@ -3371,11 +3466,6 @@
         "name": "rapp-0.15.28-omarchy-x86_64.tar.gz",
         "size": 25207665,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.28/rapp-0.15.28-omarchy-x86_64.tar.gz"
-      },
-      {
-        "name": "rapp-omarchy-0.15.28-1-x86_64.pkg.tar.zst",
-        "size": 24056654,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.28/rapp-omarchy-0.15.28-1-x86_64.pkg.tar.zst"
       }
     ]
   },
@@ -3388,14 +3478,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.27",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1635,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.27/latest.json"
-      },
-      {
         "name": "rapp-0.15.27-macos-arm64.zip",
         "size": 23344027,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.27/rapp-0.15.27-macos-arm64.zip"
+      },
+      {
+        "name": "latest.json",
+        "size": 1635,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.27/latest.json"
       },
       {
         "name": "rapp-0.15.27.pkg",
@@ -3418,14 +3508,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.26/rapp-0.15.26-omarchy-x86_64-SHA256SUMS"
       },
       {
-        "name": "rapp-0.15.26-omarchy-x86_64.tar.gz",
-        "size": 25191482,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.26/rapp-0.15.26-omarchy-x86_64.tar.gz"
-      },
-      {
         "name": "rapp-omarchy-0.15.26-1-x86_64.pkg.tar.zst",
         "size": 24046290,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.26/rapp-omarchy-0.15.26-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.15.26-omarchy-x86_64.tar.gz",
+        "size": 25191482,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.26/rapp-0.15.26-omarchy-x86_64.tar.gz"
       }
     ]
   },
@@ -3488,11 +3578,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.23",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1366,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.23/latest.json"
-      },
-      {
         "name": "rapp-0.15.23-macos-arm64.zip",
         "size": 23326010,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.23/rapp-0.15.23-macos-arm64.zip"
@@ -3501,6 +3586,11 @@
         "name": "rapp-0.15.23.pkg",
         "size": 23308632,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.23/rapp-0.15.23.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1366,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.23/latest.json"
       }
     ]
   },
@@ -3538,11 +3628,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.21",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1662,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.21/latest.json"
-      },
-      {
         "name": "rapp-0.15.21-macos-arm64.zip",
         "size": 23322803,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.21/rapp-0.15.21-macos-arm64.zip"
@@ -3551,6 +3636,11 @@
         "name": "rapp-0.15.21.pkg",
         "size": 23306568,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.21/rapp-0.15.21.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1662,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.21/latest.json"
       }
     ]
   },
@@ -3588,9 +3678,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.18",
     "assets": [
       {
-        "name": "rapp-0.15.18-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst",
+        "size": 23989820,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.15.18-omarchy-x86_64.tar.gz",
@@ -3598,9 +3688,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst",
-        "size": 23989820,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.15.18-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -3613,11 +3703,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.19",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1014,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.19/latest.json"
-      },
-      {
         "name": "rapp-0.15.19-macos-arm64.zip",
         "size": 23273576,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.19/rapp-0.15.19-macos-arm64.zip"
@@ -3626,6 +3711,11 @@
         "name": "rapp-0.15.19.pkg",
         "size": 23256460,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.19/rapp-0.15.19.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1014,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.19/latest.json"
       }
     ]
   },
@@ -3638,11 +3728,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.17",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 880,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.17/latest.json"
-      },
-      {
         "name": "rapp-0.15.17-macos-arm64.zip",
         "size": 23253792,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.17/rapp-0.15.17-macos-arm64.zip"
@@ -3651,6 +3736,11 @@
         "name": "rapp-0.15.17.pkg",
         "size": 23240231,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.17/rapp-0.15.17.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 880,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.17/latest.json"
       }
     ]
   },
@@ -3663,11 +3753,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.16",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2115,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.16/latest.json"
-      },
-      {
         "name": "rapp-0.15.16-macos-arm64.zip",
         "size": 23159094,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.16/rapp-0.15.16-macos-arm64.zip"
@@ -3676,6 +3761,11 @@
         "name": "rapp-0.15.16.pkg",
         "size": 23142578,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.16/rapp-0.15.16.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 2115,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.16/latest.json"
       }
     ]
   },
@@ -3713,11 +3803,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.14",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1381,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.14/latest.json"
-      },
-      {
         "name": "rapp-0.15.14-macos-arm64.zip",
         "size": 23076839,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.14/rapp-0.15.14-macos-arm64.zip"
@@ -3726,6 +3811,11 @@
         "name": "rapp-0.15.14.pkg",
         "size": 23054244,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.14/rapp-0.15.14.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1381,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.14/latest.json"
       }
     ]
   },
@@ -3738,9 +3828,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.13",
     "assets": [
       {
-        "name": "rapp-0.15.13-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.13/rapp-0.15.13-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.15.13-1-x86_64.pkg.tar.zst",
+        "size": 23935510,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.13/rapp-omarchy-0.15.13-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.15.13-omarchy-x86_64.tar.gz",
@@ -3748,9 +3838,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.13/rapp-0.15.13-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.15.13-1-x86_64.pkg.tar.zst",
-        "size": 23935510,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.13/rapp-omarchy-0.15.13-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.15.13-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.13/rapp-0.15.13-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -3763,11 +3853,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.12",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2423,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.12/latest.json"
-      },
-      {
         "name": "rapp-0.15.12-macos-arm64.zip",
         "size": 23079189,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.12/rapp-0.15.12-macos-arm64.zip"
@@ -3776,6 +3861,11 @@
         "name": "rapp-0.15.12.pkg",
         "size": 23057003,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.12/rapp-0.15.12.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 2423,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.12/latest.json"
       }
     ]
   },
@@ -3788,11 +3878,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.11",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1107,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.11/latest.json"
-      },
-      {
         "name": "rapp-0.15.11-macos-arm64.zip",
         "size": 23052398,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.11/rapp-0.15.11-macos-arm64.zip"
@@ -3801,6 +3886,11 @@
         "name": "rapp-0.15.11.pkg",
         "size": 23025847,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.11/rapp-0.15.11.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1107,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.11/latest.json"
       }
     ]
   },
@@ -3813,11 +3903,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.10",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1842,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.10/latest.json"
-      },
-      {
         "name": "rapp-0.15.10-macos-arm64.zip",
         "size": 23052783,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.10/rapp-0.15.10-macos-arm64.zip"
@@ -3826,6 +3911,11 @@
         "name": "rapp-0.15.10.pkg",
         "size": 23026669,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.10/rapp-0.15.10.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1842,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.10/latest.json"
       }
     ]
   },
@@ -3838,9 +3928,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.9",
     "assets": [
       {
-        "name": "rapp-0.15.9-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.9/rapp-0.15.9-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.15.9-1-x86_64.pkg.tar.zst",
+        "size": 23940835,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.9/rapp-omarchy-0.15.9-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.15.9-omarchy-x86_64.tar.gz",
@@ -3848,9 +3938,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.9/rapp-0.15.9-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.15.9-1-x86_64.pkg.tar.zst",
-        "size": 23940835,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.9/rapp-omarchy-0.15.9-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.15.9-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.9/rapp-0.15.9-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -3863,11 +3953,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.8",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1525,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.8/latest.json"
-      },
-      {
         "name": "rapp-0.15.8-macos-arm64.zip",
         "size": 23033828,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.8/rapp-0.15.8-macos-arm64.zip"
@@ -3876,6 +3961,11 @@
         "name": "rapp-0.15.8.pkg",
         "size": 23013276,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.8/rapp-0.15.8.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1525,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.8/latest.json"
       }
     ]
   },
@@ -3888,11 +3978,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.7",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1626,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.7/latest.json"
-      },
-      {
         "name": "rapp-0.15.7-macos-arm64.zip",
         "size": 21113541,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.7/rapp-0.15.7-macos-arm64.zip"
@@ -3901,6 +3986,11 @@
         "name": "rapp-0.15.7.pkg",
         "size": 21094504,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.7/rapp-0.15.7.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1626,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.7/latest.json"
       }
     ]
   },
@@ -3963,11 +4053,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.4",
     "assets": [
       {
-        "name": "rapp-0.15.4-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.4/rapp-0.15.4-omarchy-x86_64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.15.4-omarchy-x86_64.tar.gz",
         "size": 24136327,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.4/rapp-0.15.4-omarchy-x86_64.tar.gz"
@@ -3976,6 +4061,11 @@
         "name": "rapp-omarchy-0.15.4-1-x86_64.pkg.tar.zst",
         "size": 23040358,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.4/rapp-omarchy-0.15.4-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.15.4-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.4/rapp-0.15.4-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4013,9 +4103,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.2",
     "assets": [
       {
-        "name": "rapp-0.15.2-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.2/rapp-0.15.2-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.15.2-1-x86_64.pkg.tar.zst",
+        "size": 23016307,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.2/rapp-omarchy-0.15.2-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.15.2-omarchy-x86_64.tar.gz",
@@ -4023,9 +4113,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.2/rapp-0.15.2-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.15.2-1-x86_64.pkg.tar.zst",
-        "size": 23016307,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.2/rapp-omarchy-0.15.2-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.15.2-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.2/rapp-0.15.2-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4038,11 +4128,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.1",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1552,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.1/latest.json"
-      },
-      {
         "name": "rapp-0.15.1-macos-arm64.zip",
         "size": 20689768,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.1/rapp-0.15.1-macos-arm64.zip"
@@ -4051,6 +4136,11 @@
         "name": "rapp-0.15.1.pkg",
         "size": 20670768,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.1/rapp-0.15.1.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 1552,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.1/latest.json"
       }
     ]
   },
@@ -4088,11 +4178,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.16",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 998,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.16/latest.json"
-      },
-      {
         "name": "rapp-0.14.16-macos-arm64.zip",
         "size": 20702824,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.16/rapp-0.14.16-macos-arm64.zip"
@@ -4101,6 +4186,11 @@
         "name": "rapp-0.14.16.pkg",
         "size": 20685861,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.16/rapp-0.14.16.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 998,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.16/latest.json"
       }
     ]
   },
@@ -4113,11 +4203,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.15",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 796,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.15/latest.json"
-      },
-      {
         "name": "rapp-0.14.15-macos-arm64.zip",
         "size": 20701649,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.15/rapp-0.14.15-macos-arm64.zip"
@@ -4126,6 +4211,11 @@
         "name": "rapp-0.14.15.pkg",
         "size": 20685293,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.15/rapp-0.14.15.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 796,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.15/latest.json"
       }
     ]
   },
@@ -4138,14 +4228,14 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.14",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 1588,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.14/latest.json"
-      },
-      {
         "name": "rapp-0.14.14-macos-arm64.zip",
         "size": 20698808,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.14/rapp-0.14.14-macos-arm64.zip"
+      },
+      {
+        "name": "latest.json",
+        "size": 1588,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.14/latest.json"
       },
       {
         "name": "rapp-0.14.14.pkg",
@@ -4163,9 +4253,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.13",
     "assets": [
       {
-        "name": "rapp-0.14.13-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.13/rapp-0.14.13-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.14.13-1-x86_64.pkg.tar.zst",
+        "size": 23002400,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.13/rapp-omarchy-0.14.13-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.14.13-omarchy-x86_64.tar.gz",
@@ -4173,9 +4263,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.13/rapp-0.14.13-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.14.13-1-x86_64.pkg.tar.zst",
-        "size": 23002400,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.13/rapp-omarchy-0.14.13-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.14.13-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.13/rapp-0.14.13-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4188,24 +4278,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.12",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2798,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/latest.json"
-      },
-      {
         "name": "rapp-0.14.12-macos-arm64.zip",
         "size": 20687690,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.14.12-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.14.12-omarchy-x86_64.tar.gz",
-        "size": 23120239,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12-omarchy-x86_64.tar.gz"
       },
       {
         "name": "rapp-0.14.12.pkg",
@@ -4213,9 +4288,24 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12.pkg"
       },
       {
+        "name": "latest.json",
+        "size": 2798,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/latest.json"
+      },
+      {
         "name": "rapp-omarchy-0.14.12-1-x86_64.pkg.tar.zst",
         "size": 22116225,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-omarchy-0.14.12-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.14.12-omarchy-x86_64.tar.gz",
+        "size": 23120239,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.14.12-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.12/rapp-0.14.12-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4228,24 +4318,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.11",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2028,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/latest.json"
-      },
-      {
         "name": "rapp-0.14.11-macos-arm64.zip",
         "size": 20596567,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.14.11-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.14.11-omarchy-x86_64.tar.gz",
-        "size": 23122723,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11-omarchy-x86_64.tar.gz"
       },
       {
         "name": "rapp-0.14.11.pkg",
@@ -4253,9 +4328,24 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11.pkg"
       },
       {
+        "name": "latest.json",
+        "size": 2028,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/latest.json"
+      },
+      {
+        "name": "rapp-0.14.11-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11-omarchy-x86_64-SHA256SUMS"
+      },
+      {
         "name": "rapp-omarchy-0.14.11-1-x86_64.pkg.tar.zst",
         "size": 22111750,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-omarchy-0.14.11-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.14.11-omarchy-x86_64.tar.gz",
+        "size": 23122723,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.11/rapp-0.14.11-omarchy-x86_64.tar.gz"
       }
     ]
   },
@@ -4268,11 +4358,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.10",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2570,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.10/latest.json"
-      },
-      {
         "name": "rapp-0.14.10-macos-arm64.zip",
         "size": 20620006,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.10/rapp-0.14.10-macos-arm64.zip"
@@ -4281,6 +4366,11 @@
         "name": "rapp-0.14.10.pkg",
         "size": 20604710,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.10/rapp-0.14.10.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 2570,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.10/latest.json"
       }
     ]
   },
@@ -4293,6 +4383,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.9",
     "assets": [
       {
+        "name": "rapp-0.14.9.pkg",
+        "size": 20590904,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.9/rapp-0.14.9.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 3391,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.9/latest.json"
@@ -4301,11 +4396,6 @@
         "name": "rapp-0.14.9-macos-arm64.zip",
         "size": 20614708,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.9/rapp-0.14.9-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.14.9.pkg",
-        "size": 20590904,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.9/rapp-0.14.9.pkg"
       }
     ]
   },
@@ -4343,11 +4433,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.7",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 2855,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.7/latest.json"
-      },
-      {
         "name": "rapp-0.14.7-macos-arm64.zip",
         "size": 20545391,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.7/rapp-0.14.7-macos-arm64.zip"
@@ -4356,6 +4441,11 @@
         "name": "rapp-0.14.7.pkg",
         "size": 20526615,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.7/rapp-0.14.7.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 2855,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.7/latest.json"
       }
     ]
   },
@@ -4368,9 +4458,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.6",
     "assets": [
       {
-        "name": "rapp-0.14.6-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.6/rapp-0.14.6-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-omarchy-0.14.6-1-x86_64.pkg.tar.zst",
+        "size": 21873423,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.6/rapp-omarchy-0.14.6-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-0.14.6-omarchy-x86_64.tar.gz",
@@ -4378,9 +4468,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.6/rapp-0.14.6-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-omarchy-0.14.6-1-x86_64.pkg.tar.zst",
-        "size": 21873423,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.6/rapp-omarchy-0.14.6-1-x86_64.pkg.tar.zst"
+        "name": "rapp-0.14.6-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.6/rapp-0.14.6-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4393,11 +4483,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.5",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 759,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.5/latest.json"
-      },
-      {
         "name": "rapp-0.14.5-macos-arm64.zip",
         "size": 20516545,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.5/rapp-0.14.5-macos-arm64.zip"
@@ -4406,6 +4491,11 @@
         "name": "rapp-0.14.5.pkg",
         "size": 20497447,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.5/rapp-0.14.5.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 759,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.5/latest.json"
       }
     ]
   },
@@ -4418,11 +4508,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.4",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 815,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.4/latest.json"
-      },
-      {
         "name": "rapp-0.14.4-macos-arm64.zip",
         "size": 20345631,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.4/rapp-0.14.4-macos-arm64.zip"
@@ -4431,6 +4516,11 @@
         "name": "rapp-0.14.4.pkg",
         "size": 20327056,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.4/rapp-0.14.4.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 815,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.4/latest.json"
       }
     ]
   },
@@ -4468,11 +4558,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.2",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 870,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.2/latest.json"
-      },
-      {
         "name": "rapp-0.14.2-macos-arm64.zip",
         "size": 20253020,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.2/rapp-0.14.2-macos-arm64.zip"
@@ -4481,6 +4566,11 @@
         "name": "rapp-0.14.2.pkg",
         "size": 20229588,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.2/rapp-0.14.2.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 870,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.2/latest.json"
       }
     ]
   },
@@ -4498,14 +4588,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.1/rapp-0.14.1-omarchy-x86_64-SHA256SUMS"
       },
       {
-        "name": "rapp-0.14.1-omarchy-x86_64.tar.gz",
-        "size": 22708616,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.1/rapp-0.14.1-omarchy-x86_64.tar.gz"
-      },
-      {
         "name": "rapp-omarchy-0.14.1-1-x86_64.pkg.tar.zst",
         "size": 21680908,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.1/rapp-omarchy-0.14.1-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.14.1-omarchy-x86_64.tar.gz",
+        "size": 22708616,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.1/rapp-0.14.1-omarchy-x86_64.tar.gz"
       }
     ]
   },
@@ -4518,11 +4608,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.14.0",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 842,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.0/latest.json"
-      },
-      {
         "name": "rapp-0.14.0-macos-arm64.zip",
         "size": 20252018,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.0/rapp-0.14.0-macos-arm64.zip"
@@ -4531,6 +4616,11 @@
         "name": "rapp-0.14.0.pkg",
         "size": 20229610,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.0/rapp-0.14.0.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 842,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.14.0/latest.json"
       }
     ]
   },
@@ -4543,11 +4633,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.10",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 671,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.10/latest.json"
-      },
-      {
         "name": "rapp-0.13.10-macos-arm64.zip",
         "size": 20133194,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.10/rapp-0.13.10-macos-arm64.zip"
@@ -4556,6 +4641,11 @@
         "name": "rapp-0.13.10.pkg",
         "size": 20114753,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.10/rapp-0.13.10.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 671,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.10/latest.json"
       }
     ]
   },
@@ -4568,24 +4658,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.9",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 691,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/latest.json"
-      },
-      {
         "name": "rapp-0.13.9-macos-arm64.zip",
         "size": 20123367,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.13.9-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.13.9-omarchy-x86_64.tar.gz",
-        "size": 21921473,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9-omarchy-x86_64.tar.gz"
       },
       {
         "name": "rapp-0.13.9.pkg",
@@ -4593,9 +4668,24 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9.pkg"
       },
       {
+        "name": "latest.json",
+        "size": 691,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/latest.json"
+      },
+      {
         "name": "rapp-omarchy-0.13.9-1-x86_64.pkg.tar.zst",
         "size": 21001319,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-omarchy-0.13.9-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.13.9-omarchy-x86_64.tar.gz",
+        "size": 21921473,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.13.9-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.9/rapp-0.13.9-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4608,11 +4698,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.8",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 566,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.8/latest.json"
-      },
-      {
         "name": "rapp-0.13.8-macos-arm64.zip",
         "size": 20122078,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.8/rapp-0.13.8-macos-arm64.zip"
@@ -4621,6 +4706,11 @@
         "name": "rapp-0.13.8.pkg",
         "size": 20104247,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.8/rapp-0.13.8.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 566,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.8/latest.json"
       }
     ]
   },
@@ -4633,11 +4723,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.7",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 874,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.7/latest.json"
-      },
-      {
         "name": "rapp-0.13.7-macos-arm64.zip",
         "size": 20129623,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.7/rapp-0.13.7-macos-arm64.zip"
@@ -4646,6 +4731,11 @@
         "name": "rapp-0.13.7.pkg",
         "size": 20109267,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.7/rapp-0.13.7.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 874,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.7/latest.json"
       }
     ]
   },
@@ -4683,6 +4773,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.5",
     "assets": [
       {
+        "name": "rapp-0.13.5.pkg",
+        "size": 20096175,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.5/rapp-0.13.5.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 755,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.5/latest.json"
@@ -4691,11 +4786,6 @@
         "name": "rapp-0.13.5-macos-arm64.zip",
         "size": 20114580,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.5/rapp-0.13.5-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.13.5.pkg",
-        "size": 20096175,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.5/rapp-0.13.5.pkg"
       }
     ]
   },
@@ -4708,6 +4798,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.4",
     "assets": [
       {
+        "name": "rapp-0.13.4.pkg",
+        "size": 20104442,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.4/rapp-0.13.4.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 842,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.4/latest.json"
@@ -4716,11 +4811,6 @@
         "name": "rapp-0.13.4-macos-arm64.zip",
         "size": 20121725,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.4/rapp-0.13.4-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.13.4.pkg",
-        "size": 20104442,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.4/rapp-0.13.4.pkg"
       }
     ]
   },
@@ -4733,6 +4823,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.3",
     "assets": [
       {
+        "name": "rapp-0.13.3.pkg",
+        "size": 20101543,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.3/rapp-0.13.3.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 888,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.3/latest.json"
@@ -4741,11 +4836,6 @@
         "name": "rapp-0.13.3-macos-arm64.zip",
         "size": 20117140,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.3/rapp-0.13.3-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.13.3.pkg",
-        "size": 20101543,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.3/rapp-0.13.3.pkg"
       }
     ]
   },
@@ -4758,6 +4848,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.2",
     "assets": [
       {
+        "name": "rapp-0.13.2.pkg",
+        "size": 20099279,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.2/rapp-0.13.2.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 862,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.2/latest.json"
@@ -4766,11 +4861,6 @@
         "name": "rapp-0.13.2-macos-arm64.zip",
         "size": 20125447,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.2/rapp-0.13.2-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.13.2.pkg",
-        "size": 20099279,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.2/rapp-0.13.2.pkg"
       }
     ]
   },
@@ -4783,6 +4873,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.13.1",
     "assets": [
       {
+        "name": "rapp-0.13.1.pkg",
+        "size": 20097415,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 561,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/latest.json"
@@ -4793,24 +4888,19 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.13.1-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1-omarchy-x86_64-SHA256SUMS"
-      },
-      {
         "name": "rapp-0.13.1-omarchy-x86_64.tar.gz",
         "size": 21855715,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.13.1.pkg",
-        "size": 20097415,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1.pkg"
-      },
-      {
         "name": "rapp-omarchy-0.13.1-1-x86_64.pkg.tar.zst",
         "size": 20953294,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-omarchy-0.13.1-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.13.1-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.13.1/rapp-0.13.1-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -4833,9 +4923,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.12.2-omarchy-x86_64-SHA256SUMS",
-        "size": 207,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2-omarchy-x86_64-SHA256SUMS"
+        "name": "rapp-0.12.2.pkg",
+        "size": 19901525,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2.pkg"
       },
       {
         "name": "rapp-0.12.2-omarchy-x86_64.tar.gz",
@@ -4843,9 +4933,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.12.2.pkg",
-        "size": 19901525,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2.pkg"
+        "name": "rapp-0.12.2-omarchy-x86_64-SHA256SUMS",
+        "size": 207,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.2/rapp-0.12.2-omarchy-x86_64-SHA256SUMS"
       },
       {
         "name": "rapp-omarchy-0.12.2-5-x86_64.pkg.tar.zst",
@@ -4863,6 +4953,11 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.12.1",
     "assets": [
       {
+        "name": "rapp-0.12.1.pkg",
+        "size": 19298384,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.1/rapp-0.12.1.pkg"
+      },
+      {
         "name": "latest.json",
         "size": 339,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.1/latest.json"
@@ -4871,11 +4966,6 @@
         "name": "rapp-0.12.1-macos-arm64.zip",
         "size": 19321838,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.1/rapp-0.12.1-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.12.1.pkg",
-        "size": 19298384,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.12.1/rapp-0.12.1.pkg"
       }
     ]
   },
@@ -4938,9 +5028,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.10.7",
     "assets": [
       {
-        "name": "Fcitx5-for-Sumi-0.5.0.15-arm64.pkg",
-        "size": 61312645,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/Fcitx5-for-Sumi-0.5.0.15-arm64.pkg"
+        "name": "rapp-0.10.7-macos-arm64.zip",
+        "size": 18694695,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/rapp-0.10.7-macos-arm64.zip"
       },
       {
         "name": "latest.json",
@@ -4948,14 +5038,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/latest.json"
       },
       {
-        "name": "rapp-0.10.7-macos-arm64.zip",
-        "size": 18694695,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/rapp-0.10.7-macos-arm64.zip"
-      },
-      {
         "name": "rapp-0.10.7.pkg",
         "size": 18679375,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/rapp-0.10.7.pkg"
+      },
+      {
+        "name": "Fcitx5-for-Sumi-0.5.0.15-arm64.pkg",
+        "size": 61312645,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.7/Fcitx5-for-Sumi-0.5.0.15-arm64.pkg"
       }
     ]
   },
@@ -5048,14 +5138,14 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.3/latest.json"
       },
       {
-        "name": "rapp-0.10.3-macos-arm64.zip",
-        "size": 18644995,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.3/rapp-0.10.3-macos-arm64.zip"
-      },
-      {
         "name": "rapp-0.10.3.pkg",
         "size": 18628258,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.3/rapp-0.10.3.pkg"
+      },
+      {
+        "name": "rapp-0.10.3-macos-arm64.zip",
+        "size": 18644995,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.3/rapp-0.10.3-macos-arm64.zip"
       }
     ]
   },
@@ -5113,9 +5203,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.10.0",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 339,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.0/latest.json"
+        "name": "rapp-0.10.0.pkg",
+        "size": 18569966,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.0/rapp-0.10.0.pkg"
       },
       {
         "name": "rapp-0.10.0-macos-arm64.zip",
@@ -5123,9 +5213,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.0/rapp-0.10.0-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.10.0.pkg",
-        "size": 18569966,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.0/rapp-0.10.0.pkg"
+        "name": "latest.json",
+        "size": 339,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.10.0/latest.json"
       }
     ]
   },
@@ -5188,11 +5278,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.8.0",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 336,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.8.0/latest.json"
-      },
-      {
         "name": "rapp-0.8.0-macos-arm64.zip",
         "size": 18051026,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.8.0/rapp-0.8.0-macos-arm64.zip"
@@ -5201,6 +5286,11 @@
         "name": "rapp-0.8.0.pkg",
         "size": 18033179,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.8.0/rapp-0.8.0.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 336,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.8.0/latest.json"
       }
     ]
   },
@@ -5213,11 +5303,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.7.1",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 446,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.1/latest.json"
-      },
-      {
         "name": "rapp-0.7.1-macos-arm64.zip",
         "size": 16636258,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.1/rapp-0.7.1-macos-arm64.zip"
@@ -5226,6 +5311,11 @@
         "name": "rapp-0.7.1.pkg",
         "size": 16621640,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.1/rapp-0.7.1.pkg"
+      },
+      {
+        "name": "latest.json",
+        "size": 446,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.1/latest.json"
       }
     ]
   },
@@ -5238,9 +5328,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.7.0",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 552,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.0/latest.json"
+        "name": "rapp-0.7.0.pkg",
+        "size": 16623019,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.0/rapp-0.7.0.pkg"
       },
       {
         "name": "rapp-0.7.0-macos-arm64.zip",
@@ -5248,9 +5338,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.0/rapp-0.7.0-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.7.0.pkg",
-        "size": 16623019,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.0/rapp-0.7.0.pkg"
+        "name": "latest.json",
+        "size": 552,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.7.0/latest.json"
       }
     ]
   },
@@ -5263,9 +5353,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.6.0",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 565,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.6.0/latest.json"
+        "name": "rapp-0.6.0.pkg",
+        "size": 15250870,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.6.0/rapp-0.6.0.pkg"
       },
       {
         "name": "rapp-0.6.0-macos-arm64.zip",
@@ -5273,9 +5363,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.6.0/rapp-0.6.0-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.6.0.pkg",
-        "size": 15250870,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.6.0/rapp-0.6.0.pkg"
+        "name": "latest.json",
+        "size": 565,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.6.0/latest.json"
       }
     ]
   },
@@ -5287,16 +5377,6 @@
     "published_at": "2026-11-13T17:33:06Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.5.5",
     "assets": [
-      {
-        "name": "latest.json",
-        "size": 499,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.5/latest.json"
-      },
-      {
-        "name": "rapp-0.5.5-macos-arm64.zip",
-        "size": 14343260,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.5/rapp-0.5.5-macos-arm64.zip"
-      },
       {
         "name": "rapp-0.5.5.pkg",
         "size": 14328774,
@@ -5311,6 +5391,16 @@
         "name": "rapp-relay.service",
         "size": 726,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.5/rapp-relay.service"
+      },
+      {
+        "name": "latest.json",
+        "size": 499,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.5/latest.json"
+      },
+      {
+        "name": "rapp-0.5.5-macos-arm64.zip",
+        "size": 14343260,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.5/rapp-0.5.5-macos-arm64.zip"
       }
     ]
   },
@@ -5323,9 +5413,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.5.3",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 336,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/latest.json"
+        "name": "rapp-relay.service",
+        "size": 726,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-relay.service"
       },
       {
         "name": "rapp-0.5.3-macos-arm64.zip",
@@ -5333,9 +5423,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-0.5.3-macos-arm64.zip"
       },
       {
-        "name": "rapp-0.5.3.pkg",
-        "size": 14252181,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-0.5.3.pkg"
+        "name": "latest.json",
+        "size": 336,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/latest.json"
       },
       {
         "name": "rapp-relay-x86_64-linux",
@@ -5343,9 +5433,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-relay-x86_64-linux"
       },
       {
-        "name": "rapp-relay.service",
-        "size": 726,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-relay.service"
+        "name": "rapp-0.5.3.pkg",
+        "size": 14252181,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.3/rapp-0.5.3.pkg"
       }
     ]
   },
@@ -5358,34 +5448,9 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.5.2",
     "assets": [
       {
-        "name": "latest.json",
-        "size": 469,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/latest.json"
-      },
-      {
-        "name": "rapp-0.5.2-macos-arm64.zip",
-        "size": 14257492,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-macos-arm64.zip"
-      },
-      {
-        "name": "rapp-0.5.2-omarchy-x86_64-SHA256SUMS",
-        "size": 205,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.5.2-omarchy-x86_64.tar.gz",
-        "size": 15922367,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-omarchy-x86_64.tar.gz"
-      },
-      {
         "name": "rapp-0.5.2.pkg",
         "size": 14242108,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2.pkg"
-      },
-      {
-        "name": "rapp-omarchy-0.5.2-1-x86_64.pkg.tar.zst",
-        "size": 15590194,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-omarchy-0.5.2-1-x86_64.pkg.tar.zst"
       },
       {
         "name": "rapp-relay-x86_64-linux",
@@ -5396,6 +5461,31 @@
         "name": "rapp-relay.service",
         "size": 726,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-relay.service"
+      },
+      {
+        "name": "latest.json",
+        "size": 469,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/latest.json"
+      },
+      {
+        "name": "rapp-0.5.2-macos-arm64.zip",
+        "size": 14257492,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.5.2-omarchy-x86_64.tar.gz",
+        "size": 15922367,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.5.2-1-x86_64.pkg.tar.zst",
+        "size": 15590194,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-omarchy-0.5.2-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.5.2-omarchy-x86_64-SHA256SUMS",
+        "size": 205,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.2/rapp-0.5.2-omarchy-x86_64-SHA256SUMS"
       }
     ]
   },
@@ -5408,6 +5498,21 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.5.1",
     "assets": [
       {
+        "name": "rapp-relay.service",
+        "size": 726,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-relay.service"
+      },
+      {
+        "name": "rapp-relay-x86_64-linux",
+        "size": 4705400,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-relay-x86_64-linux"
+      },
+      {
+        "name": "rapp-0.5.1.pkg",
+        "size": 14089705,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-0.5.1.pkg"
+      },
+      {
         "name": "rapp-0.5.1-omarchy-x86_64-SHA256SUMS",
         "size": 205,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-0.5.1-omarchy-x86_64-SHA256SUMS"
@@ -5418,24 +5523,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-0.5.1-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.5.1.pkg",
-        "size": 14089705,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-0.5.1.pkg"
-      },
-      {
         "name": "rapp-omarchy-0.5.1-1-x86_64.pkg.tar.zst",
         "size": 15236198,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-omarchy-0.5.1-1-x86_64.pkg.tar.zst"
-      },
-      {
-        "name": "rapp-relay-x86_64-linux",
-        "size": 4705400,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-relay-x86_64-linux"
-      },
-      {
-        "name": "rapp-relay.service",
-        "size": 726,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.1/rapp-relay.service"
       }
     ]
   },
@@ -5448,6 +5538,21 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.5.0",
     "assets": [
       {
+        "name": "rapp-relay.service",
+        "size": 726,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-relay.service"
+      },
+      {
+        "name": "rapp-0.5.0.pkg",
+        "size": 14020765,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0.pkg"
+      },
+      {
+        "name": "rapp-relay-x86_64-linux",
+        "size": 4703552,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-relay-x86_64-linux"
+      },
+      {
         "name": "rapp-0.5.0-omarchy-x86_64-SHA256SUMS",
         "size": 205,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-omarchy-x86_64-SHA256SUMS"
@@ -5458,24 +5563,9 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0-omarchy-x86_64.tar.gz"
       },
       {
-        "name": "rapp-0.5.0.pkg",
-        "size": 14020765,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-0.5.0.pkg"
-      },
-      {
         "name": "rapp-omarchy-0.5.0-1-x86_64.pkg.tar.zst",
         "size": 15157420,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-omarchy-0.5.0-1-x86_64.pkg.tar.zst"
-      },
-      {
-        "name": "rapp-relay-x86_64-linux",
-        "size": 4703552,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-relay-x86_64-linux"
-      },
-      {
-        "name": "rapp-relay.service",
-        "size": 726,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.5.0/rapp-relay.service"
       }
     ]
   },
@@ -5488,26 +5578,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.4.1",
     "assets": [
       {
-        "name": "rapp-0.4.1-omarchy-x86_64-SHA256SUMS",
-        "size": 205,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.4.1-omarchy-x86_64.tar.gz",
-        "size": 14984628,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1-omarchy-x86_64.tar.gz"
-      },
-      {
-        "name": "rapp-0.4.1.pkg",
-        "size": 13539329,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1.pkg"
-      },
-      {
-        "name": "rapp-omarchy-0.4.1-1-x86_64.pkg.tar.zst",
-        "size": 14747478,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-omarchy-0.4.1-1-x86_64.pkg.tar.zst"
-      },
-      {
         "name": "rapp-relay-x86_64-linux",
         "size": 4699904,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-relay-x86_64-linux"
@@ -5516,6 +5586,26 @@
         "name": "rapp-relay.service",
         "size": 726,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-relay.service"
+      },
+      {
+        "name": "rapp-0.4.1.pkg",
+        "size": 13539329,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1.pkg"
+      },
+      {
+        "name": "rapp-0.4.1-omarchy-x86_64.tar.gz",
+        "size": 14984628,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.4.1-omarchy-x86_64-SHA256SUMS",
+        "size": 205,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-0.4.1-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-omarchy-0.4.1-1-x86_64.pkg.tar.zst",
+        "size": 14747478,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.1/rapp-omarchy-0.4.1-1-x86_64.pkg.tar.zst"
       }
     ]
   },
@@ -5528,16 +5618,6 @@
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.4.0",
     "assets": [
       {
-        "name": "rapp-0.4.0-omarchy-x86_64-SHA256SUMS",
-        "size": 205,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-0.4.0-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.4.0-omarchy-x86_64.tar.gz",
-        "size": 14898671,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-0.4.0-omarchy-x86_64.tar.gz"
-      },
-      {
         "name": "rapp-0.4.0.pkg",
         "size": 13456703,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-0.4.0.pkg"
@@ -5546,6 +5626,16 @@
         "name": "rapp-omarchy-0.4.0-1-x86_64.pkg.tar.zst",
         "size": 14681202,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-omarchy-0.4.0-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "rapp-0.4.0-omarchy-x86_64-SHA256SUMS",
+        "size": 205,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-0.4.0-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.4.0-omarchy-x86_64.tar.gz",
+        "size": 14898671,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.4.0/rapp-0.4.0-omarchy-x86_64.tar.gz"
       }
     ]
   },
@@ -5557,6 +5647,11 @@
     "published_at": "2026-11-12T03:35:03Z",
     "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.3.0",
     "assets": [
+      {
+        "name": "rapp.dmg",
+        "size": 14144581,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.3.0/rapp.dmg"
+      },
       {
         "name": "rapp-0.3.0.pkg",
         "size": 12791354,
@@ -5571,11 +5666,6 @@
         "name": "rapp-relay.service",
         "size": 726,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.3.0/rapp-relay.service"
-      },
-      {
-        "name": "rapp.dmg",
-        "size": 14144581,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.3.0/rapp.dmg"
       }
     ]
   }
