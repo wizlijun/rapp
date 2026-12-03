@@ -66,11 +66,16 @@ List<Object?> _list(Object? v) {
 }
 
 class Workspace {
-  Workspace({List<AppRef>? favorites, List<Project>? projects})
+  Workspace({List<AppRef>? favorites, List<Project>? projects, List<String>? freeZoneDevices})
       : favorites = favorites ?? [],
-        projects = projects ?? [];
+        projects = projects ?? [],
+        freeZoneDevices = freeZoneDevices ?? [];
   final List<AppRef> favorites;
   final List<Project> projects;
+
+  /// The devices (9-digit ids) tagged with 自由区: their columns stay on its 全景 even with none of its sessions
+  /// (project-devices spec). Order means nothing.
+  final List<String> freeZoneDevices;
 
   Map<String, Object?> toJson() => {
         'version': workspaceVersion,
@@ -96,6 +101,7 @@ class Workspace {
               ],
             },
         ],
+        if (freeZoneDevices.isNotEmpty) 'freeZoneDevices': [...freeZoneDevices],
       };
 
   static Workspace fromJson(Object? json) {
@@ -130,7 +136,12 @@ class Workspace {
       }
       if (seenIds.add(id)) projects.add(Project(id, name, members, pinned, devices));
     }
-    return Workspace(favorites: favorites, projects: projects);
+    final freeZoneDevices = <String>[];
+    for (final d in _list(json['freeZoneDevices'])) {
+      final s = _str(d, required: true);
+      if (!freeZoneDevices.contains(s)) freeZoneDevices.add(s);
+    }
+    return Workspace(favorites: favorites, projects: projects, freeZoneDevices: freeZoneDevices);
   }
 }
 

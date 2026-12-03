@@ -1,5 +1,5 @@
 // 项目和常用 as a synced document (sync spec §7.3): one keyed item per project (`p:<id>`) and per favourite
-// (`f:<device>/<bundle>`). Kept on this device in `devices/<id>/workspace.json` (`{"at", "doc"}`); the old
+// (`f:<device>/<bundle>`), and one per device tagged with 自由区 (`z:<device>`). Kept on this device in `devices/<id>/workspace.json` (`{"at", "doc"}`); the old
 // `shared/workspace.json` is still written (version 1) for older versions and read once to migrate.
 import 'dart:convert';
 import 'dart:io';
@@ -17,17 +17,22 @@ Map<String, Object?> _favJson(AppRef f) => (Workspace(favorites: [f]).toJson()['
 List<MapEntry<String, Object?>> workspaceItems(Workspace w) => [
       for (final p in w.projects) MapEntry('p:${p.id}', _projectJson(p)),
       for (final f in w.favorites) MapEntry('f:${f.key}', _favJson(f)),
+      for (final d in w.freeZoneDevices) MapEntry('z:$d', {'device': d}),
     ];
 
 /// The workspace in [d], items that do not read skipped.
 Workspace workspaceOf(KeyedDoc d) {
   final projects = <Object?>[], favorites = <Object?>[];
+  final free = <String>{};
   for (final k in d.keys) {
     final v = d.items[k]!.v;
     if (k.startsWith('p:')) projects.add(v);
     if (k.startsWith('f:')) favorites.add(v);
+    if (k.startsWith('z:') && v is Map && v['device'] is String && (v['device'] as String).isNotEmpty) {
+      free.add(v['device'] as String);
+    }
   }
-  final w = Workspace();
+  final w = Workspace(freeZoneDevices: free.toList());
   for (final p in projects) {
     try {
       w.projects.addAll(Workspace.fromJson({'version': workspaceVersion, 'projects': [p]}).projects);

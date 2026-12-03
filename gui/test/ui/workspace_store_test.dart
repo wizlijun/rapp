@@ -177,6 +177,15 @@ void main() {
     expect(dup.projects.single.devices, ['1', '2']);
   });
 
+  test('freeZoneDevices round-trip, deduplicated, and are not written when empty', () {
+    expect(Workspace().toJson().containsKey('freeZoneDevices'), isFalse);
+    final w = Workspace(freeZoneDevices: ['111111111']);
+    final back = Workspace.fromJson(jsonDecode(jsonEncode(w.toJson())));
+    expect(back.freeZoneDevices, ['111111111']);
+    expect(Workspace.fromJson({'version': 1, 'freeZoneDevices': ['1', '1', '2']}).freeZoneDevices, ['1', '2']);
+    expect(() => Workspace.fromJson({'version': 1, 'freeZoneDevices': [1]}), throwsFormatException);
+  });
+
   test('devices that are not a list of strings are a bad file', () {
     for (final bad in [
       'x',

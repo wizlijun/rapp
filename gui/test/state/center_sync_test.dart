@@ -304,6 +304,15 @@ void main() {
       final merged = KeyedDoc.fromJson(d.merge(mine.toJson(), theirs.toJson(), first: true))!;
       expect(workspaceOf(merged).projects.single.devices, ['222', '333', '111']);
     });
+
+    test('devices tagged with 自由区 sync as their own items and merge from both sides', () {
+      final mine = KeyedDoc()..stamp(workspaceItems(Workspace(freeZoneDevices: ['111'])), 0);
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(freeZoneDevices: ['222'])), 50);
+      expect(mine.items.keys, ['z:111']);
+      final d = WorkspaceDoc(deviceDir: () => null, sharedDir: () => '${tmp.path}/s');
+      final merged = KeyedDoc.fromJson(d.merge(mine.toJson(), theirs.toJson(), first: true))!;
+      expect(workspaceOf(merged).freeZoneDevices.toSet(), {'111', '222'});
+    });
   });
 
   group('rules', () {
