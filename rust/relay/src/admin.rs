@@ -450,7 +450,8 @@ impl Handler {
         }
         match self.relay().tenant_remove(tenant) {
             Ok(Some(n)) => {
-                self.relay().audit().event("tenant_remove", json!({"tenant": tenant, "revoked": n, "by": by}), true);
+                // The tenant's directory is gone by now: the line lands in the relay's audit, naming the tenant.
+                self.relay().audit().user(tenant, "tenant_remove", json!({"revoked": n, "by": by}), true);
                 ok(json!({"revoked": n}))
             }
             Ok(None) => err("no tenant"),
