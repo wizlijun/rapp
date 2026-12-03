@@ -21,7 +21,7 @@ pub use runner::{Out, Runner, SystemRunner};
 pub const LEGACY_BUNDLE_ID: &str = "com.rapp.rapp";
 /// The bundle id of the App Store record (iPhone, iPad and Mac).
 pub const APP_STORE_BUNDLE_ID: &str = "com.rapphub.rapp";
-pub const BUNDLE_ID: &str = LEGACY_BUNDLE_ID;
+pub const BUNDLE_ID: &str = APP_STORE_BUNDLE_ID;
 pub const MACOS_ARM64_PLATFORM: &str = "macos-arm64";
 pub const MACOS_X86_64_PLATFORM: &str = "macos-x86_64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]

@@ -124,15 +124,18 @@ class _PictureState extends State<Picture> implements TouchSink {
   _Target? _held;
   Offset _heldAt = Offset.zero;
 
+  /// Offline, or another macOS account has A's screen: nothing reaches the port.
+  bool get _noInput => widget.frozen || widget.session.viewOnly;
+
   void _mouse(String kind, String button, Offset local, _Target t, {Object? sid}) {
-    if (widget.frozen) return;
+    if (_noInput) return;
     if (kind == 'down' || kind == 'drag') _heldAt = local;
     final p = toRemote(local, t.fit, t.win);
     widget.state.port?.mouse(sid ?? _sid, t.win.id, kind, button, p.dx, p.dy, _count);
   }
 
   void _scroll(Offset local, Offset delta) {
-    if (widget.frozen) return;
+    if (_noInput) return;
     final t = _at(local);
     if (!t.usable || !t.pic.contains(local)) return;
     final p = toRemote(local, t.fit, t.win);
@@ -539,7 +542,7 @@ class _PictureState extends State<Picture> implements TouchSink {
               ? KeyEventResult.ignored
               : layoutShortcut(event, widget.state) ||
                       scopeShortcut(event, widget.state) ||
-                      widget.state.port?.handleKeyEvent(_sid, event) == true
+                      (!widget.session.viewOnly && widget.state.port?.handleKeyEvent(_sid, event) == true)
               ? KeyEventResult.handled
               : KeyEventResult.ignored,
           onFocusChange: (hasFocus) {

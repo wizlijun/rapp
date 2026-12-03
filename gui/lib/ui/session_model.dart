@@ -31,7 +31,11 @@ class SessionEntry {
     this.label,
     this.standby,
     this.openOn,
+    this.viewOnly = false,
   });
+
+  /// Live, and another macOS account has the device's screen: view only (multi-account §4.3).
+  final bool viewOnly;
 
   /// Where other apps have it open, `在 <设备名> 上开着`: a 别处开着 card; null for every other card.
   final String? openOn;

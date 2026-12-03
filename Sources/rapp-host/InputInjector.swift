@@ -4,7 +4,9 @@ import RappCore
 
 /// Turns input messages into system-wide events. These are the same events a
 /// real mouse and keyboard produce, so the target app needs no cooperation;
-/// the price is that the Mac's real pointer and focus are used.
+/// the price is that the Mac's real pointer and focus are used. Every event goes out
+/// through `postHere`: into this login session only, and only while it is on the
+/// screen (multi-account spec §5).
 ///
 /// `app == nil` is a desktop session: the input goes to whatever is under the
 /// pointer or frontmost, with no activation and no top-window check.
@@ -57,7 +59,7 @@ final class InputInjector {
             // be elsewhere when this event is created. Address the wheel event
             // explicitly, instead of inheriting that stale pointer position.
             event.location = point
-            event.post(tap: .cghidEventTap)
+            postHere(event)
 
         case let .text(text):
             activateIfNeeded(table: table)
@@ -68,7 +70,7 @@ final class InputInjector {
                     chunk.withUnsafeBufferPointer {
                         event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
                     }
-                    event.post(tap: .cghidEventTap)
+                    postHere(event)
                 }
                 usleep(5_000)
             }
@@ -77,7 +79,7 @@ final class InputInjector {
             activateIfNeeded(table: table)
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: down) else { return }
             event.flags = CGEventFlags(rawValue: modifiers)
-            event.post(tap: .cghidEventTap)
+            postHere(event)
             if down { held.pressKey(keyCode) } else { held.releaseKey(keyCode) }
 
         default:
@@ -118,7 +120,7 @@ final class InputInjector {
                                   mouseButton: cgButton) else { return }
         event.setIntegerValueField(.mouseEventClickState, value: Int64(max(1, clickCount)))
         event.flags = []
-        event.post(tap: .cghidEventTap)
+        postHere(event)
         lastPoint = point
         if kind == .down { held.pressButton(button) } else if kind == .up { held.releaseButton(button) }
     }
@@ -130,7 +132,7 @@ final class InputInjector {
         for code in keys {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false) else { continue }
             event.flags = []
-            event.post(tap: .cghidEventTap)
+            postHere(event)
         }
         for button in buttons {
             post(button == .left ? .leftMouseUp : .rightMouseUp, at: lastPoint, button: button == .left ? .left : .right)
@@ -229,7 +231,7 @@ final class InputInjector {
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                                   mouseButton: button) else { return }
         event.flags = []
-        event.post(tap: .cghidEventTap)
+        postHere(event)
     }
 
     /// Display origin + window top-left + (x, y), kept on the display (spec §3.4).
