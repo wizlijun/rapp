@@ -199,16 +199,17 @@ and `项目`/`算力` detail), existing-center warning before starting another
 global settings, left-docked folded device badges with flight animation (compact
 OS mark, without lanyard slot or icon ring), `需要你` ignore/reminder log and
 equal-width AI usage detail tabs, restoring hidden/minimized application windows
-before streaming on X11/Hyprland, session-list standby peek (including
-`host-linux` quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal
-consent hints share the macOS 0.15.132 layout and rules (alongside hardened
-multi-user & TCP relay support in `rapp-relay`, with 99 default relayed streams
-per device and reliable TCP close-line delivery).
+before streaming on X11/Hyprland, view-only client handling when another Mac
+account holds the screen, session-list standby peek (including `host-linux`
+quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal consent hints
+share the macOS 0.15.134 layout and rules (alongside hardened multi-user & TCP
+relay support in `rapp-relay`, with 99 default relayed streams per device and
+reliable TCP close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.132); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.134); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
