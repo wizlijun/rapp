@@ -2923,3 +2923,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 切换版的发版说明要单独一条写：升级后要在「隐私与安全性」里重新打开 rApp 的「录屏与系统录音」和「辅助功能」
 - [ ] 切换版发出后实机看：自动更新能从过渡版换过去；登录项里 rApp 的名字和图标正常；被控端密码（钥匙串）还在
 - [ ] App Store Connect 建 App 记录（iOS + macOS，套装 ID com.rapphub.rapp），之后申请 Persistent Content Capture
+
+## Linux 0.15.134 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.134`（`1040d680` / `c43124a1`，合并覆盖 `0.15.133`–`0.15.134`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.134](https://github.com/wizlijun/rapp/releases/tag/v0.15.134) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.133`–`0.15.134`（多账号 Mac 仅观看客户端提示与 `rapp-host-core` 状态、macOS `com.rapphub.rapp` 包标识过渡/切换及网站 `/privacy`）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`cargo test --locked -p rapp-host-core -p rapp-update`（119/119 通过）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,488 项测试（`+5488 ~7` 零失败一次通过）。
+- [x] `v0.15.134`（源码 `b7fe82e6`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.134` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015134-parity.md`。
