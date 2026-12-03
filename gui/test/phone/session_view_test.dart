@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/key_bar.dart' show KeyBar;
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/session_view.dart';
+import 'package:rapp/term/term_painter.dart';
+import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/term/term_wire.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -49,8 +52,9 @@ void main() {
         visible: const Rect.fromLTWH(0, 0, 1, 1),
       );
 
-  Future<void> boot(WidgetTester tester, {required String app, required bool phone, bool termFit = true}) async {
-    tester.view.physicalSize = const Size(390, 844);
+  Future<void> boot(WidgetTester tester,
+      {required String app, required bool phone, bool termFit = true, Size size = const Size(390, 844)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     t = FakeTransport();
@@ -275,5 +279,129 @@ void main() {
     await tester.pump();
     expect(s.currentRemote!.composer.draft, 'hello');
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  // ---- Phone fit-and-voice (2026-12-04): 7a–7e, 8a, 8b at the four phone sizes ----
+
+  /// Every pending timer run out (the fill's settle, the dock's moves).
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
+    // What covers the bottom is measured after a layout and taken up a frame later.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// A screen for the terminal's model: [rows] rows of [cols], the cursor on row [cy].
+  void screen(int cols, int rows, {int cy = 0}) {
+    final m = term.model(s.currentRemote!.sid)!..expect('%3');
+    m.apply(TermScreen(
+      pane: '%3', rev: 1, cols: cols, rows: rows, cx: 0, cy: cy, cursor: true, alt: false, full: true, more: false,
+      lines: [for (var i = 0; i < rows; i++) (i, 'line $i')], hist: null, limit: null, wrapped: const {},
+    ));
+  }
+
+  for (final size in const [Size(390, 844), Size(402, 874), Size(874, 402), Size(375, 667)]) {
+    final n = '${size.width.toInt()}x${size.height.toInt()}';
+
+    testWidgets('7a 7b 7c: the picture fills the whole screen at $n, a double tap shows it whole', (tester) async {
+      await boot(tester, app: 'Safari', phone: true, size: size);
+      await settle(tester);
+      final pic = tester.getRect(find.byType(Texture));
+      // Filled: the picture covers the stage, and the stage is the whole screen (no 480 cap, no 返回 row).
+      expect(pic.left, lessThanOrEqualTo(0.01), reason: n);
+      expect(pic.top, lessThanOrEqualTo(0.01), reason: n);
+      expect(pic.right, greaterThanOrEqualTo(size.width - 0.01), reason: n);
+      expect(pic.bottom, greaterThanOrEqualTo(size.height - 0.01), reason: n);
+      // 返回 floats over the picture's corner, a 56 target.
+      final back = tester.getRect(find.byKey(const Key('phone-back')));
+      expect(back.topLeft, Offset.zero);
+      expect(back.height, greaterThanOrEqualTo(44));
+      // A double tap: the whole window, letterboxed.
+      final at = Offset(size.width / 2, size.height / 2);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at);
+      await settle(tester);
+      final whole = tester.getRect(find.byType(Texture));
+      expect(whole.width <= size.width + 0.01 && whole.height <= size.height + 0.01, isTrue, reason: '$n whole: $whole');
+      expect((whole.width - size.width).abs() < 0.01 || (whole.height - size.height).abs() < 0.01, isTrue, reason: '$n whole: $whole');
+      expect(s.currentRemote!.currentZoomed, isFalse);
+      // And again: filled.
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at);
+      await settle(tester);
+      expect(s.currentRemote!.currentZoomed, isTrue);
+      expect(port.calls.where((c) => c.$1 == 'resize'), isEmpty, reason: 'A is never resized');
+    });
+
+    testWidgets('7d: the raw terminal fills the width at $n, A keeps its size', (tester) async {
+      await boot(tester, app: 'term:pty:w', phone: true, size: size);
+      screen(80, 24);
+      await tester.tap(find.text('看原样'));
+      await settle(tester);
+      final stage = tester.getRect(find.byType(TermStage));
+      expect(stage.width, size.width, reason: '$n: no 480 cap');
+      final painter = tester.widget<CustomPaint>(find.byKey(const Key('term-grid'))).painter! as TermPainter;
+      expect(80 * painter.metrics.cellW, closeTo(size.width, 1.5), reason: '$n: the grid fills the width');
+      expect(views().every((v) => v['fit'] == false), isTrue);
+      expect(term.calls.where((c) => c.$1 == 'resize'), isEmpty);
+    });
+
+    testWidgets('8a 8b: no 快捷区 at $n; ⌨ opens the text area alone', (tester) async {
+      await boot(tester, app: 'term:pty:w', phone: true, size: size);
+      await settle(tester);
+      expect(find.byType(KeyBar), findsNothing);
+      expect(find.byKey(const Key('dock-quick')), findsNothing);
+      await tester.tap(find.byKey(const Key('composer-open')));
+      await settle(tester);
+      expect(find.byKey(const Key('composer-field')), findsOneWidget);
+      expect(find.byType(KeyBar), findsNothing, reason: 'the text area alone, no 快捷区');
+      expect(find.byKey(const Key('dock-quick')), findsNothing);
+    });
+  }
+
+  testWidgets('8a: the picture has no 快捷区 either', (tester) async {
+    await boot(tester, app: 'Safari', phone: true);
+    await settle(tester);
+    expect(find.byType(KeyBar), findsNothing);
+    await tester.tap(find.byKey(const Key('composer-open')));
+    await settle(tester);
+    expect(find.byKey(const Key('composer-field')), findsOneWidget);
+    expect(find.byType(KeyBar), findsNothing);
+  });
+
+  testWidgets('8b: ⋯ has Esc, ⌃C and the commands; Esc goes to the terminal', (tester) async {
+    await boot(tester, app: 'term:pty:w', phone: true);
+    await tester.tap(find.byKey(const Key('session-more')));
+    await settle(tester);
+    expect(find.byKey(const Key('more-esc')), findsOneWidget);
+    expect(find.byKey(const Key('more-cc')), findsOneWidget);
+    expect(find.text('命令'), findsOneWidget);
+    expect(find.byKey(const Key('menu-settings')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('more-esc')));
+    await settle(tester);
+    expect(find.byKey(const Key('more-esc')), findsNothing, reason: 'the sheet closes');
+    final keys = [for (final c in term.calls) if (c.$1 == 'keys') c.$2['keys']];
+    expect(keys, [
+      ['Esc'],
+    ]);
+    await tester.tap(find.byKey(const Key('session-more')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('more-cc')));
+    await settle(tester);
+    expect([for (final c in term.calls) if (c.$1 == 'keys') c.$2['keys']].last, ['Ctrl-C']);
+  });
+
+  testWidgets('8b: ⌃C on a picture goes as the app key', (tester) async {
+    await boot(tester, app: 'Safari', phone: true);
+    await tester.tap(find.byKey(const Key('session-more')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('more-cc')));
+    await settle(tester);
+    expect(port.calls.where((c) => c.$1 == 'key'), isNotEmpty);
   });
 }

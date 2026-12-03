@@ -20,6 +20,11 @@ const pinchSlop = 12.0;
 const twoTapTime = Duration(milliseconds: 250);
 const twoTapSlop = 8.0;
 
+/// A second tap landing within this long of the first one's lift, and within [doubleTapSlop] of it, is a double tap
+/// (only where [TouchGestures.onDoubleTap] is set: the phone's picture, 7b).
+const doubleTapTime = Duration(milliseconds: 300);
+const doubleTapSlop = 24.0;
+
 /// What fingers mean on a picture and on a terminal alike (pinch-zoom spec §6.2): one recognizer for both.
 abstract interface class TouchSink {
   /// A finger press now; `e` is the finger's down event. True: the sink took a real press, and this finger is held
@@ -69,6 +74,16 @@ class TouchGestures {
   final double Function() zoom;
   final bool Function(Offset local) inside;
   final bool zoomable;
+
+  /// Set: a quick second tap near the first is this, never a press on A (the phone's picture toggles 铺满 / 整张, 7b).
+  /// The first tap went to A as a tap already. Null: every tap is a press.
+  void Function(Offset at)? onDoubleTap;
+
+  /// The last one-finger tap's lift (time and place), and the finger now down as the second of a double tap.
+  Duration? _tapAt;
+  Offset _tapPos = Offset.zero;
+  int? _second;
+  Offset _secondPos = Offset.zero;
 
   /// Where each finger counted is now (a finger landing during a two-finger gesture is not, T5).
   final _touches = <int, Offset>{};
@@ -134,6 +149,8 @@ class TouchGestures {
       // for: a two-finger gesture; a held-back press never happened.
       _dropPending();
       _panning = null;
+      _second = null;
+      _tapAt = null;
       _two = _Two.undecided;
       _twoAt = e.timeStamp;
       _twoStart = _centre;
@@ -144,6 +161,17 @@ class TouchGestures {
       return;
     }
     if (_pressed != null) return; // T2
+    final last = _tapAt;
+    if (onDoubleTap != null &&
+        last != null &&
+        _touches.length == 1 &&
+        e.timeStamp - last <= doubleTapTime &&
+        (e.localPosition - _tapPos).distance <= doubleTapSlop) {
+      _tapAt = null;
+      _second = e.pointer;
+      _secondPos = e.localPosition;
+      return;
+    }
     final zoomed = zoom() > 1;
     if (!zoomed && !inside(e.localPosition)) {
       sink.press(e); // outside: blurs now, holds nothing
@@ -174,6 +202,17 @@ class TouchGestures {
     if (_two != null) {
       _twoTime = e.timeStamp;
       return _twoMove((e.localPosition - before) / _touches.length.toDouble());
+    }
+    if (e.pointer == _second) {
+      // Moved off: no double tap; zoomed, the finger pans from where it landed.
+      if ((e.localPosition - _secondPos).distance <= touchSlop) return;
+      _second = null;
+      if (zoom() > 1) {
+        _panning = e.pointer;
+        _viewMoved = true;
+        sink.pan(e.localPosition - _secondPos);
+      }
+      return;
     }
     final p = _pending;
     if (p != null) {
@@ -305,7 +344,14 @@ class TouchGestures {
       _flush();
       if (_pressed != e.pointer) return; // the sink pressed nothing: nothing to release
       _pressed = null;
-      return sink.release(p!.localPosition, e); // a tap: up where it landed, the jitter never reached A
+      _tapAt = e.timeStamp;
+      _tapPos = p!.localPosition;
+      return sink.release(p.localPosition, e); // a tap: up where it landed, the jitter never reached A
+    }
+    if (e.pointer == _second) {
+      _second = null;
+      if (e is PointerUpEvent) onDoubleTap?.call(_secondPos);
+      return;
     }
     if (e.pointer == _panning) {
       _panning = null;
@@ -368,6 +414,8 @@ class TouchGestures {
     _dropPending();
     _touches.clear();
     _pressed = null;
+    _second = null;
+    _tapAt = null;
     _panning = null;
     _two = null;
     _twoBuffer = Offset.zero;

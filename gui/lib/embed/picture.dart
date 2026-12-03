@@ -37,6 +37,7 @@ class Picture extends StatefulWidget {
     this.keyboard = 0,
     this.asleep = false,
     this.onWake,
+    this.fill = false,
   });
 
   /// Where focus and input go: `state.port`, `state.focusPicture`.
@@ -55,6 +56,10 @@ class Picture extends StatefulWidget {
   /// reaches A. Wheel and hover go through as usual (D16).
   final bool asleep;
   final VoidCallback? onWake;
+
+  /// The phone (7b): a window not zoomed yet opens filling the stage ([coverZoom]), and a double tap toggles
+  /// 铺满 / 整张. The Pad leaves it off: its picture opens whole.
+  final bool fill;
 
   @override
   State<Picture> createState() => _PictureState();
@@ -100,6 +105,52 @@ class _PictureState extends State<Picture> implements TouchSink {
 
   /// Touch (P3): fingers on the picture, turned into presses, drags, scrolls and right taps (T1–T8).
   late final _touch = TouchGestures(sink: this, zoom: () => _zoom.z, inside: _inside, zoomable: pinchZoom);
+
+  /// [Picture.fill]: the window last filled and the zoom it got. While the zoom is still that one, a new stage (a
+  /// rotation) fills again; once the fingers zoomed elsewhere, it is left alone.
+  int? _filledWin;
+  double _filledZ = 0;
+  bool _fillQueued = false;
+
+  void _fillCheck() {
+    if (!widget.fill || _fit1.isEmpty || _fillQueued) return;
+    final cover = coverZoom(_fit1, _stage);
+    final bool want;
+    if (_filledWin != _win.id) {
+      _filledWin = _win.id;
+      _filledZ = _zoom.z == 1 && !_zoom.restoring ? 1 : -1;
+      want = _filledZ == 1 && cover > 1 + 1e-6;
+    } else {
+      want = (_zoom.z - _filledZ).abs() < 1e-6 && (cover - _filledZ).abs() > 1e-6 && !_zoom.restoring;
+    }
+    if (!want) return;
+    _fillQueued = true;
+    // After this frame: the zoom notifies, and the picture rebuilds on it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _fillQueued = false;
+      if (!mounted || _fit1.isEmpty || _filledWin != _win.id) return;
+      _fillTo(coverZoom(_fit1, _stage), Offset(_stage.width / 2, _stage.height / 2));
+    });
+  }
+
+  void _fillTo(double z, Offset focal) {
+    _zoom.zoomTo(z, focal, _fit1, _stage, keyboard: widget.keyboard);
+    _filledZ = _zoom.z;
+    settled();
+  }
+
+  /// A double tap on the phone's picture: zoomed in, back to the whole window; whole, fill the stage about [at].
+  void _toggleFill(Offset at) {
+    if (_fit1.isEmpty) return;
+    if (_zoom.zoomed) {
+      _filledZ = -1; // chosen by hand: no fill comes back by itself
+      _settleTimer?.cancel();
+      _zoom.restore();
+      widget.session.view.unlimited();
+    } else {
+      _fillTo(coverZoom(_fit1, _stage), at);
+    }
+  }
 
   bool _inside(Offset p) {
     final t = _at(p);
@@ -500,6 +551,8 @@ class _PictureState extends State<Picture> implements TouchSink {
         _stage = stage;
         _keyboard = widget.keyboard;
         _content = content;
+        _touch.onDoubleTap = widget.fill ? _toggleFill : null;
+        _fillCheck();
         final zfit = _zoom.zfit(_fit1, stage, keyboard: widget.keyboard);
         final pic = pictureRect(zfit, win.visible);
         _fit = zfit;

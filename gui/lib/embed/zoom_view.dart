@@ -135,6 +135,13 @@ class ZoomView extends ChangeNotifier {
   }
 }
 
+/// The zoom that makes content laid at [fit] (its z-1 rect) cover the whole [stage], at most [ZoomView.maxZoom]:
+/// where the phone's picture starts (7b). 1 for an empty fit.
+double coverZoom(Rect fit, Size stage) {
+  if (fit.width <= 0 || fit.height <= 0) return 1;
+  return math.min(ZoomView.maxZoom, math.max(1.0, math.max(stage.width / fit.width, stage.height / fit.height)));
+}
+
 /// [seen] widened by 25 % of its width and height on each side, kept inside the content.
 Rect viewRange(Rect seen, Size content) {
   final r = seen;

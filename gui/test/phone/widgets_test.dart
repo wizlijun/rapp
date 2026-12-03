@@ -90,20 +90,33 @@ void main() {
     });
   }
 
-  testWidgets('page centers at 480', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(844, 390));
+  // 7e (2026-12-04): the pages use the whole width, landscape included; F4's centred 480 is gone.
+  for (final size in const [Size(390, 844), Size(402, 874), Size(874, 402), Size(375, 667)]) {
+    testWidgets('page fills the width at ${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MediaQuery(
+        data: MediaQueryData(size: size),
+        child: MaterialApp(
+          theme: themeDataFor(RappTheme.avatar),
+          home: const PhonePage(child: SizedBox.expand(key: Key('c'))),
+        ),
+      ));
+      final r = tester.getRect(find.byKey(const Key('c')));
+      expect(r.left, 0);
+      expect(r.width, size.width);
+    });
+  }
+
+  testWidgets('a float button is a 56 target with a 40 face', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MediaQuery(
-      data: const MediaQueryData(size: Size(844, 390)),
-      child: MaterialApp(
-        theme: themeDataFor(RappTheme.avatar),
-        home: const PhonePage(child: SizedBox.expand(key: Key('c'))),
-      ),
-    ));
-    final r = tester.getRect(find.byKey(const Key('c')));
-    expect(r.width, 480);
-    expect(r.left, 182);
-    expect(844 - r.right, 182);
+    var taps = 0;
+    await tester.pumpWidget(wrap(RappTheme.matrix,
+        Center(child: PhoneFloatButton(key: const Key('f'), label: '返回', onPressed: () => taps++))));
+    expect(tester.getSize(find.byKey(const Key('f'))).height, 56);
+    await tester.tap(find.text('返回'));
+    expect(taps, 1);
   });
 
   testWidgets('matrix wraps not truncates', (tester) async {

@@ -46,25 +46,21 @@ Future<void> showPhoneSheet(BuildContext context, PhoneNav nav) {
                     ),
             ),
           );
+      // The whole width, as the pages (7e).
       return SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: phoneMaxWidth),
-            child: DecoratedBox(
-              decoration: t.floatBox().copyWith(
-                  border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  row('助理', PhoneView.assistant),
-                  const SizedBox(height: 12), // Q2
-                  row('设备', PhoneView.devices),
-                  const SizedBox(height: 12),
-                  row('设置', PhoneView.settings, dot: nav.update, dotOn: () => nav.update?.badge ?? false),
-                ],
-              ),
-            ),
+        child: DecoratedBox(
+          decoration: t.floatBox().copyWith(
+              border: Border(top: BorderSide(color: t.line)), borderRadius: BorderRadius.zero),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              row('助理', PhoneView.assistant),
+              const SizedBox(height: 12), // Q2
+              row('设备', PhoneView.devices),
+              const SizedBox(height: 12),
+              row('设置', PhoneView.settings, dot: nav.update, dotOn: () => nav.update?.badge ?? false),
+            ],
           ),
         ),
       );

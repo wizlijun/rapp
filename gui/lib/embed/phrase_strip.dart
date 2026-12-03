@@ -28,6 +28,163 @@ import 'strip_tools.dart';
 /// What a command says in 命令▾ when no AI tool it knows is in front.
 const noToolHint = '这里没有认得的 AI 工具，发不了命令';
 
+/// The strip's words for a refused use ([o] not sent or put); null when there is nothing to say (a command with no
+/// AI tool in front says nothing here: its menu row says [noToolHint]).
+String? stripWhyNot(PhraseOutcome o, {AgentTool? tool}) {
+  if (o == PhraseOutcome.missing && tool == null) return null;
+  return stripHint(o, tool: tool);
+}
+
+/// One use of [it] for [session]: a 常用语 goes as [sendPhrase] has it, a 命令 as [sendStripCmd] (missing when no AI
+/// tool in front has it). A sent or put one counts a use; a sent one gives a light tap. The strip, its menus and the
+/// phone's 「⋯」 share it.
+PhraseOutcome useStripItem(
+    {required MainState state, required RemoteSession session, required SessionPort port, required StripItem it}) {
+  final PhraseOutcome o;
+  if (it is StripCmd) {
+    final tool = state.stripToolOf(session);
+    if (tool == null || actionFor(it, tool) == null) return PhraseOutcome.missing;
+    o = sendStripCmd(state: state, session: session, port: port, c: it, tool: tool);
+  } else {
+    o = sendPhrase(state: state, session: session, port: port, p: it as Phrase);
+  }
+  if (o == PhraseOutcome.sent || o == PhraseOutcome.put) state.recordUse(refOf(it));
+  if (o == PhraseOutcome.sent) unawaited(HapticFeedback.lightImpact());
+  return o;
+}
+
+/// 「命令▾」 ([cmds]: every command) or 「常用语▾」 (every phrase), in list order with stars, then 设置… for that kind's page.
+/// A tap uses the item through [use] (default [useStripItem]) and closes the sheet; a refused one says why on its row
+/// and the sheet stays; a star only stars. [top] stands above the title (the phone's 「⋯」 puts Esc and ⌃C there) and
+/// [title] replaces it. The strip's two menus and the phone's 「⋯」 are this one sheet.
+Future<void> showStripMenu(
+BuildContext context, {
+required MainState state,
+required RemoteSession session,
+required SessionPort port,
+required bool cmds,
+PhraseOutcome Function(StripItem it)? use,
+Widget Function(BuildContext sheet)? top,
+String? title,
+}) {
+final go = use ?? (it) => useStripItem(state: state, session: session, port: port, it: it);
+  // The row last refused, and why; kept across the sheet's rebuilds.
+  (String, String)? said;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: RappTokens.of(context).bg,
+    builder: (sheet) => StatefulBuilder(
+      builder: (sheet, setSheet) => ListenableBuilder(
+        listenable: state,
+        builder: (sheet, _) {
+          final t = RappTokens.of(sheet);
+          final q = state.quick;
+          final tool = state.stripToolOf(session);
+
+          void use(String ref, PhraseOutcome Function() go) {
+            final o = go();
+            if (o == PhraseOutcome.sent || o == PhraseOutcome.put) {
+              Navigator.of(sheet).pop();
+              return;
+            }
+            final h = stripWhyNot(o, tool: tool);
+            setSheet(() => said = h == null ? null : (ref, h));
+          }
+
+          Widget row({
+            required Key key,
+            required Key starKey,
+            required String ref,
+            required String title,
+            bool put = false,
+            bool grey = false,
+            required VoidCallback onTap,
+          }) {
+            final starred = q.stars.contains(ref);
+            final hint = said?.$1 == ref ? said!.$2 : null;
+            final tile = ListTile(
+              key: key,
+              title: Text(title, style: TextStyle(color: t.text)),
+              subtitle: hint == null
+                  ? null
+                  : Text(hint, key: const Key('menu-hint'), style: TextStyle(color: t.muted, fontSize: 13)),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (put) Icon(Icons.keyboard_return, color: t.muted, size: 18),
+                StarButton(key: starKey, starred: starred, onPressed: () => state.toggleStar(ref)),
+              ]),
+              onTap: onTap,
+            );
+            return grey ? Opacity(opacity: .4, child: tile) : tile;
+          }
+
+          final rows = [
+            for (final (i, it) in q.phrases.indexed)
+              if (cmds && it is StripCmd && tool == null)
+                // No AI tool in front: the command is there but grey, a tap says why (spec §5.4).
+                row(
+                  key: Key('menu-p-$i'),
+                  starKey: Key('menu-star-p-$i'),
+                  ref: refOf(it),
+                  title: it.labelOf(),
+                  grey: true,
+                  onTap: () => setSheet(() => said = (refOf(it), noToolHint)),
+                )
+              else if (cmds && it is StripCmd)
+                row(
+                  key: Key('menu-p-$i'),
+                  starKey: Key('menu-star-p-$i'),
+                  ref: refOf(it),
+                  title: it.labelOf(),
+                  grey: actionFor(it, tool!) == null,
+                  onTap: () => use(refOf(it), () => go(it)),
+                )
+              else if (!cmds && it is Phrase)
+                row(
+                  key: Key('menu-p-$i'),
+                  starKey: Key('menu-star-p-$i'),
+                  ref: refOf(it),
+                  title: it.text,
+                  put: it.put,
+                  onTap: () => use(refOf(it), () => go(it)),
+                ),
+          ];
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .6),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                ?top?.call(sheet),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                  child: Text(title ?? (cmds ? '命令' : '常用语'),
+                      style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
+                ),
+                Flexible(
+                  child: ListView(shrinkWrap: true, children: [
+                    ...rows,
+                    ListTile(
+                      key: const Key('menu-settings'),
+                      title: Text('设置…', style: TextStyle(color: t.text)),
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        if (cmds) {
+                          openCmdsPage(context, state);
+                        } else {
+                          openPhrasesPage(context, state);
+                        }
+                      },
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
 class PhraseStrip extends StatefulWidget {
   const PhraseStrip({super.key, required this.state, required this.session, required this.port});
 
@@ -90,42 +247,23 @@ class _PhraseStripState extends State<PhraseStrip> {
     return _order!;
   }
 
-  /// What a refused tap says ([o] not sent or put); null when there is nothing to say.
-  String? _why(PhraseOutcome o, {AgentTool? tool}) {
-    if (o == PhraseOutcome.missing && tool == null) return null;
-    return stripHint(o, tool: tool);
-  }
-
-  /// One tap on [p]. [say] false: a menu sheet tells the refusal itself, so the strip keeps quiet (here and below).
-  PhraseOutcome _tap(Phrase p, String ref, {bool say = true}) =>
-      _done(sendPhrase(state: widget.state, session: widget.session, port: widget.port, p: p), ref, say: say);
-
-  /// One tap on the command [c]: grey ones say what is missing.
-  PhraseOutcome _tapCmd(StripCmd c, String ref, {bool say = true}) {
+  /// One tap on [it] ([ref] its ref): a sent one ticks; a refused one says why, unless [say] is false (a menu sheet
+  /// tells the refusal itself).
+  PhraseOutcome _use(StripItem it, String ref, {bool say = true}) {
     final tool = _tool;
-    if (tool == null) return PhraseOutcome.missing;
-    if (actionFor(c, tool) == null) return _done(PhraseOutcome.missing, ref, tool: tool, say: say);
-    final o = sendStripCmd(state: widget.state, session: widget.session, port: widget.port, c: c, tool: tool);
-    return _done(o, ref, tool: tool, say: say);
-  }
-
-  PhraseOutcome _done(PhraseOutcome o, String ref, {AgentTool? tool, bool say = true}) {
+    final o = useStripItem(state: widget.state, session: widget.session, port: widget.port, it: it);
     if (!mounted) return o;
     switch (o) {
       case PhraseOutcome.sent:
-        widget.state.recordUse(ref);
-        unawaited(HapticFeedback.lightImpact());
         _tickTimer?.cancel();
         setState(() => _ticked = ref);
         _tickTimer = Timer(phraseTickTime, () {
           if (mounted) setState(() => _ticked = null);
         });
-      case PhraseOutcome.put:
-        widget.state.recordUse(ref);
       case PhraseOutcome.offline || PhraseOutcome.busy || PhraseOutcome.missing:
-        final h = say ? _why(o, tool: tool) : null;
+        final h = say ? stripWhyNot(o, tool: tool) : null;
         if (h != null) _say(h);
-      case PhraseOutcome.tooSoon:
+      case PhraseOutcome.put || PhraseOutcome.tooSoon:
         break;
     }
     return o;
@@ -179,124 +317,12 @@ class _PhraseStripState extends State<PhraseStrip> {
     }
   }
 
-  /// 「命令▾」 (every command) or 「常用语▾」 (every phrase), in list order with stars, then 设置… for that kind's page. A
-  /// tap uses the item and closes the sheet; a refused one says why on its row and the sheet stays; a star only stars.
-  Future<void> _sheet(_Kind kind) {
-    // The row last refused, and why; kept across the sheet's rebuilds.
-    (String, String)? said;
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: RappTokens.of(context).bg,
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setSheet) => ListenableBuilder(
-          listenable: widget.state,
-          builder: (sheet, _) {
-            final t = RappTokens.of(sheet);
-            final q = widget.state.quick;
-            final tool = _tool;
-
-            void use(String ref, PhraseOutcome Function() go) {
-              final o = go();
-              if (o == PhraseOutcome.sent || o == PhraseOutcome.put) {
-                Navigator.of(sheet).pop();
-                return;
-              }
-              final h = _why(o, tool: tool);
-              setSheet(() => said = h == null ? null : (ref, h));
-            }
-
-            Widget row({
-              required Key key,
-              required Key starKey,
-              required String ref,
-              required String title,
-              bool put = false,
-              bool grey = false,
-              required VoidCallback onTap,
-            }) {
-              final starred = q.stars.contains(ref);
-              final hint = said?.$1 == ref ? said!.$2 : null;
-              final tile = ListTile(
-                key: key,
-                title: Text(title, style: TextStyle(color: t.text)),
-                subtitle: hint == null
-                    ? null
-                    : Text(hint, key: const Key('menu-hint'), style: TextStyle(color: t.muted, fontSize: 13)),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (put) Icon(Icons.keyboard_return, color: t.muted, size: 18),
-                  StarButton(key: starKey, starred: starred, onPressed: () => widget.state.toggleStar(ref)),
-                ]),
-                onTap: onTap,
-              );
-              return grey ? Opacity(opacity: .4, child: tile) : tile;
-            }
-
-            final rows = [
-              for (final (i, it) in q.phrases.indexed)
-                if (kind == _Kind.cmds && it is StripCmd && tool == null)
-                  // No AI tool in front: the command is there but grey, a tap says why (spec §5.4).
-                  row(
-                    key: Key('menu-p-$i'),
-                    starKey: Key('menu-star-p-$i'),
-                    ref: refOf(it),
-                    title: it.labelOf(),
-                    grey: true,
-                    onTap: () => setSheet(() => said = (refOf(it), noToolHint)),
-                  )
-                else if (kind == _Kind.cmds && it is StripCmd)
-                  row(
-                    key: Key('menu-p-$i'),
-                    starKey: Key('menu-star-p-$i'),
-                    ref: refOf(it),
-                    title: it.labelOf(),
-                    grey: actionFor(it, tool!) == null,
-                    onTap: () => use(refOf(it), () => _tapCmd(it, refOf(it), say: false)),
-                  )
-                else if (kind == _Kind.phrases && it is Phrase)
-                  row(
-                    key: Key('menu-p-$i'),
-                    starKey: Key('menu-star-p-$i'),
-                    ref: refOf(it),
-                    title: it.text,
-                    put: it.put,
-                    onTap: () => use(refOf(it), () => _tap(it, refOf(it), say: false)),
-                  ),
-            ];
-            return SafeArea(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .6),
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                    child: Text(kind == _Kind.cmds ? '命令' : '常用语',
-                        style: TextStyle(color: t.text, fontSize: t.textSize + 2)),
-                  ),
-                  Flexible(
-                    child: ListView(shrinkWrap: true, children: [
-                      ...rows,
-                      ListTile(
-                        key: const Key('menu-settings'),
-                        title: Text('设置…', style: TextStyle(color: t.text)),
-                        onTap: () {
-                          Navigator.of(sheet).pop();
-                          if (kind == _Kind.cmds) {
-                            openCmdsPage(context, widget.state);
-                          } else {
-                            openPhrasesPage(context, widget.state);
-                          }
-                        },
-                      ),
-                    ]),
-                  ),
-                ]),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Future<void> _sheet(_Kind kind) => showStripMenu(context,
+      state: widget.state,
+      session: widget.session,
+      port: widget.port,
+      cmds: kind == _Kind.cmds,
+      use: (it) => _use(it, refOf(it), say: false));
 
   @override
   Widget build(BuildContext context) {
@@ -365,13 +391,13 @@ class _PhraseStripState extends State<PhraseStrip> {
                   ticked: _ticked == ref,
                   cmd: true,
                   grey: actionFor(c, tool) == null,
-                  onTap: () => _tapCmd(c, ref),
+                  onTap: () => _use(c, ref),
                   onLong: (d) => _menu(i, d.globalPosition)));
             } else if (it case final Phrase p) {
               chips.add(chip(Key('phrase-$i'), p.text,
                   ticked: _ticked == ref,
                   put: p.put,
-                  onTap: () => _tap(p, ref),
+                  onTap: () => _use(p, ref),
                   onLong: (d) => _menu(i, d.globalPosition)));
             }
           }
