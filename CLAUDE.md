@@ -4,6 +4,7 @@
 
 - `docs/archives/` 是**归档**：旧草稿、已过时的设计稿和一次性文稿。**不要读取、不要搜索、不要据此判断现状**；只有用户明确点名某个归档文件时才打开它。
 - 当前有效的规格在 `docs/superpowers/specs/`，计划在 `docs/superpowers/plans/`，待办在 `tasks/todo.md`。判断"现在是怎么做的"要看代码和这几处，不要看归档。
+- **悬而未决的内容不进本仓库。** 个人的思考和不成熟的想法写进 sotvault 的 `project/rapp/`；团队的头脑风暴和用户反馈记成 issue，先放在 sotvault 的 `project/rapp/issues/`。本仓库只留确定的结论、工程必备的文档和 spec 的决策记录。`specs/` 里更早的讨论稿还没清理，新的不要再往里加。
 
 ## 写给用户看的文字
 
