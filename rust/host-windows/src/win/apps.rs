@@ -34,6 +34,7 @@ use crate::win::displays::{
 };
 use crate::win::windows::{
     bring_to_front, enumerate_windows, exe_metadata, exe_path_for_pid, resolve_window_owner,
+    restore_minimized,
 };
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -277,6 +278,9 @@ pub fn spawn_detached(exe: &Path) -> Result<(), String> {
 }
 
 /// Ensures `target_id` is running with an eligible window, launching it if needed and waiting up to 10 s.
+/// A running app with no eligible window gets its frontmost minimized window restored; with none to
+/// restore (hidden in the tray, closed to the background) and still no window after 2 s, it is
+/// started once more, like the reopen on macOS: a single-instance app shows its window again.
 pub fn ensure_app_running(target_id: &str) -> Result<(), OpenError> {
     if !valid_app_id(target_id) {
         return Err(OpenError::NotFound(target_id.to_string()));
@@ -284,15 +288,25 @@ pub fn ensure_app_running(target_id: &str) -> Result<(), OpenError> {
     if !enumerate_windows(Some(target_id)).is_empty() {
         return Ok(());
     }
+    let mut start_again_at = None;
     if !any_process_with_app_id(target_id) {
         let exe = find_executable(target_id)
             .ok_or_else(|| OpenError::NotFound(target_id.to_string()))?;
         spawn_detached(&exe).map_err(OpenError::Other)?;
+    } else if !restore_minimized(target_id) {
+        // Not at once: a process that has just started may still be creating its window.
+        start_again_at = Some(Instant::now() + Duration::from_secs(2));
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         if !enumerate_windows(Some(target_id)).is_empty() {
             return Ok(());
+        }
+        if start_again_at.is_some_and(|at| Instant::now() >= at) {
+            start_again_at = None;
+            if let Some(exe) = find_executable(target_id) {
+                let _ = spawn_detached(&exe);
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -445,7 +459,8 @@ impl TargetOps for AppTargetOps {
     fn activate(&mut self) -> bool {
         let windows = enumerate_windows(Some(&self.app_id));
         let Some(first) = windows.first() else {
-            return false;
+            // Every window was minimized meanwhile: restore the frontmost one before input goes to it.
+            return restore_minimized(&self.app_id);
         };
         bring_to_front(HWND(first.hwnd as *mut std::ffi::c_void))
     }

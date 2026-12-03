@@ -105,7 +105,7 @@ fn resolve_user_home(
         return Err("等用户登录");
     }
     // On Windows, non-prelogin system mode (`--resident system`) still runs `rapp-service.exe` inside the logged-in
-    // user's session via `CreateProcessAsUserW`, so `USERPROFILE` / `HOME` is already that user's own home.
+    // user's session (launched by rapp-svc's elevate module), so `USERPROFILE` / `HOME` is already that user's own home.
     #[cfg(not(windows))]
     if resident == Some(crate::supervise::Resident::System) {
         return system_user();
