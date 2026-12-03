@@ -192,7 +192,8 @@ badges, quiet lock icon for `不锁屏`, combined top-bar `全景`/scope button
 with adaptive project-name width, `Alt+Shift+←/→` cyclic scope switching,
 project-pinned devices & persistent Local column in project/free-zone overview
 (via device column `⋯` → `项目 ▸` or folded-badge context menu, including
-`自由区` and `新项目…`), multi-select `自由区` in `#` tags and overview `自由区`
+`自由区` and `新项目…`, keeping pinned `终端`/`桌面` cards visible and filtering
+favorites by project), multi-select `自由区` in `#` tags and overview `自由区`
 card, clickable overview top-row metric tiles (`等你`/`在忙`/`流量` filtering
 and `项目`/`算力` detail), existing-center warning before starting another
 `rapp-center` (GUI & `rapp center on`), customizable writing-panel shortcut in
@@ -203,14 +204,14 @@ before streaming on X11/Hyprland, view-only client handling when another Mac
 account holds the screen, `local/ports.json` IPC port discovery and multi-account
 update-owner status copy, session-list standby peek (including `host-linux`
 quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal consent hints
-share the macOS 0.15.136 layout and rules (alongside hardened multi-user & TCP
+share the macOS 0.15.137 layout and rules (alongside hardened multi-user & TCP
 relay support in `rapp-relay`, with 99 default relayed streams per device and
 reliable TCP close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.136); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.137); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
