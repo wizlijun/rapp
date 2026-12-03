@@ -526,12 +526,15 @@ async fn a_rapp_center_already_on_the_port_is_not_ours() {
 async fn a_port_held_by_another_account_moves_the_center_up_and_keeps_it() {
     use rapp_update::fake::FakeRunner;
     use rapp_update::runner::Out;
-    let p = loop {
-        let p = free_port();
-        if p < 65000 && std::net::TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
-            break p;
-        }
-    };
+    // Below macOS's ephemeral range (49152–65535): ports there are handed out in turn, so the
+    // service's own outgoing connections (the health checks of `p`) would take `p + 1` from under it.
+    let p = (30000..40000u16)
+        .step_by(7)
+        .map(|b| b + (std::process::id() % 7) as u16)
+        .find(|&p| {
+            std::net::TcpListener::bind(("127.0.0.1", p)).is_ok() && std::net::TcpListener::bind(("127.0.0.1", p + 1)).is_ok()
+        })
+        .expect("two free ports below the ephemeral range");
     // Stands for the other account's center: `lsof` run as this user does not see it.
     let hold = std::net::TcpListener::bind(("127.0.0.1", p)).unwrap();
     let runner = FakeRunner::new().on("/usr/sbin/lsof", |_| Out { code: 1, stdout: String::new(), stderr: String::new() });
