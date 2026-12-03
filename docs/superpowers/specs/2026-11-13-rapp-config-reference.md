@@ -315,7 +315,7 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 | `metrics` | `RAPP_RELAY_METRICS` | 关 | 指标接口的地址，如 `127.0.0.1:9116`。只收本机回环地址，别的地址拒绝启动 |
 | `limits.max_conns` | `RAPP_RELAY_LIMIT_MAX_CONNS` | `4096` | 总连接数 |
 | `limits.max_conns_per_ip` | `RAPP_RELAY_LIMIT_MAX_CONNS_PER_IP` | `16` | 每个来源地址的连接数 |
-| `limits.max_streams` | `RAPP_RELAY_LIMIT_MAX_STREAMS` | `128` | 每条连接的并发流 |
+| `limits.max_streams` | `RAPP_RELAY_LIMIT_MAX_STREAMS` | `128` | 每条连接的并发流；最多 `2048`（TCP 中继给 yamux 两倍的流、每条 256 KiB 窗口，超过它的 1 GiB 就会在第一条 TCP 连接上崩溃，所以拒绝启动） |
 | `limits.max_relayed_per_device` | `RAPP_RELAY_LIMIT_MAX_RELAYED_PER_DEVICE` | `99` | 每台设备同时被中继的流 |
 | `limits.max_devices` | `RAPP_RELAY_LIMIT_MAX_DEVICES` | `10000` | 入网设备数（所有用户合计） |
 | `limits.max_devices_per_tenant` | `RAPP_RELAY_LIMIT_MAX_DEVICES_PER_TENANT` | `64` | 每个用户的入网设备数，只在新入网时查；单 key 升级上来的 relay 也算 |
@@ -327,6 +327,7 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 | `limits.lock_after` | `RAPP_RELAY_LIMIT_LOCK_AFTER` | `5` | 入网失败、`connect` 失败连续几次以后开始退避 |
 | `limits.lock_max_secs` | `RAPP_RELAY_LIMIT_LOCK_MAX_SECS` | `300` | 退避最长等多少秒（第 n 次失败等 `min(2^(n-lock_after), lock_max_secs)` 秒） |
 | `limits.connect_per_target_per_min` | `RAPP_RELAY_LIMIT_CONNECT_PER_TARGET_PER_MIN` | `60` | 每个目标 ID 每分钟最多被请求牵线几次，超了回 `limit`，不锁 |
+| `limits.register_per_min` | `RAPP_RELAY_LIMIT_REGISTER_PER_MIN` | `30` | 每台设备（按指纹）每分钟最多 `register` 几次，超了回 `limit`，不锁。每次换 ID 都要重写这个用户的设备文件，不限的话一台设备来回换 ID 就能拖慢整个 relay |
 | `limits.relay_bps_per_stream` | `RAPP_RELAY_LIMIT_RELAY_BPS_PER_STREAM` | `0` | 每条中继流的带宽上限，字节/秒；`0` 不限 |
 | `limits.relay_bps_total` | `RAPP_RELAY_LIMIT_RELAY_BPS_TOTAL` | `0` | 中继总带宽上限，字节/秒；`0` 不限 |
 

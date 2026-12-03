@@ -241,7 +241,8 @@ async fn remove_revokes_frees_ids_and_keeps_the_directory_aside() {
         .collect();
     assert!(removed.len() == 1 && removed[0].starts_with(&a), "{removed:?}");
     assert!(!r.data.path().join("users").join(&a).exists());
-    assert_eq!(audit_lines(&r, "tenant_remove")[0]["revoked"], 1);
+    let line = &audit_lines(&r, "tenant_remove")[0];
+    assert_eq!((&line["revoked"], &line["tenant"]), (&json!(1), &json!(a)), "{line}");
 }
 
 #[tokio::test]
