@@ -1585,14 +1585,19 @@ void main() {
     expect(find.byKey(const Key('column-m9')), findsNothing);
   });
 
-  testWidgets('a device column\'s 「#」 ticks its projects, 自由区 and a 新项目; the list stays open', (tester) async {
+  testWidgets('a device column\'s 「⋯」 → 项目 ticks its projects, 自由区 and a 新项目; the list stays open', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
-    final mark = find.byKey(const Key('column-m2-tags'));
-    expect(mark, findsOneWidget);
-    expect(inside('column-m2-tags', find.text('#')), findsOneWidget);
-    await tester.tap(mark);
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('column-m2-tags')), findsNothing, reason: 'no 「#」 beside the ⋯');
+    Future<void> openProjects(String label) async {
+      await tester.tap(find.byKey(const Key('column-m2-menu')));
+      await tester.pumpAndSettle();
+      expect(inside('column-menu-projects-m2', find.text(label)), findsOneWidget);
+      await tester.tap(find.byKey(const Key('column-menu-projects-m2')));
+      await tester.pumpAndSettle();
+    }
+
+    await openProjects('项目 ▸');
     expect(find.byKey(const Key('tag-list')), findsOneWidget);
     expect(find.byKey(Key('tag-row-${p.a}')), findsOneWidget);
     expect(find.byKey(Key('tag-row-${p.b}')), findsOneWidget);
@@ -1610,10 +1615,8 @@ void main() {
     await tester.tapAt(const Offset(5, 690));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tag-list')), findsNothing);
-    expect(inside('column-m2-tags', find.text('#2')), findsOneWidget);
     // 自由区 ticks on its own, and 「新项目…」 makes a project with the device in it.
-    await tester.tap(mark);
-    await tester.pumpAndSettle();
+    await openProjects('项目（2）▸');
     await tester.tap(find.byKey(const Key('tag-row-free-zone')));
     await tester.pumpAndSettle();
     expect(s.deviceInFreeZone('m2'), isTrue);
@@ -1628,9 +1631,7 @@ void main() {
     expect(find.byKey(Key('tag-on-${c.id}')), findsOneWidget);
     await tester.tapAt(const Offset(5, 690));
     await tester.pumpAndSettle();
-    expect(inside('column-m2-tags', find.text('#4')), findsOneWidget);
-    await tester.tap(mark);
-    await tester.pumpAndSettle();
+    await openProjects('项目（4）▸');
     await tester.tap(find.byKey(Key('tag-row-${c.id}')));
     await tester.tap(find.byKey(const Key('tag-row-free-zone')));
     await tester.pumpAndSettle();
@@ -1648,10 +1649,11 @@ void main() {
     expect(s.projectsOfDevice('m2'), [p.a]);
   });
 
-  testWidgets('no project: no 「#」 on the device columns', (tester) async {
+  testWidgets('no project: no 项目 in the device column\'s 「⋯」', (tester) async {
     await boot(tester, apps: ['m1/a1']);
     await show(tester);
     expect(find.byKey(const Key('column-m1-tags')), findsNothing);
+    expect(find.byKey(const Key('column-menu-projects-m1')), findsNothing);
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
