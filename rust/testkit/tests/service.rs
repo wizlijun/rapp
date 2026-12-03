@@ -344,7 +344,7 @@ async fn permissions_reset_runs_tccutil_for_rapp_only() {
     );
     assert_eq!(
         tccutil_calls(&runner),
-        vec![strs(&["reset", "ScreenCapture", "com.rapp.rapp"]), strs(&["reset", "Accessibility", "com.rapp.rapp"])]
+        vec![strs(&["reset", "ScreenCapture", "com.rapphub.rapp"]), strs(&["reset", "Accessibility", "com.rapphub.rapp"])]
     );
     assert!(host_log(bins.path()).contains("check --prompt"));
     let ev = wait_log(home.path(), "permissions_reset", |_| true).await;

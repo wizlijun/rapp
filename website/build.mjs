@@ -14,6 +14,7 @@ const files = [
   '_headers',
   'activate.html',
   'activate.js',
+  'privacy.html',
 ];
 for (const file of files) {
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));

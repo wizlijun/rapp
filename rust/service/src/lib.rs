@@ -28,6 +28,8 @@ mod pace;
 mod peek;
 mod peer;
 mod pipe;
+#[cfg(target_os = "macos")]
+pub mod ports;
 pub mod prelogin;
 mod probe;
 mod relay_link;
@@ -45,7 +47,9 @@ pub mod update_mac;
 pub mod update_win;
 mod workers;
 
-use anyhow::{Context, Result};
+#[cfg(not(target_os = "macos"))]
+use anyhow::Context;
+use anyhow::Result;
 use serde_json::json;
 use config::{Config, DEFAULT_IPC_PORT, DEFAULT_PORT};
 use rapp_net::log::{Log, Lvl};
@@ -280,6 +284,9 @@ pub struct Service {
     /// UDP port of the peer endpoint.
     pub port: u16,
     pub ipc_port: u16,
+    /// Which group of `service.json`'s ports these are: k > 0 when they moved up because the
+    /// ports before were taken (macOS, multi-account design §3.2); always 0 elsewhere.
+    pub shifted: u16,
     state: Arc<State>,
     tasks: Vec<JoinHandle<()>>,
     stopped: std::sync::atomic::AtomicBool,
@@ -342,13 +349,49 @@ impl Service {
             log.event(Lvl::Warn, "state_sinks_unreadable", json!({"err": why}));
         }
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
+        #[cfg(not(target_os = "macos"))]
         let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into()).with_context(|| format!("bind udp port {port}"))?;
+        #[cfg(not(target_os = "macos"))]
         let port = endpoint.local_addr()?.port();
+        #[cfg(not(target_os = "macos"))]
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", ipc_port)).await.with_context(|| format!("bind ipc 127.0.0.1:{ipc_port}"))?;
+        #[cfg(not(target_os = "macos"))]
         let ipc_port = listener.local_addr()?.port();
+        #[cfg(not(target_os = "macos"))]
+        let shifted = 0;
+        // macOS: another account's rApp may hold these; the pair moves up together, and the group
+        // bound is kept in `ports.json` for the next start and for the GUI and CLI (multi-account
+        // design §3.2).
+        #[cfg(target_os = "macos")]
+        let (endpoint, port, listener, ipc_port, shifted) = {
+            let want = (port, ipc_port);
+            let (endpoint, listener) = ports::bind(&server, want, ports::read(&opts.home)).await?;
+            let got = (endpoint.local_addr()?.port(), listener.local_addr()?.port());
+            if let Err(e) = ports::write(&opts.home, got) {
+                log.event(Lvl::Warn, "ports_write_failed", json!({"err": format!("{e:#}")}));
+            }
+            let shifted = ports::shift_of(want, got);
+            if shifted > 0 {
+                log.event(Lvl::Info, "port_shifted", json!({"want": [want.0, want.1], "port": got.0, "ipc_port": got.1}));
+            }
+            (endpoint, got.0, listener, got.1, shifted)
+        };
         let ipc_token = rapp_net::crypto::random_hex(16);
         rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.as_bytes())?;
 
+        // macOS: a new data root whose ports moved (another account's rApp runs on this Mac) is
+        // named `<host>-<account>` (multi-account design §6.1). A name it had is kept.
+        #[cfg(target_os = "macos")]
+        let cfg = {
+            let mut cfg = cfg;
+            if cfg.name_defaulted && shifted > 0 {
+                cfg.name = config::default_name(&cfg.name, &config::account_name(), true);
+                if let Err(e) = cfg.save(&opts.home) {
+                    log.event(Lvl::Warn, "config_save_failed", json!({"err": format!("{e:#}")}));
+                }
+            }
+            cfg
+        };
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
         // 系统资源 is a component (components spec §9); `opts.load` is its sampler.
@@ -464,7 +507,7 @@ impl Service {
         if opts.resident == Some(Resident::System) {
             tasks.push(system_checks::spawn(state.clone()));
         }
-        Ok(Service { port, ipc_port, state, tasks, stopped: Default::default() })
+        Ok(Service { port, ipc_port, shifted, state, tasks, stopped: Default::default() })
     }
 
     /// Read-only `--prelogin` startup path (spec §7.6, Plan F Task 7):
@@ -511,8 +554,17 @@ impl Service {
         let (sinks, _) = sink::Sinks::load_readonly(&opts.home);
 
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
+        #[cfg(not(target_os = "macos"))]
         let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into())
             .with_context(|| format!("bind udp port {port}"))?;
+        // macOS: moves up as the owner's service does (multi-account design §3.2), its last port
+        // read without following links and `ports.json` never written.
+        #[cfg(target_os = "macos")]
+        let endpoint = ports::bind_udp(&server, port, ports::read_nofollow(&opts.home).map(|p| p.0)).await?;
+        #[cfg(target_os = "macos")]
+        let shifted = ports::shift_of((port, 0), (endpoint.local_addr()?.port(), 0));
+        #[cfg(not(target_os = "macos"))]
+        let shifted = 0;
         let port = endpoint.local_addr()?.port();
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
@@ -598,7 +650,7 @@ impl Service {
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
             relay_link::spawn(state.clone(), opts.advertise_lan),
         ];
-        Ok(Service { port, ipc_port: 0, state, tasks, stopped: Default::default() })
+        Ok(Service { port, ipc_port: 0, shifted, state, tasks, stopped: Default::default() })
     }
 
     /// Resolves once a new version has been put in place and this service should exit.

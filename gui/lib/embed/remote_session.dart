@@ -191,6 +191,19 @@ class RemoteSession extends ChangeNotifier {
   /// A's screen is locked, as its host last said; null until told (an older host never says).
   bool? screenLocked;
 
+  /// When A's host last said another macOS account has its screen (`inputBlocked` `other user`, multi-account
+  /// §4.3); MainState clears it a while after the last one. Null: not so.
+  DateTime? otherUserAt;
+
+  /// View only: another account has A's screen, so nothing is sent from the stage or the writing panel.
+  bool get viewOnly => otherUserAt != null;
+
+  void setOtherUser(DateTime? at) {
+    if (otherUserAt == at) return;
+    otherUserAt = at;
+    notifyListeners();
+  }
+
   /// What the host's state rules read off the app's screen on this link; null until it says, and after the link drops.
   AppState? appState;
 

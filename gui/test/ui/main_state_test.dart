@@ -2253,6 +2253,44 @@ void main() {
       });
     });
 
+    test('another Mac account on the screen: view only, kept by each notice, gone 3 s after the last', () {
+      env((a, t, port, st, hints) {
+        final before = st.hint;
+        port.emit(const InputBlockedEvent(1, 'other user'));
+        final rs = st.remote[1]!;
+        expect(rs.viewOnly, isTrue);
+        expect(rs.otherUserAt, isNotNull);
+        expect(st.lockBanner!.text, '别的用户正在用这台电脑的屏幕，现在只能看');
+        expect(st.lockBanner!.action, '');
+        expect(st.hint, before); // not the 1 s 「远端正在被 … 操作」
+        expect(st.sendBlocked(1), isTrue);
+        expect(st.current!.viewOnly, isTrue);
+        expect(port.calls.where((c) => c.$1 == 'set_banner').last.$2, {'sid': 1, 'text': otherUserViewOnlyText});
+        // The host says it every second while it lasts.
+        a.elapse(const Duration(seconds: 2));
+        port.emit(const InputBlockedEvent(1, 'other user'));
+        a.elapse(const Duration(seconds: 2));
+        expect(rs.viewOnly, isTrue);
+        a.elapse(const Duration(seconds: 1));
+        expect(rs.viewOnly, isFalse);
+        expect(rs.otherUserAt, isNull);
+        expect(st.lockBanner, isNull);
+        expect(st.sendBlocked(1), isFalse);
+        expect(st.current!.viewOnly, isFalse);
+        expect(port.calls.where((c) => c.$1 == 'set_banner').last.$2, {'sid': 1, 'text': ''});
+        // Any other device still gets the short hint.
+        port.emit(const InputBlockedEvent(1, 'Mac mini'));
+        expect(st.hint, '远端正在被 Mac mini 操作');
+        expect(rs.viewOnly, isFalse);
+      });
+    });
+
+    test('the other-user words and how long they last', () {
+      expect(otherUserViewOnlyText, '别的用户正在用这台电脑的屏幕，现在只能看');
+      expect(inputBlockedHint('other user'), otherUserViewOnlyText);
+      expect(otherUserQuiet, const Duration(seconds: 3));
+    });
+
     test('a taken over session stays disconnected, counts in needs, does not reconnect by itself', () {
       env((a, t, port, st, hints) {
         port.emit(const DisconnectedEvent(1, 'host says: taken over by M'));

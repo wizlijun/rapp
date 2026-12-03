@@ -74,6 +74,14 @@ const STORED_MAX: usize = 8 << 20;
 /// `set` waits this long at most for a start to succeed or fail.
 const SET_WAIT: Duration = Duration::from_secs(7);
 
+/// macOS: how far past its first port the center moves while other accounts' centers hold the
+/// ports (8102 → 8117, multi-account design §3.4).
+#[cfg(target_os = "macos")]
+const CENTER_SHIFTS: u16 = 15;
+/// macOS: tells whether a port is held by a process of this user.
+#[cfg(target_os = "macos")]
+const LSOF: &str = "/usr/sbin/lsof";
+
 /// One entry of `services.json`. Only `on` must be there.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct ServiceCfg {
@@ -313,6 +321,12 @@ enum Outcome {
 /// Keeps `c` running until stopped: a failed start or a crash is tried again after the backoff
 /// (at once on `retry`).
 async fn supervise(state: Arc<State>, c: &'static Companion, cfg: ServiceCfg, stop: Arc<Notify>, retry: Arc<Notify>) {
+    // macOS: the port moves up while another account's center holds it (`after_taken`).
+    #[cfg(target_os = "macos")]
+    let (mut cfg, configured) = {
+        let configured = cfg.port;
+        (cfg, configured)
+    };
     let mut fails = 0u32;
     let mut child: Option<Child> = None;
     loop {
@@ -328,6 +342,16 @@ async fn supervise(state: Arc<State>, c: &'static Companion, cfg: ServiceCfg, st
                 // Not answering: no share says it is here (one left by an earlier run neither).
                 // `ready` shares it again once it answers. A crash after it ran keeps its share.
                 take_back(&state, c, cfg.port.unwrap_or(c.port));
+                #[cfg(target_os = "macos")]
+                let say = if why == "port taken" {
+                    match after_taken(&state, c, &mut cfg, configured).await {
+                        Taken::Next => continue,
+                        Taken::Mine => say,
+                        Taken::All(say) => say,
+                    }
+                } else {
+                    say
+                };
                 fails += 1;
                 phase(&state, c, Phase::Waiting, Some(say));
             }
@@ -432,6 +456,8 @@ async fn run_once(state: &Arc<State>, c: &'static Companion, cfg: &ServiceCfg, c
     }
 
     ready(state, c, port);
+    #[cfg(target_os = "macos")]
+    keep_port(state, c, port);
     let up = Instant::now();
     phase(state, c, Phase::Running, None);
     let status = match child.as_mut() {
@@ -462,6 +488,102 @@ fn ready(state: &Arc<State>, c: &'static Companion, port: u16) {
     }
     sink::set_local(state, Some(port));
     state.log.event(Lvl::Info, "companion_ready", json!({"name": c.name}));
+}
+
+/// macOS: what to do once the center found its port taken.
+#[cfg(target_os = "macos")]
+enum Taken {
+    /// Another account's: try the next port at once (`cfg` names it).
+    Next,
+    /// This user's own (an orphan of an earlier run), or not known: say the port is taken, as
+    /// elsewhere. Moving would make two centers write one data dir.
+    Mine,
+    /// Every port up to the last is taken: say so.
+    All(String),
+}
+
+/// macOS (multi-account design §3.4): the port `cfg` names was taken. Moves `cfg` (and the slot,
+/// for `status`) to the next port when another account holds it; otherwise back to the
+/// `configured` one, which the next try after the backoff starts from.
+#[cfg(target_os = "macos")]
+async fn after_taken(state: &State, c: &'static Companion, cfg: &mut ServiceCfg, configured: Option<u16>) -> Taken {
+    let tried = cfg.port.unwrap_or(c.port);
+    let start = configured.unwrap_or(c.port);
+    let (outcome, port) = if held_by_me(state, tried).await {
+        (Taken::Mine, configured)
+    } else {
+        match next_center_port(tried, first_center_port(start, c.port)) {
+            Some(next) => (Taken::Next, Some(next)),
+            None => (Taken::All(format!("端口 {start}–{tried} 都被占用")), configured),
+        }
+    };
+    cfg.port = port;
+    state.companions.with(c.name, |s| s.cfg.port = port);
+    outcome
+}
+
+/// The port after `tried`, while it is at most `CENTER_SHIFTS` past `first`.
+#[cfg(target_os = "macos")]
+fn next_center_port(tried: u16, first: u16) -> Option<u16> {
+    let next = tried.checked_add(1)?;
+    (next <= first.saturating_add(CENTER_SHIFTS)).then_some(next)
+}
+
+/// The first port of the range the center moves in, from where it starts: a port it moved to
+/// earlier (written back) still counts from the default, so the range does not creep.
+#[cfg(target_os = "macos")]
+fn first_center_port(start: u16, default: u16) -> u16 {
+    if (default..=default.saturating_add(CENTER_SHIFTS)).contains(&start) {
+        default
+    } else {
+        start
+    }
+}
+
+/// Whether a process of this user listens on TCP `port`. `lsof` run as this user does not see
+/// another account's processes, so what it lists is this user's. When that cannot be told, it
+/// counts as this user's.
+#[cfg(target_os = "macos")]
+async fn held_by_me(state: &State, port: u16) -> bool {
+    // SAFETY: geteuid takes no pointers and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let args: Vec<String> =
+        vec!["-nP".into(), "-a".into(), "-u".into(), uid.to_string(), format!("-iTCP:{port}"), "-sTCP:LISTEN".into(), "-t".into()];
+    let runner = state.runner.clone();
+    let out = tokio::task::spawn_blocking(move || runner.run(LSOF, &args)).await.ok().and_then(Result::ok);
+    lsof_found(out.as_ref().map(|o| (o.code, o.stdout.as_str(), o.stderr.as_str()))).unwrap_or(true)
+}
+
+/// What `lsof -t` (code, stdout, stderr) says: Some(true) when it listed pids, Some(false) when it
+/// ran cleanly and found none, None when that is not clear.
+#[cfg(target_os = "macos")]
+fn lsof_found(out: Option<(i32, &str, &str)>) -> Option<bool> {
+    let (code, stdout, stderr) = out?;
+    let pids: Vec<&str> = stdout.split_whitespace().collect();
+    if !pids.is_empty() {
+        return pids.iter().all(|p| p.parse::<u32>().is_ok()).then_some(true);
+    }
+    (matches!(code, 0 | 1) && stderr.trim().is_empty()).then_some(false)
+}
+
+/// macOS: `c` answers on `port`, which is not the one `services.json` names (it moved up,
+/// multi-account design §3.4): the file names this one from now on, every other field kept.
+#[cfg(target_os = "macos")]
+fn keep_port(state: &State, c: &'static Companion, port: u16) {
+    let Some(map) = load(state) else { return };
+    let entry = cfg_in(&map, c);
+    let want = entry.port.unwrap_or(c.port);
+    if want == port {
+        return;
+    }
+    let mut map = turned(map, c, entry.on);
+    if let Some(Value::Object(e)) = map.get_mut(c.key) {
+        e.insert("port".into(), json!(port));
+    }
+    match rapp_net::config::write_json(&state.home.join(FILE), &Value::Object(map)) {
+        Ok(()) => state.log.event(Lvl::Info, "center_port_shifted", json!({"name": c.name, "want": want, "port": port})),
+        Err(e) => state.log.event(Lvl::Warn, "center_port_save_failed", json!({"name": c.name, "port": port, "error": format!("{e:#}")})),
+    }
 }
 
 /// Takes back what `ready` did to the share of `port` (one of kind `c.kind`): the share is removed
@@ -736,6 +858,38 @@ mod tests {
         assert_eq!(mapped(&maps, "222", 9), None);
         assert_eq!(maps.list(), before);
         assert_eq!(before[0].wanted, Some(29703));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_center_moves_up_to_15_ports_past_its_first() {
+        assert_eq!(next_center_port(8102, 8102), Some(8103));
+        assert_eq!(next_center_port(8116, 8102), Some(8117));
+        assert_eq!(next_center_port(8117, 8102), None);
+        assert_eq!(next_center_port(9000, 9000), Some(9001));
+        assert_eq!(next_center_port(65535, 65530), None);
+        // A port written back from an earlier move still counts from 8102: the range does not creep.
+        assert_eq!(first_center_port(8102, 8102), 8102);
+        assert_eq!(first_center_port(8103, 8102), 8102);
+        assert_eq!(first_center_port(8117, 8102), 8102);
+        assert_eq!(first_center_port(8118, 8102), 8118);
+        assert_eq!(first_center_port(9000, 8102), 9000);
+        assert_eq!(first_center_port(8101, 8102), 8101);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn lsof_says_whether_this_user_listens() {
+        assert_eq!(lsof_found(Some((0, "4711\n", ""))), Some(true));
+        assert_eq!(lsof_found(Some((0, "4711\n4712\n", "lsof: WARNING: can't stat()"))), Some(true));
+        // Nothing of this user's: another account's (lsof run as this user cannot see it).
+        assert_eq!(lsof_found(Some((1, "", ""))), Some(false));
+        assert_eq!(lsof_found(Some((0, "", ""))), Some(false));
+        // Not sure: lsof complained, failed otherwise, or did not run.
+        assert_eq!(lsof_found(Some((1, "", "lsof: unacceptable port specification"))), None);
+        assert_eq!(lsof_found(Some((2, "", ""))), None);
+        assert_eq!(lsof_found(Some((0, "garbage", ""))), None);
+        assert_eq!(lsof_found(None), None);
     }
 
     #[test]
