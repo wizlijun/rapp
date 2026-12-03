@@ -31,6 +31,7 @@ import 'overview_model.dart';
 import 'other_fold.dart';
 import 'prefs.dart' show FirstLayer;
 import 'projects.dart' show orderedProjects;
+import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
 import 'session_model.dart' show SessionEntry;
 import 'term_restore_dialog.dart' show showTermRestore;
@@ -81,6 +82,8 @@ class Overview extends StatelessWidget {
         final outProjects = scoped
             ? [for (final p in orderedProjects(state.projects)) if (p.id != scope.projectId) p]
             : const <Project>[];
+        final includeFreeZone = scope.kind == ScopeKind.project;
+        final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
         return Stack(children: [
           Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
@@ -145,7 +148,7 @@ class Overview extends StatelessWidget {
                 ),
               ),
             ),
-            if (outProjects.isNotEmpty)
+            if (otherCount > 0)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 0),
@@ -153,10 +156,9 @@ class Overview extends StatelessWidget {
                   child: OtherFold(
                     key: const ValueKey('ov-other-fold-widget'),
                     foldKey: 'ov-other-fold',
-                    count: outProjects.length,
-                    label: '其他 ${outProjects.length} 个项目',
-                    // Only the projects in the fold light it: a wait in 自由区 is not behind it.
-                    waiting: outProjects.any((p) => state.projectWaiting(p.id)),
+                    count: otherCount,
+                    label: '其他 $otherCount 个项目',
+                    waiting: (includeFreeZone && state.freeZoneWaiting) || outProjects.any((p) => state.projectWaiting(p.id)),
                     resetToken: state.scopeEpoch,
                     children: [
                       Align(
@@ -164,6 +166,7 @@ class Overview extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: _gap),
                           child: Wrap(spacing: _gap, runSpacing: _gap, children: [
+                            if (includeFreeZone) _FreeZoneCell(state: state),
                             for (final p in outProjects)
                               _ProjectCell(state: state, project: p, onTap: () => state.switchProject(p.id)),
                           ]),
@@ -925,9 +928,11 @@ class _ThirdLayer extends StatelessWidget {
                   key: const Key('ov-projects'),
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.all(_gap),
-                  itemCount: projects.length,
+                  itemCount: projects.length + 1,
                   separatorBuilder: (_, _) => const SizedBox(width: _gap),
-                  itemBuilder: (_, i) => _ProjectCell(state: state, project: projects[i]),
+                  itemBuilder: (_, i) => i == 0
+                      ? _FreeZoneCell(state: state)
+                      : _ProjectCell(state: state, project: projects[i - 1]),
                 ),
         ),
         Padding(
@@ -979,6 +984,38 @@ class _Cell extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FreeZoneCell extends StatelessWidget {
+  const _FreeZoneCell({required this.state});
+  final MainState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final entries = [
+      for (final e in state.listed)
+        if (inScope(const Scope.freeZone(), state.tagsOfSession(e.key), state.projects)) e,
+    ];
+    return _Cell(
+      cellKey: 'ov-project-free-zone',
+      width: _projectCellWidth,
+      label: MainState.freeZoneLabel,
+      onTap: state.switchFreeZone,
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          MainState.freeZoneLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (final e in entries) StatusLamp(e.lamp),
+        ]),
+      ]),
     );
   }
 }

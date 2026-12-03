@@ -1407,14 +1407,23 @@ void main() {
     expect(find.byKey(const Key('block-m1/a2')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsNothing);
     expect(find.byKey(const Key('ov-resources')), findsOneWidget);
-    expect(find.text('其他 1 个项目'), findsOneWidget);
+    expect(find.text('其他 2 个项目'), findsOneWidget);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.b}')), findsNothing);
     await tester.tap(find.byKey(const Key('ov-other-fold')));
     await tester.pump();
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
+    expect(rectOf(tester, 'ov-project-free-zone').left, lessThan(rectOf(tester, 'ov-project-${p.b}').left));
     await tester.tap(find.byKey(Key('ov-project-${p.b}')));
     await tester.pump();
     expect(s.currentProject, p.b);
     expect(s.overview, isTrue);
+    // Tapping 自由区 inside the fold switches to 自由区 on overview.
+    await tester.tap(find.byKey(const Key('ov-other-fold')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('ov-project-free-zone')));
+    await tester.pump();
+    expect((s.freeZone, s.overview), (true, true));
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
@@ -1430,11 +1439,12 @@ void main() {
     expect(find.text('其他 2 个项目'), findsOneWidget);
     await tester.tap(find.byKey(const Key('ov-other-fold')));
     await tester.pump();
+    expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.b}')), findsOneWidget);
   });
 
-  testWidgets('the 其他 N 个项目 dot lights only for a wait in a project in the fold', (tester) async {
+  testWidgets('the 其他 N 个项目 dot lights for a wait in 自由区 or another project in the fold', (tester) async {
     final p = await twoProjects(tester);
     await tester.runAsync(() async {
       t.emit({
@@ -1447,25 +1457,39 @@ void main() {
       });
       await flush();
     });
-    s.switchProject(p.a);
+    // In 自由区, the wait is here (not behind the fold).
+    s.switchFreeZone();
     await show(tester);
     expect(s.freeZoneWaiting, isTrue);
-    expect(find.text('其他 1 个项目'), findsOneWidget);
-    expect(find.byKey(const Key('ov-other-fold-dot')), findsNothing, reason: 'the wait is in 自由区, not in 乙');
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsNothing);
+    // In 甲, 自由区 is behind the fold, so its wait lights the dot.
+    s.switchProject(p.a);
+    await tester.pump();
+    expect(find.text('其他 2 个项目'), findsOneWidget);
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsOneWidget);
+    // Move the wait into 乙: in 自由区 it is now behind the fold, so the dot lights.
     s.addMember(p.b, const AppRef('m1', 'term:pty:z', 'zsh'));
+    s.switchFreeZone();
     await tester.pump();
     expect(find.byKey(const Key('ov-other-fold-dot')), findsOneWidget);
   });
 
-  testWidgets('全部 with projects, and no projects: as before, nothing about scope', (tester) async {
+  testWidgets('全部 with projects shows 自由区 first alongside projects; tapping 自由区 switches to it', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
     expect(find.byKey(const Key('counts')), findsOneWidget);
     expect(find.byKey(const Key('count-project')), findsNothing);
     expect(find.byKey(const Key('ov-other-fold')), findsNothing);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
+    expect(rectOf(tester, 'ov-project-free-zone').left, lessThan(rectOf(tester, 'ov-project-${p.a}').left));
+    expect(inside('ov-project-free-zone', find.text('自由区')), findsOneWidget);
+    expect(inside('ov-project-free-zone', find.byType(StatusLamp)), findsOneWidget, reason: 'm2/free is in 自由区');
     expect(find.byKey(const Key('column-m1')), findsOneWidget);
     expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ov-project-free-zone')));
+    await tester.pump();
+    expect((s.freeZone, s.overview), (true, true));
   });
 
   testWidgets('a project cell shows its name and one lamp per member', (tester) async {
