@@ -11,8 +11,11 @@ import '../ui/tokens.dart';
 const double _inset = 16;
 
 class PhoneReadingView extends StatelessWidget {
-  const PhoneReadingView({super.key, required this.model});
+  const PhoneReadingView({super.key, required this.model, this.top = 0, this.bottom = 0});
   final TermModel model;
+
+  /// Room kept at the top (the floating buttons) and the bottom (what covers it: the reply stack, the keyboard, 8c).
+  final double top, bottom;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +29,7 @@ class PhoneReadingView extends StatelessWidget {
     // reverse: the newest block sits at the bottom edge and the list grows upward.
     return ListView(
       reverse: true,
-      padding: const EdgeInsets.symmetric(horizontal: _inset, vertical: 12),
+      padding: EdgeInsets.fromLTRB(_inset, 12 + top, _inset, 12 + bottom),
       children: [
         for (final b in blocks.reversed)
           Padding(padding: const EdgeInsets.only(top: 12), child: _block(b, t, body)),

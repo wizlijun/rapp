@@ -7,15 +7,18 @@ import '../ui/lamp.dart';
 import '../ui/tokens.dart';
 import 'home_model.dart';
 
-const phoneMaxWidth = 480.0;
+/// The reply stack of a session (pinned card, outcome line, 按住说话) stays this wide at most, centred: a hold
+/// button across a landscape phone reads as a banner, not a button. The pages and the picture use the whole width
+/// (phone fit-and-voice 7a, 7e, 2026-12-04).
+const phoneStackMaxWidth = 480.0;
 const phoneTap = 56.0;
 const phonePrimaryTap = 64.0;
 
 const offlineLine = '连不上，通了自动恢复';
 
-/// The page frame: background, safe area, content centred at most [phoneMaxWidth] wide (F4).
+/// The page frame: background, safe area, the content across the whole width (7e, 2026-12-04; F4's 480 cap is gone).
 class PhonePage extends StatelessWidget {
-  const PhonePage({super.key, required this.child, this.title, this.onBack, this.offline = false, this.keepHomeBar = false, this.trailing});
+  const PhonePage({super.key, required this.child, this.title, this.onBack, this.offline = false, this.trailing});
   final Widget child;
 
   /// At the right end of the 返回 row.
@@ -24,10 +27,6 @@ class PhonePage extends StatelessWidget {
   final VoidCallback? onBack;
   final bool offline;
 
-  /// The bottom stays above the home bar with the soft keyboard up too (the session view: its overlays stand on
-  /// `keyboardLift`, which takes the home bar off, as the Pad's stage does).
-  final bool keepHomeBar;
-
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -35,51 +34,93 @@ class PhonePage extends StatelessWidget {
     return ColoredBox(
       color: t.bg,
       child: SafeArea(
-        maintainBottomViewPadding: keepHomeBar,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: phoneMaxWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (offline)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-                    child: Text(offlineLine, style: style?.copyWith(color: t.muted)),
-                  ),
-                if (onBack != null || title != null)
-                  SizedBox(
-                    height: phoneTap,
-                    child: Row(
-                      children: [
-                        if (onBack != null)
-                          InkWell(
-                            onTap: onBack,
-                            child: Container(
-                              constraints: const BoxConstraints(minWidth: phoneTap),
-                              height: phoneTap,
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              child: Text('返回', style: style?.copyWith(color: t.text)),
-                            ),
-                          ),
-                        if (title != null)
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              child: Text(title!, style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
-                            ),
-                          ),
-                        if (title == null && trailing != null) const Spacer(),
-                        ?trailing,
-                      ],
-                    ),
-                  ),
-                // Q2: the back button and what is under it are 12 apart.
-                if (onBack != null || title != null) const SizedBox(height: 12),
-                Expanded(child: child),
-              ],
-            ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (offline)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                child: Text(offlineLine, style: style?.copyWith(color: t.muted)),
+              ),
+            if (onBack != null || title != null)
+              SizedBox(
+                height: phoneTap,
+                child: Row(
+                  children: [
+                    if (onBack != null)
+                      InkWell(
+                        onTap: onBack,
+                        child: Container(
+                          constraints: const BoxConstraints(minWidth: phoneTap),
+                          height: phoneTap,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Text('返回', style: style?.copyWith(color: t.text)),
+                        ),
+                      ),
+                    if (title != null)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Text(title!, style: style?.copyWith(color: t.text, fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                    if (title == null && trailing != null) const Spacer(),
+                    ?trailing,
+                  ],
+                ),
+              ),
+            // Q2: the back button and what is under it are 12 apart.
+            if (onBack != null || title != null) const SizedBox(height: 12),
+            Expanded(child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small button floating over a session's picture (返回, 看原样, ⋯, ⌨; 7c, 8b): a [phoneTap] hit area whose face is a
+/// 40 high pill on the float background, so the picture shows around it. [icon] alone draws an icon face, [label]
+/// still names it for a screen reader.
+class PhoneFloatButton extends StatelessWidget {
+  const PhoneFloatButton({super.key, required this.label, required this.onPressed, this.icon, this.active = false});
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+
+  /// Drawn lit (the ⌨ while the text area is open).
+  final bool active;
+
+  static const face = 40.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: active ? t.bg : t.text);
+    final deco = active
+        ? BoxDecoration(color: t.text, borderRadius: BorderRadius.circular(face / 2))
+        : t.floatBox().copyWith(borderRadius: BorderRadius.circular(face / 2));
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: phoneTap, minHeight: phoneTap),
+          alignment: Alignment.center,
+          child: Container(
+            height: face,
+            constraints: const BoxConstraints(minWidth: face),
+            padding: EdgeInsets.symmetric(horizontal: icon == null ? 14 : 8),
+            alignment: Alignment.center,
+            decoration: deco,
+            child: icon == null
+                ? Text(label, style: style)
+                : Icon(icon, size: 22, color: active ? t.bg : t.text),
           ),
         ),
       ),

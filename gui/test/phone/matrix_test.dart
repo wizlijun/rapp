@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/input_dock.dart';
 import 'package:rapp/embed/input_metrics.dart';
+import 'package:rapp/embed/key_bar.dart' show KeyBar;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/assistant_page.dart';
@@ -331,10 +332,13 @@ void main() {
     expect(tester.takeException(), isNull, reason: '$where session');
     expect(find.byType(PhoneSessionView), findsOneWidget, reason: where);
     expect(find.byType(InputDock), findsOneWidget, reason: '$where: the session mounts the Pad composer layer (R34)');
+    // 8a (2026-12-04): no 快捷区 in a phone session, so with the text area closed the dock holds none of the Pad's
+    // controls and the exemption has nothing to take; everything tappable here is the phone's own, held to 56/12.
+    expect(find.byType(KeyBar), findsNothing, reason: '$where: no 快捷区 (8a)');
     if (scale == 1) {
       final before = sharedComposerTaps;
       checkTaps(tester, find.byType(PhoneShell), '$where session', sharedComposer: true);
-      expect(sharedComposerTaps, greaterThan(before), reason: '$where: the composer exemption found nothing to exempt');
+      expect(sharedComposerTaps, before, reason: '$where: nothing of the Pad\'s dock shows with the text area closed');
     }
   }
 
@@ -386,10 +390,11 @@ void main() {
           expect(tester.takeException(), isNull, reason: '$where opened');
           expect(find.byKey(const Key('composer-field')), findsOneWidget, reason: where);
           checkTaps(tester, find.byType(PhoneShell), where);
-          // Composer open (T18-2): on the short landscape stages the card gives way (and at 844x390 the bar too).
-          final short = size == const Size(844, 390) || size == const Size(678, 466);
-          expect(find.byType(ReplyActions), short ? findsNothing : findsOneWidget, reason: '$where: card while open');
-          expect(find.byType(PhoneReplyBar), size == const Size(844, 390) ? findsNothing : findsOneWidget, reason: '$where: bar while open');
+          // Composer open (T18-2). With no 快捷区 on the phone (8a, 2026-12-04) the block is the text area alone, so even
+          // the short landscape stages keep the card and the bar (they used to give way at 844x390 and 678x466).
+          expect(find.byType(ReplyActions), findsOneWidget, reason: '$where: card while open');
+          expect(find.byType(PhoneReplyBar), findsOneWidget, reason: '$where: bar while open');
+          expect(find.byType(KeyBar), findsNothing, reason: '$where: no 快捷区 (8a)');
           // Closing brings both back.
           s.currentRemote!.composer.collapse();
           await tester.pump();
@@ -455,9 +460,10 @@ void main() {
           if (first != null) expect(identical(first, tester.element(find.byType(PhoneReplyBar))), isTrue, reason: '$where: not remounted');
           await settle(tester);
           expect(tester.takeException(), isNull, reason: where);
+          // The ⌨ is a small corner button now (8b): a 56 target, not the 64 square beside the bar.
           final type = find.byKey(const Key('composer-open'));
-          expect(type.hitTestable(), findsOneWidget, reason: '$where: settled, the type square is hit');
-          expect(tester.getSize(type).height, greaterThanOrEqualTo(phonePrimaryTap), reason: where);
+          expect(type.hitTestable(), findsOneWidget, reason: '$where: settled, the ⌨ is hit');
+          expect(tester.getSize(type).height, greaterThanOrEqualTo(phoneTap), reason: where);
         });
       }
       testWidgets('v1c assistant page $n', (tester) async {

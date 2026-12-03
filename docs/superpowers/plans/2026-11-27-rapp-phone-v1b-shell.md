@@ -30,6 +30,7 @@
 - 只在 iOS（`main_ios.dart`）挂 `FormSwitch`；macOS 只在 `RAPP_PHONE_FORM=1` 时挂（用户定的）。
 - Pad 形态的界面、行为一点不变；`gui/test/` 下已有的测试一条不改（Task 11 用 diff 核对）。
 - F4：手机形态按竖排设计。窗口比 480 宽时，内容居中，最宽 480，两边留空，不拉伸。
+  - 【2026-12-04 修订，plans/2026-12-04-rapp-phone-fit-voice.md 7a、7e】取消 480 上限：首页、卡片页、面板和会话画面都用满整个宽度（横屏也是）。只有会话里底部的回复区（钉住的卡片、按住说话）仍最宽 480、居中。
 - F11：进手机形态不发改尺寸；回 Pad 形态时，舞台大小连续 400 毫秒不变以后最多发一次，尺寸和 A 现在的一样就不发。
 - F13：进手机形态时，Pad 形态开着的面板、菜单、全景都收起；回来时不恢复它们，只恢复 F8 说的位置。
 - T1：手机外壳的每个组件只引用主题 token，代码里不写死颜色、圆角、字体。`gui/lib/phone/` 里不出现 `Color(`、`Colors.`、`BorderRadius.circular(<数字>)`、`fontFamily:`（Task 11 有一条测试扫这个目录）。
@@ -401,6 +402,7 @@ class HomeScreen extends StatelessWidget { const HomeScreen({super.key, required
 - Produces:
   - `TermStage` 加 `final bool? fit;`（默认 null）。`_sendView` 里原来用 `state.prefs.termFit` 的地方改成 `widget.fit ?? state.prefs.termFit`。Pad 不传，行为不变。
   - `PhoneSessionView({required MainState state, required PhoneNav nav})`：`PhonePage(onBack: nav.home)`；文本终端 `TermStage(fit: false, …)`：fit 为 false 的视图从不要求改尺寸（`rust/term/src/pty/fit.rs` 的 `a_fit_false_view_never_requests`），A 上的终端行列不变（S4、F11）；图形 `Picture`；断开 `DisconnectedStage`。`Scaffold(resizeToAvoidBottomInset: false)`，键盘盖在上面不挤（F12）。
+    - 【2026-12-04 修订，phone-fit-voice 7a–7d、8c】会话页不再用 `PhonePage`：画面占满安全区，状态栏和底部横条在会话里藏起（`FoldFullscreen.phoneSession`），「返回」和其他按钮浮在画面上角；图形一打开就铺满（`Picture(fill: true)`），终端「看原样」按宽度铺满（`TermStage(widthFit: true)`）。键盘仍是盖住不挤（F12 不变），但阅读视图和看原样的光标行跟着键盘、输入板和回复区的实际高度让位。
   - 回 Pad 时 `Stage` 新挂的 `TermStage` 第一次发视图带 `prefs.termFit`（通常为 true），由 rapp-term 的“窗口跟谁”规则决定要不要改，和今天从全景回到会话一样。
 
 - [ ] **Step 1: 合并前先 `git merge main`；写测试**

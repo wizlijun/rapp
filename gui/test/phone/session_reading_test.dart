@@ -15,9 +15,11 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/reading_view.dart';
+import 'package:rapp/phone/reply_bar.dart';
 import 'package:rapp/phone/reply_card.dart';
 import 'package:rapp/phone/session_view.dart';
 import 'package:rapp/state/state_sync.dart';
+import 'package:rapp/term/term_painter.dart';
 import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/term/term_wire.dart';
 import 'package:rapp/ui/lamp.dart';
@@ -74,8 +76,9 @@ void main() {
         visible: const Rect.fromLTWH(0, 0, 1, 1),
       );
 
-  Future<void> boot(WidgetTester tester, {String app = 'term:pty:a', bool withVoice = true, bool card = false}) async {
-    tester.view.physicalSize = const Size(390, 844);
+  Future<void> boot(WidgetTester tester,
+      {String app = 'term:pty:a', bool withVoice = true, bool card = false, Size size = const Size(390, 844)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     t = FakeTransport();
@@ -316,7 +319,7 @@ void main() {
     await boot(tester, card: true);
     expect(find.byType(ReplyActions), findsOneWidget);
     final card = tester.getRect(find.byType(ReplyActions));
-    final bar = tester.getRect(find.byKey(const Key('composer-open')));
+    final bar = tester.getRect(find.byType(PhoneReplyBar));
     expect(card.bottom, lessThanOrEqualTo(bar.top));
     await tester.pump(const Duration(seconds: 4));
   });
@@ -360,10 +363,15 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('type square opens the composer', (tester) async {
+  // 8b (2026-12-04): typing is a small ⌨ in the top-right corner (a 56 target), not the 64 square beside the bar.
+  testWidgets('the corner ⌨ opens the composer', (tester) async {
     await boot(tester);
     final sq = find.byKey(const Key('composer-open'));
-    expect(tester.getSize(sq), const Size(64, 64));
+    expect(tester.getSize(sq), const Size(56, 56));
+    final r = tester.getRect(sq);
+    expect(r.right, 390);
+    expect(r.top, 0);
+    expect(tester.getRect(find.byKey(const Key('phone-voice'))).width, greaterThan(300), reason: '按住说话 has the row');
     expect(find.bySemanticsLabel('打字输入'), findsOneWidget);
     await tester.tap(sq);
     await tester.pump();
@@ -403,7 +411,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('no recognizer shows only the type square', (tester) async {
+  testWidgets('no recognizer: no voice bar, the corner ⌨ still types', (tester) async {
     await boot(tester, withVoice: false);
     expect(find.byKey(const Key('phone-voice')), findsNothing);
     expect(find.text('按住说话，回一句'), findsNothing);
@@ -504,4 +512,71 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('同意'), findsOneWidget);
   });
+
+  // ---- Phone fit-and-voice 8c, 8d (2026-12-04): the newest line stays above what covers the bottom ----
+
+  /// [rows] rows of [cols] on the terminal's screen, the cursor on the last.
+  void screen(int cols, int rows) {
+    final m = term.model(s.currentRemote!.sid)!..expect('%3');
+    m.apply(TermScreen(
+      pane: '%3', rev: 1, cols: cols, rows: rows, cx: 0, cy: rows - 1, cursor: true, alt: false, full: true, more: false,
+      lines: [for (var i = 0; i < rows; i++) (i, i == rows - 1 ? 'newest $i' : 'line $i')],
+      hist: null, limit: null, wrapped: const {},
+    ));
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(seconds: 1));
+    // What covers the bottom is measured after a layout and taken up a frame later.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  for (final size in const [Size(390, 844), Size(402, 874), Size(874, 402), Size(375, 667)]) {
+    final n = '${size.width.toInt()}x${size.height.toInt()}';
+
+    testWidgets('8c: the newest reading line stays above the text area and the keyboard at $n', (tester) async {
+      await boot(tester, size: size);
+      screen(80, 24);
+      await settle(tester);
+      final newest = find.textContaining('newest 23');
+      expect(newest, findsOneWidget);
+      // Closed: above the reply bar.
+      expect(tester.getRect(newest).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('phone-voice'))).top),
+          reason: '$n closed');
+      // ⌨ with the soft keyboard up: above the text area, the bar and the keyboard.
+      await tester.tap(find.byKey(const Key('composer-open')));
+      tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.4);
+      await settle(tester);
+      expect(find.byType(PhoneReadingView), findsOneWidget);
+      final bottom = tester.getRect(newest).bottom;
+      expect(bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('dock-text'))).top), reason: '$n open');
+      expect(bottom, lessThanOrEqualTo(size.height * 0.6), reason: '$n keyboard');
+      final bar = find.byKey(const Key('phone-voice'));
+      if (bar.evaluate().isNotEmpty) expect(bottom, lessThanOrEqualTo(tester.getRect(bar).top), reason: '$n bar');
+    });
+
+    testWidgets('8d: in 直打 the cursor row stands above the reply bar at $n', (tester) async {
+      await boot(tester, size: size);
+      screen(80, 24);
+      await settle(tester);
+      final rs = s.currentRemote!;
+      rs.composer.open = true;
+      await tester.pump();
+      tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.4);
+      rs.composer.fold(softKeyboard: true);
+      await settle(tester);
+      expect(rs.composer.direct, isTrue);
+      expect(find.byType(TermStage), findsOneWidget);
+      final grid = find.byKey(const Key('term-grid'));
+      final painter = tester.widget<CustomPaint>(grid).painter! as TermPainter;
+      final cursorBottom = tester.getTopLeft(grid).dy + 24 * painter.metrics.cellH;
+      final bar = tester.getRect(find.byKey(const Key('phone-voice')));
+      expect(cursorBottom, lessThanOrEqualTo(bar.top + 0.5), reason: '$n: cursor row above the bar');
+      expect(cursorBottom, lessThanOrEqualTo(size.height * 0.6 + 0.5), reason: '$n: and above the keyboard');
+    });
+  }
 }

@@ -19,8 +19,11 @@ import 'session_view.dart';
 import 'settings_page.dart';
 
 class PhoneShell extends StatefulWidget {
-  const PhoneShell({super.key, required this.state, required this.nav, required this.data, this.onBack});
+  const PhoneShell({super.key, required this.state, required this.nav, required this.data, this.onBack, this.onSession});
   final MainState state;
+
+  /// The session view came (true) or went (false): the status bar and home indicator hide inside it (7c).
+  final void Function(bool inSession)? onSession;
 
   /// Android: the back key's last step (the app goes to the back). Null: the back key is not taken (iOS).
   final Future<void> Function()? onBack;
@@ -109,7 +112,7 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
       builder: (context, _) => switch (widget.nav.now) {
         // The pages hold InkWells and need a Material above them; the session view has its own Scaffold.
         PhoneView.home => _page(HomeScreen(state: _s, nav: widget.nav)),
-        PhoneView.session => PhoneSessionView(state: _s, nav: widget.nav),
+        PhoneView.session => PhoneSessionView(state: _s, nav: widget.nav, onImmersive: widget.onSession),
         PhoneView.devices => _page(DevicesPage(state: _s, nav: widget.nav)),
         PhoneView.settings => _page(SettingsPage(state: _s, nav: widget.nav)),
         PhoneView.assistant => _page(AssistantPage(store: widget.nav.assistant, nav: widget.nav)),
@@ -127,6 +130,7 @@ Widget phoneFormSwitch({
   Duration settle = phoneFormSettle,
   Future<void> Function()? onBack, // Android: the back key's last step, as the Pad's MainWindow.onBack
   void Function(UiForm form)? onForm, // the form now shown (fullscreen follows it)
+  void Function(bool inSession)? onSession, // the phone's session view came or went (its bars hide inside it)
 }) {
   // One build per fold: `waiting` and `isWaiting` read the same model; onFold drops it.
   HomeModel? memo;
@@ -138,7 +142,7 @@ Widget phoneFormSwitch({
     here: () => nav.now == PhoneView.session ? state.currentKey : null,
     onForm: onForm,
     pad: pad,
-    phone: (_) => PhoneShell(state: state, nav: nav, data: data, onBack: onBack),
+    phone: (_) => PhoneShell(state: state, nav: nav, data: data, onBack: onBack, onSession: onSession),
     onFold: (landing) {
       nav.entered = null; // an old phone visit must not beat where the Pad is now
       if (landing.screen == PhoneScreen.session) {

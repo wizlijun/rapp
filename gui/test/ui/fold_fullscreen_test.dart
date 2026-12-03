@@ -139,6 +139,42 @@ void main() {
     await sub.cancel();
   });
 
+  // Phone fit-and-voice 7c: inside a phone session the status bar and home indicator hide; leaving brings them back.
+  test('a phone session hides the bars, leaving it shows them', () async {
+    await fs.start(want: false, size: outer);
+    await shown(fs, outer);
+    await fs.phoneSession(true);
+    expect(fake.on, isTrue);
+    await fs.phoneSession(false);
+    expect(fake.on, isFalse);
+    expect(fake.sets, [true, false]);
+  });
+
+  test('a phone session on the pad form changes nothing', () async {
+    await fs.start(want: false, size: inner);
+    await shown(fs, inner);
+    await fs.phoneSession(true);
+    expect(fake.sets, isEmpty);
+  });
+
+  test('unfolding out of a phone session goes back to what the pad wants', () async {
+    await fs.start(want: false, size: outer);
+    await shown(fs, outer);
+    await fs.phoneSession(true);
+    await shown(fs, inner);
+    expect(fake.on, isFalse, reason: 'the pad without 启动时全屏 shows the bars');
+    await shown(fs, outer);
+    expect(fake.on, isTrue, reason: 'back in the phone form, still in the session');
+  });
+
+  test('unfolding out of a phone session with 启动时全屏 stays fullscreen', () async {
+    await fs.start(want: true, size: outer);
+    await shown(fs, outer);
+    await fs.phoneSession(true);
+    await shown(fs, inner);
+    expect(fake.on, isTrue);
+  });
+
   test('MobileFullscreen sends fullscreen over rapp/android', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     const channel = MethodChannel('test/android');
