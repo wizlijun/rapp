@@ -44,6 +44,7 @@ void main() {
   var versions = <String, String>{};
   var appsOf = <String, List<Map<String, String>>>{};
   var capsOf = <String, Map<String, Object>>{};
+  var osOf = <String, String>{};
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
@@ -58,6 +59,7 @@ void main() {
     versions = {};
     appsOf = {};
     capsOf = {};
+    osOf = {};
   });
 
   tearDown(() {
@@ -86,7 +88,7 @@ void main() {
       } else if (m['cmd'] == 'apps') {
         t.emit(offline.contains(m['id'])
             ? {'event': 'error', 'req': m['req'], 'error': 'connect timed out'}
-            : {'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': appsOf[m['id']] ?? [], 'capabilities': ?capsOf[m['id']], 'version': ?versions[m['id']]});
+            : {'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': appsOf[m['id']] ?? [], 'capabilities': ?capsOf[m['id']], 'version': ?versions[m['id']], 'os': ?osOf[m['id']]});
       } else if (m['cmd'] == 'open') {
         t.emit({
           'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan',
@@ -990,7 +992,7 @@ void main() {
     await openMenu(tester);
     expect(find.byKey(menu), findsOneWidget);
     expect(find.text('屏幕'), findsOneWidget);
-    expect(find.text('应用（2）'), findsOneWidget);
+    expect(find.text('正在运行'), findsOneWidget);
     expect(find.byKey(const Key('open-apps-star-desktop:')), findsOneWidget);
     await tester.tap(find.byKey(const Key('open-apps-row-com.x.Notes')));
     await settle(tester);
@@ -1068,23 +1070,73 @@ void main() {
     expect(find.byKey(menu), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('设备详情 goes to the device panel; a bundle id opens that app', (tester) async {
+  testWidgets('设备详情 goes to the device panel; no field asks for an app id', (tester) async {
     twoApps();
+    osOf = {'m1': 'macos'};
     await boot(tester, apps: []);
     await show(tester);
     await openMenu(tester);
-    await tester.enterText(find.byKey(const Key('open-apps-bundle')), 'com.y.Pages');
-    await tester.tap(find.byKey(const Key('open-apps-bundle-open')));
-    await settle(tester);
-    expect(s.entries.map((e) => e.app), contains('com.y.Pages'));
-    expect(find.byKey(menu), findsNothing);
-    await openMenu(tester);
+    expect(find.byKey(const Key('open-apps-bundle')), findsNothing);
+    expect(find.descendant(of: find.byKey(menu), matching: find.byType(TextField)), findsOneWidget);
+    expect(find.textContaining('包名'), findsNothing);
     await tester.tap(find.byKey(const Key('open-apps-details')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(s.panel, PanelTab.devices);
     expect(s.deviceTab, 'm1');
     expect(find.byKey(menu), findsNothing);
+  });
+
+  testWidgets('the menu ranks ★ 常用, 经常打开, 正在运行; an app opened before starts with one tap', (tester) async {
+    appsOf = {
+      'm1': [
+        {'app': 'desktop:', 'name': '桌面'},
+        {'app': 'com.x.Notes', 'name': 'Notes'},
+        {'app': 'com.x.Safari', 'name': 'Safari'},
+        {'app': 'com.x.Run', 'name': 'Run'},
+      ],
+    };
+    osOf = {'m1': 'macos'};
+    await boot(tester, apps: []);
+    final at = DateTime(2026, 12, 1);
+    for (var i = 0; i < 3; i++) {
+      s.appOpens.note('m1', 'com.y.Mail', 'Mail', at);
+    }
+    s.appOpens.note('m1', 'com.x.Notes', 'Notes', at);
+    s.toggleFavorite('m1', 'com.x.Safari', 'Safari');
+    await show(tester);
+    await openMenu(tester);
+    double y(Finder f) => tester.getTopLeft(f).dy;
+    Finder title(String w) => find.descendant(of: find.byKey(menu), matching: find.text(w));
+    Finder row(String app) => find.byKey(Key('open-apps-row-$app'));
+    expect(y(title('屏幕')), lessThan(y(title('常用'))));
+    expect(y(title('常用')), lessThan(y(title('经常打开'))));
+    expect(y(title('经常打开')), lessThan(y(title('正在运行'))));
+    expect(y(row('com.x.Safari')), lessThan(y(row('com.y.Mail'))));
+    expect(y(row('com.y.Mail')), lessThan(y(row('com.x.Notes'))));
+    expect(y(row('com.x.Notes')), lessThan(y(row('com.x.Run'))));
+    // Mail is not running: it says so, and a tap starts it under its name.
+    expect(find.descendant(of: row('com.y.Mail'), matching: find.text('没在运行')), findsOneWidget);
+    expect(find.descendant(of: row('com.x.Run'), matching: find.text('没在运行')), findsNothing);
+    await tester.tap(row('com.y.Mail'));
+    await settle(tester);
+    expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), allOf(containsPair('id', 'm1'), containsPair('app', 'com.y.Mail')));
+    expect(s.entries.firstWhere((e) => e.app == 'com.y.Mail').appName, 'Mail');
+    expect(s.openedApps('m1').first.count, 4);
+  });
+
+  testWidgets('a Linux device lists only what runs: apps opened before are not offered', (tester) async {
+    twoApps();
+    osOf = {'m1': 'linux'};
+    await boot(tester, apps: []);
+    s.appOpens.note('m1', 'linux:42:7', 'Gedit', DateTime(2026, 12, 1));
+    s.appOpens.note('m1', 'com.x.Notes', 'Notes', DateTime(2026, 12, 1));
+    await show(tester);
+    await openMenu(tester);
+    expect(find.byKey(const Key('open-apps-row-linux:42:7')), findsNothing);
+    expect(find.text('Gedit'), findsNothing);
+    expect(find.byKey(const Key('open-apps-row-com.x.Notes')), findsOneWidget);
+    expect(find.text('经常打开'), findsOneWidget);
   });
 
   testWidgets('apps not read yet: 正在读取…', (tester) async {
@@ -1143,7 +1195,7 @@ void main() {
     expect(s.entries.map((e) => e.app), isNot(contains('desktop:')));
   });
 
-  testWidgets('a text-only device: the 终端 group plus why there are no apps; no bundle field', (tester) async {
+  testWidgets('a text-only device: the 终端 group plus why there are no apps', (tester) async {
     capsOf = {'m1': {'graphical': false}};
     await boot(tester, apps: []);
     s.hub!.termLists['m1'] = const TermList('m1');
@@ -1152,7 +1204,6 @@ void main() {
     expect(find.byKey(const Key('open-apps-row-terms:')), findsOneWidget);
     expect(find.text('屏幕'), findsNothing);
     expect(find.text('这台设备支持文本终端和端口分享，暂不提供应用画面'), findsOneWidget);
-    expect(find.byKey(const Key('open-apps-bundle')), findsNothing);
   });
 
   testWidgets('the device goes offline while the menu is open: the reason shows, nothing opens', (tester) async {
@@ -1241,7 +1292,7 @@ void main() {
     expect(find.byKey(menu), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('Linux desktop-only host: shows 屏幕 and 终端 without the bundle id field', (tester) async {
+  testWidgets('Linux desktop-only host: shows 屏幕 and 终端', (tester) async {
     capsOf = {
       'm1': {'graphical': true, 'desktop': true, 'applications': false, 'terminal': true, 'ports': true},
     };
@@ -1259,7 +1310,6 @@ void main() {
     // The menu's group and row, and the column's default 终端 card.
     expect(find.text('终端'), findsNWidgets(3));
     expect(find.byKey(const Key('open-apps-row-terms:')), findsOneWidget);
-    expect(find.byKey(const Key('open-apps-bundle')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('Linux: overview shows program status, duplicate titles and 常用 · 终端 新建 on a Linux host',

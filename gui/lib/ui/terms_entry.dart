@@ -12,13 +12,6 @@ const termsEntryName = '终端';
 /// The device allows terminal sessions and the list came without an error.
 bool showsTermsEntry(TermList? list) => list != null && !list.off && list.error == null;
 
-/// `desktop:` first, the rest in order; with the entry shown, terminal apps live inside it instead.
-List<HubApp> orderApps(List<HubApp> apps, {required bool entry}) => [
-      ...apps.where((a) => a.app == 'desktop:'),
-      for (final a in apps)
-        if (a.app != 'desktop:' && !(entry && terminalApps.contains(a.app))) a,
-    ];
-
 List<HubApp> terminalAppsOf(List<HubApp> apps) => [for (final a in apps) if (terminalApps.contains(a.app)) a];
 
 NewText _newText(TermHost local) => NewText(local.shells?.where((s) => s.isDefault).firstOrNull?.path);

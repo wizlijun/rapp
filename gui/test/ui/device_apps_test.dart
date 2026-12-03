@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/ui/app_opens.dart';
 import 'package:rapp/ui/device_apps.dart';
 import 'package:rapp/ui/terms_entry.dart';
 
@@ -12,10 +13,11 @@ void main() {
 
   List<String> titles(List<DeviceAppGroup> g) => [for (final x in g) x.title];
   List<String> ids(DeviceAppGroup g) => [for (final a in g.apps) a.app];
+  OpenedApp opened(String app, String name, int count, int last) => OpenedApp(app, name, count, last);
 
-  test('the terminal entry with terminal apps, then screen, then the rest', () {
+  test('the terminal entry with terminal apps, then screen, then the running apps', () {
     final g = deviceAppGroups(const AppList('m1', 'lan', [safari, terminal, desktop, notes]), terms);
-    expect(titles(g), ['终端', '屏幕', '应用（2）']);
+    expect(titles(g), ['终端', '屏幕', '正在运行']);
     expect(ids(g[0]), [termsEntry, 'com.apple.Terminal']);
     expect(ids(g[1]), ['desktop:']);
     expect(ids(g[2]), ['com.apple.Safari', 'com.apple.Notes']);
@@ -23,7 +25,7 @@ void main() {
 
   test('without terminal sessions, terminal apps stay with the rest', () {
     final g = deviceAppGroups(const AppList('m1', 'lan', [terminal, safari]), const TermList('m1', off: true));
-    expect(titles(g), ['应用（2）']);
+    expect(titles(g), ['正在运行']);
     expect(ids(g[0]), ['com.apple.Terminal', 'com.apple.Safari']);
   });
 
@@ -42,17 +44,84 @@ void main() {
   test('no apps yet: only what the terminal list gives', () {
     expect(titles(deviceAppGroups(null, terms)), ['终端']);
     expect(deviceAppGroups(null, null), isEmpty);
+    // Nothing ranked shows before the device has answered.
+    expect(deviceAppGroups(null, null, favorites: [safari], opened: [opened('com.x.Mail', 'Mail', 3, 1)], launch: true),
+        isEmpty);
   });
 
-  test('filter: name contains, any case; empty groups go; titles keep their count', () {
-    final g = deviceAppGroups(const AppList('m1', 'lan', [desktop, safari, notes]), null);
+  test('ranked: 常用, then 经常打开 by count then recency, then 正在运行, then 最近打开过', () {
+    final g = deviceAppGroups(
+      const AppList('m1', 'lan', [desktop, safari, notes, HubApp('com.x.Run', 'Run')]),
+      null,
+      favorites: [const HubApp('com.x.Fav', 'Fav'), notes],
+      opened: [
+        for (var i = 0; i < 9; i++) opened('com.x.O$i', 'O$i', 1, i),
+        opened('com.apple.Safari', 'Safari', 5, 1),
+        opened('com.apple.Notes', 'Notes', 9, 1),
+        opened('com.x.Big', 'Big', 5, 2),
+      ],
+      launch: true,
+    );
+    expect(titles(g), ['屏幕', '常用', '经常打开', '正在运行', '最近打开过']);
+    expect(ids(g[1]), ['com.x.Fav', 'com.apple.Notes']);
+    // Notes is already under 常用; the most opened first, a tie goes to the latest; at most frequentMax.
+    expect(ids(g[2]), ['com.x.Big', 'com.apple.Safari', 'com.x.O8', 'com.x.O7', 'com.x.O6', 'com.x.O5', 'com.x.O4', 'com.x.O3']);
+    expect(ids(g[2]).length, frequentMax);
+    expect(ids(g[3]), ['com.x.Run']);
+    expect(ids(g[4]), ['com.x.O2', 'com.x.O1', 'com.x.O0']);
+    // Which rows are not running: a tap starts them.
+    expect(g[1].running(const HubApp('com.x.Fav', 'Fav')), isFalse);
+    expect(g[1].running(notes), isTrue);
+    expect(g[2].running(safari), isTrue);
+    expect(g[4].running(const HubApp('com.x.O2', 'O2')), isFalse);
+  });
+
+  test('a running app goes by the name it runs under; a stored id-name never shows', () {
+    final g = deviceAppGroups(const AppList('m1', 'lan', [safari]), null,
+        favorites: [const HubApp('com.apple.Safari', 'com.apple.Safari')], launch: true);
+    expect(g.single.apps.single.name, 'Safari');
+  });
+
+  test('a device that cannot start apps by id lists only what runs, still ranked', () {
+    final g = deviceAppGroups(
+      const AppList('m1', 'lan', [safari, notes]),
+      null,
+      favorites: [const HubApp('com.x.Fav', 'Fav')],
+      opened: [opened('com.x.Mail', 'Mail', 4, 1), opened('com.apple.Notes', 'Notes', 2, 1)],
+    );
+    expect(titles(g), ['经常打开', '正在运行']);
+    expect(ids(g[0]), ['com.apple.Notes']);
+    expect(ids(g[1]), ['com.apple.Safari']);
+  });
+
+  test('the 终端 entry, terminals, terminal apps under 终端 and screens never join the ranked groups', () {
+    final g = deviceAppGroups(
+      const AppList('m1', 'lan', [desktop, terminal]),
+      terms,
+      favorites: [const HubApp(termsEntry, termsEntryName), const HubApp('term:pty:a', 'a'), desktop],
+      opened: [opened('com.apple.Terminal', 'Terminal', 3, 1), opened('desktop:2', '桌面 2', 3, 1)],
+      launch: true,
+    );
+    expect(titles(g), ['终端', '屏幕']);
+  });
+
+  test('applications off: nothing that is not running is offered', () {
+    final g = deviceAppGroups(const AppList('m1', 'lan', [desktop], capabilities: {'applications': false}), null,
+        opened: [opened('com.x.Mail', 'Mail', 4, 1)], launch: true);
+    expect(titles(g), ['屏幕']);
+  });
+
+  test('filter: name contains, any case; empty groups go; titles and not-running marks stay', () {
+    final g = deviceAppGroups(const AppList('m1', 'lan', [desktop, safari, notes]), null,
+        opened: [opened('com.x.Safe', 'Safe', 1, 1)], launch: true);
     final f = filterAppGroups(g, '  SAF ');
-    expect(titles(f), ['应用（2）']);
-    expect(ids(f[0]), ['com.apple.Safari']);
+    expect(titles(f), ['经常打开', '正在运行']);
+    expect(ids(f[1]), ['com.apple.Safari']);
+    expect(f[0].running(const HubApp('com.x.Safe', 'Safe')), isFalse);
     expect(filterAppGroups(g, ''), same(g));
     expect(filterAppGroups(g, 'zzz'), isEmpty);
     // A labelled row is found by the title it shows, too.
     final byLabel = filterAppGroups(g, '查文档', shownAs: (a) => a.app == 'com.apple.Notes' ? '查文档' : a.name);
-    expect(ids(byLabel[0]), ['com.apple.Notes']);
+    expect(ids(byLabel.single), ['com.apple.Notes']);
   });
 }

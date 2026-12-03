@@ -9,6 +9,7 @@ import '../state/service_switch.dart';
 import '../term/term_id.dart';
 import 'add_device_form.dart';
 import 'controls.dart';
+import 'device_apps.dart';
 import 'inline_edit.dart';
 import 'lamp.dart';
 import 'lifecycle.dart';
@@ -56,7 +57,6 @@ class DevicesTab extends StatefulWidget {
 }
 
 class _DevicesTabState extends State<DevicesTab> {
-  final _bundle = TextEditingController();
   final _requested = <String>{};
 
   /// The ＋ is open: the add form shows right under the top row.
@@ -89,7 +89,6 @@ class _DevicesTabState extends State<DevicesTab> {
   @override
   void dispose() {
     state.removeListener(_onAsk);
-    _bundle.dispose();
     super.dispose();
   }
 
@@ -265,7 +264,9 @@ class _DevicesTabState extends State<DevicesTab> {
     final forced = state.forcedRelay(id);
     final pathWord = routeWord(state.pathOf(id), forced: forced);
     final terms = state.hub?.termLists[id];
-    final ordered = apps == null ? const <HubApp>[] : orderApps(apps.apps, entry: showsTermsEntry(terms));
+    final groups = state.appGroupsOf(id);
+    final desktop = (apps?.apps ?? const <HubApp>[]).where((a) => a.app == 'desktop:').firstOrNull;
+    final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     return [
       Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -336,16 +337,23 @@ class _DevicesTabState extends State<DevicesTab> {
           child: Text(preloginCardText, style: TextStyle(color: t.muted)),
         ),
       const SizedBox(height: 8),
-      if (apps != null && apps.apps.isEmpty)
+      if (apps != null && apps.apps.isEmpty && !groups.any((g) => g.idle.isNotEmpty))
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(apps.capabilities?['graphical'] == false ? '这台设备支持文本终端和端口分享，暂不提供应用画面' : '对方没有可共享的窗口', style: TextStyle(color: t.muted)),
         ),
       // 终端 first, 桌面 second (user, 2026-11-30), the rest in their order.
       ..._termsEntry(context, id, terms, apps?.apps ?? const [], graphical: applications),
-      if (ordered.firstOrNull?.app == 'desktop:') _appRow(context, id, ordered.first),
-      for (final a in ordered)
-        if (a.app != 'desktop:') _appRow(context, id, a),
+      if (desktop != null) _appRow(context, id, desktop),
+      // Then the apps ranked as in 打开应用 (plan 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
+      for (final g in groups)
+        if (g.ranked) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 6, 2, 4),
+            child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
+          ),
+          for (final a in g.apps) _appRow(context, id, a, running: g.running(a)),
+        ],
       if (widget.shares != null) SharesSection(key: ValueKey('shares-$id'), api: widget.shares!, to: id),
       if (widget.serviceSwitch != null)
         StateServiceRow(
@@ -354,36 +362,16 @@ class _DevicesTabState extends State<DevicesTab> {
             to: id,
             nameOf: state.deviceName,
             localId: state.localLoadId),
-      const SizedBox(height: 8),
-      if (applications) Row(
-        children: [
-          Expanded(
-            child: TextField(
-              key: const Key('bundle-id'),
-              controller: _bundle,
-              decoration: const InputDecoration(
-                labelText: '其他 app 的包名（例：com.apple.TextEdit）',
-              ),
-              onSubmitted: (_) => _openBundle(id),
-            ),
-          ),
-          const SizedBox(width: 8),
-          RappButton.secondary(
-            key: const Key('open-bundle'),
-            label: '打开',
-            onPressed: state.hubUsable ? () => _openBundle(id) : null,
-          ),
-        ],
-      ),
     ];
   }
 
-  Widget _appRow(BuildContext context, String id, HubApp a) => Padding(
+  Widget _appRow(BuildContext context, String id, HubApp a, {bool running = true}) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
         child: _AppRow(
           id: id,
           app: a.app,
           name: a.name,
+          running: running,
           session: _session(id, a.app),
           enabled: state.hubUsable,
           favorite: state.isFavorite(id, a.app),
@@ -576,11 +564,6 @@ class _DevicesTabState extends State<DevicesTab> {
     }
   }
 
-  void _openBundle(String id) {
-    final b = _bundle.text.trim();
-    if (b.isEmpty) return;
-    state.openOrSwitch(id, b, b);
-  }
 }
 
 /// 8 px, `--muted`, never moves: an update waits at the edge (design language §0 check 2).
@@ -609,8 +592,12 @@ class _AppRow extends StatelessWidget {
     required this.onFavorite,
     this.onProfile,
     required this.onOpen,
+    this.running = true,
   });
   final String id, app, name;
+
+  /// False: an app opened before that is not running now; 打开 starts it.
+  final bool running;
   final SessionEntry? session;
   final bool enabled;
   final bool favorite;
@@ -663,7 +650,8 @@ class _AppRow extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
                             ),
-                            Text(app, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t)),
+                            // Never the app's id: the user goes by names (plan 2026-12-04-rapp-pick-apps).
+                            if (!running) Text(notRunningWord, maxLines: 1, style: TextStyle(color: t.muted)),
                           ],
                         ),
                       ),
