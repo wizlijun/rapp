@@ -30,7 +30,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'prefs.dart' show FirstLayer;
-import 'project_tags.dart' show TagMark, showDeviceTagList;
+import 'project_tags.dart' show showDeviceTagList;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -964,20 +964,13 @@ class _Column extends StatelessWidget {
               child: Align(alignment: Alignment.centerLeft, child: name),
             ),
           );
-    // The column's menu (「组件…」), where the device's components can be asked: 本机 only with a service.
+    // The column's 「⋯」: 「项目」 ticks the projects this device is tagged with (project-devices spec; 本机 by its
+    // service's id, none without a project), 「组件…」 asks for the device's components (本机 only with a service).
     final components = componentsSourceOf(state, id);
-    final menu = components == null ? null : _ColumnMenu(keyName: id ?? 'local', name: col.name, components: components);
-    // 「#」: the projects this device is tagged with; a tap ticks them (project-devices spec). 本机 by its service's id.
     final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
-    final tags = tagId == null
+    final menu = components == null && tagId == null
         ? null
-        : Builder(
-            builder: (anchor) => TagMark(
-              markKey: Key('column-${id ?? 'local'}-tags'),
-              count: state.deviceTagCount(tagId),
-              onTap: (at) => showDeviceTagList(anchor, at, state: state, deviceId: tagId),
-            ),
-          );
+        : _ColumnMenu(keyName: id ?? 'local', name: col.name, state: state, tagId: tagId, components: components);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -985,12 +978,11 @@ class _Column extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (onFold == null && menu == null && tags == null)
+            if (onFold == null && menu == null)
               title
             else
               Row(children: [
                 Expanded(child: title),
-                ?tags,
                 ?menu,
                 // A touch-sized target.
                 if (onFold != null) Semantics(
@@ -1137,19 +1129,34 @@ class _Column extends StatelessWidget {
 
 /// The ⋯ beside a column's name: its menu, for now 「组件…」 (components spec §8.3), which opens the device's 组件 page.
 class _ColumnMenu extends StatelessWidget {
-  const _ColumnMenu({required this.keyName, required this.name, required this.components});
+  const _ColumnMenu({required this.keyName, required this.name, required this.state, this.tagId, this.components});
   final String keyName;
   final String name;
-  final ComponentsSource components;
+  final MainState state;
+
+  /// The device's id for 「项目」; null: no 「项目」 (no project yet, or 本机 without a service).
+  final String? tagId;
+
+  /// Null: no 「组件…」.
+  final ComponentsSource? components;
 
   Future<void> _open(BuildContext anchor) async {
     final box = anchor.findRenderObject()! as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height));
+    final n = tagId == null ? 0 : state.deviceTagCount(tagId!);
     final pick = await showRappMenu<String>(
       anchor,
-      position: menuAt(anchor, box.localToGlobal(Offset(0, box.size.height))),
-      items: [RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName'))],
+      position: menuAt(anchor, at),
+      items: [
+        if (tagId != null)
+          RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
+        if (components != null)
+          RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName')),
+      ],
     );
-    if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components);
+    // 「项目」 opens the same tick list as a card's 「#」, where the menu was.
+    if (pick == 'projects' && anchor.mounted) await showDeviceTagList(anchor, at, state: state, deviceId: tagId!);
+    if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components!);
   }
 
   @override
