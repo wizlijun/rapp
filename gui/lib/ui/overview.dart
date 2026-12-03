@@ -126,26 +126,49 @@ class Overview extends StatelessWidget {
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: _gap),
               sliver: SliverToBoxAdapter(
-                child: Wrap(
-                  key: const Key('wall'),
-                  spacing: _gap,
-                  runSpacing: _gap,
-                  children: [
-                    for (final c in cols)
-                      // 本机 folds to a narrow strip while nobody is connected in (always on iPad/Duo).
-                      if (c.id == null)
-                        _LocalFold(state: state, col: c, monitor: monitor)
-                      // Every other device folds when the user folds it, and stays so (fewer to read).
-                      else if (state.deviceFolded(c.id!))
-                        _FoldedColumn(
+                child: _Wall(items: [
+                  for (final c in cols)
+                    // 本机 folds to a card while nobody is connected in (always on iPad/Duo); every other device folds
+                    // when the user folds it, and stays so (fewer to read).
+                    if (c.id == null)
+                      state.localColumnOpen(
+                              inbound: monitor?.status?.sessions.isNotEmpty ?? false,
+                              terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
+                          ? (
+                              key: 'local',
+                              folded: false,
+                              child: _Column(
+                                  state: state, col: c, monitor: monitor, onFold: () => state.openLocalColumn(false)),
+                            )
+                          : (
+                              key: 'local',
+                              folded: true,
+                              child: _FoldedColumn(
+                                  col: c,
+                                  alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
+                                  onOpen: () => state.openLocalColumn(true)),
+                            )
+                    else if (state.deviceFolded(c.id!))
+                      (
+                        key: c.id!,
+                        folded: true,
+                        child: _FoldedColumn(
                             col: c,
                             alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
-                            onOpen: () => state.foldDevice(c.id!, false))
-                      else
-                        _Column(
-                            state: state, col: c, monitor: monitor, scoped: scoped, onFold: () => state.foldDevice(c.id!, true)),
-                  ],
-                ),
+                            onOpen: () => state.foldDevice(c.id!, false)),
+                      )
+                    else
+                      (
+                        key: c.id!,
+                        folded: false,
+                        child: _Column(
+                            state: state,
+                            col: c,
+                            monitor: monitor,
+                            scoped: scoped,
+                            onFold: () => state.foldDevice(c.id!, true)),
+                      ),
+                ]),
               ),
             ),
             if (otherCount > 0)
@@ -475,24 +498,180 @@ class _MetricCell extends StatelessWidget {
   }
 }
 
-/// The 本机 column: a strip while nobody is connected in, open while someone is; once the user opens or folds it,
-/// it stays as they chose for the rest of this run ([MainState.localColumnOpen]).
-class _LocalFold extends StatelessWidget {
-  const _LocalFold({required this.state, required this.col, this.monitor});
-  final MainState state;
-  final DeviceColumn col;
-  final ServiceMonitor? monitor;
+/// One device on the wall: its column, or its card while folded. [key] is the device id, `local` for 本机.
+typedef WallItem = ({String key, bool folded, Widget child});
+
+/// How long a column takes to fold into its card and fly to the deck, or to fly back out and open.
+const deckFlight = Duration(milliseconds: 420);
+
+/// The device wall: the folded devices' cards stand in one deck at the far left, evenly spaced under 本机 (its card
+/// first when it is folded, its open column on top when it is not); the open columns fill the rest and wrap into rows
+/// when they do not fit across. A device that folds shrinks into a card and flies to its place in the deck; one that
+/// opens flies back out to its column. Nothing flies when the system asks for less motion.
+class _Wall extends StatefulWidget {
+  const _Wall({required this.items});
+  final List<WallItem> items;
 
   @override
-  Widget build(BuildContext context) =>
-      state.localColumnOpen(
-          inbound: monitor?.status?.sessions.isNotEmpty ?? false,
-          terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
-      ? _Column(state: state, col: col, monitor: monitor, onFold: () => state.openLocalColumn(false))
-      : _FoldedColumn(
-          col: col,
-          alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
-          onOpen: () => state.openLocalColumn(true));
+  State<_Wall> createState() => _WallState();
+}
+
+typedef _Flight = ({String key, Rect from, Rect to, bool toCard});
+
+class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
+  final _stack = GlobalKey();
+  final _columns = <String, GlobalKey>{};
+  final _cards = <String, GlobalKey>{};
+
+  /// One motion for one change: the flights and the columns that slide to their new places move together.
+  late final _move = AnimationController(vsync: this, duration: deckFlight)
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed && mounted) {
+        setState(() {
+          _flights.clear();
+          _shifts.clear();
+          _landing.clear();
+        });
+      }
+    });
+
+  /// Where a flight lands is hidden until it has landed.
+  final _landing = <String>{};
+  final _flights = <_Flight>[];
+
+  /// A column or card that only moved (another one folded or opened): how far it was from where it is now.
+  final _shifts = <String, Offset>{};
+
+  GlobalKey _keyOf(String key, bool folded) => (folded ? _cards : _columns).putIfAbsent(key, GlobalKey.new);
+
+  /// Where [k]'s widget is, in the wall's coordinates; null while it is not laid out.
+  Rect? _rectOf(GlobalKey k) {
+    final box = k.currentContext?.findRenderObject();
+    final stack = _stack.currentContext?.findRenderObject();
+    if (box is! RenderBox || stack is! RenderBox || !box.hasSize || !box.attached) return null;
+    return box.localToGlobal(Offset.zero, ancestor: stack) & box.size;
+  }
+
+  @override
+  void didUpdateWidget(_Wall old) {
+    super.didUpdateWidget(old);
+    final now = {for (final i in widget.items) i.key: i.folded};
+    // Only a fold or an open moves things; a device coming or going (another scope) does not fly.
+    final changed = [for (final i in old.items) if (now[i.key] != null && now[i.key] != i.folded) i.key];
+    if (changed.isEmpty || MediaQuery.disableAnimationsOf(context)) return;
+    // Still laid out where they were: the frame that moves them has not been built yet.
+    final before = <String, Rect>{
+      for (final i in old.items)
+        if (now[i.key] != null)
+          i.key: ?_rectOf(_keyOf(i.key, i.folded)),
+    };
+    _landing.addAll(changed.where(before.containsKey));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _flights.clear();
+        _shifts.clear();
+        for (final MapEntry(:key, value: from) in before.entries) {
+          final folded = now[key]!;
+          final to = _rectOf(_keyOf(key, folded));
+          if (to == null) {
+            _landing.remove(key);
+          } else if (changed.contains(key)) {
+            _flights.add((key: key, from: from, to: to, toCard: folded));
+          } else if (from.topLeft != to.topLeft) {
+            _shifts[key] = from.topLeft - to.topLeft;
+          }
+        }
+      });
+      _move.forward(from: 0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  double get _p => Curves.easeInOutCubic.transform(_move.value);
+
+  Widget _place(WallItem i) {
+    final placed = Opacity(
+      opacity: _landing.contains(i.key) ? 0 : 1,
+      alwaysIncludeSemantics: true,
+      child: KeyedSubtree(key: _keyOf(i.key, i.folded), child: i.child),
+    );
+    final shift = _shifts[i.key];
+    if (shift == null) return placed;
+    // Painted from where it was to where it is; laid out (and tapped) where it is.
+    return AnimatedBuilder(
+      animation: _move,
+      builder: (context, child) => Transform.translate(offset: shift * (1 - _p), child: child),
+      child: placed,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final items = widget.items;
+    final local = items.where((i) => i.key == 'local').firstOrNull;
+    final localOpen = local != null && !local.folded;
+    final cards = [for (final i in items) if (i.folded) i];
+    final open = [for (final i in items) if (!i.folded && i.key != 'local') i];
+    // The deck is as wide as what heads it: 本机's open column, else one card.
+    final deckWidth = localOpen ? _colWidth : _foldedWidth;
+    final deck = localOpen || cards.isNotEmpty
+        ? SizedBox(
+            key: const Key('deck'),
+            width: deckWidth,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (localOpen) _place(local),
+              if (localOpen && cards.isNotEmpty) const SizedBox(height: _gap),
+              Wrap(spacing: _gap, runSpacing: _gap, children: [for (final c in cards) _place(c)]),
+            ]),
+          )
+        : null;
+    return Stack(key: _stack, clipBehavior: Clip.none, children: [
+      Row(key: const Key('wall'), crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ?deck,
+        if (deck != null && open.isNotEmpty) const SizedBox(width: _gap),
+        Expanded(
+          child: Wrap(spacing: _gap, runSpacing: _gap, children: [for (final o in open) _place(o)]),
+        ),
+      ]),
+      for (final f in _flights)
+        AnimatedBuilder(
+          key: Key('flight-${f.key}'),
+          animation: _move,
+          builder: (context, _) {
+            final p = _p;
+            final r = Rect.lerp(f.from, f.to, p)!;
+            // Dealt like a card: a slight turn on the way, square again where it lands.
+            final turn = math.sin(math.pi * p) * (f.toCard ? -0.12 : 0.12);
+            return Positioned.fromRect(
+              rect: r,
+              child: IgnorePointer(
+                child: Transform.rotate(
+                  angle: turn,
+                  child: DecoratedBox(
+                    decoration: t.panelBox(border: t.text).copyWith(
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0x66000000),
+                          blurRadius: 18 * math.sin(math.pi * p),
+                          offset: Offset(0, 8 * math.sin(math.pi * p)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+    ]);
+  }
 }
 
 /// A folded device: a vertical badge, at an ID card's proportions (54 × 85.6 mm), the same size for every device.

@@ -1654,7 +1654,97 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
+  /// Past a fold's flight: the frame that starts it, the flight, and the frame after it lands.
+  Future<void> landed(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+  }
+
   group('device column fold', () {
+    testWidgets('folded devices stand in one deck at the far left, under the 本机 card, evenly spaced', (tester) async {
+      hosts = [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'gpu'},
+        {'id': 'm3', 'name': 'air'},
+      ];
+      await boot(tester);
+      await show(tester);
+      for (final id in ['m1', 'm3']) {
+        await tester.tap(find.byKey(Key('column-$id-fold')));
+        await landed(tester);
+      }
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      // No local service: 本机 is the deck's first card; m1 and m3 follow in order, 12 apart, one above the other.
+      expect(r('column-m1').left, r('column-local').left);
+      expect(r('column-m3').left, r('column-local').left);
+      expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
+      expect(r('column-m3').top - r('column-m1').bottom, closeTo(12, 0.01));
+      // The open column starts right of the deck, at the top; it slid there while m1 and m3 folded.
+      expect(r('column-m2').left, r('column-local').right + 12);
+      expect(r('column-m2').top, r('column-local').top);
+    });
+
+    testWidgets('folding flies the column into its card in the deck; opening flies it back', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('flight-m1')), findsOneWidget);
+      // The card waits, unseen, until the flight lands on it.
+      Opacity cover() => tester.widget<Opacity>(
+          find.ancestor(of: find.byKey(const Key('column-m1')), matching: find.byType(Opacity)).first);
+      expect(cover().opacity, 0);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byKey(const Key('flight-m1')), findsNothing);
+      expect(cover().opacity, 1);
+      await tester.tap(find.byKey(const Key('column-m1-folded')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('flight-m1')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byKey(const Key('flight-m1')), findsNothing);
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
+    });
+
+    testWidgets('a column that a fold moves slides to its new place with the flight', (tester) async {
+      hosts = [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'gpu'},
+      ];
+      await boot(tester);
+      await show(tester);
+      final was = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 210));
+      final mid = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      final now = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      expect(now, lessThan(was));
+      expect(mid, lessThan(was));
+      expect(mid, greaterThan(now));
+    });
+
+    testWidgets('with 本机 open, the cards stand under its column', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-local-folded')));
+      await landed(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await landed(tester);
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      expect(r('column-local').width, 220);
+      expect(r('column-m1').left, r('column-local').left);
+      expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
+    });
+
+
     testWidgets('every device folds to a strip and opens again; the fold is saved', (tester) async {
       await boot(tester);
       await show(tester);
