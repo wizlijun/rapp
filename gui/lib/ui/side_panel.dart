@@ -1,5 +1,5 @@
 // Left side panel shell: tabs, tab content, and a fixed footer with the
-// theme picker, start-fullscreen switch, lamp legend and totals.
+// theme picker, start-fullscreen switch and the other global settings.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../embed/composer_hotkey.dart';
-import '../embed/traffic_label.dart' show formatRate;
 import '../embed/voice_hotkey.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/phrases.dart';
@@ -19,7 +18,6 @@ import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
 import 'voice_engine_row.dart';
 import 'voice_learned_row.dart';
-import 'lamp.dart';
 import 'main_state.dart';
 import 'llm_settings_row.dart';
 import 'prefs.dart' show FirstLayer;
@@ -357,89 +355,8 @@ class _Footer extends StatelessWidget {
             LlmSettingsRow(state: state, style: small),
             if (settings != null) ...[const SizedBox(height: 8), settings!],
           ]),
-          const SizedBox(height: 6),
-          // The legend explains shapes; motion is kept for things that need
-          // you (design language §1), so its lamps stand still.
-          MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: Wrap(
-              key: const Key('legend'),
-              spacing: 12,
-              runSpacing: 6,
-              children: [
-                for (final l in Lamp.values)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      StatusLamp(l),
-                      const SizedBox(width: 4),
-                      Text(
-                        lampWord(l),
-                        style: TextStyle(color: t.muted),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 16,
-            runSpacing: 6,
-            children: [
-              _Total(
-                '在线设备',
-                '${state.onlineDevices}',
-                const Key('total-online'),
-                state.deviceCount > 1 && state.remoteOnline == 0,
-              ),
-              _Total(
-                '会话',
-                '${state.sessionCount}',
-                const Key('total-sessions'),
-                state.sessionCount == 0,
-              ),
-              _Total(
-                '总流量',
-                state.embeds ? formatRate(state.totalBytesPerSecond) : '—',
-                const Key('total-traffic'),
-                state.embeds && state.totalBytesPerSecond == 0,
-              ),
-            ],
-          ),
         ],
       ),
-    );
-  }
-}
-
-class _Total extends StatelessWidget {
-  const _Total(this.label, this.value, this.valueKey, this.zero);
-  final String label;
-  final String value;
-  final Key valueKey;
-  final bool zero;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = RappTokens.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(color: t.muted)),
-        Text(
-          value,
-          key: valueKey,
-          style: TextStyle(
-            fontFamily: t.mono,
-            fontFamilyFallback: t.monoFallback,
-            fontSize: 30,
-            fontWeight: FontWeight.w600,
-            color: zero ? t.muted : t.text,
-          ),
-        ),
-      ],
     );
   }
 }
