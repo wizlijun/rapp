@@ -113,6 +113,11 @@ struct Shared {
     connect_backoff: Backoff,
     /// `connect`s per target ID, all initiators together (not `relay`s: probes run every few seconds).
     connect_rate: Rate,
+    /// `register`s per device fingerprint (`register_per_min`).
+    register_rate: Rate,
+    /// TCP connections that have not become a device's link yet (waiting for the first byte, in
+    /// the TLS handshake, or on the activation entry), so unauthenticated sockets stay bounded.
+    tcp_pending: Conns,
     online: Mutex<Online>,
     /// Streams being relayed to each target device, by its fingerprint (`max_relayed_per_device`).
     /// The sum of the values is the number of live splices.
@@ -232,6 +237,8 @@ impl Relay {
             enroll_lock: Mutex::new(()),
             connect_backoff: Backoff::new(l.lock_after, l.lock_max_secs),
             connect_rate: Rate::new(l.connect_per_target_per_min),
+            register_rate: Rate::new(l.register_per_min),
+            tcp_pending: Conns::new(TCP_PENDING, TCP_PENDING_PER_IP),
             online: Mutex::new(Online::default()),
             relayed: Arc::default(),
             relay_total: Arc::new(Bucket::new(l.relay_bps_total)),
@@ -336,6 +343,10 @@ const TCP_IDLE: Duration = Duration::from_secs(30);
 
 /// How long a TCP connection has to send its first byte (§8.6).
 const FIRST_BYTE_WAIT: Duration = Duration::from_secs(3);
+/// TCP connections not yet a device's link (`Shared::tcp_pending`): in all, and per source. Past
+/// either the socket is closed at once, before any byte is read or any handshake is done.
+const TCP_PENDING: usize = 1024;
+const TCP_PENDING_PER_IP: usize = 32;
 
 /// The TCP port (§8.6): every connection is told apart by its first byte: `{` is an activation,
 /// `0x16` (a TLS handshake) the TCP relay; anything else, or nothing within 3 s, is closed.
@@ -350,8 +361,16 @@ async fn tcp_accept_loop(s: Arc<Shared>, listener: tokio::net::TcpListener, tls:
                 continue;
             }
         };
+        let pending = match s.tcp_pending.admit(from.ip()) {
+            Ok(g) => g,
+            Err(_) => {
+                s.limit("tcp_pending", None, from);
+                continue;
+            }
+        };
         let (s, acceptor) = (s.clone(), acceptor.clone());
         tokio::spawn(async move {
+            let _pending = pending;
             let started = Instant::now();
             let slot = s.conns.admit(from.ip());
             let _ = st.set_nodelay(true);
@@ -369,7 +388,7 @@ async fn tcp_accept_loop(s: Arc<Shared>, listener: tokio::net::TcpListener, tls:
                     }
                     crate::activate::serve(st, b'{', from, started, &s.activate, &s.registry, &s.audit).await;
                 }
-                0x16 if s.config.tcp_relay => tcp_handshake(s, acceptor, st, from, slot).await,
+                0x16 if s.config.tcp_relay => tcp_handshake(s, acceptor, st, from, slot, _pending).await,
                 _ => {}
             }
         });
@@ -384,6 +403,7 @@ async fn tcp_handshake(
     st: tokio::net::TcpStream,
     from: SocketAddr,
     slot: Result<ConnGuard, &'static str>,
+    pending: ConnGuard,
 ) {
     let failed = |error: String, over: Option<&str>| {
         Stats::add(&s.stats.handshake_failures, 1);
@@ -415,6 +435,7 @@ async fn tcp_handshake(
             return conn.close(CLOSE_LIMIT, b"limit");
         }
     };
+    drop(pending);
     let key = conn.key();
     s.tcp_live().insert(key, conn.clone());
     serve(s.clone(), conn, fp, from, guard).await;
@@ -786,6 +807,10 @@ impl Shared {
         }
         if lan.len() > MAX_LAN || lan.iter().any(|a| a.len() > MAX_LAN_LEN) {
             return err(BAD_REQUEST);
+        }
+        if !self.register_rate.allow(&peer.fp.to_string(), Instant::now()) {
+            self.limit("register_per_min", Some(&peer.fp), peer.from);
+            return err("limit");
         }
         let result = match self.bind(peer, &id, lan) {
             Ok(r) => r,

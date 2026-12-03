@@ -351,6 +351,30 @@ async fn handshake_dies(addr: std::net::SocketAddr, cfg: rustls::ClientConfig) -
 }
 
 #[tokio::test]
+async fn one_address_cannot_hold_more_than_32_tcp_sockets_before_the_handshake() {
+    let r = start_relay(|_| {}).await;
+    let addr = r.relay.tcp_addr.unwrap();
+    let mut held = Vec::new();
+    for _ in 0..32 {
+        held.push(TcpStream::connect(addr).await.unwrap());
+    }
+    // Let the accept loop count all of them.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut extra = TcpStream::connect(addr).await.unwrap();
+    let t0 = Instant::now();
+    let mut b = [0u8; 1];
+    let got = timeout(Duration::from_secs(2), extra.read(&mut b)).await.expect("closed at once");
+    assert!(matches!(got, Ok(0) | Err(_)), "{got:?}");
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    assert_eq!(audit_lines(&r, "limit")[0]["what"], "tcp_pending");
+    // Once they are gone, a device gets in.
+    drop(held);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let d = TcpDevice::enrolled(&r).await;
+    assert!(d.is_open());
+}
+
+#[tokio::test]
 async fn a_handshake_that_stalls_is_cut_off_after_10_s() {
     let r = start_relay(|_| {}).await;
     let mut st = TcpStream::connect(r.relay.tcp_addr.unwrap()).await.unwrap();

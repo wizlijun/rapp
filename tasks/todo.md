@@ -2782,12 +2782,31 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 ### 待用户（多用户上线前）
 
-- [ ] **云安全组放行 22026/tcp**（VPS 上 iptables 没拦，是云厂商那层）。不放行，激活链接一律「暂时连不上」
+- [x] **云安全组放行 22026/tcp**（2026-12-03 用户放行，外网 TLS 1.3 握手实测通）
 - [ ] **发 relay 新镜像**：版本号和镜像标签归发版 session / 用户。新镜像在 Linux 上跑一次 `docker/relay/smoke.sh <image>`（本机没有 Docker，第 9 项只对本机编译的 relay 验证过）
-- [ ] **升级线上 relay**：先 `rapprelay-admin hash <你的邮箱> --ssh <relay>`，把结果填进 `RAPP_RELAY_ADMIN`，再换镜像（`docker/relay/README.md`「Many users」）。按 relay-vps-deploy 的规矩：留旧容器和数据卷备份以便回退
+- [x] **升级线上 relay**（2026-12-03 换成 `0.15.120-8dae5fb`，用户选择**不设** `RAPP_RELAY_ADMIN`，原 key 和设备在 `users/default`；以后要归到自己的 id 名下就停 relay、改目录名）。原计划：先 `rapprelay-admin hash <你的邮箱> --ssh <relay>`，把结果填进 `RAPP_RELAY_ADMIN`，再换镜像（`docker/relay/README.md`「Many users」）。按 relay-vps-deploy 的规矩：留旧容器和数据卷备份以便回退
 - [ ] **接通激活页**（计划 I20）：官网现在是纯静态资源，加 Worker 入口后 `cf` 要另装构建工具（`wrangler` 或 `@cloudflare/vite-plugin`），发版的 `npx cf deploy ./dist` 也要跟着改。步骤在 `website/README.md`「Activation page」。切换前 `RAPP_SITE_ACTIVATE=1 node build.mjs` + `npx cf deploy --dry-run`；切换后同步改 CLAUDE.md 的发版第 5 步
 - [ ] **M0 ④ Gmail 实测**（见上）和**真端到端**：真发一封 → 点链接 → 生成 key → 设备用新 key 入网
 - [ ] 设备这一侧（app）走 TCP 中继：不在本次范围，relay 那边已就绪（`rust/relay/api/tcp.md`）
+
+## relay 多用户安全审计（2026-12-03）
+
+审计范围：激活入口、多用户隔离与管理 API、TCP 中继、`rapprelay-admin` 与激活页，以及线上 VPS。没有发现认证绕过、跨用户访问、拿到 key 的路径；问题都是资源耗尽、审计完整性和边角。
+
+已修（分支 `fix/relay-hardening`）：
+- [x] 审计被刷爆：不紧急的行每个事件名每分钟限 120 行（relay）/ 600 行（每个用户），超出的计入 `suppressed`（多用户规格 §8.7）。本机实测：3000 次激活请求只写 120 行加 1 行 `suppressed n=2880`
+- [x] TCP 端口超限的连接要等首字节和整个 TLS 握手才拒：加「还没认出身份的连接」上限，合计 1024、每地址 32，超了立刻关（§8.6）
+- [x] 已入网设备反复 `register` 换 ID，每次 fsync 设备文件并持全局锁：新限额 `limits.register_per_min`（默认 30）
+- [x] `tenant_remove` 的审计丢了被删的用户 id，运行日志反而出现完整 id
+- [x] `limits.max_streams` 超过 2048 时第一条 TCP 连接就让 relay 崩溃（yamux 的断言）：启动时拒绝
+
+还没修：
+- [ ] **TCP 每条连接的缓冲上限 64 MiB**（`link.rs` `yamux_config`，规格 §8.9.3 写的是和 QUIC 一样 4 MiB）。yamux 0.13 强制每条流至少 256 KiB 窗口、连接窗口不小于「流数 × 256 KiB」，所以不减流数就降不下来；而 relay 主动开的流（被中继的 99 条 + 推送）也算在 yamux 的流数里，流数开小了 yamux 会把整条连接断掉（审计发现 5）。要定方案：给 TCP 单独的、较小的流数并在 relay 这边给自己开的流计数；或者限制每台设备/全局的 TCP 连接数。设备这一侧还没有 TCP 实现，现在改协议参数没有兼容负担
+- [ ] 设备换用户时的小窗口：迁移和目标用户的 `tenant_reset` 并发时，连接可能带着新用户身份留到重连；同一设备的其他连接仍是旧用户；stale 设备在 `enroll closed` 时也能换进别的用户（`server.rs` `try_enroll`）
+- [ ] 激活入口全局 600 次/分钟，约 10 个地址就能占满（规格已接受的取舍，可以考虑按来源分组或调大）
+- [ ] `rapprelay-admin`：邮箱校验放行 `, ; : ( ) < >`（`bob@corp.com,` 会多建一个用户但信仍发给 Bob），只接受普通地址；删除「已发送」副本遇到网络错误被当成发信失败（`new_user` 还会删掉刚发出链接的用户）；Gmail 回环授权的处理器没有读超时、任何带 `state` 的请求都会结束等待、`error` 原样打到终端
+- [ ] 激活页 Worker：失败一律 503，但耗时能区分「端口关/秒回」和「开着不说话」（约 10 秒），可以探测任意公网主机端口；改成固定时长再回复。上线前改
+- [ ] 线上 VPS（不在代码里）：root 允许密码登录、`/var/log/secure` 有 7524 次失败、没有 fail2ban；root 密码在聊天里出现过，要改；CentOS 7.6 已停更
 
 ## Linux 0.15.120 版本跟随对齐与发布（2026-12-03）
 
