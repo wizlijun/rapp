@@ -7307,6 +7307,33 @@ class MainState extends ChangeNotifier {
     if (id != null) switchProject(id);
   }
 
+  /// The scopes in the project menu's order: 自由区, the projects (pinned first), 全部. Empty with no project.
+  List<Scope> get scopeOrder => projects.isEmpty
+      ? const []
+      : [const Scope.freeZone(), for (final p in orderedProjects(projects)) Scope.project(p.id), const Scope.all()];
+
+  /// The scope [delta] steps from the current one in [scopeOrder], wrapping; null with no project.
+  Scope? scopeAt(int delta) {
+    final order = scopeOrder;
+    if (order.isEmpty) return null;
+    final i = order.indexOf(scope);
+    return order[(math.max(i, 0) + delta) % order.length];
+  }
+
+  /// Goes to [scopeAt] ([delta] -1 or 1), as picking its row in the project menu does.
+  void stepScope(int delta) {
+    final to = scopeAt(delta);
+    if (to == null || to == scope) return;
+    switch (to.kind) {
+      case ScopeKind.all:
+        leaveProject();
+      case ScopeKind.freeZone:
+        switchFreeZone();
+      case ScopeKind.project:
+        switchProject(to.projectId!);
+    }
+  }
+
   /// 全部: back to no current project, every session, on 全景.
   void leaveProject() {
     if (currentProject == null && !freeZone) return;

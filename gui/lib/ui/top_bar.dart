@@ -86,10 +86,14 @@ class TopBar extends StatelessWidget {
             // control to show it also leaves that its title: the marker goes first.
             const netWant = NetMarker.width;
             final wmWants = rs != null && !rs.detached && WindowMenu.shows(state, term: term);
+            // The project's name, at its shortest, goes before the network marker, the window title and the 本机 /
+            // 远程 buttons: they are judged with this much less room. What is left past them widens it further.
+            final pmReserve =
+                showProject && ProjectMenu.named(state) ? ProjectMenu.namedMinWidth - ProjectMenu.compactWidth : 0.0;
             // The window title wants room for itself, the overview button, the gaps (eight of 6) and a bit of the
             // session block (60), so the session block is never squeezed under a tap target (iPad spec §7.2).
             const wmFullRoom = WindowMenu.fullWidth + 48 + 8 * 6 + 60;
-            final net = box.maxWidth >= icons * 48 + trafficW + netWant + (wmWants ? wmFullRoom : 0)
+            final net = box.maxWidth >= icons * 48 + trafficW + netWant + pmReserve + (wmWants ? wmFullRoom : 0)
                 ? state.hub?.net
                 : null;
             final netW = net == null ? 0.0 : netWant;
@@ -100,16 +104,19 @@ class TopBar extends StatelessWidget {
             final wmRoom = box.maxWidth - (icons * 48 + trafficW + netW);
             final wmHidden = rs != null && !rs.detached && WindowMenu.hiddenOf(state, term: term).isNotEmpty;
             final wmShow = wmWants && (wmHidden || wmRoom >= WindowMenu.compactWidth + 60);
-            final wmFull = wmShow && wmRoom >= wmFullRoom;
+            final wmFull = wmShow && wmRoom - pmReserve >= wmFullRoom;
             final wmW = !wmShow ? 0.0 : (wmFull ? WindowMenu.fullWidth : WindowMenu.compactWidth);
-            final split = embedded && box.maxWidth >= (icons + 1) * 48 + trafficW + splitW + netW + 42 + 160 + wmW;
+            final split =
+                embedded && box.maxWidth >= (icons + 1) * 48 + trafficW + splitW + netW + 42 + 160 + wmW + pmReserve;
             final remoteButton = split && !term;
             final streamW = trafficW + (split ? splitW : 0.0) + netW;
-            // The project's name once everything else, the gaps and a fair session block fit.
-            final pmFull = showProject &&
-                ProjectMenu.named(state) &&
-                box.maxWidth - (icons * 48 + streamW + wmW + 9 * 6) >= ProjectMenu.fullWidth - 48 + 200;
-            final pmExtra = pmFull ? ProjectMenu.fullWidth - 48 : 0.0;
+            // The project's name gets what is left once everything else, the gaps and a short session block
+            // (120) fit, up to the button's widest; under [ProjectMenu.namedMinWidth] the button is the icon alone.
+            final pmW = (ProjectMenu.compactWidth + box.maxWidth - (icons * 48 + streamW + wmW + 9 * 6) - 120)
+                .clamp(ProjectMenu.compactWidth, ProjectMenu.fullWidth)
+                .toDouble();
+            final pmFull = showProject && ProjectMenu.named(state) && pmW >= ProjectMenu.namedMinWidth;
+            final pmExtra = pmFull ? pmW - ProjectMenu.compactWidth : 0.0;
             double fixed(double gap, bool overview) =>
                 (icons + (overview ? 1 : 0)) * 48 +
                 streamW +
@@ -151,7 +158,7 @@ class TopBar extends StatelessWidget {
                   ],
                   // The project menu, ahead of the session list: it is 全景 for a scope, and narrows what the list holds.
                   if (showProject) ...[
-                    ProjectMenu(state: state, compact: !pmFull),
+                    ProjectMenu(state: state, compact: !pmFull, width: pmW),
                     SizedBox(width: gap),
                   ],
                   _icon(

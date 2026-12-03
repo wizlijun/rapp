@@ -2,12 +2,14 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:rapp/paths.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/stream_menu.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/keyboard_attached.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/embed/app_profile.dart';
@@ -1495,13 +1497,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(s.currentProject, b.id);
       expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '发版');
-      // The one left heads the menu as ↩ 写周报, with its keys; no row says 上一个 any more.
+      // The one left heads the menu as ↩ 写周报, without keys (the arrows step the rows); no row says 上一个 any more.
       await tester.tap(btn);
       await tester.pumpAndSettle();
       expect(find.text('上一个'), findsNothing);
       final back = find.byKey(const Key('project-row-back'));
       expect(find.descendant(of: back, matching: find.text('↩ 写周报')), findsOneWidget);
-      expect(find.descendant(of: back, matching: find.text('Ctrl+Alt+Shift+[')), findsOneWidget);
+      expect(find.descendant(of: back, matching: find.byType(Text)), findsOneWidget);
+      // The test platform (Android) shows no keys on any row.
+      expect(find.byKey(Key('project-row-all-keys')), findsNothing);
       expect(tester.getRect(back).top, lessThan(tester.getRect(find.byKey(Key('project-row-${b.id}'))).top));
       await tester.tap(find.byKey(const Key('project-row-free-zone')));
       await tester.pumpAndSettle();
@@ -1544,6 +1548,70 @@ void main() {
       await tester.pumpAndSettle();
       expect(s.currentProject, a.id);
       expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, 'A');
+    });
+
+    testWidgets('the rows the arrows go to carry this device\'s keys', (tester) async {
+      Future<void> keysOn(TargetPlatform p, String? prev, String? next) async {
+        debugDefaultTargetPlatformOverride = p;
+        await tester.pumpWidget(Container());
+        await boot(tester);
+        final a = s.createProject('写周报')!;
+        final b = s.createProject('发版')!;
+        s.switchProject(b.id);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('project-menu')));
+        await tester.pumpAndSettle();
+        // 自由区, 写周报, 发版, 全部: from 发版, ← is 写周报 and → is 全部.
+        String? keys(String row) => tester.widgetList<Text>(find.byKey(Key('$row-keys'))).firstOrNull?.data;
+        expect((keys('project-row-${a.id}'), keys('project-row-all')), (prev, next), reason: '$p');
+        expect(keys('project-row-free-zone'), isNull);
+        expect(keys('project-row-${b.id}'), isNull);
+        await tester.tapAt(const Offset(5, 400));
+        await tester.pumpAndSettle();
+      }
+
+      try {
+        await keysOn(TargetPlatform.macOS, '⌃⌘←', '⌃⌘→');
+        await keysOn(TargetPlatform.windows, 'Alt+Shift+←', 'Alt+Shift+→');
+        await keysOn(TargetPlatform.linux, 'Alt+Shift+←', 'Alt+Shift+→');
+        await keysOn(TargetPlatform.android, null, null);
+        // An iPad shows them only with a keyboard attached.
+        await keysOn(TargetPlatform.iOS, null, null);
+        keyboardAttached.value = true;
+        await keysOn(TargetPlatform.iOS, '⌃⌘←', '⌃⌘→');
+      } finally {
+        keyboardAttached.value = false;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('the name gets what the bar leaves, cut short, down to a Duo-wide bar', (tester) async {
+      await boot(tester);
+      final p = s.createProject('rapp')!;
+      final long = s.createProject('一个名字很长很长的项目')!;
+      s.switchProject(p.id);
+      Future<Size> at(double width) async {
+        await tester.pumpWidget(wrap(SizedBox(
+          width: width,
+          child: TopBar(state: s, fullscreen: false, onToggleFullscreen: () {}),
+        )));
+        expect(tester.takeException(), isNull, reason: 'no overflow at $width');
+        return tester.getSize(find.byKey(const Key('project-menu')));
+      }
+
+      // A Duo-wide bar used to fold it to the icon (it wanted 312 spare); now the name shows.
+      await at(640);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, 'rapp');
+      // Too narrow for the icon, the ▾ and a few letters: the icon alone.
+      expect((await at(400)).width, lessThanOrEqualTo(ProjectMenu.compactWidth));
+      expect(find.byKey(const Key('project-menu-label')), findsNothing);
+      // A long name is cut to what is left, never past the widest.
+      s.switchProject(long.id);
+      for (final w in [520.0, 560.0, 640.0, 1200.0]) {
+        final size = await at(w);
+        expect(find.byKey(const Key('project-menu-label')), findsOneWidget, reason: '$w');
+        expect(size.width, inInclusiveRange(ProjectMenu.namedMinWidth - 0.01, ProjectMenu.fullWidth + 0.01));
+      }
     });
 
     testWidgets('the first project leaves you in 全部; the menu shows', (tester) async {
