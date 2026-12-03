@@ -134,9 +134,10 @@ Future<void> showTagList(BuildContext context, Offset at,
   }
 }
 
-/// Opens the tick list at [at] (global) for device [deviceId]: every project in project order, ticked where the device
-/// is tagged; a tap ticks or unticks at once and the list stays (project-devices spec). No 自由区 and no 「新项目…」: a
-/// device's tag only keeps its column on a project's 全景. Done once it is closed.
+/// Opens the tick list at [at] (global) for device [deviceId]: the same rows as a card's (every project in project
+/// order, 自由区, 「新项目…」), ticked where the device is tagged; a tap ticks or unticks at once and the list stays
+/// (project-devices spec). A device's tag only keeps its column on that scope's 全景, so its 自由区 is a tick of its own:
+/// never implied by having no project. Done once it is closed.
 Future<void> showDeviceTagList(BuildContext context, Offset at, {required MainState state, required String deviceId}) async {
   final nav = Navigator.of(context);
   final themes = InheritedTheme.capture(from: context, to: nav.context);
@@ -149,8 +150,9 @@ Future<void> showDeviceTagList(BuildContext context, Offset at, {required MainSt
       state: state,
       tags: () => state.projectsOfDevice(deviceId),
       onTick: (project, on) => state.tagDevice(deviceId, project, on),
-      onFreeZone: null,
-      onCreate: null,
+      onFreeZone: (on) => state.setDeviceFreeZone(deviceId, on),
+      freeOn: () => state.deviceInFreeZone(deviceId),
+      onCreate: (n) => state.createAndTag(n, deviceId: deviceId),
       extras: const [],
     )),
   ));
@@ -217,6 +219,7 @@ class _TagList extends StatefulWidget {
     required this.tags,
     required this.onTick,
     required this.onFreeZone,
+    this.freeOn,
     required this.onCreate,
     required this.extras,
   });
@@ -224,10 +227,14 @@ class _TagList extends StatefulWidget {
   final List<String> Function() tags;
   final void Function(String project, bool on) onTick;
 
-  /// Null: no 自由区 row (a device's list).
+  /// Null: no 自由区 row.
   final ValueChanged<bool>? onFreeZone;
 
-  /// Null: no 「新项目…」 row (a device's list).
+  /// Whether 自由区 is ticked, when it is a tick of its own (a device's list): then the row is always enabled. Null:
+  /// a card's, in 自由区 by having no project, or by [freeZoneTag] beside them.
+  final bool Function()? freeOn;
+
+  /// Null: no 「新项目…」 row.
   final String? Function(String name)? onCreate;
   final List<RappMenuItem<Object>> extras;
 
@@ -293,7 +300,8 @@ class _TagListState extends State<_TagList> {
       listenable: widget.state,
       builder: (context, _) {
         final tags = widget.tags();
-        final isFree = inScope(const Scope.freeZone(), tags, widget.state.projects);
+        final ownFree = widget.freeOn;
+        final isFree = ownFree != null ? ownFree() : inScope(const Scope.freeZone(), tags, widget.state.projects);
         // In no project a card is in 自由区 anyway: the tick shows it and stays.
         final inProject = hasProject(tags, widget.state.projects);
         return Material(
@@ -327,8 +335,8 @@ class _TagListState extends State<_TagList> {
                       tickKey: const Key('tag-on-free-zone'),
                       label: MainState.freeZoneLabel,
                       on: isFree,
-                      enabled: inProject,
-                      onTap: () => onFreeZone(!tags.contains(freeZoneTag)),
+                      enabled: ownFree != null || inProject,
+                      onTap: () => onFreeZone(ownFree != null ? !isFree : !tags.contains(freeZoneTag)),
                     ),
                   if (widget.onCreate == null)
                     const SizedBox.shrink()

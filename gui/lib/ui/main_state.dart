@@ -6386,6 +6386,19 @@ class MainState extends ChangeNotifier {
   /// The projects device [id] is tagged with, in project order.
   List<String> projectsOfDevice(String id) => [for (final p in projects) if (p.devices.contains(id)) p.id];
 
+  /// Device [id] is tagged with 自由区.
+  bool deviceInFreeZone(String id) => workspace.freeZoneDevices.contains(id);
+
+  /// What device [id]'s 「#」 counts: its projects, and 自由区 when it is tagged with it.
+  int deviceTagCount(String id) => projectsOfDevice(id).length + (deviceInFreeZone(id) ? 1 : 0);
+
+  /// 「自由区」 in a device's tick list: device [id] is tagged with 自由区 ([on]) or not.
+  void setDeviceFreeZone(String id, bool on) {
+    if (deviceInFreeZone(id) == on) return;
+    on ? workspace.freeZoneDevices.add(id) : workspace.freeZoneDevices.remove(id);
+    _saveWorkspace();
+  }
+
   /// Tags device [deviceId] with project [projectId] ([on]) or takes the tag off.
   void tagDevice(String deviceId, String projectId, bool on) {
     final p = _project(projectId);
@@ -6394,8 +6407,9 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
-  /// Device [id]'s column stays on the current project's 全景 though none of its sessions are in it.
+  /// Device [id]'s column stays on the current project's (or 自由区's) 全景 though none of its sessions are in it.
   bool deviceInScope(String id) {
+    if (scope.kind == ScopeKind.freeZone) return deviceInFreeZone(id);
     final pid = scope.projectId;
     return pid != null && (_project(pid)?.devices.contains(id) ?? false);
   }
@@ -6467,12 +6481,14 @@ class MainState extends ChangeNotifier {
   /// Its session is in 自由区 beside its projects.
   bool _alsoFree(String key) => workspace.projects.any((p) => p.members.any((m) => m.key == key && m.free));
 
-  /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
-  /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
-  String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId}) {
+  /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], layout
+  /// [layoutId], or device [deviceId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
+  String? createAndTag(String name, {String? sessionKey, AppRef? app, String? layoutId, String? deviceId}) {
     final p = createProject(name);
     if (p == null) return null;
-    if (layoutId != null) {
+    if (deviceId != null) {
+      tagDevice(deviceId, p.id, true);
+    } else if (layoutId != null) {
       tagLayout(layoutId, p.id, true);
     } else if (sessionKey != null && app != null) {
       tagSession(sessionKey, app, p.id, true);
