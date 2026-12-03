@@ -1,6 +1,6 @@
 # 第一步：常驻卡不再消失（计划）
 
-规格：`docs/superpowers/specs/2026-12-04-rapp-pain-points.md`「第一步」；修订 `2026-12-03-rapp-project-devices-design.md`「墙」。
+结论：`docs/superpowers/plans/2026-12-04-rapp-session-phone-roadmap.md`（讨论在 sotvault RAPP-261204-01）；修订 `2026-12-03-rapp-project-devices-design.md`「墙」。
 
 ## 改动（只动 `gui/lib/ui/overview.dart` 的 `_Column`）
 
