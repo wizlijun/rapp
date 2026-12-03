@@ -841,7 +841,8 @@ class _FoldedColumn extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                 child: Column(children: [
                   const Spacer(),
-                  OsMark(col.os, key: Key('os-mark-$key'), size: 20),
+                  // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
+                  OsMark(col.os, key: Key('os-mark-$key'), size: 13),
                   const Spacer(),
                   FittedBox(
                     fit: BoxFit.scaleDown,
