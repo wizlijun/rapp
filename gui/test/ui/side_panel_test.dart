@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/local_ime.dart';
 import 'package:rapp/embed/tidy_mode.dart';
 import 'package:rapp/embed/session_port.dart';
-import 'package:rapp/embed/traffic_label.dart' show formatRate;
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
@@ -328,36 +327,13 @@ void main() {
     expect(s.prefs.imeIntent, true);
   });
 
-  testWidgets('legend shows all seven words', (tester) async {
+  testWidgets('全局设置 ends with the settings: no lamp legend, no totals', (tester) async {
     await tester.pumpWidget(wrap(panel()));
-    for (final l in Lamp.values) {
-      expect(find.text(lampWord(l)), findsOneWidget, reason: lampWord(l));
+    for (final k in ['legend', 'total-online', 'total-sessions', 'total-traffic']) {
+      expect(find.byKey(Key(k)), findsNothing, reason: k);
     }
-  });
-
-  testWidgets('legend lamps stand still so nothing blinks when nothing is waiting', (tester) async {
-    await tester.pumpWidget(wrap(panel()));
-    final moving = find.descendant(
-      of: find.byKey(const Key('legend')),
-      matching: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Motion'),
-    );
-    expect(find.byKey(const Key('legend')), findsOneWidget);
-    expect(moving, findsNothing);
-  });
-
-  testWidgets('totals show counts, literal traffic dash, muted zero', (tester) async {
-    await tester.pumpWidget(wrap(panel()));
-    expect(find.text('在线设备'), findsOneWidget);
-    expect(find.text('会话'), findsWidgets);
-    expect(find.text('总流量'), findsOneWidget);
-    expect(find.text('—'), findsOneWidget);
-    final zero = tester.widget<Text>(find.byKey(const Key('total-sessions')));
-    expect(zero.data, '0');
-    expect(zero.style!.color, tokensFor(RappTheme.matrix).muted);
-    await open(tester, 1, 'Safari');
-    final one = tester.widget<Text>(find.byKey(const Key('total-sessions')));
-    expect(one.data, '1');
-    expect(one.style!.color, tokensFor(RappTheme.matrix).text);
+    expect(find.text('在线设备'), findsNothing);
+    expect(find.text('总流量'), findsNothing);
   });
 
   testWidgets('a pending card says 连接中', (tester) async {
@@ -405,7 +381,6 @@ void main() {
       await tester.pump();
     }
 
-    String? text(WidgetTester tester, String key) => tester.widget<Text>(find.byKey(Key(key))).data;
     Finder textIn(String key, String text) => find.descendant(of: find.byKey(Key('session-$key')), matching: find.text(text));
 
     testWidgets('session rows show rate, idle and reason', (tester) async {
@@ -435,25 +410,6 @@ void main() {
       await tester.pump();
       expect(textIn('111/a', '这个窗口在 iPad 上打开了'), findsOneWidget);
       expect(find.textContaining('已断开：这个窗口'), findsNothing);
-    });
-
-    testWidgets('total traffic sums live sessions', (tester) async {
-      await tester.pumpWidget(wrap(SidePanel(state: es, devicesTab: const Text('d'))));
-      await openThree(tester);
-      port.emit(const TrafficEvent(1, 3000, 1));
-      port.emit(const TrafficEvent(2, 2000, 1));
-      port.emit(const TrafficEvent(3, 9000, 1));
-      port.emit(const DisconnectedEvent(3, 'connection closed'));
-      await tester.pump();
-      expect(text(tester, 'total-traffic'), formatRate(5000));
-      expect(text(tester, 'total-traffic'), '5.0 KB/s');
-      for (final sid in [1, 2]) {
-        port.emit(DisconnectedEvent(sid, 'connection closed'));
-      }
-      await tester.pump();
-      final z = tester.widget<Text>(find.byKey(const Key('total-traffic')));
-      expect(z.data, '0 KB/s');
-      expect(z.style!.color, tokensFor(RappTheme.matrix).muted);
     });
   });
 
@@ -529,7 +485,7 @@ void main() {
     }
   });
 
-  testWidgets('全局设置 folds away, keeps the legend and totals, and the fold is saved', (tester) async {
+  testWidgets('全局设置 folds away and the fold is saved', (tester) async {
     await tester.pumpWidget(wrap(panel()));
     expect(find.byKey(const Key('theme-dropdown')), findsOneWidget);
     await tester.tap(find.byKey(const Key('settings-fold')));
@@ -537,8 +493,6 @@ void main() {
     for (final k in ['theme-dropdown', 'first-dropdown', 'start-fullscreen', 'auto-save-traffic', 'input-history']) {
       expect(find.byKey(Key(k)), findsNothing, reason: k);
     }
-    expect(find.byKey(const Key('legend')), findsOneWidget);
-    expect(find.byKey(const Key('total-sessions')), findsOneWidget);
     expect(s.prefs.settingsFolded, isTrue);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').settingsFolded, isTrue);
     await tester.tap(find.byKey(const Key('settings-fold')));
@@ -564,6 +518,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('llm-key')), 'rl-k');
     await tester.pump();
     expect(find.byKey(const Key('llm-status')), findsNothing, reason: 'an edit clears the old result');
+    await tester.ensureVisible(find.byKey(const Key('llm-test')));
     await tester.tap(find.byKey(const Key('llm-test')));
     await tester.pump();
     expect(find.textContaining('已连通'), findsOneWidget);
