@@ -519,6 +519,41 @@ async fn a_rapp_center_already_on_the_port_is_not_ours() {
     drop(foreign);
 }
 
+/// macOS: the center's port is held by another account's `rapp-center` (multi-account design
+/// §3.4): it moves up to the next port, keeps it in `services.json`, and is shared there.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_port_held_by_another_account_moves_the_center_up_and_keeps_it() {
+    use rapp_update::fake::FakeRunner;
+    use rapp_update::runner::Out;
+    let p = loop {
+        let p = free_port();
+        if p < 65000 && std::net::TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
+            break p;
+        }
+    };
+    // Stands for the other account's center: `lsof` run as this user does not see it.
+    let hold = std::net::TcpListener::bind(("127.0.0.1", p)).unwrap();
+    let runner = FakeRunner::new().on("/usr/sbin/lsof", |_| Out { code: 1, stdout: String::new(), stderr: String::new() });
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    service_json(home.path());
+    services(home.path(), p, "memory", false);
+    let svc = start_service_with(home.path(), bins.path(), std::sync::Arc::new(runner), None).await;
+    let id = ipc_once(&svc, home.path(), json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
+    let a = TestService { svc, home, bins, id };
+    ipc(&a, json!({"cmd":"state","on":true})).await;
+    let r = wait_state(&a, Duration::from_secs(10), |r| r["running"] == true).await;
+    assert_eq!((r["port"].clone(), r["error"].clone()), (json!(p + 1), Value::Null), "{r}");
+    assert_eq!(health(p + 1).await.unwrap()["name"], "rapp-state");
+    assert_eq!(share_of(&a, p + 1).await.expect("shared on the new port")["kind"], "state");
+    assert!(share_of(&a, p).await.is_none(), "not on the old one");
+    let l = wait_log(a.home.path(), "center_port_shifted", |_| true).await;
+    assert_eq!((l["want"].clone(), l["port"].clone()), (json!(p), json!(p + 1)), "{l}");
+    let file: Value = serde_json::from_slice(&std::fs::read(a.home.path().join("services.json")).unwrap()).unwrap();
+    assert_eq!(file, json!({"center": {"on": true, "port": p + 1, "store": "memory"}}));
+    drop(hold);
+}
+
 // ---- the P1 acceptance (spec §15): B's terminal sessions reach a real `rapp-center` on A ----
 
 /// The texts that must never reach a log: the question, the session's name, title and id.
