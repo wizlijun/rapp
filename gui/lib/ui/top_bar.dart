@@ -19,7 +19,6 @@ import 'main_state.dart';
 import 'project_menu.dart';
 import 'needs_you.dart';
 import 'window_menu.dart';
-import 'net_marker.dart';
 import 'corner_popover.dart';
 import 'hint_history.dart';
 import 'projects.dart';
@@ -81,35 +80,27 @@ class TopBar extends StatelessWidget {
             final showProject = ProjectMenu.shows(state) && box.maxWidth >= (baseIcons + 1) * 48 + trafficW;
             final icons = baseIcons + (showProject ? 1 : 0);
             final splitW = embedded ? (term ? 1 : 2) * 48.0 : 0.0;
-            // The network marker, left of the stream anchor, while the hub has a relay to measure and
-            // the bare row (no gaps, no overview button) has room for it; it goes before those do. With a window
-            // control to show it also leaves that its title: the marker goes first.
-            const netWant = NetMarker.width;
             final wmWants = rs != null && !rs.detached && WindowMenu.shows(state, term: term);
-            // The project's name, at its shortest, goes before the network marker, the window title and the 本机 /
-            // 远程 buttons: they are judged with this much less room. What is left past them widens it further.
+            // The project's name, at its shortest, goes before the window title and the 本机 / 远程 buttons: they
+            // are judged with this much less room. What is left past them widens it further.
             final pmReserve =
                 showProject && ProjectMenu.named(state) ? ProjectMenu.namedMinWidth - ProjectMenu.compactWidth : 0.0;
             // The window title wants room for itself, the overview button, the gaps (eight of 6) and a bit of the
             // session block (60), so the session block is never squeezed under a tap target (iPad spec §7.2).
             const wmFullRoom = WindowMenu.fullWidth + 48 + 8 * 6 + 60;
-            final net = box.maxWidth >= icons * 48 + trafficW + netWant + pmReserve + (wmWants ? wmFullRoom : 0)
-                ? state.hub?.net
-                : null;
-            final netW = net == null ? 0.0 : netWant;
             // The window control: one button, never a row that grows. What the bare row leaves it,
             // beside a bit of the session block, decides whether it carries a title or shrinks to
             // the icon and the count. Hidden windows keep it on screen at any width: the menu is
             // the only way back to them.
-            final wmRoom = box.maxWidth - (icons * 48 + trafficW + netW);
+            final wmRoom = box.maxWidth - (icons * 48 + trafficW);
             final wmHidden = rs != null && !rs.detached && WindowMenu.hiddenOf(state, term: term).isNotEmpty;
             final wmShow = wmWants && (wmHidden || wmRoom >= WindowMenu.compactWidth + 60);
             final wmFull = wmShow && wmRoom - pmReserve >= wmFullRoom;
             final wmW = !wmShow ? 0.0 : (wmFull ? WindowMenu.fullWidth : WindowMenu.compactWidth);
             final split =
-                embedded && box.maxWidth >= (icons + 1) * 48 + trafficW + splitW + netW + 42 + 160 + wmW + pmReserve;
+                embedded && box.maxWidth >= (icons + 1) * 48 + trafficW + splitW + 42 + 160 + wmW + pmReserve;
             final remoteButton = split && !term;
-            final streamW = trafficW + (split ? splitW : 0.0) + netW;
+            final streamW = trafficW + (split ? splitW : 0.0);
             // The project's name gets what is left once everything else, the gaps and a short session block
             // (120) fit, up to the button's widest; under [ProjectMenu.namedMinWidth] the button is the icon alone.
             final pmW = (ProjectMenu.compactWidth + box.maxWidth - (icons * 48 + streamW + wmW + 9 * 6) - 120)
@@ -250,7 +241,6 @@ class TopBar extends StatelessWidget {
                   // Its line goes first: never while 本机 has had to fold into the traffic menu.
                   Expanded(child: HintAnchor(state: state, showText: wide && (split || !embedded))),
                   if (state.hub != null) NeedsYouAnchor(state: state),
-                  if (net != null) NetMarker(net: net, path: cur?.path),
                   if (embedded) ...[
                     _menu(context, cur, split ? {MenuPart.stream} : allMenuParts, Corner.stream),
                     if (split) _menu(context, cur, {MenuPart.session}, Corner.session),

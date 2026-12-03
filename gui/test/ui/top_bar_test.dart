@@ -659,8 +659,8 @@ void main() {
       // Right-aligned: the line and its ▾ end where 需要你 begins.
       expect(r('hint-text').right, lessThan(r('hint-arrow').left + 0.01));
       expect(r('hint-button').right, closeTo(r('needs-you').left, 0.01));
-      expect(r('needs-you').right, lessThanOrEqualTo(r('net-marker').left + 0.01));
-      expect(r('net-marker').right, lessThanOrEqualTo(r('traffic').left + 0.01));
+      expect(r('needs-you').right, lessThanOrEqualTo(r('traffic').left + 0.01));
+      expect(find.byKey(const Key('net-marker')), findsNothing, reason: 'no wifi-like mark in the bar');
       expect(r('traffic').right, lessThanOrEqualTo(r('session-menu').left + 0.01));
       expect(r('session-menu').right, lessThanOrEqualTo(r('fullscreen-button').left + 0.01));
     });
@@ -801,13 +801,8 @@ void main() {
       expect(tester.getRect(find.text('预设')).top, greaterThan(traffic.bottom));
     });
 
-    testWidgets('no relay measured, no network marker', (tester) async {
-      await tester.pumpWidget(wrap(SizedBox(width: 800, child: TopBar(state: es, fullscreen: false, onToggleFullscreen: () {}))));
-      expect(find.byKey(const Key('net-marker')), findsNothing);
-    });
-
     for (final w in [1200.0, 1000.0, 800.0, 600.0, 545.0, 480.0, 478.0, 400.0, 360.0, 340.0, 330.0, 328.0, 327.0, 320.0, 300.0]) {
-      testWidgets('top bar fits at $w with the network marker and the stream menu', (tester) async {
+      testWidgets('top bar fits at $w with a relay measured and the stream menu', (tester) async {
         await tester.pumpWidget(wrap(Align(
           alignment: Alignment.topLeft,
           child: SizedBox(
@@ -823,18 +818,12 @@ void main() {
           }
         });
         await tester.pump();
-        // Below the bare row plus the marker (5 icons, the traffic bars and 26) there is no room.
-        expect(find.byKey(const Key('net-marker')), w >= 5 * 48 + 48 + 26 ? findsOneWidget : findsNothing);
+        expect(find.byKey(const Key('net-marker')), findsNothing);
         // The line alone: the round trip is in its hover and atop the traffic menu, never in the bar.
         expect(find.textContaining('ms'), findsNothing);
         expect(tester.takeException(), isNull);
-        if (w < 5 * 48 + 48 + 26) return;
         final full = tester.getRect(find.byKey(const Key('fullscreen-button')));
-        final barRect = tester.getRect(find.byType(TopBar));
-        expect(full.right, lessThanOrEqualTo(barRect.right + 0.01));
-        final marker = tester.getRect(find.byKey(const Key('net-marker')));
-        expect(marker.left, greaterThanOrEqualTo(barRect.left));
-        expect(marker.right, lessThanOrEqualTo(full.left + 0.01));
+        expect(full.right, lessThanOrEqualTo(tester.getRect(find.byType(TopBar)).right + 0.01));
       });
     }
   });
@@ -1905,7 +1894,6 @@ void main() {
       final checks = <String, bool Function()>{
         'hint': () => find.byKey(const Key('hint-text')).evaluate().isNotEmpty,
         'split': () => find.byKey(const Key('session-menu')).evaluate().isNotEmpty,
-        'net': () => find.byKey(const Key('net-marker')).evaluate().isNotEmpty,
         'window': full,
       };
       // The widest width each is gone at, sweeping up; each stays once it came.
@@ -1924,10 +1912,9 @@ void main() {
           }
         }
       }
-      expect(came, checks.keys.toSet(), reason: 'all four at 1200');
+      expect(came, checks.keys.toSet(), reason: 'all three at 1200');
       expect(gone['hint'], greaterThanOrEqualTo(gone['split']!), reason: '$gone');
-      expect(gone['split'], greaterThanOrEqualTo(gone['net']!), reason: '$gone');
-      expect(gone['net'], greaterThanOrEqualTo(gone['window']!), reason: '$gone');
+      expect(gone['split'], greaterThanOrEqualTo(gone['window']!), reason: '$gone');
     });
 
     testWidgets('iOS: the fullscreen button is there and the iPad widths still fit and keep the three', (tester) async {
