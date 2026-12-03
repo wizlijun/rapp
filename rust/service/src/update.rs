@@ -415,6 +415,8 @@ async fn run(state: &Arc<State>, o: &UpdateOpts) {
                 if !by_installer(state) {
                     try_auto(state, o).await;
                 }
+                #[cfg(target_os = "macos")]
+                restart_for_disk_version(state, o).await;
             }
         }
     }
@@ -744,6 +746,19 @@ async fn procs_in_use(state: &State) -> Option<String> {
 
 /// Why an auto install waits (cli-update §5.1), first reason only; None: nobody uses this machine.
 async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
+    if let Some(why) = in_use(state, o).await {
+        return Some(why);
+    }
+    match procs(state).await {
+        None => Some("查不了进程表".into()),
+        // Quitting the GUI would not free the bundle: asking it would only close it for nothing.
+        Some(p) if p.stray => Some("还有别的 rApp 进程开着".into()),
+        Some(_) => None,
+    }
+}
+
+/// `auto_busy` without the process table: someone used this Mac, here or from far away.
+async fn in_use(state: &State, o: &UpdateOpts) -> Option<String> {
     if !state.activity.quiet_for(o.quiet) {
         return Some("最近有远程操作".into());
     }
@@ -760,16 +775,49 @@ async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
         }
     };
     match idle {
-        None => return Some("读不到本机空闲时间".into()),
-        Some(d) if d < o.quiet => return Some("最近本机有人操作".into()),
-        Some(_) => {}
-    }
-    match procs(state).await {
-        None => Some("查不了进程表".into()),
-        // Quitting the GUI would not free the bundle: asking it would only close it for nothing.
-        Some(p) if p.stray => Some("还有别的 rApp 进程开着".into()),
+        None => Some("读不到本机空闲时间".into()),
+        Some(d) if d < o.quiet => Some("最近本机有人操作".into()),
         Some(_) => None,
     }
+}
+
+/// The bundle holds another version than the one running; an unreadable one is no change.
+#[cfg(target_os = "macos")]
+fn disk_differs(disk: Option<&str>, running: &str) -> bool {
+    match (disk.and_then(up::canonical_version), up::canonical_version(running)) {
+        (Some(d), Some(r)) => d != r,
+        _ => false,
+    }
+}
+
+/// Multi-account §6.2: the account that installed rApp upgraded the bundle under this service
+/// (or a pkg did). Once nobody has used this Mac for `quiet`, exit for launchd to start the new
+/// version, as after an own install; whether this account can replace the app does not matter.
+/// The process table is not asked: other accounts' rApp runs from the same bundle, and nothing
+/// is swapped here. System mode (`rapp-daemon`) is left as it is (§7).
+#[cfg(target_os = "macos")]
+async fn restart_for_disk_version(state: &Arc<State>, o: &UpdateOpts) {
+    if o.switcher.is_some() || !o.launchd {
+        return;
+    }
+    let running = {
+        let u = state.update.lock().unwrap();
+        if u.busy {
+            return;
+        }
+        u.current.clone()
+    };
+    let Some(running) = running else { return };
+    let bundle = o.bundle.clone();
+    let disk = blocking(state, move |r| up::bundle_version(r, &bundle)).await;
+    if !disk_differs(disk.as_deref(), &running) || in_use(state, o).await.is_some() {
+        return;
+    }
+    // An install of our own that started meanwhile restarts by itself; none starts after this.
+    let Some(busy) = Busy::begin(state) else { return };
+    busy.keep();
+    state.log.event(Lvl::Info, "restart_for_disk_version", json!({"running": running, "disk": disk}));
+    state.restart.send_replace(true);
 }
 
 /// Every `idle_poll`: a ready version installs itself when allowed and nobody has used this Mac
@@ -1305,6 +1353,18 @@ mod tests {
         assert!(!can_replace(&app), "its folder is not ours");
         mode(&dir, 0o755);
         assert!(!can_replace(&tmp.path().join("gone.app")), "missing");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_different_version_on_disk() {
+        assert!(disk_differs(Some("0.5.0"), "0.4.1"));
+        assert!(disk_differs(Some("0.4.0"), "0.4.1"), "older counts too: the installer rolled back");
+        assert!(!disk_differs(Some("v0.4.1"), "0.4.1"));
+        assert!(!disk_differs(Some("0.4.1"), "0.4.1"));
+        assert!(!disk_differs(None, "0.4.1"), "unreadable is not a change");
+        assert!(!disk_differs(Some("garbage"), "0.4.1"));
+        assert!(!disk_differs(Some("0.5.0"), "garbage"));
     }
 
     #[test]

@@ -254,6 +254,12 @@ impl Env {
         wait_log(&self.home, "update_auto_wait", |v| v["reason"] == reason).await;
     }
 
+    /// The fake plutil now reads 0.4.0 from the bundle's Info.plist (see `fake`).
+    #[cfg(target_os = "macos")]
+    fn disk_version_changes(&self) {
+        std::fs::write(self.bundle.join("Contents/marker"), "prev").unwrap();
+    }
+
     fn gui_line(&self) -> String {
         format!("  999     1 {}/Contents/MacOS/rapp", s(&self.bundle))
     }
@@ -450,6 +456,47 @@ async fn an_app_owned_by_another_account_is_left_to_it() {
     assert!(e.calls_of(&rapp_update::runner::curl()).is_empty(), "never checks: {:?}", e.runner.calls());
     let u = e.update().await;
     assert_eq!((&u["state"], &u["latest"]), (&json!("idle"), &Value::Null), "{u}");
+    // The installer's account upgrades the app: this one follows once nobody uses the Mac.
+    e.disk_version_changes();
+    e.wait_restart().await;
+}
+
+/// Multi-account §6.2: the version in the bundle is not the one running (another account
+/// upgraded it). Once nobody uses this Mac the service exits, and launchd starts the new one.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_new_version_on_disk_restarts_when_nobody_uses_the_mac() {
+    let quiet = json!({"check_updates": false, "auto_update": false});
+    let mut e = Env::new(Knobs { cfg: quiet, ..Default::default() });
+    e.start().await;
+    e.no_restart_for(Duration::from_millis(300)).await;
+    e.disk_version_changes();
+    e.wait_restart().await;
+    let ev = wait_log(&e.home, "restart_for_disk_version", |_| true).await;
+    assert_eq!((&ev["running"], &ev["disk"]), (&json!("0.4.1"), &json!("0.4.0")), "{ev}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_new_version_on_disk_waits_while_someone_uses_the_mac() {
+    let quiet = json!({"check_updates": false, "auto_update": false});
+    let mut e = Env::someone_at_the_mac(Knobs { cfg: quiet, ..Default::default() });
+    e.start().await;
+    e.disk_version_changes();
+    e.no_restart_for(Duration::from_millis(400)).await;
+    e.hid_idle.store(1_000_000_000_000, Ordering::SeqCst);
+    e.wait_restart().await;
+}
+
+/// Without launchd nothing would start the new version: keep running.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_new_version_on_disk_without_launchd_keeps_running() {
+    let quiet = json!({"check_updates": false, "auto_update": false});
+    let mut e = Env::new(Knobs { cfg: quiet, launchd: false, ..Default::default() });
+    e.start().await;
+    e.disk_version_changes();
+    e.no_restart_for(Duration::from_millis(400)).await;
 }
 
 #[tokio::test]
