@@ -1,0 +1,127 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>顶栏：全景 + 项目合成一个</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#020A04;font-family:'JetBrains Mono',Menlo,'PingFang SC',monospace;color:#7DFF9E;font-size:14px;width:1280px}
+.board{width:1280px;height:600px;position:relative;border-bottom:1px solid #176A33;overflow:hidden}
+.title{position:absolute;left:32px;top:20px;font-size:20px;font-weight:600;color:#B6FFC8}
+.title .tag{font-size:12px;color:#020A04;background:#7DFF9E;padding:2px 8px;margin-left:10px;vertical-align:middle}
+.sub{position:absolute;left:32px;top:54px;color:#3FBF68;font-size:13px}
+.frame{position:absolute;border:1px solid #0D3A1C;background:#010703;overflow:hidden}
+.flabel{position:absolute;color:#3FBF68;font-size:12px}
+.bar{height:48px;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid #0D3A1C;background:#020A04}
+.ic{width:40px;height:36px;display:flex;align-items:center;justify-content:center;color:#3FBF68;font-size:17px;flex:none}
+.btn{height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;flex:none;border:1px solid transparent}
+.raised{border:1px solid #7DFF9E;background:#07200F}
+.cap2{display:flex;height:36px;border:1px solid #176A33;flex:none}
+.cap2 .half{display:flex;align-items:center;gap:6px;padding:0 10px}
+.cap2 .sep{width:1px;background:#176A33}
+.q{color:#3FBF68}.w{color:#F2FFF5}.b{font-weight:600}.sm{font-size:12px}
+.dot{width:6px;height:6px;border-radius:50%;background:#F2FFF5;display:inline-block;flex:none}
+.l{display:inline-block;width:10px;height:10px;flex:none;border-radius:50%;background:#B6FFC8;box-shadow:0 0 6px #B6FFC8}
+.sess{flex:1;white-space:nowrap;display:flex;flex-direction:column;align-items:center;line-height:1.25;min-width:0}
+.pop{position:absolute;background:#020A04;border:1px solid #176A33;box-shadow:0 16px 40px rgba(0,0,0,.75);padding:4px 0;z-index:5}
+.row{display:flex;gap:10px;align-items:center;height:36px;padding:0 12px;white-space:nowrap}
+.row .tick{width:14px;flex:none}
+.row.cur{background:#07200F}
+.hr{height:1px;background:#0D3A1C;margin:4px 0}
+.hint{color:#3FBF68;font-size:12px;line-height:1.8}
+.stage{position:absolute;left:0;right:0;top:48px;bottom:0;display:flex;align-items:center;justify-content:center;color:#176A33}
+.ov{position:absolute;left:0;right:0;top:48px;bottom:0;padding:14px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-content:start}
+.card{height:62px;border:1px solid #0D3A1C;padding:8px 10px;font-size:12px;color:#3FBF68}
+.card b{color:#7DFF9E;font-weight:600;display:block;margin-bottom:4px}
+.ovh{grid-column:1/-1;color:#B6FFC8;font-size:13px;height:20px}
+.arrow{position:absolute;color:#7DFF9E;font-size:22px}
+.note{position:absolute;color:#3FBF68;font-size:12px;line-height:1.8}
+table{border-collapse:collapse;font-size:13px}
+td,th{border:1px solid #0D3A1C;padding:8px 12px;text-align:left}
+th{color:#B6FFC8;font-weight:600}
+.good{color:#B6FFC8}.bad{color:#8a6}
+.chk{display:inline-block;width:14px;height:14px;border:1px solid #3FBF68;margin-right:2px;text-align:center;line-height:12px;font-size:11px}
+.chk.on{background:#7DFF9E;color:#020A04;border-color:#7DFF9E}
+</style></head><body><div class="board" style="height:240px">
+<div class="title">现在的顶栏</div>
+<div class="sub">全景按钮和项目下拉是两个控件，挨在一起，意思重叠：选项目本来就会落到那个项目的全景</div>
+<div class="flabel" style="left:32px;top:90px">有项目时</div><div class="frame" style="left:32px;top:110px;width:620px;height:100px"><div class="bar"><div class="ic">◫</div><div class="ic">▦</div><div class="btn"><span class="q">▣</span>rapp<span class="q">▾</span></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="note" style="left:690px;top:110px">▦ 全景：开 / 关当前范围的全景<br>▣ rapp ▾：切项目、自由区、全部，切完落到全景<br>→ 两个入口做的是一件事的两半</div>
+</div><div class="board">
+<div class="title">方案一 · 名字就是全景入口<span class="tag">选定</span></div>
+<div class="sub">一个按钮：图标 + 当前范围的名字 + ▾。点开是范围列表，点哪一行就去哪一行的全景</div>
+<div class="flabel" style="left:32px;top:90px">A 还没有项目：只有一个全景按钮（和现在一样）</div><div class="frame" style="left:32px;top:110px;width:380px;height:150px"><div class="bar"><div class="ic">◫</div><div class="btn"><span class="q">▦</span>全景</div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="flabel" style="left:32px;top:280px">B 有项目，在舞台上：按钮写当前范围</div><div class="frame" style="left:32px;top:300px;width:380px;height:250px"><div class="bar"><div class="ic">◫</div><div class="btn"><span class="q">▦</span>rapp<span class="dot"></span><span class="q">▾</span></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="note" style="left:32px;top:560px">小点：别的范围有「等你」</div>
+<div class="flabel" style="left:450px;top:90px">C 点按钮 → 下拉；点「rapp-llm」→ 切过去，停在它的全景</div><div class="frame" style="left:450px;top:110px;width:800px;height:440px"><div class="bar"><div class="ic">◫</div><div class="btn raised"><span class="q">▦</span>rapp<span class="dot"></span><span class="q">▾</span></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="ov"><div class="ovh">rapp · 全景</div><div class="card"><b>claude · rapp</b>mac · 运行中</div><div class="card"><b>zsh · rapp</b>mac · 空闲</div><div class="card"><b>bench · rapp</b>gpu1 · 运行中</div><div class="card"><b>rapp 双屏</b>布局 · 2 格</div><div class="card"><b>codex · rapp</b>mac · 等你</div><div class="card"><b>终端</b>gpu1</div></div></div>
+<div class="pop" style="left:500px;top:152px;width:230px"><div class="row"><span class="tick"></span><span>↩ rapp-llm</span><span style="flex:1"></span><span class="q sm">⌃⌘[</span></div><div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">⛰</span><span class="">自由区</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row cur"><span class="tick">✓</span><span class="q">▣</span><span class="b">rapp</span><span style="flex:1"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">rapp-llm</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">notemd</span><span style="flex:1"></span></div>
+  <div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">▦</span><span class="">全部</span><span style="flex:1"></span></div></div>
+<div class="note" style="left:770px;top:330px;width:460px;background:#020A04;border:1px solid #0D3A1C;padding:10px 14px">
+· 点<span class="w">别的行</span>：切范围，落到它的全景（和现在选项目一样）<br>
+· 在舞台上点<span class="w">当前行 ✓</span>：进当前范围的全景<br>
+· 在全景里点<span class="w">当前行 ✓</span>：回到窗口<br>
+· 按钮在全景里是凸起的，和现在的全景按钮一样<br>
+· 窄屏：只剩 ▦▾，名字进提示
+</div>
+</div><div class="board">
+<div class="title">方案二 · 分体按钮</div>
+<div class="sub">一个胶囊两半：左半 ▦ 一下进出全景，右半「rapp ▾」切范围</div>
+<div class="flabel" style="left:32px;top:90px">A 还没有项目：只有左半</div><div class="frame" style="left:32px;top:110px;width:380px;height:150px"><div class="bar"><div class="ic">◫</div><div class="cap2"><div class="half"><span class="q">▦</span></div></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="flabel" style="left:32px;top:280px">B 有项目：两半连在一起</div><div class="frame" style="left:32px;top:300px;width:380px;height:250px"><div class="bar"><div class="ic">◫</div><div class="cap2"><div class="half"><span class="q">▦</span></div><div class="sep"></div><div class="half">rapp<span class="dot"></span><span class="q">▾</span></div></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="flabel" style="left:450px;top:90px">C 点右半 → 下拉；点哪行落到哪行的全景</div><div class="frame" style="left:450px;top:110px;width:800px;height:440px"><div class="bar"><div class="ic">◫</div><div class="cap2"><div class="half raised" style="border:none"><span class="q">▦</span></div><div class="sep"></div><div class="half">rapp<span class="dot"></span><span class="q">▾</span></div></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="ov"><div class="ovh">rapp · 全景</div><div class="card"><b>claude · rapp</b>mac · 运行中</div><div class="card"><b>zsh · rapp</b>mac · 空闲</div><div class="card"><b>bench · rapp</b>gpu1 · 运行中</div><div class="card"><b>rapp 双屏</b>布局 · 2 格</div><div class="card"><b>codex · rapp</b>mac · 等你</div><div class="card"><b>终端</b>gpu1</div></div></div>
+<div class="pop" style="left:500px;top:152px;width:230px"><div class="row"><span class="tick"></span><span>↩ rapp-llm</span><span style="flex:1"></span><span class="q sm">⌃⌘[</span></div><div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">⛰</span><span class="">自由区</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row cur"><span class="tick">✓</span><span class="q">▣</span><span class="b">rapp</span><span style="flex:1"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">rapp-llm</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">notemd</span><span style="flex:1"></span></div>
+  <div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">▦</span><span class="">全部</span><span style="flex:1"></span></div></div>
+<div class="note" style="left:770px;top:330px;width:460px;background:#020A04;border:1px solid #0D3A1C;padding:10px 14px">
+· 进出全景还是<span class="w">一下</span>，和现在手感一样<br>
+· 切范围两下<br>
+· 代价：一个控件两个点击区，得认清点的是哪半<br>
+· 窄屏 / iPad 放不下名字时，右半缩成 ▾，<br>&nbsp;&nbsp;左右两半都只有二十几像素宽，难点准
+</div>
+</div><div class="board">
+<div class="title">方案三 · 进全景顺手展开</div>
+<div class="sub">点一下：进当前范围的全景，同时把范围列表放下来；不想切就点空白或 Esc 收起</div>
+<div class="flabel" style="left:32px;top:90px">A 还没有项目：只有全景按钮</div><div class="frame" style="left:32px;top:110px;width:380px;height:150px"><div class="bar"><div class="ic">◫</div><div class="btn"><span class="q">▦</span>全景</div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="flabel" style="left:32px;top:280px">B 有项目，在舞台上</div><div class="frame" style="left:32px;top:300px;width:380px;height:250px"><div class="bar"><div class="ic">◫</div><div class="btn"><span class="q">▦</span>rapp<span class="dot"></span></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="stage" style="font-size:12px">舞台</div></div>
+<div class="flabel" style="left:450px;top:90px">C 点一下 → 已经在 rapp 的全景里，列表盖在左上角</div><div class="frame" style="left:450px;top:110px;width:800px;height:440px"><div class="bar"><div class="ic">◫</div><div class="btn raised"><span class="q">▦</span>rapp<span class="dot"></span></div><div class="ic">‹</div><div class="sess"><div style="display:none"></div><div class="b" style="display:flex;gap:8px;align-items:center"><span class="l"></span>claude · rapp</div><div class="q sm">mac</div></div><div class="ic">›</div></div><div class="ov"><div class="ovh">rapp · 全景</div><div class="card"><b>claude · rapp</b>mac · 运行中</div><div class="card"><b>zsh · rapp</b>mac · 空闲</div><div class="card"><b>bench · rapp</b>gpu1 · 运行中</div><div class="card"><b>rapp 双屏</b>布局 · 2 格</div><div class="card"><b>codex · rapp</b>mac · 等你</div><div class="card"><b>终端</b>gpu1</div></div></div>
+<div class="pop" style="left:500px;top:152px;width:230px"><div class="row"><span class="tick"></span><span>↩ rapp-llm</span><span style="flex:1"></span><span class="q sm">⌃⌘[</span></div><div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">⛰</span><span class="">自由区</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row cur"><span class="tick">✓</span><span class="q">▣</span><span class="b">rapp</span><span style="flex:1"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">rapp-llm</span><span style="flex:1"></span><span class="dot"></span></div>
+  <div class="row"><span class="tick"></span><span class="q">▣</span><span class="">notemd</span><span style="flex:1"></span></div>
+  <div class="hr"></div>
+  <div class="row"><span class="tick"></span><span class="q">▦</span><span class="">全部</span><span style="flex:1"></span></div></div>
+<div class="note" style="left:770px;top:330px;width:460px;background:#020A04;border:1px solid #0D3A1C;padding:10px 14px">
+· 进全景一下，切范围两下<br>
+· 在全景里再点按钮：回到窗口，不再弹列表<br>
+· 代价：每次进全景都弹一次列表，盖住左上的卡片；<br>&nbsp;&nbsp;想直接点卡片，得先点一下收起列表<br>
+· 按钮上没有 ▾，「点了会弹菜单」要靠用户记住
+</div>
+</div><div class="board" style="height:330px">
+<div class="title">三个方案对比</div>
+<div style="position:absolute;left:32px;top:70px">
+<table>
+<tr><th></th><th>方案一 名字即入口（推荐）</th><th>方案二 分体按钮</th><th>方案三 顺手展开</th></tr>
+<tr><td>进当前范围的全景</td><td>2 下（第二下点 ✓ 那行）</td><td class="good">1 下</td><td class="good">1 下（再收一下列表）</td></tr>
+<tr><td>切到别的范围</td><td class="good">2 下，落在它的全景</td><td class="good">2 下</td><td class="good">2 下</td></tr>
+<tr><td>回到窗口</td><td>点 ✓ 行，或点卡片 / 返回键</td><td class="good">点左半</td><td class="good">再点按钮</td></tr>
+<tr><td>点击区</td><td class="good">1 个，窄屏也好点</td><td>2 个，窄屏太小</td><td class="good">1 个</td></tr>
+<tr><td>一眼看懂</td><td class="good">有 ▾，就是个下拉</td><td>要分清两半</td><td>没有 ▾，弹菜单是意外</td></tr>
+<tr><td>没项目时</td><td class="good">只有「▦ 全景」</td><td class="good">只有 ▦</td><td class="good">只有「▦ 全景」</td></tr>
+</table>
+<div class="hint" style="margin-top:14px;width:1180px">推荐方案一：只有一个点击区、一个意思——「去哪个范围的全景」。正好是你说的「点总览下拉出项目，点了切总览的视图」。多出的那一下只在「不切范围、只想看全景」时才有；返回键本来就能一下回到全景。</div>
+</div>
+</div><div class="board" style="height:460px">
+<div class="title">附：卡片上的 # 列表，自由区改成和项目一样能多勾</div>
+<div class="sub">自由区只是「在哪个范围里能看到它」，不和项目互斥</div>
+<div style="position:absolute;left:32px;top:100px;display:flex;gap:48px">
+<div><div class="hint">① 没归任何项目的卡片：默认勾着自由区</div><div class="pop" style="position:relative;width:240px"><div class="row"><span class="tick"></span><span class="">rapp</span></div><div class="row"><span class="tick"></span><span class="">rapp-llm</span></div><div class="row"><span class="tick"></span><span class="">notemd</span></div><div class="row"><span class="tick">✓</span><span class="">自由区</span></div><div class="hr"></div><div class="row"><span class="tick"></span><span class="q">新项目…</span></div></div></div>
+<div><div class="hint">② 勾上 rapp：自由区的勾<span class="w">保留</span>，两边都看得到</div><div class="pop" style="position:relative;width:240px"><div class="row"><span class="tick">✓</span><span class="">rapp</span></div><div class="row"><span class="tick"></span><span class="">rapp-llm</span></div><div class="row"><span class="tick"></span><span class="">notemd</span></div><div class="row"><span class="tick">✓</span><span class="">自由区</span></div><div class="hr"></div><div class="row"><span class="tick"></span><span class="q">新项目…</span></div></div></div>
+<div><div class="hint">③ 再取消自由区：只在 rapp 和全部里</div><div class="pop" style="position:relative;width:240px"><div class="row"><span class="tick">✓</span><span class="">rapp</span></div><div class="row"><span class="tick"></span><span class="">rapp-llm</span></div><div class="row"><span class="tick"></span><span class="">notemd</span></div><div class="row"><span class="tick"></span><span class="">自由区</span></div><div class="hr"></div><div class="row"><span class="tick"></span><span class="q">新项目…</span></div></div></div>
+</div>
+<div class="note" style="left:32px;top:395px">卡片角上的数字把自由区也算进去：② 显示 #2。全部永远什么都看得到。</div>
+</div></body></html>

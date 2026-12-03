@@ -6403,16 +6403,23 @@ class MainState extends ChangeNotifier {
   void tagSession(String key, AppRef app, String projectId, bool on) =>
       on ? addMember(projectId, app) : removeMember(projectId, key);
 
-  /// 「自由区」 in a session card's tick list: removes [key] from every project (one save).
-  void clearSessionTags(String key) {
+/// 「自由区」 in a session card's tick list: [key]'s session is in 自由区 beside its projects ([on]) or only in them.
+  /// In no project it is in 自由区 anyway: nothing to change.
+  void setSessionFreeZone(String key, bool on) {
     var changed = false;
     for (final p in workspace.projects) {
-      final before = p.members.length;
-      p.members.removeWhere((m) => m.key == key);
-      if (p.members.length != before) changed = true;
+      for (final m in p.members) {
+        if (m.key == key && m.free != on) {
+          m.free = on;
+          changed = true;
+        }
+      }
     }
     if (changed) _saveWorkspace();
   }
+
+  /// Its session is in 自由区 beside its projects.
+  bool _alsoFree(String key) => workspace.projects.any((p) => p.members.any((m) => m.key == key && m.free));
 
   /// 「新项目…」 in a card's tick list: a project named [name], the card (the session [sessionKey] / [app], or layout
   /// [layoutId]) tagged with it; the scope stays. Its id; null (nothing changed) for an empty name.
@@ -6459,7 +6466,7 @@ class MainState extends ChangeNotifier {
   bool addMember(String projectId, AppRef app) {
     final p = _project(projectId);
     if (p == null || p.members.any((m) => m.key == app.key)) return false;
-    p.members.add(Member(AppRef(app.device, app.bundle, oneLine(app.name))));
+    p.members.add(Member(AppRef(app.device, app.bundle, oneLine(app.name)), '', _alsoFree(app.key)));
     _saveWorkspace();
     return true;
   }
@@ -6692,18 +6699,22 @@ class MainState extends ChangeNotifier {
     if (l == null) return;
     final has = l.projects.contains(projectId);
     if (on == has || (on && _project(projectId) == null)) return;
-    final next = on
+    var next = on
         ? ([...l.projects]..insert((at ?? l.projects.length).clamp(0, l.projects.length), projectId))
         : [for (final p in l.projects) if (p != projectId) p];
+    // Off its last project it is in 自由区 anyway: the tag that kept it there beside them goes.
+    if (!hasProject(next, projects)) next = [for (final p in next) if (p != freeZoneTag) p];
     if (!_layout.setProjects(layoutId, next)) return;
     notifyListeners();
   }
 
-  /// 「自由区」 in a layout card's tick list: removes every project tag from [layoutId].
-  void clearLayoutTags(String layoutId) {
+  /// 「自由区」 in a layout card's tick list: [layoutId] is in 自由区 beside its projects ([on]) or only in them. In no
+  /// project it is in 自由区 anyway: nothing to change.
+  void setLayoutFreeZone(String layoutId, bool on) {
     final l = layoutsInOrder.where((l) => l.id == layoutId).firstOrNull;
-    if (l == null || l.projects.isEmpty) return;
-    if (!_layout.setProjects(layoutId, const [])) return;
+    if (l == null || !hasProject(l.projects, projects) || l.projects.contains(freeZoneTag) == on) return;
+    final next = on ? [...l.projects, freeZoneTag] : [for (final p in l.projects) if (p != freeZoneTag) p];
+    if (!_layout.setProjects(layoutId, next)) return;
     notifyListeners();
   }
 
@@ -7130,8 +7141,8 @@ class MainState extends ChangeNotifier {
     final id = currentProject, k = currentKey;
     // A loaded layout mixes projects: its focus and peeks never change the scope.
     final inLayout = _layout.loaded != null;
-    // A session in a project takes 自由区 back to 全部.
-    if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && _inAnyProject(k)) {
+    // A session outside 自由区 (in a project, and not in 自由区 beside it) takes 自由区 back to 全部.
+    if (!inLayout && freeZone && k != null && !_pending.containsKey(k) && _outsideFreeZone(k)) {
       _followToAll(k);
       return;
     }
@@ -7165,7 +7176,7 @@ class MainState extends ChangeNotifier {
     return next != null && next != gone && stillOpen(next) ? next : null;
   }
 
-  bool _inAnyProject(String key) => tagsOfSession(key).isNotEmpty;
+  bool _outsideFreeZone(String key) => !inScope(const Scope.freeZone(), tagsOfSession(key), projects);
 
   /// The keys a narrowed scope walks, in order: a project's members in its order, 自由区's from
   /// [listed] (the open sessions in list order); null in 全部 (any session).

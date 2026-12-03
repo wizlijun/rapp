@@ -1,4 +1,4 @@
-// Top bar, left to right: panel, overview, the project menu (with two projects or more), prev, the session (its list), next, the window menu,
+// Top bar, left to right: panel, overview (the project menu once there is a project: it is 全景 for a scope), prev, the session (its list), next, the window menu,
 // the remote app's menu; then the hint, right-aligned (its ▾ opens the history); then 需要你, the
 // network marker, the traffic label (the stream menu), the session menu, fullscreen (where there is a fullscreen control).
 // Narrowing, it yields in this order (iPad spec §7.2): the hint's line (its ▾ stays), the 本机 button, the network
@@ -107,6 +107,7 @@ class TopBar extends StatelessWidget {
             final streamW = trafficW + (split ? splitW : 0.0) + netW;
             // The project's name once everything else, the gaps and a fair session block fit.
             final pmFull = showProject &&
+                ProjectMenu.named(state) &&
                 box.maxWidth - (icons * 48 + streamW + wmW + 9 * 6) >= ProjectMenu.fullWidth - 48 + 200;
             final pmExtra = pmFull ? ProjectMenu.fullWidth - 48 : 0.0;
             double fixed(double gap, bool overview) =>
@@ -116,7 +117,8 @@ class TopBar extends StatelessWidget {
                 pmExtra +
                 ((overview ? 7 : 6) + (showProject ? 1 : 0) + (remoteButton ? 1 : 0) + (wmShow ? 1 : 0)) * gap;
             // K11: never below 300.
-            final showOverview = box.maxWidth >= 300 && box.maxWidth >= fixed(0, true);
+            // The project menu is 全景 itself while it shows.
+            final showOverview = !showProject && box.maxWidth >= 300 && box.maxWidth >= fixed(0, true);
             // Room for the gaps plus the session block's lamp (13) and its gap (8).
             final gap = box.maxWidth >= fixed(6, showOverview) + 21 ? 6.0 : 0.0;
             // The session block is a fixed-max, non-flex child so the hint's
@@ -147,7 +149,7 @@ class TopBar extends StatelessWidget {
                     _overviewButton(t),
                     SizedBox(width: gap),
                   ],
-                  // The project menu, ahead of the session list: it narrows what the list holds.
+                  // The project menu, ahead of the session list: it is 全景 for a scope, and narrows what the list holds.
                   if (showProject) ...[
                     ProjectMenu(state: state, compact: !pmFull),
                     SizedBox(width: gap),

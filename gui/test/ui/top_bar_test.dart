@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:rapp/paths.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -1446,12 +1447,16 @@ void main() {
     testWidgets('the project menu shows with a project, ahead of the session list: projects, 全部, 自由区', (tester) async {
       await boot(tester);
       expect(find.byKey(const Key('project-menu')), findsNothing); // no project: nothing to narrow to
+      expect(find.byKey(const Key('overview-button')), findsOneWidget);
       final a = s.createProject('写周报')!;
       final b = s.createProject('发版')!;
       await tester.pump();
       final btn = find.byKey(const Key('project-menu'));
       expect(btn, findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      // It is 全景 now: no separate button; in 全部 it has no name, the icon and the ▾ only.
+      expect(find.byKey(const Key('overview-button')), findsNothing);
+      expect(find.byKey(const Key('project-menu-label')), findsNothing);
+      expect(tester.getSize(btn).width, lessThanOrEqualTo(ProjectMenu.compactWidth));
       expect(tester.widget<Icon>(find.byKey(const Key('project-menu-icon'))).icon, ProjectMenu.buttonIcon);
       expect(tester.getSize(btn).height, greaterThanOrEqualTo(48));
       // Compact: icon and arrow fit the 48 the top bar budgets for it, without an overflow.
@@ -1465,7 +1470,7 @@ void main() {
       await boot(tester);
       // Ahead of the session list: it narrows what the list holds.
       expect(tester.getRect(btn).right, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('prev'))).left + 0.01));
-      expect(tester.getRect(btn).left, greaterThanOrEqualTo(tester.getRect(find.byKey(const Key('overview-button'))).right - 0.01));
+      expect(tester.getRect(btn).left, greaterThanOrEqualTo(tester.getRect(find.byKey(const Key('panel-button'))).right - 0.01));
       s.switchProject(a.id);
       await tester.pump();
       expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '写周报');
@@ -1508,12 +1513,13 @@ void main() {
       await tester.tap(find.byKey(const Key('project-row-all')));
       await tester.pumpAndSettle();
       expect((s.freeZone, s.currentProject), (false, null));
-      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      expect(find.byKey(const Key('project-menu-label')), findsNothing);
       s.switchFreeZone();
       s.deleteProject(a.id);
       s.deleteProject(b.id);
       await tester.pump();
       expect(find.byKey(const Key('project-menu')), findsNothing, reason: 'no project: all of it is 自由区');
+      expect(find.byKey(const Key('overview-button')), findsOneWidget);
       expect(s.freeZone, isFalse);
       await tester.pump(MainState.undoFor);
       await tester.pump(MainState.cueFor);
@@ -1547,8 +1553,41 @@ void main() {
       await tester.pump();
       expect(s.scope, const Scope.all());
       expect(find.byKey(const Key('project-menu')), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      expect(find.byKey(const Key('project-menu-label')), findsNothing);
       expect(find.byKey(const Key('project-menu-dot')), findsNothing);
+    });
+
+    testWidgets('with a project the menu is 全景: the current row opens it and goes back; raised while it shows',
+        (tester) async {
+      await boot(tester);
+      final a = s.createProject('A')!;
+      s.switchProject(a.id); // lands on 全景
+      await tester.pump();
+      expect(s.overview, isTrue);
+      final btn = find.byKey(const Key('project-menu'));
+      bool raised() => tester.getSemantics(btn).flagsCollection.isSelected == Tristate.isTrue;
+      expect(raised(), isTrue);
+      // The current row in 全景: back to the window.
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('project-row-${a.id}')));
+      await tester.pumpAndSettle();
+      expect((s.overview, s.currentProject), (false, a.id));
+      expect(raised(), isFalse);
+      // and in the window: its 全景.
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('project-row-${a.id}')));
+      await tester.pumpAndSettle();
+      expect((s.overview, s.currentProject), (true, a.id));
+      // Another scope from the window lands on its 全景.
+      s.toggleOverview();
+      await tester.pump();
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('project-row-free-zone')));
+      await tester.pumpAndSettle();
+      expect((s.overview, s.freeZone), (true, true));
     });
 
     testWidgets('a dot by the name and on the row of a project waiting outside the scope', (tester) async {

@@ -11,6 +11,7 @@ import '../ui/controls.dart' show RappButton;
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 import '../ui/project_tags.dart';
+import '../ui/scope.dart' show tagCount;
 import '../ui/session_block.dart';
 import '../ui/tokens.dart';
 import 'layout_geometry.dart';
@@ -111,7 +112,7 @@ class LayoutCard extends StatelessWidget {
       onMenu: tagged ? (c, at) => tagList(c, at, withLabels: true) : null,
       mark: tagged
           ? TagMark(
-              count: layout.projects.where((id) => state.projects.any((p) => p.id == id)).length,
+              count: tagCount(layout.projects, state.projects),
               markKey: Key('tag-layout-${layout.id}'),
               onTap: (at) => tagList(context, at),
             )

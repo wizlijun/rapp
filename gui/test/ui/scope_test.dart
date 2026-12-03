@@ -24,6 +24,26 @@ void main() {
     expect(inScope(const Scope.freeZone(), ['a'], ps), isFalse);
     expect(inScope(const Scope.all(), ['a'], ps), isTrue);
   });
+  test('自由区 beside projects: the tag, its scope, the count, and its round trip through workspace.json', () {
+    final free = [
+      Project('a', 'A', [Member(const AppRef('111', 't1', 't1'), '', true)]),
+      Project('b', 'B', [Member(const AppRef('111', 't1', 't1'))]),
+    ];
+    expect(sessionTags(free, '111/t1'), ['a', 'b', freeZoneTag]);
+    expect(inScope(const Scope.freeZone(), ['a', freeZoneTag], ps), isTrue);
+    expect(inScope(const Scope.project('a'), ['a', freeZoneTag], ps), isTrue);
+    expect(inScope(const Scope.project('b'), [freeZoneTag], ps), isFalse);
+    expect(tagCount(['a', 'b', freeZoneTag], ps), 3);
+    expect(tagCount(['a'], ps), 1);
+    expect(tagCount([freeZoneTag], ps), 0, reason: 'in no project it is plain 自由区');
+    expect(tagCount(['gone', freeZoneTag], ps), 0);
+    expect(scopeFor(['b', freeZoneTag], ps), const Scope.project('b'));
+    final back = Workspace.fromJson(Workspace(projects: free).toJson());
+    expect([for (final p in back.projects) p.members.single.free], [true, false]);
+    // Unset, nothing is written: what older versions wrote reads the same.
+    final b = (Workspace(projects: [free[1]]).toJson()['projects'] as List).single as Map;
+    expect((b['members'] as List).single, isNot(contains('freeZone')));
+  });
   test('recordTags', () {
     expect(recordTags(ps, project: 'a', sessionKey: '111/claude'), ['a']);
     expect(recordTags(ps, project: 'gone', sessionKey: '111/claude'), isEmpty);

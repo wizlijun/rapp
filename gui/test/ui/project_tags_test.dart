@@ -1,4 +1,4 @@
-// The 「#」 on every card (scope spec §5.1): a tick list of the projects, ticks at once, 新项目…, the undo toast
+// The 「#」 on every card (scope spec §5.1): a tick list of the projects and 自由区, ticks at once, 新项目…, the undo toast
 // when the current project comes off, the same list on a right-click; and the MainState calls under it.
 import 'dart:io';
 
@@ -143,34 +143,75 @@ void main() {
       await done(tester);
     });
 
-    testWidgets('自由区 is ticked when untagged; tapping 自由区 clears all project tags on a session or layout',
+    testWidgets('自由区 ticks like a project: kept beside the first project, ticked and unticked on its own',
         (tester) async {
       final (a!, b!) = await scoped(tester);
-      // t3 has no project: 自由区 is ticked.
+      bool freeOn() => find.byKey(const Key('tag-on-free-zone')).evaluate().isNotEmpty;
+      // t3 has no project: 自由区 is ticked and cannot come off (it would be nowhere but 全部).
       await tester.tap(mark('session', 't3'));
       await tester.pump();
       expect(find.byKey(const Key('tag-row-free-zone')), findsOneWidget);
-      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      expect(freeOn(), isTrue);
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(freeOn(), isTrue);
+      expect(s.tagsOfSession('111/t3'), isEmpty);
+      // Ticking A keeps 自由区: t3 is in both.
       await tester.tap(row(a));
       await tester.pump();
-      expect(find.byKey(const Key('tag-on-free-zone')), findsNothing);
+      expect(freeOn(), isTrue);
+      expect(s.tagsOfSession('111/t3'), [a.id, freeZoneTag]);
+      expect(inScope(const Scope.freeZone(), s.tagsOfSession('111/t3'), s.projects), isTrue);
+      // 自由区 off: only in A.
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(freeOn(), isFalse);
+      expect(s.tagsOfSession('111/t3'), [a.id]);
+      // and on again, beside A.
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.tagsOfSession('111/t3'), [a.id, freeZoneTag]);
+      // Off its last project it is plain 自由区 again, nothing left over.
+      await tester.tap(row(a));
+      await tester.pump();
+      expect(s.tagsOfSession('111/t3'), isEmpty);
+      expect(freeOn(), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
 
-      // claude is in both A and B: tapping 自由区 removes both in one tap.
+      // claude is in A and B: ticking 自由区 keeps both projects.
       await tester.tap(mark('session', 'claude'));
       await tester.pump();
-      expect(tick(a), findsOneWidget);
-      expect(tick(b), findsOneWidget);
-      expect(find.byKey(const Key('tag-on-free-zone')), findsNothing);
+      expect(freeOn(), isFalse);
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
-      expect(s.projectsOf('111/claude'), isEmpty);
-      expect(tick(a), findsNothing);
-      expect(tick(b), findsNothing);
-      expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      expect(s.projectsOf('111/claude').map((p) => p.id), [a.id, b.id]);
+      expect(tick(a), findsOneWidget);
+      expect(tick(b), findsOneWidget);
+      expect(freeOn(), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
+      expect(find.descendant(of: mark('session', 'claude'), matching: find.text('#3')), findsOneWidget);
+      await done(tester);
+    });
+
+    testWidgets('in 自由区, unticking 自由区 beside a project says so with 撤销', (tester) async {
+      final (a!, _) = await scoped(tester);
+      s.setSessionFreeZone('111/t1', true);
+      s.switchFreeZone();
+      await tester.pump();
+      await tester.tap(mark('session', 't1'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(s.tagsOfSession('111/t1'), [a.id]);
+      expect(s.toast?.text, 't1 已移出 自由区');
+      expect(find.byKey(const Key('toast')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('toast-undo')));
+      await tester.pump();
+      expect(s.tagsOfSession('111/t1'), [a.id, freeZoneTag]);
       await done(tester);
     });
   });
@@ -324,7 +365,8 @@ void main() {
       expect(s.projectsOf('111/notes').map((p) => p.id), [a.id, b.id]);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      expect(find.descendant(of: mark('favorite', 'notes'), matching: find.text('#2')), findsOneWidget);
+      // A and B, and 自由区 it kept when it got its first project.
+      expect(find.descendant(of: mark('favorite', 'notes'), matching: find.text('#3')), findsOneWidget);
       await done(tester);
     });
 
@@ -356,6 +398,11 @@ void main() {
       await tester.tap(m);
       await tester.pump();
       await tester.tap(row(b));
+      await tester.pump();
+      // Its first project: it stays in 自由区 too.
+      expect(s.layoutsInOrder.single.projects, [b.id, freeZoneTag]);
+      expect(find.descendant(of: m, matching: find.text('#2')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
       expect(s.layoutsInOrder.single.projects, [b.id]);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -395,19 +442,19 @@ void main() {
       await tester.tap(find.byKey(const Key('toast-undo')));
       await tester.pump();
       expect(s.layoutsInOrder.single.projects, [a.id, b.id]);
-      // Tapping 自由区 clears every project tag on the layout and offers undo for the current project.
+      // Tapping 自由区 adds it beside A and B, and takes nothing off; again, and it goes.
       await tester.tap(find.byKey(Key('tag-layout-$id')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('tag-row-free-zone')));
       await tester.pump();
-      expect(s.layoutsInOrder.single.projects, isEmpty);
+      expect(s.layoutsInOrder.single.projects, [a.id, b.id, freeZoneTag]);
       expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+      await tester.pump();
+      expect(s.layoutsInOrder.single.projects, [a.id, b.id]);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
-      expect(find.byKey(const Key('toast')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('toast-undo')));
-      await tester.pump();
-      expect(s.layoutsInOrder.single.projects, [a.id]);
+      expect(find.byKey(const Key('toast')), findsNothing);
       await tester.runAsync(s.flushLayout);
       await done(tester);
     });
