@@ -86,6 +86,54 @@ async fn a_taken_port_moves_both_and_the_next_start_stays_there() {
     svc.stop();
 }
 
+fn saved_name(home: &Path) -> Value {
+    let cfg: Value = serde_json::from_slice(&std::fs::read(home.join("service.json")).unwrap()).unwrap();
+    cfg["name"].clone()
+}
+
+fn account() -> String {
+    let out = std::process::Command::new("id").arg("-un").output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A new data root whose ports moved (another account's rApp runs here) is named
+/// `<host>-<account>` (multi-account design §6.1); one whose ports did not, or that has a name,
+/// keeps the usual.
+#[tokio::test]
+async fn a_new_data_root_on_moved_ports_is_named_after_the_account() {
+    let (p, i) = base_pair();
+    let hold = UdpSocket::bind(("0.0.0.0", p)).unwrap();
+    let (home, bins) = (tempfile::tempdir().unwrap(), bins());
+    let cfg = json!({"password": PASSWORD, "port": p, "ipc_port": i});
+    rapp_net::config::write_json(&home.path().join("service.json"), &cfg).unwrap();
+    let svc = start_service(home.path(), bins.path(), Duration::from_secs(60)).await;
+    assert_eq!(svc.shifted, 1);
+    let want = format!("{}-{}", rapp_net::config::hostname(), account());
+    assert_eq!(saved_name(home.path()), json!(want));
+    assert_eq!(ipc_once(&svc, home.path(), json!({"cmd": "status"})).await["name"], json!(want));
+    svc.stop();
+    drop(hold);
+
+    // Not moved: the host name, as before.
+    let (p, i) = base_pair();
+    let home = tempfile::tempdir().unwrap();
+    let cfg = json!({"password": PASSWORD, "port": p, "ipc_port": i});
+    rapp_net::config::write_json(&home.path().join("service.json"), &cfg).unwrap();
+    let svc = start_service(home.path(), bins.path(), Duration::from_secs(60)).await;
+    assert_eq!((svc.shifted, saved_name(home.path())), (0, json!(rapp_net::config::hostname())));
+    svc.stop();
+
+    // Named already: kept, moved or not.
+    let (p, i) = base_pair();
+    let hold = UdpSocket::bind(("0.0.0.0", p)).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    service_json_on(home.path(), (p, i));
+    let svc = start_service(home.path(), bins.path(), Duration::from_secs(60)).await;
+    assert_eq!((svc.shifted, saved_name(home.path())), (1, json!("test-a")));
+    svc.stop();
+    drop(hold);
+}
+
 #[tokio::test]
 async fn a_taken_ipc_port_moves_the_udp_port_too() {
     let (p, i) = base_pair();

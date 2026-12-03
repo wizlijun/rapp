@@ -67,6 +67,7 @@ fn seed_data_root(home: &Path, extra_update_url: Option<&str>) -> Identity {
         key: None,
         forward_log: Some("each".into()),
         legacy_dropped: false,
+        name_defaulted: false,
     };
     cfg.save(home).unwrap();
     let paired = rapp_conn::Paired::empty(home);
@@ -169,6 +170,7 @@ fn allowed_config_drops_everything_runnable() {
         key: Some(key.clone()),
         forward_log: Some("each".into()),
         legacy_dropped: true,
+        name_defaulted: true,
     };
 
     let kept = allowed_config(&full);
@@ -187,6 +189,7 @@ fn allowed_config_drops_everything_runnable() {
         key: kept_key,
         forward_log,
         legacy_dropped,
+        name_defaulted,
     } = kept;
 
     assert_eq!(id.as_deref(), Some("123456789"));
@@ -205,6 +208,7 @@ fn allowed_config_drops_everything_runnable() {
     assert_eq!(no_lock, None);
     assert_eq!(forward_log, None);
     assert!(!legacy_dropped);
+    assert!(!name_defaulted);
 }
 
 #[tokio::test]

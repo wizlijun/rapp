@@ -379,6 +379,19 @@ impl Service {
         let ipc_token = rapp_net::crypto::random_hex(16);
         rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.as_bytes())?;
 
+        // macOS: a new data root whose ports moved (another account's rApp runs on this Mac) is
+        // named `<host>-<account>` (multi-account design §6.1). A name it had is kept.
+        #[cfg(target_os = "macos")]
+        let cfg = {
+            let mut cfg = cfg;
+            if cfg.name_defaulted && shifted > 0 {
+                cfg.name = config::default_name(&cfg.name, &config::account_name(), true);
+                if let Err(e) = cfg.save(&opts.home) {
+                    log.event(Lvl::Warn, "config_save_failed", json!({"err": format!("{e:#}")}));
+                }
+            }
+            cfg
+        };
         let client_ep = rapp_net::quic::client_endpoint(([0, 0, 0, 0], 0).into())?;
         let name = cfg.name.clone();
         // 系统资源 is a component (components spec §9); `opts.load` is its sampler.

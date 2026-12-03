@@ -47,6 +47,10 @@ pub struct Config {
     /// Set by `load_or_init` when it dropped a 0.5.5 (relay1) `relay` + `key`; never saved.
     #[serde(skip)]
     pub legacy_dropped: bool,
+    /// Set by `load_or_init` when it filled in the host name as the name (a new data root); never
+    /// saved. macOS may then add the account (`default_name`, multi-account design §6.1).
+    #[serde(skip)]
+    pub name_defaulted: bool,
 }
 
 impl Config {
@@ -71,6 +75,7 @@ impl Config {
         }
         if cfg.name.is_empty() {
             cfg.name = rapp_net::config::hostname();
+            cfg.name_defaulted = true;
         }
         if fresh {
             cfg.save(home)?;
@@ -117,6 +122,38 @@ impl Config {
     }
 }
 
+/// A new data root's name: `<host>-<account>` when its ports `shifted` (another account's rApp
+/// runs on this Mac, multi-account design §6.1), else the host name.
+pub fn default_name(host: &str, user: &str, shifted: bool) -> String {
+    if shifted && !user.is_empty() {
+        format!("{host}-{user}")
+    } else {
+        host.to_string()
+    }
+}
+
+/// This account's short name (`getpwuid_r(geteuid())`), else `$USER`, else empty.
+#[cfg(target_os = "macos")]
+pub fn account_name() -> String {
+    use std::ffi::CStr;
+    // SAFETY: geteuid takes no pointers and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    // SAFETY: passwd is plain data; all-zero is a valid initial value.
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: getpwuid_r writes into `pw` and `buf`, both live for the call; `out` points at `pw` or is null.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc == 0 && !out.is_null() && !pw.pw_name.is_null() {
+        // SAFETY: pw_name is a NUL-terminated string inside `buf`, still alive.
+        let name = unsafe { CStr::from_ptr(pw.pw_name) }.to_string_lossy().trim().to_string();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    std::env::var("USER").map(|u| u.trim().to_string()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +166,33 @@ mod tests {
         let id = cfg.id.clone().expect("an ID of its own");
         assert!(is_valid_id(&id));
         assert_eq!(Config::load_or_init(dir.path()).unwrap().id, Some(id));
+    }
+
+    #[test]
+    fn a_name_filled_in_now_is_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::load_or_init(dir.path()).unwrap();
+        assert!(cfg.name_defaulted);
+        assert!(!Config::load_or_init(dir.path()).unwrap().name_defaulted, "saved: not filled in again");
+        let named = tempfile::tempdir().unwrap();
+        Config { name: "书房".into(), ..Default::default() }.save(named.path()).unwrap();
+        assert!(!Config::load_or_init(named.path()).unwrap().name_defaulted);
+        let text = std::fs::read_to_string(dir.path().join("service.json")).unwrap();
+        assert!(!text.contains("name_defaulted"), "{text}");
+    }
+
+    #[test]
+    fn the_default_name_adds_the_account_only_when_the_ports_moved() {
+        assert_eq!(default_name("mac", "bob", true), "mac-bob");
+        assert_eq!(default_name("mac", "bob", false), "mac");
+        assert_eq!(default_name("mac", "", true), "mac");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_account_name_is_this_users() {
+        let out = std::process::Command::new("id").arg("-un").output().unwrap();
+        assert_eq!(account_name(), String::from_utf8(out.stdout).unwrap().trim());
     }
 
     #[test]
