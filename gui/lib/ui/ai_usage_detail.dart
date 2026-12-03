@@ -139,11 +139,21 @@ class _AiUsageDetailState extends State<AiUsageDetail> {
                 ),
             ]),
           ),
+          // One row of tabs sharing the width, as the session list's grouping (design language §8).
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Wrap(spacing: 8, runSpacing: 6, children: [
-              for (final (tab, label) in const [(AiTab.overview, '概览'), (AiTab.tasks, '任务'), (AiTab.daily, '每天')])
-                TabChip(key: Key('ai-tab-${tab.name}'), label: label, selected: _tab == tab, onTap: () => setState(() => _tab = tab)),
+            child: Row(children: [
+              for (final (i, (tab, label)) in const [(AiTab.overview, '概览'), (AiTab.tasks, '任务'), (AiTab.daily, '每天')].indexed) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: TabChip(
+                    key: Key('ai-tab-${tab.name}'),
+                    label: label,
+                    selected: _tab == tab,
+                    onTap: () => setState(() => _tab = tab),
+                  ),
+                ),
+              ],
             ]),
           ),
           if (_note != null)
