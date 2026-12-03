@@ -107,9 +107,9 @@ void main() {
     await emit(tester, loadEv('m1', [('cpu', 'warn', 'CPU 持续 90% 以上')], headroom: 10, cpu: 95));
     await openNeeds(tester);
     expect(find.text('mini CPU 持续 90% 以上'), findsOneWidget);
-    expect(inRow('m1\ncpu', find.text('1小时内不再提醒')), findsOneWidget);
+    expect(inRow('m1\ncpu', find.byKey(const Key('need-ignore-m1\ncpu'))), findsOneWidget);
     // No other device to go to: no button.
-    expect(find.textContaining('上新建终端'), findsNothing);
+    expect(find.byKey(const Key('need-newterm-m1\ncpu')), findsNothing);
     await emit(tester, loadEv('m2', [], headroom: 80));
     await emit(tester, loadEv('m3', [], headroom: 60));
     await emit(tester, {
@@ -118,7 +118,7 @@ void main() {
         {'host': null, 'launchers': ['Terminal']},
       ],
     });
-    expect(inRow('m1\ncpu', find.text('到 box 上新建终端')), findsOneWidget);
+    expect(inRow('m1\ncpu', find.text('去 box 新建')), findsOneWidget);
     await tester.tap(find.byKey(const Key('need-newterm-m1\ncpu')));
     await tester.runAsync(flush);
     await tester.pump();
@@ -142,7 +142,7 @@ void main() {
     });
     await emit(tester, loadEv('m1', [('disk:/', 'warn', '磁盘约 40 分钟后写满（/，剩 6%，含 ~/git/rapp）')]));
     await openNeeds(tester);
-    expect(inRow('m1\ndisk:/', find.text('看占用最多的进程')), findsNothing);
+    expect(inRow('m1\ndisk:/', find.text('看进程')), findsNothing);
     expect(find.textContaining('上新建终端'), findsNothing);
     await tester.tap(find.byKey(const Key('need-disk-terms-m1\ndisk:/')));
     await tester.pumpAndSettle();
@@ -162,11 +162,11 @@ void main() {
     await emit(tester, loadEv('m1', [('cpu', 'danger', 'CPU 持续 90% 以上')], headroom: 5, cpu: 99));
     await openNeeds(tester);
     expect(find.text('mini CPU 持续 90% 以上'), findsOneWidget);
-    expect(inRow('m1\ncpu', find.text('看占用最多的进程')), findsNothing);
-    expect(inRow('m1\ncpu', find.text('1小时内不再提醒')), findsOneWidget);
+    expect(inRow('m1\ncpu', find.text('看进程')), findsNothing);
+    expect(inRow('m1\ncpu', find.byKey(const Key('need-ignore-m1\ncpu'))), findsOneWidget);
     // A device that says it can: the action is there (the gate is real).
     await emit(tester, loadEv('m1', [('cpu', 'danger', 'CPU 持续 90% 以上')], headroom: 5, cpu: 99, top: true));
-    expect(inRow('m1\ncpu', find.text('看占用最多的进程')), findsOneWidget);
+    expect(inRow('m1\ncpu', find.text('看进程')), findsOneWidget);
     await staleLoads(tester);
   });
 
@@ -206,18 +206,33 @@ void main() {
     await staleLoads(tester);
   });
 
-  testWidgets('battery has only 1小时内不再提醒, and it hides the row', (tester) async {
+  testWidgets('battery has only ✕; ✕ puts it in 已忽略, where it can be muted and restored', (tester) async {
     await setUpState(tester);
     await emit(tester, loadEv('m1', [('battery', 'warn', '电池只剩 18%')]));
     await openNeeds(tester);
     expect(find.text('mini 电池只剩 18%'), findsOneWidget);
     expect(inRow('m1\nbattery', find.byType(TextButton)).evaluate().length +
         inRow('m1\nbattery', find.byType(OutlinedButton)).evaluate().length +
-        inRow('m1\nbattery', find.byType(FilledButton)).evaluate().length, 1);
-    await tester.tap(find.byKey(const Key('need-snooze-m1\nbattery')));
+        inRow('m1\nbattery', find.byType(FilledButton)).evaluate().length, 0);
+    expect(find.text('已忽略 0'), findsNothing);
+    await tester.tap(find.byKey(const Key('need-ignore-m1\nbattery')));
     await tester.pump();
-    expect(find.text('mini 电池只剩 18%'), findsNothing);
-    expect(s.prefs.loadSnooze.keys, ['m1\nbattery']);
+    expect(find.byKey(const Key('need-row-m1\nbattery')), findsNothing);
+    expect(s.needCount, 0);
+    // Folded: the row is not shown until 已忽略 opens.
+    expect(find.text('已忽略 1'), findsOneWidget);
+    expect(find.byKey(const Key('need-quiet-m1\nbattery')), findsNothing);
+    await tester.tap(find.byKey(const Key('needs-quiet-fold')));
+    await tester.pump();
+    expect(find.text('mini 电池只剩 18%'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('need-mute-m1\nbattery')));
+    await tester.pump();
+    expect(find.byKey(const Key('need-muted-m1\nbattery')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('need-restore-m1\nbattery')));
+    await tester.pump();
+    expect(s.needCount, 1);
+    expect(find.byKey(const Key('need-row-m1\nbattery')), findsOneWidget);
+    expect(find.text('已忽略 1'), findsNothing);
     await staleLoads(tester);
   });
 

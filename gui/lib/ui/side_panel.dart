@@ -263,6 +263,8 @@ class _Footer extends StatelessWidget {
                 state.setAutoSaveTraffic),
             toggle(const Key('input-history'), '记下写作面板发出去的话', state.prefs.inputHistory, state.setInputHistory,
                 note: '存在数据目录的 inputs/ 里，会同步到你所有的设备'),
+            toggle(const Key('needs-log'), '记下提醒和我的处理', state.prefs.needsLog, state.setNeedsLog,
+                note: '「需要你」里出现了什么、你怎么处理的，存在数据目录的 needs-log/ 里，只在这台设备上'),
             // Only where there is a local input method to switch (not Windows/Android).
             if (state.imeIntent != null)
               toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,

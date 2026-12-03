@@ -34,12 +34,14 @@ import '../pages/sync_section.dart' show sizeOver, bytesText;
 import '../state/apps_sync.dart';
 import '../state/doc_sync.dart';
 import '../state/inputs_sync.dart';
+import '../state/needs_quiet.dart';
 import '../state/panes_sync.dart';
 import '../state/pins_sync.dart';
 import '../state/rules_sync.dart';
 import '../state/state_sync.dart';
 import '../state/sync_log.dart';
 import '../state/workspace_sync.dart';
+import 'needs_log.dart';
 import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
 import '../quick/quick_sync.dart';
@@ -139,12 +141,39 @@ class NeedItem {
       this.greyWord,
       this.password = false,
       this.open,
-      this.level = LoadLevel.normal});
+      this.level = LoadLevel.normal,
+      String? key,
+      String? sit})
+      : _keyGiven = key,
+        _sitGiven = sit;
+
+  final String? _keyGiven, _sitGiven;
+
+  /// What kind of thing it is, for 这类以后不提醒 (needs-ignore spec §3): one terminal's asks, one device's going offline,
+  /// one device's one load item, one quota window…
+  String get key =>
+      _keyGiven ??
+      switch (kind) {
+        NeedKind.session => 'sess\n$target',
+        NeedKind.device => 'dev\n$target',
+        NeedKind.terminal => 'term\n$device\n$target',
+        NeedKind.app => 'app\n$target',
+        NeedKind.resource => 'load\n$target',
+        NeedKind.aiUsage => target,
+        NeedKind.component => 'components',
+      };
+
+  /// This time it happened, for 忽略这一条 (spec §3): a terminal's ask is its [key] and the program's `seq`; the rest are
+  /// their [key] (it ends when the thing is fine again, and comes back as a new one).
+  String get sit => _sitGiven ?? key;
+
+  /// How bad it is: a later rise past what was ignored comes back. The load level for loads and quotas, else 0.
+  int get rank => kind == NeedKind.resource || kind == NeedKind.aiUsage ? level.index : 0;
 
   /// An AI quota row: the agent (`claude`, `codex`, `agy`) to start on [device], where it has room.
   final String? open;
 
-  /// An AI quota row's level, for 「1小时内不再提醒」 (a rise past it comes back).
+  /// A load or AI quota row's level ([rank]: a rise past what was ignored comes back).
   final LoadLevel level;
   final String reconnectWord;
   final String? device, title;
@@ -230,8 +259,22 @@ LoadNow? columnLoadNow(HubClient? hub, ServiceMonitor? local, String? id) => id 
     ? (hub == null ? null : ({bool top = false}) => hub.loadNow(id, top: top))
     : local?.loadNow;
 
-/// How long 「1小时内不再提醒」 keeps a load warning quiet.
-const loadSnoozeFor = Duration(hours: 1);
+/// A situation is over once it has been away this long (while its source can be trusted); then a 忽略 of it is
+/// forgotten and the next one shows (needs-ignore spec §3).
+const needSitEndAfter = Duration(seconds: 60);
+
+/// How 需要你 has followed one situation this run (the 提醒日志's `shown`, `escalated`, `gone`).
+class _SitWatch {
+  _SitWatch(this.first, this.rank);
+  final DateTime first;
+  int rank;
+
+  /// 需要你 was open while it was there.
+  bool looked = false;
+
+  /// Something was done about it from 需要你 (or the phone's card).
+  bool acted = false;
+}
 
 /// A screen was plugged into A while its desktop is open: it is not opened by itself.
 const screenAddedHint = 'A 多了一块屏，在顶栏的屏幕菜单里切过去';
@@ -335,6 +378,17 @@ class MainState extends ChangeNotifier {
     workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, onAdopt: _onWorkspaceAdopt);
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
+    needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
+    needsLog = NeedsLog(
+      dir: () {
+        final id = data.deviceId();
+        return id == null ? null : data.needsLogDir(id);
+      },
+      enabled: () => prefs.needsLog,
+      device: () => data.deviceId(),
+      clock: clock,
+      log: _log,
+    );
     this.profiles = profiles ?? AppProfileStore.load(data.sharedDir, null);
     final pp = this.profiles.problem;
     if (pp != null) hint = hint.isEmpty ? pp : '$hint；$pp';
@@ -440,6 +494,7 @@ class MainState extends ChangeNotifier {
     _loadRules();
     _forgetHotwords();
     workspaceDoc.reload();
+    needsQuiet.reload();
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     _reloadProjectState();
@@ -1217,29 +1272,203 @@ class MainState extends ChangeNotifier {
   /// How [id] is asked for its load once (the detail's 「看占用最多的进程」).
   LoadNow? loadNowOf(String id) => columnLoadNow(hub, monitor, id == localLoadId ? null : id);
 
-  /// Whether [device]'s [item] at [level] was snoozed: until the hour is up, at that level or under it.
-  bool loadSnoozed(String device, String item, LoadLevel level) {
-    final v = prefs.loadSnooze['$device\n$item']?.split(' ');
-    if (v == null || v.length != 2) return false;
-    final until = int.tryParse(v[0]);
-    return until != null && _now().millisecondsSinceEpoch < until && level.index <= loadLevelOf(v[1]).index;
+  // ---- 忽略 and the 提醒日志 (needs-ignore spec) ----
+
+  /// 忽略 and 这类以后不提醒, synced through the center service when there is one.
+  late final NeedsQuietDoc needsQuiet;
+
+  /// The 提醒日志.
+  late final NeedsLog needsLog;
+
+  /// Whether a need of [key] / [sit] at [rank] is in 「已忽略」.
+  bool _quietAt(String key, String sit, int rank) {
+    if (needsQuiet.muted(key)) return true;
+    final r = needsQuiet.ignoredRank(sit);
+    return r != null && rank <= r;
   }
 
-  /// 「1小时内不再提醒」: [device]'s [item] stays out of 需要你 and the hint for an hour, unless it rises past [level].
-  /// Kept in this GUI's prefs, never sent to the device.
-  void snoozeLoad(String device, String item, LoadLevel level) {
-    final now = _now().millisecondsSinceEpoch;
-    prefs.loadSnooze.removeWhere((_, v) => (int.tryParse(v.split(' ').first) ?? 0) <= now);
-    prefs.loadSnooze['$device\n$item'] = '${now + loadSnoozeFor.inMilliseconds} ${level.name}';
+  bool _isQuiet(NeedItem n) => _quietAt(n.key, n.sit, n.rank);
+
+  /// 这类以后不提醒 is on for [n]'s kind.
+  bool needMuted(NeedItem n) => needsQuiet.muted(n.key);
+
+  /// ✕ (忽略这一条): [n] leaves 需要你 until something new happens to it (spec §3, §4). [via] says from where.
+  void ignoreNeed(NeedItem n, {String via = 'x'}) {
+    _sits[n.sit]?.acted = true;
+    needsQuiet.ignore(n.sit, n.rank);
+    _logNeed('ignore', n, {'scope': 'once', 'via': via});
+    _quietSaved();
+  }
+
+  /// 这类以后不提醒: every need of [n]'s kind goes to 「已忽略」 from now on.
+  void muteNeed(NeedItem n) {
+    needsQuiet.mute(n.key);
+    _logNeed('ignore', n, {'scope': 'kind', 'via': 'fold'});
+    _quietSaved();
+  }
+
+  /// 恢复: [n] and its kind count again.
+  void restoreNeed(NeedItem n) {
+    needsQuiet.restore(n.sit, n.key);
+    _logNeed('restore', n, const {});
+    _quietSaved();
+  }
+
+  void _quietSaved() {
+    final e = needsQuiet.saveError;
+    if (e != null) hint = '忽略的提醒没有保存：${_fsReason(e)}';
+    notifyListeners();
+  }
+
+  /// Something was done about [n] from its row ([action]: `go`, `open`, `reconnect`…): the 提醒日志's `act`.
+  void logNeedAct(NeedItem n, String action) {
+    _sits[n.sit]?.acted = true;
+    _logNeed('act', n, {'action': action});
+  }
+
+  /// 「已忽略」 unfolded or folded.
+  void logNeedsFold(bool open) => needsLog.add('fold', {'surface': _surface, 'scope': _scopeWord, 'open': open});
+
+  String get _surface => phoneForm ? 'phone' : 'desktop';
+
+  String get _scopeWord => switch (scope.kind) {
+        ScopeKind.all => 'all',
+        ScopeKind.freeZone => 'free',
+        ScopeKind.project => scope.projectId ?? '',
+      };
+
+  void _logNeed(String ev, NeedItem n, Map<String, Object?> extra, {bool? quiet}) {
+    final w = _sits[n.sit];
+    needsLog.add(ev, {
+      'surface': _surface,
+      'key': n.key,
+      'sit': n.sit,
+      'kind': n.kind.name,
+      'device': n.device,
+      'title': n.title,
+      if (n.kind == NeedKind.resource || n.kind == NeedKind.aiUsage) 'level': n.level.name,
+      'text': n.text,
+      'scope': _scopeWord,
+      if (w != null) 'age_ms': _now().difference(w.first).inMilliseconds,
+      'quiet': quiet ?? _isQuiet(n),
+      ...extra,
+    });
+  }
+
+  /// Each situation seen this run.
+  final Map<String, _SitWatch> _sits = {};
+
+  /// The situation and rank each [NeedItem.key] showed last (a new ask on the same terminal is `escalated`).
+  final Map<String, (String, int)> _keyLast = {};
+
+  /// Since when each situation that was seen, or is ignored, has been away while its source could be trusted.
+  final Map<String, DateTime> _sitAway = {};
+
+  late final DateTime _startedAt = _now();
+  DateTime? _quietGcAt;
+
+  /// Whether the absence of [sit] means it is over: what it comes from is known now (a device that is offline, or
+  /// whose load or terminal list has not come yet, says nothing about it).
+  bool _sitTrusted(String sit) {
+    final p = sit.split('\n');
+    bool online(String id) => _seenOnline.contains(id) && !_offlineSince.containsKey(id);
+    return switch (p.first) {
+      'sess' || 'app' => true,
+      'dev' => p.length > 1 && online(p[1]),
+      'term' => p.length > 1 && online(p[1]) && ((hub?.termLists.containsKey(p[1]) ?? false) || _fromService),
+      'load' => p.length > 1 && deviceLoads.containsKey(p[1]),
+      'ai' => aiDeviceUsages.isNotEmpty,
+      'components' => caps.hasService && monitor?.status != null,
+      _ => false,
+    };
+  }
+
+  /// Follows every situation in [all]: logs the new and the risen ones, and ends those away for [needSitEndAfter]
+  /// (their 忽略 goes with them).
+  void _watchNeeds(List<NeedItem> all) {
+    final now = _now();
+    final open = corner == Corner.needs;
+    final present = <String>{}, ended = <String>[];
+    for (final n in all) {
+      present.add(n.sit);
+      _sitAway.remove(n.sit);
+      final w = _sits[n.sit];
+      if (w == null) {
+        final last = _keyLast[n.key];
+        _sits[n.sit] = _SitWatch(now, n.rank)..looked = open;
+        if (last != null && last.$1 != n.sit) {
+          _logNeed('escalated', n, {'from_sit': last.$1});
+        } else {
+          _logNeed('shown', n, const {});
+        }
+      } else {
+        if (n.rank > w.rank) _logNeed('escalated', n, {'from_level': LoadLevel.values[w.rank].name});
+        w.rank = n.rank;
+        if (open) w.looked = true;
+      }
+      _keyLast[n.key] = (n.sit, n.rank);
+    }
+    for (final sit in {..._sits.keys, ...needsQuiet.ignoredSits}) {
+      if (present.contains(sit)) continue;
+      if (!_sitTrusted(sit)) {
+        _sitAway.remove(sit);
+        continue;
+      }
+      final since = _sitAway.putIfAbsent(sit, () => now);
+      if (now.difference(since) < needSitEndAfter) continue;
+      _sitAway.remove(sit);
+      final w = _sits.remove(sit);
+      if (w != null) {
+        needsLog.add('gone', {
+          'surface': _surface,
+          'sit': sit,
+          'kind': sit.split('\n').first,
+          'age_ms': now.difference(w.first).inMilliseconds,
+          'looked': w.looked,
+          'acted': w.acted,
+        });
+      }
+      ended.add(sit);
+    }
+    final gc = now.difference(_startedAt) >= const Duration(minutes: 5) &&
+        (_quietGcAt == null || now.difference(_quietGcAt!) >= const Duration(hours: 1));
+    if (gc) _quietGcAt = now;
+    if (ended.isEmpty && !gc) return;
+    // Often asked in the middle of a build: the document tells its listeners, so it changes after.
+    scheduleMicrotask(() {
+      if (_disposed) return;
+      for (final sit in ended) {
+        needsQuiet.clear(sit);
+      }
+      if (gc) needsQuiet.gc(present);
+    });
+  }
+
+  /// 需要你 opened or closed since the last look: the 提醒日志's `open` / `close`.
+  bool _needsWasOpen = false;
+
+  void _watchNeedsCorner() {
+    final open = corner == Corner.needs;
+    if (open == _needsWasOpen) return;
+    _needsWasOpen = open;
+    final split = _splitNeeds();
+    needsLog.add(open ? 'open' : 'close', {
+      'surface': _surface,
+      'scope': _scopeWord,
+      'keys': [for (final n in split.active) n.sit],
+      'quiet_n': split.quiet.length,
+    });
+    if (open) {
+      for (final n in split.active) {
+        _sits[n.sit]?.looked = true;
+      }
+    }
+  }
+
+  /// 「记下提醒和我的处理」: saved.
+  void setNeedsLog(bool v) {
+    prefs.needsLog = v;
     _save();
-  }
-
-  /// [snoozeLoad] for a resource row, at the level it shows now.
-  void snoozeNeed(NeedItem n) {
-    if (n.kind == NeedKind.aiUsage) return snoozeLoad('ai', n.title!, n.level);
-    final item = n.title!;
-    final w = deviceLoads[n.device]?.warnings.where((w) => w.item == item).firstOrNull;
-    snoozeLoad(n.device!, item, w?.level ?? LoadLevel.danger);
   }
 
   /// The text terminals whose directory is on [device]'s disk [mount] (「看在这块盘上的终端」): id and shown name.
@@ -1320,7 +1549,6 @@ class MainState extends ChangeNotifier {
     int headroom(String id) => loads[id]?.headroom ?? -1;
     for (final n in aiQuotaNeeds(devices, _now())) {
       final level = n.level == AiLevel.danger ? LoadLevel.danger : LoadLevel.warn;
-      if (loadSnoozed('ai', n.key, level)) continue;
       final others = [for (final r in rooms) if (r.account != n.account) r]
         ..sort((a, b) => headroom(b.device) != headroom(a.device)
             ? headroom(b.device).compareTo(headroom(a.device))
@@ -1400,10 +1628,22 @@ class MainState extends ChangeNotifier {
       // A gap longer than the stale line is a fresh start, even if no look fell inside it.
       if (last == null || at.difference(last.at) > loadStaleAfter) continue;
       for (final w in l.warnings) {
-        if (w.level.index <= (last.levels[w.item] ?? LoadLevel.normal).index || loadSnoozed(id, w.item, w.level)) {
+        final key = 'load\n$id\n${w.item}';
+        if (w.level.index <= (last.levels[w.item] ?? LoadLevel.normal).index || _quietAt(key, key, w.level.index)) {
           continue;
         }
         hint = '${loadDeviceName(id)} ${w.text}';
+        needsLog.add('toast', {
+          'surface': _surface,
+          'key': key,
+          'sit': key,
+          'kind': NeedKind.resource.name,
+          'device': id,
+          'title': w.item,
+          'level': w.level.name,
+          'text': hint,
+          'scope': _scopeWord,
+        });
       }
     }
     _planLoadStale(loads.values);
@@ -1470,6 +1710,7 @@ class MainState extends ChangeNotifier {
     // The 需要你 button is gone in a scope with nothing waiting (a switch, or the last need there resolving): its
     // popover must not stay open behind it.
     if (corner == Corner.needs && scope.filters && scopedNeeds.isEmpty) corner = null;
+    _watchNeedsCorner();
     _showDetachedInScope();
     _trackAttention();
     // Focus never stays on a session that is no longer current (mid-move, the old one is on the stage).
@@ -2206,12 +2447,29 @@ class MainState extends ChangeNotifier {
       final host = row?['host'] ?? n['host'];
       final title = termDisplayName(nm, host is String ? host : null);
       yield NeedItem(NeedKind.terminal, session, '$title @ ${deviceName(id)}：${termAskWord(ps)}', seq is num ? seq.toInt() : 0,
-          device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: offlineWord(id, session));
+          device: id, title: title, at: since is num ? since.toInt() : 0, greyWord: offlineWord(id, session),
+          sit: 'term\n$id\n$session\n${seq is num ? seq.toInt() : 0}');
     }
   }
 
-  /// Everything waiting for the person, newest first. Handled things leave on their own.
-  List<NeedItem> get needs {
+  /// Everything waiting for the person, newest first, but what 忽略 or 这类以后不提醒 put in 「已忽略」 ([quietNeeds]).
+  /// Handled things leave on their own.
+  List<NeedItem> get needs => _splitNeeds().active;
+
+  /// 「已忽略」: what is waiting but was ignored, or is of a kind the person said not to be told about.
+  List<NeedItem> get quietNeeds => _splitNeeds().quiet;
+
+  ({List<NeedItem> active, List<NeedItem> quiet}) _splitNeeds() {
+    final all = _allNeeds();
+    _watchNeeds(all);
+    final active = <NeedItem>[], quiet = <NeedItem>[];
+    for (final n in all) {
+      (_isQuiet(n) ? quiet : active).add(n);
+    }
+    return (active: active, quiet: quiet);
+  }
+
+  List<NeedItem> _allNeeds() {
     final seen = <String>{};
     final out = <NeedItem>[
       for (final r in _records.values)
@@ -2233,7 +2491,7 @@ class MainState extends ChangeNotifier {
               final title = termDisplayName(r.shown, r.host);
               return NeedItem(NeedKind.terminal, r.id, '$title @ ${deviceName(e.key)}：${termAskWord(r.ps!)}',
                   _termNeedSeq.putIfAbsent(key, () => ++_seq),
-                  device: e.key, title: title, at: _serviceSince(e.key, r.id) ?? _firstSeen(key));
+                  device: e.key, title: title, at: _serviceSince(e.key, r.id) ?? _firstSeen(key), sit: 'term\n$key');
             }(),
       // An app whose screen shows a sure block waits for the person; a guess (or out-of-date rules) does not.
       for (final r in _records.values)
@@ -2245,16 +2503,16 @@ class MainState extends ChangeNotifier {
                 '${r.appName} @ ${deviceName(r.id)}：${termAskWord(remote[r.sid]!.inferredPs!)}',
                 _termNeedSeq.putIfAbsent(key, () => ++_seq), at: _firstSeen(key));
           }(),
-      // A load warning on an online device (device-load §8), unless snoozed; a rise comes first again.
+      // A load warning on an online device (device-load §8); a rise comes first again.
       for (final MapEntry(key: id, value: l) in deviceLoads.entries)
         for (final w in l.warnings)
-          if (w.level != LoadLevel.normal && !loadSnoozed(id, w.item, w.level))
+          if (w.level != LoadLevel.normal)
             () {
               final key = 'load\n$id\n${w.item}\n${w.level.name}';
               seen.add(key);
               return NeedItem(NeedKind.resource, '$id\n${w.item}', '${loadDeviceName(id)} ${w.text}',
                   _termNeedSeq.putIfAbsent(key, () => ++_seq),
-                  device: id, title: w.item, at: _firstSeen(key));
+                  device: id, title: w.item, at: _firstSeen(key), level: w.level);
             }(),
     ];
     // This machine's components.json is unreadable: one row, until it is saved again (components spec §6).
@@ -7151,7 +7409,7 @@ class MainState extends ChangeNotifier {
     profiles.onCommit = appsDoc.saved;
     panesDoc = PanesSyncDoc(() => _layout, onAdopt: _onPanesAdopt);
     _layout.onPanesChanged = panesDoc.saved;
-    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc], log: syncLog, clock: _now);
+    docSync = DocSync(localDir: data.localDir, docs: [panesDoc, workspaceDoc, appsDoc, needsQuiet], log: syncLog, clock: _now);
     rulesSync = RulesSync(
         dir: () => data.stateRulesDir, localDir: data.localDir, device: () => data.deviceId(), onApplied: _reloadStateRules, log: syncLog);
     pinsSync = PinsSync(dir: () => data.clipboardDir, localDir: data.localDir, onFiles: _onPinFiles, log: syncLog);

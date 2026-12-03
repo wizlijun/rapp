@@ -1361,12 +1361,12 @@ macOS、Linux、Duo、iPad 各一遍。
 
 ## 设备负载（规格 `docs/superpowers/specs/2026-11-26-rapp-device-load-design.md`，计划 `docs/superpowers/plans/2026-11-26-rapp-device-load.md`，分支 `feat/device-load`）
 
-- [x] 服务采样 CPU / GPU / 内存 / 磁盘 / 温度 / 电池，算余力和警告；hub 每台在线设备一条 `watch_load`；`rapp load` / `rapp load pick`；总览设备列的余力行和明细；资源警告进「需要你」，带建议动作和「1小时内不再提醒」。
+- [x] 服务采样 CPU / GPU / 内存 / 磁盘 / 温度 / 电池，算余力和警告；hub 每台在线设备一条 `watch_load`；`rapp load` / `rapp load pick`；总览设备列的余力行和明细；资源警告进「需要你」，带建议动作和「1小时内不再提醒」（2026-12-03 起改为 ✕ 忽略，见下面「需要你」的忽略）。
 - 实机检查：
   - [ ] 1. 本机列显示余力
   - [ ] 2. 另一台 Mac 和 Linux 机器的列显示余力
   - [ ] 3. 把一块盘写到剩不到 10% 且不到 20 GB：余力行变橙，「需要你」里有这一行
-  - [ ] 4. 点「1小时内不再提醒」：这一行不见了
+  - [ ] 4. ~~点「1小时内不再提醒」~~ 点 ✕：这一行进了「已忽略」
   - [ ] 5. 点「到 <设备> 上新建终端」：终端开在那台设备上
   - [ ] 6. `rapp load`、`rapp load pick --json` 能用
   - [ ] 7. 活动监视器里服务 CPU 一直低于 0.5%，开 1 小时后内存（RSS）涨不到 5 MB
@@ -2826,6 +2826,12 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 对齐 `0.15.123`（总览折叠设备停靠最左侧一列带飞入动画并去掉工牌挂绳孔、总览项目块新增 `自由区` 卡片、`_WallState._move` `AnimationController` 释放崩溃修复、以及 `rapp-relay` 安全审计加固）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`cargo test --locked -p rapp-relay` 全部用例（53 项单测 + 全部集成套件含 `tests/tcp.rs` 12/12 全过）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,452 项测试（`+5452 ~7` 零失败一次通过）。
 - [x] `v0.15.123`（源码 `81ff9869`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.123` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015123-parity.md`。
 
+## Linux 0.15.124 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.124`（`f917f35d` / `b6795c85`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.124](https://github.com/wizlijun/rapp/releases/tag/v0.15.124) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.124`（`cf377630` 打开串流前自动还原 Linux X11/Hyprland 与 macOS 隐藏/最小化窗口、修复 `application has no visible windows` 并保持 quiet 探测不打扰原窗口，以及 `3851c00c` 折叠设备工牌去掉系统图标外圈）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、Linux 真机 `cargo test --locked -p rapp-host-linux` 全部 53 项单测（含 3 项新增 `restore_target` 用例）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,452 项测试（`+5452 ~7` 零失败一次通过）。
+- [x] `v0.15.124`（源码 `164cc8cb`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.124` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015124-parity.md`。
+
 ## 打开串流前先还原隐藏 / 最小化的窗口（fix/restore-hidden-windows，2026-12-03）
 起因：Linux 上打开一个窗口全被最小化的 app，报 `rapp-host exited: application has no visible windows`；Windows、macOS 同一个根因（列窗口时把最小化 / 隐藏的跳过了，打开前也不还原）。现在正常打开（不是「看一眼」的探测）时先还原，再串流；运行中按键时窗口全没了，也先还原。
 - [x] macOS + Linux 已合进 main（cf377630）。Mac 上：`swift build`；host-linux 交叉 `cargo check` / clippy `-D warnings`（x86_64-unknown-linux-musl）；Hyprland `restore_target` 的单测在临时 crate 里跑过（host-linux 的测试这台 Mac 链接不了）。
@@ -2835,3 +2841,19 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - [ ] Linux X11：窗口全最小化、或在别的虚拟桌面，打开后窗口回来并开始串流
   - [ ] Hyprland（Omarchy）：窗口在 scratchpad（special workspace）或别的工作区，打开后被拉到眼前
   - [ ] Windows：窗口全最小化的 app 打开后被还原；缩到托盘的 app（比如微信）2 秒后被再启动一次、主窗口出来；运行中全最小化后按键先还原
+- 定了：缩到托盘的 app 2 秒后再启动一次 exe 保留（和 macOS 的“重新打开”一致；不是单实例的 app 会多开一个窗口，可以接受）。
+- [ ] **main 上已有的失败，和这次无关**：`cargo test -p rapp-svc-windows --lib` 的 `install::tests::cleanup_user_mode_leftovers_works_even_after_run_value_already_removed` 在 b6795c85 上稳定失败（`svc-windows/src/install.rs:1194`，`USER_ENV_KEY` 的 `Path` 没被清掉）；用的是假系统，不看环境。最近改过这个文件的是 83f194bc。归 Windows session 修，修完要过 Windows 门禁。
+
+## 「需要你」的忽略、提醒日志、界面减量（规格 `docs/superpowers/specs/2026-12-03-rapp-needs-ignore-design.md`，分支 `feat/needs-ignore`）
+
+- [x] 每行一句话、最多一个按钮、✕；✕ 忽略到出现新状况；「已忽略 N」里「这类以后不提醒」和「恢复」；去掉「1小时内不再提醒」。
+- [x] 忽略记录存 `devices/<id>/needs-quiet.json`，连着中心服务就同步（`needs-quiet` 文档）。
+- [x] 提醒日志 `devices/<id>/needs-log/YYYY-MM-DD.jsonl`，全局设置「记下提醒和我的处理」，默认开。
+- [ ] **2027-03-03 前后：回顾提醒日志**，定保留策略、要不要同步到中心服务、怎么让助理据此降权（用户 2026-12-03：「一直保留着，等 3 个月后再决策」）。
+- 实机检查：
+  - [ ] 1. 负载告警点 ✕：计数减一，「已忽略 1」出现；重启 app 后仍在「已忽略」里
+  - [ ] 2. 同一台设备负载恢复正常一分钟后再告警：重新出现
+  - [ ] 3. 终端里的程序问了新问题：被忽略的那一行重新出现
+  - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来
+  - [ ] 5. 手机首页资源卡「知道了」后重开 app 仍不出现
+  - [ ] 6. 数据目录 `devices/<本机id>/needs-log/` 里有当天的 jsonl，打开、点按钮、忽略都有记录
