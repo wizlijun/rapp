@@ -322,6 +322,23 @@ fn state_at(r: &Value, now: u64) -> String {
     out
 }
 
+/// After `rapp center on`: the centers other devices already run, as a warning; None when this is the only one.
+pub fn other_centers(r: &Value) -> Option<String> {
+    let others: Vec<String> = r["sinks"]
+        .as_array()?
+        .iter()
+        .filter(|s| s["local"] != true)
+        .map(|s| plain(s["id"].as_str().unwrap_or("")))
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "注意：{} 上已经开着中心服务。开了不止一个，各设备可能连到不同的那个，设置和同步会对不上；一般只开一个，关掉这台用 rapp center off",
+        others.join("、")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,6 +553,17 @@ mod tests {
              mini  987654321  不在线\n\
              书房  111111111  （没有分享）\n"
         );
+    }
+
+    #[test]
+    fn other_centers_warns_only_of_other_devices() {
+        let two = json!({"sinks": [{"id": "123456789", "port": 8102, "local": false}, {"id": "me", "port": 8102, "local": true}]});
+        assert_eq!(
+            other_centers(&two).as_deref(),
+            Some("注意：123456789 上已经开着中心服务。开了不止一个，各设备可能连到不同的那个，设置和同步会对不上；一般只开一个，关掉这台用 rapp center off")
+        );
+        assert_eq!(other_centers(&json!({"sinks": [{"id": "me", "port": 8102, "local": true}]})), None);
+        assert_eq!(other_centers(&json!({})), None);
     }
 
     #[test]

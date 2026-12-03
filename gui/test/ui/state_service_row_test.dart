@@ -112,6 +112,40 @@ void main() {
     expect(switchOn(tester), isTrue);
   });
 
+  testWidgets('turning on while another device runs one asks first; 取消 leaves it off', (tester) async {
+    final api = FakeSwitch()
+      ..onHost = (() async => '222222222')
+      ..onState = (to, on) async => {'ok': true, 'on': on ?? false, 'running': on == true, if (on == true) 'port': 8102};
+    await tester.pumpWidget(row(api, localId: '999999999'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('已经有中心服务了'), findsOneWidget);
+    expect(find.textContaining('dev-222222222 上已经开着中心服务'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('center-second-cancel')));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['state 111111111 null'], reason: 'nothing turned on');
+    expect(switchOn(tester), isFalse);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('center-second-ok')));
+    await tester.pumpAndSettle();
+    expect(api.calls, ['state 111111111 null', 'state 111111111 true']);
+    expect(switchOn(tester), isTrue);
+  });
+
+  testWidgets('no other center, or it is this very device: no question', (tester) async {
+    final api = FakeSwitch()
+      ..onHost = (() async => '111111111')
+      ..onState = (to, on) async => {'ok': true, 'on': on ?? false};
+    await tester.pumpWidget(row(api, localId: '999999999'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('已经有中心服务了'), findsNothing);
+    expect(api.calls.last, 'state 111111111 true');
+  });
+
   testWidgets('names where the other one is', (tester) async {
     final api = FakeSwitch()..onHost = () async => '222222222';
     await tester.pumpWidget(row(api, localId: '999999999'));
@@ -254,6 +288,8 @@ void main() {
     expect(find.text('已经有一个在 dev-222222222 上'), findsOneWidget);
     expect(tester.getSize(find.byType(Switch)).height, lessThanOrEqualTo(48));
     await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('center-second-ok')));
     await tester.pumpAndSettle();
     expect(api.calls, ['state null null', 'state null true']);
     expect(switchOn(tester), isTrue);

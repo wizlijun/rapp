@@ -1,7 +1,7 @@
 // The top bar's 全景 button once there is a project, ahead of the session list: the 全景 icon and the scope's name (a
-// project or 自由区; 全部 has none), raised while 全景 shows. Its menu goes to a scope's 全景: ↩ the previous project
-// (no keys: ⌃⌘← / ⌃⌘→ step through the rows instead, shown on the two rows they go to), 自由区 at the top of the projects
-// (pinned first), then 全部; the current scope's row opens 全景, or in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
+// project or 自由区; 全部 has none), raised while 全景 shows. Its menu goes to a scope's 全景, with no dividers: 全部 first,
+// ↩ the previous project (no keys: ⌃⌘← / ⌃⌘→ step through the rows instead, shown on the two rows they go to), then
+// 自由区 at the top of the projects (pinned first); the current scope's row opens 全景, or in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
 // row of where it waits. With no project the bar has the plain 全景 button instead.
 import 'dart:math' as math;
 
@@ -144,22 +144,20 @@ class ProjectMenu extends StatelessWidget {
                 if (outside) ...[const SizedBox(width: 6), dot('project-menu-dot')],
               ],
             ]),
+            // 全部 first, easy to hit; no dividers between the rows.
             items: [
-              if (back != null) ...[
+              row('project-row-all', allValue, const Scope.all(), allIcon, MainState.allLabel),
+              if (back != null)
                 RappMenuItem<String>(
                   key: const Key('project-row-back'),
                   value: backValue,
                   label: '↩ ${back.name}',
                 ),
-                const RappMenuItem<String>.divider(),
-              ],
               row('project-row-free-zone', freeZoneValue, const Scope.freeZone(), freeZoneIcon, MainState.freeZoneLabel,
                   dotKey: !state.freeZone && freeWaiting ? 'project-dot-free-zone' : null),
               for (final p in orderedProjects(state.projects))
                 row('project-row-${p.id}', p.id, Scope.project(p.id), projectIcon, p.name,
                     dotKey: p.id != state.currentProject && waiting.contains(p.id) ? 'project-dot-${p.id}' : null),
-              const RappMenuItem<String>.divider(),
-              row('project-row-all', allValue, const Scope.all(), allIcon, MainState.allLabel),
             ],
             onSelected: (pick) {
               // The current scope: its 全景, or from 全景 back to the window.

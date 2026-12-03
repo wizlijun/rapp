@@ -7307,10 +7307,10 @@ class MainState extends ChangeNotifier {
     if (id != null) switchProject(id);
   }
 
-  /// The scopes in the project menu's order: 自由区, the projects (pinned first), 全部. Empty with no project.
+  /// The scopes in the project menu's order: 全部, 自由区, the projects (pinned first). Empty with no project.
   List<Scope> get scopeOrder => projects.isEmpty
       ? const []
-      : [const Scope.freeZone(), for (final p in orderedProjects(projects)) Scope.project(p.id), const Scope.all()];
+      : [const Scope.all(), const Scope.freeZone(), for (final p in orderedProjects(projects)) Scope.project(p.id)];
 
   /// The scope [delta] steps from the current one in [scopeOrder], wrapping; null with no project.
   Scope? scopeAt(int delta) {
