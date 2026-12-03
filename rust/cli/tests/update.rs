@@ -293,6 +293,19 @@ async fn needs_reinstall_exits_7() {
 }
 
 #[tokio::test]
+async fn by_installer_exits_7() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = Fake::new(dir.path(), with(ready(), json!({"by_installer": true}))).await;
+    for args in ["update --json", "update rollback --json"] {
+        let r = rapp(dir.path(), args).await;
+        assert_eq!(r.code, 7, "{args}");
+        assert_eq!((&r.json()["error"], &r.json()["message"]), (&json!("not_owner"), &json!("由安装 rApp 的账户升级")));
+    }
+    assert!(f.sent("update_check").is_empty(), "nothing is asked of a service that cannot install");
+    assert!(f.sent("update_rollback").is_empty());
+}
+
+#[tokio::test]
 async fn not_launchd_exits_7() {
     let dir = tempfile::tempdir().unwrap();
     let _f = Fake::new(dir.path(), with(ready(), json!({"launchd": false}))).await;

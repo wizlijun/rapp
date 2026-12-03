@@ -25,6 +25,7 @@ class UpdateInfo {
     this.needsReinstall = false,
     this.reinstallPage,
     this.quitGui = false,
+    this.byInstaller = false,
   });
 
   /// The running bundle version ('' when the service could not read it).
@@ -46,6 +47,10 @@ class UpdateInfo {
 
   /// The service is about to install or roll back and asks every GUI to quit, without asking.
   final bool quitGui;
+
+  /// macOS: the app belongs to the account that installed it, which upgrades it; this one never
+  /// does (multi-account §6.2). Only a macOS service sends it.
+  final bool byInstaller;
 
   /// Null unless [j] is a map (an older service sends no `update`).
   static UpdateInfo? fromJson(Object? j) {
@@ -69,6 +74,7 @@ class UpdateInfo {
       needsReinstall: j['needs_reinstall'] == true,
       reinstallPage: s('reinstall_page'),
       quitGui: j['quit_gui'] == true,
+      byInstaller: j['by_installer'] == true,
     );
   }
 }
@@ -90,6 +96,7 @@ enum UpdateAction { check, apply, applyAnyway, dismiss, openPage, reinstall }
     case 'installing':
       return (line: '正在安装 $v', actions: const []);
   }
+  if (u.byInstaller) return (line: '$cur · 由安装 rApp 的账户升级', actions: const []);
   // Running the pkg again also brings whatever is waiting or failed, so it is said before them.
   if (u.needsReinstall) {
     return (line: '这一版要重新运行一次安装包，才能在终端里用 rapp 命令', actions: const [UpdateAction.reinstall]);
@@ -131,4 +138,5 @@ bool isNewerVersion(String? a, String b) {
 bool updateBadge(UpdateInfo? u) =>
     u != null &&
     u.state != 'off' &&
+    !u.byInstaller &&
     (u.needsReinstall || !u.dismissed && const {'downloading', 'ready', 'installing'}.contains(u.state));

@@ -396,6 +396,62 @@ async fn not_in_bundle_is_off() {
     assert!(runner.calls().is_empty(), "{:?}", runner.calls());
 }
 
+/// Takes write access away from a directory; gives it back when dropped, so the temp dir can go.
+#[cfg(target_os = "macos")]
+struct ReadOnly(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl ReadOnly {
+    fn new(dir: &Path) -> ReadOnly {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        ReadOnly(dir.to_path_buf())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[tokio::test]
+async fn an_app_this_account_can_replace_says_nothing_of_its_installer() {
+    let mut e = Env::new(Knobs { cfg: json!({"check_updates": false}), ..Default::default() });
+    e.start().await;
+    let u = e.update().await;
+    assert!(u.get("by_installer").is_none(), "{u}");
+}
+
+/// Multi-account §6.2: an app this account cannot write into (another account installed it) is
+/// never checked, downloaded or installed here; every asking command says so.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn an_app_owned_by_another_account_is_left_to_it() {
+    let mut e = Env::new(Knobs::default());
+    let _ro = ReadOnly::new(e.bundle.parent().unwrap());
+    e.start().await;
+    let u = e.update().await;
+    assert_eq!((&u["by_installer"], &u["state"]), (&json!(true), &json!("idle")), "{u}");
+    for cmd in [
+        json!({"cmd":"update_check","wait":true}),
+        json!({"cmd":"update_check"}),
+        json!({"cmd":"update_apply","by":"cli"}),
+        json!({"cmd":"update_rollback","by":"cli"}),
+    ] {
+        let r = e.call(cmd.clone()).await;
+        assert_eq!((&r["ok"], &r["code"]), (&json!(false), &json!("not_owner")), "{cmd}: {r}");
+        assert_eq!(r["error"], "由安装 rApp 的账户升级", "{r}");
+    }
+    // first_check and tick are 50 ms: a few rounds of the timer.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(e.calls_of(&rapp_update::runner::curl()).is_empty(), "never checks: {:?}", e.runner.calls());
+    let u = e.update().await;
+    assert_eq!((&u["state"], &u["latest"]), (&json!("idle"), &Value::Null), "{u}");
+}
+
 #[tokio::test]
 async fn reinstall_follows_the_level_file() {
     let mut e = Env::new(Knobs::default());

@@ -32,6 +32,8 @@ const NOTHING_TO_INSTALL: &str = "没有可装的新版本";
 const NO_PREVIOUS: &str = "没有上一版";
 const BUSY: &str = "正在忙，请稍后再试";
 const TAKE_OVER_FAILED: &str = "新版本没能启动，已回到上一版";
+/// Multi-account §6.2: this account cannot write the app another account installed.
+const BY_INSTALLER: &str = "由安装 rApp 的账户升级";
 /// The reply to a B that opens a session while the new version goes in.
 pub const UPGRADING: &str = "远端正在升级，请稍后再连";
 /// How often a manual install looks again for nobody using rApp (K20).
@@ -69,6 +71,9 @@ pub struct UpdState {
     auto_after: Option<Instant>,
     /// Windows: a version whose `take-over` failed and rolled back; skipped by automatic install.
     failed_auto_version: Option<String>,
+    /// macOS user mode: this account cannot replace the app (another account installed it), so
+    /// nothing is checked, downloaded or installed here (multi-account §6.2). Set once at start.
+    by_installer: bool,
 }
 
 impl Default for UpdState {
@@ -93,6 +98,7 @@ impl Default for UpdState {
             auto_wait: None,
             auto_after: None,
             failed_auto_version: None,
+            by_installer: false,
         }
     }
 }
@@ -242,7 +248,7 @@ pub fn status_json(state: &State) -> Value {
         .and_then(|o| o.install_level.as_ref())
         .is_some_and(|f| up::needs_reinstall(std::fs::read_to_string(f).ok().as_deref()));
     let u = state.update.lock().unwrap();
-    json!({
+    let mut v = json!({
         "state": u.state, "current": u.current, "latest": u.latest, "progress": u.progress, "error": u.error,
         "notes": u.notes, "auto_update": auto_update, "check_updates": check_updates,
         "needs_confirm": u.needs_confirm, "needs_admin": u.needs_admin, "page": u.page,
@@ -251,7 +257,35 @@ pub fn status_json(state: &State) -> Value {
         "quit_gui": u.quit_gui, "auto_wait": u.auto_wait,
         "launchd": state.update_opts.as_ref().is_some_and(|o| o.launchd),
         "error_code": u.error.as_deref().map(error_code),
-    })
+    });
+    if u.by_installer {
+        v["by_installer"] = json!(true);
+    }
+    v
+}
+
+/// The app belongs to another account (multi-account §6.2): no update command runs here.
+pub fn by_installer(state: &State) -> bool {
+    state.update.lock().unwrap().by_installer
+}
+
+/// The reply to an update command when [`by_installer`].
+pub fn not_owner() -> Value {
+    code_err("not_owner", BY_INSTALLER)
+}
+
+/// Whether this account may swap `bundle`: the install renames the app inside its folder, so both
+/// must be writable. False for an app another account installed (`postinstall` hands it to the
+/// account at the screen) and for one that is missing.
+#[cfg(target_os = "macos")]
+fn can_replace(bundle: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let writable = |p: &std::path::Path| {
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
+        // SAFETY: `c` is a valid NUL-terminated path for the duration of the call.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    };
+    writable(bundle) && bundle.parent().is_some_and(writable)
 }
 
 /// Reads the running version and signature, then handles a marker left by the service that
@@ -279,7 +313,13 @@ pub async fn on_start(state: &Arc<State>) {
     if own_switcher(&o).is_none() {
         note_signature(state, dr.as_deref());
     }
+    // System mode swaps through `rapp-daemon` (root): only a service swapping its own bundle asks.
+    #[cfg(target_os = "macos")]
+    let by_installer = o.switcher.is_none() && !can_replace(&o.bundle);
+    #[cfg(not(target_os = "macos"))]
+    let by_installer = false;
     modify(state, |u| {
+        u.by_installer = by_installer;
         u.state = if current.is_some() { "idle" } else { "off" };
         u.current = current.clone();
         u.dr_current = dr;
@@ -366,12 +406,16 @@ async fn run(state: &Arc<State>, o: &UpdateOpts) {
         tokio::select! {
             _ = tokio::time::sleep_until(next_check) => {
                 next_check = Instant::now() + o.tick;
-                let scheduled = state.cfg.lock().unwrap().check_updates();
+                let scheduled = state.cfg.lock().unwrap().check_updates() && !by_installer(state);
                 if scheduled {
                     pipeline(state, false).await;
                 }
             }
-            _ = idle.tick() => try_auto(state, o).await,
+            _ = idle.tick() => {
+                if !by_installer(state) {
+                    try_auto(state, o).await;
+                }
+            }
         }
     }
 }
@@ -403,7 +447,7 @@ fn url_ok(url: &str) -> bool {
 pub async fn check_now(state: &Arc<State>) {
     {
         let u = state.update.lock().unwrap();
-        if state.update_opts.is_none() || u.busy || u.state == "off" {
+        if state.update_opts.is_none() || u.busy || u.state == "off" || u.by_installer {
             return;
         }
     }
@@ -1066,6 +1110,9 @@ async fn quit_gui_and_wait(state: &Arc<State>, o: &UpdateOpts, closed: Option<wa
 /// `update_apply` (K20). On ok the GUI quits; the install runs once rApp is closed.
 pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Receiver<()>) -> Value {
     let Some(o) = state.update_opts.clone() else { return code_err("nothing_to_install", NOTHING_TO_INSTALL) };
+    if by_installer(state) {
+        return not_owner();
+    }
     {
         let u = state.update.lock().unwrap();
         if u.state != "ready" {
@@ -1102,6 +1149,9 @@ pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Rec
 /// `update_rollback` (K13): swap with `previous/rapp.backup`, the same way as a manual install.
 pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -> Value {
     let Some(o) = state.update_opts.clone() else { return code_err("no_previous", NO_PREVIOUS) };
+    if by_installer(state) {
+        return not_owner();
+    }
     if !o.launchd {
         return page_err("not_launchd", NOT_LAUNCHD, state.update.lock().unwrap().page.clone());
     }
@@ -1236,6 +1286,25 @@ mod tests {
         for u in ["-K/etc/x", "http://example.com/x", "file:///etc/passwd", "http://127.0.0.1.evil/x", ""] {
             assert!(!url_ok(u), "{u}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn replacing_needs_write_access_to_the_app_and_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Applications");
+        let app = dir.join("rapp.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let mode = |p: &std::path::Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        assert!(can_replace(&app));
+        mode(&app, 0o555);
+        assert!(!can_replace(&app), "the app itself is not ours");
+        mode(&app, 0o755);
+        mode(&dir, 0o555);
+        assert!(!can_replace(&app), "its folder is not ours");
+        mode(&dir, 0o755);
+        assert!(!can_replace(&tmp.path().join("gone.app")), "missing");
     }
 
     #[test]

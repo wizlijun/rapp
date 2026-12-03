@@ -147,6 +147,10 @@ fn preflight(u: &Value, out: Out) {
         }
         out.fail("failed", NOT_BUNDLED, None);
     }
+    // macOS, multi-account §6.2: the app belongs to another account.
+    if u["by_installer"] == true {
+        out.fail("not_owner", "由安装 rApp 的账户升级", None);
+    }
     // Missing (an older service): it was started by launchd as far as we know.
     if u["launchd"] == false {
         out.fail("not_launchd", "rApp 服务不是由 launchd 启动的，不能在线升级，请从页面下载安装包", page_of(u));

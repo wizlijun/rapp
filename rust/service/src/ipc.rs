@@ -83,6 +83,7 @@ async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
                         r["ok"] = json!(true);
                         r
                     }
+                    "update_check" if update::by_installer(state) => update::not_owner(),
                     // `wait`: reply once the check is done (`rapp update check`), not right away.
                     "update_check" if cmd["wait"] == true => {
                         update::check_now(state).await;

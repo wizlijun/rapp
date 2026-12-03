@@ -122,7 +122,7 @@
 
 **`rapp update [--yes] [--timeout 秒] [--json]`**：立即升级。
 
-1. 取 `update_status`。服务不是由 launchd 启动的，或者需要重装 pkg（`needs_reinstall`），就报「要手动处理」并给出页面链接。
+1. 取 `update_status`。服务不是由 launchd 启动的，或者需要重装 pkg（`needs_reinstall`），就报「要手动处理」并给出页面链接。macOS 上应用归别的账户（`by_installer`，多账户设计 §6.2）时报 `not_owner`「由安装 rApp 的账户升级」，什么也不问服务。
 2. 发 `update_check`，然后每 0.5 秒取一次状态，直到它变成 `ready`、`up_to_date` 或 `failed`。
 3. `up_to_date`：报告「已是最新」，退出码 0。`failed`：报告服务给的原因。
 4. `needs_confirm`（签名变了）并且没写 `--yes`：报告「要确认」，退出码 6。`needs_admin`：报告「要手动处理」，给出页面链接。
@@ -161,7 +161,7 @@
 | 4 | 对端不在线（老命令以后用） | `offline` |
 | 5 | 超时 | `timeout` |
 | 6 | 要确认，加 `--yes` 再来 | `needs_confirm` |
-| 7 | 要人手动处理（管理员密码、不是 launchd 启动、要重装 pkg） | `needs_admin`、`not_launchd`、`needs_reinstall` |
+| 7 | 要人手动处理（管理员密码、不是 launchd 启动、要重装 pkg、应用归别的账户） | `needs_admin`、`not_launchd`、`needs_reinstall`、`not_owner` |
 
 老命令在服务没运行时，现在的退出码是 1，改成 3；其余不变。
 

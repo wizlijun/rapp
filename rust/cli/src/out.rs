@@ -12,7 +12,7 @@ pub fn exit_code(error: &str) -> i32 {
         "offline" | "no_device" => 4,
         "timeout" | "unsupported" => 5,
         "needs_confirm" => 6,
-        "needs_admin" | "not_launchd" | "needs_reinstall" => 7,
+        "needs_admin" | "not_launchd" | "needs_reinstall" | "not_owner" => 7,
         _ => 1,
     }
 }
@@ -85,6 +85,7 @@ mod tests {
             ("needs_admin", 7),
             ("not_launchd", 7),
             ("needs_reinstall", 7),
+            ("not_owner", 7),
             ("whatever", 1),
         ] {
             assert_eq!(exit_code(code), n, "{code}");
