@@ -859,11 +859,12 @@ void main() {
     expect(fs.on, isFalse);
   });
 
-  testWidgets('ctrl-cmd brackets step sessions; cmd brackets no longer do', (tester) async {
+  testWidgets('ctrl-cmd brackets go back and forward; cmd brackets no longer do', (tester) async {
     await pump(tester);
     t.emit({'event': 'opened', 'sid': 1, 'id': '111', 'app': 'A', 'path': 'lan'});
     t.emit({'event': 'opened', 'sid': 2, 'id': '111', 'app': 'B', 'path': 'lan'});
     await settle(tester);
+    s.select('111/B');
     s.select('111/A');
     await tester.pump();
     Future<void> press(List<LogicalKeyboardKey> mods, LogicalKeyboardKey k) async {
@@ -880,15 +881,16 @@ void main() {
     final chord = Platform.isMacOS
         ? [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]
         : [LogicalKeyboardKey.controlLeft];
-    await press(chord, LogicalKeyboardKey.bracketRight);
-    expect(s.currentKey, '111/B');
+    // 后退: B was viewed before A. 前进: back to A.
     await press(chord, LogicalKeyboardKey.bracketLeft);
+    expect(s.currentKey, '111/B');
+    await press(chord, LogicalKeyboardKey.bracketRight);
     expect(s.currentKey, '111/A');
     if (Platform.isMacOS) {
       // ⌘[ and ⌘] belong to A now.
-      await press([LogicalKeyboardKey.metaLeft], LogicalKeyboardKey.bracketRight);
-      expect(s.currentKey, '111/A');
       await press([LogicalKeyboardKey.metaLeft], LogicalKeyboardKey.bracketLeft);
+      expect(s.currentKey, '111/A');
+      await press([LogicalKeyboardKey.metaLeft], LogicalKeyboardKey.bracketRight);
       expect(s.currentKey, '111/A');
     }
   });

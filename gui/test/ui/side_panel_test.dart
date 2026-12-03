@@ -724,12 +724,35 @@ void main() {
     expect(find.byKey(const Key('favorite-111/com.apple.Notes')), findsOneWidget);
   });
 
-  testWidgets('step skips favorites', (tester) async {
+  testWidgets('in a project the panel lists its members that are not open: dashed 打开, as the overview', (tester) async {
+    await tester.pumpWidget(wrap(panel()));
+    await open(tester, 1, 'com.apple.Safari');
+    final p = s.createProject('P')!;
+    s.addMember(p.id, const AppRef('111', 'com.apple.Safari', 'Safari'));
+    s.addMember(p.id, const AppRef('111', 'com.apple.Notes', '备忘录'));
+    s.switchProject(p.id);
+    s.togglePanel();
+    await tester.pump();
+    final card = find.byKey(const Key('session-111/com.apple.Notes'));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('备忘录')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('打开')), findsOneWidget);
+    expect(tester.getTopLeft(card).dy, greaterThan(tester.getTopLeft(find.byKey(const Key('session-111/com.apple.Safari'))).dy));
+    // 全部 lists what is open.
+    s.leaveProject();
+    await tester.pump();
+    expect(find.byKey(const Key('session-111/com.apple.Notes')), findsNothing);
+    await tester.pump(MainState.cueFor);
+  });
+
+  testWidgets('后退 never lands on a favourite', (tester) async {
     s.toggleFavorite('111', 'com.apple.Notes', 'Notes');
     s.togglePanel();
     await tester.pumpWidget(wrap(panel()));
     await open(tester, 1, 'com.apple.Safari');
-    s.step(1);
+    s.select('111/com.apple.Safari');
+    expect(s.canGoBack, isFalse);
+    s.goBack();
     expect(s.currentKey, '111/com.apple.Safari');
   });
 

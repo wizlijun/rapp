@@ -120,10 +120,10 @@ class _ComposerPanelState extends State<ComposerPanel> {
                 onToggleFocus: widget.state.composerKey,
                 onShortcut: (key) {
                   switch (key) {
-                    case '[': widget.state.step(-1);
+                    case '[': widget.state.goBack();
                     case 'scope-prev': widget.state.stepScope(-1);
                     case 'scope-next': widget.state.stepScope(1);
-                    case ']': widget.state.step(1);
+                    case ']': widget.state.goForward();
                     case 'o': widget.state.toggleOverview();
                     case 'd': widget.state.toggleDetach();
                     case 'zoom+': widget.state.zoomKey(ZoomKey.bigger);

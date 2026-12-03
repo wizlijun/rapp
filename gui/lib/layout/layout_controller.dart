@@ -74,12 +74,6 @@ class LayoutControl {
     return l == null ? const {} : {for (final c in cellsOf(l.root)) if (c.ref != null) c.ref!.key};
   }
 
-  /// Numbers of the cells that hold a session, in order.
-  List<int> get filled {
-    final l = loaded;
-    return l == null ? const [] : [for (final c in cellsOf(l.root)) if (c.ref != null) c.n];
-  }
-
   /// Makes [n] the focus cell; false when the loaded layout has no such cell.
   bool setFocus(int n) {
     final l = loaded;
@@ -90,17 +84,6 @@ class LayoutControl {
       _saveView();
     }
     return true;
-  }
-
-  /// The cell [delta] steps from the focus cell among the filled ones, wrapping; null when none is filled.
-  int? stepCell(int delta) {
-    final cells = filled;
-    if (cells.isEmpty || delta == 0) return null;
-    final f = focus;
-    final i = cells.indexOf(f);
-    if (i >= 0) return cells[(i + delta) % cells.length];
-    if (delta > 0) return cells.firstWhere((n) => n > f, orElse: () => cells.first);
-    return cells.lastWhere((n) => n < f, orElse: () => cells.last);
   }
 
   /// Loads layout [id]; false when there is none. Focus: the one last used there, else cell 1 (§6.3).

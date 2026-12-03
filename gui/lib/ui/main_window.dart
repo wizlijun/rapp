@@ -383,8 +383,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
         // 写作面板快捷键 (Ctrl+Enter unless changed in 全局设置), on every platform: the writing panel's caret
         // (macOS's runner keeps it from A too).
         const ComposerActivator(): state.composerKey,
-        prefixOf(LogicalKeyboardKey.bracketLeft): () => state.step(-1),
-        prefixOf(LogicalKeyboardKey.bracketRight): () => state.step(1),
+        // 后退 / 前进 through the sessions viewed here.
+        prefixOf(LogicalKeyboardKey.bracketLeft): state.goBack,
+        prefixOf(LogicalKeyboardKey.bracketRight): state.goForward,
         // ⌃⌘O: overview; a held chord toggles once.
         if (mac)
           const SingleActivator(LogicalKeyboardKey.keyO, control: true, meta: true, includeRepeats: false):

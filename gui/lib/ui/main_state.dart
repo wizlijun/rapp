@@ -905,6 +905,90 @@ class MainState extends ChangeNotifier {
   String? currentKey;
   String _hint = '';
 
+  // ---- back / forward (session overhaul step 4, plan 2026-12-04-rapp-session-history) ----
+
+  /// The sessions viewed here, oldest first, each once; [_historyAt] is where back / forward stand. This device's
+  /// own, for this run: not synced, not saved.
+  final List<String> _history = [];
+  int _historyAt = -1;
+
+  /// The sessions viewed here, newest first, each once, whichever way they became current (back / forward too):
+  /// what 最近 lists.
+  final List<String> _recent = [];
+
+  /// Set while back / forward moves: that move is not a new view for the history.
+  bool _historyMoving = false;
+
+  /// How many sessions the history keeps.
+  static const historyMax = 50;
+
+  /// How many sessions the top bar list's 最近 shows.
+  static const recentShown = 5;
+
+  /// [k] became the current session (every way there is ends up in [notifyListeners]): it is the newest view. A new
+  /// view after going back drops what was ahead, as a browser does.
+  void _noteViewed(String? k) {
+    if (k == null) return;
+    _recent
+      ..remove(k)
+      ..insert(0, k);
+    if (_recent.length > historyMax) _recent.removeLast();
+    if (_historyMoving) return;
+    if (_historyAt >= 0 && _history[_historyAt] == k) return;
+    _history.removeRange(_historyAt + 1, _history.length);
+    _history.remove(k);
+    _history.add(k);
+    if (_history.length > historyMax) _history.removeAt(0);
+    _historyAt = _history.length - 1;
+  }
+
+  /// A viewed session back / forward can go to: still open, not the current one.
+  bool _canRevisit(String k) => k != currentKey && entryOfKey(k) != null;
+
+  /// The history index back ([d] = -1) or forward (1) goes to; null when there is none (closed ones are skipped).
+  int? _historyTarget(int d) {
+    for (var i = _historyAt + d; i >= 0 && i < _history.length; i += d) {
+      if (_canRevisit(_history[i])) return i;
+    }
+    return null;
+  }
+
+  bool get canGoBack => _historyTarget(-1) != null;
+  bool get canGoForward => _historyTarget(1) != null;
+
+  /// 后退 (`<`, ⌃⌘[): the session viewed before this one that is still open.
+  void goBack() => _goHistory(-1);
+
+  /// 前进 (`>`, ⌃⌘]): the one viewed after it, once back was used.
+  void goForward() => _goHistory(1);
+
+  /// Goes to the history's next open session in direction [d], as the session list would: in a layout its cell takes
+  /// the focus, or it is peeked at, and the scope stays (a layout mixes projects); else the scope goes where it
+  /// belongs first ([openOutside]: nothing when it is in the scope already).
+  void _goHistory(int d) {
+    final i = _historyTarget(d);
+    if (i == null) return;
+    final k = _history[i];
+    _historyAt = i;
+    _historyMoving = true;
+    try {
+      if (_layout.loaded != null) {
+        select(k);
+      } else {
+        openOutside(k);
+      }
+    } finally {
+      _historyMoving = false;
+    }
+  }
+
+  /// The top bar list's 最近: the sessions viewed last that are still open, newest first, not the current one; at
+  /// most [recentShown].
+  List<String> get recentKeys => [
+        for (final k in _recent)
+          if (_canRevisit(k)) k,
+      ].take(recentShown).toList();
+
   /// The top bar's line about what just happened; '' when there is nothing to say.
   String get hint => _hint;
 
@@ -1715,6 +1799,7 @@ class MainState extends ChangeNotifier {
       if (corner != null && corner != Corner.needs && corner != Corner.hints) corner = null;
       markingInput = null;
       _followCurrentKey();
+      _noteViewed(currentKey);
     }
     _markCurrentSeen();
     _noteLastTerm();
@@ -2595,13 +2680,13 @@ class MainState extends ChangeNotifier {
   }
 
   // ---- sessions ----
-  /// What every session list shows: the open sessions, then the labelled ones that are not open ([standbyEntries]),
-  /// each at the end of its group. Only those in the [scope] (scope spec §4.2); in project P only P's group, so a
+  /// What every session list shows: the open sessions, then the labelled ones that are not open ([standbyEntries])
+  /// and the scope's members that are not ([memberEntries]), each at the end of its group. Only those in the [scope] (scope spec §4.2); in project P only P's group, so a
   /// member P shares is not listed again under its other projects. In 全部 every one, as before.
   List<SessionGroup> get groups {
     final s = scope;
     final p = s.projectId == null ? null : _project(s.projectId!);
-    final inside = s.filters ? [for (final e in listed) if (_sessionInScope(e.key)) e] : listed;
+    final inside = s.filters ? [for (final e in listed) if (_sessionInScope(e.key)) e, ...memberEntries] : listed;
     return standLast(groupSessions(inside, grouping, projects: p == null ? projects : [p], first: currentProject));
   }
 
@@ -2652,11 +2737,11 @@ class MainState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// The open sessions in groups, standby cards left out: where [_nextAfterEnd] looks for the session after one that ended.
+  List<SessionGroup> get _openGroups => groupSessions(_entries, grouping, projects: projects, first: currentProject);
+
   /// The open sessions, then [standbyEntries]: what the overview's columns and the top bar's list show.
   List<SessionEntry> get listed => [..._entries, ...standbyEntries];
-
-  /// The groups [step] walks: open sessions only.
-  List<SessionGroup> get _openGroups => groupSessions(_entries, grouping, projects: projects, first: currentProject);
 
   // ---- labels (spec 2026-11-26-rapp-session-labels-design.md) ----
 
@@ -2819,11 +2904,63 @@ class MainState extends ChangeNotifier {
   List<SessionEntry> get wallEntries {
     final open = listed;
     final away = elsewhereEntries;
+    final members = memberEntries;
     return [
       ...open,
       ...away,
-      ...liveTermEntries(except: {for (final e in open) e.key, for (final e in away) e.key}),
+      ...members,
+      ...liveTermEntries(except: {for (final e in open) e.key, for (final e in away) e.key, for (final e in members) e.key}),
     ];
+  }
+
+  /// The members of the scope's project (自由区: the members kept in 自由区 too) that no other card lists ([listed],
+  /// [elsewhereEntries]): a dashed card each, on its device, in member order (session overhaul step 3). 「打开」 for an
+  /// app or a terminal that runs ([openStandby] opens it by its id); 「已停止」 for a terminal that is gone, whose
+  /// 「启动」 opens a new one that takes its label. A terminal waits for its device's list while the device is on
+  /// line; an offline device's members stand on its column but do not open. None in 全部, none on a device that is no
+  /// longer added, and no 桌面 or 终端 entry: those are the pinned cards.
+  List<SessionEntry> get memberEntries {
+    final h = hub;
+    final s = scope;
+    if (h == null || !s.filters) return const [];
+    final members = s.kind == ScopeKind.project
+        ? _project(s.projectId!)?.members ?? const <Member>[]
+        : [for (final p in projects) ...p.members.where((m) => m.free)];
+    if (members.isEmpty) return const [];
+    final seen = {for (final e in listed) e.key, for (final e in elsewhereEntries) e.key};
+    final out = <SessionEntry>[];
+    for (final m in members) {
+      final id = m.app.device, app = m.app.bundle;
+      if (app == termsEntry || isDesktopApp(app) || !h.hosts.any((x) => x.id == id) || !seen.add(m.key)) continue;
+      final offline = deviceOffline(id);
+      var standby = Standby.open;
+      final known = appName(id, app);
+      var name = known == app && m.app.name.isNotEmpty ? m.app.name : known;
+      if (isTermApp(app)) {
+        final list = h.termLists[id];
+        if (list == null && !offline) continue;
+        final row = list?.terms.where((r) => r.id == app).firstOrNull;
+        if (row != null && !row.dead) {
+          name = termDisplayName(row.shown, row.host);
+        } else if (list != null) {
+          standby = Standby.stopped;
+        }
+      }
+      out.add(SessionEntry(
+        sid: null,
+        id: id,
+        app: app,
+        appName: name,
+        device: deviceName(id),
+        path: '',
+        lamp: Lamp.notOpened,
+        ps: standby == Standby.open ? _termPs(id, app) : null,
+        fg: standby == Standby.open ? termFg(id, app) : null,
+        label: labelFor(id, app),
+        standby: standby,
+      ));
+    }
+    return out;
   }
 
   /// A dashed 「打开」 card for each running text terminal (pty) of each on-line device that is not open here and not
@@ -2950,35 +3087,9 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The keys [step] may stop on: the current project's members, the open sessions in no project
-  /// ([freeZone]), or null (any session).
-  List<String>? get _stepWithin => _scopeKeys([for (final e in _entries) e.key]);
-
   /// The open sessions that belong to no project, in list order.
   List<String> get freeZoneKeys =>
       [for (final e in _entries) if (inScope(const Scope.freeZone(), tagsOfSession(e.key), projects)) e.key];
-
-  /// How many open sessions [step] walks through.
-  int get steppableCount {
-    if (_layout.loaded != null) return _layout.filled.length;
-    final within = _stepWithin;
-    return within == null ? sessionCount : _entries.where((e) => within.contains(e.key)).length;
-  }
-
-  /// In a layout: the filled cells by number, wrapping.
-  void step(int delta) {
-    if (_layout.loaded != null) {
-      final n = _layout.stepCell(delta);
-      if (n == null) return;
-      _focusCell(n);
-      notifyListeners();
-      return;
-    }
-    final k = stepKey(_openGroups, currentKey, delta, within: _stepWithin);
-    if (k == null) return;
-    currentKey = k;
-    notifyListeners();
-  }
 
   /// Device [id]'s name: the center service's first, since a device renamed there is pushed at once; else the name
   /// the hub saved (when it was added, or at its last hello); else the id. Every place that names a device reads it.
@@ -6458,6 +6569,13 @@ class MainState extends ChangeNotifier {
       workspace.favorites.add(AppRef(device, bundle, oneLine(name)));
     }
     _saveWorkspace();
+  }
+
+  /// [idleFavorites] split by the scope, less those a member card already stands for ([memberEntries]): what the
+  /// side panel's and the overview's 常用 list.
+  ({List<AppRef> inside, List<AppRef> outside}) get scopeFavorites {
+    final members = {for (final e in memberEntries) e.key};
+    return splitByScope([for (final f in idleFavorites) if (!members.contains(f.key)) f], (f) => f.key);
   }
 
   /// Favourites with no session (pending or open), in favourite order.
