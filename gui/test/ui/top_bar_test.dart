@@ -1658,6 +1658,29 @@ void main() {
       expect((s.overview, s.freeZone), (true, true));
     });
 
+    testWidgets('a tap on the icon goes straight to the scope\'s 全景 and back; the ▾ opens the menu', (tester) async {
+      await boot(tester);
+      final a = s.createProject('A')!;
+      s.switchProject(a.id);
+      s.toggleOverview(); // in the window
+      await tester.pump();
+      expect(s.overview, isFalse);
+      final icon = find.byKey(const Key('project-menu-overview'));
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect((s.overview, s.currentProject), (true, a.id));
+      expect(find.byKey(Key('project-row-${a.id}')), findsNothing, reason: 'no menu');
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+      expect((s.overview, s.currentProject), (false, a.id));
+      // The right end (the ▾) opens the menu.
+      final r = tester.getRect(find.byKey(const Key('project-menu')));
+      await tester.tapAt(Offset(r.right - 6, r.center.dy));
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('project-row-${a.id}')), findsOneWidget);
+      expect(s.overview, isFalse);
+    });
+
     testWidgets('a dot by the name and on the row of a project waiting outside the scope', (tester) async {
       await boot(tester);
       await open(tester, 1, 't1');
@@ -1682,11 +1705,13 @@ void main() {
 
       final menu = find.byKey(const Key('project-menu'));
       final dot = find.byKey(const Key('project-menu-dot'));
+      // The ▾ end opens the menu (the icon goes to 全景).
+      Future<void> openMenu() => tester.tapAt(Offset(tester.getRect(menu).right - 6, tester.getRect(menu).center.dy));
       s.switchProject(a.id);
       await tester.pump();
       // Nothing waits outside: no dot anywhere.
       expect(dot, findsNothing);
-      await tester.tap(menu);
+      await openMenu();
       await settle();
       expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);
       await tester.tap(find.byKey(Key('project-row-${a.id}')));
@@ -1694,7 +1719,7 @@ void main() {
       block('t2');
       await tester.pump();
       expect(find.descendant(of: menu, matching: dot), findsOneWidget);
-      await tester.tap(menu);
+      await openMenu();
       await settle();
       expect(find.descendant(of: find.byKey(Key('project-row-${b.id}')), matching: find.byKey(Key('project-dot-${b.id}'))),
           findsOneWidget);
@@ -1709,7 +1734,7 @@ void main() {
       s.leaveProject();
       await tester.pump();
       expect(dot, findsNothing);
-      await tester.tap(menu);
+      await openMenu();
       await settle();
       expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);
       await tester.tap(find.byKey(const Key('project-row-all')));
@@ -1719,7 +1744,7 @@ void main() {
       s.switchProject(a.id);
       await tester.pump();
       expect(dot, findsOneWidget);
-      await tester.tap(menu);
+      await openMenu();
       await settle();
       expect(find.byKey(const Key('project-dot-free-zone')), findsOneWidget);
       expect(find.byKey(Key('project-dot-${b.id}')), findsNothing);

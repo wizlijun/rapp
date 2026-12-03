@@ -2,7 +2,8 @@
 // project or 自由区; 全部 has none), raised while 全景 shows. Its menu goes to a scope's 全景, with no dividers: 全部 first,
 // ↩ the previous project (no keys: ⌃⌘← / ⌃⌘→ step through the rows instead, shown on the two rows they go to), then
 // 自由区 at the top of the projects (pinned first); the current scope's row opens 全景, or in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
-// row of where it waits. With no project the bar has the plain 全景 button instead.
+// row of where it waits. A tap on the icon itself goes straight to the scope's 全景 (or back, like the plain 全景
+// button); the name and the ▾ open the menu. With no project the bar has the plain 全景 button instead.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -108,7 +109,14 @@ class ProjectMenu extends StatelessWidget {
     final names = '全景：$label${outside ? '，其他有等你' : ''}';
     // 全部 has no name on the button: the icon and the ▾.
     final bare = compact || !named(state);
-    final icon = Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted);
+    // The icon goes straight to the scope's 全景 (or back from it, as the plain 全景 button does); the rest of the
+    // button, the name and the ▾, opens the menu.
+    final icon = GestureDetector(
+      key: const Key('project-menu-overview'),
+      behavior: HitTestBehavior.opaque,
+      onTap: state.toggleOverview,
+      child: Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted),
+    );
     return Tooltip(
       message: names,
       child: Semantics(
