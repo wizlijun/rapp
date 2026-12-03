@@ -26,6 +26,22 @@ UpdateInfo info(String state,
     );
 
 void main() {
+  test('an app another account installed: who upgrades it, no buttons, no dot', () {
+    final u = UpdateInfo.fromJson({
+      'current': '0.4.1',
+      'state': 'idle',
+      'latest': '0.5.0',
+      'by_installer': true,
+      'needs_reinstall': true,
+    })!;
+    expect(u.byInstaller, isTrue);
+    final v = updateView(u);
+    expect(v.line, '当前 0.4.1 · 由安装 rApp 的账户升级');
+    expect(v.actions, isEmpty);
+    expect(updateBadge(u), isFalse);
+    expect(UpdateInfo.fromJson({'current': '0.4.1', 'state': 'idle'})!.byInstaller, isFalse);
+  });
+
   test('quit_gui is read, false when missing', () {
     expect(UpdateInfo.fromJson({'current': '0.4.1', 'state': 'installing', 'quit_gui': true})!.quitGui, isTrue);
     expect(UpdateInfo.fromJson({'current': '0.4.1', 'state': 'installing'})!.quitGui, isFalse);

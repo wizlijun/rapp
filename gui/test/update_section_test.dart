@@ -127,6 +127,15 @@ void main() {
     expect(find.text('检查更新'), findsNothing);
   });
 
+  testWidgets('by the installer: only the line, no switch, no rollback', (tester) async {
+    await tester.pumpWidget(section(const UpdateInfo(
+        current: '0.4.1', state: 'idle', latest: '0.5.0', canRollback: true, byInstaller: true)));
+    expect(find.text('当前 0.4.1 · 由安装 rApp 的账户升级'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('检查更新'), findsNothing);
+    expect(find.text('回到上一版'), findsNothing);
+  });
+
   testWidgets('notes shown only when ready', (tester) async {
     await tester.pumpWidget(section(ready));
     expect(find.text('修好了剪贴板'), findsOneWidget);

@@ -2,7 +2,8 @@
 //! "nobody is using rApp" test, the install, the restart request, and what the next service
 //! does with the marker. External programs go through `state.runner`, always in `spawn_blocking`.
 //!
-//! "Nobody is using it" (K17) reads `ps -axo pid=,ppid=,comm=`. Checked read-only on this Mac
+//! "Nobody is using it" (K17) reads `ps -axo pid=,ppid=,comm=` (macOS: `ps -x -U <uid> -o …`, this account only,
+//! multi-account design §6.2). Checked read-only on this Mac
 //! (Task 4 Step 0, 2026-11-12): `comm` is the executable's full, untruncated path, e.g.
 //! `/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow`, so K17's match on
 //! the `<bundle>/Contents/` prefix of `comm` is used as written. As a guard against a format
@@ -32,6 +33,8 @@ const NOTHING_TO_INSTALL: &str = "没有可装的新版本";
 const NO_PREVIOUS: &str = "没有上一版";
 const BUSY: &str = "正在忙，请稍后再试";
 const TAKE_OVER_FAILED: &str = "新版本没能启动，已回到上一版";
+/// Multi-account §6.2: this account cannot write the app another account installed.
+const BY_INSTALLER: &str = "由安装 rApp 的账户升级";
 /// The reply to a B that opens a session while the new version goes in.
 pub const UPGRADING: &str = "远端正在升级，请稍后再连";
 /// How often a manual install looks again for nobody using rApp (K20).
@@ -69,6 +72,9 @@ pub struct UpdState {
     auto_after: Option<Instant>,
     /// Windows: a version whose `take-over` failed and rolled back; skipped by automatic install.
     failed_auto_version: Option<String>,
+    /// macOS user mode: this account cannot replace the app (another account installed it), so
+    /// nothing is checked, downloaded or installed here (multi-account §6.2). Set once at start.
+    by_installer: bool,
 }
 
 impl Default for UpdState {
@@ -93,6 +99,7 @@ impl Default for UpdState {
             auto_wait: None,
             auto_after: None,
             failed_auto_version: None,
+            by_installer: false,
         }
     }
 }
@@ -242,7 +249,7 @@ pub fn status_json(state: &State) -> Value {
         .and_then(|o| o.install_level.as_ref())
         .is_some_and(|f| up::needs_reinstall(std::fs::read_to_string(f).ok().as_deref()));
     let u = state.update.lock().unwrap();
-    json!({
+    let mut v = json!({
         "state": u.state, "current": u.current, "latest": u.latest, "progress": u.progress, "error": u.error,
         "notes": u.notes, "auto_update": auto_update, "check_updates": check_updates,
         "needs_confirm": u.needs_confirm, "needs_admin": u.needs_admin, "page": u.page,
@@ -251,7 +258,35 @@ pub fn status_json(state: &State) -> Value {
         "quit_gui": u.quit_gui, "auto_wait": u.auto_wait,
         "launchd": state.update_opts.as_ref().is_some_and(|o| o.launchd),
         "error_code": u.error.as_deref().map(error_code),
-    })
+    });
+    if u.by_installer {
+        v["by_installer"] = json!(true);
+    }
+    v
+}
+
+/// The app belongs to another account (multi-account §6.2): no update command runs here.
+pub fn by_installer(state: &State) -> bool {
+    state.update.lock().unwrap().by_installer
+}
+
+/// The reply to an update command when [`by_installer`].
+pub fn not_owner() -> Value {
+    code_err("not_owner", BY_INSTALLER)
+}
+
+/// Whether this account may swap `bundle`: the install renames the app inside its folder, so both
+/// must be writable. False for an app another account installed (`postinstall` hands it to the
+/// account at the screen) and for one that is missing.
+#[cfg(target_os = "macos")]
+fn can_replace(bundle: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let writable = |p: &std::path::Path| {
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
+        // SAFETY: `c` is a valid NUL-terminated path for the duration of the call.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    };
+    writable(bundle) && bundle.parent().is_some_and(writable)
 }
 
 /// Reads the running version and signature, then handles a marker left by the service that
@@ -279,7 +314,13 @@ pub async fn on_start(state: &Arc<State>) {
     if own_switcher(&o).is_none() {
         note_signature(state, dr.as_deref());
     }
+    // System mode swaps through `rapp-daemon` (root): only a service swapping its own bundle asks.
+    #[cfg(target_os = "macos")]
+    let by_installer = o.switcher.is_none() && !can_replace(&o.bundle);
+    #[cfg(not(target_os = "macos"))]
+    let by_installer = false;
     modify(state, |u| {
+        u.by_installer = by_installer;
         u.state = if current.is_some() { "idle" } else { "off" };
         u.current = current.clone();
         u.dr_current = dr;
@@ -366,12 +407,18 @@ async fn run(state: &Arc<State>, o: &UpdateOpts) {
         tokio::select! {
             _ = tokio::time::sleep_until(next_check) => {
                 next_check = Instant::now() + o.tick;
-                let scheduled = state.cfg.lock().unwrap().check_updates();
+                let scheduled = state.cfg.lock().unwrap().check_updates() && !by_installer(state);
                 if scheduled {
                     pipeline(state, false).await;
                 }
             }
-            _ = idle.tick() => try_auto(state, o).await,
+            _ = idle.tick() => {
+                if !by_installer(state) {
+                    try_auto(state, o).await;
+                }
+                #[cfg(target_os = "macos")]
+                restart_for_disk_version(state, o).await;
+            }
         }
     }
 }
@@ -403,7 +450,7 @@ fn url_ok(url: &str) -> bool {
 pub async fn check_now(state: &Arc<State>) {
     {
         let u = state.update.lock().unwrap();
-        if state.update_opts.is_none() || u.busy || u.state == "off" {
+        if state.update_opts.is_none() || u.busy || u.state == "off" || u.by_installer {
             return;
         }
     }
@@ -682,6 +729,16 @@ async fn procs(state: &State) -> Option<Procs> {
         return tokio::task::spawn_blocking(move || sw.procs(&install)).await.ok().flatten();
     }
     let bundle = o.bundle.display().to_string();
+    // macOS: only this account's processes. Another account may run rApp from the same app at the same
+    // time (multi-account design §6.2); counting its processes would hold this account's install and its
+    // restart into a new version up for as long as that account uses rApp. With one account nothing changes.
+    #[cfg(target_os = "macos")]
+    let args = {
+        // SAFETY: getuid takes no pointers and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        vec!["-x".to_string(), "-U".to_string(), uid.to_string(), "-o".to_string(), "pid=,ppid=,comm=".to_string()]
+    };
+    #[cfg(not(target_os = "macos"))]
     let args = vec!["-axo".to_string(), "pid=,ppid=,comm=".to_string()];
     match blocking(state, move |r| r.run(PS, &args)).await {
         Ok(out) if out.code == 0 => read_procs(&out.stdout, std::process::id(), &bundle),
@@ -700,6 +757,19 @@ async fn procs_in_use(state: &State) -> Option<String> {
 
 /// Why an auto install waits (cli-update §5.1), first reason only; None: nobody uses this machine.
 async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
+    if let Some(why) = in_use(state, o).await {
+        return Some(why);
+    }
+    match procs(state).await {
+        None => Some("查不了进程表".into()),
+        // Quitting the GUI would not free the bundle: asking it would only close it for nothing.
+        Some(p) if p.stray => Some("还有别的 rApp 进程开着".into()),
+        Some(_) => None,
+    }
+}
+
+/// `auto_busy` without the process table: someone used this Mac, here or from far away.
+async fn in_use(state: &State, o: &UpdateOpts) -> Option<String> {
     if !state.activity.quiet_for(o.quiet) {
         return Some("最近有远程操作".into());
     }
@@ -716,16 +786,49 @@ async fn auto_busy(state: &State, o: &UpdateOpts) -> Option<String> {
         }
     };
     match idle {
-        None => return Some("读不到本机空闲时间".into()),
-        Some(d) if d < o.quiet => return Some("最近本机有人操作".into()),
-        Some(_) => {}
-    }
-    match procs(state).await {
-        None => Some("查不了进程表".into()),
-        // Quitting the GUI would not free the bundle: asking it would only close it for nothing.
-        Some(p) if p.stray => Some("还有别的 rApp 进程开着".into()),
+        None => Some("读不到本机空闲时间".into()),
+        Some(d) if d < o.quiet => Some("最近本机有人操作".into()),
         Some(_) => None,
     }
+}
+
+/// The bundle holds another version than the one running; an unreadable one is no change.
+#[cfg(target_os = "macos")]
+fn disk_differs(disk: Option<&str>, running: &str) -> bool {
+    match (disk.and_then(up::canonical_version), up::canonical_version(running)) {
+        (Some(d), Some(r)) => d != r,
+        _ => false,
+    }
+}
+
+/// Multi-account §6.2: the account that installed rApp upgraded the bundle under this service
+/// (or a pkg did). Once nobody has used this Mac for `quiet`, exit for launchd to start the new
+/// version, as after an own install; whether this account can replace the app does not matter.
+/// The process table is not asked: nothing is swapped here, only this service starts again.
+/// System mode (`rapp-daemon`) is left as it is (§7).
+#[cfg(target_os = "macos")]
+async fn restart_for_disk_version(state: &Arc<State>, o: &UpdateOpts) {
+    if o.switcher.is_some() || !o.launchd {
+        return;
+    }
+    let running = {
+        let u = state.update.lock().unwrap();
+        if u.busy {
+            return;
+        }
+        u.current.clone()
+    };
+    let Some(running) = running else { return };
+    let bundle = o.bundle.clone();
+    let disk = blocking(state, move |r| up::bundle_version(r, &bundle)).await;
+    if !disk_differs(disk.as_deref(), &running) || in_use(state, o).await.is_some() {
+        return;
+    }
+    // An install of our own that started meanwhile restarts by itself; none starts after this.
+    let Some(busy) = Busy::begin(state) else { return };
+    busy.keep();
+    state.log.event(Lvl::Info, "restart_for_disk_version", json!({"running": running, "disk": disk}));
+    state.restart.send_replace(true);
 }
 
 /// Every `idle_poll`: a ready version installs itself when allowed and nobody has used this Mac
@@ -1066,6 +1169,9 @@ async fn quit_gui_and_wait(state: &Arc<State>, o: &UpdateOpts, closed: Option<wa
 /// `update_apply` (K20). On ok the GUI quits; the install runs once rApp is closed.
 pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Receiver<()>) -> Value {
     let Some(o) = state.update_opts.clone() else { return code_err("nothing_to_install", NOTHING_TO_INSTALL) };
+    if by_installer(state) {
+        return not_owner();
+    }
     {
         let u = state.update.lock().unwrap();
         if u.state != "ready" {
@@ -1102,6 +1208,9 @@ pub async fn apply(state: &Arc<State>, confirm: bool, by: By, closed: watch::Rec
 /// `update_rollback` (K13): swap with `previous/rapp.backup`, the same way as a manual install.
 pub async fn rollback(state: &Arc<State>, by: By, closed: watch::Receiver<()>) -> Value {
     let Some(o) = state.update_opts.clone() else { return code_err("no_previous", NO_PREVIOUS) };
+    if by_installer(state) {
+        return not_owner();
+    }
     if !o.launchd {
         return page_err("not_launchd", NOT_LAUNCHD, state.update.lock().unwrap().page.clone());
     }
@@ -1236,6 +1345,37 @@ mod tests {
         for u in ["-K/etc/x", "http://example.com/x", "file:///etc/passwd", "http://127.0.0.1.evil/x", ""] {
             assert!(!url_ok(u), "{u}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn replacing_needs_write_access_to_the_app_and_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Applications");
+        let app = dir.join("rapp.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let mode = |p: &std::path::Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        assert!(can_replace(&app));
+        mode(&app, 0o555);
+        assert!(!can_replace(&app), "the app itself is not ours");
+        mode(&app, 0o755);
+        mode(&dir, 0o555);
+        assert!(!can_replace(&app), "its folder is not ours");
+        mode(&dir, 0o755);
+        assert!(!can_replace(&tmp.path().join("gone.app")), "missing");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_different_version_on_disk() {
+        assert!(disk_differs(Some("0.5.0"), "0.4.1"));
+        assert!(disk_differs(Some("0.4.0"), "0.4.1"), "older counts too: the installer rolled back");
+        assert!(!disk_differs(Some("v0.4.1"), "0.4.1"));
+        assert!(!disk_differs(Some("0.4.1"), "0.4.1"));
+        assert!(!disk_differs(None, "0.4.1"), "unreadable is not a change");
+        assert!(!disk_differs(Some("garbage"), "0.4.1"));
+        assert!(!disk_differs(Some("0.5.0"), "garbage"));
     }
 
     #[test]

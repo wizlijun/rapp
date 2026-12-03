@@ -114,7 +114,7 @@ class _UpdateSectionState extends State<UpdateSection> {
               RappButton.secondary(label: _labels[UpdateAction.openPage]!, onPressed: () => widget.onOpenPage(page)),
           ]),
         ),
-      if (u.state != 'off')
+      if (u.state != 'off' && !u.byInstaller)
         Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           // Bounded, so the switch at the row's right end stays near its label.
           ConstrainedBox(
