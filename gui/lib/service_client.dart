@@ -1,4 +1,5 @@
-// Local IPC to rapp-service: TCP 127.0.0.1:22029, token line first (spec §3).
+// Local IPC to rapp-service: TCP 127.0.0.1:22029 (macOS: the port in local/ports.json when it moved), token line
+// first (spec §3, multi-account design §3.3).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -14,7 +15,8 @@ import 'load_model.dart';
 import 'shares.dart';
 import 'update.dart';
 
-const servicePort = 22029;
+/// The local IPC's port unless `ports.json` says another ([ipcPortReader]).
+const defaultIpcPort = 22029;
 
 /// `term_front` errors: no tab of the terminal app holds it / macOS is asking for automation consent.
 const termFrontNotFound = 'not-found';
@@ -236,7 +238,7 @@ class ServiceConnection {
   static Future<ServiceConnection> connect({
     required String token,
     String host = '127.0.0.1',
-    int port = servicePort,
+    int port = defaultIpcPort,
     Duration timeout = const Duration(seconds: 2),
   }) async {
     final s = await Socket.connect(host, port, timeout: timeout);
@@ -368,15 +370,26 @@ class ServiceConnection {
 class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchApi {
   ServiceMonitor({
     required this.readToken,
-    this.port = servicePort,
+    this.port,
+    this.readPort,
     this.retry = const Duration(seconds: 2),
     this.rewatchGap = const Duration(seconds: 5),
   });
 
   /// Reads `ipc.token`; null when the file is missing.
   final Future<String?> Function() readToken;
-  final int port;
+
+  /// A fixed IPC port (tests); null: [readPort], then [defaultIpcPort].
+  final int? port;
+
+  /// Reads where the service's IPC is ([ipcPortReader]); asked again on every connect.
+  final int Function()? readPort;
   final Duration retry;
+
+  int _ipcPort() => port ?? readPort?.call() ?? defaultIpcPort;
+
+  /// The port the current connection was opened on: the watches and remote requests go there too.
+  int? _at;
 
   /// After a `term_watch` ends (text terminals turned off, say), a `changed` event opens it again, at most once per gap.
   final Duration rewatchGap;
@@ -457,8 +470,10 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     try {
       final token = await readToken();
       if (token == null || token.isEmpty) throw ServiceException('no ipc.token');
-      final cmd = await ServiceConnection.connect(token: token, port: port);
-      final sub = await ServiceConnection.connect(token: token, port: port);
+      final at = _ipcPort();
+      final cmd = await ServiceConnection.connect(token: token, port: at);
+      final sub = await ServiceConnection.connect(token: token, port: at);
+      _at = at;
       _cmd = cmd;
       _sub = sub;
       await sub.subscribe();
@@ -502,7 +517,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     _loadOpening = true;
     final ServiceConnection c;
     try {
-      c = await ServiceConnection.connect(token: token, port: port);
+      c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
     } catch (_) {
       return;
     } finally {
@@ -542,7 +557,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     _termsTried = DateTime.now();
     final ServiceConnection c;
     try {
-      c = await ServiceConnection.connect(token: token, port: port);
+      c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
     } catch (_) {
       return;
     } finally {
@@ -581,7 +596,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     _componentsTried = DateTime.now();
     final ServiceConnection c;
     try {
-      c = await ServiceConnection.connect(token: token, port: port);
+      c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
     } catch (_) {
       return;
     } finally {
@@ -634,7 +649,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     _aiUsageOpening = true;
     final ServiceConnection c;
     try {
-      c = await ServiceConnection.connect(token: token, port: port);
+      c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
     } catch (_) {
       return;
     } finally {
@@ -828,6 +843,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
   void _closeAll() {
     final c = _cmd, s = _sub, r = _remote, l = _load, t = _terms, cm = _components, ai = _aiUsage;
     _gen++;
+    _at = null;
     _aiUsage = null;
     aiUsage = null;
     aiUsageOld = false;
@@ -946,7 +962,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       final token = await readToken();
       if (token == null || token.isEmpty) throw ServiceException('service not running');
       try {
-        c = await ServiceConnection.connect(token: token, port: port);
+        c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
       } on SocketException {
         throw ServiceException('service not running');
       }
@@ -1001,6 +1017,19 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     super.dispose();
   }
 }
+
+/// The local IPC's port from `ports.json`, which a macOS service writes (its ports move up while another account's
+/// rApp holds them, multi-account design §3.3); [defaultIpcPort] when there is none or it cannot be read. [localDir] is
+/// asked on every read. A stale file finds nobody there, or a service whose token is not ours: both read as the
+/// service not running. `service.json` is not read: the GUI never did, and a macOS service always writes this file.
+int Function() ipcPortReader(String Function() localDir) => () {
+      try {
+        final v = jsonDecode(File('${localDir()}${Platform.pathSeparator}ports.json').readAsStringSync());
+        final p = v is Map ? v['ipc_port'] : null;
+        if (p is int && p > 0 && p <= 65535) return p;
+      } catch (_) {}
+      return defaultIpcPort;
+    };
 
 /// Token reader; [localDir] is asked on every read, so a moved data root is followed.
 Future<String?> Function() tokenFileReader(String Function() localDir) => () async {

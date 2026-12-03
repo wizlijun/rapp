@@ -13,14 +13,17 @@ fn local_dir() -> PathBuf {
     }
 }
 
+/// `ports.json` (where the service is now: macOS moves it when taken), then `service.json`, then 22029.
 fn ipc_port(local: &std::path::Path) -> u16 {
-    std::fs::read(local.join("service.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|v| v["ipc_port"].as_u64())
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| p != 0)
-        .unwrap_or(22029)
+    let read = |file: &str| {
+        std::fs::read(local.join(file))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["ipc_port"].as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|&p| p != 0)
+    };
+    read("ports.json").or_else(|| read("service.json")).unwrap_or(22029)
 }
 
 fn parse() -> Result<Plan, String> {
