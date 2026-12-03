@@ -436,12 +436,16 @@ void main() {
     expect(find.widgetWithText(PhoneButton, '输入密码'), findsNothing);
   });
 
-  testWidgets('got it on a resource snoozes it', (tester) async {
+  testWidgets('got it on a resource ignores it, and it stays ignored', (tester) async {
     await boot(tester);
     await emit(tester, _load('m1'));
     expect(s.needs.any((n) => n.kind == NeedKind.resource), isTrue);
     await tester.tap(find.text('知道了'));
     await tester.pump();
+    expect(s.needs.any((n) => n.kind == NeedKind.resource), isFalse);
+    expect(s.quietNeeds.single.kind, NeedKind.resource);
+    // Not for an hour: the same warning later is still ignored.
+    await emit(tester, _load('m1'));
     expect(s.needs.any((n) => n.kind == NeedKind.resource), isFalse);
     await emit(tester, {'event': 'load', 'id': 'm1', 'gone': true});
   });

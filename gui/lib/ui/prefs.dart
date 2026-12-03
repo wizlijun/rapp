@@ -27,6 +27,7 @@ class UiPrefs {
     this.startFullscreen = false,
     this.autoSaveTraffic = true,
     this.inputHistory = true,
+    this.needsLog = true,
     this.keyBarMore = false,
     this.quickHiddenTerm = false,
     this.quickHiddenApp = true,
@@ -52,14 +53,12 @@ class UiPrefs {
     Map<String, String>? termOpen,
     Map<String, TidyMode>? voiceTidyMode,
     Map<String, String>? termApp,
-    Map<String, String>? loadSnooze,
     Set<String>? foldedDevices,
   })  : phrases = phrases ?? defaultStripItems,
         foldedDevices = foldedDevices ?? {},
         termOpen = termOpen ?? {},
         voiceTidyMode = voiceTidyMode ?? {},
-        termApp = termApp ?? {},
-        loadSnooze = loadSnooze ?? {};
+        termApp = termApp ?? {};
 
   RappTheme theme;
   bool startFullscreen;
@@ -70,6 +69,9 @@ class UiPrefs {
 
   /// 记下写作面板发出去的话 (`input_history`): the input record is kept. Missing or bad means on.
   bool inputHistory;
+
+  /// 记下提醒和我的处理 (`needs_log`, needs-ignore spec §6): the 提醒日志 is kept. Missing or bad means on.
+  bool needsLog;
 
   /// 按键区 (iOS): the second row is open (`key_bar_more`). Missing or bad means closed.
   bool keyBarMore;
@@ -156,10 +158,6 @@ class UiPrefs {
   /// dropped on load.
   final Map<String, String> termApp;
 
-  /// 1小时内不再提醒 (`load_snooze`, device-load §8): `<device>\n<item>` to `<untilMs> <level>`, this GUI's own and never
-  /// sent to the device. A value that is not a number and `warn` or `danger` is dropped on load.
-  final Map<String, String> loadSnooze;
-
   /// 全景 (`folded_devices`): the remote devices folded to a strip, kept until the user opens them again. 本机 is not
   /// here: it folds by itself while nobody is connected in. Non-string entries are dropped on load.
   final Set<String> foldedDevices;
@@ -206,7 +204,7 @@ class UiPrefs {
       final qt = j['quick_hidden_term'];
       final qa = j['quick_hidden_app'];
       final qh = j['quick_auto_hide'];
-      final ls = j['load_snooze'];
+      final nl = j['needs_log'];
       final fd = j['folded_devices'];
       return UiPrefs(
         theme: RappTheme.values.firstWhere(
@@ -216,6 +214,7 @@ class UiPrefs {
         startFullscreen: fs is bool ? fs : false,
         autoSaveTraffic: save is bool ? save : true,
         inputHistory: ih is bool ? ih : true,
+        needsLog: nl is bool ? nl : true,
         keyBarMore: j['key_bar_more'] == true,
         quickHiddenTerm: qt is bool ? qt : j['key_bar_slim'] == true,
         quickHiddenApp: qa is bool ? qa : true,
@@ -257,12 +256,6 @@ class UiPrefs {
             for (final e in ta.entries)
               if (e.key is String && e.value is String) e.key as String: e.value as String,
         },
-        loadSnooze: {
-          if (ls is Map)
-            for (final e in ls.entries)
-              if (e.key is String && e.value is String && RegExp(r'^\d+ (warn|danger)$').hasMatch(e.value as String))
-                e.key as String: e.value as String,
-        },
         foldedDevices: {if (fd is List) ...fd.whereType<String>()},
       );
     } catch (_) {
@@ -279,6 +272,7 @@ class UiPrefs {
         'start_fullscreen': startFullscreen,
         'auto_save_traffic': autoSaveTraffic,
         'input_history': inputHistory,
+        'needs_log': needsLog,
         'key_bar_more': keyBarMore,
         'quick_hidden_term': quickHiddenTerm,
         'quick_hidden_app': quickHiddenApp,
@@ -304,7 +298,6 @@ class UiPrefs {
         'voice_tidy_mode': {for (final e in voiceTidyMode.entries) e.key: e.value.json},
         'term_open': termOpen,
         'term_app': termApp,
-        'load_snooze': loadSnooze,
         'folded_devices': foldedDevices.toList()..sort(),
       }),
     );

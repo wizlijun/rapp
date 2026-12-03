@@ -130,11 +130,15 @@ class _HomeScreenState extends State<HomeScreen> {
         final need = item.need;
         // A terminal that is not open cannot be opened without the hub.
         if (_offline && need?.kind == NeedKind.terminal && (k == null || !_enter.isOpen(k))) return null;
-        return () => _goLook(item);
+        return () {
+          if (need != null) _s.logNeedAct(need, 'go');
+          _goLook(item);
+        };
       case HomeButton.reconnect:
         if (_offline || item.need == null) return null;
         return () {
           setState(() => _nav.cameFrom = null);
+          _s.logNeedAct(item.need!, 'reconnect');
           _s.reconnect(item.need!.target);
         };
       case HomeButton.gotIt:
@@ -143,11 +147,19 @@ class _HomeScreenState extends State<HomeScreen> {
       case HomeButton.enterPassword:
         final need = item.need;
         if (_offline || need == null) return null;
+        final VoidCallback? enter;
         if (need.kind == NeedKind.session) {
           final rec = _s.recordFor(need.target);
-          return rec == null ? null : enterPasswordFor(context, _s, rec);
+          enter = rec == null ? null : enterPasswordFor(context, _s, rec);
+        } else {
+          enter = enterDevicePassword(context, _s, need.target);
         }
-        return enterDevicePassword(context, _s, need.target);
+        if (enter == null) return null;
+        final VoidCallback go = enter;
+        return () {
+          _s.logNeedAct(need, 'password');
+          go();
+        };
     }
   }
 
