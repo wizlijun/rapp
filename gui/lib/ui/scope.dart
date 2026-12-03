@@ -18,9 +18,35 @@ class Scope {
   int get hashCode => Object.hash(kind, projectId);
 }
 
-/// The ids of the projects whose members include [key], in [projects] order.
-List<String> sessionTags(List<Project> projects, String key) =>
-    [for (final p in projects) if (p.members.any((m) => m.key == key)) p.id];
+/// The tag of a card that is in 自由区 beside its projects (a card in no project is in it without one). Never a
+/// project's id: those are UUIDs. A layout keeps it among its project ids; a session as [Member.free].
+const freeZoneTag = 'free-zone';
+
+/// The ids of the projects whose members include [key], in [projects] order; then [freeZoneTag] when it is in
+/// 自由区 too. A session in no project has no tags.
+List<String> sessionTags(List<Project> projects, String key) {
+  final ids = <String>[];
+  var free = false;
+  for (final p in projects) {
+    for (final m in p.members) {
+      if (m.key != key) continue;
+      ids.add(p.id);
+      free = free || m.free;
+      break;
+    }
+  }
+  if (free) ids.add(freeZoneTag);
+  return ids;
+}
+
+/// Some existing project is among [tags].
+bool hasProject(Iterable<String> tags, List<Project> projects) => tags.any((t) => projects.any((p) => p.id == t));
+
+/// How many places the card's 「#」 counts: its existing projects, and 自由区 when it is there beside them.
+int tagCount(Iterable<String> tags, List<Project> projects) {
+  final n = tags.where((t) => projects.any((p) => p.id == t)).length;
+  return n == 0 ? 0 : n + (tags.contains(freeZoneTag) ? 1 : 0);
+}
 
 /// Tags of a record that remembers its project: [project] alone when set (empty if it is gone), else the session's.
 List<String> recordTags(List<Project> projects, {String? project, required String sessionKey}) {
@@ -39,7 +65,8 @@ List<String> Function(String? project, String sessionKey) recordTagger(List<Proj
           : const [];
 }
 
-/// Only existing projects count: project P needs P in [tags]; free zone needs none of them; all always.
+/// Only existing projects count: project P needs P in [tags]; free zone needs none of them, or [freeZoneTag];
+/// all always.
 bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
   switch (s.kind) {
     case ScopeKind.all:
@@ -47,7 +74,7 @@ bool inScope(Scope s, Iterable<String> tags, List<Project> projects) {
     case ScopeKind.project:
       return tags.contains(s.projectId);
     case ScopeKind.freeZone:
-      return !tags.any((t) => projects.any((p) => p.id == t));
+      return tags.contains(freeZoneTag) || !hasProject(tags, projects);
   }
 }
 

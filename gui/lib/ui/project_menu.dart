@@ -1,7 +1,8 @@
-// The top bar's scope control, ahead of the session list: the button names the scope (a project, 全部 or 自由区),
-// and its menu switches: ↩ the previous project (with its keys), 自由区 at the top of the projects (pinned first), then 全部.
-// In a project or 自由区 a dot says something outside waits: by the name, and on the row of where it waits.
-// It shows once there is a project.
+// The top bar's 全景 button once there is a project, ahead of the session list: the 全景 icon and the scope's name (a
+// project or 自由区; 全部 has none), raised while 全景 shows. Its menu goes to a scope's 全景: ↩ the previous project
+// (with its keys), 自由区 at the top of the projects (pinned first), then 全部; the current scope's row opens 全景, or
+// in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
+// row of where it waits. With no project the bar has the plain 全景 button instead.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -38,8 +39,11 @@ class ProjectMenu extends StatelessWidget {
   static const projectIcon = Icons.workspaces_outlined;
   static const freeZoneIcon = Icons.landscape_outlined;
 
-  /// The button's icon: the working sphere, whatever it is narrowed to.
-  static const buttonIcon = Icons.workspaces_outlined;
+  /// The button's icon: 全景's, whatever it is narrowed to.
+  static const buttonIcon = Icons.grid_view;
+
+  /// The button carries a name: in a project or 自由区, not in 全部.
+  static bool named(MainState state) => state.scope.filters;
 
   /// What the button names: the current project, 自由区, or 全部.
   static String labelOf(MainState state) {
@@ -61,7 +65,8 @@ class ProjectMenu extends StatelessWidget {
       for (final n in state.needs) {
         final tags = state.tagsOfNeed(n);
         if (tags == null) continue;
-        tags.isEmpty ? freeWaiting = true : waiting.addAll(tags);
+        if (inScope(const Scope.freeZone(), tags, state.projects)) freeWaiting = true;
+        waiting.addAll(tags);
         if (!inScope(scope, tags, state.projects)) outside = true;
       }
     }
@@ -80,32 +85,37 @@ class ProjectMenu extends StatelessWidget {
           trailing: dotKey == null ? null : Padding(padding: const EdgeInsets.only(left: 8), child: dot(dotKey)),
         );
     final back = state.projects.where((p) => p.id == state.previousProject).firstOrNull;
-    final names = '项目：$label${outside ? '，其他有等你' : ''}';
+    final names = '全景：$label${outside ? '，其他有等你' : ''}';
+    // 全部 has no name on the button: the icon and the ▾.
+    final bare = compact || !named(state);
     final icon = Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted);
     return Tooltip(
       message: names,
       child: Semantics(
         key: const Key('project-menu'),
         button: true,
+        selected: state.overview,
         label: names,
         excludeSemantics: true,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: compact ? compactWidth : fullWidth),
+          constraints: BoxConstraints(maxWidth: bare ? compactWidth : fullWidth),
           child: RappDropdown<String>(
             current: now,
-            padding: compact ? const EdgeInsets.only(left: 4, right: 2) : null,
+            // Raised while 全景 shows, as the plain 全景 button is.
+            selected: state.overview,
+            padding: bare ? const EdgeInsets.only(left: 4, right: 2) : null,
             // Room for the ↩ row's keys beside a project name.
             menuConstraints: (w) => BoxConstraints(minWidth: math.max(w, 112), maxWidth: math.max(w, 360)),
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               // No room by the name when compact: the dot sits on the icon's corner.
-              if (compact && outside)
+              if (bare && outside)
                 Stack(clipBehavior: Clip.none, children: [
                   icon,
                   Positioned(right: -2, top: -2, child: dot('project-menu-dot')),
                 ])
               else
                 icon,
-              if (!compact) ...[
+              if (!bare) ...[
                 const SizedBox(width: 6),
                 Flexible(child: Text(label, key: const Key('project-menu-label'))),
                 if (outside) ...[const SizedBox(width: 6), dot('project-menu-dot')],
@@ -133,7 +143,8 @@ class ProjectMenu extends StatelessWidget {
               row('project-row-all', allValue, allIcon, MainState.allLabel),
             ],
             onSelected: (pick) {
-              if (pick == now) return;
+              // The current scope: its 全景, or from 全景 back to the window.
+              if (pick == now) return state.toggleOverview();
               if (pick == backValue) return state.backToPreviousProject();
               if (pick == allValue) return state.leaveProject();
               if (pick == freeZoneValue) return state.switchFreeZone();

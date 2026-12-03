@@ -1,5 +1,5 @@
 // The 「#」 at the right end of every card (scope spec §5.1): how many projects the card is tagged with, and a tap opens
-// the tick list of all projects (ticks take at once, the list stays open; 「新项目…」 at its foot). A right-click or a
+// the tick list of all projects and 自由区, each ticked on its own (ticks take at once, the list stays open; 「新项目…」 at its foot). A right-click or a
 // long-press on the card opens the same list with the card's label items under it. While the list is open the card
 // stays where it is in every scope split; when it closes having taken the current project off, the foot of the stage
 // says so with 撤销 ([ScopeToast]).
@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'controls.dart' show RappButton, RappMenuItem;
 import 'main_state.dart';
 import 'projects.dart' show orderedProjects;
-import 'scope.dart' show Scope, inScope;
+import 'scope.dart' show Scope, freeZoneTag, hasProject, inScope;
 import 'tokens.dart';
 import 'workspace_store.dart' show AppRef;
 
@@ -69,12 +69,25 @@ Future<void> showTagList(BuildContext context, Offset at,
   List<String> tags() => layoutId != null
       ? state.layoutsInOrder.where((l) => l.id == layoutId).firstOrNull?.projects ?? const []
       : state.tagsOfSession(sessionKey!);
-  void tag(String project, bool on) =>
-      layoutId != null ? state.tagLayout(layoutId, project, on) : state.tagSession(sessionKey!, app!, project, on);
-  void toFreeZone() => layoutId != null ? state.clearLayoutTags(layoutId) : state.clearSessionTags(sessionKey!);
+  void setFree(bool on) =>
+      layoutId != null ? state.setLayoutFreeZone(layoutId, on) : state.setSessionFreeZone(sessionKey!, on);
+  // 自由区 is ticked like any project: a card in no project that gets one stays in 自由区 too, until 自由区 is unticked.
+  void tag(String project, bool on) {
+    final wasFree = on && !hasProject(tags(), state.projects);
+    layoutId != null ? state.tagLayout(layoutId, project, on) : state.tagSession(sessionKey!, app!, project, on);
+    if (wasFree) setFree(true);
+  }
+  String? create(String n) {
+    final wasFree = !hasProject(tags(), state.projects);
+    final id = state.createAndTag(n, sessionKey: sessionKey, app: app, layoutId: layoutId);
+    if (id != null && wasFree) setFree(true);
+    return id;
+  }
   final name = _cardName(state, sessionKey: sessionKey, app: app, layoutId: layoutId);
   final current = state.currentProject;
   final had = current != null && tags().contains(current);
+  // In 自由区 the card leaves it when 自由区 is unticked beside its projects: the same line says so.
+  final hadFree = state.freeZone && inScope(const Scope.freeZone(), tags(), state.projects);
   // As the card is in the current project now, for 撤销 to put back: the session's member with its 备注 and place,
   // or the layout's tag at its place.
   final member = current == null || layoutId != null ? null : state.memberAt(current, sessionKey!);
@@ -92,8 +105,8 @@ Future<void> showTagList(BuildContext context, Offset at,
         state: state,
         tags: tags,
         onTick: tag,
-        onFreeZone: toFreeZone,
-        onCreate: (n) => state.createAndTag(n, sessionKey: sessionKey, app: app, layoutId: layoutId),
+        onFreeZone: setFree,
+        onCreate: create,
         extras: extras,
       )),
     ));
@@ -116,6 +129,8 @@ Future<void> showTagList(BuildContext context, Offset at,
         }
       });
     }
+  } else if (hadFree && state.freeZone && !inScope(const Scope.freeZone(), tags(), state.projects)) {
+    state.showToast('$name 已移出 ${MainState.freeZoneLabel}', () => setFree(true));
   }
 }
 
@@ -186,7 +201,7 @@ class _TagList extends StatefulWidget {
   final MainState state;
   final List<String> Function() tags;
   final void Function(String project, bool on) onTick;
-  final VoidCallback onFreeZone;
+  final ValueChanged<bool> onFreeZone;
   final String? Function(String name) onCreate;
   final List<RappMenuItem<Object>> extras;
 
@@ -253,6 +268,8 @@ class _TagListState extends State<_TagList> {
       builder: (context, _) {
         final tags = widget.tags();
         final isFree = inScope(const Scope.freeZone(), tags, widget.state.projects);
+        // In no project a card is in 自由区 anyway: the tick shows it and stays.
+        final inProject = hasProject(tags, widget.state.projects);
         return Material(
           key: const Key('tag-list'),
           color: menu.color ?? t.bg,
@@ -283,7 +300,8 @@ class _TagListState extends State<_TagList> {
                     tickKey: const Key('tag-on-free-zone'),
                     label: MainState.freeZoneLabel,
                     on: isFree,
-                    onTap: isFree ? () {} : widget.onFreeZone,
+                    enabled: inProject,
+                    onTap: () => widget.onFreeZone(!tags.contains(freeZoneTag)),
                   ),
                   if (_naming)
                     Padding(

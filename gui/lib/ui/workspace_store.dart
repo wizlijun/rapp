@@ -15,9 +15,12 @@ class AppRef {
 }
 
 class Member {
-  Member(this.app, [this.task = '']);
+  Member(this.app, [this.task = '', this.free = false]);
   final AppRef app;
   String task;
+
+  /// Its session is wanted in 自由区 too, beside its projects (written on every member of the session alike).
+  bool free;
   String get key => app.key;
 }
 
@@ -76,7 +79,13 @@ class Workspace {
               'pinned': p.pinned,
               'members': [
                 for (final m in p.members)
-                  {'device': m.app.device, 'bundle': m.app.bundle, 'name': m.app.name, 'task': m.task},
+                  {
+                    'device': m.app.device,
+                    'bundle': m.app.bundle,
+                    'name': m.app.name,
+                    'task': m.task,
+                    if (m.free) 'freeZone': true,
+                  },
               ],
             },
         ],
@@ -102,7 +111,8 @@ class Workspace {
       for (final m in _list(p['members'])) {
         final a = _appRef(m);
         final task = (m as Map).containsKey('task') ? oneLine(_str(m['task'])) : '';
-        if (seenKeys.add(a.key)) members.add(Member(a, task));
+        final free = m.containsKey('freeZone') ? _bool(m['freeZone']) : false;
+        if (seenKeys.add(a.key)) members.add(Member(a, task, free));
       }
       if (seenIds.add(id)) projects.add(Project(id, name, members, pinned));
     }
