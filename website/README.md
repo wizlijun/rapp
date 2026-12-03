@@ -23,38 +23,22 @@ The install script is served at https://rapphub.com/install-relay.sh. The build 
 
 Relay availability: anonymous access to the GHCR relay image returned HTTP 401 during verification on 2026-11-14. The website and script are public, but pulling the relay image still requires resolving package visibility or using an account with pull access. No registry visibility was changed. Installer behavior was checked with a mocked Docker CLI (fresh installation, existing container, unsupported OS, readiness timeout, and existing enrollment key); no relay was installed on this computer.
 
-Deploy updates with Cloudflare's `cf` CLI after refreshing `releases.json`. The Worker, its custom domains and the 404 handling live in `website/cloudflare.config.ts`; `cf` is pinned in `website/package.json`. Log in once with `npx cf auth login` (it does not reuse a Wrangler login).
+Deploy updates with Cloudflare's `cf` CLI after refreshing `releases.json`. The Worker (`worker.mjs`), rate-limit binding, custom domains and 404 handling live in `website/cloudflare.config.ts`, and `node build.mjs` emits both `dist/` and `.cloudflare/output/v1/` (Build Output Specification v1) so `cf` deploys the Worker and static assets without `wrangler`/`workerd`. `cf` is pinned in `website/package.json`. Log in once with `npx cf auth login` (it does not reuse a Wrangler login).
 
 ```sh
 cd website
 npm ci --no-audit --no-fund
 node build.mjs
-npx cf deploy ./dist
+npx cf deploy --prebuilt
 ```
 
-`npx cf deploy ./dist --dry-run` checks without uploading. `npx cf workers deployments list --worker rapphub-site` lists deployments; to roll back, point a new deployment at an earlier version with `npx cf workers deployments create`.
+`npx cf deploy --prebuilt --dry-run` checks without uploading. `npx cf workers deployments list --worker rapphub-site` lists deployments; to roll back, point a new deployment at an earlier version with `npx cf workers deployments create`.
 
-## Activation page (not live yet)
+## Activation page
 
 `activate.html` / `activate.js` turn an emailed activation link into a user's relay key; `worker.mjs` + `activate-api.mjs` answer `POST /api/activate` by sealing the key's hash to the relay's TCP activation entry with `connect()` (spec `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md` §11). All of it is tested locally (`node --test website/`), including against a real relay.
 
-It is **not deployed by the normal flow**: `node build.mjs` leaves the page out, and `cloudflare.config.ts` still describes an assets-only site, so `npx cf deploy ./dist` is unchanged. A Worker entry makes `cf` require a build tool (`@cloudflare/vite-plugin` or `wrangler`) and drop the `./dist` positional, so turning it on is a deliberate one-time change:
-
-1. `npm install --save-dev wrangler` (or the Vite plugin) in `website/`.
-2. In `cloudflare.config.ts`: `import { bindings, defineConfig } from "cf/config"`, and in `worker`:
-   ```ts
-   entrypoint: "./worker.mjs",
-   assets: { notFoundHandling: "404-page", runWorkerFirst: ["/api/*", "/activate", "/activate.html"] },
-   bindings: {
-     ASSETS: bindings.assets(),
-     ACTIVATE_LIMIT: bindings.rateLimit({ namespace: "2026120301", simple: { limit: 10, period: 60 } }),
-   },
-   ```
-   plus the assets directory (`dist`) the way the chosen build tool expects it.
-3. Build with `RAPP_SITE_ACTIVATE=1 node build.mjs`, check with `npx cf deploy --dry-run`, then deploy and update the release steps in `CLAUDE.md`.
-4. Try it: `https://rapphub.com/activate?relay=…` from a real invitation (`tools/rapprelay-admin`).
-
-Without `ACTIVATE_LIMIT` the API refuses every request. It never logs bodies and uses no storage.
+Live at `https://rapphub.com/activate` (used as `https://rapphub.com/activate?relay=<host:port>#<code>.<fp16>` from `tools/rapprelay-admin`). `env.ACTIVATE_LIMIT` enforces 10 requests per 60s per client IP; without it the API refuses every request. It never logs bodies and uses no storage.
 
 Checks:
 

@@ -69,7 +69,7 @@ changelog、发版说明（`RAPP_RELEASE_NOTES`，会进 GitHub Release、`lates
   2. 提交 `release: x.y.z`（改 pubspec / Cargo.toml / Cargo.lock），打 tag。
   3. 先 `scripts/build-android.sh release`，出 `dist/rapp-<版本>-android-arm64.apk`，它会打印 sha256 和大小。编不过、或者没有密钥，就是门禁失败：停下来报告用户。再 `scripts/package-macos.sh dist/rapp-<版本>-android-arm64.apk`，打 macOS Apple 芯片包（zip、pkg、带 `android-arm64` 的 latest.json）。它一开始就核对 APK 的文件名、版本名和构建号是不是和 pubspec 一致，对不上就停下、不打包（测试包、上一版的包都过不去）；对上了，先把 APK 拷到一边，再清空 `dist/`。
   4. 建 draft release，上传资源（zip、pkg、APK、latest.json；走 en0 绕开代理），核对 digest（APK 的值和 `plutil -extract assets.android-arm64.sha256 raw -o - dist/latest.json` 对一遍），再 undraft `--latest`。
-  5. 更新 `website/releases.json`，部署网站用 Cloudflare 的新 CLI `cf`（不再用 wrangler）：`cd website && npm ci --no-audit --no-fund && node build.mjs && npx cf deploy ./dist`。配置在 `website/cloudflare.config.ts`，`cf` 版本钉在 `website/package.json`；升级 cf 就改那里的版本号。没登录先 `npx cf auth login`。
+  5. 更新 `website/releases.json`，部署网站用 Cloudflare 的新 CLI `cf`（不再用 wrangler）：`cd website && npm ci --no-audit --no-fund && node build.mjs && npx cf deploy --prebuilt`（`build.mjs` 会同时生成 `dist/` 和包含 `worker.mjs` 激活页接口的 `.cloudflare/output/v1/`，不要退回 `cf deploy ./dist` 否则会丢掉 `/api/activate`）。配置在 `website/cloudflare.config.ts`，`cf` 版本钉在 `website/package.json`；升级 cf 就改那里的版本号。没登录先 `npx cf auth login`。
   6. 推送：先 fetch，先推 main，再推 tag。
   7. iOS：iPhone Duo 能连上时，用 `scripts/build-ios.sh device --install <udid>` 装上同版本。连不上就记下来，等它能连上再装。
 
