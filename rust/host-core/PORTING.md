@@ -130,6 +130,7 @@ on the real platform) or "not on Windows".
 | Swift | Status | Fixture test |
 |---|---|---|
 | `Clipboard.swift` | ported → `clipboard` | `rules_clip::clip_rules_match_swift` |
+| `Console.swift` | macOS only (several accounts on one Mac, multi-account spec §4; a Windows host has `SessionDisconnected`) | - |
 | `DataPaths.swift` | ported in part → `transfers` (`transfer_dir`), `lock` (`unlock_lock_file`); the data root itself comes from platform: `Platform::data_root` | `transfers::transfer_dir_prefers_rapp_downloads` |
 | `Deflate.swift` | ported → `deflate` | `deflate::script_matches_swift` |
 | `Desktop.swift` | ported → `desktop` | `rules_windows::desktop_matches_swift` |
@@ -181,6 +182,7 @@ the repository root.
 
 ```
 7c599bb9f0c82586f02f1710136424867a927db9d401042aa70f567d55880f80  Sources/RappCore/Clipboard.swift
+5ad71dae64715efd9a46a1dfc1f967c88160c80b8d71e1e1f6b32953e1e816dd  Sources/RappCore/Console.swift
 dadb12db5264f249d58ee765d8b09a838cdfb33492e2f829c8ec1a86244ba838  Sources/RappCore/DataPaths.swift
 cb57dd5065c384680d8b5f86bb7a59548df3a954415d9e9c2be2e06847517e8c  Sources/RappCore/Deflate.swift
 cba9cbaab2f469de0c5b3b55801b32eacb1b864f7e891874ea079d492edcb9b5  Sources/RappCore/Desktop.swift
