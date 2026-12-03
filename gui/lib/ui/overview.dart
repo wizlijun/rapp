@@ -524,16 +524,22 @@ class _WallState extends State<_Wall> with SingleTickerProviderStateMixin {
   final _cards = <String, GlobalKey>{};
 
   /// One motion for one change: the flights and the columns that slide to their new places move together.
-  late final _move = AnimationController(vsync: this, duration: deckFlight)
-    ..addStatusListener((s) {
-      if (s == AnimationStatus.completed && mounted) {
-        setState(() {
-          _flights.clear();
-          _shifts.clear();
-          _landing.clear();
-        });
-      }
-    });
+  late final AnimationController _move;
+
+  @override
+  void initState() {
+    super.initState();
+    _move = AnimationController(vsync: this, duration: deckFlight)
+      ..addStatusListener((s) {
+        if (s == AnimationStatus.completed && mounted) {
+          setState(() {
+            _flights.clear();
+            _shifts.clear();
+            _landing.clear();
+          });
+        }
+      });
+  }
 
   /// Where a flight lands is hidden until it has landed.
   final _landing = <String>{};
