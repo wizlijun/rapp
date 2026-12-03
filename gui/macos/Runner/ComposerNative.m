@@ -27,6 +27,22 @@
 // The block mark (a UTF-16 unit) a chip's attachment character stands for.
 static NSAttributedStringKey const RappChipMark=@"RappChipMark";
 
+// The writing panel's shortcut (RappComposerSetHotkey): ⌃↩ until Dart says otherwise. Main thread only.
+static unsigned short RappHotkeyCode=36;
+static NSEventModifierFlags RappHotkeyFlags=NSEventModifierFlagControl;
+static const NSEventModifierFlags RappHotkeyMask=NSEventModifierFlagControl|NSEventModifierFlagOption|
+    NSEventModifierFlagShift|NSEventModifierFlagCommand;
+
+void RappComposerSetHotkey(unsigned short keyCode, NSUInteger flags){
+    RappHotkeyCode=keyCode;
+    RappHotkeyFlags=(NSEventModifierFlags)flags & RappHotkeyMask;
+}
+
+static BOOL RappIsHotkey(unsigned short code, NSEventModifierFlags flags){
+    BOOL enter=(code==36 || code==76) && (RappHotkeyCode==36 || RappHotkeyCode==76);
+    return (code==RappHotkeyCode || enter) && (flags & RappHotkeyMask)==RappHotkeyFlags;
+}
+
 /// A block in the text: its label in a dashed outline, one character wide for carets, Backspace and undo.
 @interface RappChipCell : NSTextAttachmentCell
 @property(nonatomic,copy) NSString *label;
@@ -196,7 +212,7 @@ static NSAttributedStringKey const RappChipMark=@"RappChipMark";
         else if([key isEqual:@"0"] && flags==NSEventModifierFlagCommand)zoom=@"zoom0";
         if(zoom){if(owner.event)owner.event(@"shortcut",zoom,nil);return;}
     }
-    if(!self.hasMarkedText && flags==NSEventModifierFlagControl && (event.keyCode==36 || event.keyCode==76)){
+    if(!self.hasMarkedText && RappIsHotkey(event.keyCode, flags)){
         if(!event.isARepeat && owner.event)owner.event(@"toggleFocus",nil,nil);
         return;
     }

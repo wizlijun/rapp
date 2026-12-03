@@ -3,6 +3,34 @@ import XCTest
 @testable import RappSession
 
 final class KeyRoutingTests: XCTestCase {
+    func testComposerHotkeyFollowsTheSetting() {
+        // ⌃↩ by default, either enter key.
+        XCTAssertEqual(routeKey(keyCode: 36, flags: [.control], pictureFocused: true), .local)
+        XCTAssertEqual(routeKey(keyCode: 76, flags: [.control, .numericPad], pictureFocused: true), .local)
+        // Changed to ⌥↩: ⌃↩ goes to A now, ⌥↩ and ⌥⌤ stay.
+        let alt = ComposerHotkey(keyCode: 36, flags: .option)
+        XCTAssertEqual(routeKey(keyCode: 36, flags: [.control], pictureFocused: true, composer: alt), .remote)
+        XCTAssertEqual(routeKey(keyCode: 36, flags: [.option], pictureFocused: true, composer: alt), .local)
+        XCTAssertEqual(routeKey(keyCode: 76, flags: [.option], pictureFocused: true, composer: alt), .local)
+        // ⌃⌥K: exact modifiers only.
+        let k = ComposerHotkey(keyCode: 40, flags: [.control, .option])
+        XCTAssertEqual(routeKey(keyCode: 40, flags: [.control, .option], pictureFocused: true, composer: k), .local)
+        XCTAssertEqual(routeKey(keyCode: 40, flags: [.control, .option, .shift], pictureFocused: true, composer: k), .remote)
+        // The tracker uses its own.
+        var t = KeyTracker()
+        t.composer = alt
+        XCTAssertEqual(t.route(keyCode: 36, down: true, flags: [.option], pictureFocused: true).route, .local)
+        XCTAssertEqual(t.route(keyCode: 36, down: true, flags: [.control], pictureFocused: true).route, .remote)
+    }
+
+    func testComposerHotkeyJSON() {
+        XCTAssertEqual(ComposerHotkey(json: ["key_code": 40, "modifiers": 786432]), ComposerHotkey(keyCode: 40, flags: [.control, .option]))
+        XCTAssertEqual(ComposerHotkey(json: nil), .standard)
+        XCTAssertEqual(ComposerHotkey(json: ["key_code": 40, "modifiers": 1 << 17]), .standard)  // ⇧ alone
+        XCTAssertEqual(ComposerHotkey(json: ["key_code": 53, "modifiers": 1 << 18]), .standard)  // Esc
+        XCTAssertEqual(ComposerHotkey(json: ["key_code": 59, "modifiers": 1 << 18]), .standard)  // a modifier key
+    }
+
     func testKeyFlagsMatchAppKit() {
         let ns = NSEvent.ModifierFlags([.command, .shift])
         XCTAssertEqual(KeyFlags(ns).rawValue, UInt64(ns.rawValue))

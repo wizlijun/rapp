@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../embed/composer_hotkey.dart';
+
 /// What a local key event turns into on its way to the terminal.
 sealed class TermInput {}
 
@@ -107,6 +109,8 @@ bool _any(Set<LogicalKeyboardKey> p, List<LogicalKeyboardKey> keys) => keys.any(
 /// sent: Shift is dropped from Alt/Ctrl+Shift+Tab, Shift+Backspace, Shift+Esc.
 TermInput? termInputOf(KeyEvent e, {required bool mac, required Set<LogicalKeyboardKey> pressed}) {
   if (e is! KeyDownEvent && e is! KeyRepeatEvent) return null;
+  // The writing panel's shortcut is the window's.
+  if (composerHotkey.matchesPressed(e.physicalKey, pressed)) return null;
   final ctrl = _any(pressed, [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight]);
   final alt = _any(pressed, [LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight]);
   final shift = _any(pressed, [LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight]);

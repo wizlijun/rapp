@@ -30,13 +30,51 @@ public enum KeyRoute: Equatable {
     case remote
 }
 
+/// The writing panel's shortcut (gui.json's `composer_hotkey`, the Dart twin is `composer_hotkey.dart`): a key with
+/// exactly these modifiers. ⌃↩ unless the user recorded another; ↩ and the keypad's enter are one key here.
+public struct ComposerHotkey: Equatable, Sendable {
+    public let keyCode: UInt16
+    public let flags: KeyFlags
+
+    public init(keyCode: UInt16, flags: KeyFlags) {
+        self.keyCode = keyCode
+        self.flags = flags.intersection([.control, .option, .shift, .command])
+    }
+
+    /// ⌃↩.
+    public static let standard = ComposerHotkey(keyCode: 36, flags: .control)
+
+    /// Parses `{"key_code":36,"modifiers":262144}`. A missing or bad value, a modifier key, Esc or Tab, or no ⌃ ⌥ ⌘
+    /// gives `.standard` (Dart checks the rest before it sends one).
+    public init(json: Any?) {
+        guard let d = json as? [String: Any], let raw = d["key_code"] as? Int, let code = UInt16(exactly: raw),
+              let rawMods = d["modifiers"] as? Int, rawMods >= 0
+        else { self = .standard; return }
+        let mods = KeyFlags(rawValue: UInt64(rawMods)).intersection([.control, .option, .shift, .command])
+        if (54...63).contains(code) || code == 53 || code == 48 || mods.intersection([.control, .option, .command]).isEmpty {
+            self = .standard
+            return
+        }
+        self.init(keyCode: code, flags: mods)
+    }
+
+    /// A press of `keyCode` with `flags` is this shortcut.
+    public func matches(keyCode code: UInt16, flags: KeyFlags) -> Bool {
+        let enters: Set<UInt16> = [36, 76]
+        let same = code == keyCode || (enters.contains(code) && enters.contains(keyCode))
+        return same && flags.intersection([.control, .option, .shift, .command]) == self.flags
+    }
+}
+
 /// While the picture has focus every key goes to A except ⌃⌘ chords (rApp's own shortcuts),
-/// ⌃↩ (the writing panel's) and plain ⌘Q (quit rApp); without focus every key stays with rApp.
-public func routeKey(keyCode: UInt16, flags: KeyFlags, pictureFocused: Bool) -> KeyRoute {
+/// the writing panel's (`composer`, ⌃↩ unless changed) and plain ⌘Q (quit rApp); without focus every key stays with
+/// rApp.
+public func routeKey(keyCode: UInt16, flags: KeyFlags, pictureFocused: Bool,
+                     composer: ComposerHotkey = .standard) -> KeyRoute {
     let mods = flags.intersection([.command, .control, .option, .shift])
     if mods.contains([.control, .command]) { return .local }
     if mods == [.command] && keyCode == 12 { return .local }
-    if mods == [.control] && (keyCode == 36 || keyCode == 76) { return .local }
+    if composer.matches(keyCode: keyCode, flags: mods) { return .local }
     return pictureFocused ? .remote : .local
 }
 
@@ -104,6 +142,9 @@ public struct KeyDecision: Equatable {
 public struct KeyTracker {
     private var held = Set<UInt16>()
 
+    /// The writing panel's shortcut, kept from A (`set_composer_hotkey`).
+    public var composer = ComposerHotkey.standard
+
     public init() {}
 
     public mutating func down(_ code: UInt16) {
@@ -127,7 +168,8 @@ public struct KeyTracker {
     /// chord's first modifiers) is released on A first, so nothing stays held there.
     public mutating func route(keyCode: UInt16, down isDown: Bool, flags: KeyFlags,
                                pictureFocused: Bool) -> KeyDecision {
-        route(keyCode: keyCode, down: isDown, to: routeKey(keyCode: keyCode, flags: flags, pictureFocused: pictureFocused),
+        route(keyCode: keyCode, down: isDown,
+              to: routeKey(keyCode: keyCode, flags: flags, pictureFocused: pictureFocused, composer: composer),
               focused: pictureFocused)
     }
 

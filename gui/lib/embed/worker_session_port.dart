@@ -15,6 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'session_port.dart';
 import 'state_rules.dart' show stateRulesLimit;
 import 'modifier_latch.dart';
+import 'composer_hotkey.dart';
 import 'voice_key_gate.dart';
 import 'linux_transfer.dart';
 import 'session_copy.dart';
@@ -334,13 +335,9 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
     final keyboard = HardwareKeyboard.instance;
     // Super / Win belongs to the local desktop.
     if (keyboard.isMetaPressed) return false;
-    // Ctrl+Enter is rApp's (the writing panel), whatever the remote Command would have done.
-    if ((event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter) &&
-        keyboard.isControlPressed &&
-        !keyboard.isShiftPressed &&
-        !keyboard.isAltPressed) {
-      return false;
-    }
+    // The writing panel's shortcut (Ctrl+Enter unless changed) is rApp's, whatever A would have done with it.
+    // Its repeats and its up stay too, so A never sees half of it.
+    if (composerHotkey.matches(event, keyboard, anyPhase: true)) return false;
     // type-to-compose: a plain letter (or AltGr-composed character) goes into the draft, not to A.
     if (_swallowed.contains(event.physicalKey)) {
       if (event is KeyUpEvent) _swallowed.remove(event.physicalKey);
@@ -508,6 +505,8 @@ class WorkerSessionPort extends SessionPort with WidgetsBindingObserver {
       if (path is! String) return false;
       return host.reveal(path);
     }
+    // The shortcut is read from [composerHotkey] here; nothing to keep.
+    if (method == 'set_composer_hotkey') return null;
     if (method == 'set_voice_hotkey') {
       final hotkey = VoiceHotkey.fromJson(args['hotkey']);
       if (hotkey != _voiceGate.hotkey) {

@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+
+import 'composer_hotkey.dart';
 import 'package:rapp_rime/rapp_rime.dart';
 
 import '../platform_caps.dart';
@@ -240,8 +242,10 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
         return KeyEventResult.handled;
       }
     }
+    // The writing panel's shortcut is the window's (it moves the caret to the picture): not the editor's key.
+    if (!_composing && composerHotkey.matches(e, hw)) return KeyEventResult.ignored;
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
-      // Ctrl+Enter is the window's (it moves the caret to the picture): neither a send nor a newline.
+      // Ctrl+Enter when it is not the shortcut: neither a send nor a newline, as before.
       if (!_composing && hw.isControlPressed && !hw.isShiftPressed && !hw.isAltPressed && !hw.isMetaPressed) {
         return KeyEventResult.ignored;
       }

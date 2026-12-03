@@ -29,7 +29,7 @@ void main() {
     expect(voiceHotkeyLabel(const VoiceHotkey.holdCombo(123, _opt)), '按住 ⌥←');
     expect(voiceHotkeyLabel(const VoiceHotkey.holdCombo(18, _opt)), '按住 ⌥1');
     expect(voiceHotkeyLabel(const VoiceHotkey.holdCombo(99, _opt)), '按住 ⌥F3');
-    expect(voiceHotkeyLabel(const VoiceHotkey.holdCombo(50, _opt)), '按住 ⌥键 50');
+    expect(voiceHotkeyLabel(const VoiceHotkey.holdCombo(50, _opt)), '按住 ⌥`');
   });
 
   test('a lone modifier tap sets a hold', () {

@@ -111,6 +111,8 @@ W6. Esc 只收起，不清空文字【我定的，改了现状：现在是先清
 W7. 发送之后：框留着，缩回一行，焦点留在编辑区【我的提议，用户说「可以先这么做」】。
 
 W8. 快捷键 Ctrl+Enter，所有平台一样（macOS 上就是 ⌃↩；用户 2026-11-14 定）：
+
+> 2026-12-03 起可以改（用户：「请放在全局设置输入法那一块，允许修改」）：「全局设置」里输入法开关下面的「写作面板快捷键」，点「改」再按新组合，「恢复默认」回到 Ctrl+Enter。存 `gui.json` 的 `composer_hotkey`（macOS 键码 + ⌃⌥⇧⌘ 位，同语音快捷键），只在本机。要带 ⌃ ⌥ ⌘ 之一；不能是 Esc、Tab、单独的修饰键、rApp 自己的快捷键（macOS 的 ⌃⌘…、⌘Q；Windows/Linux 的 Ctrl+[ Ctrl+] Ctrl+O 和带 Super/Win 的）、编辑器的全选/复制/剪切/粘贴/撤销，也不能和语音快捷键重了。↩ 和小键盘回车算同一个键。读它的地方：窗口快捷键（`ComposerActivator`）、写作面板编辑器（Flutter 的和 macOS 原生的 `ComposerNative.m`）、画面的按键分流（macOS `KeyRouting.swift` `routeKey`，Windows/Linux `worker_session_port.dart`）、终端（`term_keys.dart`）。**Linux 的分离窗口（`gui/linux/runner/rapp_windows.cc`）还是写死 Ctrl+Enter**，见 `tasks/todo.md`。
   - 没打开：打开，光标进编辑区；
   - 打开着、焦点在画面：光标进编辑区；
   - 焦点在编辑区：焦点回画面，框不收起。

@@ -11,4 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)perform:(NSString *)method text:(nullable NSString *)text reply:(void (^)(id _Nullable))reply;
 - (void)close;
 @end
+
+/// The writing panel's shortcut (a macOS key code and ⌃ ⌥ ⇧ ⌘ modifier bits; ⌃↩ until set): the editor hands it to
+/// the window (`toggleFocus`) instead of typing it. ↩ and the keypad's enter are one key here.
+void RappComposerSetHotkey(unsigned short keyCode, NSUInteger flags);
 NS_ASSUME_NONNULL_END

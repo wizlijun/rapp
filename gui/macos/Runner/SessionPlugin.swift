@@ -350,6 +350,11 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       voiceOn = voice && sid != nil
       result(nil)
     #if os(macOS)
+    case let .setComposerHotkey(hotkey):
+      // The picture keeps it from A; the writing panel's editor gives it to the window.
+      keys.composer = hotkey
+      RappComposerSetHotkey(hotkey.keyCode, UInt(hotkey.flags.rawValue))
+      result(nil)
     case let .setVoiceHotkey(hotkey):
       // A change mid-hold starts the gate over, as a resign does: the old key's hold timer and
       // held down go, and a recording on it is cancelled (Dart ends the hold).
@@ -367,7 +372,7 @@ final class SessionPlugin: NSObject, FlutterPlugin {
       if sid == gateSid { _ = gate.handle(.ended, at: ProcessInfo.processInfo.systemUptime, ready: false) }
       result(nil)
     #else
-    case .setVoiceHotkey, .voiceEnd:
+    case .setVoiceHotkey, .voiceEnd, .setComposerHotkey:
       result(nil)  // hold-to-talk on a hotkey is macOS only
     #endif
     case let .composeReplay(sid):
