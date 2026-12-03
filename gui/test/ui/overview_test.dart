@@ -1551,6 +1551,36 @@ void main() {
     expect((s.freeZone, s.overview), (true, true));
   });
 
+  testWidgets('in a project: 本机 stays, a device tagged with it stays with only its sessions', (tester) async {
+    final p = await twoProjects(tester);
+    s.switchProject(p.a);
+    await show(tester);
+    expect(find.byKey(const Key('column-local')), findsOneWidget, reason: '本机 stays in a project');
+    expect(find.byKey(const Key('column-m2')), findsNothing);
+    s.tagDevice('m2', p.a, true);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    expect(find.byKey(const Key('block-m2/b1')), findsNothing, reason: 'b1 is in 乙');
+    expect(find.byKey(const Key('block-m2/free')), findsNothing);
+    expect(inside('count-devices', find.text('共 2 台')), findsOneWidget);
+    // Folds like anywhere else.
+    s.foldDevice('m2', true);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m2-folded')), findsOneWidget);
+    // 自由区 has no device list: m2 is there for its own free session; m1 tagged with 甲 does not come with it.
+    s.foldDevice('m2', false);
+    s.tagDevice('m1', p.a, true);
+    s.switchFreeZone();
+    await tester.pump();
+    expect(find.byKey(const Key('column-local')), findsOneWidget);
+    expect(find.byKey(const Key('column-m1')), findsNothing);
+    // A tagged device that is not added (not on the host list) is not on the wall.
+    s.tagDevice('m9', p.a, true);
+    s.switchProject(p.a);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m9')), findsNothing);
+  });
+
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
     final p = await twoProjects(tester);
     s.switchFreeZone();

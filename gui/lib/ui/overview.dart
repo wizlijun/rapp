@@ -79,7 +79,11 @@ class Overview extends StatelessWidget {
               localOs: state.localOs,
               localName: monitor?.status?.name,
             );
-        final scopeCols = columnsOf(inScoped).where((c) => !scoped || c.entries.isNotEmpty).toList();
+        // In a scope: 本机 always, a device tagged with the project always (only its sessions in the column), any
+        // other device while it holds some of the scope's sessions.
+        final scopeCols = columnsOf(inScoped)
+            .where((c) => !scoped || c.id == null || c.entries.isNotEmpty || state.deviceInScope(c.id!))
+            .toList();
         // The counts row's filter: the wall keeps only its sessions, on every device that has one, folded or not.
         final filter = state.wallFilter;
         final kept = filter == null ? null : [for (final e in inScoped) if (wallKeeps(filter, e)) e];
@@ -291,7 +295,8 @@ class _MetricsRow extends StatelessWidget {
     final scope = cols;
     final ids = [for (final c in scope ?? const <DeviceColumn>[]) ?c.id];
     final devices = scope == null ? state.deviceCount : ids.length;
-    final online = scope == null ? state.onlineDevices : scope.where((c) => c.lamp == Lamp.active).length;
+    // 本机 stands on the scope's wall too, but the scope counts the other devices only.
+    final online = scope == null ? state.onlineDevices : scope.where((c) => c.id != null && c.lamp == Lamp.active).length;
     final c = overviewCounts(entries, online: online, devices: devices);
     final load = tightestLoad(scope == null ? state.deviceLoads.values : [for (final id in ids) ?state.deviceLoad(id)]);
     final compute = computeToday(scope == null
