@@ -737,13 +737,7 @@ class _FoldedColumn extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                 child: Column(children: [
                   const Spacer(),
-                  Container(
-                    width: 30,
-                    height: 30,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: t.line)),
-                    child: OsMark(col.os, key: Key('os-mark-$key'), size: 14),
-                  ),
+                  OsMark(col.os, key: Key('os-mark-$key'), size: 20),
                   const Spacer(),
                   FittedBox(
                     fit: BoxFit.scaleDown,
