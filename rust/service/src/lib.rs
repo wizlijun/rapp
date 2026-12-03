@@ -28,6 +28,8 @@ mod pace;
 mod peek;
 mod peer;
 mod pipe;
+#[cfg(target_os = "macos")]
+pub mod ports;
 pub mod prelogin;
 mod probe;
 mod relay_link;
