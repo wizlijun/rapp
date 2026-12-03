@@ -6,8 +6,8 @@
 	<string>com.rapp.daemon</string>
 	<key>AssociatedBundleIdentifiers</key>
 	<array>
-		<string>com.rapp.rapp</string>
 		<string>com.rapphub.rapp</string>
+		<string>com.rapp.rapp</string>
 	</array>
 	<key>ProgramArguments</key>
 	<array>
