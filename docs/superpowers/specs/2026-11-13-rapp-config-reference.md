@@ -33,7 +33,7 @@
        agent/             用户和 agent 的内容，rapp 不动，也不同步
        clipboard/         钉住的文字条目，一条一个 .md
        files/             二进制，rapp 不同步：transfers/（收发的文件）  clipboard/（钉住的图片和文件）
-       local/             本机私有，不同步，0700：service.json  hosts.json  shares.json  maps.json  ipc.token  update.json  llm.json  drafts/（没发出去的草稿，《输入记录》§5.2）  ……（§3）
+       local/             本机私有，不同步，0700：service.json  hosts.json  shares.json  maps.json  ipc.token  ports.json（macOS）  update.json  llm.json  drafts/（没发出去的草稿，《输入记录》§5.2）  ……（§3）
      ```
    - **不再用 git**（《中心服务同步》`2026-12-02-rapp-center-sync-design.md` §7.8）：rapp 不建仓库、不提交、不推拉，新数据目录不写 `.gitignore`；已有的 `.git`、`.gitignore` 原样留着，rapp 不碰。设备之间的同步走中心服务（同步清单见那份规格 §5）；`agent/`、`files/` 不由 rapp 同步。下文零星的「进 git / 不进 git」只剩历史意义。
    - **机密只在 `local/`**。rapp 自己不往 `shared/`、`devices/`、`agent/`、`clipboard/` 里写口令、key、secret、token；agent 往这些目录写东西时也一样。例外是用户自己的话：`devices/<id>/inputs/` 里是写作面板发出去的原话，rapp 保证不了里面没有密钥，可能含私事，和钉住的剪贴板同样对待（《输入记录》§8）。
@@ -83,8 +83,8 @@
 | `secret` | 字符串 | 随机 32 位十六进制 | 设备在中继上的身份凭据 | 不改 | **机密** |
 | `name` | 字符串 | 本机主机名 | 给人看的设备名 | 手改 | |
 | `password` | 字符串 | 随机 | 连这台 A 用的口令（明文存放，GUI 要显示，规格 D8） | GUI（IPC `set_password`） | **机密** |
-| `port` | 整数 | 22028（UDP） | 1–65535 | 手改 | |
-| `ipc_port` | 整数 | 22029（TCP，只听 127.0.0.1） | 1–65535；改了 GUI 要能找到它 | 手改 | |
+| `port` | 整数 | 22028（UDP） | 1–65535；0 = 系统分。macOS 上被占（这台 Mac 上别的账户的 rApp 在用）会和 `ipc_port` 成对往后挪 2、4…30，实际值见 `local/ports.json`（§3） | 手改 | |
+| `ipc_port` | 整数 | 22029（TCP，只听 127.0.0.1） | 1–65535；改了 GUI 要能找到它。macOS 上被占会和 `port` 成对顺移，实际值见 `local/ports.json` | 手改 | |
 | `update_url` | 字符串 | 内置的 `latest.json` 地址 | 只收 `https://`；**Windows 上不读此字段**（改读注册表覆盖值：系统服务方式 `HKLM\Software\rapp\UpdateUrl`，仅 SYSTEM 和管理员可写；用户方式 `HKCU\Software\rapp\UpdateUrl`） | 手改（macOS/Linux）；Windows 改注册表 | |
 | `auto_lock` | 布尔 | `true` | 远程 App / 桌面全部关闭 10 秒后自动锁定 A | 仅本机 GUI（IPC `set_auto_lock`；B 不能改） | |
 | `auto_update` | 布尔 | `true` | 没人用时自己装新版；Windows 系统服务方式下也管**登录前自动升级**（`rapp-svc` 登录前只读这一个布尔值，文件上限 64 KiB，读不到按 `true`） | GUI（IPC `set_update`） | |
@@ -230,7 +230,7 @@ agent 规则：加、删分享走 `rapp share` / `rapp unshare`（或 IPC 的 `s
 | 字段 | 类型 | 没写时 | 取值 |
 |---|---|---|---|
 | `on` | 布尔 | 必填（项里只有它必须有） | `true`：`rapp-service` 起 `rapp-center`，通过健康检查后把它的端口分享出去（`kind: "state"`）；`false`：停掉，并撤掉这条分享 |
-| `port` | 整数 | `8102` | `rapp-center` 监听的端口（本机 `127.0.0.1`） |
+| `port` | 整数 | `8102` | `rapp-center` 监听的端口（本机 `127.0.0.1`）。macOS 上被别的账户的中心服务占着会顺移到下一个，最多到 8117，起来后写回这里（`service.log` 记 `center_port_shifted`）；占着的是本账户自己的进程就照旧报「端口被占用」，不挪 |
 | `store` | 字符串 | 存盘（数据放 `local/center/`） | `"memory"`：不存盘，不传 `--data` |
 | `keep_days` | 整数 | `7` | 事件保留天数（`--keep-days`） |
 | `keep_events` | 整数 | `1000` | 队列最多留多少条（`--keep-events`） |
@@ -266,6 +266,7 @@ agent 规则：可以改，但要先关 GUI（GUI 退出时不回写这个文件
 | 文件 | 在哪 | 是什么 | 机密 |
 |---|---|---|---|
 | `$ROOT/local/ipc.token` | A、B | GUI 连本机 service 用的 token，每次启动重新生成（`rust/service/src/lib.rs:105`） | **机密** |
+| `$ROOT/local/ports.json` | A（macOS） | `{"port": UDP 端口, "ipc_port": 本机接口端口}`：服务这次实际绑上的两个端口，0600，先写临时文件再改名（`rust/service/src/ports.rs`，多账户设计 §3.2）。默认端口被占时两个成对往后挪（第 k 组是 `port+2k`、`ipc_port+2k`，k = 0…15），下次启动先试这里记的那组。GUI、`rapp-cli`、`measure-forward` 先读它的 `ipc_port` 找本机接口；旧的或别的账户的端口连不上、口令不对，都按服务没在运行处理。登录前实例只读不写。Windows、Linux 不写 | |
 | `$ROOT/local/term/` | A | 文本终端（`rapp-term run`）的本机状态，目录 0700（`rust/term/src/pty/local.rs` `ensure_dirs`）。`pty/<pid>.sock`：每个在跑的 `run` 一个 unix socket，`run` 退出时删，`serve` 扫到连不上的旧 socket 也会删；`pty/.lock`：`run` 挑名字时的文件锁；`launch/<ticket>.command`：`serve` 为“新开文本终端”写的临时脚本（0700），等到 `run` 出现就删，10 秒没等到就先留着，下次 `open` 时删掉超过 5 分钟的（`rust/term/src/serve.rs` `sweep_launch`）；`pty.token`：本机 socket 的固定 token，0600，第一次用到时生成，之后不换（`run` 要活过服务重启）；文件是空的或不足 32 个字符、又已经超过 1 秒没改过，算是写到一半崩了留下的，重新生成。只防同机的其他用户 | token 是**机密** |
 | `$ROOT/local/maps.json` | B（访问方） | 别的设备分享的端口在本机用哪个本机端口：`[{"id","port","local"}]`，`localhost:<local>` 就是设备 `id` 的 `port`（`rust/service/src/maps.rs`，《用本机端口访问》§3）。服务启动时读、照着监听；面板读分享表或 `rapp hosts` 时增删，整份写回（0600）。读不懂时当作空的（`service.log` 记 `maps_unreadable`），下次写时盖掉，后果只是地址重新分配。删掉这个文件也只是这样 | |
 | `$ROOT/local/shares.json.bad` | A | `shares.json` 读不懂时，第一次写分享表前把它原样改名到这里，盖掉以前的（`rust/service/src/shares.rs:161-166`）。rapp 不读它；要找回原来的内容，从这里抄回 `shares.json`（§2.11） | |
@@ -400,7 +401,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `RAPP_FORCE_PATH` | B | 强制走 `relay`、`direct` 或 `lan` | 自动选 | |
 | `RAPP_DOWNLOADS` | A、B（A：`rapp-host` 收上传；B：GUI 嵌入会话下载，`gui/macos/Runner/SessionPlugin.swift:47`） | 收发文件的目录（`Sources/RappCore/DataPaths.swift:18-21`） | `$ROOT/files/transfers`（旧版是 `~/Downloads/rapp`，那里的文件不会搬） | |
 | `RAPP_TOKEN` | 内部 | service / hub 传给子进程的会话 token，不要自己设 | — | **机密** |
-| `RAPP_LOCAL` | A、B（测试） | `rapp-cli` 和 `measure-forward` 直接把它当 `local/`，去那里找 `ipc.token` 和 `service.json` 的 `ipc_port`（`rust/cli/src/main.rs:17-22`、`rust/testkit/src/bin/measure_forward.rs:9-14`）。服务不看它 | `$ROOT/local` | |
+| `RAPP_LOCAL` | A、B（测试） | `rapp-cli` 和 `measure-forward` 直接把它当 `local/`，去那里找 `ipc.token` 和本机接口端口：先读 `ports.json` 的 `ipc_port`，再 `service.json` 的，再 22029（`rust/cli/src/ipc.rs`、`rust/testkit/src/bin/measure_forward.rs`）。服务不看它 | `$ROOT/local` | |
 | `RAPP_RELAY_KEY` | VPS（旧 relay，迁移结束后删除） | 中继密钥，见 §5.2 | — | **机密** |
 | `RAPP_RELAY_*` | 新 relay | 配置项的环境变量形式，全表见 §5.1 | 见 §5.1 | 无（没有机密经环境变量传入） |
 
@@ -417,7 +418,7 @@ relay 只能跑在 Linux 主机上（Mac 和 Windows 上的 Docker 在虚拟机�
 | `rapp-session` | 不收参数，从标准输入读 JSON 命令 | GUI |
 | `rapp-cli` | `share [端口…] [--allow 设备,设备] [--raw] [--note 备注]`（不带端口：列出本机的分享）；`unshare <端口>`；`hosts`；`pipe <名字> <端口>`；`center`（看中心服务）、`center on|off`（在这台上开、关中心服务，写 `services.json`，§2.12；`state` 是旧名，照样认）（`rust/cli/src/args.rs`）。只和本机 `rapp-service` 的 IPC 说话。参数不对退出码 2，服务没在运行或命令失败退出码 1 | 用户；`~/.ssh/config` 的 `ProxyCommand rapp pipe %h %p`（端口分享规格 §9.4）。用户面对的名字是 `rapp`，怎么落到它上面归打包 |
 
-agent 规则：`rapp-host`、`rapp-client`、`rapp-session` 是由上面的程序拉起的，一般不用手动跑；测试时只用自己起的实例，端口用临时端口，不用 47800、21116–21119、22026–22029。
+agent 规则：`rapp-host`、`rapp-client`、`rapp-session` 是由上面的程序拉起的，一般不用手动跑；测试时只用自己起的实例，端口用临时端口，不用 47800、21116–21119、22026–22029；macOS 上 22028–22059、8102–8117 也不用（被占时 rApp 会顺移到这些端口）。
 
 ## 8. 打包发布（构建机）
 

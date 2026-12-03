@@ -43,6 +43,13 @@ Multiple text terminals: press ⌘T (Ctrl+Shift+T on non-macOS) in a text termin
 
 Upgrades preserve the data directory and saved hosts. The legacy relay configuration from 0.5.x is retired by the mainline migration; enter a current relay key to use the new relay. This is separate from preserving local data.
 
+### One Mac, several people at once
+
+- Give each person a macOS account; each signs in, opens rApp and enters their own relay and key
+- Each account is a device of its own: its own apps, terminals and ports, unseen by the others
+- No need to log out when switching users: text terminals and port sharing keep working in the background
+- macOS only
+
 ### Windows 11 / Server 2022 (x64)
 
 Windows supports both hosting and controlling (full desktop and single-app sharing, multi-monitor, clipboard and file transfers, text terminals, port sharing, stay-awake / no-lock, and online updates). The installer offers two resident modes:
