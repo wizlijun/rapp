@@ -2788,3 +2788,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] **接通激活页**（计划 I20）：官网现在是纯静态资源，加 Worker 入口后 `cf` 要另装构建工具（`wrangler` 或 `@cloudflare/vite-plugin`），发版的 `npx cf deploy ./dist` 也要跟着改。步骤在 `website/README.md`「Activation page」。切换前 `RAPP_SITE_ACTIVATE=1 node build.mjs` + `npx cf deploy --dry-run`；切换后同步改 CLAUDE.md 的发版第 5 步
 - [ ] **M0 ④ Gmail 实测**（见上）和**真端到端**：真发一封 → 点链接 → 生成 key → 设备用新 key 入网
 - [ ] 设备这一侧（app）走 TCP 中继：不在本次范围，relay 那边已就绪（`rust/relay/api/tcp.md`）
+
+## Linux 0.15.120 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.120`（`7175f1e7` / `c7d59b79`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.120](https://github.com/wizlijun/rapp/releases/tag/v0.15.120) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`/`SHA256SUMS`、`latest.json` 共 12 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.120`（`自由区` 项目下拉去分隔线与多用户 + TCP TLS 1.3/yamux `rapp-relay` 服务端支持）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-wire`/`rapp-conn` 全部 136 项单测、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,448 项测试（含 `test/local_section_test.dart` 与 `test/ui/top_bar_test.dart` 独立复测 151/151 全过）。注：上游服务端 crate `rust/relay/tests/tcp.rs` 在 Linux 回环下有 2 项 yamux 关闭码竞态用例（`close_codes_arrive_as_a_close_line`、`quic_and_tcp_count_together_against_the_connection_caps` 返回 `Lost` 而非 `Line(2/3)`），该服务端 crate 不打入 Linux 桌面端包，按仅改动 Linux 路径范围约束未动上游实现。
+- [x] `v0.15.120`（源码 `0a088630`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `rapp center prefs`、`rapp components`/`tokens`、`rapp/2` 密码轮换）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.120` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015120-parity.md`。
