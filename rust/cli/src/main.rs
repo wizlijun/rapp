@@ -155,7 +155,12 @@ async fn main() {
                     let e = r["error"].as_str().unwrap_or("");
                     fail(&format!("没有成功：{}", if e.is_empty() { "中心服务没有起来" } else { e }));
                 }
-                Some(true) => println!("已打开中心服务"),
+                Some(true) => {
+                    println!("已打开中心服务");
+                    if let Some(w) = say::other_centers(&r) {
+                        println!("{w}");
+                    }
+                }
                 Some(false) => println!("已关掉中心服务"),
                 None => {}
             }

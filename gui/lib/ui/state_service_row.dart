@@ -101,8 +101,48 @@ class _StateServiceRowState extends State<StateServiceRow> {
     }
   }
 
+  /// Where the network's center service already runs, other than [target]: asked afresh, so a turn-on warns even
+  /// before the row's own look-up came back. Null when there is none (or the ask failed).
+  Future<String?> _otherHost(String? target) async {
+    final h = await widget.api.stateHost().then<String?>((h) => h, onError: (_) => null);
+    return h != null && h != target ? h : null;
+  }
+
+  /// Turning on a second center: the user says yes first.
+  Future<bool> _confirmSecond(String host) async {
+    final where = host == widget.localId ? '本机' : widget.nameOf(host);
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('已经有中心服务了'),
+            content: SizedBox(
+              width: 380,
+              child: Text('$where 上已经开着中心服务。再开一个，各设备可能连到不同的那个，设置和同步会对不上。\n\n一般只开一个就够了。'),
+            ),
+            actions: [
+              RappButton.secondary(
+                  key: const Key('center-second-cancel'), label: '取消', onPressed: () => Navigator.pop(ctx, false)),
+              RappButton.primary(
+                  key: const Key('center-second-ok'), label: '仍然打开', onPressed: () => Navigator.pop(ctx, true)),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _set(bool v) async {
     final api = widget.api, to = widget.to;
+    if (v) {
+      setState(() => _busy = true);
+      final other = await _otherHost(to ?? widget.localId);
+      if (!mounted || widget.api != api || widget.to != to) return;
+      setState(() {
+        _busy = false;
+        if (other != null) _host = other;
+      });
+      if (other != null && !await _confirmSecond(other)) return;
+      if (!mounted || widget.api != api || widget.to != to) return;
+    }
     setState(() {
       _busy = true;
       _error = null;
