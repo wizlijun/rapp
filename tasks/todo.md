@@ -2835,3 +2835,5 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - [ ] Linux X11：窗口全最小化、或在别的虚拟桌面，打开后窗口回来并开始串流
   - [ ] Hyprland（Omarchy）：窗口在 scratchpad（special workspace）或别的工作区，打开后被拉到眼前
   - [ ] Windows：窗口全最小化的 app 打开后被还原；缩到托盘的 app（比如微信）2 秒后被再启动一次、主窗口出来；运行中全最小化后按键先还原
+- 定了：缩到托盘的 app 2 秒后再启动一次 exe 保留（和 macOS 的“重新打开”一致；不是单实例的 app 会多开一个窗口，可以接受）。
+- [ ] **main 上已有的失败，和这次无关**：`cargo test -p rapp-svc-windows --lib` 的 `install::tests::cleanup_user_mode_leftovers_works_even_after_run_value_already_removed` 在 b6795c85 上稳定失败（`svc-windows/src/install.rs:1194`，`USER_ENV_KEY` 的 `Path` 没被清掉）；用的是假系统，不看环境。最近改过这个文件的是 83f194bc。归 Windows session 修，修完要过 Windows 门禁。
