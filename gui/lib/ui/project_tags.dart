@@ -134,6 +134,28 @@ Future<void> showTagList(BuildContext context, Offset at,
   }
 }
 
+/// Opens the tick list at [at] (global) for device [deviceId]: every project in project order, ticked where the device
+/// is tagged; a tap ticks or unticks at once and the list stays (project-devices spec). No 自由区 and no 「新项目…」: a
+/// device's tag only keeps its column on a project's 全景. Done once it is closed.
+Future<void> showDeviceTagList(BuildContext context, Offset at, {required MainState state, required String deviceId}) async {
+  final nav = Navigator.of(context);
+  final themes = InheritedTheme.capture(from: context, to: nav.context);
+  final box = nav.context.findRenderObject() as RenderBox?;
+  final local = box == null ? at : box.globalToLocal(at);
+  await nav.push(_TagListRoute(
+    at: local,
+    label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    builder: (_) => themes.wrap(_TagList(
+      state: state,
+      tags: () => state.projectsOfDevice(deviceId),
+      onTick: (project, on) => state.tagDevice(deviceId, project, on),
+      onFreeZone: null,
+      onCreate: null,
+      extras: const [],
+    )),
+  ));
+}
+
 /// The card's title as its list shows it.
 String _cardName(MainState state, {String? sessionKey, AppRef? app, String? layoutId}) {
   if (layoutId != null) {
@@ -201,8 +223,12 @@ class _TagList extends StatefulWidget {
   final MainState state;
   final List<String> Function() tags;
   final void Function(String project, bool on) onTick;
-  final ValueChanged<bool> onFreeZone;
-  final String? Function(String name) onCreate;
+
+  /// Null: no 自由区 row (a device's list).
+  final ValueChanged<bool>? onFreeZone;
+
+  /// Null: no 「新项目…」 row (a device's list).
+  final String? Function(String name)? onCreate;
   final List<RappMenuItem<Object>> extras;
 
   @override
@@ -220,7 +246,7 @@ class _TagListState extends State<_TagList> {
   }
 
   void _create(String v) {
-    if (widget.onCreate(v) == null) return;
+    if (widget.onCreate?.call(v) == null) return;
     _name.clear();
     setState(() => _naming = false);
   }
@@ -294,16 +320,19 @@ class _TagListState extends State<_TagList> {
                       on: tags.contains(p.id),
                       onTap: () => widget.onTick(p.id, !tags.contains(p.id)),
                     ),
-                  _row(
-                    context,
-                    key: const Key('tag-row-free-zone'),
-                    tickKey: const Key('tag-on-free-zone'),
-                    label: MainState.freeZoneLabel,
-                    on: isFree,
-                    enabled: inProject,
-                    onTap: () => widget.onFreeZone(!tags.contains(freeZoneTag)),
-                  ),
-                  if (_naming)
+                  if (widget.onFreeZone case final onFreeZone?)
+                    _row(
+                      context,
+                      key: const Key('tag-row-free-zone'),
+                      tickKey: const Key('tag-on-free-zone'),
+                      label: MainState.freeZoneLabel,
+                      on: isFree,
+                      enabled: inProject,
+                      onTap: () => onFreeZone(!tags.contains(freeZoneTag)),
+                    ),
+                  if (widget.onCreate == null)
+                    const SizedBox.shrink()
+                  else if (_naming)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
                       child: TextField(

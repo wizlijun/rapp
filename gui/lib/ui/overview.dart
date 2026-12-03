@@ -30,6 +30,7 @@ import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
 import 'prefs.dart' show FirstLayer;
+import 'project_tags.dart' show TagMark, showDeviceTagList;
 import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
@@ -94,6 +95,10 @@ class Overview extends StatelessWidget {
         final includeFreeZone = scope.kind == ScopeKind.project;
         final otherCount = outProjects.length + (includeFreeZone ? 1 : 0);
         final projectsFirst = state.prefs.first == FirstLayer.project;
+        // A folded badge's right-click or long-press opens its device's 「所属项目」 list (none without a project).
+        ValueChanged<Offset>? deviceTags(BuildContext context, String? id) => id == null || state.projects.isEmpty
+            ? null
+            : (at) => showDeviceTagList(context, at, state: state, deviceId: id);
         return Stack(children: [
           Positioned.fill(child: OverviewArt(projectsFirst: projectsFirst)),
           // The page scrolls up and down; the wall wraps its columns into rows when they do not fit across
@@ -163,7 +168,8 @@ class Overview extends StatelessWidget {
                               child: _FoldedColumn(
                                   col: c,
                                   alert: badgeAlert(state.columnLoad(null, local: monitor), state.aiUsageOf(null)),
-                                  onOpen: () => state.openLocalColumn(true)),
+                                  onOpen: () => state.openLocalColumn(true),
+                                  onTags: deviceTags(context, monitor?.status?.id)),
                             )
                     else if (state.deviceFolded(c.id!))
                       (
@@ -172,7 +178,8 @@ class Overview extends StatelessWidget {
                         child: _FoldedColumn(
                             col: c,
                             alert: badgeAlert(state.columnLoad(c.id, offline: c.offline), state.aiUsageOf(c.id)),
-                            onOpen: () => state.foldDevice(c.id!, false)),
+                            onOpen: () => state.foldDevice(c.id!, false),
+                            onTags: deviceTags(context, c.id)),
                       )
                     else
                       (
@@ -808,9 +815,12 @@ BadgeAlert? badgeAlert(DeviceLoad? load, ({AiUsage usage, bool offline})? usage)
 /// A folded column, as a badge: the system mark as its photo, the name's initials, and the lamp (a warning sign in
 /// 注意 orange or 危险 red while the load or the AI quota is tight). One tap opens it.
 class _FoldedColumn extends StatelessWidget {
-  const _FoldedColumn({required this.col, required this.onOpen, this.alert});
+  const _FoldedColumn({required this.col, required this.onOpen, this.alert, this.onTags});
   final DeviceColumn col;
   final VoidCallback onOpen;
+
+  /// A right-click or long-press: the device's 「所属项目」 list at that point; null: none.
+  final ValueChanged<Offset>? onTags;
   final BadgeAlert? alert;
 
   @override
@@ -835,36 +845,40 @@ class _FoldedColumn extends StatelessWidget {
           label: '展开 $name，$state',
           excludeSemantics: true,
           onTap: onOpen,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: Key('column-$key-folded'),
-              onTap: onOpen,
-              borderRadius: BorderRadius.circular(t.r),
-              child: Container(
-                decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                child: Column(children: [
-                  const Spacer(),
-                  // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
-                  OsMark(col.os, key: Key('os-mark-$key'), size: 13),
-                  const Spacer(),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      short,
-                      key: Key('column-$key-badge-name'),
-                      maxLines: 1,
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+          child: GestureDetector(
+            onSecondaryTapUp: onTags == null ? null : (d) => onTags!(d.globalPosition),
+            onLongPressStart: onTags == null ? null : (d) => onTags!(d.globalPosition),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: Key('column-$key-folded'),
+                onTap: onOpen,
+                borderRadius: BorderRadius.circular(t.r),
+                child: Container(
+                  decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                  child: Column(children: [
+                    const Spacer(),
+                    // About the name's height (15) and the warning sign's (16), so no part outweighs the rest.
+                    OsMark(col.os, key: Key('os-mark-$key'), size: 13),
+                    const Spacer(),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        short,
+                        key: Key('column-$key-badge-name'),
+                        maxLines: 1,
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: face),
+                      ),
                     ),
-                  ),
-                  const Spacer(),
-                  if (warn != null)
-                    Icon(Icons.warning_amber_rounded,
-                        key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
-                  else
-                    StatusLamp(col.lamp),
-                ]),
+                    const Spacer(),
+                    if (warn != null)
+                      Icon(Icons.warning_amber_rounded,
+                          key: Key('column-$key-alert'), size: 16, color: warn.danger ? t.danger : t.warn)
+                    else
+                      StatusLamp(col.lamp),
+                  ]),
+                ),
               ),
             ),
           ),
@@ -953,6 +967,17 @@ class _Column extends StatelessWidget {
     // The column's menu (「组件…」), where the device's components can be asked: 本机 only with a service.
     final components = componentsSourceOf(state, id);
     final menu = components == null ? null : _ColumnMenu(keyName: id ?? 'local', name: col.name, components: components);
+    // 「#」: the projects this device is tagged with; a tap ticks them (project-devices spec). 本机 by its service's id.
+    final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
+    final tags = tagId == null
+        ? null
+        : Builder(
+            builder: (anchor) => TagMark(
+              markKey: Key('column-${id ?? 'local'}-tags'),
+              count: state.projectsOfDevice(tagId).length,
+              onTap: (at) => showDeviceTagList(anchor, at, state: state, deviceId: tagId),
+            ),
+          );
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -960,11 +985,12 @@ class _Column extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (onFold == null && menu == null)
+            if (onFold == null && menu == null && tags == null)
               title
             else
               Row(children: [
                 Expanded(child: title),
+                ?tags,
                 ?menu,
                 // A touch-sized target.
                 if (onFold != null) Semantics(
