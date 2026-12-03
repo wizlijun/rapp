@@ -14,6 +14,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/overview.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/tab_chip.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../ai_usage_fixture.dart';
@@ -155,6 +156,20 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('ai-window-codex-5h')), findsNothing);
       expect(find.text('设备离线，额度不显示'), findsNWidgets(2));
+    });
+
+    testWidgets('the three tabs share one row, equally wide, the chosen one marked', (tester) async {
+      await show(tester);
+      final keys = [for (final k in ['overview', 'tasks', 'daily']) find.byKey(Key('ai-tab-$k'))];
+      final rects = [for (final f in keys) tester.getRect(f)];
+      expect(rects.map((r) => r.top).toSet(), hasLength(1));
+      expect(rects.map((r) => r.width.round()).toSet(), hasLength(1));
+      expect(rects[0].right, lessThan(rects[1].left));
+      expect(tester.widget<TabChip>(keys[0]).selected, isTrue);
+      await tester.tap(keys[2]);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TabChip>(keys[2]).selected, isTrue);
+      expect(tester.widget<TabChip>(keys[0]).selected, isFalse);
     });
 
     testWidgets('任务: asked for today, sorted, a tap opens it; a running one jumps to its terminal; agy has no cost', (tester) async {
