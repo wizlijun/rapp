@@ -57,9 +57,10 @@ pub fn update_url(file: &Path) -> String {
         .unwrap_or_else(|| OFFICIAL_URL.to_string())
 }
 
-/// The new version may replace the current one only if both carry the same designated requirement.
+/// The new version may replace the current one only if both carry the same signer; see
+/// [`rapp_update::same_signer`] for the one bundle id switch it lets through.
 pub fn same_signer(current_dr: &str, new_dr: &str) -> bool {
-    !current_dr.is_empty() && current_dr == new_dr
+    rapp_update::same_signer(current_dr, new_dr)
 }
 
 /// The owner's `auto_update` switch; anything missing or unreadable counts as on.
@@ -518,6 +519,16 @@ mod tests {
         assert!(!same_signer("", a));
         assert!(!same_signer("", ""));
         assert!(!same_signer(a, &format!("{a} ")));
+        // The one bundle id switch: only old → new, and only with the rest unchanged.
+        let b = a.replace("com.rapp.rapp", "com.rapphub.rapp");
+        assert!(same_signer(a, &b));
+        assert!(same_signer(&b, &b));
+        assert!(!same_signer(&b, a), "never back to the old id");
+        assert!(!same_signer(a, &b.replace("TEAM", "OTHER")));
+        assert!(!same_signer(a, &a.replace("com.rapp.rapp", "com.evil.rapp")));
+        assert!(!same_signer(a, &format!("{b} or anchor apple")));
+        assert!(!same_signer(r#"identifier "com.rapp.rapp" and "#, r#"identifier "com.rapphub.rapp" and "#));
+        assert!(!same_signer(r#"cdhash H"aa""#, r#"cdhash H"bb""#));
     }
 
     #[test]

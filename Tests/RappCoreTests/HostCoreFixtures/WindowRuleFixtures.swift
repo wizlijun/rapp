@@ -489,7 +489,7 @@ final class WindowRuleFixtures: XCTestCase {
         opened("not regular", regular: false)
         opened("nil bundle", bundle: nil)
         opened("empty bundle", bundle: "")
-        for id in ["com.rapp.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
+        for id in ["com.rapp.rapp", "com.rapphub.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
                    "com.apple.SecurityAgent", "com.apple.notificationcenterui", "com.apple.controlcenter",
                    "com.apple.Spotlight", "com.apple.coreservices.uiagent", "com.apple.WindowManager", "com.apple.finder"] {
             opened(id, bundle: id)

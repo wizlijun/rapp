@@ -766,6 +766,19 @@
   },
   {
     "in" : {
+      "bundle_id" : "com.rapphub.rapp",
+      "fn" : "app_opened_worth_telling",
+      "own_pid" : 20,
+      "pid" : 30,
+      "regular" : true,
+      "session_pid" : 10,
+      "since_input" : 0.5
+    },
+    "name" : "opened com.rapphub.rapp",
+    "out" : false
+  },
+  {
+    "in" : {
       "bundle_id" : "com.apple.dock",
       "fn" : "app_opened_worth_telling",
       "own_pid" : 20,

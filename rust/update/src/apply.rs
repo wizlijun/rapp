@@ -72,6 +72,25 @@ pub fn designated(r: &dyn Runner, app: &Path) -> Option<String> {
     parse_dr(&format!("{}\n{}", o.stdout, o.stderr))
 }
 
+/// The new version may replace the current one only if both carry the same designated requirement,
+/// or the new one differs only by the one-way bundle id switch `LEGACY_BUNDLE_ID` →
+/// `APP_STORE_BUNDLE_ID`: the same `identifier "…" and …` shape with everything after the
+/// identifier (anchor, certificates, team) byte for byte the same.
+pub fn same_signer(current_dr: &str, new_dr: &str) -> bool {
+    if current_dr.is_empty() {
+        return false;
+    }
+    if current_dr == new_dr {
+        return true;
+    }
+    let old = format!("identifier \"{}\" and ", crate::LEGACY_BUNDLE_ID);
+    let new = format!("identifier \"{}\" and ", crate::APP_STORE_BUNDLE_ID);
+    match (current_dr.strip_prefix(&old), new_dr.strip_prefix(&new)) {
+        (Some(a), Some(b)) => !a.is_empty() && a == b,
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
     pub app: PathBuf,
@@ -98,7 +117,7 @@ pub fn verify(r: &dyn Runner, zip: &Path, dir: &Path, version: &str, current_dr:
         let got: String = got.chars().take(32).collect();
         return Err(fail(format!("包里的版本是 {got}，不是 {v}")));
     }
-    let signature_changed = designated(r, &app).as_deref() != Some(current_dr);
+    let signature_changed = !same_signer(current_dr, designated(r, &app).as_deref().unwrap_or_default());
     Ok(Verified { app, signature_changed })
 }
 
@@ -369,6 +388,19 @@ mod tests {
         let v = verify(&r, &d.path().join("rapp-0.5.0.zip"), d.path(), "0.5.0", DR).unwrap();
         assert_eq!(v, Verified { app: d.path().join("0.5.0/rapp.app"), signature_changed: false });
         assert!(!stale.exists(), "the old unpack dir is removed first");
+    }
+
+    #[test]
+    fn verify_lets_the_bundle_id_switch_through() {
+        let d = tempfile::tempdir().unwrap();
+        let old = r#"identifier "com.rapp.rapp" and anchor apple generic and certificate leaf[subject.OU] = T5G56DH47L"#;
+        let new = r#"identifier "com.rapphub.rapp" and anchor apple generic and certificate leaf[subject.OU] = T5G56DH47L"#;
+        let r = verifier(0, new, "0.5.0");
+        let v = verify(&r, &d.path().join("rapp-0.5.0.zip"), d.path(), "0.5.0", old).unwrap();
+        assert!(!v.signature_changed);
+        let other = r#"identifier "com.rapphub.rapp" and anchor apple generic and certificate leaf[subject.OU] = OTHER"#;
+        let r = verifier(0, other, "0.5.0");
+        assert!(verify(&r, &d.path().join("rapp-0.5.0.zip"), d.path(), "0.5.0", old).unwrap().signature_changed);
     }
 
     #[test]
