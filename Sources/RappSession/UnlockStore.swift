@@ -53,6 +53,7 @@ public final class UnlockStore {
         guard !device.isEmpty else { throw UnlockStoreError.invalidCredential }
         return [
             kSecClass as String: kSecClassGenericPassword,
+            // A fixed name, not the bundle id: renaming it would lose the stored password.
             kSecAttrService as String: "com.rapp.rapp.system-password",
             kSecAttrAccount as String: device,
             kSecAttrSynchronizable as String: false,

@@ -2913,7 +2913,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 ## Mac 包标识换成 com.rapphub.rapp（App Store 一条记录管 iPhone/iPad/Mac，2026-12-03 用户定）
 
 - [x] 过渡：自动更新放行「只把包标识从 com.rapp.rapp 换成 com.rapphub.rapp、其余签名要求不变」这一步（feat/bundle-id-bridge，main 5b641474）
-- [ ] 切换：`feat/bundle-id-switch`（a258350a，worktree `.worktrees/bundle-id-switch`）**先别合并**。等含 5b641474 的版本发出后至少 3 天（自动更新 20 小时查一次），大部分 Mac 升上过渡版了再合。早合的话，没升过渡版的 Mac 自动更新会被拒、只能手动装 pkg
+- [x] 切换：`feat/bundle-id-switch`。用户要求尽早发（2026-12-03），过渡版打完 tag 就合并，没等 3 天。代价：过渡版发出后没来得及升级的 Mac，自动更新会被拒，要手动装 pkg
 - [ ] 切换版的发版说明要单独一条写：升级后要在「隐私与安全性」里重新打开 rApp 的「录屏与系统录音」和「辅助功能」
 - [ ] 切换版发出后实机看：自动更新能从过渡版换过去；登录项里 rApp 的名字和图标正常；被控端密码（钥匙串）还在
 - [ ] App Store Connect 建 App 记录（iOS + macOS，套装 ID com.rapphub.rapp），之后申请 Persistent Content Capture
