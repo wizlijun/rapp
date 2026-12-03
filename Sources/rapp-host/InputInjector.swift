@@ -60,7 +60,7 @@ final class InputInjector {
             event.post(tap: .cghidEventTap)
 
         case let .text(text):
-            activateIfNeeded()
+            activateIfNeeded(table: table)
             for chunk in chunkUTF16(text) {
                 for keyDown in [true, false] {
                     guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown) else { continue }
@@ -74,7 +74,7 @@ final class InputInjector {
             }
 
         case let .key(keyCode, modifiers, down):
-            activateIfNeeded()
+            activateIfNeeded(table: table)
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: down) else { return }
             event.flags = CGEventFlags(rawValue: modifiers)
             event.post(tap: .cghidEventTap)
@@ -211,8 +211,16 @@ final class InputInjector {
         return ids.prefix(Int(count)).map(CGDisplayBounds)
     }
 
-    private func activateIfNeeded() {
-        guard let app, !app.isActive else { return }
+    private func activateIfNeeded(table: [WindowInfo]) {
+        guard let app else { return }
+        // Every window was hidden or minimized on A meanwhile (the table is empty): bring one
+        // back first, so the keys land in a window B can see.
+        if table.isEmpty, WindowCapture.restoreWindows(of: app) {
+            app.activate()
+            usleep(300_000)
+            return
+        }
+        guard !app.isActive else { return }
         app.activate()
         usleep(50_000)
     }

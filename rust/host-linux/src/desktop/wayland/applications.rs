@@ -59,7 +59,20 @@ impl Wayland {
             })
             .collect())
     }
-    pub fn select_application(&mut self, app: Application, input: bool) -> Result<Display> {
+    pub fn select_application(
+        &mut self,
+        app: Application,
+        input: bool,
+        restore: bool,
+    ) -> Result<Display> {
+        // Opening for real: a window out of view (scratchpad, another workspace, a group's
+        // background tab) is brought back first, and streamed once it shows.
+        if restore
+            && self.application_capture_supported()
+            && hyprland::restore(app.pid).unwrap_or(false)
+        {
+            super::super::wait_until(|| hyprland::shows(app.pid).unwrap_or(false));
+        }
         let windows = self.native_windows()?;
         ensure!(
             windows.iter().any(|w| w.pid == app.pid),
