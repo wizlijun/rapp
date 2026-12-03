@@ -164,11 +164,57 @@ impl X11 {
         }
         Ok(windows)
     }
-    pub fn select_application(&mut self, app: Application) -> Result<Display> {
+    /// The app's managed top-level windows that do not show (minimized, on another desktop),
+    /// front first. Only window managers that keep a client list (EWMH) know such windows.
+    fn hidden_windows(&self, pid: u32) -> Result<Vec<u32>> {
+        let mut ids = self.words(self.root, "_NET_CLIENT_LIST_STACKING")?;
+        if ids.is_empty() {
+            ids = self.words(self.root, "_NET_CLIENT_LIST")?;
+        }
+        let mut hidden = vec![];
+        for id in ids.into_iter().rev().take(1024) {
+            let found = (|| -> Result<bool> {
+                let attrs = self.conn.get_window_attributes(id)?.reply()?;
+                Ok(attrs.map_state != xproto::MapState::VIEWABLE
+                    && attrs.class == xproto::WindowClass::INPUT_OUTPUT
+                    && !attrs.override_redirect
+                    && self.words(id, "_NET_WM_PID")?.first() == Some(&pid)
+                    && self.words(id, "WM_TRANSIENT_FOR")?.is_empty())
+            })();
+            if found.unwrap_or(false) {
+                hidden.push(id);
+            }
+        }
+        Ok(hidden)
+    }
+    /// Brings back `pid`'s frontmost hidden window: activating it makes an EWMH window manager
+    /// switch to its desktop and de-iconify it; an iconic window is also mapped (ICCCM 4.1.4).
+    /// True when one was asked to come back.
+    pub fn restore_application(&self, pid: u32) -> Result<bool> {
+        let Some(&id) = self.hidden_windows(pid)?.first() else {
+            return Ok(false);
+        };
+        self.send_wm(id, "_NET_ACTIVE_WINDOW", [2, 0, 0, 0, 0])?;
+        // WM_STATE: 3 is IconicState.
+        if self.words(id, "WM_STATE")?.first() == Some(&3) {
+            self.conn.map_window(id)?.check()?;
+        }
+        self.conn.flush()?;
+        Ok(true)
+    }
+    fn shows(&self, pid: u32) -> bool {
+        self.native_windows()
+            .is_ok_and(|windows| windows.iter().any(|w| w.pid == pid))
+    }
+    pub fn select_application(&mut self, app: Application, restore: bool) -> Result<Display> {
         ensure!(
             self.application_capture_supported(),
             "X11 compositor does not support isolated window capture"
         );
+        // Opening for real: a minimized window, or one on another desktop, is brought back first.
+        if restore && !self.shows(app.pid) && self.restore_application(app.pid).unwrap_or(false) {
+            super::super::wait_until(|| self.shows(app.pid));
+        }
         let windows = self.native_windows()?;
         ensure!(
             windows.iter().any(|w| w.pid == app.pid),

@@ -45,8 +45,10 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private let updates = UpdateGate()
 
     /// Finds the app's largest normal on-screen window. Launches the app if it
-    /// is not running; if it runs but shows no window (closed windows are often
-    /// only hidden), asks it once to reopen. Gives up after 10 seconds in all,
+    /// is not running; if it runs but shows no window, first brings back what is
+    /// there (unhides a hidden app, un-minimizes its frontmost minimized window),
+    /// and only when that shows nothing within 2 seconds asks it once to reopen
+    /// (closed windows are often only hidden). Gives up after 10 seconds in all,
     /// including any ScreenCaptureKit call that never returns. `quiet` (a probe) leaves A as it is: an app that
     /// is not running or shows no window fails, and nothing is raised; it gives up after 2 seconds.
     static func find(bundleID: String, quiet: Bool = false) async throws -> FoundApp {
@@ -63,6 +65,10 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
         let deadline = Date().addingTimeInterval(quiet ? 2 : 10)
         var askedToReopen = false
+        var restored = false
+        // A restored window can take a moment (the Dock animation) to count as on screen;
+        // a reopen meanwhile could make a document app open an extra untitled window.
+        var reopenAfter = Date()
         repeat {
             let content: SCShareableContent
             do {
@@ -83,7 +89,14 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 else { throw HostError("macOS reports no display") }
                 return FoundApp(app: app, scApp: scApp, window: best, display: display)
             }
-            if !quiet, !askedToReopen, let url = app.bundleURL {
+            if !quiet, !restored {
+                restored = true
+                if restoreWindows(of: app) {
+                    reopenAfter = Date().addingTimeInterval(2)
+                    app.activate()
+                }
+            }
+            if !quiet, !askedToReopen, Date() >= reopenAfter, let url = app.bundleURL {
                 askedToReopen = true
                 // Same as `open -b <bundle-id>`: a running app gets a reopen event.
                 let cfg = NSWorkspace.OpenConfiguration()
@@ -92,7 +105,16 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             try await Task.sleep(nanoseconds: 300_000_000)
         } while Date() < deadline
-        throw HostError("\(bundleID) has no window on screen (open one, and make sure it is not minimized)")
+        throw HostError("\(bundleID) has no window on screen (open one)")
+    }
+
+    /// Brings back a hidden (⌘H) app and its frontmost minimized window, as a Dock click would.
+    /// True when something was asked to come back. Never called for a probe.
+    @discardableResult
+    static func restoreWindows(of app: NSRunningApplication) -> Bool {
+        let wasHidden = app.isHidden
+        if wasHidden { app.unhide() }
+        return WindowResizer.unminimizeFrontmost(pid: app.processIdentifier) || wasHidden
     }
 
     /// The display a desktop session shows (`desktop:` is the main one), with its number in
