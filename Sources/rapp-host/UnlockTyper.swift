@@ -7,14 +7,23 @@ import RappCore
 /// The password is never logged or kept.
 enum UnlockTyper {
     /// Blocking (about 1.2 s): call it off the session queue.
+    ///
+    /// Types nothing while another account has the screen (multi-account §5): the lock screen there is not
+    /// this session's, and the keys would land with whoever is on it. Still the HID tap: the lock screen is
+    /// known to take keys from it.
     static func type(_ password: String, display: CGRect) {
+        guard Console.here() else { return }
+        func post(_ event: CGEvent) {
+            guard Console.here() else { return }
+            event.post(tap: .cghidEventTap)
+        }
         let source = CGEventSource(stateID: .combinedSessionState)
         let centre = CGPoint(x: display.midX, y: display.midY)
         func mouse(_ type: CGEventType) {
             guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: centre,
                                       mouseButton: .left) else { return }
             event.flags = []
-            event.post(tap: .cghidEventTap)
+            post(event)
         }
         typeUnlockPassword(password,
             isLocked: { screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) },
@@ -31,14 +40,14 @@ enum UnlockTyper {
                     chunk.withUnsafeBufferPointer {
                         event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
                     }
-                    event.post(tap: .cghidEventTap)
+                    post(event)
                 }
             },
             pressReturn: {
                 for down in [true, false] {
                     guard let event = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: down) else { continue }
                     event.flags = []
-                    event.post(tap: .cghidEventTap)
+                    post(event)
                 }
             })
     }

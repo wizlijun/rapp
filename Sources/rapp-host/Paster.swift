@@ -154,22 +154,23 @@ final class Paster {
     private func sendPaste() {
         guard !cancelled else { return }
         lastPasteSent = now()
-        let source = CGEventSource(stateID: .hidSystemState)
+        // This login session's state, as the injector's: the paste stays in the session (multi-account §5).
+        let source = CGEventSource(stateID: .combinedSessionState)
         // Carry the left-command device bit (0x8) and wrap V with Left Command press/release so
         // Flutter macOS apps (whose key responder tracks sided modifier bits) recognise ⌘V too.
         let cmdFlags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x8)
         if let cmdDown = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true) {
             cmdDown.flags = cmdFlags
-            cmdDown.post(tap: .cghidEventTap)
+            postHere(cmdDown)
         }
         for down in [true, false] {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down) else { continue }
             event.flags = cmdFlags
-            event.post(tap: .cghidEventTap)
+            postHere(event)
         }
         if let cmdUp = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false) {
             cmdUp.flags = []
-            cmdUp.post(tap: .cghidEventTap)
+            postHere(cmdUp)
         }
     }
 

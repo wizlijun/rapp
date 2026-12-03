@@ -24,3 +24,30 @@ public func onConsole(_ session: [String: Any]?) -> Bool {
 public func lockedHere(_ session: [String: Any]?) -> Bool {
     screenLocked(session) && onConsole(session)
 }
+
+/// Whether a command from B goes ahead while this session is off the screen: only what shapes the picture
+/// (`setStream`, `setView`). Keys, clicks, pastes, window and menu commands, input sources, unlock and
+/// cover dismissal are dropped before anything is posted (multi-account §4.2, §5).
+public func passesOffConsole(_ message: Message) -> Bool {
+    switch message {
+    case .setStream, .setView: return true
+    default: return false
+    }
+}
+
+/// Paces the `inputBlocked("other user")` notices: the host's 1 s check always sends (`force`), so B keeps showing
+/// view only; a dropped input adds one only when none went out in the last second.
+public struct OtherUserPacer {
+    private var last: TimeInterval?
+
+    public init() {}
+
+    public mutating func pass(at now: TimeInterval, force: Bool = false) -> Bool {
+        if !force, let last, now - last < 1 { return false }
+        last = now
+        return true
+    }
+
+    /// Back on the screen: the next time off it is told at once.
+    public mutating func reset() { last = nil }
+}

@@ -357,6 +357,10 @@ final class Session {
     private var sentLocked: Bool?
     /// A password is being typed at the lock screen; another unlock waits for it.
     private var unlocking = false
+    /// Whether this login session is on the screen (multi-account §4.1), as last looked; from the hello until the end.
+    private var console: ConsoleWatcher?
+    private var onScreen = true
+    private var otherUser = OtherUserPacer()
 
     /// The window table last sent; input and window commands are checked against it.
     private var table: [WindowInfo] = []
@@ -443,7 +447,7 @@ final class Session {
         // Every command from B passes one gate; only input can be held back (R7).
         switch message {
         case .text, .key, .mouse, .scroll, .paste, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
-            guard started, !failing, admit(message) else { return }
+            guard started, !failing, passConsole(message), admit(message) else { return }
         default:
             break
         }
@@ -467,6 +471,7 @@ final class Session {
             started = true
             awake.begin()
             startInputTimer()
+            startConsole()
             output.log("client connected: \(app), \(streamDescription(mode))" + (peerName.map { ", from \($0)" } ?? ""))
             output.emit(.sessionStarted(client: clientDescription, mode: mode, fps: Int(fps)))
             if let target = desktopTarget(app) { startDesktop(target) } else { startCapture(bundleID: app) }
@@ -641,6 +646,39 @@ final class Session {
         }
     }
 
+    // MARK: Another account on the screen (multi-account §4)
+
+    /// Off the screen only `setStream` and `setView` go ahead; the rest is dropped before anything acts on A,
+    /// B is told "other user" (at most once a second) and a paste gets its answer.
+    private func passConsole(_ message: Message) -> Bool {
+        guard !passesOffConsole(message), !Console.here() else { return true }
+        if otherUser.pass(at: ProcessInfo.processInfo.systemUptime) { send(.inputBlocked(by: otherUserBy)) }
+        if case let .paste(seq, _) = message { send(.pasted(seq: seq, error: otherUserNotice)) }
+        return false
+    }
+
+    /// Follows the screen for the whole session.
+    private func startConsole() {
+        let watcher = ConsoleWatcher(queue: queue) { [weak self] here in self?.consoleLooked(here) }
+        console = watcher
+        watcher.start()
+    }
+
+    /// Every look (each second, and on a switch): while off the screen B is told "other user" each second, which
+    /// keeps its view-only state; B lets it go after 3 s without one. Not before `ready` (`sentLocked` set).
+    private func consoleLooked(_ here: Bool) {
+        guard !ended, !failing else { return }
+        if here != onScreen {
+            onScreen = here
+            output.log(here ? "session is on the screen" : "session left the screen")
+        }
+        if here {
+            otherUser.reset()
+        } else if sentLocked != nil, otherUser.pass(at: ProcessInfo.processInfo.systemUptime, force: true) {
+            send(.inputBlocked(by: otherUserBy))
+        }
+    }
+
     // MARK: Yielding to other devices
 
     /// Whether `message` goes ahead; reports this session's input and tells B when its input waits.
@@ -717,7 +755,7 @@ final class Session {
         timer.setEventHandler { [weak self] in
             guard let self, !self.ended, !self.failing else { return }
             self.sendLocked()
-            guard !screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) else { return }
+            guard !Console.lockedHere() else { return }
             self.lockWaitTimer?.cancel()
             self.lockWaitTimer = nil
             self.startCapture(bundleID: bundleID)
@@ -727,7 +765,7 @@ final class Session {
     }
 
     private func startCapture(bundleID: String) {
-        if announced == nil, screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) {
+        if announced == nil, Console.lockedHere() {
             waitForUnlock(bundleID: bundleID)
             return
         }
@@ -892,7 +930,8 @@ final class Session {
     /// Sends A's lock state if it changed since the last send (at ready, then every tick).
     private func sendLocked() {
         guard !ended, !failing else { return }
-        let locked = screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any])
+        // Off the screen a session may say it is locked too, with no lock screen of its own: not locked here.
+        let locked = Console.lockedHere()
         guard locked != sentLocked else { return }
         sentLocked = locked
         focusSession?.locked(locked)
@@ -903,7 +942,7 @@ final class Session {
     /// Types B's password at the lock screen; dropped (and B told A's state again) when A is not locked.
     private func unlock(_ password: String) {
         guard injector != nil || announced != nil && capture == nil else { return }
-        guard screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) else {
+        guard Console.lockedHere() else {
             output.log("unlock dropped: A is not locked")
             sentLocked = false
             send(.screenLocked(false))
@@ -924,7 +963,7 @@ final class Session {
             // Hold the lock until macOS has finished verifying, so the next typist sees the settled state.
             let typeAndSettle = {
                 UnlockTyper.type(password, display: main)
-                waitUntilUnlocked(isLocked: { screenLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) },
+                waitUntilUnlocked(isLocked: { Console.lockedHere() },
                                   sleep: { Thread.sleep(forTimeInterval: $0) })
             }
             do {
@@ -1314,6 +1353,8 @@ final class Session {
         pollTimer = nil
         lockWaitTimer?.cancel()
         lockWaitTimer = nil
+        console?.stop()
+        console = nil
         paster?.end()
         paster = nil
         focusSession?.stop()
