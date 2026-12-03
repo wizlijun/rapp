@@ -2838,17 +2838,23 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 对齐 `0.15.125`（`fe35504f` `需要你` 忽略/静音规则、提醒日志与界面减量，及 `34aa04ca` AI 用量详情 `概览 / 任务 / 每天` 横排等宽标签）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,462 项测试（含 `local_section_test.dart` / `needs_quiet_test.dart` / `needs_log_test.dart` / `needs_you_test.dart` / `ai_usage_test.dart` 独立复测 84/84 全过）。
 - [x] `v0.15.125`（源码 `77f2fe2c`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.125` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015125-parity.md`。
 
+## Linux 0.15.126 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.126`（`4684e7a7` / `b89ac36d`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.126](https://github.com/wizlijun/rapp/releases/tag/v0.15.126) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.126`（`d66f4494` 顶栏 `全景` 与范围菜单合二为一、`自由区` 在 `#` 清单中支持多选，及 `88886ebc` 全局设置自定义写作面板快捷键并接入 Linux `WorkerSessionPort` / `FlutterEditor` / `term_keys`，分离窗口 `rapp_windows.cc` 保持 `Ctrl+Enter` 待跟进）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,474 项测试（`+5474 ~7` 零失败一次通过）。
+- [x] `v0.15.126`（源码 `7e8a32ae`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.126` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015126-parity.md`。
+
 ## 打开串流前先还原隐藏 / 最小化的窗口（fix/restore-hidden-windows，2026-12-03）
 起因：Linux 上打开一个窗口全被最小化的 app，报 `rapp-host exited: application has no visible windows`；Windows、macOS 同一个根因（列窗口时把最小化 / 隐藏的跳过了，打开前也不还原）。现在正常打开（不是「看一眼」的探测）时先还原，再串流；运行中按键时窗口全没了，也先还原。
 - [x] macOS + Linux 已合进 main（cf377630）。Mac 上：`swift build`；host-linux 交叉 `cargo check` / clippy `-D warnings`（x86_64-unknown-linux-musl）；Hyprland `restore_target` 的单测在临时 crate 里跑过（host-linux 的测试这台 Mac 链接不了）。
-- [ ] **Windows 部分在分支 `fix/restore-minimized-windows-win`（a3ad2e37，已推到 origin）**：Windows 机器上过 `scripts/check-windows.ps1` 再合进 main。Mac 上只跑过 `x86_64-pc-windows-gnu` 的 clippy `-D warnings` 和 `tests/classify.rs`。
+- [x] **Windows 部分（分支 `fix/restore-minimized-windows-win`，`a3ad2e37`）已在 Windows 实机过 `scripts/check-windows.ps1` 并合入 main**：全量 `cargo clippy --workspace --all-targets -- -D warnings`（0 warnings）、全量 Rust 测试（`rapp-host-windows`、`rapp-host-core`、`rapp-svc-windows` 44/44 + `boundary` 6/6、`rapp-term` ConPTY、`rapp-testkit` 全部套件含偶发负载项单跑均全过）及 `flutter analyze` + 全量 Flutter 测试（5,450+ 项）全部通过。
 - 实机检查（都没做过）：
   - [ ] macOS：⌘H 隐藏的 app、窗口全最小化的 app，从 B 打开都能看到窗口；会话中把窗口全最小化后在 B 上打字，窗口回来、字打进去；「看一眼」不会把窗口拉出来
   - [ ] Linux X11：窗口全最小化、或在别的虚拟桌面，打开后窗口回来并开始串流
   - [ ] Hyprland（Omarchy）：窗口在 scratchpad（special workspace）或别的工作区，打开后被拉到眼前
   - [ ] Windows：窗口全最小化的 app 打开后被还原；缩到托盘的 app（比如微信）2 秒后被再启动一次、主窗口出来；运行中全最小化后按键先还原
 - 定了：缩到托盘的 app 2 秒后再启动一次 exe 保留（和 macOS 的“重新打开”一致；不是单实例的 app 会多开一个窗口，可以接受）。
-- [ ] **main 上已有的失败，和这次无关**：`cargo test -p rapp-svc-windows --lib` 的 `install::tests::cleanup_user_mode_leftovers_works_even_after_run_value_already_removed` 在 b6795c85 上稳定失败（`svc-windows/src/install.rs:1194`，`USER_ENV_KEY` 的 `Path` 没被清掉）；用的是假系统，不看环境。最近改过这个文件的是 83f194bc。归 Windows session 修，修完要过 Windows 门禁。
+- [x] **已修复 main 上两处 `rapp-svc-windows` 失败并过 Windows 门禁**：(1) `rust/svc-windows/src/install.rs` 新增跨平台 `parent_win` 替代 `Path::parent()`，使 `cleanup_user_mode_leftovers_works_even_after_run_value_already_removed` 在 Windows 与 Unix 宿主上均稳定通过；(2) `rust/service/src/ai_usage/mod.rs` 注释移除字面量 `CreateProcessAsUserW`，使 `rapp-svc-windows --test boundary`（6/6）在全平台通过。
 
 ## 「需要你」的忽略、提醒日志、界面减量（规格 `docs/superpowers/specs/2026-12-03-rapp-needs-ignore-design.md`，分支 `feat/needs-ignore`）
 

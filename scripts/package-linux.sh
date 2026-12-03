@@ -187,20 +187,21 @@ readiness / mid-word release tail, relay-backed center auto-discovery & guest
 access, full center-service data sync (`prefs` open documents, `inputs` with
 synced deletions, `pins`, `rules`, UTF-8 Chinese payloads, `rapp center prefs`,
 and git-free data directory), equal overview metric blocks & folded device ID
-badges, quiet lock icon for `不锁屏`, divider-free `自由区` project dropdown
-and overview `自由区` card, left-docked folded device badges with flight
-animation (without lanyard slot or icon ring), `需要你` ignore/reminder log and
-equal-width AI usage detail tabs, restoring hidden/minimized application windows
-before streaming on X11/Hyprland, session-list standby peek (including
+badges, quiet lock icon for `不锁屏`, combined top-bar `全景`/scope button with
+multi-select `自由区` in `#` tags and overview `自由区` card, customizable
+writing-panel shortcut in global settings, left-docked folded device badges with
+flight animation (without lanyard slot or icon ring), `需要你` ignore/reminder
+log and equal-width AI usage detail tabs, restoring hidden/minimized application
+windows before streaming on X11/Hyprland, session-list standby peek (including
 `host-linux` quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal
-consent hints share the macOS 0.15.125 layout and rules (alongside hardened
+consent hints share the macOS 0.15.126 layout and rules (alongside hardened
 multi-user & TCP relay support in `rapp-relay`, with 99 default relayed streams
 per device and reliable TCP close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.125); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.126); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity

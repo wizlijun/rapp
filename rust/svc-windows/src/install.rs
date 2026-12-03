@@ -239,6 +239,21 @@ pub fn join_win(base: &Path, child: &str) -> PathBuf {
     }
 }
 
+/// Parent directory helper that handles Windows `\` paths even when tests run on Unix hosts.
+fn parent_win(path: &Path) -> Option<PathBuf> {
+    let s = path.to_string_lossy();
+    if s.contains('\\') && !s.contains('/') {
+        let trimmed = s.trim_end_matches('\\');
+        let idx = trimmed.rfind('\\')?;
+        if idx == 0 {
+            return None;
+        }
+        Some(PathBuf::from(&trimmed[..idx]))
+    } else {
+        path.parent().map(Path::to_path_buf)
+    }
+}
+
 pub fn version_dir(install: &Path, version: &str) -> PathBuf {
     join_win(install, &format!("app-{version}"))
 }
@@ -606,8 +621,8 @@ pub fn cleanup_user_mode_leftovers(sys: &mut dyn System) {
     }
     // Also clean up leftover default per-user PATH and Start Menu shortcut in case a prior
     // interrupted install already removed `HKCU\...\Run\rapp`.
-    if let Some(local_parent) = sys.local_appdata_dir().parent() {
-        let default_user_install = join_win(&join_win(local_parent, "Programs"), "rapp");
+    if let Some(local_parent) = parent_win(&sys.local_appdata_dir()) {
+        let default_user_install = join_win(&join_win(&local_parent, "Programs"), "rapp");
         let _ = undo(sys, Mode::User, &default_user_install, Item::Path);
     }
     if sys.shortcut_exists(false) {
