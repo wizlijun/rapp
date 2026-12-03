@@ -552,14 +552,8 @@ class _FoldedColumn extends StatelessWidget {
               borderRadius: BorderRadius.circular(t.r),
               child: Container(
                 decoration: t.panelBox(border: warn == null ? t.line : (warn.danger ? t.danger : t.warn)),
-                padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                 child: Column(children: [
-                  // The lanyard slot.
-                  Container(
-                    width: 16,
-                    height: 3,
-                    decoration: BoxDecoration(color: t.line, borderRadius: BorderRadius.circular(2)),
-                  ),
                   const Spacer(),
                   Container(
                     width: 30,
