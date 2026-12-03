@@ -48,6 +48,7 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 - Give each person a macOS account; each signs in, opens rApp and enters their own relay and key
 - Each account is a device of its own: its own apps, terminals and ports, unseen by the others
 - No need to log out when switching users: text terminals and port sharing keep working in the background
+- Only the account on the screen can work its desktop and apps; anyone else opening them sees that another user has the screen, view only
 - macOS only
 
 ### Windows 11 / Server 2022 (x64)

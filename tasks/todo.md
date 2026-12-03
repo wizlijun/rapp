@@ -2914,8 +2914,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 设计稿：`docs/superpowers/specs/2026-12-03-rapp-multi-account-design.md`，计划：`docs/superpowers/plans/2026-12-03-rapp-multi-account.md`。分三段：段一端口（`feat/multi-account-ports`）、段二屏幕与键鼠（`feat/multi-account-screen`）、段三升级（`feat/multi-account-upgrade`）。
 
-- [ ] **段一不要单独发版。** 段一让第二个账户的服务起得来；段二之前，从远处操作不在屏幕上的账户的桌面，键鼠会落到屏幕上那个人的桌面里（设计稿 §1、§5）。段一、段二合并后一起发。
-- [ ] 段二合并时，README（中英）「一台 Mac，几个人同时用」加回一条：桌面和应用只有屏幕上的那个账户能操作；别人打开会看到「别的用户正在用这台电脑的屏幕，现在只能看」（段一没做这件事，先没写）。
+- 合并顺序：段二（屏幕与键鼠）先合并，再合段一（端口）。段一让第二个账户的服务起得来；没有段二时，从远处操作不在屏幕上的账户的桌面，键鼠会落到屏幕上那个人的桌面里（设计稿 §1、§5）。
 - [ ] 网站（`website/index.html`）现在没有放技巧的段落；要放的话，把 README 那一节搬过去（中、英、日）。
 - [ ] 申请 Persistent Content Capture（设计稿 §10，用开发者账号填申请表，用户做）。
 
