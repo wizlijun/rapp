@@ -79,6 +79,7 @@ import '../llm_api.dart';
 import 'projects.dart';
 import 'resources_state.dart';
 import 'scope.dart';
+import 'overview_model.dart' show WallFilter;
 import '../embed/tidy_mode.dart';
 import '../labels.dart';
 import 'session_model.dart';
@@ -2273,6 +2274,23 @@ class MainState extends ChangeNotifier {
   void showPanel(PanelTab tab) {
     if (panel == tab) return;
     panel = tab;
+    notifyListeners();
+  }
+
+  /// What the overview's wall shows only, picked on its counts row; null: everything. Kept until it is cleared
+  /// (leaving 全景 or switching scope keeps it), not across a restart.
+  WallFilter? get wallFilter => _wallFilter;
+  WallFilter? _wallFilter;
+
+  /// The counts row's 等你, 在忙/空闲 or 流量 block: on, or off when it is the one on.
+  void toggleWallFilter(WallFilter f) {
+    _wallFilter = _wallFilter == f ? null : f;
+    notifyListeners();
+  }
+
+  void clearWallFilter() {
+    if (_wallFilter == null) return;
+    _wallFilter = null;
     notifyListeners();
   }
 

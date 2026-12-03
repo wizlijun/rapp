@@ -26,6 +26,23 @@ OverviewCounts overviewCounts(List<SessionEntry> entries, {required int online, 
   );
 }
 
+/// What the wall shows only, picked on the counts row: 等你 (and 已断开), 在忙, or what streams now (流量).
+enum WallFilter { waiting, busy, streaming }
+
+/// [e] stays on the wall under [f].
+bool wallKeeps(WallFilter f, SessionEntry e) => switch (f) {
+      WallFilter.waiting => e.lamp == Lamp.waiting || e.lamp == Lamp.disconnected,
+      WallFilter.busy => e.lamp == Lamp.active,
+      WallFilter.streaming => (e.bytesPerSecond ?? 0) > 0,
+    };
+
+/// The filter's words: 「只看在忙」, 「现在没有在忙的会话」.
+String wallFilterWord(WallFilter f) => switch (f) {
+      WallFilter.waiting => '等你和已断开',
+      WallFilter.busy => '在忙',
+      WallFilter.streaming => '在传画面',
+    };
+
 /// The 设备 block's 在忙: devices with a session at work (lamp 活动) among [entries].
 int busyDevices(Iterable<SessionEntry> entries) => {for (final e in entries) if (e.lamp == Lamp.active) e.id}.length;
 
