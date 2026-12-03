@@ -133,15 +133,15 @@ void main() {
     expect(s.savedTerms('111'), isEmpty);
   });
 
-  test('favorite_verb_orders_open_restore_new', () async {
+  test('favorite_verb_orders_restore_new', () async {
     s.prefs.termOpen['111'] = 'text';
-    // A live terminal with no session here: 打开.
+    // A live terminal with no session here: still 新建 (it is listed on its own card).
     liveRows = [
       {'id': 'term:pty:l', 'name': 'l', 'command': 'zsh', 'activity': 1},
     ];
     savedRows = [saved('a', 'a', boot: true)];
     await listed();
-    expect(s.favoriteVerb(terms), '打开');
+    expect(s.favoriteVerb(terms), '新建');
     // Nothing live, a saved one from before boot: 恢复.
     liveRows = [];
     await listed();

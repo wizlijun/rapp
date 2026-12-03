@@ -14,7 +14,10 @@ import 'lifecycle.dart' show disconnectWord, needsPassword;
 import 'password_prompt.dart';
 import 'main_state.dart';
 import 'session_model.dart';
+import 'term_restore_dialog.dart' show showTermRestore;
+import 'terms_entry.dart' show termsEntry, termsEntryName;
 import 'tokens.dart';
+import 'workspace_store.dart' show AppRef;
 
 const _menuWidth = 290.0;
 
@@ -130,8 +133,23 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
 
   void _open(String app, String name) {
     if (!_canOpen) return;
+    if (app == termsEntry) return _openTerms();
     _close();
     state.openOrSwitch(id, app, name);
+  }
+
+  /// 终端 does what the column's pinned 终端 card does: 恢复 opens the restore list, else a new terminal (or the
+  /// pixel Terminal where text terminals cannot be made). The running ones have their own cards.
+  void _openTerms() {
+    final entry = AppRef(id, termsEntry, termsEntryName);
+    // The list opens over the window once the menu has gone: from the navigator's own context, which stays.
+    final host = Navigator.of(context).context;
+    _close();
+    if (state.favoriteVerb(entry) == '恢复') {
+      showTermRestore(host, state, id);
+    } else {
+      state.openFavorite(entry);
+    }
   }
 
   void _openPicked() {
@@ -343,7 +361,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     final session = _session(a.app);
     final picked = index == _pick && (_keyed || !_touch);
     final word = switch (session?.lamp) {
-      null => picked ? '打开' : '',
+      null => picked ? (a.app == termsEntry ? state.favoriteVerb(AppRef(id, termsEntry, termsEntryName)) : '打开') : '',
       Lamp.connecting => '连接中',
       Lamp.disconnected => '已断开',
       _ => '已打开',
