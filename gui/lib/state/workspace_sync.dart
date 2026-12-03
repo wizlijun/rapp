@@ -66,6 +66,8 @@ KeyedDoc foldSameNames(KeyedDoc mine, KeyedDoc theirs) {
     }
     tv['members'] = members;
     tv['pinned'] = tv['pinned'] == true || v['pinned'] == true;
+    final devices = <Object?>{...(tv['devices'] as List? ?? const []), ...(v['devices'] as List? ?? const [])};
+    if (devices.isNotEmpty) tv['devices'] = devices.toList();
     mine.items.remove(k);
     mine.items[twin] = KeyedItem(max(t.at, mine.items[twin]?.at ?? 0) + 1, tv);
     mine.order = [for (final o in mine.order) o == k ? twin : o];

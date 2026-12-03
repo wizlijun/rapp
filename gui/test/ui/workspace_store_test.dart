@@ -157,6 +157,44 @@ void main() {
     expect(old.projects.single.pinned, isFalse);
   });
 
+  test('devices round-trip, default empty and are not written when empty', () {
+    final w = Workspace(projects: [Project('p', '写周报', [], false, ['111111111', '222222222']), Project('q', '发版')]);
+    final json = w.toJson();
+    final projects = json['projects'] as List;
+    expect((projects[0] as Map)['devices'], ['111111111', '222222222']);
+    expect((projects[1] as Map).containsKey('devices'), isFalse);
+    final back = Workspace.fromJson(jsonDecode(jsonEncode(json)));
+    expect(back.projects.map((p) => p.devices), [
+      ['111111111', '222222222'],
+      isEmpty,
+    ]);
+    final dup = Workspace.fromJson({
+      'version': 1,
+      'projects': [
+        {'id': 'p', 'name': 'x', 'members': [], 'devices': ['1', '1', '2']},
+      ],
+    });
+    expect(dup.projects.single.devices, ['1', '2']);
+  });
+
+  test('devices that are not a list of strings are a bad file', () {
+    for (final bad in [
+      'x',
+      [1],
+      [''],
+    ]) {
+      expect(
+          () => Workspace.fromJson({
+                'version': 1,
+                'projects': [
+                  {'id': 'p', 'name': 'x', 'members': [], 'devices': bad},
+                ],
+              }),
+          throwsFormatException,
+          reason: '$bad');
+    }
+  });
+
   test('a pinned that is not a bool is a bad file', () {
     expect(
       () => Workspace.fromJson({'version': 1, 'projects': [{'id': 'p', 'name': 'x', 'pinned': 'yes'}]}),

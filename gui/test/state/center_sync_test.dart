@@ -296,6 +296,14 @@ void main() {
       expect(w.projects.single.members.map((m) => m.key), ['d2/b2', 'd1/b1']);
       expect(merged.alias, {'m1': 't1'});
     });
+
+    test('a first join keeps the device tags of both same-named projects', () {
+      final mine = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('m1', 'rapp', [], false, ['111', '222'])])), 0);
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t1', 'rapp', [], false, ['222', '333'])])), 50);
+      final d = WorkspaceDoc(deviceDir: () => null, sharedDir: () => '${tmp.path}/s');
+      final merged = KeyedDoc.fromJson(d.merge(mine.toJson(), theirs.toJson(), first: true))!;
+      expect(workspaceOf(merged).projects.single.devices, ['222', '333', '111']);
+    });
   });
 
   group('rules', () {
