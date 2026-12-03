@@ -190,13 +190,14 @@ and git-free data directory), equal overview metric blocks & folded device ID
 badges, quiet lock icon for `不锁屏`, divider-free `自由区` project dropdown,
 session-list standby peek (including `host-linux` quiet probe L1–L4
 groundwork), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.120 layout and rules (alongside multi-user & TCP relay support in
-`rapp-relay`).
+0.15.121 layout and rules (alongside multi-user & TCP relay support in
+`rapp-relay`, with the default per-device relayed stream limit raised from 32 to
+99 and reliable TCP close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.120); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.121); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
