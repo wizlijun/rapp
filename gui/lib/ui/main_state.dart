@@ -58,7 +58,9 @@ import '../embed/modifier_latch.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
+import 'app_opens.dart';
 import 'app_profile_store.dart';
+import 'device_apps.dart';
 import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
@@ -2667,7 +2669,7 @@ class MainState extends ChangeNotifier {
   /// What [app] on [device] is called wherever it is listed: its label's title, else [fallback] (spec §7.6).
   String titleOf(String device, String app, String fallback) {
     final t = labelFor(device, app)?.title;
-    return t == null || t.isEmpty ? guiAppName(app, fallback) : t;
+    return t == null || t.isEmpty ? guiAppName(app, appNameOf(device, app, fallback)) : t;
   }
 
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.
@@ -4576,10 +4578,59 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openOrSwitch(String id, String app, String appName, {bool tagCurrentProject = true}) =>
-      app == termsEntry
-          ? _openTerms(id, tagCurrentProject: tagCurrentProject)
-          : _open(id, app, appName, tagCurrentProject: tagCurrentProject);
+  Future<void> openOrSwitch(String id, String app, String appName, {bool tagCurrentProject = true}) {
+    if (app == termsEntry) return _openTerms(id, tagCurrentProject: tagCurrentProject);
+    final name = appNameOf(id, app, appName);
+    _noteOpen(id, app, name);
+    return _open(id, app, name, tagCurrentProject: tagCurrentProject);
+  }
+
+  // ---- apps opened from rApp (plan 2026-12-04-rapp-pick-apps) ----
+
+  /// How often each app was opened from here, per device; kept beside gui.json, not synced.
+  late final AppOpens appOpens = AppOpens(dir: () => data.prefsDir());
+
+  /// [id]'s apps opened from here, the most opened first.
+  List<OpenedApp> openedApps(String id) => appOpens.of(id);
+
+  /// [id] starts an app that is not running when asked by its id (macOS, Windows; a Linux id is a process).
+  bool launchesById(String id) => const {DeviceOs.macos, DeviceOs.windows}.contains(deviceOs(id));
+
+  /// [id]'s apps for 打开应用 and the device page: 终端, 屏幕, then ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
+  List<DeviceAppGroup> appGroupsOf(String id) => deviceAppGroups(
+        probes[id]?.apps,
+        hub?.termLists[id],
+        favorites: [for (final f in workspace.favorites) if (f.device == id) HubApp(f.bundle, f.name)],
+        opened: appOpens.of(id),
+        launch: launchesById(id),
+      );
+
+  /// [name], unless it is only [app]'s id: then the name the device lists it under, or the one kept from an
+  /// earlier open or a favourite. Never shows a bare id when a name is known.
+  String appNameOf(String id, String app, String name) {
+    if (name.isNotEmpty && name != app) return name;
+    for (final a in probes[id]?.apps?.apps ?? const <HubApp>[]) {
+      if (a.app == app && a.name.isNotEmpty && a.name != app) return a.name;
+    }
+    final kept = appOpens.find(id, app)?.name;
+    if (kept != null && kept.isNotEmpty && kept != app) return kept;
+    for (final f in workspace.favorites) {
+      if (f.device == id && f.bundle == app && f.name.isNotEmpty && f.name != app) return f.name;
+    }
+    return name;
+  }
+
+  /// A new open of [app] (not a switch to one already there) counts; terminals and screens have their own cards.
+  void _noteOpen(String id, String app, String name) {
+    if (isTermApp(app) || app.startsWith('desktop:') || app.isEmpty) return;
+    final key = '$id/$app';
+    if (_pending.containsKey(key) || _records.containsKey(key) || _entries.any((e) => e.key == key)) return;
+    try {
+      appOpens.note(id, app, name, _now());
+    } catch (e) {
+      hint = '偏好没有保存：${_fsReason(e)}';
+    }
+  }
 
   /// What the 终端 entry on [id] opens now: it follows the device's 打开方式 (spec §2.2).
   TermsTarget _termsTargetOf(String id) => _targetWith(termsTarget, id);
@@ -5816,6 +5867,11 @@ class MainState extends ChangeNotifier {
       if (workspace.favorites.any((f) => f.device == id)) {
         workspace.favorites.removeWhere((f) => f.device == id);
         _saveWorkspace();
+      }
+      try {
+        appOpens.forget(id);
+      } on FileSystemException catch (e) {
+        hint = '偏好没有保存：${_fsReason(e)}';
       }
     } catch (e) {
       hint = disconnectWord('$e');
