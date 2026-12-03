@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::appid::{app_id, fallback_name, is_frame_host, same_app};
 use crate::classify::{
-    eligible, explorer_window_counts, is_system_surface, kind, WindowFacts, WS_CAPTION,
-    WS_SYSMENU, WS_THICKFRAME,
+    eligible, explorer_window_counts, is_system_surface, kind, restorable, WindowFacts,
+    WS_CAPTION, WS_SYSMENU, WS_THICKFRAME,
 };
 use crate::helper::client::HelperSlot;
 use crate::helper::proto::{ToHelper, WindowOp};
@@ -546,6 +546,73 @@ pub fn enumerate_windows(filter_app: Option<&str>) -> Vec<WindowEntry> {
         );
     }
     state.entries
+}
+
+struct MinimizedSearch<'a> {
+    app: &'a str,
+    found: Vec<isize>,
+}
+
+unsafe extern "system" fn enum_minimized_cb(hwnd: HWND, data: LPARAM) -> BOOL {
+    let st = unsafe { &mut *(data.0 as *mut MinimizedSearch<'_>) };
+    if st.found.len() >= 64 {
+        return BOOL(0);
+    }
+    let minimized = unsafe { IsIconic(hwnd).as_bool() };
+    if !minimized || !unsafe { IsWindowVisible(hwnd).as_bool() } {
+        return BOOL(1);
+    }
+    let class = hwnd_class_name(hwnd);
+    if is_system_surface(&class) {
+        return BOOL(1);
+    }
+    let facts = WindowFacts {
+        class: class.clone(),
+        style: unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 },
+        ex_style: unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 },
+        has_owner: !unsafe { GetWindow(hwnd, GW_OWNER) }.unwrap_or_default().0.is_null(),
+        visible: true,
+        cloaked: hwnd_is_cloaked(hwnd),
+        minimized,
+        width: 0,
+        height: 0,
+        title_empty: hwnd_title(hwnd).trim().is_empty(),
+    };
+    if !restorable(&facts) {
+        return BOOL(1);
+    }
+    let Some((_, id)) = resolve_window_owner(hwnd) else {
+        return BOOL(1);
+    };
+    if same_app(&id, "explorer.exe") && !explorer_window_counts(&class) {
+        return BOOL(1);
+    }
+    if same_app(&id, st.app) {
+        st.found.push(hwnd.0 as isize);
+    }
+    BOOL(1)
+}
+
+/// The app's minimized top-level windows, front to back (`enumerate_windows` leaves them out).
+pub fn minimized_windows(app: &str) -> Vec<HWND> {
+    let mut search = MinimizedSearch { app, found: Vec::new() };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_minimized_cb),
+            LPARAM((&mut search as *mut MinimizedSearch<'_>) as isize),
+        );
+    }
+    search.found.into_iter().map(|h| HWND(h as *mut c_void)).collect()
+}
+
+/// Restores the app's frontmost minimized window and brings it to the front. True when there
+/// was one to restore. Never called for a probe.
+pub fn restore_minimized(app: &str) -> bool {
+    let Some(hwnd) = minimized_windows(app).into_iter().next() else {
+        return false;
+    };
+    let _ = bring_to_front(hwnd);
+    true
 }
 
 /// Finds the live `HWND` for a window `id` (optionally verifying it belongs to `filter_app`).

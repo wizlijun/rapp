@@ -31,6 +31,12 @@ pub fn eligible(f: &WindowFacts) -> bool {
     f.visible && !f.cloaked && !f.minimized && f.width > 4 && f.height > 4
 }
 
+/// A minimized top-level window an open may restore: shown on the taskbar (visible, not cloaked,
+/// no owner, not a tool window). Its rectangle is the parked one, so its size is not checked.
+pub fn restorable(f: &WindowFacts) -> bool {
+    f.visible && !f.cloaked && f.minimized && !f.has_owner && (f.ex_style & WS_EX_TOOLWINDOW) == 0
+}
+
 /// Step 1 classification (§6.5): maps Win32 facts to `WindowKind`. `Sheet` is never returned.
 pub fn kind(f: &WindowFacts) -> WindowKind {
     if f.class == "#32768" {

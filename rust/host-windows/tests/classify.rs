@@ -1,7 +1,7 @@
 use rapp_host_core::protocol::WindowKind;
 use rapp_host_windows::classify::{
-    eligible, explorer_window_counts, is_system_surface, kind, WindowFacts, WS_CAPTION,
-    WS_DLGFRAME, WS_EX_TOOLWINDOW, WS_POPUP,
+    eligible, explorer_window_counts, is_system_surface, kind, restorable, WindowFacts,
+    WS_CAPTION, WS_DLGFRAME, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 fn base() -> WindowFacts {
@@ -75,6 +75,34 @@ fn classify_table() {
     ok_small.width = 5;
     ok_small.height = 5;
     assert!(eligible(&ok_small));
+}
+
+#[test]
+fn only_minimized_taskbar_windows_are_restorable() {
+    let mut mini = base();
+    mini.minimized = true;
+    // A minimized window is parked off screen at a small size; size does not matter.
+    mini.width = 0;
+    mini.height = 0;
+    assert!(restorable(&mini));
+
+    assert!(!restorable(&base()), "not minimized");
+
+    let mut owned = mini.clone();
+    owned.has_owner = true;
+    assert!(!restorable(&owned), "a dialog comes back with its owner");
+
+    let mut tool = mini.clone();
+    tool.ex_style = WS_EX_TOOLWINDOW;
+    assert!(!restorable(&tool), "not on the taskbar");
+
+    let mut hidden = mini.clone();
+    hidden.visible = false;
+    assert!(!restorable(&hidden));
+
+    let mut cloaked = mini;
+    cloaked.cloaked = true;
+    assert!(!restorable(&cloaked));
 }
 
 #[test]
