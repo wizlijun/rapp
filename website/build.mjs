@@ -4,10 +4,17 @@ import { createHash } from 'node:crypto';
 const destination = new URL('./dist/', import.meta.url);
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
-// The activation page goes out only once the site runs its Worker (worker.mjs), which answers
-// /api/activate; without it the page could not do anything. See README "激活页".
-const withActivate = process.env.RAPP_SITE_ACTIVATE === '1';
-const files = ['index.html', 'style.css', 'app.js', 'releases.mjs', 'releases.json', 'install-relay.sh', '_headers', ...(withActivate ? ['activate.html', 'activate.js'] : [])];
+const files = [
+  'index.html',
+  'style.css',
+  'app.js',
+  'releases.mjs',
+  'releases.json',
+  'install-relay.sh',
+  '_headers',
+  'activate.html',
+  'activate.js',
+];
 for (const file of files) {
   await copyFile(new URL(file, import.meta.url), new URL(file, destination));
 }
@@ -23,12 +30,59 @@ const html = (await readFile(indexPath, 'utf8'))
   .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
   .replace('src="./app.js"', `src="./app.js?v=${appVersion}"`);
 await writeFile(indexPath, html);
-if (withActivate) {
-  const activateVersion = fingerprint(await readFile(new URL('activate.js', destination)));
-  const pagePath = new URL('activate.html', destination);
-  const page = (await readFile(pagePath, 'utf8'))
-    .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
-    .replace('src="./activate.js"', `src="./activate.js?v=${activateVersion}"`);
-  await writeFile(pagePath, page);
+const activateVersion = fingerprint(await readFile(new URL('activate.js', destination)));
+const pagePath = new URL('activate.html', destination);
+const page = (await readFile(pagePath, 'utf8'))
+  .replace('href="./style.css"', `href="./style.css?v=${cssVersion}"`)
+  .replace('src="./activate.js"', `src="./activate.js?v=${activateVersion}"`);
+await writeFile(pagePath, page);
+
+// Emit Cloudflare Build Output Specification v1 so `npx cf deploy --prebuilt` deploys
+// the Worker (worker.mjs) alongside static assets without requiring wrangler/workerd.
+const workerModules = ['worker.mjs', 'activate-api.mjs', 'activate-crypto.mjs'];
+const outputRoot = new URL('./.cloudflare/output/', import.meta.url);
+const outputV1 = new URL('./v1/', outputRoot);
+const defaultWorker = new URL('./workers/default/', outputV1);
+const bundleDir = new URL('./bundle/', defaultWorker);
+const assetsDir = new URL('./assets/', defaultWorker);
+await rm(outputRoot, { recursive: true, force: true });
+await mkdir(bundleDir, { recursive: true });
+await mkdir(assetsDir, { recursive: true });
+for (const file of files) {
+  await copyFile(new URL(file, destination), new URL(file, assetsDir));
 }
-console.log(`Prepared ${files.length} public website files in website/dist/`);
+for (const mod of workerModules) {
+  await copyFile(new URL(mod, import.meta.url), new URL(mod, bundleDir));
+}
+const rootConfig = {
+  producer: { name: 'rapp-website-build', version: '1' },
+  settings: { accountId: '9aec351745dbb8adf336b98a0f473761' },
+  buildContext: { isPreview: false },
+};
+const workerConfig = {
+  name: 'rapphub-site',
+  compatibilityDate: '2026-11-14',
+  workersDev: false,
+  previewUrls: false,
+  assets: {
+    notFoundHandling: '404-page',
+    runWorkerFirst: ['/api/*', '/activate', '/activate/', '/activate.html'],
+  },
+  env: {
+    ASSETS: { type: 'assets' },
+    ACTIVATE_LIMIT: {
+      type: 'rate-limit',
+      namespace: '2026120301',
+      simple: { limit: 10, period: 60 },
+    },
+  },
+  domains: ['rapphub.com', 'www.rapphub.com'],
+  manifest: {
+    type: 'complete',
+    mainModule: 'worker.mjs',
+    modules: Object.fromEntries(workerModules.map(mod => [mod, { type: 'esm' }])),
+  },
+};
+await writeFile(new URL('config.json', outputV1), JSON.stringify(rootConfig, null, 2) + '\n');
+await writeFile(new URL('worker.config.json', defaultWorker), JSON.stringify(workerConfig, null, 2) + '\n');
+console.log(`Prepared ${files.length} public website files in website/dist/ and ${workerModules.length} Worker modules in website/.cloudflare/output/v1/`);

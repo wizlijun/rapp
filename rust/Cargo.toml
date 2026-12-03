@@ -3,7 +3,7 @@ resolver = "2"
 members = ["wire", "conn", "relay", "net", "service", "ports", "hub", "hub-ffi", "android-ffi", "testkit", "update", "term", "client-core", "client-gtk", "cli", "host-linux", "host-core", "speech-linux", "speech-wx", "android-speech-wx", "host-windows", "svc-windows", "svc-macos", "../services/center"]
 
 [workspace.package]
-version = "0.15.121"
+version = "0.15.123"
 edition = "2021"
 publish = false
 
