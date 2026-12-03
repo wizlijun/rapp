@@ -59,14 +59,122 @@ pub fn read(home: &Path) -> Option<(u16, u16)> {
     Some((saved.port, saved.ipc_port))
 }
 
+/// `read` for the `--prelogin` instance (root, in the owner's data root): a symlinked
+/// `ports.json` is not followed.
+pub fn read_nofollow(home: &Path) -> Option<(u16, u16)> {
+    let saved: Saved = rapp_net::config::read_json_nofollow(&home.join(FILE)).ok().flatten()?;
+    Some((saved.port, saved.ipc_port))
+}
+
 /// Keeps the ports bound now in `ports.json` (0600, written to a temporary file first).
 pub fn write(home: &Path, got: (u16, u16)) -> anyhow::Result<()> {
     rapp_net::config::write_json(&home.join(FILE), &Saved { port: got.0, ipc_port: got.1 })
 }
 
+/// The ports a group list spans, for the error when every group is taken: (lowest, highest) of
+/// each of the two.
+fn span(groups: &[(u16, u16)]) -> ((u16, u16), (u16, u16)) {
+    let lo_hi = |f: fn(&(u16, u16)) -> u16| {
+        let ports = groups.iter().map(f);
+        (ports.clone().min().unwrap_or(0), ports.max().unwrap_or(0))
+    };
+    (lo_hi(|g| g.0), lo_hi(|g| g.1))
+}
+
+fn in_use(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::AddrInUse
+}
+
+/// Binds the peer endpoint (UDP, all interfaces) and the local IPC (TCP 127.0.0.1) on the first
+/// of `candidates(base, last)` where both are free. A group where either one is in use is let go
+/// whole; any other error ends the start, as before.
+pub async fn bind(
+    server: &quinn::ServerConfig,
+    base: (u16, u16),
+    last: Option<(u16, u16)>,
+) -> anyhow::Result<(quinn::Endpoint, tokio::net::TcpListener)> {
+    use anyhow::Context;
+    let groups = candidates(base, last);
+    for &(port, ipc_port) in &groups {
+        let endpoint = match quinn::Endpoint::server(server.clone(), ([0, 0, 0, 0], port).into()) {
+            Ok(e) => e,
+            Err(e) if in_use(&e) => continue,
+            Err(e) => return Err(e).with_context(|| format!("bind udp port {port}")),
+        };
+        match tokio::net::TcpListener::bind(("127.0.0.1", ipc_port)).await {
+            Ok(listener) => return Ok((endpoint, listener)),
+            Err(e) if in_use(&e) => endpoint.close(0u32.into(), b""),
+            Err(e) => return Err(e).with_context(|| format!("bind ipc 127.0.0.1:{ipc_port}")),
+        }
+    }
+    let ((p0, pn), (i0, i_n)) = span(&groups);
+    anyhow::bail!("UDP {p0}–{pn} / TCP {i0}–{i_n} 都被占用")
+}
+
+/// `bind` for the UDP port alone (the `--prelogin` instance, which has no local IPC).
+pub async fn bind_udp(server: &quinn::ServerConfig, base: u16, last: Option<u16>) -> anyhow::Result<quinn::Endpoint> {
+    use anyhow::Context;
+    let groups = candidates((base, 0), last.map(|p| (p, 0)));
+    for &(port, _) in &groups {
+        match quinn::Endpoint::server(server.clone(), ([0, 0, 0, 0], port).into()) {
+            Ok(e) => return Ok(e),
+            Err(e) if in_use(&e) => continue,
+            Err(e) => return Err(e).with_context(|| format!("bind udp port {port}")),
+        }
+    }
+    let ((p0, pn), _) = span(&groups);
+    anyhow::bail!("UDP {p0}–{pn} 都被占用")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn server() -> (tempfile::TempDir, quinn::ServerConfig) {
+        let dir = tempfile::tempdir().unwrap();
+        let id = rapp_wire::Identity::load_or_create(dir.path(), "device").unwrap();
+        let server = rapp_wire::tls::device_server_config(&id, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
+        (dir, server)
+    }
+
+    /// A base port off rApp's own whose 16 groups (step 2, UDP and the TCP one above) fit.
+    fn base() -> u16 {
+        loop {
+            let p = std::net::UdpSocket::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+            if !(22000..22100).contains(&p) && p < 65000 {
+                return p;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn bind_says_the_range_when_every_group_is_taken() {
+        let (_dir, server) = server();
+        let p = base();
+        // Every UDP port of the 16 groups held (one that cannot be held now is tried again later).
+        let held: Vec<_> = (0..GROUPS).filter_map(|k| std::net::UdpSocket::bind(("0.0.0.0", p + 2 * k)).ok()).collect();
+        if held.len() < GROUPS as usize {
+            return;
+        }
+        let err = bind(&server, (p, p + 1), None).await.unwrap_err().to_string();
+        assert_eq!(err, format!("UDP {p}–{} / TCP {}–{} 都被占用", p + 30, p + 1, p + 31));
+        let err = bind_udp(&server, p, None).await.unwrap_err().to_string();
+        assert_eq!(err, format!("UDP {p}–{} 都被占用", p + 30));
+    }
+
+    #[tokio::test]
+    async fn bind_udp_moves_past_a_taken_port_and_tries_the_last_first() {
+        let (_dir, server) = server();
+        let p = base();
+        let Ok(hold) = std::net::UdpSocket::bind(("0.0.0.0", p)) else { return };
+        if let Ok(ep) = bind_udp(&server, p, None).await {
+            assert_eq!(ep.local_addr().unwrap().port(), p + 2);
+        }
+        drop(hold);
+        if let Ok(ep) = bind_udp(&server, p, Some(p + 4)).await {
+            assert_eq!(ep.local_addr().unwrap().port(), p + 4);
+        }
+    }
 
     #[test]
     fn candidates_from_the_defaults() {
