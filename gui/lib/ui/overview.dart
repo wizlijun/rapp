@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import '../embed/traffic_label.dart';
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
-import 'ai_usage_card.dart' show aiUsageCardOf;
+import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
 import 'components_page.dart' show ComponentsSource, componentsSourceOf, openComponentsPage;
-import 'controls.dart' show RappMenuItem, menuAt, showRappMenu;
+import 'controls.dart' show RappButton, RappMenuItem, menuAt, showRappMenu;
 import 'inbound.dart';
 import 'lan_start.dart';
 import 'lamp.dart';
@@ -18,7 +18,7 @@ import 'device_os.dart';
 import 'device_name_dialog.dart';
 import '../pages/rename_device.dart' show renameDevice, renameFailedText, upgradeServiceText;
 import '../state/device_names.dart' show DeviceNames;
-import '../ai_usage_model.dart' show AiLevel, AiUsage, aiQuotaLine;
+import '../ai_usage_model.dart' show AiLevel, AiPeriod, AiUsage, aiHours, aiQuotaLine;
 import '../load_model.dart' show LoadLevel, DeviceLoad, tightestWord;
 import 'load_row.dart';
 import 'no_lock_toggle.dart';
@@ -69,16 +69,21 @@ class Overview extends StatelessWidget {
         final scoped = scope.filters;
         // In a project or the free zone the wall holds only what is in it.
         final inScoped = scoped ? state.splitByScope(state.listed, (e) => e.key).inside : state.listed;
-        final cols = deviceColumns(
-          hosts: hosts,
-          probes: state.probes,
-          // The labelled sessions that are not open stand at the end of their device's column (not counted).
-          entries: inScoped,
-          name: state.deviceName,
-          localVersion: state.hub?.version,
-          localOs: state.localOs,
-          localName: monitor?.status?.name,
-        ).where((c) => !scoped || c.entries.isNotEmpty).toList();
+        List<DeviceColumn> columnsOf(List<SessionEntry> es) => deviceColumns(
+              hosts: hosts,
+              probes: state.probes,
+              // The labelled sessions that are not open stand at the end of their device's column (not counted).
+              entries: es,
+              name: state.deviceName,
+              localVersion: state.hub?.version,
+              localOs: state.localOs,
+              localName: monitor?.status?.name,
+            );
+        final scopeCols = columnsOf(inScoped).where((c) => !scoped || c.entries.isNotEmpty).toList();
+        // The counts row's filter: the wall keeps only its sessions, on every device that has one, folded or not.
+        final filter = state.wallFilter;
+        final kept = filter == null ? null : [for (final e in inScoped) if (wallKeeps(filter, e)) e];
+        final cols = kept == null ? scopeCols : columnsOf(kept).where((c) => c.entries.isNotEmpty).toList();
         final outProjects = scoped
             ? [for (final p in orderedProjects(state.projects)) if (p.id != scope.projectId) p]
             : const <Project>[];
@@ -98,9 +103,10 @@ class Overview extends StatelessWidget {
                       scopeName: scope.projectId == null
                           ? '自由区'
                           : state.projects.where((p) => p.id == scope.projectId).firstOrNull?.name ?? '',
-                      cols: cols)
+                      cols: scopeCols)
                   : _MetricsRow(state: state, entries: entries),
             ),
+            if (filter != null) SliverToBoxAdapter(child: _FilterLine(state: state, filter: filter, count: kept!.length)),
             if (state.noDevicesYet)
               SliverToBoxAdapter(
                 child: Padding(
@@ -128,9 +134,16 @@ class Overview extends StatelessWidget {
               sliver: SliverToBoxAdapter(
                 child: _Wall(items: [
                   for (final c in cols)
+                    // Filtered: only the sessions that are kept, every device open.
+                    if (filter != null)
+                      (
+                        key: c.id ?? 'local',
+                        folded: false,
+                        child: _Column(state: state, col: c, monitor: monitor, scoped: scoped, filtered: true),
+                      )
                     // 本机 folds to a card while nobody is connected in (always on iPad/Duo); every other device folds
                     // when the user folds it, and stays so (fewer to read).
-                    if (c.id == null)
+                    else if (c.id == null)
                       state.localColumnOpen(
                               inbound: monitor?.status?.sessions.isNotEmpty ?? false,
                               terms: MainState.localTermRows(monitor?.localTerms).isNotEmpty)
@@ -256,7 +269,9 @@ class OverviewArt extends StatelessWidget {
 }
 
 /// The overview's first row: equal blocks across the whole width. 项目 (in a project or the free zone only), 等你,
-/// 在忙/空闲, 设备, 今日算力 and 流量, each counting what is in the scope.
+/// 在忙/空闲, 设备, 今日算力 and 流量, each counting what is in the scope. Every block does something on a tap: the
+/// ones counting sessions (等你, 在忙/空闲, 流量) filter the wall to them (again: off); the others open their detail
+/// (项目 the 项目 page, 设备 the 设备 page, 今日算力 the AI 用量 detail).
 class _MetricsRow extends StatelessWidget {
   const _MetricsRow({required this.state, required this.entries, this.scopeName, this.cols});
   final MainState state;
@@ -291,6 +306,18 @@ class _MetricsRow extends StatelessWidget {
             ? state.totalBytesPerSecond
             : entries.fold<int>(0, (n, e) => n + (e.bytesPerSecond ?? 0));
     final needs = c.waiting + c.disconnected;
+    final filter = state.wallFilter;
+    final streaming = entries.where((e) => wallKeeps(WallFilter.streaming, e)).length;
+    // A filter block taps while it has something to show, and always while it is the one on (to turn it off).
+    void Function(BuildContext)? filterTap(WallFilter f, int n) =>
+        n != 0 || filter == f ? (_) => state.toggleWallFilter(f) : null;
+    // 今日算力's devices, as the block sums them: this machine as null.
+    final aiDevices = scope == null
+        ? [for (final d in state.aiDeviceUsages) (id: d.id == state.localLoadId ? null : d.id, name: d.name, usage: d.usage)]
+        : [
+            for (final id in ids)
+              if (state.aiUsageOf(id) case (usage: final u, offline: false)) (id: id, name: state.deviceName(id), usage: u),
+          ];
     // 本机 is always up; the lamp goes out when no device of the scope (in 全部: no added one) is.
     final allOff = scope == null ? devices > 1 && online <= 1 : online == 0;
     final cells = <Widget>[
@@ -303,6 +330,10 @@ class _MetricsRow extends StatelessWidget {
           small: true,
           name: true,
           sub: '${entries.length} 个会话',
+          onTap: (_) => switch (state.currentProject) {
+            final id? => state.showProject(id),
+            null => state.showPanel(PanelTab.projects),
+          },
         ),
       _MetricCell(
         cellKey: 'count-waiting',
@@ -312,7 +343,8 @@ class _MetricsRow extends StatelessWidget {
         muted: c.waiting == 0,
         sub: c.disconnected == 0 ? '' : '已断开 ${c.disconnected}',
         alert: c.waiting != 0 ? Lamp.waiting : (c.disconnected != 0 ? Lamp.disconnected : null),
-        onTap: needs != 0 && state.hub != null ? () => state.showCorner(Corner.needs) : null,
+        onTap: filterTap(WallFilter.waiting, needs),
+        selected: filter == WallFilter.waiting,
       ),
       _MetricCell(
         cellKey: 'count-busy',
@@ -321,6 +353,8 @@ class _MetricsRow extends StatelessWidget {
         value: '${c.active}/${c.idle}',
         muted: c.active == 0 && c.idle == 0,
         sub: c.connecting == 0 ? '' : '连接中 ${c.connecting}',
+        onTap: filterTap(WallFilter.busy, c.active),
+        selected: filter == WallFilter.busy,
       ),
       _MetricCell(
         cellKey: 'count-devices',
@@ -330,7 +364,7 @@ class _MetricsRow extends StatelessWidget {
         muted: allOff,
         sub: load == null ? '共 $devices 台' : '余力 ${load.headroom} · ${tightestWord(load)}',
         subColour: load == null ? null : loadColour(t, load.level),
-        onTap: () => state.showPanel(PanelTab.devices),
+        onTap: (_) => state.showPanel(PanelTab.devices),
       ),
       _MetricCell(
         cellKey: 'count-compute',
@@ -339,6 +373,26 @@ class _MetricsRow extends StatelessWidget {
         value: compute.value,
         muted: compute.value == '—',
         sub: compute.sub,
+        onTap: aiDevices.isEmpty
+            ? null
+            : (cell) async {
+                if (aiDevices.length == 1) return openAiUsageDetail(cell, state, aiDevices.single.id);
+                // Several devices: which one first.
+                final box = cell.findRenderObject() as RenderBox;
+                final i = await showRappMenu<int>(
+                  cell,
+                  position: menuAt(cell, box.localToGlobal(Offset(0, box.size.height))),
+                  items: [
+                    for (final (i, d) in aiDevices.indexed)
+                      RappMenuItem<int>(
+                        key: Key('compute-device-${d.id ?? 'local'}'),
+                        value: i,
+                        label: '${d.name} · ${aiHours((d.usage.today ?? const AiPeriod()).busyMin)}',
+                      ),
+                  ],
+                );
+                if (i != null && cell.mounted) await openAiUsageDetail(cell, state, aiDevices[i].id);
+              },
       ),
       _MetricCell(
         cellKey: 'count-traffic',
@@ -347,6 +401,8 @@ class _MetricsRow extends StatelessWidget {
         value: traffic == null ? '—' : formatRate(traffic),
         muted: traffic == null,
         small: true,
+        onTap: traffic == null ? null : filterTap(WallFilter.streaming, streaming),
+        selected: filter == WallFilter.streaming,
       ),
     ];
     // The lamps here are a summary, not a session: they stay still (K7).
@@ -386,6 +442,41 @@ class _MetricsRow extends StatelessWidget {
   }
 }
 
+/// Under the counts row while a filter is on: what the wall keeps, how many, and 清除; with none, a line that says so.
+class _FilterLine extends StatelessWidget {
+  const _FilterLine({required this.state, required this.filter, required this.count});
+  final MainState state;
+  final WallFilter filter;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final word = wallFilterWord(filter);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_gap, 0, _gap, _gap),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Flexible(
+            child: Text('只看$word · $count 个会话',
+                key: const Key('wall-filter-line'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: t.text)),
+          ),
+          const SizedBox(width: 8),
+          RappButton.quiet(key: const Key('wall-filter-clear'), label: '✕ 清除', onPressed: state.clearWallFilter),
+        ]),
+        if (count == 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('现在没有$word的会话', key: const Key('wall-filter-empty'), style: TextStyle(color: t.muted)),
+          ),
+      ]),
+    );
+  }
+}
+
 /// One block: its mark and title, the value large, and one line under it.
 class _MetricCell extends StatelessWidget {
   const _MetricCell({
@@ -400,6 +491,7 @@ class _MetricCell extends StatelessWidget {
     this.small = false,
     this.name = false,
     this.onTap,
+    this.selected = false,
   });
 
   final String cellKey;
@@ -420,7 +512,12 @@ class _MetricCell extends StatelessWidget {
 
   /// The value is a name: cut with an ellipsis instead of shrunk.
   final bool name;
-  final VoidCallback? onTap;
+
+  /// A tap, given the block's context (where a menu opens).
+  final void Function(BuildContext cell)? onTap;
+
+  /// Its filter is on: raised, as a picked button is.
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -472,7 +569,7 @@ class _MetricCell extends StatelessWidget {
     );
     final frame = Container(
       key: Key('frame-$cellKey'),
-      decoration: t.panelBox(border: alert != null ? t.accent : t.line),
+      decoration: selected ? t.raiseBox(border: t.text) : t.panelBox(border: alert != null ? t.accent : t.line),
       child: Stack(children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop)),
         body,
@@ -486,12 +583,13 @@ class _MetricCell extends StatelessWidget {
           ? Semantics(container: true, label: label, excludeSemantics: true, child: frame)
           : Semantics(
               button: true,
+              selected: selected,
               label: label,
               excludeSemantics: true,
-              onTap: onTap,
+              onTap: () => onTap!(context),
               child: Material(
                 type: MaterialType.transparency,
-                child: InkWell(onTap: onTap, borderRadius: radius, child: frame),
+                child: InkWell(onTap: () => onTap!(context), borderRadius: radius, child: frame),
               ),
             ),
     );
@@ -771,8 +869,13 @@ class _FoldedColumn extends StatelessWidget {
 }
 
 class _Column extends StatelessWidget {
-  const _Column({required this.state, required this.col, this.monitor, this.onFold, this.scoped = false});
+  const _Column(
+      {required this.state, required this.col, this.monitor, this.onFold, this.scoped = false, this.filtered = false});
   final MainState state;
+
+  /// Under the counts row's filter: only the kept sessions; no default cards, favourites, terminals, guests or
+  /// 打开应用.
+  final bool filtered;
 
   /// In a project or the free zone: only its sessions, no default cards or favourites.
   final bool scoped;
@@ -802,13 +905,13 @@ class _Column extends StatelessWidget {
     final id = col.id;
     final small = Theme.of(context).textTheme.bodySmall;
     // 终端 first, 桌面 second on every remote device (user, 2026-11-30); they leave 常用 and the session list.
-    final defaults = id == null || scoped
+    final defaults = id == null || scoped || filtered
         ? null
         : deviceDefaults(id, entries: col.entries, terms: state.hub?.termLists[id], apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
     final entries = [for (final e in col.entries) if (!identical(e, defaults?.desk)) e];
     final favorites =
-        id == null || scoped ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
+        id == null || scoped || filtered ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
@@ -901,7 +1004,7 @@ class _Column extends StatelessWidget {
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // The text terminals rapp-term runs here, first: the ones other devices can open too.
-          if (id == null && monitor?.localTerms != null)
+          if (id == null && monitor?.localTerms != null && !filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: LocalTerms(
@@ -932,7 +1035,7 @@ class _Column extends StatelessWidget {
             SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
-          if (id == null && monitor != null)
+          if (id == null && monitor != null && !filtered)
             InboundGroup(
               sessions: monitor!.status?.sessions ?? const [],
               hosts: state.hub?.hosts ?? const [],
@@ -969,7 +1072,7 @@ class _Column extends StatelessWidget {
           ],
         ]),
         // rapp's own services this device uses (中心服务, LLM 网关), only on 本机.
-        if (id == null)
+        if (id == null && !filtered)
           LocalServices(
             sync: state.stateSync,
             llm: state.llm,
@@ -979,7 +1082,7 @@ class _Column extends StatelessWidget {
             nameOf: state.deviceName,
           ),
         // The version, and on a remote column 打开应用 at the right: all its apps in one menu.
-        if (col.version != null || id != null)
+        if ((col.version != null || id != null) && !filtered)
           Padding(
             padding: EdgeInsets.only(top: id == null ? 14 : 6),
             child: Row(children: [

@@ -1,0 +1,94 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#020A04;font-family:'JetBrains Mono',Menlo,'PingFang SC',monospace;color:#7DFF9E;font-size:14px;width:1280px}
+.board{width:1280px;height:600px;position:relative;border-bottom:1px solid #176A33;overflow:hidden}
+.title{position:absolute;left:32px;top:20px;font-size:20px;font-weight:600;color:#B6FFC8}
+.title .tag{font-size:12px;color:#020A04;background:#7DFF9E;padding:2px 8px;margin-left:10px;vertical-align:middle}
+.sub{position:absolute;left:32px;top:54px;color:#3FBF68;font-size:13px}
+.frame{position:absolute;border:1px solid #0D3A1C;background:#010703;overflow:hidden}
+.flabel{position:absolute;color:#3FBF68;font-size:12px}
+.bar{height:48px;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid #0D3A1C;background:#020A04}
+.ic{width:40px;height:36px;display:flex;align-items:center;justify-content:center;color:#3FBF68;font-size:17px;flex:none}
+.btn{height:36px;display:flex;align-items:center;gap:6px;padding:0 10px;flex:none;border:1px solid transparent}
+.raised{border:1px solid #7DFF9E;background:#07200F}
+.cap2{display:flex;height:36px;border:1px solid #176A33;flex:none}
+.cap2 .half{display:flex;align-items:center;gap:6px;padding:0 10px}
+.cap2 .sep{width:1px;background:#176A33}
+.q{color:#3FBF68}.w{color:#F2FFF5}.b{font-weight:600}.sm{font-size:12px}
+.dot{width:6px;height:6px;border-radius:50%;background:#F2FFF5;display:inline-block;flex:none}
+.l{display:inline-block;width:10px;height:10px;flex:none;border-radius:50%;background:#B6FFC8;box-shadow:0 0 6px #B6FFC8}
+.sess{flex:1;display:flex;flex-direction:column;align-items:center;line-height:1.25;min-width:0}
+.pop{position:absolute;background:#020A04;border:1px solid #176A33;box-shadow:0 16px 40px rgba(0,0,0,.75);padding:4px 0;z-index:5}
+.row{display:flex;gap:10px;align-items:center;height:36px;padding:0 12px;white-space:nowrap}
+.row .tick{width:14px;flex:none}
+.row.cur{background:#07200F}
+.hr{height:1px;background:#0D3A1C;margin:4px 0}
+.hint{color:#3FBF68;font-size:12px;line-height:1.8}
+.stage{position:absolute;left:0;right:0;top:48px;bottom:0;display:flex;align-items:center;justify-content:center;color:#176A33}
+.ov{position:absolute;left:0;right:0;top:48px;bottom:0;padding:14px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-content:start}
+.card{height:62px;border:1px solid #0D3A1C;padding:8px 10px;font-size:12px;color:#3FBF68}
+.card b{color:#7DFF9E;font-weight:600;display:block;margin-bottom:4px}
+.ovh{grid-column:1/-1;color:#B6FFC8;font-size:13px;height:20px}
+.arrow{position:absolute;color:#7DFF9E;font-size:22px}
+.note{position:absolute;color:#3FBF68;font-size:12px;line-height:1.8}
+table{border-collapse:collapse;font-size:13px}
+td,th{border:1px solid #0D3A1C;padding:8px 12px;text-align:left}
+th{color:#B6FFC8;font-weight:600}
+.good{color:#B6FFC8}.bad{color:#8a6}
+.chk{display:inline-block;width:14px;height:14px;border:1px solid #3FBF68;margin-right:2px;text-align:center;line-height:12px;font-size:11px}
+.chk.on{background:#7DFF9E;color:#020A04;border-color:#7DFF9E}
+
+.cells{display:flex;gap:10px;padding:12px}
+.cell{flex:1;height:84px;border:1px solid #0D3A1C;padding:6px 10px;position:relative}
+.cell .t{font-size:11px;color:#3FBF68;display:flex;gap:6px;align-items:center}
+.cell .v{font-size:28px;font-weight:600;color:#7DFF9E;line-height:1.2}
+.cell .s{font-size:11px;color:#3FBF68}
+.cell.sel{border:1px solid #7DFF9E;background:#07200F}
+.cell.alert{border-color:#F2FFF5}
+.act{position:absolute;right:6px;top:6px;font-size:10px;color:#020A04;background:#3FBF68;padding:0 5px}
+.act.f{background:#B6FFC8}
+.fbar{margin:0 12px;height:30px;display:flex;align-items:center;gap:12px;font-size:12px;color:#B6FFC8;border-bottom:1px dashed #176A33}
+.fbar .x{color:#3FBF68;border:1px solid #176A33;padding:0 8px}
+.cols{display:flex;gap:12px;padding:12px}
+.col{width:230px;border:1px solid #0D3A1C;padding:8px}
+.col h4{margin:0 0 8px;font-size:13px;color:#B6FFC8;display:flex;justify-content:space-between}
+.sc{border:1px solid #0D3A1C;height:46px;padding:5px 8px;margin-bottom:6px;font-size:12px;display:flex;gap:8px;align-items:center}
+.sc .n{color:#7DFF9E}.sc .d{color:#3FBF68;font-size:11px}
+.ghost{opacity:.25}
+</style></head><body><div class="board" style="height:520px"><div class="title">① 平时：六格都能点</div><div class="sub">右上角小标：<span class="w">过滤</span> = 在下面的墙上只看这些会话；<span class="w">打开</span> = 打开它的详情。数字是 0 的过滤格不能点。</div><div style="position:absolute;left:32px;top:84px;width:1216px;border:1px solid #0D3A1C;background:#010703"><div class="cells">
+<div class="cell"><span class="act">打开</span><div class="t">▣ 项目</div><div class="v" style="font-size:18px;line-height:1.9">rapp</div><div class="s">12 个会话</div></div>
+<div class="cell alert"><span class="act f">过滤</span><div class="t"><span style="display:inline-block;width:8px;height:8px;background:#F2FFF5;transform:rotate(45deg)"></span> 等你</div><div class="v">2</div><div class="s">已断开 1</div></div>
+<div class="cell"><span class="act f">过滤</span><div class="t"><span class="l" style="width:8px;height:8px"></span> 在忙/空闲</div><div class="v">3/7</div><div class="s"></div></div>
+<div class="cell"><span class="act">打开</span><div class="t"><span class="l" style="width:8px;height:8px"></span> 设备 忙/在线</div><div class="v">2/3</div><div class="s">余力 42% · 内存</div></div>
+<div class="cell"><span class="act">打开</span><div class="t">⚡ 今日算力</div><div class="v">6.2h</div><div class="s">7 个任务 · ≈$41</div></div>
+<div class="cell"><span class="act f">过滤</span><div class="t">▮▮▯ 流量</div><div class="v" style="font-size:18px;line-height:1.9">1.8 MB/s</div><div class="s"></div></div>
+</div><div class="cols">
+<div class="col"><h4>本机 mac<span class="q sm">5</span></h4><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">终端</div><div class="d">固定卡</div></div></div><div class="sc"><span class="l" ></span><div><div class="n">claude · rapp</div><div class="d">活动</div></div></div><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">zsh · rapp</div><div class="d">空闲</div></div></div><div class="sc"><span class="l" ></span><div><div class="n">codex · web</div><div class="d">活动</div></div></div><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">vim · notes</div><div class="d">空闲</div></div></div></div>
+<div class="col"><h4>gpu1<span class="q sm">3</span></h4><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">终端</div><div class="d">固定卡</div></div></div><div class="sc"><span class="l" ></span><div><div class="n">bench · rapp</div><div class="d">活动</div></div></div><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">htop</div><div class="d">空闲</div></div></div></div>
+<div class="col"><h4>nas<span class="q sm">2</span></h4><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">终端</div><div class="d">固定卡</div></div></div><div class="sc"><span class="l" style="background:none;border:2px solid #3FBF68;box-shadow:none;box-sizing:border-box"></span><div><div class="n">backup</div><div class="d">空闲</div></div></div></div>
+</div></div></div><div class="board" style="height:520px"><div class="title">② 点「在忙/空闲」：墙上只剩在忙的会话</div><div class="sub">这一格凸起；下面多一行说明，带「✕ 清除」。再点一下这一格、点 ✕，或点另一个过滤格，都会换掉或取消过滤。</div><div style="position:absolute;left:32px;top:84px;width:1216px;border:1px solid #0D3A1C;background:#010703"><div class="cells">
+<div class="cell"><span class="act">打开</span><div class="t">▣ 项目</div><div class="v" style="font-size:18px;line-height:1.9">rapp</div><div class="s">12 个会话</div></div>
+<div class="cell alert"><span class="act f">过滤</span><div class="t"><span style="display:inline-block;width:8px;height:8px;background:#F2FFF5;transform:rotate(45deg)"></span> 等你</div><div class="v">2</div><div class="s">已断开 1</div></div>
+<div class="cell sel"><span class="act f">过滤</span><div class="t"><span class="l" style="width:8px;height:8px"></span> 在忙/空闲</div><div class="v">3/7</div><div class="s"></div></div>
+<div class="cell"><span class="act">打开</span><div class="t"><span class="l" style="width:8px;height:8px"></span> 设备 忙/在线</div><div class="v">2/3</div><div class="s">余力 42% · 内存</div></div>
+<div class="cell"><span class="act">打开</span><div class="t">⚡ 今日算力</div><div class="v">6.2h</div><div class="s">7 个任务 · ≈$41</div></div>
+<div class="cell"><span class="act f">过滤</span><div class="t">▮▮▯ 流量</div><div class="v" style="font-size:18px;line-height:1.9">1.8 MB/s</div><div class="s"></div></div>
+</div><div class="fbar">只看在忙 · 3 个会话<span class="x">✕ 清除</span></div><div class="cols">
+<div class="col"><h4>本机 mac<span class="q sm">2 在忙</span></h4><div class="sc"><span class="l" ></span><div><div class="n">claude · rapp</div><div class="d">活动</div></div></div><div class="sc"><span class="l" ></span><div><div class="n">codex · web</div><div class="d">活动</div></div></div></div>
+<div class="col"><h4>gpu1<span class="q sm">1 在忙</span></h4><div class="sc"><span class="l" ></span><div><div class="n">bench · rapp</div><div class="d">活动</div></div></div></div>
+<div class="col ghost" style="border-style:dashed"><h4>nas<span class="q sm">没有在忙的</span></h4><div class="q sm">这一列先藏起来</div></div>
+</div></div></div><div class="board" style="height:420px"><div class="title">③ 每一格点了做什么</div>
+<div style="position:absolute;left:32px;top:70px"><table>
+<tr><th>格子</th><th>点了</th><th>现在</th></tr>
+<tr><td>项目（只在项目 / 自由区里有）</td><td>打开侧栏「项目」页，停在这个项目</td><td>点不了</td></tr>
+<tr><td>等你 · 已断开</td><td class="good">过滤：只看等你和已断开的会话</td><td>打开「需要你」浮层（顶栏「需要你」按钮照样能打开）</td></tr>
+<tr><td>在忙/空闲</td><td class="good">过滤：只看在忙的会话</td><td>点不了</td></tr>
+<tr><td>设备 忙/在线</td><td>打开侧栏「设备」页</td><td>同左，不变</td></tr>
+<tr><td>今日算力</td><td>打开 AI 用量详情；有几台设备时先选哪一台</td><td>点不了</td></tr>
+<tr><td>流量</td><td class="good">过滤：只看正在传画面的会话，卡片上写速率</td><td>点不了</td></tr>
+</table>
+<div class="hint" style="margin-top:14px;width:1180px;line-height:1.9">
+规则就一条：<span class="w">数会话的格子 → 过滤墙；别的格子 → 打开详情</span>。<br>
+过滤时：每台设备只留符合的会话；固定的「终端」「桌面」卡、没开的会话、「打开应用 ▾」先藏起来；一个都没有的设备整列藏起来；折起来的设备有符合的也展开显示。<br>
+过滤记到你清除为止：离开全景、切项目回来都还在（重开 rApp 不保留）。符合的变成 0 时，墙上写「现在没有在忙的会话」，不自动取消。
+</div></div></div></body></html>

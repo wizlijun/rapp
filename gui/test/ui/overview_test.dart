@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:rapp/paths.dart';
 import 'package:flutter/gestures.dart';
@@ -21,10 +22,13 @@ import 'package:rapp/state/state_sync.dart';
 import 'dart:async';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/overview.dart';
+import 'package:rapp/ui/overview_model.dart' show WallFilter;
+import 'package:rapp/ui/ai_usage_detail.dart' show AiUsageDetail;
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/terms_entry.dart';
 import 'package:rapp/ui/tokens.dart';
 
+import '../ai_usage_fixture.dart';
 import '../fakes.dart';
 import 'helpers.dart';
 
@@ -1239,19 +1243,140 @@ void main() {
     await tester.pump(const Duration(seconds: 9));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('count taps', (tester) async {
+  testWidgets('count taps: 等你 filters the wall, 设备 opens its page; 在忙 with nothing busy does nothing', (tester) async {
     await boot(tester, apps: ['m1/a']);
     port.emit(const DisconnectedEvent(1, 'user'));
     await show(tester);
     await tester.tap(find.byKey(const Key('count-waiting')));
     await tester.pump();
-    expect(s.corner, Corner.needs);
-    s.closeCorner();
+    expect(s.wallFilter, WallFilter.waiting);
+    expect(s.corner, isNull, reason: '需要你 is the top bar button\'s now');
+    s.clearWallFilter();
     await tester.tap(find.byKey(const Key('count-devices')));
     await tester.pump();
     expect(s.panel, PanelTab.devices);
     expect(inside('count-busy', find.byType(InkWell)), findsNothing);
     expect(find.ancestor(of: find.byKey(const Key('count-busy')), matching: find.byType(InkWell)), findsNothing);
+  });
+
+  testWidgets('the counts row filters the wall: 等你, 在忙, 流量; again or 清除 turns it off; it stays on', (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+    ];
+    await boot(tester, apps: ['m1/a', 'm1/b', 'm2/c']);
+    frame(1, bytes: 48000); // a works and streams
+    port.emit(const DisconnectedEvent(2, 'user')); // b dropped
+    port.emit(const DisconnectedEvent(3, 'user')); // c dropped
+    await show(tester);
+    Finder block(String k) => find.byKey(Key('block-$k'));
+    expect(find.byKey(const Key('wall-filter-line')), findsNothing);
+    expect(find.byKey(const Key('open-apps-m1')), findsOneWidget);
+
+    // 等你 (with 已断开): b and c; a is gone.
+    await tester.tap(find.byKey(const Key('count-waiting')));
+    await tester.pump();
+    expect(s.wallFilter, WallFilter.waiting);
+    expect(block('m1/a'), findsNothing);
+    expect(block('m1/b'), findsOneWidget);
+    expect(block('m2/c'), findsOneWidget);
+    expect(find.text('只看等你和已断开 · 2 个会话'), findsOneWidget);
+    final frameOf = tester.widget<Container>(find.byKey(const Key('frame-count-waiting'))).decoration! as BoxDecoration;
+    expect(frameOf.border!.top.color, tokens(tester).text, reason: 'the block that is on is raised');
+    expect(tester.getSemantics(find.byKey(const Key('frame-count-waiting'))).flagsCollection.isSelected, Tristate.isTrue);
+
+    // 在忙: another filter takes its place. air has nothing busy: its column goes; mini keeps only a, and no
+    // default cards nor 打开应用.
+    await tester.tap(find.byKey(const Key('count-busy')));
+    await tester.pump();
+    expect(s.wallFilter, WallFilter.busy);
+    expect(block('m1/a'), findsOneWidget);
+    expect(block('m1/b'), findsNothing);
+    expect(find.byKey(const Key('column-m2')), findsNothing);
+    expect(find.byKey(const Key('open-apps-m1')), findsNothing);
+    expect(find.byKey(const Key('ov-default-m1/terms:')), findsNothing);
+    expect(find.text('只看在忙 · 1 个会话'), findsOneWidget);
+    // Counts still count everything.
+    expect(valueOf(tester, 'count-waiting').data, '0');
+    expect(inside('count-waiting', find.text('已断开 2')), findsOneWidget);
+
+    // It stays on away from 全景 and back.
+    s.toggleOverview();
+    s.toggleOverview();
+    await tester.pump();
+    expect(s.wallFilter, WallFilter.busy);
+
+    // Nothing busy any more: the line says so, the filter stays, and its block still turns it off.
+    port.emit(const DisconnectedEvent(1, 'user'));
+    await tester.pump();
+    expect(find.text('现在没有在忙的会话'), findsOneWidget);
+    expect(s.wallFilter, WallFilter.busy);
+    await tester.tap(find.byKey(const Key('count-busy')));
+    await tester.pump();
+    expect(s.wallFilter, isNull);
+    expect(block('m1/b'), findsOneWidget);
+    expect(find.byKey(const Key('open-apps-m1')), findsOneWidget);
+  });
+
+  testWidgets('流量 keeps what streams now; 清除 turns it off', (tester) async {
+    await boot(tester, apps: ['m1/a', 'm1/b']);
+    frame(1, bytes: 48000);
+    frame(2);
+    await show(tester);
+    await tester.tap(find.byKey(const Key('count-traffic')));
+    await tester.pump();
+    expect(s.wallFilter, WallFilter.streaming);
+    expect(find.byKey(const Key('block-m1/a')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/b')), findsNothing);
+    expect(find.text('只看在传画面 · 1 个会话'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('wall-filter-clear')));
+    await tester.pump();
+    expect(s.wallFilter, isNull);
+    expect(find.byKey(const Key('block-m1/b')), findsOneWidget);
+  });
+
+  testWidgets('项目 opens the 项目 page on the project', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    final p = s.createProject('甲')!;
+    s.addMember(p.id, const AppRef('m1', 'a', 'a'));
+    s.switchProject(p.id);
+    await show(tester);
+    await tester.tap(find.byKey(const Key('count-project')));
+    await tester.pump();
+    expect(s.panel, PanelTab.projects);
+    expect(s.focusProject, p.id);
+  });
+
+  testWidgets('今日算力 opens the AI 用量 detail; with several devices, it asks which first', (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'air'},
+    ];
+    await boot(tester, apps: ['m1/a']);
+    await show(tester);
+    expect(inside('count-compute', find.byType(InkWell)), findsNothing, reason: 'no AI 用量 yet');
+    t.emit({'event': 'ai_usage', 'id': 'm1', ...aiSnapshot()});
+    await tester.runAsync(flush);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('count-compute')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(AiUsageDetail), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AiUsageDetail))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    t.emit({'event': 'ai_usage', 'id': 'm2', ...aiSnapshot()});
+    await tester.runAsync(flush);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('count-compute')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(AiUsageDetail), findsNothing);
+    expect(find.byKey(const Key('compute-device-m1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('compute-device-m2')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(AiUsageDetail), findsOneWidget);
   });
 
   testWidgets('the 设备 block shows busy/online, and the total under it while no load is known', (tester) async {

@@ -77,7 +77,16 @@ Widget aiUsageCardOf(BuildContext context, MainState state, String? id, {bool fu
       id: id ?? 'local',
       usage: view.usage,
       offline: view.offline,
-      onTap: () => showAiUsageDetail(
+      onTap: () => openAiUsageDetail(context, state, id, fullScreen: fullScreen),
+    ),
+  );
+}
+
+/// Opens device [id]'s AI 用量 detail (this machine's when null): its card's tap, and the overview's 今日算力.
+Future<void> openAiUsageDetail(BuildContext context, MainState state, String? id, {bool fullScreen = false}) async {
+  final source = aiUsageSourceOf(state, id);
+  if (source == null) return;
+  await showAiUsageDetail(
         context,
         source,
         fullScreen: fullScreen,
@@ -92,7 +101,5 @@ Widget aiUsageCardOf(BuildContext context, MainState state, String? id, {bool fu
           final c? => () => openAiUsageSettings(context, c),
           null => null,
         },
-      ),
-    ),
-  );
+      );
 }
