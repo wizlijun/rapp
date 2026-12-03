@@ -92,6 +92,7 @@
 | `titles` | 常用标题 | `devices/<id>/titles.json` | 列表并集，服务上的在前（等常用标题实现时接，名字先留着） |
 | `workspace` | 项目、常用 | `devices/<id>/workspace.json`（从 `shared/` 迁过来，§7.3） | 按键合并（§7.3） |
 | `apps` | 我的 app 配置 | `devices/<id>/apps.json`（同上） | 按 id 的按键合并，同 `workspace` |
+| `needs-quiet` | 「需要你」的忽略和「这类以后不提醒」（2026-12-03 加，见 `2026-12-03-rapp-needs-ignore-design.md` §5） | `devices/<id>/needs-quiet.json` | 按键合并（`KeyedDoc`）；删除标记 30 天后清掉 |
 
 另外两样量大、只增不减，不适合整份文档，做成中心服务的两块新内置能力：
 

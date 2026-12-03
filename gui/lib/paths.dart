@@ -82,6 +82,9 @@ class DataDir {
 
   /// This device's append-only input history (`YYYY-MM-DD.jsonl`).
   String inputsDir(String id) => '${deviceDir(id)}${_sep}inputs';
+
+  /// 提醒日志 (needs-ignore spec §6): this device's `needs-log/YYYY-MM-DD.jsonl`.
+  String needsLogDir(String id) => '${deviceDir(id)}${_sep}needs-log';
   String get filesDir => '$root${_sep}files';
   String get clipboardDir => '$root${_sep}clipboard';
   String get filesClipboardDir => '$root${_sep}files${_sep}clipboard';

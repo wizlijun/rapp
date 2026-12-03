@@ -345,7 +345,7 @@ HomeModel buildHome({
           5,
         );
       case NeedKind.aiUsage:
-        // An AI quota window over the line (device-tokens §13): 「知道了」 snoozes it for an hour, as a load row.
+        // An AI quota window over the line (device-tokens §13): 「知道了」 ignores it, as a load row (needs-ignore spec §4).
         add(
           HomeItem(
             kind: HomeKind.resource,

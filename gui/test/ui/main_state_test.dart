@@ -6746,6 +6746,19 @@ void main() {
       ]);
       expect(s.needs.map((n) => n.target), ['term:pty:a', 'term:pty:b']);
     });
+
+    test('an ignored ask stays away until the program asks again', () {
+      put([row('term:pty:a', const TermPs('blocked', seq: 3))]);
+      final n = s.needs.single;
+      expect((n.key, n.sit), ('term\n111\nterm:pty:a', 'term\n111\nterm:pty:a\n3'));
+      s.ignoreNeed(n);
+      expect(s.needs, isEmpty);
+      expect(s.quietNeeds.single.target, 'term:pty:a');
+      put([row('term:pty:a', const TermPs('blocked', seq: 3))]);
+      expect(s.needs, isEmpty);
+      put([row('term:pty:a', const TermPs('blocked', seq: 4))]);
+      expect(s.needs.single.sit, 'term\n111\nterm:pty:a\n4');
+    });
   });
 
   group('resource needs', () {
@@ -6777,26 +6790,83 @@ void main() {
       expect((s.panel, s.deviceTab), (PanelTab.devices, '111'));
     });
 
-    test('snooze_hides_until_danger', () async {
+    test('ignore_until_something_new: a rise shows, time does not, a real end does', () async {
       var now = DateTime(2026, 11, 26, 10);
       final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
       addTearDown(st.dispose);
+      final log = <Map<String, Object?>>[];
+      st.needsLog.onRecord = log.add;
+      List<NeedItem> rows() => st.needs.where((n) => n.kind == NeedKind.resource).toList();
       await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(st.needs.where((n) => n.kind == NeedKind.resource), hasLength(1));
-      st.snoozeLoad('111', 'disk:/', LoadLevel.warn);
-      expect(st.needs.where((n) => n.kind == NeedKind.resource), isEmpty);
-      expect(st.prefs.loadSnooze.keys, ['111\ndisk:/']);
+      final n = rows().single;
+      expect((n.key, n.sit, n.rank), ('load\n111\ndisk:/', 'load\n111\ndisk:/', LoadLevel.warn.index));
+      st.ignoreNeed(n);
+      expect(rows(), isEmpty);
+      expect(st.quietNeeds.single.target, '111\ndisk:/');
+      expect(st.needCount, 0);
+      // Worse than when it was ignored: back.
       await emitLoad('111', [('disk:/', 'danger', '磁盘只剩 0.8 GB（/，剩 1%）')]);
-      expect(st.needs.single.text, 'mini 磁盘只剩 0.8 GB（/，剩 1%）');
+      expect(rows().single.text, 'mini 磁盘只剩 0.8 GB（/，剩 1%）');
+      // Back down to what was ignored: away again.
       await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(st.needs.where((n) => n.kind == NeedKind.resource), isEmpty);
-      // The device keeps sending (a load with no line for 20 s is not shown at all).
-      now = now.add(const Duration(minutes: 59));
+      expect(rows(), isEmpty);
+      // No hour: still away much later (the device keeps sending: a load quiet for 20 s is not shown at all).
+      now = now.add(const Duration(hours: 3));
       await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(st.needs.where((n) => n.kind == NeedKind.resource), isEmpty);
-      now = now.add(const Duration(minutes: 1));
+      expect(rows(), isEmpty);
+      // Fine for under a minute: the same situation.
+      for (var i = 0; i < 3; i++) {
+        now = now.add(const Duration(seconds: 15));
+        await emitLoad('111', []);
+        expect(st.needs, isEmpty);
+      }
       await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(st.needs.single.text, 'mini $diskText');
+      expect(rows(), isEmpty);
+      // Fine for a minute: over. The next warning is a new one.
+      for (var i = 0; i < 5; i++) {
+        now = now.add(const Duration(seconds: 15));
+        await emitLoad('111', []);
+        expect(st.needs, isEmpty);
+      }
+      await pump();
+      expect(st.needsQuiet.ignoredSits, isEmpty);
+      await emitLoad('111', [('disk:/', 'warn', diskText)]);
+      expect(rows().single.text, 'mini $diskText');
+      final evs = [for (final r in log) r['ev']];
+      expect(evs, containsAllInOrder(['shown', 'ignore', 'escalated', 'gone', 'shown']));
+      final ig = log.firstWhere((r) => r['ev'] == 'ignore');
+      expect(ig, containsPair('scope', 'once'));
+      expect(ig, containsPair('kind', 'resource'));
+      expect(ig, containsPair('level', 'warn'));
+      expect(ig, containsPair('text', 'mini $diskText'));
+      expect(ig, containsPair('surface', 'desktop'));
+      expect(ig['ts'], isA<String>());
+      final gone = log.firstWhere((r) => r['ev'] == 'gone');
+      expect(gone, containsPair('acted', true));
+    });
+
+    test('mute_kind: 这类以后不提醒 puts every later one in 已忽略; 恢复 brings it back', () async {
+      await emitLoad('111', [('disk:/', 'warn', diskText)]);
+      final n = s.needs.single;
+      s.ignoreNeed(n);
+      s.muteNeed(s.quietNeeds.single);
+      expect(s.needMuted(n), isTrue);
+      // Even worse, and even after it ended: still in 已忽略.
+      await emitLoad('111', [('disk:/', 'danger', '磁盘只剩 0.8 GB（/，剩 1%）')]);
+      expect(s.needs, isEmpty);
+      expect(s.quietNeeds.single.level, LoadLevel.danger);
+      s.restoreNeed(s.quietNeeds.single);
+      expect(s.needs.single.level, LoadLevel.danger);
+      expect(s.quietNeeds, isEmpty);
+    });
+
+    test('needs_log_off_writes_nothing', () async {
+      final log = <Map<String, Object?>>[];
+      s.needsLog.onRecord = log.add;
+      s.setNeedsLog(false);
+      await emitLoad('111', [('disk:/', 'warn', diskText)]);
+      s.ignoreNeed(s.needs.single);
+      expect(log, isEmpty);
     });
 
     test('hint_on_rise_only', () async {
@@ -6817,7 +6887,12 @@ void main() {
       await emitLoad('111', [('cpu', 'danger', '过热，系统正在降频'), ('mem', 'danger', '内存只剩 3%')]);
       expect(s.hint, 'mini 内存只剩 3%');
       s.hint = '';
-      s.snoozeLoad('111', 'gpu', LoadLevel.warn);
+      // An ignored item does not hint at the level it was ignored at, even when it comes back within the minute.
+      await emitLoad('111', [('gpu', 'warn', 'GPU 持续 90% 以上')]);
+      expect(s.hint, 'mini GPU 持续 90% 以上');
+      s.hint = '';
+      s.ignoreNeed(s.needs.singleWhere((n) => n.title == 'gpu'));
+      await emitLoad('111', []);
       await emitLoad('111', [('gpu', 'warn', 'GPU 持续 90% 以上')]);
       expect(s.hint, '');
     });

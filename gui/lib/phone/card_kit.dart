@@ -34,12 +34,16 @@ class PhoneCardKit {
         !(state.hub?.termLists.containsKey(p[1]) ?? false);
   }
 
-  /// 「知道了」: the card goes, and the service hears of it.
+  /// 「知道了」: the card goes, and the service hears of it. A device, load or quota card is 忽略 (needs-ignore spec §4):
+  /// kept, and on every device, until something new happens to it.
   void gotIt(HomeItem item) {
     final sync = state.stateSync;
     nav.gotIt.add(item.gotItKey);
-    if (item.kind == HomeKind.resource && item.need != null) {
-      state.snoozeNeed(item.need!);
+    final need = item.need;
+    if (need != null && (item.kind == HomeKind.resource || item.kind == HomeKind.device)) {
+      state.ignoreNeed(need, via: 'gotit');
+    } else if (need != null) {
+      state.logNeedAct(need, 'gotit');
     }
     final eid = item.eid;
     if (eid != null) sync?.markHandled(eid);
