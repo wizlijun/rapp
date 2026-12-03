@@ -1567,13 +1567,17 @@ void main() {
     s.foldDevice('m2', true);
     await tester.pump();
     expect(find.byKey(const Key('column-m2-folded')), findsOneWidget);
-    // 自由区 has no device list: m2 is there for its own free session; m1 tagged with 甲 does not come with it.
+    // 自由区: m2 is there for its own free session; m1 tagged with 甲 does not come with it, tagged with 自由区 it does.
     s.foldDevice('m2', false);
     s.tagDevice('m1', p.a, true);
     s.switchFreeZone();
     await tester.pump();
     expect(find.byKey(const Key('column-local')), findsOneWidget);
     expect(find.byKey(const Key('column-m1')), findsNothing);
+    s.setDeviceFreeZone('m1', true);
+    await tester.pump();
+    expect(find.byKey(const Key('column-m1')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/a1')), findsNothing, reason: 'a1 is in 甲');
     // A tagged device that is not added (not on the host list) is not on the wall.
     s.tagDevice('m9', p.a, true);
     s.switchProject(p.a);
@@ -1581,7 +1585,7 @@ void main() {
     expect(find.byKey(const Key('column-m9')), findsNothing);
   });
 
-  testWidgets('a device column\'s 「#」 ticks its projects; the list has no 自由区 or 新项目 and stays open', (tester) async {
+  testWidgets('a device column\'s 「#」 ticks its projects, 自由区 and a 新项目; the list stays open', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
     final mark = find.byKey(const Key('column-m2-tags'));
@@ -1592,8 +1596,9 @@ void main() {
     expect(find.byKey(const Key('tag-list')), findsOneWidget);
     expect(find.byKey(Key('tag-row-${p.a}')), findsOneWidget);
     expect(find.byKey(Key('tag-row-${p.b}')), findsOneWidget);
-    expect(find.byKey(const Key('tag-row-free-zone')), findsNothing);
-    expect(find.byKey(const Key('tag-new')), findsNothing);
+    expect(find.byKey(const Key('tag-row-free-zone')), findsOneWidget);
+    expect(find.byKey(const Key('tag-on-free-zone')), findsNothing, reason: 'no project does not put a device in 自由区');
+    expect(find.byKey(const Key('tag-new')), findsOneWidget);
     await tester.tap(find.byKey(Key('tag-row-${p.a}')));
     await tester.pumpAndSettle();
     expect(s.projectsOfDevice('m2'), [p.a]);
@@ -1606,6 +1611,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tag-list')), findsNothing);
     expect(inside('column-m2-tags', find.text('#2')), findsOneWidget);
+    // 自由区 ticks on its own, and 「新项目…」 makes a project with the device in it.
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+    await tester.pumpAndSettle();
+    expect(s.deviceInFreeZone('m2'), isTrue);
+    expect(find.byKey(const Key('tag-on-free-zone')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tag-new')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('tag-new-name')), '丙');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final c = s.projects.firstWhere((x) => x.name == '丙');
+    expect(s.projectsOfDevice('m2'), [p.a, p.b, c.id]);
+    expect(find.byKey(Key('tag-on-${c.id}')), findsOneWidget);
+    await tester.tapAt(const Offset(5, 690));
+    await tester.pumpAndSettle();
+    expect(inside('column-m2-tags', find.text('#4')), findsOneWidget);
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('tag-row-${c.id}')));
+    await tester.tap(find.byKey(const Key('tag-row-free-zone')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 690));
+    await tester.pumpAndSettle();
     // A folded badge: right-click opens the same list.
     s.foldDevice('m2', true);
     await tester.pump();

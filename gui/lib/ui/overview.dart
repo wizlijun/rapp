@@ -80,8 +80,8 @@ class Overview extends StatelessWidget {
               localOs: state.localOs,
               localName: monitor?.status?.name,
             );
-        // In a scope: 本机 always, a device tagged with the project always (only its sessions in the column), any
-        // other device while it holds some of the scope's sessions.
+        // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's sessions in
+        // the column), any other device while it holds some of the scope's sessions.
         final scopeCols = columnsOf(inScoped)
             .where((c) => !scoped || c.id == null || c.entries.isNotEmpty || state.deviceInScope(c.id!))
             .toList();
@@ -974,7 +974,7 @@ class _Column extends StatelessWidget {
         : Builder(
             builder: (anchor) => TagMark(
               markKey: Key('column-${id ?? 'local'}-tags'),
-              count: state.projectsOfDevice(tagId).length,
+              count: state.deviceTagCount(tagId),
               onTap: (at) => showDeviceTagList(anchor, at, state: state, deviceId: tagId),
             ),
           );

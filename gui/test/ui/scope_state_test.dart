@@ -85,9 +85,17 @@ void main() {
     st.switchProject(b.id);
     expect(st.deviceInScope('222'), isFalse);
     st.switchFreeZone();
-    expect(st.deviceInScope('222'), isFalse, reason: '自由区 has no device list');
+    expect(st.deviceInScope('222'), isFalse, reason: 'tagged with A, not 自由区');
+    st.setDeviceFreeZone('222', true);
+    expect(st.deviceInScope('222'), isTrue);
+    expect(st.deviceTagCount('222'), 2);
+    st.switchProject(b.id);
+    expect(st.deviceInScope('222'), isFalse);
     final saved = loadWorkspace(DataDir(tmp.path).sharedDir).workspace;
     expect(saved.projects.firstWhere((p) => p.id == a.id).devices, ['222']);
+    expect(saved.freeZoneDevices, ['222']);
+    st.setDeviceFreeZone('222', false);
+    expect(st.deviceInFreeZone('222'), isFalse);
     st.tagDevice('222', a.id, false);
     expect(st.projectsOfDevice('222'), isEmpty);
     st.tagDevice('222', 'nope', true);
