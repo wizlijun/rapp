@@ -962,7 +962,7 @@ class _Column extends StatelessWidget {
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
-            for (final f in state.splitByScope(state.idleFavorites, (f) => f.key).inside)
+            for (final f in state.scopeFavorites.inside)
               if (f.device == id && !shown.contains(f.key)) f,
           ];
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.

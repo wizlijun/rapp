@@ -26,6 +26,7 @@ import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/top_bar.dart';
 import 'package:rapp/ui/window_menu.dart';
 import 'package:rapp/ui/workspace_store.dart';
+import 'package:rapp/state/state_sync.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -82,27 +83,39 @@ void main() {
     expect(find.text('mini · 局域网'), findsOneWidget);
   });
 
-  testWidgets('prev/next disabled with fewer than two sessions', (tester) async {
+  testWidgets('后退 / 前进 are off with nothing viewed before or after', (tester) async {
     await tester.pumpWidget(wrap(bar()));
     await open(tester, 1, 'Safari');
+    await open(tester, 2, 'Mail');
+    s.select('111/Safari');
+    await tester.pump();
     IconButton b(String k) => tester.widget<IconButton>(find.byKey(Key(k)));
-    expect(b('prev').onPressed, isNull);
+    expect(b('prev').onPressed, isNull, reason: 'Mail is open but was never viewed before Safari');
     expect(b('next').onPressed, isNull);
-    expect(find.byTooltip('上一个'), findsOneWidget);
-    expect(find.byTooltip('下一个'), findsOneWidget);
+    expect(find.byTooltip('后退'), findsOneWidget);
+    expect(find.byTooltip('前进'), findsOneWidget);
     expect(find.byTooltip('面板'), findsOneWidget);
     expect(find.byTooltip('进入全屏'), findsOneWidget);
   });
 
-  testWidgets('next moves current', (tester) async {
+  testWidgets('后退 goes to the session viewed before, 前进 comes back', (tester) async {
     await tester.pumpWidget(wrap(bar(fullscreen: true)));
     await open(tester, 1, 'Mail');
     await open(tester, 2, 'Safari');
+    await open(tester, 3, 'Notes');
+    s.select('111/Notes');
     s.select('111/Mail');
     await tester.pump();
+    IconButton b(String k) => tester.widget<IconButton>(find.byKey(Key(k)));
+    expect((b('prev').onPressed != null, b('next').onPressed != null), (true, false));
+    await tester.tap(find.byKey(const Key('prev')));
+    await tester.pump();
+    expect(s.currentKey, '111/Notes', reason: 'the one viewed before, not the next in the list');
+    expect(b('next').onPressed, isNotNull);
     await tester.tap(find.byKey(const Key('next')));
     await tester.pump();
-    expect(s.currentKey, '111/Safari');
+    expect(s.currentKey, '111/Mail');
+    expect(b('next').onPressed, isNull);
     expect(find.byTooltip('退出全屏'), findsOneWidget);
   });
 
@@ -242,6 +255,109 @@ void main() {
       await tester.pump();
       expect(s.corner, isNull);
       expect(find.byKey(const Key('sessions-scrim')), findsNothing);
+    });
+
+    testWidgets('最近 heads the list: the sessions viewed last, newest first, not the current one, with their device',
+        (tester) async {
+      await tester.pumpWidget(wrap(top()));
+      await three(tester);
+      s.select('222/Notes');
+      s.select('111/Safari');
+      s.select('111/Mail');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      final title = find.byKey(const Key('group-recent'));
+      expect(find.descendant(of: title, matching: find.text('最近')), findsOneWidget);
+      final safari = find.byKey(const ValueKey('recent-111/Safari'));
+      final notes = find.byKey(const ValueKey('recent-222/Notes'));
+      expect(find.byKey(const ValueKey('recent-111/Mail')), findsNothing, reason: 'the current one');
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      expect(y(title), lessThan(y(safari)));
+      expect(y(safari), lessThan(y(notes)));
+      // Above the by-device groups, which still list every session.
+      expect(y(notes), lessThan(y(find.byKey(const ValueKey('switch-111/Mail')))));
+      expect(find.descendant(of: notes, matching: find.textContaining('studio')), findsOneWidget);
+      await tester.tap(notes);
+      await tester.pump();
+      expect(s.currentKey, '222/Notes');
+      expect(s.corner, isNull);
+    });
+
+    testWidgets('no 最近 before a second session was viewed', (tester) async {
+      await tester.pumpWidget(wrap(top()));
+      await open(tester, 1, 'Safari');
+      s.select('111/Safari');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      expect(find.byKey(const Key('group-recent')), findsNothing);
+    });
+
+    testWidgets('in a project the list has its members that are not open: dashed 打开, and a tap opens one',
+        (tester) async {
+      await tester.pumpWidget(wrap(top()));
+      await three(tester);
+      final a = s.createProject('A')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.addMember(a.id, const AppRef('111', 'Calendar', '日历'));
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      final card = find.byKey(const ValueKey('switch-111/Calendar'));
+      expect(card, findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('日历')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('打开')), findsOneWidget);
+      // At the end of its device's group.
+      expect(tester.getTopLeft(card).dy, greaterThan(tester.getTopLeft(find.byKey(const ValueKey('switch-111/Mail'))).dy));
+      t.sent.clear();
+      await tester.tap(card);
+      await tester.pump();
+      final sent = t.sent.where((m) => m['cmd'] == 'open').single;
+      expect((sent['id'], sent['app']), ('111', 'Calendar'));
+      expect(s.corner, isNull);
+      await tester.pump(MainState.cueFor);
+    });
+
+    testWidgets('the list has the 别处开着 cards, as the side panel does', (tester) async {
+      final sync = FakeStateSync(tmp.path)
+        ..status = StateStatus.connected
+        ..desks = [
+          {
+            'fp': 'appB',
+            'device': 'Mac',
+            'at': 200,
+            'sessions': [
+              {'id': '111', 'app': 'com.x', 'name': 'X'},
+            ],
+          },
+        ];
+      s.dispose();
+      s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), stateSync: sync);
+      await tester.pumpWidget(wrap(top()));
+      await three(tester);
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      final title = find.byKey(const Key('group-elsewhere'));
+      expect(find.descendant(of: title, matching: find.text('别处开着')), findsOneWidget);
+      final card = find.byKey(const ValueKey('elsewhere-111/com.x'));
+      expect(find.descendant(of: card, matching: find.textContaining('在 Mac 上开着')), findsOneWidget);
+      t.sent.clear();
+      await tester.tap(card);
+      await tester.pump();
+      final sent = t.sent.where((m) => m['cmd'] == 'open').single;
+      expect((sent['id'], sent['app']), ('111', 'com.x'));
+      // In a project it is outside: folded into 其他 with the rest.
+      final a = s.createProject('A')!;
+      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      s.switchProject(a.id);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('session-block')));
+      await tester.pump();
+      expect(find.byKey(const Key('group-elsewhere')), findsNothing);
+      expect(find.text('其他 3'), findsOneWidget, reason: 'Safari, Notes and X');
+      await tester.pump(MainState.cueFor);
     });
 
     testWidgets('the list fits a 320-wide window', (tester) async {
@@ -1762,23 +1878,23 @@ void main() {
       expect(find.text('mini · 发版等'), findsOneWidget);
     });
 
-    testWidgets('prev/next count only the open sessions in the current project', (tester) async {
+    testWidgets('后退 crosses projects: back to a session of another project switches to it', (tester) async {
       await boot(tester);
       final a = s.createProject('A')!;
+      final b = s.createProject('B')!;
       s.addMember(a.id, const AppRef('111', 'Safari', 'Safari'));
-      s.addMember(a.id, const AppRef('111', 'Notes', 'Notes')); // not open
+      s.addMember(b.id, const AppRef('111', 'Mail', 'Mail'));
       await open(tester, 1, 'Safari');
       await open(tester, 2, 'Mail');
-      IconButton b(String k) => tester.widget<IconButton>(find.byKey(Key(k)));
-      expect(b('prev').onPressed, isNotNull);
       s.switchProject(a.id);
+      s.select('111/Safari');
+      s.switchProject(b.id);
       await tester.pump();
-      expect(b('prev').onPressed, isNull);
-      expect(b('next').onPressed, isNull);
-      s.addMember(a.id, const AppRef('111', 'Mail', 'Mail'));
+      expect(s.currentKey, '111/Mail');
+      await tester.tap(find.byKey(const Key('prev')));
       await tester.pump();
-      expect(b('prev').onPressed, isNotNull);
-      expect(b('next').onPressed, isNotNull);
+      expect((s.currentProject, s.currentKey), (a.id, '111/Safari'));
+      await tester.pump(MainState.cueFor);
     });
 
     testWidgets('with a current project and no session the bar names the project', (tester) async {

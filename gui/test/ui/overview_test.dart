@@ -928,6 +928,50 @@ void main() {
     expect(find.byKey(const Key('block-m1/term:pty:t2')), findsOneWidget);
   });
 
+  testWidgets('in a project: every member stands on its device, open or not; an offline device\'s does not open',
+      (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'gpu'},
+    ];
+    offline = {'m2'};
+    await boot(tester);
+    s.prefs.termOpen['m1'] = 'text';
+    s.hub!.termLists['m1'] = TermList('m1', hosts: [TermHost(null, launchers: const ['Terminal'])]);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'com.x.Notes', '备忘录'));
+    s.addMember(a.id, const AppRef('m1', 'term:pty:gone', '旧终端'));
+    s.addMember(a.id, const AppRef('m2', 'com.x.Mail', '邮件'));
+    // A 常用 that is a member too stands once, as the member.
+    s.toggleFavorite('m1', 'com.x.Notes', '备忘录');
+    s.switchProject(a.id);
+    await show(tester);
+    final notes = inside('column-m1', find.byKey(const Key('block-m1/com.x.Notes')));
+    expect(notes, findsOneWidget);
+    expect(find.descendant(of: notes, matching: find.text('备忘录')), findsOneWidget);
+    expect(find.descendant(of: notes, matching: find.text('打开')), findsOneWidget);
+    expect(find.byKey(const Key('ov-favorite-m1/com.x.Notes')), findsNothing);
+    final gone = inside('column-m1', find.byKey(const Key('block-m1/term:pty:gone')));
+    expect(find.descendant(of: gone, matching: find.text('启动')), findsOneWidget);
+    expect(find.descendant(of: gone, matching: find.textContaining('已停止')), findsOneWidget);
+    // gpu is off line: its column is there for its member, which does not open.
+    final mail = inside('column-m2', find.byKey(const Key('block-m2/com.x.Mail')));
+    expect(mail, findsOneWidget);
+    expect(find.descendant(of: mail, matching: find.text('打开')), findsNothing);
+    // The project counts its sessions, as before: none is open.
+    expect(inside('count-project', find.text('0 个会话')), findsOneWidget);
+    t.sent.clear();
+    await tester.tap(notes);
+    await settle(tester);
+    final open = t.sent.where((m) => m['cmd'] == 'open').single;
+    expect((open['id'], open['app']), ('m1', 'com.x.Notes'));
+    // 全部 lists what is open, not every member.
+    s.leaveProject();
+    await tester.pump();
+    expect(find.byKey(const Key('block-m1/term:pty:gone')), findsNothing);
+    expect(find.byKey(const Key('block-m2/com.x.Mail')), findsNothing);
+  });
+
   testWidgets('every device column starts with 终端, then 桌面; neither repeats under 常用', (tester) async {
     twoApps();
     await boot(tester, apps: ['m1/com.x.Safari']);
@@ -1857,7 +1901,8 @@ void main() {
     expect(find.byKey(const Key('column-m9')), findsNothing);
   });
 
-  testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s', (tester) async {
+  testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s, as member cards',
+      (tester) async {
     hosts = [
       {'id': 'm1', 'name': 'mini'},
       {'id': 'm2', 'name': 'gpu'},
@@ -1882,7 +1927,9 @@ void main() {
     // The desktop is in no project, yet it keeps its place under 终端, above the project's sessions.
     expect(y('ov-default-m1/terms:'), lessThan(y('block-m1/desktop:')));
     expect(y('block-m1/desktop:'), lessThan(y('block-m1/a1')));
-    expect(find.byKey(const Key('ov-favorite-m1/com.x.Notes')), findsOneWidget);
+    // Notes is 甲's: it stands as its member card (session overhaul step 3), not again under 常用.
+    expect(find.byKey(const Key('block-m1/com.x.Notes')), findsOneWidget);
+    expect(find.byKey(const Key('ov-favorite-m1/com.x.Notes')), findsNothing);
     expect(find.byKey(const Key('ov-favorite-m1/com.x.Safari')), findsNothing, reason: 'not in 甲');
     // A device tagged with the project, nothing of it open: its 终端 card, not an empty column.
     s.tagDevice('m2', a.id, true);

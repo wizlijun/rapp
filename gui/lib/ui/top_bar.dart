@@ -1,4 +1,4 @@
-// Top bar, left to right: panel, overview (the project menu once there is a project: it is 全景 for a scope), prev, the session (its list), next, the window menu,
+// Top bar, left to right: panel, overview (the project menu once there is a project: it is 全景 for a scope), 后退, the session (its list), 前进, the window menu,
 // the remote app's menu; then the hint, right-aligned (its ▾ opens the history); then 需要你, the
 // network marker, the traffic label (the stream menu), the session menu, fullscreen (where there is a fullscreen control).
 // Narrowing, it yields in this order (iPad spec §7.2): the hint's line (its ▾ stays), the 本机 button, the network
@@ -124,8 +124,6 @@ class TopBar extends StatelessWidget {
             // right edge. (A loose Flexible would leave its unused share of the
             // slack at the end of the row.)
             final sessionMax = (box.maxWidth - fixed(gap, showOverview)).clamp(0.0, 260.0).toDouble();
-            // With a current project, stepping stays inside it: only its open sessions count.
-            final multi = state.steppableCount >= 2;
             // Any open session, or any layout (its 「不用布局」 and the other layouts are in that list, even
             // when no session is open), makes the block the session list's button; its ▾ (and padding)
             // only where it leaves the name some room.
@@ -152,12 +150,8 @@ class TopBar extends StatelessWidget {
                     ProjectMenu(state: state, compact: !pmFull, width: pmW),
                     SizedBox(width: gap),
                   ],
-                  _icon(
-                    'prev',
-                    Icons.chevron_left,
-                    '上一个',
-                    multi ? () => state.step(-1) : null,
-                  ),
+                  // Back / forward through the sessions viewed here, as a browser's (session overhaul step 4).
+                  _icon('prev', Icons.chevron_left, '后退', state.canGoBack ? state.goBack : null),
                   SizedBox(width: gap),
                   ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: sessionMax),
@@ -219,12 +213,7 @@ class TopBar extends StatelessWidget {
                       ),
                   ),
                   SizedBox(width: gap),
-                  _icon(
-                    'next',
-                    Icons.chevron_right,
-                    '下一个',
-                    multi ? () => state.step(1) : null,
-                  ),
+                  _icon('next', Icons.chevron_right, '前进', state.canGoForward ? state.goForward : null),
                   SizedBox(width: gap),
                   // One button for every window, hidden ones included: the title, and a menu to
                   // switch. It is not flexible, so it can never push the rest of the row out.

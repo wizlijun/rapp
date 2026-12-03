@@ -23,6 +23,7 @@ import 'shares_section.dart';
 import 'state_service_row.dart';
 import 'terms_entry.dart';
 import 'tokens.dart';
+import 'workspace_store.dart' show AppRef;
 
 TextStyle _mono(RappTokens t, {Color? color}) => TextStyle(
       fontFamily: t.mono,
@@ -389,6 +390,7 @@ class _DevicesTabState extends State<DevicesTab> {
     }
     if (!showsTermsEntry(list)) return const [];
     final launchers = list!.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
+    final termsRef = AppRef(id, termsEntry, termsEntryName);
     final mode = graphical ? state.prefs.termOpenFor(id) : 'text';
     final termApp = launchers.isEmpty ? null : state.prefs.termAppFor(id, launchers);
     final shells = list.hosts.where((h) => h.host == null).firstOrNull?.shells;
@@ -410,7 +412,12 @@ class _DevicesTabState extends State<DevicesTab> {
           enabled: state.hubUsable,
           favorite: state.isFavorite(id, termsEntry),
           onFavorite: () => state.toggleFavorite(id, termsEntry, termsEntryName),
-          onOpen: () => state.openOrSwitch(id, termsEntry, termsEntryName),
+          // As the overview's 终端 card: 新建 (or 打开 in pixels), 恢复 the list when only saved ones are left; a running
+          // terminal opens from its own row below.
+          verb: state.favoriteVerb(termsRef),
+          onOpen: () => state.favoriteVerb(termsRef) == '恢复'
+              ? showTermRestore(context, state, id)
+              : state.openFavorite(termsRef),
         ),
       ),
       Padding(
@@ -593,8 +600,12 @@ class _AppRow extends StatelessWidget {
     this.onProfile,
     required this.onOpen,
     this.running = true,
+    this.verb,
   });
   final String id, app, name;
+
+  /// The open button's word in place of the session's ([openVerb]): the 终端 entry's 新建 / 恢复 / 打开.
+  final String? verb;
 
   /// False: an app opened before that is not running now; 打开 starts it.
   final bool running;
@@ -613,7 +624,7 @@ class _AppRow extends StatelessWidget {
     final lamp = session?.lamp ?? Lamp.notOpened;
     final word = lampWord(lamp);
     final connecting = lamp == Lamp.connecting;
-    final verb = openVerb(session?.lamp, takenOver: session?.takenOver ?? false);
+    final verb = this.verb ?? openVerb(session?.lamp, takenOver: session?.takenOver ?? false);
     final favLabel = favorite ? '取消常用' : '设为常用';
     final backdrop = rowBackdrop(lamp, t);
     final dashed = lamp == Lamp.notOpened;

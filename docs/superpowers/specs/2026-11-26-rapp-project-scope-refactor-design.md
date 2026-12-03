@@ -19,7 +19,7 @@
 ## 1. 现状（main e4563181，0.15.109；行号会变，按名字找）
 
 - **会话可以属于多个项目**：数据上本来就允许（S5 规格第 1 条）。`shared/workspace.json` 存（设备, app）引用，终端的 app 是 `term:pty:<key>`，规则一样。`MainState.projectsOf(key)`、`addMember`、`removeMember` 已有。
-- **已有的 scope 雏形**：`currentProject`、`freeZone`（自由区：不在任何项目里的开着的会话）、都没有时就是"全部"；`switchProject`、`backToPreviousProject`、`leaveProject`、`switchFreeZone`。`_stepWithin` 只让顶栏上一个/下一个在当前 scope 里走。每个项目上次停在哪存在 `local/project_positions.json`（`project_positions.dart`）。
+- **已有的 scope 雏形**：`currentProject`、`freeZone`（自由区：不在任何项目里的开着的会话）、都没有时就是"全部"；`switchProject`、`backToPreviousProject`、`leaveProject`、`switchFreeZone`。`_stepWithin` 只让顶栏上一个/下一个在当前 scope 里走（2026-12-04 修订：`<` `>` 和 ⌃⌘[ / ⌃⌘] 改成按看过的先后「后退 / 前进」，按列表顺序走的功能去掉；见 plans/2026-12-04-rapp-session-history.md。）。每个项目上次停在哪存在 `local/project_positions.json`（`project_positions.dart`）。
 - **顶栏的范围菜单**：`project_menu.dart` 的 `ProjectMenu`，有项目时才显示（`ProjectMenu.shows`），旁边另有「上一个」。
 - **会话列表不过滤**：切到项目后 `MainState.groups` 仍列出所有会话，只是当前项目排最前（`groupSessions(first:)`，`session_model.dart`）。
 - **"需要你"不过滤**：`MainState.needs` 是全局的。条目类型 `NeedKind { session, device, terminal, app, resource }`。
@@ -110,7 +110,7 @@ project 是贴在卡片上的标签（U191）。scope 层只回答一个问题�
 | 顶栏的范围菜单 | **项目名就是入口**：顶栏写当前范围的名字（项目名、「全部」或「自由区」），点开是菜单：最上一行「↩ <上一个项目>」（没有上一个就没有这一行），然后各个项目（现有的项目顺序，固定的在前），最后「全部」「自由区」。「上一个项目」不再单独占按钮，快捷键 macOS ⌃⌘[（键位我定的；Windows / Linux 按布局规格 D15 的规则取对应的键，留给实施者） | 菜单里有"等你"的项目，那一行末尾一个小点 |
 | 顶栏的"需要你" | 等你的菱形灯加数字，闪；只数 scope 里的，加上 `device`/`resource` 类。为 0 时不显示 | 别的项目有等你：**顶栏项目名旁边一个小点**，不带数字，不闪；专注时不显示 |
 | "需要你"列表 | `session`/`terminal`/`app` 类里属于 scope 的，和 `device`/`resource` 类排在一起，不分小节 | 「其他 N」 |
-| 会话列表（侧栏会话页、顶栏会话下拉）、上一个/下一个 | 当前 scope 的布局（在上）和会话。上一个/下一个现在就只在 scope 里走（`_stepWithin`），不变 | 「其他 N」（会话和布局合起来数；布局规格 D4 的「其他 N 个」并进这一行）；点开后点别的会话，scope 跟着切过去（§4.3） |
+| 会话列表（侧栏会话页、顶栏会话下拉）、上一个/下一个 | 当前 scope 的布局（在上）和会话。上一个/下一个现在就只在 scope 里走（`_stepWithin`），不变（2026-12-04 修订：`<` `>` 和 ⌃⌘[ / ⌃⌘] 改成按看过的先后「后退 / 前进」，按列表顺序走的功能去掉；见 plans/2026-12-04-rapp-session-history.md。） | 「其他 N」（会话和布局合起来数；布局规格 D4 的「其他 N 个」并进这一行）；点开后点别的会话，scope 跟着切过去（§4.3） |
 | 输入历史列表 | 属于 scope 的记录 | 「其他 N」 |
 | 资源页的剪贴板、传输 | 属于 scope 的；固定的一直在（§3.2） | 「其他 N」 |
 | 全景 | 只显示 scope：一行项目名和计数（活动、等你、空闲），下面按设备列出这个项目的会话，只列有成员的设备 | 「其他 N 个项目」 |
