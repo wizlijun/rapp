@@ -2,7 +2,8 @@
 //! "nobody is using rApp" test, the install, the restart request, and what the next service
 //! does with the marker. External programs go through `state.runner`, always in `spawn_blocking`.
 //!
-//! "Nobody is using it" (K17) reads `ps -axo pid=,ppid=,comm=`. Checked read-only on this Mac
+//! "Nobody is using it" (K17) reads `ps -axo pid=,ppid=,comm=` (macOS: `ps -x -U <uid> -o …`, this account only,
+//! multi-account design §6.2). Checked read-only on this Mac
 //! (Task 4 Step 0, 2026-11-12): `comm` is the executable's full, untruncated path, e.g.
 //! `/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow`, so K17's match on
 //! the `<bundle>/Contents/` prefix of `comm` is used as written. As a guard against a format
@@ -728,6 +729,16 @@ async fn procs(state: &State) -> Option<Procs> {
         return tokio::task::spawn_blocking(move || sw.procs(&install)).await.ok().flatten();
     }
     let bundle = o.bundle.display().to_string();
+    // macOS: only this account's processes. Another account may run rApp from the same app at the same
+    // time (multi-account design §6.2); counting its processes would hold this account's install and its
+    // restart into a new version up for as long as that account uses rApp. With one account nothing changes.
+    #[cfg(target_os = "macos")]
+    let args = {
+        // SAFETY: getuid takes no pointers and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        vec!["-x".to_string(), "-U".to_string(), uid.to_string(), "-o".to_string(), "pid=,ppid=,comm=".to_string()]
+    };
+    #[cfg(not(target_os = "macos"))]
     let args = vec!["-axo".to_string(), "pid=,ppid=,comm=".to_string()];
     match blocking(state, move |r| r.run(PS, &args)).await {
         Ok(out) if out.code == 0 => read_procs(&out.stdout, std::process::id(), &bundle),
@@ -793,8 +804,8 @@ fn disk_differs(disk: Option<&str>, running: &str) -> bool {
 /// Multi-account §6.2: the account that installed rApp upgraded the bundle under this service
 /// (or a pkg did). Once nobody has used this Mac for `quiet`, exit for launchd to start the new
 /// version, as after an own install; whether this account can replace the app does not matter.
-/// The process table is not asked: other accounts' rApp runs from the same bundle, and nothing
-/// is swapped here. System mode (`rapp-daemon`) is left as it is (§7).
+/// The process table is not asked: nothing is swapped here, only this service starts again.
+/// System mode (`rapp-daemon`) is left as it is (§7).
 #[cfg(target_os = "macos")]
 async fn restart_for_disk_version(state: &Arc<State>, o: &UpdateOpts) {
     if o.switcher.is_some() || !o.launchd {
