@@ -27,6 +27,19 @@ impl Display {
         json!({"id": self.id.to_string(), "name": self.name, "main": self.main, "width": self.width, "height": self.height})
     }
 }
+/// Polls `done` every 100 ms for up to 3 s (a restored window takes a moment to show).
+fn wait_until(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        if done() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
 fn application_display(displays: &[Display]) -> Result<Display> {
     let mut canvas = displays
         .first()
@@ -315,11 +328,30 @@ impl Desktop {
                 .windows()
                 .is_ok_and(|windows| windows.iter().any(|w| w.flags & 2 != 0))
     }
+    /// Brings back one of the selected application's windows when none shows (minimized, on
+    /// another desktop or workspace, hidden). True when one was asked to come back.
+    fn restore_application(&self) -> Result<bool> {
+        match self {
+            Self::X11(d) => match &d.app {
+                Some(app) => d.restore_application(app.pid),
+                None => Ok(false),
+            },
+            Self::Wayland(d) => match &d.app {
+                Some(app) if d.application_capture_supported() => hyprland::restore(app.pid),
+                _ => Ok(false),
+            },
+        }
+    }
     pub fn activate(&mut self) -> Result<()> {
         if self.target_active() {
             return Ok(());
         }
-        let windows = self.windows()?;
+        let mut windows = self.windows()?;
+        // Every window was minimized or hidden meanwhile: bring one back before input goes to it.
+        if windows.is_empty() && self.is_application() && self.restore_application()? {
+            wait_until(|| self.windows().is_ok_and(|w| !w.is_empty()));
+            windows = self.windows()?;
+        }
         let id = windows
             .last()
             .ok_or_else(|| anyhow::anyhow!("application has no visible windows"))?
@@ -455,6 +487,9 @@ impl Desktop {
         };
         json!({"pid":window.pid,"window":id,"x":x,"y":y})
     }
+    /// The session's own selection: an application whose windows are all minimized or out of
+    /// view gets one brought back first. The capture worker and the clipboard only look
+    /// (`select_capture`).
     pub fn select(&mut self, app: &str) -> Result<Display> {
         self.select_for(app, true)
     }
@@ -465,8 +500,8 @@ impl Desktop {
         if !app.starts_with("desktop:") {
             let app = application::Application::parse(app)?;
             return match self {
-                Self::X11(b) => b.select_application(app),
-                Self::Wayland(b) => b.select_application(app, input),
+                Self::X11(b) => b.select_application(app, input),
+                Self::Wayland(b) => b.select_application(app, input, input),
             };
         }
         let id = app

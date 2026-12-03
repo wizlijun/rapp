@@ -107,6 +107,18 @@ enum WindowResizer {
         return attribute(target, kAXTitleAttribute) as? String
     }
 
+    /// Un-minimizes the app's frontmost minimized window (Accessibility lists windows front to back,
+    /// minimized ones included). True when one was asked to come back.
+    static func unminimizeFrontmost(pid: pid_t) -> Bool {
+        let windows = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
+        for window in windows where attribute(window, kAXMinimizedAttribute) as? Bool == true {
+            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Makes the app frontmost and, if `frame` is given, raises that window
     /// above the app's others and makes it the main window.
     static func bringToFront(pid: pid_t, frame: CGRect?) {

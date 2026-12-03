@@ -97,31 +97,14 @@ pub fn pointer_cover(x: f32, y: f32, selected_pid: u32) -> Result<Option<super::
         }
     }
     let monitors: Value = serde_json::from_slice(&request("j/monitors")?)?;
-    let visible: std::collections::HashSet<_> = monitors
-        .as_array()
-        .context("invalid monitor list")?
-        .iter()
-        .flat_map(|m| {
-            [
-                m["activeWorkspace"]["id"].as_i64(),
-                m["specialWorkspace"]["id"].as_i64(),
-            ]
-        })
-        .flatten()
-        .filter(|id| *id != 0)
-        .collect();
+    let visible = visible_workspaces(&monitors)?;
     let clients: Value = serde_json::from_slice(&request("j/clients")?)?;
     let visible_clients = Value::Array(
         clients
             .as_array()
             .context("invalid clients")?
             .iter()
-            .filter(|v| {
-                v["pinned"] == true
-                    || v["workspace"]["id"]
-                        .as_i64()
-                        .is_some_and(|id| visible.contains(&id))
-            })
+            .filter(|v| on_visible_workspace(v, &visible))
             .cloned()
             .collect(),
     );
@@ -141,6 +124,85 @@ pub fn pointer_cover(x: f32, y: f32, selected_pid: u32) -> Result<Option<super::
                 .ok()
                 .filter(Application::dismissable),
         }))
+}
+/// Workspaces some monitor shows now (its active one and an opened special one).
+fn visible_workspaces(monitors: &Value) -> Result<std::collections::HashSet<i64>> {
+    Ok(monitors
+        .as_array()
+        .context("invalid monitor list")?
+        .iter()
+        .flat_map(|m| {
+            [
+                m["activeWorkspace"]["id"].as_i64(),
+                m["specialWorkspace"]["id"].as_i64(),
+            ]
+        })
+        .flatten()
+        .filter(|id| *id != 0)
+        .collect())
+}
+fn on_visible_workspace(client: &Value, visible: &std::collections::HashSet<i64>) -> bool {
+    client["pinned"] == true
+        || client["workspace"]["id"]
+            .as_i64()
+            .is_some_and(|id| visible.contains(&id))
+}
+/// The window to bring back when none of `pid`'s windows shows on screen: the most recently
+/// focused one that is hidden (a background tab of a group), or on a workspace no monitor shows
+/// (a special workspace or scratchpad, another workspace). None when one already shows, or the
+/// process has no window at all.
+pub(crate) fn restore_target(clients: &Value, monitors: &Value, pid: u32) -> Result<Option<String>> {
+    let visible = visible_workspaces(monitors)?;
+    let mut own: Vec<&Value> = clients
+        .as_array()
+        .context("invalid Hyprland clients")?
+        .iter()
+        .take(1024)
+        .filter(|v| v["pid"].as_u64() == Some(pid as u64))
+        .collect();
+    if own
+        .iter()
+        .any(|v| v["mapped"] == true && v["hidden"] != true && on_visible_workspace(v, &visible))
+    {
+        return Ok(None);
+    }
+    own.sort_by_key(|v| v["focusHistoryID"].as_i64().filter(|n| *n >= 0).unwrap_or(i64::MAX));
+    let Some(target) = own.first() else {
+        return Ok(None);
+    };
+    let address = target["address"].as_str().context("missing window address")?;
+    let hex = address.strip_prefix("0x").context("invalid window address")?;
+    ensure!(
+        !hex.is_empty() && hex.len() <= 16 && hex.bytes().all(|c| c.is_ascii_hexdigit()),
+        "invalid window address"
+    );
+    Ok(Some(address.to_owned()))
+}
+/// Brings one of `pid`'s windows into view when none shows (see `restore_target`): `focuswindow`
+/// opens its special workspace, switches to its workspace or selects its group tab. True when
+/// one was asked to come back.
+pub fn restore(pid: u32) -> Result<bool> {
+    let clients: Value = serde_json::from_slice(&request("j/clients")?)?;
+    let monitors: Value = serde_json::from_slice(&request("j/monitors")?)?;
+    let Some(address) = restore_target(&clients, &monitors, pid)? else {
+        return Ok(false);
+    };
+    ensure!(
+        request(&format!("/dispatch focuswindow address:{address}"))?.starts_with(b"ok"),
+        "cannot bring the application window back"
+    );
+    Ok(true)
+}
+/// Whether one of `pid`'s windows shows on screen now.
+pub fn shows(pid: u32) -> Result<bool> {
+    let clients: Value = serde_json::from_slice(&request("j/clients")?)?;
+    let visible = visible_workspaces(&serde_json::from_slice(&request("j/monitors")?)?)?;
+    Ok(clients.as_array().context("invalid Hyprland clients")?.iter().any(|v| {
+        v["pid"].as_u64() == Some(pid as u64)
+            && v["mapped"] == true
+            && v["hidden"] != true
+            && on_visible_workspace(v, &visible)
+    }))
 }
 fn parse_windows(value: &Value) -> Result<Vec<NativeWindow>> {
     let mut windows = vec![];
@@ -331,5 +393,41 @@ mod tests {
             );
         }
         assert!(!is_terminal_window(&json!({})));
+    }
+
+    fn monitors() -> Value {
+        json!([{"activeWorkspace": {"id": 1}, "specialWorkspace": {"id": 0}}])
+    }
+    fn client(pid: u32, address: &str, workspace: i64, history: i64) -> Value {
+        json!({"pid": pid, "address": address, "mapped": true, "hidden": false,
+               "pinned": false, "workspace": {"id": workspace}, "focusHistoryID": history})
+    }
+
+    #[test]
+    fn restore_leaves_an_app_that_already_shows_alone() {
+        let clients = json!([client(7, "0xa", 1, 3), client(7, "0xb", -98, 0)]);
+        assert_eq!(restore_target(&clients, &monitors(), 7).unwrap(), None);
+        // No window at all: nothing to bring back.
+        assert_eq!(restore_target(&clients, &monitors(), 8).unwrap(), None);
+    }
+
+    #[test]
+    fn restore_picks_the_most_recent_window_out_of_view() {
+        // Scratchpad (special workspace) and another workspace; the scratchpad one was focused last.
+        let clients = json!([client(7, "0xa", 2, 4), client(7, "0xb", -98, 1), client(9, "0xc", 1, 0)]);
+        assert_eq!(restore_target(&clients, &monitors(), 7).unwrap().as_deref(), Some("0xb"));
+        // A background tab of a group counts as out of view.
+        let mut tab = client(7, "0xd", 1, 2);
+        tab["hidden"] = json!(true);
+        assert_eq!(restore_target(&json!([tab]), &monitors(), 7).unwrap().as_deref(), Some("0xd"));
+        // An opened special workspace shows its windows.
+        let shown = json!([{"activeWorkspace": {"id": 1}, "specialWorkspace": {"id": -98}}]);
+        assert_eq!(restore_target(&clients, &shown, 7).unwrap(), None);
+    }
+
+    #[test]
+    fn restore_refuses_a_malformed_address() {
+        let clients = json!([client(7, "0xb ; dispatch exec x", -98, 0)]);
+        assert!(restore_target(&clients, &monitors(), 7).is_err());
     }
 }
