@@ -1407,14 +1407,23 @@ void main() {
     expect(find.byKey(const Key('block-m1/a2')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsNothing);
     expect(find.byKey(const Key('ov-resources')), findsOneWidget);
-    expect(find.text('其他 1 个项目'), findsOneWidget);
+    expect(find.text('其他 2 个项目'), findsOneWidget);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.b}')), findsNothing);
     await tester.tap(find.byKey(const Key('ov-other-fold')));
     await tester.pump();
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
+    expect(rectOf(tester, 'ov-project-free-zone').left, lessThan(rectOf(tester, 'ov-project-${p.b}').left));
     await tester.tap(find.byKey(Key('ov-project-${p.b}')));
     await tester.pump();
     expect(s.currentProject, p.b);
     expect(s.overview, isTrue);
+    // Tapping 自由区 inside the fold switches to 自由区 on overview.
+    await tester.tap(find.byKey(const Key('ov-other-fold')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('ov-project-free-zone')));
+    await tester.pump();
+    expect((s.freeZone, s.overview), (true, true));
   });
 
   testWidgets('in the free zone: only the sessions in no project; 其他 N 个项目 counts the projects', (tester) async {
@@ -1430,11 +1439,12 @@ void main() {
     expect(find.text('其他 2 个项目'), findsOneWidget);
     await tester.tap(find.byKey(const Key('ov-other-fold')));
     await tester.pump();
+    expect(find.byKey(const Key('ov-project-free-zone')), findsNothing);
     expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.b}')), findsOneWidget);
   });
 
-  testWidgets('the 其他 N 个项目 dot lights only for a wait in a project in the fold', (tester) async {
+  testWidgets('the 其他 N 个项目 dot lights for a wait in 自由区 or another project in the fold', (tester) async {
     final p = await twoProjects(tester);
     await tester.runAsync(() async {
       t.emit({
@@ -1447,25 +1457,39 @@ void main() {
       });
       await flush();
     });
-    s.switchProject(p.a);
+    // In 自由区, the wait is here (not behind the fold).
+    s.switchFreeZone();
     await show(tester);
     expect(s.freeZoneWaiting, isTrue);
-    expect(find.text('其他 1 个项目'), findsOneWidget);
-    expect(find.byKey(const Key('ov-other-fold-dot')), findsNothing, reason: 'the wait is in 自由区, not in 乙');
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsNothing);
+    // In 甲, 自由区 is behind the fold, so its wait lights the dot.
+    s.switchProject(p.a);
+    await tester.pump();
+    expect(find.text('其他 2 个项目'), findsOneWidget);
+    expect(find.byKey(const Key('ov-other-fold-dot')), findsOneWidget);
+    // Move the wait into 乙: in 自由区 it is now behind the fold, so the dot lights.
     s.addMember(p.b, const AppRef('m1', 'term:pty:z', 'zsh'));
+    s.switchFreeZone();
     await tester.pump();
     expect(find.byKey(const Key('ov-other-fold-dot')), findsOneWidget);
   });
 
-  testWidgets('全部 with projects, and no projects: as before, nothing about scope', (tester) async {
+  testWidgets('全部 with projects shows 自由区 first alongside projects; tapping 自由区 switches to it', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
     expect(find.byKey(const Key('counts')), findsOneWidget);
     expect(find.byKey(const Key('count-project')), findsNothing);
     expect(find.byKey(const Key('ov-other-fold')), findsNothing);
+    expect(find.byKey(const Key('ov-project-free-zone')), findsOneWidget);
     expect(find.byKey(Key('ov-project-${p.a}')), findsOneWidget);
+    expect(rectOf(tester, 'ov-project-free-zone').left, lessThan(rectOf(tester, 'ov-project-${p.a}').left));
+    expect(inside('ov-project-free-zone', find.text('自由区')), findsOneWidget);
+    expect(inside('ov-project-free-zone', find.byType(StatusLamp)), findsOneWidget, reason: 'm2/free is in 自由区');
     expect(find.byKey(const Key('column-m1')), findsOneWidget);
     expect(find.byKey(const Key('column-m2')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ov-project-free-zone')));
+    await tester.pump();
+    expect((s.freeZone, s.overview), (true, true));
   });
 
   testWidgets('a project cell shows its name and one lamp per member', (tester) async {
@@ -1630,7 +1654,97 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'^展开 客厅 mini，')), findsOneWidget);
   });
 
+  /// Past a fold's flight: the frame that starts it, the flight, and the frame after it lands.
+  Future<void> landed(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+  }
+
   group('device column fold', () {
+    testWidgets('folded devices stand in one deck at the far left, under the 本机 card, evenly spaced', (tester) async {
+      hosts = [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'gpu'},
+        {'id': 'm3', 'name': 'air'},
+      ];
+      await boot(tester);
+      await show(tester);
+      for (final id in ['m1', 'm3']) {
+        await tester.tap(find.byKey(Key('column-$id-fold')));
+        await landed(tester);
+      }
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      // No local service: 本机 is the deck's first card; m1 and m3 follow in order, 12 apart, one above the other.
+      expect(r('column-m1').left, r('column-local').left);
+      expect(r('column-m3').left, r('column-local').left);
+      expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
+      expect(r('column-m3').top - r('column-m1').bottom, closeTo(12, 0.01));
+      // The open column starts right of the deck, at the top; it slid there while m1 and m3 folded.
+      expect(r('column-m2').left, r('column-local').right + 12);
+      expect(r('column-m2').top, r('column-local').top);
+    });
+
+    testWidgets('folding flies the column into its card in the deck; opening flies it back', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('flight-m1')), findsOneWidget);
+      // The card waits, unseen, until the flight lands on it.
+      Opacity cover() => tester.widget<Opacity>(
+          find.ancestor(of: find.byKey(const Key('column-m1')), matching: find.byType(Opacity)).first);
+      expect(cover().opacity, 0);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byKey(const Key('flight-m1')), findsNothing);
+      expect(cover().opacity, 1);
+      await tester.tap(find.byKey(const Key('column-m1-folded')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const Key('flight-m1')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byKey(const Key('flight-m1')), findsNothing);
+      expect(tester.getSize(find.byKey(const Key('column-m1'))).width, 220);
+    });
+
+    testWidgets('a column that a fold moves slides to its new place with the flight', (tester) async {
+      hosts = [
+        {'id': 'm1', 'name': 'mini'},
+        {'id': 'm2', 'name': 'gpu'},
+      ];
+      await boot(tester);
+      await show(tester);
+      final was = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 210));
+      final mid = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      final now = tester.getRect(find.byKey(const Key('column-m2'))).left;
+      expect(now, lessThan(was));
+      expect(mid, lessThan(was));
+      expect(mid, greaterThan(now));
+    });
+
+    testWidgets('with 本机 open, the cards stand under its column', (tester) async {
+      await boot(tester);
+      await show(tester);
+      await tester.tap(find.byKey(const Key('column-local-folded')));
+      await landed(tester);
+      await tester.tap(find.byKey(const Key('column-m1-fold')));
+      await landed(tester);
+      Rect r(String k) => tester.getRect(find.byKey(Key(k)));
+      expect(r('column-local').width, 220);
+      expect(r('column-m1').left, r('column-local').left);
+      expect(r('column-m1').top - r('column-local').bottom, closeTo(12, 0.01));
+    });
+
+
     testWidgets('every device folds to a strip and opens again; the fold is saved', (tester) async {
       await boot(tester);
       await show(tester);
