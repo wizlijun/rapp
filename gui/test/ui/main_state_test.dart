@@ -219,6 +219,53 @@ void main() {
     expect(j, contains(RappTheme.westworld.name));
   });
 
+  group('apps opened from rApp (选应用)', () {
+    void withId() {
+      Directory('${tmp.path}/local').createSync(recursive: true);
+      File('${tmp.path}/local/service.json').writeAsStringSync('{"id":"dev1"}');
+    }
+
+    void probed(String id, String os, List<HubApp> apps) =>
+        s.probes[id] = DeviceProbe(Lamp.idle, '', apps: AppList(id, 'lan', apps, os: os));
+
+    test('each open counts once per device and survives a restart; switching, terminals and screens do not count', () {
+      withId();
+      s.openOrSwitch('111', 'com.apple.Safari', 'Safari');
+      s.openOrSwitch('111', 'com.apple.Safari', 'Safari'); // already opening: a switch
+      s.openOrSwitch('111', 'com.x.Mail', 'Mail');
+      s.openOrSwitch('222', 'com.x.Mail', 'Mail');
+      s.openOrSwitch('111', 'desktop:', '桌面');
+      s.openOrSwitch('111', 'term:pty:a', 'a');
+      final s2 = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs());
+      addTearDown(s2.dispose);
+      expect({for (final a in s2.openedApps('111')) a.app: (a.name, a.count)},
+          {'com.apple.Safari': ('Safari', 1), 'com.x.Mail': ('Mail', 1)});
+      expect([for (final a in s2.openedApps('222')) a.app], ['com.x.Mail']);
+    });
+
+    test('an app asked for by its id alone goes by the name it is known by', () {
+      s.openOrSwitch('111', 'com.x.Mail', 'Mail');
+      probed('111', 'macos', const [HubApp('com.x.Pages', 'Pages')]);
+      expect(s.titleOf('111', 'com.x.Mail', 'com.x.Mail'), 'Mail');
+      expect(s.titleOf('111', 'com.x.Pages', 'com.x.Pages'), 'Pages');
+      expect(s.titleOf('111', 'com.x.None', 'com.x.None'), 'com.x.None');
+      s.openOrSwitch('111', 'com.x.Pages', 'com.x.Pages');
+      expect(s.entries.firstWhere((e) => e.app == 'com.x.Pages').appName, 'Pages');
+    });
+
+    test('apps opened before and not running now are offered on macOS and Windows, not on Linux', () {
+      s.openOrSwitch('111', 'com.x.Mail', 'Mail');
+      s.openOrSwitch('222', 'linux:9:1', 'Gedit');
+      List<String> ids(String id) => [for (final g in s.appGroupsOf(id)) for (final a in g.apps) a.app];
+      probed('111', 'macos', const [HubApp('com.apple.Safari', 'Safari')]);
+      expect(ids('111'), ['com.x.Mail', 'com.apple.Safari']);
+      probed('111', 'windows', const [HubApp('notepad.exe', 'Notepad')]);
+      expect(ids('111'), ['com.x.Mail', 'notepad.exe']);
+      probed('222', 'linux', const [HubApp('linux:7:1', 'Files')]);
+      expect(ids('222'), ['linux:7:1']);
+    });
+  });
+
   test('openOrSwitch sends one open while pending', () async {
     s.openOrSwitch('111', 'com.apple.Safari', 'Safari');
     s.openOrSwitch('111', 'com.apple.Safari', 'Safari');
