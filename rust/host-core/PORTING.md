@@ -45,8 +45,8 @@ on the real platform) or "not on Windows".
 | `Sources/rapp-host/InputInjector.swift:128-144` | `releaseAll`: every held key and button let go at session end. | `session::input` `release_all_input` (platform: `InputOps::release`) | `host_session::keys_and_buttons_released_at_session_end` |
 | `Sources/rapp-host/InputInjector.swift:145-183` | `clearToPointerInput`: a press on an elevated window is refused and B is told. | `session::input` `clear_to_pointer_input`, `elevated_at`, `input_blocked_by` (platform: `InputOps::blocked_by`) | `host_session::elevated_window_reports_input_blocked` |
 | `Sources/rapp-host/InputInjector.swift:184-213` | `topOwner`, `displayBounds`: which app owns the point; the point kept on the display. | `session::input` `top_owner`, `point_on_display`; `hit_test` | `rules_windows::hit_test_matches_swift` |
-| `Sources/rapp-host/InputInjector.swift:214-219` | `activateIfNeeded`: the target comes to the front before input. | `session::input` `activate_if_needed` (platform: `TargetOps::activate`) | `host_session::click_count_reaches_the_platform` |
-| `Sources/rapp-host/InputInjector.swift:220-233` | `post` and `globalPoint`: the system event, in global points. | platform: `InputOps::mouse`, `key`, `scroll` | phase D |
+| `Sources/rapp-host/InputInjector.swift:214-227` | `activateIfNeeded`: the target comes to the front before input; with an empty window table (every window hidden or minimized meanwhile) one is brought back first. | `session::input` `activate_if_needed` (platform: `TargetOps::activate`, which restores a minimized window itself) | `host_session::click_count_reaches_the_platform` |
+| `Sources/rapp-host/InputInjector.swift:228-241` | `post` and `globalPoint`: the system event, in global points. | platform: `InputOps::mouse`, `key`, `scroll` | phase D |
 | `Sources/rapp-host/InputSourceWatcher.swift:1-16` | The input-source state B is told about (v8). | `platform::InputSource`; `session::session` `sent_input_source` | `host_session::input_source_is_reported_and_selected` |
 | `Sources/rapp-host/InputSourceWatcher.swift:17-68` | `InputSources.current` and `select`: the system's keyboard sources. | platform: `InputSourceOps::current`, `list`, `select`, `select_english` | phase D |
 | `Sources/rapp-host/InputSourceWatcher.swift:69-103` | The watcher: a changed source is sent to B. | `session::session` `start_input_source`, `send_input_source` | `host_session::input_source_is_reported_and_selected` |
@@ -114,13 +114,13 @@ on the real platform) or "not on Windows".
 | `Sources/rapp-host/UnlockTyper.swift:1-45` | Wakes the lock screen, types the password, presses Return. | `lock` `type_unlock_password`, `password_units`; platform: `LockOps::wake`, `type_units`, `press_return` | `rules_lock::unlock_sequence_matches_swift`, `host_session::unlock_with_the_right_password` |
 | `Sources/rapp-host/VisionText.swift:1-90` | On-device text recognition for state rules. | platform: `TextReader::lines` (`Parts::text`) | `state_rules::rule_detectors` |
 | `Sources/rapp-host/WindowCapture.swift:1-27` | `HostError` and `FoundApp`: the fixed open-error reasons. | `platform` `OpenError` | `cli::open_error_reasons_are_fixed` |
-| `Sources/rapp-host/WindowCapture.swift:28-127` | `find` and `findDisplay`: the app and its display; `quiet` launches, raises and reopens nothing and gives up after 2 s. | platform: `Platform::open`, `Platform::open_quiet` (default: refused), `TargetOps::display` | `host_session::cannot_open_reports_the_reason` |
-| `Sources/rapp-host/WindowCapture.swift:128-166` | The capture's inits and its configuration. | platform: `Capture::frame` | phase D |
-| `Sources/rapp-host/WindowCapture.swift:167-245` | `start`, `stop`, `setRegion`, `setStream`, `apply`, `output`. | `session::capture` `start_capture_thread`, `capture_params_changed`, `stop_capture`, `run` | `host_session::set_view_narrows_the_picture`, `host_session::capture_silence_does_not_spin`, `host_session::disconnect_mid_frame_cleans_up` |
-| `Sources/rapp-host/WindowCapture.swift:246-252` | The stream's error ends the session. | `session::capture` `deliver` | `host_session::capture_error_ends_the_session` |
-| `Sources/rapp-host/WindowCapture.swift:253-274` | `currentDisplays`: the displays for `list-apps` and desktop sessions. | platform: `Platform::displays`; `desktop` `ordered_displays` | `rules_windows::desktop_matches_swift` |
-| `Sources/rapp-host/WindowCapture.swift:275-289` | `lockedAppDisplay`: the display an app on a locked A is shown on. | `session::session` `locked_canvas`; `lock` `locked_start_display` (platform: `Platform::locked_app_windows`) | `host_session::locked_start_announces_the_app_display`, `host_session::locked_start_without_app_windows_announces_the_main_display` |
-| `Sources/rapp-host/WindowResizer.swift:1-119` | Moves and resizes the target's windows, kept on the display. | `geometry` `window_size`, `clamped_window_origin`; `session::input` `resize_window`, `move_window`; platform: `WindowOps::resize`, `move_to` | `host_session::window_commands_reach_the_platform`, `rules_windows::geometry_matches_swift` |
+| `Sources/rapp-host/WindowCapture.swift:28-149` | `find`, `restoreWindows` and `findDisplay`: the app and its display; a running app with no window on screen is unhidden and its frontmost minimized window restored, and asked to reopen only if nothing shows within 2 s; `quiet` launches, raises, restores and reopens nothing and gives up after 2 s. | platform: `Platform::open` (restoring is the platform's), `Platform::open_quiet` (default: refused), `TargetOps::display` | `host_session::cannot_open_reports_the_reason` |
+| `Sources/rapp-host/WindowCapture.swift:150-188` | The capture's inits and its configuration. | platform: `Capture::frame` | phase D |
+| `Sources/rapp-host/WindowCapture.swift:189-267` | `start`, `stop`, `setRegion`, `setStream`, `apply`, `output`. | `session::capture` `start_capture_thread`, `capture_params_changed`, `stop_capture`, `run` | `host_session::set_view_narrows_the_picture`, `host_session::capture_silence_does_not_spin`, `host_session::disconnect_mid_frame_cleans_up` |
+| `Sources/rapp-host/WindowCapture.swift:268-274` | The stream's error ends the session. | `session::capture` `deliver` | `host_session::capture_error_ends_the_session` |
+| `Sources/rapp-host/WindowCapture.swift:275-296` | `currentDisplays`: the displays for `list-apps` and desktop sessions. | platform: `Platform::displays`; `desktop` `ordered_displays` | `rules_windows::desktop_matches_swift` |
+| `Sources/rapp-host/WindowCapture.swift:297-311` | `lockedAppDisplay`: the display an app on a locked A is shown on. | `session::session` `locked_canvas`; `lock` `locked_start_display` (platform: `Platform::locked_app_windows`) | `host_session::locked_start_announces_the_app_display`, `host_session::locked_start_without_app_windows_announces_the_main_display` |
+| `Sources/rapp-host/WindowResizer.swift:1-131` | Moves and resizes the target's windows, kept on the display; un-minimizes the frontmost minimized one for `find`. | `geometry` `window_size`, `clamped_window_origin`; `session::input` `resize_window`, `move_window`; platform: `WindowOps::resize`, `move_to` | `host_session::window_commands_reach_the_platform`, `rules_windows::geometry_matches_swift` |
 | `Sources/rapp-host/WindowTracker.swift:1-35` | The tracker: polls the target's windows. | `session::session` `start_window_poll` | `host_session::window_added_and_removed` |
 | `Sources/rapp-host/WindowTracker.swift:36-105` | `poll`: the window table from the system list. | `session::tracker` `window_table`, `raw_for`; `wintable` (platform: `WindowOps::list`, `screen`) | `rules_windows::window_table_matches_swift`, `host_session::all_windows_closed_keeps_the_session` |
 | `Sources/rapp-host/WindowTracker.swift:106-112` | `globalFrame`. | `session::tracker` `global_frame` | `rules_windows::view_region_matches_swift` |
@@ -229,7 +229,7 @@ d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCo
 d28e41f0309e501b74d6beaaf1d11c02a531f815ae3fcc6a212bde682eff7b56  Sources/rapp-host/CoverCloser.swift
 4c93ab3aa1267985bdcf1a2f033f9565c1901a809fbacb50f6600b4797112f8b  Sources/rapp-host/FocusReader.swift
 c40232b1371c423b44b1783b5d65d3aaf4d20e927b64ee1cc9c2afe95265688c  Sources/rapp-host/FocusSession.swift
-f7a9d91f1633cdf383ac941e663868c273ecbe620ca49ef06c69a758ffeca292  Sources/rapp-host/InputInjector.swift
+6ef3fb143ed1404be3d3c886760a2f76c14963e1ed68bbb8f1ea4b0f53ed3e61  Sources/rapp-host/InputInjector.swift
 e5162462bab7eeaec9f5597385f3906658e0d31988440adcd24b14537cbb1a95  Sources/rapp-host/InputSourceWatcher.swift
 379bde0688cbcc190732bc4ed0c81d9917421f73271b240b71ebb6e6a7f2b7b4  Sources/rapp-host/MenuBarReader.swift
 8da7acd2f02a782d3d1b62b481f92f29f761ec2dc979c536ae6dd049c835deff  Sources/rapp-host/Paster.swift
@@ -240,8 +240,8 @@ d45467588b040bea4399e3d9ce23e8981612bb18898801062e29551e3f995524  Sources/rapp-h
 e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-host/SideConnection.swift
 8f8587f892f1837495c4db51a92c2cf2f0797be9bb1f46da566b4ede9361066e  Sources/rapp-host/UnlockTyper.swift
 101af5b204f2e65498ab6a8464dae1e7ae0fa6430545e39d5b421c03ceea48de  Sources/rapp-host/VisionText.swift
-03a2e27724090e7bb8ac176aed771dac4e75dceb6269386b6560461ec23e1a10  Sources/rapp-host/WindowCapture.swift
-acf7c738941464c3588a4947609f9cd9c3921c0156a04fa94adb305fd503cb51  Sources/rapp-host/WindowResizer.swift
+2fba759b6ed1a963c2c47655396de135aaf085102df08b5cdb21f415e25a70dc  Sources/rapp-host/WindowCapture.swift
+15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
 89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
 73f9f89681d322367d98a5336ab44f5af2c5959990c090bab710fef1b89b4eee  Sources/rapp-host/main.swift
 ```
@@ -253,7 +253,7 @@ Each entry: what differs from Swift, why, and the weaker check that stands in.
 - **Text recognition (`VisionText.swift`).** The recogniser is the platform's (spec §6.8,
   probe H7), so its lines cannot match Vision's. Check: the detectors are fixture-tested with
   scripted lines (`state_rules::rule_detectors`); the reader itself is phase D's.
-- **The display an app on a locked A is shown on (`WindowCapture.swift:273-287`).** Swift
+- **The display an app on a locked A is shown on (`WindowCapture.swift:297-311`).** Swift
   asks the window server for the app's windows; host-core asks the platform
   (`Platform::locked_app_windows`) and applies the same `locked_start_display`. A platform that
   cannot list windows while locked answers `None`, and the session shows the main display, as
@@ -363,7 +363,7 @@ replace them with the obvious Rust call:
 - JSON doubles parse exactly (`serde_json` `float_roundtrip`), as `JSONSerialization` does.
 
 **Not byte-exact.** Every entry of part 4: text recognition (`VisionText.swift`), the display
-an app on a locked A is shown on (`WindowCapture.swift:273-287`), staying awake
+an app on a locked A is shown on (`WindowCapture.swift:297-311`), staying awake
 (`PowerHold.swift`, the refusal reason is the platform's), the roles and depth in the
 `[focus]` log line, the locale the state rules see (`RAPP_LOCALE`, else `en`), the session
 test's 8-point check of the focus region, and typing that also stops when the session ends.
