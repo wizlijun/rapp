@@ -250,15 +250,16 @@ void main() {
     expect(UiPrefs().foldedDevices, isEmpty);
   });
 
-  test('snooze_survives_restart: load_snooze round-trips and drops bad values', () {
-    final p = UiPrefs()..loadSnooze['111\ndisk:/'] = '1764103600000 warn';
+  test('needs_log: on by default, round-trips, and an old load_snooze is dropped', () {
+    expect(UiPrefs().needsLog, isTrue);
+    final p = UiPrefs()..needsLog = false;
     p.save(tmp.path);
-    expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"load_snooze":{"111\\ndisk:/":"1764103600000 warn"}'));
-    expect(UiPrefs.load(tmp.path).loadSnooze, {'111\ndisk:/': '1764103600000 warn'});
-    File('${tmp.path}/gui.json').writeAsStringSync('{"load_snooze":{"a":"x y","b":4,"c":"1764103600000 danger"}}');
-    expect(UiPrefs.load(tmp.path).loadSnooze, {'c': '1764103600000 danger'});
-    File('${tmp.path}/gui.json').writeAsStringSync('{"load_snooze":"nope"}');
-    expect(UiPrefs.load(tmp.path).loadSnooze, isEmpty);
-    expect(UiPrefs().loadSnooze, isEmpty);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"needs_log":false'));
+    expect(UiPrefs.load(tmp.path).needsLog, isFalse);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"needs_log":"x","load_snooze":{"c":"1764103600000 danger"}}');
+    final q = UiPrefs.load(tmp.path);
+    expect(q.needsLog, isTrue);
+    q.save(tmp.path);
+    expect(File('${tmp.path}/gui.json').readAsStringSync(), isNot(contains('load_snooze')));
   });
 }

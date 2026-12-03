@@ -14,6 +14,7 @@ class OtherFold extends StatefulWidget {
     this.label,
     this.resetToken = 0,
     this.foldKey = 'other-fold',
+    this.onToggle,
   });
 
   final int count;
@@ -22,6 +23,9 @@ class OtherFold extends StatefulWidget {
   final String? label;
   final Object resetToken;
   final String foldKey;
+
+  /// Told each unfold (true) and fold (false) by a tap.
+  final void Function(bool open)? onToggle;
 
   @override
   State<OtherFold> createState() => _OtherFoldState();
@@ -43,7 +47,10 @@ class _OtherFoldState extends State<OtherFold> {
     final touch = touchPlatform(Theme.of(context).platform);
     final row = InkWell(
       key: Key(widget.foldKey),
-      onTap: () => setState(() => _open = !_open),
+      onTap: () {
+        setState(() => _open = !_open);
+        widget.onToggle?.call(_open);
+      },
       child: SizedBox(
         height: touch ? 44 : 36,
         child: Align(

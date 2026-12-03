@@ -1,8 +1,8 @@
 // 「需要你」: the top bar's count of what waits for the person (dropped sessions, dropped devices,
 // terminals whose program asks) and the popover that lists all of it. A tap on a row goes there; the
-// row's button does its one thing. The only thing that may come looking for the person is 等你 (§0),
-// so nothing here opens by itself. A load warning's row (device-load §8) carries its suggested actions and
-// 「1小时内不再提醒」 under its text.
+// row's one button does its one thing, and ✕ ignores it until something new happens (needs-ignore spec). The only
+// thing that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom
+// holds what was ignored.
 import 'package:flutter/material.dart';
 
 import '../ai_usage_model.dart' show aiProviderName;
@@ -126,6 +126,7 @@ class _NeedsList extends StatelessWidget {
     final t = RappTokens.of(context);
     final needs = state.scopedNeeds;
     final outside = state.outsideNeeds;
+    final quiet = state.quietNeeds;
     final fold = OtherFold(
       key: const ValueKey('other-fold-needs-widget'),
       foldKey: 'other-fold-needs',
@@ -134,19 +135,32 @@ class _NeedsList extends StatelessWidget {
       resetToken: state.scopeEpoch,
       children: [for (final n in outside) _row(context, t, n)],
     );
+    // What 忽略 or 这类以后不提醒 put aside (needs-ignore spec §4): folded, not counted.
+    final ignored = OtherFold(
+      key: const ValueKey('quiet-fold-needs-widget'),
+      foldKey: 'needs-quiet-fold',
+      count: quiet.length,
+      label: '已忽略 ${quiet.length}',
+      resetToken: state.scopeEpoch,
+      onToggle: state.logNeedsFold,
+      children: [for (final n in quiet) _quietRow(t, n)],
+    );
     if (needs.isEmpty) {
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
-          constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(children: [
-            const StatusLamp(Lamp.active),
-            const SizedBox(width: 8),
-            Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
-          ]),
-        ),
-        if (outside.isNotEmpty) fold,
-      ]);
+      return SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(children: [
+              const StatusLamp(Lamp.active),
+              const SizedBox(width: 8),
+              Expanded(child: Text('没有需要你处理的事', style: TextStyle(color: t.muted))),
+            ]),
+          ),
+          if (outside.isNotEmpty) fold,
+          ignored,
+        ]),
+      );
     }
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -156,28 +170,194 @@ class _NeedsList extends StatelessWidget {
         children: [
           for (final n in needs) _row(context, t, n),
           fold,
+          ignored,
         ],
       ),
     );
   }
 
+  /// One row: its sentence, at most one button, and ✕ (needs-ignore spec §7). A tap on the row goes there.
   Widget _row(BuildContext c, RappTokens t, NeedItem n) {
-    final session = n.kind == NeedKind.session;
     final where = switch (n.kind) {
       NeedKind.device || NeedKind.resource => '查看这台设备',
       NeedKind.component => '打开本机的组件',
       NeedKind.aiUsage => '到全景看看',
       _ => '切到这个会话',
     };
-    // The whole row goes there; the button at its end keeps its own job (打开 / 重连 / 查看).
     final go = n.kind == NeedKind.component ? () => _components(c) : () => state.goToNeed(n);
+    final grey = n.greyWord;
+    final text = grey != null ? '${n.text} · $grey' : n.text;
+    final button = grey != null ? null : _button(n, go);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
         key: Key('need-row-${n.target}'),
-        onTap: n.greyWord != null ? null : go,
-        child: _rowBody(t, n, session, where, go),
+        onTap: grey != null
+            ? null
+            : () {
+                state.logNeedAct(n, 'go');
+                go();
+              },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+          child: Row(children: [
+            Expanded(
+              child: Semantics(
+                container: true,
+                button: grey == null,
+                label: grey != null ? '${n.text}，$grey' : '${n.text}，$where',
+                excludeSemantics: true,
+                onTap: grey != null
+                    ? null
+                    : () {
+                        state.logNeedAct(n, 'go');
+                        go();
+                      },
+                child: Text(text,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: grey != null ? t.muted : t.text)),
+              ),
+            ),
+            if (button != null) ...[const SizedBox(width: 8), button],
+            _ignore(c, t, n),
+          ]),
+        ),
       ),
+    );
+  }
+
+  /// The row's one button: what to do about it, or null when there is nothing better than going there.
+  Widget? _button(NeedItem n, VoidCallback go) {
+    VoidCallback act(String action, VoidCallback f) => () {
+          state.logNeedAct(n, action);
+          f();
+        };
+    switch (n.kind) {
+      case NeedKind.component:
+        return RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: act('components', go));
+      case NeedKind.terminal:
+        return RappButton.accent(
+          key: Key('need-open-${n.target}'),
+          label: '打开',
+          onPressed: state.hubUsable
+              ? act('open', () {
+                  state.openOrSwitch(n.device!, n.target, n.title!);
+                  state.closeCorner();
+                })
+              : null,
+        );
+      case NeedKind.app:
+        return RappButton.secondary(
+            key: Key('need-look-${n.target}'), label: '看看', onPressed: act('look', () => state.goToNeed(n)));
+      case NeedKind.session:
+        return RappButton.accent(
+          key: Key('need-reconnect-${n.target}'),
+          label: n.reconnectWord,
+          onPressed: state.hubUsable
+              ? act(n.password ? 'password' : 'reconnect', () {
+                  state.reconnect(n.target);
+                  state.closeCorner();
+                })
+              : null,
+        );
+      case NeedKind.device:
+        return RappButton.secondary(
+            key: Key('need-show-${n.target}'), label: '查看', onPressed: act('show', () => state.showDevice(n.target)));
+      case NeedKind.resource:
+        return _loadButton(n, act);
+      case NeedKind.aiUsage:
+        final device = n.device, open = n.open;
+        if (device == null || open == null) return null;
+        final name = aiProviderName(open);
+        return RappButton.secondary(
+          key: Key('need-ai-open-${n.target}'),
+          label: '开 $name',
+          semanticLabel: '到 ${state.deviceName(device)} 上开 $name',
+          onPressed: state.hubUsable ? act('ai_open', () => state.openAgentOn(device, open)) : null,
+        );
+    }
+  }
+
+  /// A load warning's best next step (device-load §8): the terminals on a filling disk; for a busy device, a new
+  /// terminal where there is more room, else its busiest processes (only a device that can list them).
+  Widget? _loadButton(NeedItem n, VoidCallback Function(String, VoidCallback) act) {
+    final device = n.device!, item = n.title!;
+    final mount = item.startsWith('disk:')
+        ? item.substring(5)
+        : (item.startsWith('inode:') ? item.substring(6) : null);
+    if (mount != null) {
+      final terms = state.termsOnDisk(device, mount);
+      if (terms.isEmpty) return null;
+      return Builder(
+        builder: (c) => RappButton.secondary(
+          key: Key('need-disk-terms-${n.target}'),
+          label: '看终端',
+          semanticLabel: '看在这块盘上的终端',
+          onPressed: state.hubUsable ? act('disk_terms', () => _diskTerms(c, device, terms)) : null,
+        ),
+      );
+    }
+    if (!const {'cpu', 'gpu', 'mem', 'heat'}.contains(item)) return null;
+    final best = state.newTermElsewhere(device);
+    if (best != null) {
+      final name = state.loadDeviceName(best);
+      return RappButton.secondary(
+        key: Key('need-newterm-${n.target}'),
+        label: '去 $name 新建',
+        semanticLabel: '到 $name 上新建终端',
+        onPressed: state.hubUsable ? act('newterm', () => state.newTermOn(best)) : null,
+      );
+    }
+    // Only a device that says it can list its processes offers it (none does yet).
+    final loadNow = (state.deviceLoads[device]?.canTop ?? false) ? state.loadNowOf(device) : null;
+    if (loadNow == null) return null;
+    return Builder(
+      builder: (c) => RappButton.secondary(
+        key: Key('need-top-${n.target}'),
+        label: '看进程',
+        semanticLabel: '看占用最多的进程',
+        onPressed: act('top', () => _top(c, device, loadNow)),
+      ),
+    );
+  }
+
+  /// ✕: 忽略这一条 (needs-ignore spec §4).
+  Widget _ignore(BuildContext c, RappTokens t, NeedItem n) {
+    final side = touchPlatform(Theme.of(c).platform) ? 44.0 : 32.0;
+    return Semantics(
+      button: true,
+      label: '忽略',
+      excludeSemantics: true,
+      onTap: () => state.ignoreNeed(n),
+      child: Tooltip(
+        message: '忽略',
+        child: InkWell(
+          key: Key('need-ignore-${n.target}'),
+          customBorder: const CircleBorder(),
+          onTap: () => state.ignoreNeed(n),
+          child: SizedBox(width: side, height: side, child: Icon(Icons.close, size: 16, color: t.muted)),
+        ),
+      ),
+    );
+  }
+
+  /// A row in 「已忽略」: its sentence, then 这类以后不提醒 (or that it already is) and 恢复.
+  Widget _quietRow(RappTokens t, NeedItem n) {
+    final muted = state.needMuted(n);
+    return Container(
+      key: Key('need-quiet-${n.target}'),
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(children: [
+        Expanded(child: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted))),
+        const SizedBox(width: 8),
+        if (muted)
+          Text('这类不提醒', key: Key('need-muted-${n.target}'), style: TextStyle(color: t.muted, fontSize: t.textSize - 1))
+        else
+          RappButton.quiet(key: Key('need-mute-${n.target}'), label: '这类以后不提醒', onPressed: () => state.muteNeed(n)),
+        const SizedBox(width: 4),
+        RappButton.secondary(key: Key('need-restore-${n.target}'), label: '恢复', onPressed: () => state.restoreNeed(n)),
+      ]),
     );
   }
 
@@ -187,182 +367,6 @@ class _NeedsList extends StatelessWidget {
     final nav = Navigator.of(c);
     state.closeCorner();
     if (source != null) nav.push(componentsRoute(source));
-  }
-
-  Widget _rowBody(RappTokens t, NeedItem n, bool session, String where, VoidCallback go) {
-    if (n.kind == NeedKind.resource) return _resourceBody(t, n, where);
-    if (n.kind == NeedKind.aiUsage) return _aiBody(t, n, where);
-    final grey = n.greyWord;
-    if (grey != null) {
-      // Cannot be followed (device offline, session dropped): counted, muted, no button.
-      return Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-        alignment: Alignment.centerLeft,
-        child: Semantics(
-          label: '${n.text}，$grey',
-          excludeSemantics: true,
-          child: Text('${n.text} · $grey', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
-        ),
-      );
-    }
-    return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
-      child: Row(children: [
-        Expanded(
-          child: Semantics(
-            button: true,
-            label: '${n.text}，$where',
-            excludeSemantics: true,
-            onTap: go,
-            child: Text(n.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-          ),
-        ),
-        const SizedBox(width: 8),
-        if (n.kind == NeedKind.component)
-          RappButton.secondary(key: const Key('need-components'), label: '去看看', onPressed: go)
-        else if (n.kind == NeedKind.terminal)
-          RappButton.accent(
-            key: Key('need-open-${n.target}'),
-            label: '打开',
-            onPressed: state.hubUsable
-                ? () {
-                    state.openOrSwitch(n.device!, n.target, n.title!);
-                    state.closeCorner();
-                  }
-                : null,
-          )
-        else if (n.kind == NeedKind.app)
-          RappButton.secondary(
-            key: Key('need-look-${n.target}'),
-            label: '看看',
-            onPressed: () => state.goToNeed(n),
-          )
-        else if (session)
-          RappButton.accent(
-            key: Key('need-reconnect-${n.target}'),
-            label: n.reconnectWord,
-            onPressed: state.hubUsable
-                ? () {
-                    state.reconnect(n.target);
-                    state.closeCorner();
-                  }
-                : null,
-          )
-        else
-          RappButton.secondary(
-            key: Key('need-show-${n.target}'),
-            label: '查看',
-            onPressed: () => state.showDevice(n.target),
-          ),
-      ]),
-    );
-  }
-
-  /// A load warning: its text, then what to do about it (by item, §8) and 「1小时内不再提醒」.
-  Widget _resourceBody(RappTokens t, NeedItem n, String where) {
-    final device = n.device!, item = n.title!;
-    final mount = item.startsWith('disk:')
-        ? item.substring(5)
-        : (item.startsWith('inode:') ? item.substring(6) : null);
-    final busy = const {'cpu', 'gpu', 'mem', 'heat'}.contains(item);
-    final terms = mount == null ? const <(String, String)>[] : state.termsOnDisk(device, mount);
-    // Only a device that says it can list its processes offers 「看占用最多的进程」 (none does yet).
-    final loadNow = busy && (state.deviceLoads[device]?.canTop ?? false) ? state.loadNowOf(device) : null;
-    final best = busy ? state.newTermElsewhere(device) : null;
-    return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Semantics(
-            button: true,
-            label: '${n.text}，$where',
-            excludeSemantics: true,
-            onTap: () => state.goToNeed(n),
-            child: Text(n.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (terms.isNotEmpty)
-                Builder(
-                  builder: (c) => RappButton.secondary(
-                    key: Key('need-disk-terms-${n.target}'),
-                    label: '看在这块盘上的终端',
-                    onPressed: state.hubUsable ? () => _diskTerms(c, device, terms) : null,
-                  ),
-                ),
-              if (loadNow != null)
-                Builder(
-                  builder: (c) => RappButton.secondary(
-                    key: Key('need-top-${n.target}'),
-                    label: '看占用最多的进程',
-                    onPressed: () => _top(c, device, loadNow),
-                  ),
-                ),
-              if (best != null)
-                RappButton.secondary(
-                  key: Key('need-newterm-${n.target}'),
-                  label: '到 ${state.loadDeviceName(best)} 上新建终端',
-                  onPressed: state.hubUsable ? () => state.newTermOn(best) : null,
-                ),
-              RappButton.secondary(
-                key: Key('need-snooze-${n.target}'),
-                label: '1小时内不再提醒',
-                onPressed: () => state.snoozeNeed(n),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// An AI quota window over the line (device-tokens §13): its text, then 「到 <设备> 上开 Codex」 where another
-  /// subscription has room, and 「1小时内不再提醒」.
-  Widget _aiBody(RappTokens t, NeedItem n, String where) {
-    final device = n.device, open = n.open;
-    return Container(
-      constraints: const BoxConstraints(minHeight: 48),
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Semantics(
-            button: true,
-            label: '${n.text}，$where',
-            excludeSemantics: true,
-            onTap: () => state.goToNeed(n),
-            child: Text(n.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.text)),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (device != null && open != null)
-                RappButton.secondary(
-                  key: Key('need-ai-open-${n.target}'),
-                  label: '到 ${state.deviceName(device)} 上开 ${aiProviderName(open)}',
-                  onPressed: state.hubUsable ? () => state.openAgentOn(device, open) : null,
-                ),
-              RappButton.secondary(
-                key: Key('need-snooze-${n.target}'),
-                label: '1小时内不再提醒',
-                onPressed: () => state.snoozeNeed(n),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
   }
 
   /// 「看在这块盘上的终端」: a menu of them under the button; a pick opens that terminal.

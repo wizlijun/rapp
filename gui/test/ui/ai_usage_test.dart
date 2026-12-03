@@ -453,7 +453,7 @@ void main() {
       expect(find.text('box · AI 用量'), findsOneWidget);
     });
 
-    testWidgets('需要你: one row per account and window across devices, an agent elsewhere, snoozed for an hour', (tester) async {
+    testWidgets('需要你: one row per account and window across devices, an agent elsewhere, ignored until it changes', (tester) async {
       await boot(tester);
       Map<String, dynamic> dev(List<Map<String, dynamic>> subs) => {...aiSnapshot(), 'subscriptions': subs};
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...dev([aiSub('claude', 90, level: 'warn', account: 'acct', readAt: 1796113000)])});
@@ -471,7 +471,8 @@ void main() {
       await tester.pump();
       final target = rows.single.target;
       expect(find.byKey(Key('need-ai-open-$target')), findsOneWidget);
-      expect(find.text('到 pi 上开 Codex'), findsOneWidget);
+      expect(find.text('开 Codex'), findsOneWidget);
+      expect(find.bySemanticsLabel('到 pi 上开 Codex'), findsOneWidget);
       await tester.tap(find.byKey(Key('need-ai-open-$target')));
       await tester.runAsync(() async {
         for (var i = 0; i < 8; i++) {
@@ -482,9 +483,11 @@ void main() {
       expect(t.sent.any((m) => m['cmd'] == 'terms' && m['id'] == 'm3'), isTrue);
       s.toggleCorner(Corner.needs);
       await tester.pump();
-      await tester.tap(find.byKey(Key('need-snooze-$target')));
+      await tester.tap(find.byKey(Key('need-ignore-$target')));
       await tester.pump();
       expect(s.needs.where((n) => n.kind == NeedKind.aiUsage), isEmpty);
+      expect(s.quietNeeds.where((n) => n.kind == NeedKind.aiUsage), hasLength(1));
+      expect(find.text('已忽略 1'), findsOneWidget);
       // An offline device's quota is out of date: not counted.
       await emit(tester, {'event': 'ai_usage', 'id': 'm3', 'gone': true});
       expect(s.aiDeviceUsages.map((d) => d.id), ['m1', 'm2']);
