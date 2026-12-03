@@ -140,7 +140,7 @@
   - 上面列的赋值点里，「用户要看这个会话」的都改成 `_route(key)`；`switchProject` / `switchFreeZone` / `openAll` 在加载了布局时**不动格子、不动焦点**（D3），只改列表和过滤。
   - 布局里，焦点格的会话结束：`currentKey = null`，不走 `_nextAfterEnd`（Review Focus 1）。临时查看的会话结束：`endPeek()`。
   - 设备离线、hub 重映射：格子的 ref 不动（Review Focus 2）。
-  - `step(delta)` 在布局里：在**非空**格子之间按编号走，回绕。
+  - `step(delta)` 在布局里：在**非空**格子之间按编号走，回绕。（2026-12-04 修订：`step` 去掉了，布局里 `<` `>` 也按看过的先后走：回到的会话在格子里就聚焦那一格，不在就看一眼，不退出布局；按格子跳用 ⌃⌘1–4。见 plans/2026-12-04-rapp-session-history.md。）
   - 存储：`loadLayout` / `focusCellN` / `toggleLayoutZoom` 改 `LayoutView` 并防抖存；`newLayout` / `placeInCell` / `clearCell` 改 `PanesDoc` 并防抖存。两个都在构造时加载（`data.prefsDir() ?? data.localDir`、`data.localDir`）。
   - 启动时 `LayoutView.loaded` 有值 → 加载那个布局（会话还没连上时格子显示连接中，同今天的单会话舞台）。
 

@@ -71,15 +71,19 @@ class MobileFullscreen implements FullscreenControl {
 const foldedShortSide = 600.0;
 
 /// iOS and Android: fullscreen follows the form on screen.
-/// - The phone form (a folded Duo, a phone, a manual 「手机」) leaves fullscreen: the status bar always shows.
+/// - The phone form (a folded Duo, a phone, a manual 「手机」) shows the status bar on its pages and hides it inside a
+///   session ([phoneSession], phone fit-and-voice 7c, 2026-12-04): the session's picture gets the whole screen.
 /// - The pad form comes back to what is wanted: 启动时全屏 at first, then whatever the fullscreen button last set.
-/// Forms shown and button presses are taken one at a time, in the order they came.
+/// Forms shown, sessions entered and left and button presses are taken one at a time, in the order they came.
 class FoldFullscreen implements FullscreenControl {
   FoldFullscreen(this._inner);
 
   final FullscreenControl _inner;
   bool _want = false;
   bool? _folded;
+
+  /// The phone form is inside a session (the immersive session view).
+  bool _session = false;
   Future<void> _queue = Future.value();
 
   static bool _isFolded(Size s) => s.shortestSide < foldedShortSide;
@@ -100,10 +104,22 @@ class FoldFullscreen implements FullscreenControl {
         if (folded == _folded) return;
         _folded = folded;
         if (folded) {
-          if (await _inner.isFullScreen()) await _inner.setFullScreen(false);
+          if (await _inner.isFullScreen() != _session) await _inner.setFullScreen(_session);
         } else if (_want) {
           await _inner.setFullScreen(true);
+        } else if (_session && await _inner.isFullScreen()) {
+          // The phone session hid the bars; the Pad without 启动时全屏 shows them again.
+          await _inner.setFullScreen(false);
         }
+      });
+
+  /// The phone form's session view came ([on]) or went: inside it the status bar and the home indicator hide. Only
+  /// while the phone form is shown; the Pad keeps what the fullscreen button set.
+  Future<void> phoneSession(bool on) => _then(() async {
+        if (on == _session) return;
+        _session = on;
+        if (_folded != true) return;
+        if (await _inner.isFullScreen() != on) await _inner.setFullScreen(on);
       });
 
   @override

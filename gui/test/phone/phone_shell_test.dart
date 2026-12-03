@@ -102,6 +102,7 @@ void main() {
         data: DataDir(tmp.path),
         onBack: onBack,
         onForm: fullscreen == null ? null : (f) => unawaited(fullscreen.formShown(f)),
+        onSession: fullscreen == null ? null : (on) => unawaited(fullscreen.phoneSession(on)),
         pad: (_) => MainWindow(state: s, monitor: null, control: null, fullscreen: fullscreen ?? FakeFullscreen(), onBack: onBack, formChoice: nav.form),
       ),
     ));
@@ -116,6 +117,30 @@ void main() {
   }
 
   const phoneSize = Size(390, 844), padSize = Size(1194, 834);
+
+  // 7c: inside a phone session the status bar and home indicator hide; the home page shows them again.
+  testWidgets('a phone session hides the bars, home shows them', (tester) async {
+    final fake = FakeFullscreen();
+    final fs = FoldFullscreen(fake);
+    await fs.start(want: false, size: phoneSize);
+    await boot(tester, open: ['x'], rows: [term('x', 'working')], at: phoneSize, fullscreen: fs);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(flush);
+    nav.home();
+    await tester.pump();
+    await tester.runAsync(flush);
+    expect(fake.on, isFalse);
+    nav.enter('m1/term:pty:x');
+    await tester.pump();
+    await tester.runAsync(flush);
+    expect(fake.on, isTrue);
+    nav.home();
+    await tester.pump();
+    await tester.runAsync(flush);
+    expect(fake.on, isFalse);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('fold to home when something waits', (tester) async {
     await boot(tester, open: ['x'], rows: [term('x', 'working'), term('y', 'blocked')]);
@@ -598,11 +623,17 @@ void main() {
       await tapAndSettle(tester, padBtn);
       expect(fake.on, isTrue);
       await tapAndSettle(tester, phoneBtn);
+      // Back in the phone form, inside the session: its bars stay hidden (7c, 2026-12-04); the home page shows them.
+      expect(nav.now, PhoneView.session);
+      expect(fake.on, isTrue);
+      nav.home();
+      await tester.pump();
+      await tester.pump();
       expect(fake.on, isFalse);
       await tapAndSettle(tester, padBtn);
       expect(fake.on, isTrue);
       await resize(tester, const Size(390, 844)); // natural phone again: the pad goes away
-      expect(fake.on, isFalse);
+      expect(fake.on, nav.now == PhoneView.session, reason: 'bars hidden only inside a phone session');
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
     });

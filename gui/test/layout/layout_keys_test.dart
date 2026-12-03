@@ -221,20 +221,15 @@ void main() {
     expect(s.layoutZoom, isFalse);
   });
 
-  testKeys('step during a peek ends it and moves from the focus cell', (tester) async {
+  testKeys('后退 during a peek ends it on the cell viewed before; 前进 peeks again', (tester) async {
     final s = await state(tester);
     s.focusCellN(2);
     s.select('111/d');
     expect(s.peekKey, '111/d');
-    s.step(1);
-    expect(s.peekKey, isNull);
-    expect(s.focusCell, 3);
-    expect(s.currentKey, '111/c');
-    s.select('111/d');
-    s.step(-1);
-    expect(s.peekKey, isNull);
-    expect(s.focusCell, 2);
-    expect(s.currentKey, '111/b');
+    s.goBack();
+    expect((s.peekKey, s.focusCell, s.currentKey), (null, 2, '111/b'));
+    s.goForward();
+    expect((s.peekKey, s.focusCell, s.currentKey), ('111/d', 2, '111/d'));
   });
 
   group('while a picture has the keys', () {

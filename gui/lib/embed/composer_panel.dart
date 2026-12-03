@@ -120,10 +120,10 @@ class _ComposerPanelState extends State<ComposerPanel> {
                 onToggleFocus: widget.state.composerKey,
                 onShortcut: (key) {
                   switch (key) {
-                    case '[': widget.state.step(-1);
+                    case '[': widget.state.goBack();
                     case 'scope-prev': widget.state.stepScope(-1);
                     case 'scope-next': widget.state.stepScope(1);
-                    case ']': widget.state.step(1);
+                    case ']': widget.state.goForward();
                     case 'o': widget.state.toggleOverview();
                     case 'd': widget.state.toggleDetach();
                     case 'zoom+': widget.state.zoomKey(ZoomKey.bigger);
@@ -565,7 +565,8 @@ List<Widget> composerLayer(
     required SessionPort port,
     double keyboard = 0,
     ComposerEditor Function()? editor,
-    Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack}) {
+    Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack,
+    bool quick = true}) {
   final both = Listenable.merge([session, session.composer, state.composerZoom, state.stageSide]);
   const rowRight = 12.0;
   final ios = touchPlatform(defaultTargetPlatform);
@@ -585,6 +586,7 @@ List<Widget> composerLayer(
           // The state too: the 快捷区 toggle, ⋯ and the 常用语条 change the 快捷区.
           listenable: Listenable.merge([both, state, session.zooms, ?hold]),
           voice: hold != null,
+          quick: quick,
           text: (context, maxHeight) => ComposerPanel(
             editor: editor,
             // Keyed by session: a switch is a new panel, and the old one's dispose copies its text into its own

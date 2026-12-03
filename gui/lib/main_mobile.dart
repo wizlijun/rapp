@@ -188,7 +188,9 @@ Future<void> mainMobile({
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
     home: phoneFormSwitch(
-        state: state, nav: nav, data: data, onBack: onBack, onForm: (f) => unawaited(fullscreen.formShown(f)), pad: (_) => mainWindow()),
+        state: state, nav: nav, data: data, onBack: onBack, onForm: (f) => unawaited(fullscreen.formShown(f)),
+        onSession: (on) => unawaited(fullscreen.phoneSession(on)),
+        pad: (_) => mainWindow()),
   ));
 }
 

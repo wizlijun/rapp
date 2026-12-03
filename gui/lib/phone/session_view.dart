@@ -3,18 +3,27 @@
 /// composer layer, lock banner and host notice (R34, one implementation).
 /// A text terminal opens in the reading view (V1c Task 14); 「看原样」 shows the stage. The card waiting on the session
 /// is pinned at the bottom, over the reply bar. Nothing here asks A to resize (S4).
+///
+/// Phone fit-and-voice (2026-12-04): the session takes the whole screen (no 480 cap, 7a); the status bar and home
+/// indicator hide while it is up ([onImmersive], 7c); 返回 and the other controls float in the top corners. A picture
+/// opens filled ([Picture.fill], 7b), the raw terminal fills the width ([TermStage.widthFit], 7d). No 快捷区 (8a): 按住说话
+/// at the bottom, a small ⌨ in the corner for the text area, Esc, ⌃C and the commands under 「⋯」 (8b). The reading view
+/// and the raw terminal keep their newest line above what covers the bottom (8c, 8d).
 library;
 
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../embed/composer_panel.dart' show composerToggle;
 import '../embed/picture.dart';
 import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
-import '../embed/stage_buttons.dart' show stageButtonSize, stageButtonsUp;
+import '../embed/panel_place.dart' show panelPlaceOf;
+import '../embed/stage_buttons.dart' show stageButtonSize;
 import '../embed/voice_button.dart';
 import '../term/term_stage.dart';
 import '../ui/disconnected_stage.dart';
@@ -36,15 +45,19 @@ import 'reading_view.dart';
 import 'reply_bar.dart';
 import 'reply_card.dart';
 import 'reply_model.dart';
+import 'session_more.dart';
 import 'widgets.dart';
 
 const _edgeWidth = 20.0;
 const _edgeSwipe = 80.0;
 
 class PhoneSessionView extends StatefulWidget {
-  const PhoneSessionView({super.key, required this.state, required this.nav});
+  const PhoneSessionView({super.key, required this.state, required this.nav, this.onImmersive});
   final MainState state;
   final PhoneNav nav;
+
+  /// Told true when the view comes and false when it goes: the status bar and home indicator hide meanwhile (7c).
+  final void Function(bool on)? onImmersive;
 
   @override
   State<PhoneSessionView> createState() => _PhoneSessionViewState();
@@ -61,6 +74,22 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   MainState get _s => widget.state;
   PhoneNav get _nav => widget.nav;
   late final PhoneCardKit _kit = PhoneCardKit(_s, _nav);
+
+  /// How far up from the body's bottom the reply stack reaches (measured after each layout, 8c, 8d).
+  final _stackCover = ValueNotifier<double>(0);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onImmersive?.call(true);
+  }
+
+  @override
+  void dispose() {
+    widget.onImmersive?.call(false);
+    _stackCover.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -85,14 +114,33 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
               final direct = _s.currentRemote?.composer.direct ?? false;
               if (direct && !_wasDirect && model != null) _raw = true;
               _wasDirect = direct;
-              return PhonePage(
-                onBack: _nav.home,
-                keepHomeBar: true,
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  PadFormButton(choice: _nav.form),
-                  if (model != null) _rawToggle(t),
-                ]),
-                child: _body(context, t, model),
+              final rs = _s.currentRemote;
+              final live = rs != null && !rs.detached && _s.hubProblem == null && _s.current != null;
+              // The whole screen, no 返回 row (7a, 7c): the controls float in the top corners, over the picture. The
+              // safe area stays (the notch, the home bar: keyboardLift takes the home bar off, as the Pad's stage).
+              return ColoredBox(
+                color: t.bg,
+                child: SafeArea(
+                  maintainBottomViewPadding: true,
+                  child: Stack(children: [
+                    Positioned.fill(child: _body(context, t, model)),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      child: PhoneFloatButton(key: const Key('phone-back'), label: '返回', onPressed: _nav.home),
+                    ),
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        PadFormButton(choice: _nav.form, floating: true),
+                        if (model != null) _rawToggle(),
+                        if (live) _moreButton(rs),
+                        if (live && rs.composerAllowed) _typeButton(context, rs),
+                      ]),
+                    ),
+                  ]),
+                ),
               );
             },
           );
@@ -109,20 +157,45 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     return port.model(rs.sid);
   }
 
-  Widget _rawToggle(RappTokens t) {
-    final style = Theme.of(context).textTheme.bodyMedium;
-    return InkWell(
-      key: const Key('raw-toggle'),
-      onTap: () => setState(() => _raw = !_raw),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: phoneTap),
-        height: phoneTap,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Text(_raw ? '看阅读视图' : '看原样', style: style?.copyWith(color: t.text)),
-      ),
+  Widget _rawToggle() => PhoneFloatButton(
+      key: const Key('raw-toggle'), label: _raw ? '看阅读视图' : '看原样', onPressed: () => setState(() => _raw = !_raw));
+
+  /// 「⋯」: Esc, ⌃C and the commands (8b), the strip's 命令 sheet with the two keys on top.
+  Widget _moreButton(RemoteSession rs) => PhoneFloatButton(
+        key: const Key('session-more'),
+        label: '更多',
+        icon: Icons.more_horiz,
+        onPressed: () {
+          final port = _s.portOf(rs.sid);
+          if (port != null) unawaited(showSessionMore(context, state: _s, session: rs, port: port));
+        },
+      );
+
+  /// ⌨: the text area and the system keyboard, nothing else (8b). 收起 while open, 收键盘 in 直打 (one key, as the
+  /// Pad's 输入, direct keyboard spec §4.3).
+  Widget _typeButton(BuildContext context, RemoteSession rs) {
+    final toggle = composerToggle(context, rs.composer, off: '打字输入');
+    return PhoneFloatButton(
+      key: const Key('composer-open'),
+      label: toggle.label,
+      icon: toggle.icon,
+      active: toggle.active,
+      onPressed: toggle.onPressed,
     );
   }
+
+  /// What covers the body's bottom: the reply stack, the text area's block, the soft keyboard, whichever reaches
+  /// highest ([keyboard] is the stage's lift).
+  Widget _covered(RemoteSession? rs, double keyboard, Widget Function(double cover) child) => LayoutBuilder(
+        builder: (context, c) => ListenableBuilder(
+          listenable: Listenable.merge([_stackCover, if (rs != null) panelPlaceOf(rs)]),
+          builder: (context, _) {
+            final block = rs == null ? null : panelPlaceOf(rs).value;
+            final b = block == null || block.height == 0 ? 0.0 : c.maxHeight - block.top;
+            return child(math.max(math.max(_stackCover.value, b), keyboard));
+          },
+        ),
+      );
 
   Widget _body(BuildContext context, RappTokens t, TermModel? model) {
     final problem = _s.hubProblem;
@@ -157,7 +230,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     var picture = false, full = false, term = false, reading = false;
     if (rec != null && rec.frozen && rs != null && !rs.detached && win != null && !isTerm) {
       picture = true;
-      body = Picture(state: state, session: rs, window: win, frozen: true, keyboard: keyboard);
+      body = Picture(state: state, session: rs, window: win, frozen: true, keyboard: keyboard, fill: true);
     } else if (isTerm &&
         ((rec?.phase == Phase.live && rec?.lastSid == null) ||
             (rec?.frozen == true && !rs.detached && rs.windows.isNotEmpty))) {
@@ -170,13 +243,19 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         child: ExcludeFocus(
           excluding: reading,
           child: PixelSnap(
-            child: TermStage(
-              state: state,
-              session: rs,
-              port: state.termPort!,
-              frozen: rec?.frozen == true,
-              keyboard: keyboard,
-              fit: false,
+            child: _covered(
+              rs,
+              keyboard,
+              (cover) => TermStage(
+                state: state,
+                session: rs,
+                port: state.termPort!,
+                frozen: rec?.frozen == true,
+                keyboard: keyboard,
+                fit: false,
+                widthFit: true,
+                cover: cover,
+              ),
             ),
           ),
         ),
@@ -186,10 +265,9 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         Positioned.fill(child: stage),
         if (reading)
           Positioned.fill(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: _readingLift),
-              child: PhoneReadingView(model: model),
-            ),
+            // Its newest line stays above whatever covers the bottom (8c); its oldest can scroll below the
+            // floating buttons.
+            child: _covered(rs, keyboard, (cover) => PhoneReadingView(model: model, top: phoneTap, bottom: cover)),
           ),
       ]);
     } else if (rec != null && (rec.phase == Phase.disconnected || rec.lastSid != null)) {
@@ -209,7 +287,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
       );
     } else if (rs != null && !rs.detached && win != null) {
       picture = true;
-      body = Picture(state: state, session: rs, window: win, keyboard: keyboard);
+      body = Picture(state: state, session: rs, window: win, keyboard: keyboard, fill: true);
     } else {
       body = Center(
         child: Text('正在连接', style: TextStyle(color: t.muted)),
@@ -247,7 +325,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           picture: picture,
           full: full,
           keyboard: keyboard,
-          phoneStack: term && rs != null ? (context, hold, bottom) => _stack(context, rs, hold, bottom, reading) : null,
+          // Every phone session: the reply stack instead of the Pad's buttons, and no 快捷区 (8a).
+          phoneStack: rs != null ? (context, hold, bottom) => _stack(context, rs, hold, bottom, reading, isTerm) : null,
+          quick: false,
+          bannerTop: phoneTap,
         ),
       ],
     ));
@@ -276,7 +357,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
 
   /// What stands over the dock: the pinned card, the outcome line, the reply bar. [bottom] is where the stack of the
   /// Pad would stand (8 above the dock, or above the keyboard).
-  Widget _stack(BuildContext context, RemoteSession rs, VoiceHold? hold, double bottom, bool reading) {
+  Widget _stack(BuildContext context, RemoteSession rs, VoiceHold? hold, double bottom, bool reading, bool isTerm) {
     final key = _s.currentKey;
     final target = _replyTarget(key);
     final pinned = _pinned(key);
@@ -285,10 +366,8 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     final barId = 'bar\n$key';
     final replies = _nav.replies;
     final open = rs.composer.open;
-    // 收起 folds to 直打 with the soft keyboard up, as on the Pad's stack (direct keyboard spec §4.3).
-    final toggle = composerToggle(context, rs.composer, off: '打字输入');
-    Widget bar(VoiceHold? h) => PhoneReplyBar(
-        hold: h, onType: rs.composerAllowed ? toggle.onPressed : null, label: toggle.label, icon: toggle.icon);
+    // 按住说话 alone (8b): typing is the ⌨ in the top corner.
+    Widget bar(VoiceHold? h) => PhoneReplyBar(hold: h, label: isTerm ? replyBarVoiceLabel : replyBarPictureLabel);
     final Widget barWidget;
     if (target != null && _s.voice != null) {
       barWidget = PhoneVoice(
@@ -312,7 +391,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
     return Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: phoneMaxWidth),
+        constraints: const BoxConstraints(maxWidth: phoneStackMaxWidth),
         // Less than the 64 the bar needs: with the composer open (a short landscape stage) the stack stands down
         // rather than overflow. Closed, it never hides (a hold in progress must not be lost) and keeps one widget
         // shape: [bottom] is clamped so the bar always has its 64 inside the box, and what is drawn is what is hit.
@@ -363,7 +442,8 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                   );
                 },
               ),
-              if (!reading && rs.currentZoomed) ...[
+              // A picture's zoom goes back by a double tap (7b); a raw terminal's keeps 还原.
+              if (!reading && isTerm && rs.currentZoomed) ...[
                 Align(
                   alignment: Alignment.centerRight,
                   child: RappButton.stage(
@@ -386,7 +466,13 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                 ),
             ],
           );
-            return Padding(padding: EdgeInsets.fromLTRB(12, 8, 12, lift), child: column);
+            // Its height is how far up it reaches: the reading view and the raw terminal keep clear of it (8c, 8d).
+            return _HeightReport(
+              onHeight: (h) {
+                if (mounted) _stackCover.value = math.max(0.0, h - 8);
+              },
+              child: Padding(padding: EdgeInsets.fromLTRB(12, 8, 12, lift), child: column),
+            );
           },
         ),
       ),
@@ -423,7 +509,33 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   }
 }
 
-/// The reading view stops above the bar and the dock's rest place (a longer stack covers a little more).
 /// The room the pinned card needs while the composer is open: its text and two 64 buttons one above the other.
 const _pinnedMinRoom = 200.0;
-const _readingLift = stageButtonsUp + phonePrimaryTap + 12;
+
+/// Tells [onHeight] its child's height after a layout that changed it (after the frame: it may set state).
+class _HeightReport extends SingleChildRenderObjectWidget {
+  const _HeightReport({required this.onHeight, super.child});
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeightReport(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReport renderObject) => renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReport extends RenderProxyBox {
+  _RenderHeightReport(this.onHeight);
+  ValueChanged<double> onHeight;
+  double? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final h = size.height;
+    if (h == _last) return;
+    _last = h;
+    final report = onHeight;
+    SchedulerBinding.instance.addPostFrameCallback((_) => report(h));
+  }
+}

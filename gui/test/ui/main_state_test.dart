@@ -2758,13 +2758,15 @@ void main() {
         }, sessions: 1);
       });
 
-      test('step stays in overview', () {
+      test('后退 shows the session viewed before, leaving the overview', () {
         env((a, t, port, st, hints) {
+          final keys = [for (final e in st.entries) e.key];
+          st.select(keys[0]);
+          st.select(keys[1]);
           st.toggleOverview();
-          final before = st.currentKey;
-          st.step(1);
-          expect(st.overview, true);
-          expect(st.currentKey, isNot(before));
+          st.goBack();
+          expect(st.overview, false);
+          expect(st.currentKey, keys[0]);
         }, sessions: 2);
       });
 
@@ -4832,28 +4834,6 @@ void main() {
       expect(s.deviceOffline('222'), isTrue);
     });
 
-    test('step walks project groups without sticking', () async {
-      for (final (i, b) in ['com.a', 'com.b', 'com.c'].indexed) {
-        t.emit(opened(i + 1, '111', b));
-        await pump();
-      }
-      s.addMember(s.createProject('P1')!.id, const AppRef('111', 'com.b', 'b'));
-      final p2 = s.createProject('P2')!;
-      s.addMember(p2.id, const AppRef('111', 'com.a', 'a'));
-      s.addMember(p2.id, const AppRef('111', 'com.b', 'b'));
-      s.setGrouping(Grouping.project);
-      s.select('111/com.b');
-      final seen = <String?>[s.currentKey];
-      for (var i = 0; i < 4; i++) {
-        s.step(1);
-        seen.add(s.currentKey);
-      }
-      expect(seen.take(4).toSet(), hasLength(3));
-      expect(seen[3], seen[0]);
-      for (var i = 1; i < seen.length; i++) {
-        expect(seen[i], isNot(seen[i - 1]));
-      }
-    });
   });
 
   group('resources', () {
@@ -5975,11 +5955,6 @@ void main() {
       expect((st.freeZone, st.currentProject, st.previousProject), (true, null, p.id));
       expect(st.freeZoneKeys, ['111/com.b', '111/com.d']);
       expect(st.currentKey, '111/com.b');
-      st.step(1);
-      expect(st.currentKey, '111/com.d');
-      st.step(1);
-      expect(st.currentKey, '111/com.b');
-      expect(st.steppableCount, 2);
       // Picking a session in a project leaves 自由区 for 全部.
       st.select('111/com.a');
       expect((st.freeZone, st.currentProject), (false, null));
@@ -5991,20 +5966,18 @@ void main() {
       expect((st.freeZone, st.currentProject), (false, null));
     });
 
-    test('stepping stays inside the current project', () async {
+    test('后退 leaves the current project for a session viewed outside it; 前进 comes back', () async {
       final st = make();
       await open(['com.a', 'com.c', 'com.z']);
       final p = project(st, 'P', ['com.a', 'com.b', 'com.c']);
+      st.select('111/com.z');
       st.switchProject(p.id);
-      final seen = [st.currentKey];
-      for (var i = 0; i < 4; i++) {
-        st.step(1);
-        seen.add(st.currentKey);
-      }
-      expect(seen, ['111/com.a', '111/com.c', '111/com.a', '111/com.c', '111/com.a']);
-      st.step(-1);
-      expect(st.currentKey, '111/com.c');
-      expect(st.currentProject, p.id);
+      expect(st.currentKey, '111/com.a');
+      st.goBack();
+      // com.z is in no project: 自由区.
+      expect((st.currentProject, st.freeZone, st.currentKey), (null, true, '111/com.z'));
+      st.goForward();
+      expect((st.currentProject, st.currentKey), (p.id, '111/com.a'));
     });
 
     test('a project with nothing open can still be switched to', () {

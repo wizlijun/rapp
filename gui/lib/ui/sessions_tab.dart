@@ -25,7 +25,7 @@ class SessionsTab extends StatelessWidget {
         final groups = state.groups;
         final outside = state.outsideEntries;
         final elsewhere = state.splitByScope(state.elsewhereEntries, (e) => e.key);
-        final idle = state.splitByScope(state.idleFavorites, (f) => f.key);
+        final idle = state.scopeFavorites;
         final others = outside.length + elsewhere.outside.length + idle.outside.length;
         final waiting = others > 0 &&
             state.waitingOutside([for (final e in outside) e.key, for (final e in elsewhere.outside) e.key]);

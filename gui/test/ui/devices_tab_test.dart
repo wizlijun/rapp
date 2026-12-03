@@ -260,10 +260,12 @@ void main() {
     expect(find.textContaining('屏幕录制'), findsNothing);
   });
 
-  testWidgets('remote no-graphics capability makes a saved pixels choice open the existing text terminal', (tester) async {
+  testWidgets('remote no-graphics capability: the 终端 row says 新建 and makes a new text terminal, one running or not',
+      (tester) async {
     capabilities = {'graphical': false, 'terminal': true, 'ports': true};
     remoteApps = [];
     termRows = [{'id': 'term:pty:work', 'name': 'work', 'command': 'bash', 'activity': 1}];
+    termHosts = [{'host': null, 'launchers': ['kitty']}];
     s.prefs.termOpen['111'] = 'pixels';
     await pumpTab(tester);
     await selectMini(tester);
@@ -271,10 +273,13 @@ void main() {
     expect(find.descendant(of: find.byKey(const Key('term-open-text')),
         matching: find.byIcon(Icons.radio_button_checked)), findsOneWidget);
     expect(s.prefs.termOpenFor('111'), 'pixels', reason: 'capabilities affect the effective choice, not saved preferences');
+    // As the overview's 终端 card (session overhaul step 2): the running one opens from its own row below.
+    expect(find.descendant(of: find.byKey(const Key('open-terms:')), matching: find.text('新建')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('open-terms:')));
     await tester.tap(find.byKey(const Key('open-terms:')));
     await tester.pumpAndSettle();
-    expect(t.sent.lastWhere((m) => m['cmd'] == 'open')['app'], 'term:pty:work');
+    expect(t.sent.lastWhere((m) => m['cmd'] == 'open_term')['app'], 'kitty');
+    expect(t.sent.lastWhere((m) => m['cmd'] == 'open')['app'], 'term:pty:c');
   });
 
   testWidgets('remote no-graphics capability opens a new text terminal with its advertised launcher', (tester) async {
@@ -1030,6 +1035,29 @@ void main() {
     expect(find.text('恢复上次的终端 · mini'), findsOneWidget);
     expect(find.text('rapp  claude  2 小时前'), findsOneWidget);
     expect(find.text('train  —  1 分钟前'), findsOneWidget);
+  });
+
+  testWidgets('the 终端 row says 恢复 when only terminals saved before boot are left, and opens the list', (tester) async {
+    await pumpTab(tester);
+    await selectMini(tester);
+    await emitTerms(tester, [], hosts: [
+      {
+        'host': null,
+        'launchers': ['Terminal'],
+        'saved': [
+          {'key': 'a', 'name': 'rapp', 'prog': 'claude', 'saved': now() - 7200, 'boot': true},
+        ],
+      }
+    ]);
+    s.prefs.termOpen['111'] = 'text';
+    await tester.pump();
+    final open = find.byKey(const Key('open-terms:'));
+    expect(find.descendant(of: open, matching: find.text('恢复')), findsOneWidget);
+    await tester.ensureVisible(open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(find.text('恢复上次的终端 · mini'), findsOneWidget);
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
   });
 
   testWidgets('no_saved_no_row', (tester) async {

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../embed/traffic_label.dart';
+import '../hub_client.dart' show TermRow;
 import '../service_client.dart';
 import 'access_setup.dart' show openAccessPage;
 import 'ai_usage_card.dart' show aiUsageCardOf, openAiUsageDetail;
@@ -29,6 +30,7 @@ import 'main_state.dart';
 import 'open_apps_menu.dart';
 import 'overview_model.dart';
 import 'other_fold.dart';
+import 'fold_more.dart';
 import 'prefs.dart' show FirstLayer;
 import 'project_tags.dart' show showDeviceTagList;
 import 'projects.dart' show orderedProjects;
@@ -68,8 +70,12 @@ class Overview extends StatelessWidget {
         final hosts = state.hub?.hosts ?? const [];
         final scope = state.scope;
         final scoped = scope.filters;
-        // In a project or the free zone the wall holds only what is in it.
+        // The sessions the counts row counts: in a project or the free zone only what is in it.
         final inScoped = scoped ? state.splitByScope(state.listed, (e) => e.key).inside : state.listed;
+        // What the columns list: everything open on each device (the sessions, 别处开着, running terminals). In a
+        // scope its own; the rest fold into each column's 其他 N.
+        final wall = state.wallEntries;
+        final split = scoped ? state.splitByScope(wall, (e) => e.key) : (inside: wall, outside: const <SessionEntry>[]);
         List<DeviceColumn> columnsOf(List<SessionEntry> es) => deviceColumns(
               hosts: hosts,
               probes: state.probes,
@@ -80,9 +86,9 @@ class Overview extends StatelessWidget {
               localOs: state.localOs,
               localName: monitor?.status?.name,
             );
-        // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's sessions in
-        // the column), any other device while it holds some of the scope's sessions.
-        final scopeCols = columnsOf(inScoped)
+        // In a scope: 本机 always, a device tagged with the project (or 自由区) always (only the scope's things in
+        // the column), any other device while something of the scope is open on it (here, elsewhere, or a terminal).
+        final scopeCols = columnsOf(split.inside)
             .where((c) => !scoped || c.id == null || c.entries.isNotEmpty || state.deviceInScope(c.id!))
             .toList();
         // The counts row's filter: the wall keeps only its sessions, on every device that has one, folded or not.
@@ -160,7 +166,11 @@ class Overview extends StatelessWidget {
                               key: 'local',
                               folded: false,
                               child: _Column(
-                                  state: state, col: c, monitor: monitor, onFold: () => state.openLocalColumn(false)),
+                                  state: state,
+                                  col: c,
+                                  monitor: monitor,
+                                  scoped: scoped,
+                                  onFold: () => state.openLocalColumn(false)),
                             )
                           : (
                               key: 'local',
@@ -190,6 +200,7 @@ class Overview extends StatelessWidget {
                             col: c,
                             monitor: monitor,
                             scoped: scoped,
+                            others: [for (final e in split.outside) if (e.id == c.id) e],
                             onFold: () => state.foldDevice(c.id!, true)),
                       ),
                 ]),
@@ -889,9 +900,19 @@ class _FoldedColumn extends StatelessWidget {
 }
 
 class _Column extends StatelessWidget {
-  const _Column(
-      {required this.state, required this.col, this.monitor, this.onFold, this.scoped = false, this.filtered = false});
+  const _Column({
+    required this.state,
+    required this.col,
+    this.monitor,
+    this.onFold,
+    this.scoped = false,
+    this.filtered = false,
+    this.others = const [],
+  });
   final MainState state;
+
+  /// In a project or the free zone: what is open on this device outside it, folded into 「其他 N」 at the bottom.
+  final List<SessionEntry> others;
 
   /// Under the counts row's filter: only the kept sessions; no default cards, favourites, terminals, guests or
   /// 打开应用.
@@ -935,15 +956,23 @@ class _Column extends StatelessWidget {
             apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
     final entries = [for (final e in col.entries) if (e.key != defaults?.desk?.key) e];
+    final outside = [for (final e in others) if (e.key != defaults?.desk?.key) e];
+    final colKey = id ?? 'local';
     // 常用: in a scope only its own, as in the side panel.
     final favorites = id == null || filtered
         ? const <AppRef>[]
         : [
-            for (final f in state.splitByScope(state.idleFavorites, (f) => f.key).inside)
+            for (final f in state.scopeFavorites.inside)
               if (f.device == id && !shown.contains(f.key)) f,
           ];
     // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
     final localTerms = id == null && monitor?.localTerms != null && !filtered;
+    // In a scope 本机's terminals split by it as sessions do (`<its service id>/<term id>`); not before it says its id.
+    final localRows = localTerms ? MainState.localTermRows(monitor!.localTerms) : const <TermRow>[];
+    final localId = monitor?.status?.id;
+    final localSplit = scoped && localId != null
+        ? state.splitByScope(localRows, (r) => '$localId/${r.id}')
+        : (inside: localRows, outside: const <TermRow>[]);
     final inbound = id == null && monitor != null && !filtered;
     final localBusy = localTerms || (inbound && (monitor!.status?.sessions.isNotEmpty ?? false));
     // 余力 (device-load §7), read where 需要你 reads it.
@@ -1046,7 +1075,13 @@ class _Column extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: LocalTerms(
-                rows: MainState.localTermRows(monitor!.localTerms),
+                rows: localSplit.inside,
+                others: localSplit.outside,
+                foldKey: 'column-local',
+                moreOpen: state.columnMoreOpen('local'),
+                onMore: (open) => state.openColumnMore('local', open),
+                otherOpen: state.columnOtherOpen('local'),
+                onOther: (open) => state.openColumnOther('local', open),
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
                 strain: state.strainOf(state.localLoadId ?? '', load?.headroom),
                 now: state.now(),
@@ -1072,10 +1107,28 @@ class _Column extends StatelessWidget {
               defaults?.deskRef == null &&
               !localBusy)
             Text('没有打开的 app', style: TextStyle(color: t.muted)),
-          for (final (i, e) in entries.indexed) ...[
+          // What is open on the device: the first few, the rest under 「还有 N 个」.
+          for (final (i, e) in entries.take(MainState.wallShown).indexed) ...[
             if (i > 0) const SizedBox(height: 8),
             SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
+          if (entries.length > MainState.wallShown)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: FoldMore(
+                foldKey: 'column-$colKey-more',
+                label: '还有 ${entries.length - MainState.wallShown} 个',
+                closeLabel: '收起',
+                open: state.columnMoreOpen(colKey),
+                onToggle: () => state.openColumnMore(colKey, !state.columnMoreOpen(colKey)),
+                children: [
+                  for (final e in entries.skip(MainState.wallShown)) ...[
+                    const SizedBox(height: 8),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+                  ],
+                ],
+              ),
+            ),
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
           if (inbound)
             InboundGroup(
@@ -1112,6 +1165,25 @@ class _Column extends StatelessWidget {
               ),
             ],
           ],
+          // In a scope, what else is open on this device: one quiet row at the bottom, a tap unfolds it.
+          if (outside.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: FoldMore(
+                foldKey: 'column-$colKey-other',
+                label: '其他 ${outside.length}',
+                open: state.columnOtherOpen(colKey),
+                onToggle: () => state.openColumnOther(colKey, !state.columnOtherOpen(colKey)),
+                waiting: outside.any((e) => e.lamp == Lamp.waiting),
+                dim: true,
+                children: [
+                  for (final e in outside) ...[
+                    const SizedBox(height: 8),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app), outside: true),
+                  ],
+                ],
+              ),
+            ),
         ]),
         // rapp's own services this device uses (中心服务, LLM 网关), only on 本机.
         if (id == null && !filtered)

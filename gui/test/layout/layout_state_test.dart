@@ -74,8 +74,9 @@ void main() {
     expect(st.loadedLayout, isNull);
     expect(st.peekKey, isNull);
     expect(st.layoutKeys, isEmpty);
-    st.step(1);
-    expect(st.currentKey, '111/c');
+    st.select('111/c');
+    st.goBack();
+    expect(st.currentKey, '111/b');
   });
 
   test('a layout picked from 全景 shows: load, load again, new and 不用布局 all leave it; delete stays', () async {
@@ -139,30 +140,26 @@ void main() {
     expect(st.currentKey, '111/c');
   });
 
-  test('step walks non-empty cells by number and wraps', () async {
+  test('back / forward in a layout follow the history: a cell takes the focus, a peek ends or comes back', () async {
     final st = await withThree();
     st.select('111/a');
     st.newLayout(LayoutPreset.quad);
     st.placeInCell(3, '111/c');
-    expect(st.steppableCount, 2);
-    st.step(1);
-    expect((st.focusCell, st.currentKey), (3, '111/c'));
-    st.step(1);
+    st.focusCellN(3);
+    st.select('111/b'); // in no cell: a peek
+    expect(st.peekKey, '111/b');
+    st.goBack();
+    expect((st.focusCell, st.currentKey, st.peekKey), (3, '111/c', null));
+    st.goBack();
     expect((st.focusCell, st.currentKey), (1, '111/a'));
-    st.step(-1);
-    expect((st.focusCell, st.currentKey), (3, '111/c'));
-    // From an empty focus cell: the next non-empty one.
+    // An empty focus cell is no view: forward still goes on from where back left it.
     st.focusCellN(2);
     expect(st.currentKey, isNull);
-    st.step(1);
-    expect(st.focusCell, 3);
-    st.focusCellN(4);
-    st.step(1);
-    expect(st.focusCell, 1);
-    // From a peek: from the focus cell, and the peek ends.
-    st.select('111/b');
-    st.step(1);
-    expect((st.focusCell, st.currentKey, st.peekKey), (3, '111/c', null));
+    st.goForward();
+    expect((st.focusCell, st.currentKey), (3, '111/c'));
+    st.goForward();
+    expect((st.focusCell, st.currentKey, st.peekKey), (3, '111/b', '111/b'));
+    expect(st.loadedLayout, isNotNull);
   });
 
   test('a layout made in P is reloaded when 全部打开 switches back to P, its cells and focus as left', () async {
@@ -196,7 +193,7 @@ void main() {
     st.focusCellN(2);
     expect(st.currentKey, '111/b');
     expect(st.currentProject, p.id);
-    st.step(1);
+    st.goBack();
     st.select('111/b'); // back to the cell outside P by the dropdown
     expect(st.currentProject, p.id);
     st.select('111/c'); // a peek outside P
@@ -213,7 +210,7 @@ void main() {
     st.focusCellN(1);
     expect(st.currentKey, '111/a');
     expect(st.freeZone, isTrue);
-    st.step(1);
+    st.goBack();
     expect(st.freeZone, isTrue);
   });
 

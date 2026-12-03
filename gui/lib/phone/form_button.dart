@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
 import 'form.dart';
-import 'widgets.dart' show phoneTap;
+import 'widgets.dart' show PhoneFloatButton, phoneTap;
 
 class PadFormButton extends StatelessWidget {
-  const PadFormButton({super.key, required this.choice});
+  const PadFormButton({super.key, required this.choice, this.floating = false});
   final FormChoice choice;
+
+  /// Over a session's picture: a [PhoneFloatButton] (7c).
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
@@ -17,6 +20,9 @@ class PadFormButton extends StatelessWidget {
       listenable: choice,
       builder: (context, _) {
         if (!choice.canWantPad) return const SizedBox.shrink();
+        if (floating) {
+          return PhoneFloatButton(key: const Key('pad-form-button'), label: '平板', onPressed: choice.wantPad);
+        }
         final t = RappTokens.of(context);
         return InkWell(
           key: const Key('pad-form-button'),

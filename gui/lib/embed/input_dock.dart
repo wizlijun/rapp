@@ -58,11 +58,11 @@ InputPoint desktopComposerAt(double rowHeight) => InputPoint(0.5, rowHeight + 20
 double stackHeightOf({required int buttons, required bool upright}) =>
     buttons == 0 ? 0 : upright ? stageButtonSize : buttons * stageButtonSize + (buttons - 1) * 12;
 
-/// How many buttons the stack holds: 语音 (when [voice]), 输入 (收起 while open) and the 快捷区 toggle, the text area
-/// open or not, and 还原 while zoomed with the text area closed.
-int stackButtonCount(RemoteSession s, {required bool voice}) {
+/// How many buttons the stack holds: 语音 (when [voice]), 输入 (收起 while open) and the 快捷区 toggle (none without
+/// a [quick] area), the text area open or not, and 还原 while zoomed with the text area closed.
+int stackButtonCount(RemoteSession s, {required bool voice, bool quick = true}) {
   final button = s.composerAllowed;
-  return (button && voice ? 1 : 0) + (button ? 2 : 0) + (s.currentZoomed && !s.composer.open ? 1 : 0);
+  return (button && voice ? 1 : 0) + (button ? (quick ? 2 : 1) : 0) + (s.currentZoomed && !s.composer.open ? 1 : 0);
 }
 
 /// Lays out a session's input dock over the whole stage: the block in a [FloatingComposer] at the session's place
@@ -82,7 +82,8 @@ class InputDock extends StatefulWidget {
       required this.listenable,
       required this.voice,
       required this.text,
-      required this.stack});
+      required this.stack,
+      this.quick = true});
 
   final MainState state;
   final RemoteSession session;
@@ -103,6 +104,9 @@ class InputDock extends StatefulWidget {
   /// The button stack, its bottom [bottom] up off the [stage]'s bottom.
   final Widget Function(BuildContext context, double bottom, Size stage, bool upright) stack;
 
+  /// False: no 快捷区 at all, whatever its toggle says (the phone's session, 8a); the block is the text area alone.
+  final bool quick;
+
   @override
   State<InputDock> createState() => InputDockState();
 }
@@ -120,7 +124,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
   bool _reduced = false;
 
   bool get _wanted => widget.session.composer.open && widget.session.composerAllowed;
-  bool get _quickHidden => quickHidden(widget.state, widget.session);
+  bool get _quickHidden => !widget.quick || quickHidden(widget.state, widget.session);
 
   @override
   void initState() {
@@ -131,6 +135,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(InputDock oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.quick != widget.quick) _quickChanged();
     if (oldWidget.session == widget.session && oldWidget.state == widget.state) return;
     _unlisten(oldWidget);
     _listen(widget);
@@ -218,7 +223,7 @@ class InputDockState extends State<InputDock> with TickerProviderStateMixin {
           final quickMounted = !_hidden || !_quick.isDismissed;
           // A terminal's 复制 copies its stage's selection here; an app's sends ⌘C.
           final copy = widget.port is TermSessionPort ? () => s.termCopy?.call() : null;
-          final buttons = stackButtonCount(s, voice: widget.voice);
+          final buttons = stackButtonCount(s, voice: widget.voice, quick: widget.quick);
           final upright = stackUprightOf(
               stage: c.biggest,
               block: panelPlaceOf(s).value,
