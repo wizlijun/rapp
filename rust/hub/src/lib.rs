@@ -450,6 +450,13 @@ impl Hub {
                 }
                 apps_event(id, path, &r)
             }
+            Some("installed") => {
+                // The apps installed on a Mac, running or not (plan 2026-12-04-rapp-installed-apps); asked only of a
+                // host whose `apps` capabilities carry `installed`.
+                let id = s("id")?;
+                let (_, r, _) = self.request(&self.host(id)?, &Op::ListInstalled).await?;
+                json!({"event":"installed","id":id,"apps":r["apps"]})
+            }
             Some("logs") => {
                 let q: rapp_net::logq::LogQuery = serde_json::from_value(v.clone()).context("bad logs query")?;
                 let (mut ev, r) = match v.get("id") {

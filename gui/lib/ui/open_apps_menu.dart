@@ -34,12 +34,12 @@ bool get _touch => touchPlatform(defaultTargetPlatform);
 double get _rowHeight => _touch ? 44 : 32;
 
 /// Opens the menu under [anchor] (above it when there is more room there), right edges lined up.
-/// The device's running apps are read again on every open.
+/// The device's running apps are read again on every open; a Mac's installed apps at most once a minute.
 Future<void> showOpenAppsMenu(BuildContext anchor, MainState state, String id) {
   final box = anchor.findRenderObject()! as RenderBox;
   final overlay = Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
   final rect = MatrixUtils.transformRect(box.getTransformTo(overlay), Offset.zero & box.size);
-  state.probe(id);
+  state.readApps(id);
   return showGeneralDialog<void>(
     context: anchor,
     barrierDismissible: true,

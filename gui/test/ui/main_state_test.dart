@@ -253,6 +253,49 @@ void main() {
       expect(s.entries.firstWhere((e) => e.app == 'com.x.Pages').appName, 'Pages');
     });
 
+    test('installed apps: read when asked, from a Mac that lists them, at most once a minute', () async {
+      var now = DateTime(2026, 12, 4, 10);
+      final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
+      addTearDown(st.dispose);
+      final asked = <String>[];
+      t.onSend = (m) {
+        if (m['cmd'] == 'installed') {
+          asked.add(m['id'] as String);
+          t.emit({'event': 'installed', 'id': m['id'], 'req': m['req'], 'apps': [
+            {'app': 'com.apple.Numbers', 'name': 'Numbers', 'uses': 3, 'last': 100},
+          ]});
+        }
+      };
+      void caps(String id, String os, Map<String, dynamic>? c) => st.probes[id] =
+          DeviceProbe(Lamp.idle, '', apps: AppList(id, 'lan', const [HubApp('com.apple.Safari', 'Safari')], os: os, capabilities: c));
+      // An older Mac (no `installed` capability) is never asked.
+      caps('111', 'macos', {'graphical': true});
+      st.loadInstalled('111');
+      expect(asked, isEmpty);
+      caps('111', 'macos', {'graphical': true, 'installed': true});
+      st.loadInstalled('111');
+      st.loadInstalled('111'); // already on its way
+      await pump();
+      expect(asked, ['111']);
+      expect([for (final g in st.appGroupsOf('111')) g.title], ['正在运行', '其他应用']);
+      expect(st.titleOf('111', 'com.apple.Numbers', 'com.apple.Numbers'), 'Numbers');
+      // Within a minute the list is kept; after it, read again; once read, the device page does not read again.
+      st.loadInstalled('111');
+      st.loadInstalled('111', again: false);
+      now = now.add(const Duration(seconds: 61));
+      st.loadInstalled('111', again: false);
+      await pump();
+      expect(asked, ['111']);
+      st.loadInstalled('111');
+      await pump();
+      expect(asked, ['111', '111']);
+      // A Linux host never lists them, whatever it says.
+      caps('222', 'linux', {'graphical': true, 'installed': true});
+      st.loadInstalled('222');
+      await pump();
+      expect(asked, ['111', '111']);
+    });
+
     test('apps opened before and not running now are offered on macOS and Windows, not on Linux', () {
       s.openOrSwitch('111', 'com.x.Mail', 'Mail');
       s.openOrSwitch('222', 'linux:9:1', 'Gedit');

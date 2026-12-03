@@ -13,6 +13,10 @@ fn caps(graphical: bool) -> Value {
     if cfg!(any(unix, windows)) {
         c["reply"] = json!(true);
     }
+    // Installed apps: a graphical Mac only (plan 2026-12-04-rapp-installed-apps).
+    if graphical && cfg!(target_os = "macos") {
+        c["installed"] = json!(true);
+    }
     c
 }
 
@@ -86,6 +90,10 @@ async fn add_host_hosts_apps_open_close_remove() {
     // The hub keeps it, for A's mark while A is offline.
     let r = hub.call(json!({"cmd":"hosts"})).await;
     assert_eq!(r["hosts"][0]["os"], json!(os), "{r}");
+    // The apps installed on A, running or not (plan 2026-12-04-rapp-installed-apps).
+    let r = hub.call(json!({"cmd":"installed","id":a.id,"req":"i"})).await;
+    let installed = json!([{"app":"com.example.notes","name":"Notes","uses":3,"last":100},{"app":"com.example.echo","name":"Echo"}]);
+    assert_eq!(r, json!({"event":"installed","id":a.id,"apps":installed,"req":"i"}));
 
     open_and_close(&mut hub, &a.id, "lan").await;
     // A's side of the session ends too.

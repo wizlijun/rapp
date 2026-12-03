@@ -30,6 +30,7 @@ pub struct WorkerIo {
 pub const USAGE_TEXT: &str = "usage: rapp-host --token <secret> [--port 47800]
        rapp-host serve --app <bundle-id> (--token <secret> | --token-env <VAR>) [--port 47800] [--bind <address>] [--json]
        rapp-host list-apps [--json]
+       rapp-host list-installed [--json]
        rapp-host check [--prompt] [--json]
        rapp-host lock [--json]
        rapp-host stay-awake [--json]
@@ -245,6 +246,14 @@ pub fn run(
                     out.finish(exit_code::RUNTIME, reason);
                 }
             }
+            rx.recv().unwrap_or(exit_code::RUNTIME)
+        }
+        HostCommand::ListInstalled { json } => {
+            // Swift reads the Mac's app folders; this port lists nothing yet (Windows comes later), and the service
+            // does not offer it here.
+            let (out, rx) = Output::new(json, stdout, stderr);
+            out.result(if json { r#"{"ok":false,"error":"not supported"}"# } else { "list-installed: not supported" });
+            out.finish(exit_code::RUNTIME, "not supported");
             rx.recv().unwrap_or(exit_code::RUNTIME)
         }
         HostCommand::StayAwake { json } => {

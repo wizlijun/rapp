@@ -41,6 +41,9 @@ pub struct HostServeOptions {
 pub enum HostCommand {
     Serve(HostServeOptions),
     ListApps { json: bool },
+    /// The apps installed, running or not: macOS only (plan 2026-12-04-rapp-installed-apps); other platforms answer
+    /// not supported.
+    ListInstalled { json: bool },
     /// Swift's `prompt` flag is parsed and dropped: Windows has nothing to ask for.
     Check { json: bool },
     Lock { json: bool },
@@ -128,12 +131,13 @@ pub fn parse_host_arguments(
     let subcommand = args.first().map(String::as_str).unwrap_or("");
     let tail = if args.is_empty() { args } else { &args[1..] };
     match subcommand {
-        "list-apps" | "check" | "version" | "lock" | "stay-awake" => {
+        "list-apps" | "list-installed" | "check" | "version" | "lock" | "stay-awake" => {
             let bare: &[&str] = if subcommand == "check" { &["--prompt"] } else { &[] };
             let parsed = Arguments::new(tail, &[], bare)?;
             parsed.no_positional()?;
             Ok(match subcommand {
                 "list-apps" => HostCommand::ListApps { json: parsed.json },
+                "list-installed" => HostCommand::ListInstalled { json: parsed.json },
                 "check" => HostCommand::Check { json: parsed.json },
                 "lock" => HostCommand::Lock { json: parsed.json },
                 "stay-awake" => HostCommand::StayAwake { json: parsed.json },

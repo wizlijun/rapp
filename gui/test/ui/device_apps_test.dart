@@ -124,4 +124,63 @@ void main() {
     final byLabel = filterAppGroups(g, '查文档', shownAs: (a) => a.app == 'com.apple.Notes' ? '查文档' : a.name);
     expect(ids(byLabel.single), ['com.apple.Notes']);
   });
+
+  // ---- 6b: installed apps (plan 2026-12-04-rapp-installed-apps) ----
+
+  test('installed apps not running come last as 其他应用, most recently used first, nothing listed twice', () {
+    final g = deviceAppGroups(
+      const AppList('m1', 'lan', [desktop, safari]),
+      null,
+      favorites: [const HubApp('com.x.Fav', 'Fav')],
+      opened: [opened('com.x.Mail', 'Mail', 2, 5)],
+      installed: const [
+        InstalledApp('com.x.Old', 'Old', uses: 50, last: 10),
+        InstalledApp('com.apple.Safari', 'Safari', uses: 9, last: 300),
+        InstalledApp('com.x.Fav', 'Fav app', uses: 1, last: 1),
+        InstalledApp('com.x.Mail', '邮件', uses: 4, last: 200),
+        InstalledApp('com.x.Never', 'Never'),
+        InstalledApp('com.x.New', 'New', uses: 1, last: 400),
+        InstalledApp('com.x.Abc', 'Abc'),
+      ],
+      launch: true,
+    );
+    expect(titles(g), ['屏幕', '常用', '经常打开', '正在运行', groupOthers]);
+    expect(ids(g[4]), ['com.x.New', 'com.x.Old', 'com.x.Abc', 'com.x.Never']);
+    expect(g[4].ranked, isTrue);
+    expect(g[4].running(const HubApp('com.x.New', 'New')), isFalse);
+    // An app known from the device's own list goes by that name.
+    expect(g[2].apps.single.name, '邮件');
+    expect(g[1].apps.single.name, 'Fav app');
+  });
+
+  test('经常打开: rApp\'s own count first, the system\'s use count breaks a tie', () {
+    final g = deviceAppGroups(
+      const AppList('m1', 'lan', []),
+      null,
+      opened: [opened('com.x.A', 'A', 2, 9), opened('com.x.B', 'B', 2, 1), opened('com.x.C', 'C', 3, 1)],
+      installed: const [InstalledApp('com.x.B', 'B', uses: 40, last: 1), InstalledApp('com.x.A', 'A', uses: 2, last: 1)],
+      launch: true,
+    );
+    expect(ids(g.firstWhere((x) => x.title == groupFrequent)), ['com.x.C', 'com.x.B', 'com.x.A']);
+  });
+
+  test('a device that cannot start apps by id, or has applications off, offers no installed apps', () {
+    const installed = [InstalledApp('com.x.New', 'New', uses: 1, last: 400)];
+    expect(titles(deviceAppGroups(const AppList('m1', 'lan', [safari]), null, installed: installed)), ['正在运行']);
+    expect(
+        titles(deviceAppGroups(const AppList('m1', 'lan', [desktop], capabilities: {'applications': false}), null,
+            installed: installed, launch: true)),
+        ['屏幕']);
+    // Not before the device has answered.
+    expect(deviceAppGroups(null, null, installed: installed, launch: true), isEmpty);
+  });
+
+  test('the filter finds installed apps too', () {
+    final g = deviceAppGroups(const AppList('m1', 'lan', [safari]), null,
+        installed: const [InstalledApp('com.x.Num', 'Numbers'), InstalledApp('com.x.Key', 'Keynote')], launch: true);
+    final f = filterAppGroups(g, 'num');
+    expect(titles(f), [groupOthers]);
+    expect(ids(f.single), ['com.x.Num']);
+    expect(f.single.running(const HubApp('com.x.Num', 'Numbers')), isFalse);
+  });
 }

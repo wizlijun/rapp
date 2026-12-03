@@ -35,6 +35,8 @@ public struct HostServeOptions: Equatable {
 public enum HostCommand: Equatable {
     case serve(HostServeOptions)
     case listApps(json: Bool)
+    /// The apps installed on this Mac, running or not (plan 2026-12-04-rapp-installed-apps).
+    case listInstalled(json: Bool)
     /// `prompt`: ask macOS for what is missing, so the system lists this app.
     case check(json: Bool, prompt: Bool)
     case version(json: Bool)
@@ -99,12 +101,13 @@ private func parsePort(_ text: String?, allowZero: Bool) throws -> UInt16 {
 public func parseHostArguments(_ args: [String], environment: [String: String]) throws -> HostCommand {
     let subcommand = args.first ?? ""
     switch subcommand {
-    case "list-apps", "check", "version", "lock", "stay-awake":
+    case "list-apps", "list-installed", "check", "version", "lock", "stay-awake":
         let parsed = try Arguments(Array(args.dropFirst()), valued: [],
                                    bare: subcommand == "check" ? ["--prompt"] : [])
         try parsed.noPositional()
         switch subcommand {
         case "list-apps": return .listApps(json: parsed.json)
+        case "list-installed": return .listInstalled(json: parsed.json)
         case "check": return .check(json: parsed.json, prompt: parsed.flags.contains("--prompt"))
         case "lock": return .lock(json: parsed.json)
         case "stay-awake": return .stayAwake(json: parsed.json)

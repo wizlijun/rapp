@@ -49,6 +49,7 @@ fn windows_permissions() -> Permissions {
 enum JCommand {
     Serve { app: Option<String>, token: String, port: u16, bind: Option<String>, json: bool },
     ListApps { json: bool },
+    ListInstalled { json: bool },
     /// Swift's `prompt` is read and not compared: Windows drops it (spec §6.1).
     Check { json: bool, #[allow(dead_code)] prompt: bool },
     Version { json: bool },
@@ -69,6 +70,7 @@ fn same_command(got: &HostCommand, want: &JCommand) -> bool {
             o == &HostServeOptions { app: app.clone(), token: token.clone(), port: *port, bind: bind.clone(), json: *json }
         }
         (HostCommand::ListApps { json: a }, JCommand::ListApps { json: b })
+        | (HostCommand::ListInstalled { json: a }, JCommand::ListInstalled { json: b })
         | (HostCommand::Check { json: a }, JCommand::Check { json: b, .. })
         | (HostCommand::Version { json: a }, JCommand::Version { json: b })
         | (HostCommand::Lock { json: a }, JCommand::Lock { json: b })

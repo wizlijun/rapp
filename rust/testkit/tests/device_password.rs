@@ -692,6 +692,8 @@ async fn a_center_guest_reaches_the_center_share_only() {
     assert_eq!(ask(json!({"op":"ping"})).await.0["ok"], true);
     let (r, ..) = ask(json!({"op":"list_apps"})).await;
     assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
+    let (r, ..) = ask(json!({"op":"list_installed"})).await;
+    assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
     let (r, ..) = ask(json!({"op":"forward","port":other})).await;
     assert!(r["error"].as_str().unwrap_or("").contains("password required"), "{r}");
     let (r, ..) = ask(json!({"op":"list_shares"})).await;

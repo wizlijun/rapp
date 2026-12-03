@@ -1339,5 +1339,78 @@
     "out" : {
       "error" : "unknown argument --app"
     }
+  },
+  {
+    "in" : {
+      "args" : [
+        "list-installed"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 63: [\"list-installed\"]",
+    "out" : {
+      "ok" : {
+        "cmd" : "list_installed",
+        "json" : false
+      }
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "list-installed",
+        "--json"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 64: [\"list-installed\", \"--json\"]",
+    "out" : {
+      "ok" : {
+        "cmd" : "list_installed",
+        "json" : true
+      }
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "list-installed",
+        "extra"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 65: [\"list-installed\", \"extra\"]",
+    "out" : {
+      "error" : "unexpected argument extra"
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "list-installed",
+        "--prompt"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 66: [\"list-installed\", \"--prompt\"]",
+    "out" : {
+      "error" : "unknown argument --prompt"
+    }
   }
 ]
