@@ -268,6 +268,22 @@ async fn polling_an_offline_host_does_not_lock_the_poller_out() {
 }
 
 #[tokio::test]
+async fn registers_are_capped_per_device_per_minute() {
+    let r = start_relay(|c| c.limits.register_per_min = 2).await;
+    let d = FakeDevice::enrolled(&r).await;
+    assert_eq!(d.register(A_ID, &[]).await["ok"], true);
+    assert_eq!(d.register(OTHER_ID, &[]).await["ok"], true);
+    assert_eq!(d.register(A_ID, &[]).await, json!({"ok": false, "error": "limit"}));
+    // Another device has a budget of its own; the refused one kept its ID.
+    let e = FakeDevice::enrolled(&r).await;
+    assert_eq!(e.register(A_ID, &[]).await["ok"], true);
+    assert_eq!(e.register(OTHER_ID, &[]).await, json!({"ok": false, "error": "id taken"}));
+    let limits = audit_lines(&r, "limit");
+    assert_eq!(limits.len(), 1, "{limits:?}");
+    assert_eq!((&limits[0]["what"], &limits[0]["fp"]), (&json!("register_per_min"), &json!(d.id.fp.to_string())));
+}
+
+#[tokio::test]
 async fn connects_to_one_target_are_capped_per_minute() {
     let r = start_relay(|c| c.limits.connect_per_target_per_min = 3).await;
     let _a = host(&r, A_ID).await;

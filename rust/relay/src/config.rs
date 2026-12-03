@@ -29,6 +29,9 @@ pub struct AuditCfg {
     pub required: bool,
 }
 
+/// The highest `limits.max_streams` (see `load`).
+pub const MAX_STREAMS: u32 = 2048;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Limits {
     pub max_conns: usize,
@@ -48,6 +51,8 @@ pub struct Limits {
     pub lock_after: u32,
     pub lock_max_secs: u64,
     pub connect_per_target_per_min: u32,
+    /// `register`s per device (fingerprint): each may rewrite its tenant's device file.
+    pub register_per_min: u32,
     /// 0 means unlimited.
     pub relay_bps_per_stream: u64,
     /// 0 means unlimited.
@@ -194,6 +199,7 @@ impl Default for Limits {
             lock_after: 5,
             lock_max_secs: 300,
             connect_per_target_per_min: 60,
+            register_per_min: 30,
             relay_bps_per_stream: 0,
             relay_bps_total: 0,
         }
@@ -250,6 +256,7 @@ struct FileLimits {
     lock_after: Option<Value>,
     lock_max_secs: Option<Value>,
     connect_per_target_per_min: Option<Value>,
+    register_per_min: Option<Value>,
     relay_bps_per_stream: Option<Value>,
     relay_bps_total: Option<Value>,
 }
@@ -363,6 +370,7 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
                     lock_after,
                     lock_max_secs,
                     connect_per_target_per_min,
+                    register_per_min,
                     relay_bps_per_stream,
                     relay_bps_total,
                 );
@@ -421,10 +429,14 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
         lock_after,
         lock_max_secs,
         connect_per_target_per_min,
+        register_per_min,
         relay_bps_per_stream,
         relay_bps_total,
     );
     check_positive(&c.limits)?;
+    // The TCP relay gives yamux twice as many streams, at 256 KiB of window each, and yamux asserts
+    // that they fit in its 1 GiB connection window: past this the first TCP handshake would abort.
+    ensure!(c.limits.max_streams <= MAX_STREAMS, "limits.max_streams: must be at most {MAX_STREAMS}");
     ensure!((1..=720).contains(&c.activate.ttl_hours), "activate.ttl_hours: must be 1 to 720");
     Ok(c)
 }
@@ -432,7 +444,7 @@ pub fn load(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Config>
 /// Refuses a limit of 0 where 0 would silently refuse everything (0 means "off" only for
 /// `lock_after`, `lock_max_secs` and the two `relay_bps_*`).
 fn check_positive(l: &Limits) -> Result<()> {
-    let items: [(&str, u64); 11] = [
+    let items: [(&str, u64); 12] = [
         ("max_conns", l.max_conns as u64),
         ("max_conns_per_ip", l.max_conns_per_ip as u64),
         ("max_streams", l.max_streams.into()),
@@ -444,6 +456,7 @@ fn check_positive(l: &Limits) -> Result<()> {
         ("max_line", l.max_line as u64),
         ("request_timeout_secs", l.request_timeout_secs),
         ("connect_per_target_per_min", l.connect_per_target_per_min.into()),
+        ("register_per_min", l.register_per_min.into()),
     ];
     for (name, v) in items {
         ensure!(v >= 1, "limits.{name}: must be at least 1");
@@ -482,6 +495,16 @@ mod tests {
             (l.lock_after, l.lock_max_secs, l.connect_per_target_per_min, l.relay_bps_per_stream, l.relay_bps_total),
             (5, 300, 60, 0, 0)
         );
+        assert_eq!(l.register_per_min, 30);
+    }
+
+    #[test]
+    fn max_streams_past_what_yamux_takes_is_rejected() {
+        let d = tempdir().unwrap();
+        let at = |n: &str| load(d.path(), &env_of(&[("RAPP_RELAY_LIMIT_MAX_STREAMS", n)]));
+        assert_eq!(at("2048").unwrap().limits.max_streams, MAX_STREAMS);
+        let err = at("2049").unwrap_err();
+        assert!(err.to_string().contains("limits.max_streams"), "{err}");
     }
 
     #[test]
@@ -507,6 +530,7 @@ mod tests {
             "max_line",
             "request_timeout_secs",
             "connect_per_target_per_min",
+            "register_per_min",
         ] {
             let var = format!("RAPP_RELAY_LIMIT_{}", item.to_uppercase());
             let err = load(d.path(), &env_of(&[(var.as_str(), "0")])).unwrap_err();

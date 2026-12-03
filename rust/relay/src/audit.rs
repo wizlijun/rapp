@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use rapp_net::log::{timestamp, Log, Lvl};
 use rapp_wire::fp::Fp;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 #[cfg(unix)]
@@ -18,12 +18,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TICK: Duration = Duration::from_millis(250);
 
+/// Non-urgent lines kept per minute for one event name: in the relay's own audit, and in each
+/// tenant's. Past that they are only counted, and the count is written as one `suppressed` line
+/// when the minute ends. Anyone who can reach the ports can cause non-urgent lines (`limit`,
+/// `activate`, failed `enroll`), and an enrolled device can cause its tenant's (`register`,
+/// `connect`, `relayed`); without this they could fill the disk within a day, and through `max_mb`
+/// push every earlier day out at the next prune. Urgent lines are never held back.
+pub const PER_MIN_RELAY: u32 = 120;
+pub const PER_MIN_TENANT: u32 = 600;
+
 struct Inner {
     /// (tenant, day, line) waiting for the next write.
     buf: Vec<(Option<String>, String, String)>,
     probes: BTreeMap<(String, Fp, String), u64>,
     healthy: bool,
     hour: u64,
+    /// The minute `kept` counts in.
+    minute: u64,
+    /// (tenant, event) -> (lines kept this minute, lines held back and not yet reported).
+    kept: HashMap<(Option<String>, String), (u32, u64)>,
 }
 
 struct Shared {
@@ -39,6 +52,10 @@ pub struct Audit(Arc<Shared>);
 
 fn hour_of(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 3600
+}
+
+fn minute_of(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / 60
 }
 
 /// `2026-11-13` for a time.
@@ -77,7 +94,15 @@ impl Audit {
         #[cfg(unix)]
         builder.mode(0o700);
         builder.create(&dir).with_context(|| format!("create {}", dir.display()))?;
-        let inner = Inner { buf: Vec::new(), probes: BTreeMap::new(), healthy: true, hour: hour_of(SystemTime::now()) };
+        let now = SystemTime::now();
+        let inner = Inner {
+            buf: Vec::new(),
+            probes: BTreeMap::new(),
+            healthy: true,
+            hour: hour_of(now),
+            minute: minute_of(now),
+            kept: HashMap::new(),
+        };
         let a = Audit(Arc::new(Shared { data: data.to_path_buf(), dir, cfg: cfg.clone(), mirror, inner: Mutex::new(inner) }));
         a.prune(SystemTime::now());
         let weak: Weak<Shared> = Arc::downgrade(&a.0);
@@ -97,6 +122,7 @@ impl Audit {
                 a.flush_probes();
             }
             let mut g = a.lock();
+            Self::roll_locked(&mut g, SystemTime::now());
             a.write_locked(&mut g);
         })?;
         Ok(a)
@@ -197,6 +223,12 @@ impl Audit {
 
     fn record(&self, tenant: Option<&str>, ev: &str, fields: Value, urgent: bool) -> bool {
         let now = SystemTime::now();
+        if !urgent {
+            let mut g = self.lock();
+            if !Self::keep_locked(&mut g, tenant, ev, now) {
+                return g.healthy;
+            }
+        }
         let rec = Self::line(ev, &fields, tenant, now);
         let mut mirror = match fields {
             Value::Object(m) => m,
@@ -213,6 +245,41 @@ impl Audit {
             self.write_locked(&mut g)
         } else {
             g.healthy
+        }
+    }
+
+    /// Whether a non-urgent line for (`tenant`, `ev`) is kept; one past the minute's budget is
+    /// counted instead.
+    fn keep_locked(g: &mut Inner, tenant: Option<&str>, ev: &str, now: SystemTime) -> bool {
+        Self::roll_locked(g, now);
+        let cap = if tenant.is_some() { PER_MIN_TENANT } else { PER_MIN_RELAY };
+        let e = g.kept.entry((tenant.map(String::from), ev.to_string())).or_insert((0, 0));
+        if e.0 < cap {
+            e.0 += 1;
+            true
+        } else {
+            e.1 += 1;
+            false
+        }
+    }
+
+    /// At a new minute: reports what the last one held back and starts counting afresh.
+    fn roll_locked(g: &mut Inner, now: SystemTime) {
+        let m = minute_of(now);
+        if m != g.minute {
+            g.minute = m;
+            Self::report_suppressed_locked(g, now);
+            g.kept.clear();
+        }
+    }
+
+    /// One `suppressed` line per (tenant, event) that had lines held back since the last report.
+    fn report_suppressed_locked(g: &mut Inner, now: SystemTime) {
+        let mut held: Vec<_> = g.kept.iter_mut().filter(|(_, v)| v.1 > 0).map(|(k, v)| (k.clone(), std::mem::take(&mut v.1))).collect();
+        held.sort();
+        for ((tenant, ev), n) in held {
+            let rec = Self::line("suppressed", &json!({"what": ev, "n": n}), tenant.as_deref(), now);
+            g.buf.push((tenant, day_of(now), rec.to_string()));
         }
     }
 
@@ -234,8 +301,10 @@ impl Audit {
         self.write_locked(&mut g);
     }
 
-    /// Writes everything pending now (the server calls this at shutdown).
+    /// Writes everything pending now (the server calls this at shutdown), the counts of lines held
+    /// back included.
     pub fn flush(&self) {
+        Self::report_suppressed_locked(&mut self.lock(), SystemTime::now());
         self.flush_probes();
     }
 
@@ -391,6 +460,53 @@ mod tests {
         assert!(v["t"].as_str().unwrap().ends_with('Z'));
         assert_eq!((v["fp"].as_str(), v["result"].as_str()), (Some("ab"), Some("ok")));
         assert!(a.healthy());
+    }
+
+    #[test]
+    fn non_urgent_lines_past_the_minutes_budget_are_counted_and_reported_once() {
+        let mut g = Inner {
+            buf: Vec::new(),
+            probes: BTreeMap::new(),
+            healthy: true,
+            hour: 0,
+            minute: 0,
+            kept: HashMap::new(),
+        };
+        let t0 = UNIX_EPOCH + Duration::from_secs(600 * 60);
+        let kept = (0..PER_MIN_RELAY + 5).filter(|_| Audit::keep_locked(&mut g, None, "limit", t0)).count();
+        assert_eq!(kept, PER_MIN_RELAY as usize);
+        // Another event, and each tenant, has a budget of its own.
+        assert!(Audit::keep_locked(&mut g, None, "activate", t0));
+        let kept = (0..PER_MIN_TENANT + 1).filter(|_| Audit::keep_locked(&mut g, Some("t1"), "limit", t0)).count();
+        assert_eq!(kept, PER_MIN_TENANT as usize);
+        assert!(g.buf.is_empty());
+        // The next minute: what was held back is reported, and the budget starts afresh.
+        assert!(Audit::keep_locked(&mut g, None, "limit", t0 + Duration::from_secs(60)));
+        let lines: Vec<Value> = g.buf.iter().map(|(_, _, l)| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!((&lines[0]["ev"], &lines[0]["what"], &lines[0]["n"]), (&json!("suppressed"), &json!("limit"), &json!(5)));
+        assert!(lines[0].get("tenant").is_none());
+        assert_eq!((&lines[1]["tenant"], &lines[1]["what"], &lines[1]["n"]), (&json!("t1"), &json!("limit"), &json!(1)));
+        assert_eq!(g.buf[1].0.as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn urgent_lines_are_never_held_back_and_flush_reports_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let a = Audit::open(d.path(), &cfg(), Log::none()).unwrap();
+        let n = PER_MIN_RELAY as u64 + 7;
+        for _ in 0..n {
+            a.event("limit", json!({}), false);
+            a.event("revoke", json!({}), true);
+        }
+        a.flush();
+        let all = lines(d.path(), &today());
+        let count = |ev: &str| all.iter().filter(|v| v["ev"] == ev).count() as u64;
+        assert_eq!(count("revoke"), n);
+        // A minute may roll over mid-test: whatever was not written is in a `suppressed` count.
+        let held: u64 = all.iter().filter(|v| v["ev"] == "suppressed").map(|v| v["n"].as_u64().unwrap()).sum();
+        assert!(held >= 1, "{all:?}");
+        assert_eq!(count("limit") + held, n);
     }
 
     #[test]
