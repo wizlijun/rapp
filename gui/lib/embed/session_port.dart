@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'state_rules.dart' show stateRulesLimit;
+import 'composer_hotkey.dart';
 import 'voice_key_gate.dart';
 
 /// A window's kind on A, with the same names as RappCore's `WindowKind`.
@@ -646,6 +647,9 @@ abstract class SessionPort {
 
   /// Tells native which key starts hold-to-talk on the picture (macOS).
   void setVoiceHotkey(VoiceHotkey h) => _send('set_voice_hotkey', {'hotkey': h.toJson()});
+
+  /// The writing panel's shortcut, which the picture keeps from A (macOS's runner routes keys itself).
+  void setComposerHotkey(ComposerHotkey h) => _send('set_composer_hotkey', {'hotkey': h.toJson()});
 
   /// The voice input for [sid]'s picture is over: native may go back to passing keys through.
   void voiceEnd(Object sid) => _send('voice_end', {'sid': sid});

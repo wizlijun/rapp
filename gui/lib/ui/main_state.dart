@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show Clipboard, PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
+import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
 import '../embed/remote_session.dart';
@@ -364,6 +365,8 @@ class MainState extends ChangeNotifier {
         defaultTargetPlatform == TargetPlatform.windows) {
       port?.setVoiceHotkey(prefs.voiceHotkey);
     }
+    composerHotkey = prefs.composerHotkey;
+    if (defaultTargetPlatform == TargetPlatform.macOS) port?.setComposerHotkey(prefs.composerHotkey);
     hub?.addListener(_onHub);
     monitor?.addListener(_onMonitor);
     names?.addListener(notifyListeners);
@@ -6032,6 +6035,14 @@ class MainState extends ChangeNotifier {
   void setVoiceHotkey(VoiceHotkey h) {
     prefs.voiceHotkey = h;
     port?.setVoiceHotkey(h);
+    _save(); // notifies
+  }
+
+  /// 写作面板快捷键: saved, and in force at once (the window, the editor, the picture's keys; macOS's runner too).
+  void setComposerHotkey(ComposerHotkey h) {
+    prefs.composerHotkey = h;
+    composerHotkey = h;
+    if (defaultTargetPlatform == TargetPlatform.macOS) port?.setComposerHotkey(h);
     _save(); // notifies
   }
 

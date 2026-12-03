@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/composer_hotkey.dart';
 import 'package:rapp/embed/composer_panel.dart';
 import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/session_port.dart';
@@ -1065,6 +1066,57 @@ void main() {
     expect(find.byType(SidePanel), findsOneWidget);
     expect(find.byType(Overview), findsOneWidget);
     expect(tester.getSize(find.byKey(const Key('wall'))), wall);
+  });
+
+  testWidgets('a changed 写作面板快捷键 opens the panel; Ctrl+Enter no longer does', (tester) async {
+    s.dispose();
+    final port = FakeSessionPort();
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port);
+    addTearDown(() => composerHotkey = ComposerHotkey.standard);
+    await pump(tester);
+    await tester.runAsync(() async {
+      t.onSend = (m) {
+        if (m['cmd'] == 'open') {
+          t.emit({
+            'event': 'opened', 'sid': 1, 'id': m['id'], 'app': m['app'], 'path': 'lan',
+            'port': 5001, 'token': 'tk', 'req': m['req'],
+          });
+        }
+      };
+      s.openOrSwitch('111', 'Safari', 'Safari');
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    port.emit(const ReadyEvent(1, 'Safari'));
+    port.emit(WindowsEvent(1, [
+      const RemoteWindow(
+        id: 5, parent: 0, kind: WindowKind.normal, title: 'w', rect: Rect.fromLTWH(0, 0, 800, 600),
+        titleBar: 28, resizable: true, focused: true, texture: 42, visible: Rect.fromLTWH(0, 0, 1, 1),
+      ),
+    ]));
+    await tester.pump();
+    await tester.pump();
+    // ⌥↩ / Alt+Enter.
+    s.setComposerHotkey(const ComposerHotkey(36, 1 << 19));
+    expect(s.prefs.composerHotkey, const ComposerHotkey(36, 1 << 19));
+    await tester.pump();
+
+    Future<void> chord(LogicalKeyboardKey mod) async {
+      await tester.sendKeyDownEvent(mod);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(mod);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await chord(LogicalKeyboardKey.controlLeft);
+    expect(find.byType(ComposerPanel), findsNothing);
+    await chord(LogicalKeyboardKey.altLeft);
+    expect(find.byType(ComposerPanel), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('composer-field'))).focusNode!.hasFocus, true);
+    // From the editor: back to the picture.
+    await chord(LogicalKeyboardKey.altLeft);
+    expect(s.pictureFocused, 1);
   });
 
   testWidgets('Ctrl+Enter opens the panel and moves the caret back and forth', (tester) async {

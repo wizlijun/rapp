@@ -6,6 +6,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../embed/composer_hotkey.dart';
+
 import 'back_step.dart';
 import '../android_update.dart';
 import '../pages/access_log_section.dart';
@@ -378,10 +380,9 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
             : const SingleActivator(LogicalKeyboardKey.f11): _toggleFull,
         // A held Esc leaves one thing, not the panel and then fullscreen with the key repeat.
         const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): _esc,
-        // Ctrl+Enter, on every platform: the writing panel's caret (macOS keeps ⌃↩ from A too).
-        const SingleActivator(LogicalKeyboardKey.enter, control: true, includeRepeats: false): state.composerKey,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter, control: true, includeRepeats: false):
-            state.composerKey,
+        // 写作面板快捷键 (Ctrl+Enter unless changed in 全局设置), on every platform: the writing panel's caret
+        // (macOS's runner keeps it from A too).
+        const ComposerActivator(): state.composerKey,
         prefixOf(LogicalKeyboardKey.bracketLeft): () => state.step(-1),
         prefixOf(LogicalKeyboardKey.bracketRight): () => state.step(1),
         // ⌃⌘O: overview; a held chord toggles once.

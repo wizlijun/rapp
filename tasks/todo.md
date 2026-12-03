@@ -2857,3 +2857,14 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - [ ] 4. Mac 上忽略，连着同一个中心服务的 iPhone 上也不见了；iPhone 上「恢复」，Mac 上回来
   - [ ] 5. 手机首页资源卡「知道了」后重开 app 仍不出现
   - [ ] 6. 数据目录 `devices/<本机id>/needs-log/` 里有当天的 jsonl，打开、点按钮、忽略都有记录
+
+## 写作面板快捷键可以改（写作面板规格 W8 的 2026-12-03 补充，分支 `feat/composer-hotkey`）
+
+- [x] 「全局设置」输入法开关下面一行「写作面板快捷键」：改 / 恢复默认；存 `composer_hotkey`；窗口、编辑器（Flutter 和 macOS 原生）、画面分流（macOS、Windows/Linux）、终端都读它。
+- [ ] **Linux 分离窗口还写死 Ctrl+Enter**：`gui/linux/runner/rapp_windows.cc` 两处（编辑器里切回画面、画面上打开面板）。要从 Dart 传 `composer_hotkey`（macOS 键码 + 修饰位；文件里已有 GDK keyval → macOS 键码的表）进来比较。归 Linux session，这台 Mac 编不了 GTK。
+- [ ] Swift 单测（`KeyRoutingTests`、`ChannelTests` 新加的）这台 Mac 没有 XCTest 跑不了；同样的断言用 swiftc 单独编 `KeyRouting.swift` 跑过。有 Xcode 的机器上跑一次 `swift test --filter "KeyRoutingTests|ChannelTests"`。
+- 实机检查（macOS、Windows、Linux 各一遍）：
+  - [ ] 1. 改成 ⌥↩（Alt+Enter）：画面上按它打开写作面板，再按回到画面；Ctrl+Enter 不再打开
+  - [ ] 2. 画面有焦点时按新快捷键，远端收不到这个键
+  - [ ] 3. 终端会话里按新快捷键打开写作面板
+  - [ ] 4. 重启 app 后还是新快捷键；「恢复默认」回到 Ctrl+Enter

@@ -324,6 +324,9 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(try channelCommand("set_voice_hotkey", ["hotkey": ["kind": "hold_modifier", "key_code": 58]]),
                        .setVoiceHotkey(.holdModifier(58)))
         XCTAssertEqual(try channelCommand("set_voice_hotkey", [:]), .setVoiceHotkey(.standard))
+        XCTAssertEqual(try channelCommand("set_composer_hotkey", ["hotkey": ["key_code": 36, "modifiers": 1 << 19]]),
+                       .setComposerHotkey(ComposerHotkey(keyCode: 36, flags: .option)))
+        XCTAssertEqual(try channelCommand("set_composer_hotkey", [:]), .setComposerHotkey(.standard))
     }
 
     func testVoiceEnd() throws {

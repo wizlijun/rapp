@@ -5,11 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/composer_hotkey.dart';
 import 'package:rapp/embed/picture.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/voice_key_gate.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/side_panel.dart';
@@ -39,7 +41,7 @@ void main() {
   Future<void> mount(WidgetTester tester, TargetPlatform p) async {
     debugDefaultTargetPlatformOverride = p;
     // The 常用语 row and the record switches sit above the voice row on the desktop too: room for all.
-    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(wrap(SidePanel(state: s, devicesTab: const Text('d'))));
   }
@@ -248,5 +250,67 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(s.voiceHotkeyRecording, isFalse);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('写作面板快捷键', () {
+    Future<void> openRow(WidgetTester tester) async {
+      await mount(tester, TargetPlatform.macOS);
+      await tester.ensureVisible(find.byKey(const Key('composer-hotkey-change')));
+      await tester.pump();
+    }
+
+    voiceTest('sits with the input method switches and shows ⌃↩', (tester) async {
+      await openRow(tester);
+      expect(find.text('写作面板快捷键'), findsOneWidget);
+      expect(find.text('⌃↩'), findsOneWidget);
+      // Default already: nothing to restore.
+      expect(tester.widget<RappButton>(find.byKey(const Key('composer-hotkey-default'))).onPressed, isNull);
+    });
+
+    voiceTest('record ⌥↩, refuse ⇧↩, restore the default', (tester) async {
+      addTearDown(() => composerHotkey = ComposerHotkey.standard);
+      await openRow(tester);
+      await tester.tap(find.byKey(const Key('composer-hotkey-change')));
+      await tester.pump();
+      expect(find.text('请按下快捷键…（Esc 取消）'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.text('这个键不能用'), findsOneWidget);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pump();
+      expect(find.text('⌥↩'), findsOneWidget);
+      expect(s.prefs.composerHotkey, const ComposerHotkey(36, 1 << 19));
+      expect(composerHotkey, const ComposerHotkey(36, 1 << 19));
+      expect(port.calls.lastWhere((c) => c.$1 == 'set_composer_hotkey').$2, {
+        'hotkey': {'key_code': 36, 'modifiers': 1 << 19},
+      });
+      await tester.tap(find.byKey(const Key('composer-hotkey-default')));
+      await tester.pump();
+      expect(find.text('⌃↩'), findsOneWidget);
+      expect(composerHotkey, ComposerHotkey.standard);
+    });
+
+    voiceTest('the voice hotkey cannot be taken', (tester) async {
+      s.setVoiceHotkey(const VoiceHotkey.holdCombo(49, (1 << 18) | (1 << 19))); // ⌃⌥Space
+      await openRow(tester);
+      await tester.tap(find.byKey(const Key('composer-hotkey-change')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(find.text('和语音快捷键重了'), findsOneWidget);
+      expect(s.prefs.composerHotkey, ComposerHotkey.standard);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    });
   });
 }

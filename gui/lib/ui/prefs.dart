@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../embed/app_profile.dart' show InputPoint;
+import '../embed/composer_hotkey.dart';
 import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../embed/tidy_mode.dart';
@@ -49,6 +50,7 @@ class UiPrefs {
     this.stageButtonsSide = StageSide.right,
     this.settingsFolded = false,
     this.voiceHotkey = VoiceHotkey.standard,
+    this.composerHotkey = ComposerHotkey.standard,
     this.voiceLanguageHintShown = false,
     Map<String, String>? termOpen,
     Map<String, TidyMode>? voiceTidyMode,
@@ -139,6 +141,10 @@ class UiPrefs {
 
   /// 语音输入快捷键 (`voice_hotkey`, macOS): hold to talk. Missing or bad means long-press Right Option.
   VoiceHotkey voiceHotkey;
+
+  /// 写作面板快捷键 (`composer_hotkey`): opens the writing panel and moves the caret between it and the picture.
+  /// Missing, bad or not allowed on this platform means Ctrl+Enter.
+  ComposerHotkey composerHotkey;
 
   /// 语音语言提示已显示 (`voice_language_hint_shown`). Missing or bad means false.
   bool voiceLanguageHintShown;
@@ -236,6 +242,7 @@ class UiPrefs {
         stageButtonsSide: sb == 'left' ? StageSide.left : StageSide.right,
         settingsFolded: sf is bool ? sf : false,
         voiceHotkey: VoiceHotkey.fromJson(vh),
+        composerHotkey: ComposerHotkey.fromJson(j['composer_hotkey']),
         voiceLanguageHintShown: vl is bool ? vl : false,
         first: FirstLayer.values.firstWhere(
           (v) => v.name == fl,
@@ -294,6 +301,7 @@ class UiPrefs {
         'stage_buttons_side': stageButtonsSide.name,
         'settings_folded': settingsFolded,
         'voice_hotkey': voiceHotkey.toJson(),
+        'composer_hotkey': composerHotkey.toJson(),
         'voice_language_hint_shown': voiceLanguageHintShown,
         'voice_tidy_mode': {for (final e in voiceTidyMode.entries) e.key: e.value.json},
         'term_open': termOpen,

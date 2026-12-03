@@ -54,6 +54,8 @@ public enum ChannelCommand: Equatable {
     case pictureFocus(sid: Int64?, compose: Bool, voice: Bool)
     /// Which key starts voice input on the stage picture (gui.json's value; macOS).
     case setVoiceHotkey(VoiceHotkey)
+    /// The writing panel's shortcut, which the picture keeps from A (gui.json's value; macOS).
+    case setComposerHotkey(ComposerHotkey)
     /// Dart's voice input for `sid` ended on its own: the gate swallows until the hotkey is up (macOS).
     case voiceEnd(Int64)
     /// Re-dispatch the key events held for `sid`'s compose letter into rApp's own window.
@@ -108,7 +110,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
                               "composer_paste", "composer_attach", "composer_send", "composer_drop_block",
                               "detach", "attach", "raise_detached", "set_detached_hidden", "fetch_clip", "copy_local", "drop_copy", "reveal",
                               "pin_save", "pin_load", "set_hidden", "close_window", "select_input", "auto_english",
-                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "voice_end"]
+                              "unlock", "set_banner", "dismiss_cover", "drop_textures", "state_rules", "set_voice_hotkey", "set_composer_hotkey", "voice_end"]
     guard known.contains(method) else { throw ChannelError.unknown(method) }
     guard let map = args as? [String: Any] else { throw ChannelError.bad(method) }
     let a = Args(method: method, map: map)
@@ -121,6 +123,7 @@ public func channelCommand(_ method: String, _ args: Any?) throws -> ChannelComm
     }
     switch method {
     case "set_voice_hotkey": return .setVoiceHotkey(VoiceHotkey(json: map["hotkey"]))
+    case "set_composer_hotkey": return .setComposerHotkey(ComposerHotkey(json: map["hotkey"]))
     case "copy_local": return .copyLocal(copy: try a.block("copy"))
     case "drop_copy": return .dropCopy(copy: try a.block("copy"))
     case "pin_save":

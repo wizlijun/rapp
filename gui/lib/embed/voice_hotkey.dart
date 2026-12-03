@@ -27,8 +27,30 @@ const _keyNames = {
   29: '0', 18: '1', 19: '2', 20: '3', 21: '4', 23: '5', 22: '6', 26: '7', 28: '8', 25: '9',
   122: 'F1', 120: 'F2', 99: 'F3', 118: 'F4', 96: 'F5', 97: 'F6',
   98: 'F7', 100: 'F8', 101: 'F9', 109: 'F10', 103: 'F11', 111: 'F12',
-  123: '←', 124: '→', 126: '↑', 125: '↓', 49: 'Space', 36: '↩',
+  123: '←', 124: '→', 126: '↑', 125: '↓', 49: 'Space', 36: '↩', 76: '⌤',
+  33: '[', 30: ']', 41: ';', 39: "'", 43: ',', 47: '.', 44: '/', 42: '\\', 50: '`', 24: '=', 27: '-',
+  51: '⌫', 117: '⌦', 115: 'Home', 119: 'End', 116: 'PgUp', 121: 'PgDn',
 };
+
+/// Names Windows and Linux keyboards print where macOS draws a symbol.
+const _pcKeyNames = {36: 'Enter', 76: 'Enter', 51: 'Backspace', 117: 'Delete'};
+
+/// A key with modifiers as the platform writes it: 「⌃⌥↩」 on macOS, 「Ctrl+Alt+Enter」 on Windows and Linux.
+String comboName(int keyCode, int modifiers, {bool linux = false, bool windows = false}) {
+  final m = modifiers;
+  final key = (linux || windows ? _pcKeyNames[keyCode] : null) ?? _keyNames[keyCode] ?? '键 $keyCode';
+  if (linux || windows) {
+    return [
+      if (m & _control != 0) 'Ctrl',
+      if (m & _option != 0) 'Alt',
+      if (m & _shift != 0) 'Shift',
+      if (m & _command != 0) windows ? 'Win' : 'Super',
+      key,
+    ].join('+');
+  }
+  return '${m & _control != 0 ? '⌃' : ''}${m & _option != 0 ? '⌥' : ''}'
+      '${m & _shift != 0 ? '⇧' : ''}${m & _command != 0 ? '⌘' : ''}$key';
+}
 
 /// 「长按 右 ⌥」, 「按住 ⌃⌥Space」 or 「关」.
 String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false, bool windows = false}) {
@@ -45,20 +67,7 @@ String voiceHotkeyLabel(VoiceHotkey h, {bool linux = false, bool windows = false
     }
     return '长按 $name';
   }
-  final m = h.modifiers;
-  if (linux || windows) {
-    final keys = [
-      if (m & _control != 0) 'Ctrl',
-      if (m & _option != 0) 'Alt',
-      if (m & _shift != 0) 'Shift',
-      if (m & _command != 0) metaName,
-      _keyNames[h.keyCode] ?? '键 ${h.keyCode}',
-    ];
-    return '按住 ${keys.join('+')}';
-  }
-  final glyphs = '${m & _control != 0 ? '⌃' : ''}${m & _option != 0 ? '⌥' : ''}'
-      '${m & _shift != 0 ? '⇧' : ''}${m & _command != 0 ? '⌘' : ''}';
-  return '按住 $glyphs${_keyNames[h.keyCode] ?? '键 ${h.keyCode}'}';
+  return '按住 ${comboName(h.keyCode, h.modifiers, linux: linux, windows: windows)}';
 }
 
 sealed class RecordOutcome {

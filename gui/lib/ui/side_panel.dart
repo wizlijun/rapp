@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../embed/composer_hotkey.dart';
 import '../embed/traffic_label.dart' show formatRate;
 import '../embed/voice_hotkey.dart';
 import '../embed/voice_key_gate.dart';
@@ -272,6 +273,10 @@ class _Footer extends StatelessWidget {
             if (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android)
               toggle(const Key('rime-switch'), '实体键盘用内置输入法', state.prefs.rimeEnabled, state.setRimeEnabled,
                   note: 'Rime 雾凇拼音，候选在文字下一行'),
+            if (defaultTargetPlatform == TargetPlatform.macOS ||
+                defaultTargetPlatform == TargetPlatform.linux ||
+                defaultTargetPlatform == TargetPlatform.windows)
+              _ComposerHotkeyRow(state: state, style: small, minHeight: rowHeight),
             InkWell(
               key: const Key('phrases-settings'),
               borderRadius: BorderRadius.circular(t.r),
@@ -485,6 +490,12 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
       });
 
   void _set(VoiceHotkey h) {
+    // The writing panel's shortcut cannot also start voice input.
+    final c = widget.state.prefs.composerHotkey;
+    if (!h.isOff && !h.isModifier && h.keyCode == c.keyCode && h.modifiers == c.modifiers) {
+      setState(() => _rejected = true);
+      return;
+    }
     widget.state.setVoiceHotkey(h);
     if (_recorder != null) _stop();
   }
@@ -560,6 +571,134 @@ class _VoiceHotkeyRowState extends State<_VoiceHotkeyRow> {
       onKeyEvent: _onKey,
       onFocusChange: (has) {
         if (!has && _recorder != null && mounted) _stop();
+      },
+      child: row,
+    );
+  }
+}
+
+/// 写作面板快捷键: shows the shortcut that opens the writing panel, and records a new one from the next keys pressed.
+class _ComposerHotkeyRow extends StatefulWidget {
+  const _ComposerHotkeyRow({required this.state, required this.style, required this.minHeight});
+  final MainState state;
+  final TextStyle style;
+  final double minHeight;
+
+  @override
+  State<_ComposerHotkeyRow> createState() => _ComposerHotkeyRowState();
+}
+
+class _ComposerHotkeyRowState extends State<_ComposerHotkeyRow> {
+  bool _recording = false;
+
+  /// Why the last key was turned down, while recording.
+  String? _why;
+  final _focus = FocusNode(debugLabel: 'composer-hotkey');
+
+  bool get _mac => defaultTargetPlatform == TargetPlatform.macOS;
+
+  @override
+  void dispose() {
+    if (_recording) widget.state.voiceHotkeyRecording = false;
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _start() {
+    // The keys must reach this row, not A or the window's shortcuts (the old one would toggle the panel).
+    widget.state.voiceHotkeyRecording = true;
+    widget.state.blurPicture();
+    setState(() {
+      _recording = true;
+      _why = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _recording) _focus.requestFocus();
+    });
+  }
+
+  void _stop() => setState(() {
+        widget.state.voiceHotkeyRecording = false;
+        _recording = false;
+        _why = null;
+      });
+
+  void _set(ComposerHotkey h) {
+    widget.state.setComposerHotkey(h);
+    if (_recording) _stop();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (!_recording) return KeyEventResult.ignored;
+    if (e is! KeyDownEvent) return KeyEventResult.handled;
+    final code = macKeyCode(e.physicalKey);
+    if (code == null) return KeyEventResult.handled;
+    switch (recordComposerKey(code, macFlags(HardwareKeyboard.instance), mac: _mac)) {
+      case ComposerRecordSet(:final hotkey):
+        final v = widget.state.prefs.voiceHotkey;
+        if (!v.isOff && !v.isModifier && v.keyCode == hotkey.keyCode && v.modifiers == hotkey.modifiers) {
+          setState(() => _why = '和语音快捷键重了');
+        } else {
+          _set(hotkey);
+        }
+      case ComposerRecordRejected():
+        setState(() => _why = '这个键不能用');
+      case ComposerRecordAborted():
+        _stop();
+      case ComposerRecordPending():
+        break;
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final style = widget.style;
+    final h = widget.state.prefs.composerHotkey;
+    final name = comboName(h.keyCode, h.modifiers,
+        linux: defaultTargetPlatform == TargetPlatform.linux, windows: defaultTargetPlatform == TargetPlatform.windows);
+    Widget button(String key, String label, VoidCallback? onPressed) =>
+        RappButton.secondary(key: Key(key), label: label, onPressed: onPressed);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            child: Row(children: [
+              Text('写作面板快捷键', style: style),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _recording ? '请按下快捷键…（Esc 取消）' : name,
+                  key: const Key('composer-hotkey-value'),
+                  textAlign: TextAlign.end,
+                  style: style.copyWith(color: t.muted),
+                ),
+              ),
+            ]),
+          ),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            button('composer-hotkey-change', '改', _start),
+            button('composer-hotkey-default', '恢复默认',
+                h == ComposerHotkey.standard ? null : () => _set(ComposerHotkey.standard)),
+          ]),
+          Text('打开写作面板，光标在面板和画面之间来回切', style: style.copyWith(color: t.muted)),
+          if (_recording && _why != null) Text(_why!, key: const Key('composer-hotkey-why'), style: style.copyWith(color: t.muted)),
+        ],
+      ),
+    );
+    return Focus(
+      key: const Key('composer-hotkey'),
+      focusNode: _focus,
+      autofocus: _recording,
+      canRequestFocus: _recording,
+      skipTraversal: true,
+      onKeyEvent: _onKey,
+      onFocusChange: (has) {
+        if (!has && _recording && mounted) _stop();
       },
       child: row,
     );
