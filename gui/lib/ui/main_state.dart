@@ -249,6 +249,16 @@ const userModeLockText = '这台电脑没装系统服务，要在本机解锁';
 const preloginCardText = '未登录，只能打开桌面';
 const elevatedBlockedHint = '这个窗口以管理员身份运行，这台电脑没装系统服务，不能远程操作';
 const sasBlockedHint = '这台电脑现在收不到 Ctrl+Alt+Del';
+
+/// A Mac whose screen another macOS account has (multi-account §4.3): the stage's words, and the card's shorter ones.
+const otherUserViewOnlyText = '别的用户正在用这台电脑的屏幕，现在只能看';
+const otherUserCardText = '别的用户在用屏幕，只能看';
+
+/// The `inputBlocked` reason a Mac host sends for it, every second while it lasts (reserved, as `elevated`).
+const otherUserBy = 'other user';
+
+/// How long view only outlasts the host's last `other user`.
+const otherUserQuiet = Duration(seconds: 3);
 const ctrlAltDelKeyCode = 0x75;
 const ctrlAltDelModifiers = 0x40000 | 0x80000;
 
@@ -2991,6 +3001,7 @@ class MainState extends ChangeNotifier {
       inferred: inferredPs != null && !isTermApp(r.app),
       fg: termFg(r.id, r.app),
       label: labelFor(r.id, r.app),
+      viewOnly: r.phase == Phase.live && rs?.viewOnly == true,
     );
   }
 
@@ -3236,7 +3247,7 @@ class MainState extends ChangeNotifier {
       if (moving != null && _reroutes.containsKey(moving) && e is! ClosedEvent && e is! DisconnectedEvent) {
         // The old session of a move is still on the stage: its windows keep up until the swap.
         if (e is InputBlockedEvent) {
-          _inputFeedback(moving, e.by);
+          e.by == otherUserBy ? _otherUser(rs) : _inputFeedback(moving, e.by);
           return;
         }
         _applyPortEvent(rs, e);
@@ -3282,7 +3293,7 @@ class MainState extends ChangeNotifier {
       return;
     }
     if (e is InputBlockedEvent) {
-      _inputFeedback(r, e.by);
+      e.by == otherUserBy ? _otherUser(rs) : _inputFeedback(r, e.by);
       return;
     }
     if (e is HostNoticeActionEvent) {
@@ -3659,8 +3670,43 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// [sid] is what a frozen record keeps on the stage: its writing panel sends nothing (offline-freeze).
-  bool sendBlocked(Object sid) => _records.values.any((r) => r.frozen && (r.lastSid ?? r.sid) == sid);
+  /// [sid] is what a frozen record keeps on the stage: its writing panel sends nothing (offline-freeze). Nor while
+  /// another macOS account has A's screen (view only, multi-account §4.3).
+  bool sendBlocked(Object sid) =>
+      remote[sid]?.viewOnly == true || _records.values.any((r) => r.frozen && (r.lastSid ?? r.sid) == sid);
+
+  /// What ends view only [otherUserQuiet] after the host's last `other user`, by sid.
+  final _otherUserTimers = <Object, Timer>{};
+
+  /// A's host says another macOS account has its screen: view only until it stops saying so for [otherUserQuiet].
+  void _otherUser(RemoteSession rs) {
+    final sid = rs.sid;
+    final was = rs.viewOnly;
+    rs.setOtherUser(_now());
+    _otherUserTimers.remove(sid)?.cancel();
+    _otherUserTimers[sid] = Timer(otherUserQuiet, () {
+      _otherUserTimers.remove(sid);
+      if (_disposed || !identical(remote[sid], rs)) return;
+      rs.setOtherUser(null);
+      _viewOnlyChanged(rs);
+    });
+    if (!was) _viewOnlyChanged(rs);
+  }
+
+  /// The stage, the card and a detached window's banner follow [rs]'s view only.
+  void _viewOnlyChanged(RemoteSession rs) {
+    portOf(rs.sid)?.setBanner(rs.sid, rs.viewOnly ? otherUserViewOnlyText : _lockBannerOf(rs.sid));
+    _remap();
+    notifyListeners();
+  }
+
+  /// A detached window's banner without view only: a desktop screen of a locked desktop says so.
+  String _lockBannerOf(Object sid) {
+    final r = _recordOfSid(sid);
+    if (r == null || !isDesktopScreen(r.app)) return '';
+    final main = _records['${r.id}/desktop:'];
+    return remote[main?.sid]?.screenLocked == true ? childLockText : '';
+  }
 
   String _sourceOf(SessionRecord r) => '${r.appName} @ ${deviceName(r.id)}';
 
@@ -5641,7 +5687,9 @@ class MainState extends ChangeNotifier {
   LockBanner? get lockBanner {
     final r = currentRecord;
     // Terminals never report lock state, so every session that gets here can take the password.
-    if (r == null || r.phase != Phase.live || r.ending || remote[r.sid]?.screenLocked != true) return null;
+    if (r == null || r.phase != Phase.live || r.ending) return null;
+    if (remote[r.sid]?.viewOnly == true) return const LockBanner(otherUserViewOnlyText, '');
+    if (remote[r.sid]?.screenLocked != true) return null;
     if (windowsUserMode(r.id)) return const LockBanner(userModeLockText, '');
     return const LockBanner(desktopLockText, '输入系统密码');
   }
@@ -7735,6 +7783,10 @@ class MainState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final t in _otherUserTimers.values) {
+      t.cancel();
+    }
+    _otherUserTimers.clear();
     _loadStale?.cancel();
     for (final t in _tidies.values) {
       t.dispose();
@@ -7824,8 +7876,10 @@ class _Waiting {
 const blockedHintFor = Duration(seconds: 1);
 
 /// 「远端正在被 X 操作」 (same words as the host's notice); an unnamed device is 「另一台设备」.
-/// On Windows hosts, `elevated` (spec §6.6) and `sas` (spec §7.5) are reserved sentinels.
+/// On Windows hosts, `elevated` (spec §6.6) and `sas` (spec §7.5) are reserved sentinels; on a Mac, [otherUserBy]
+/// (multi-account §4.3), which MainState shows as view only rather than this short hint.
 String inputBlockedHint(String by) {
+  if (by == otherUserBy) return otherUserViewOnlyText;
   if (by == 'elevated') return elevatedBlockedHint;
   if (by == 'sas') return sasBlockedHint;
   return by.isEmpty ? '远端正在被另一台设备操作' : '远端正在被 $by 操作';
