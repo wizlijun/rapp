@@ -478,7 +478,7 @@ void main() {
     expect(t.sent.where((m) => m['cmd'] == 'open'), isEmpty);
   });
 
-  testWidgets('常用 · 终端 first says 打开 and reopens the running terminals, then says 新建', (tester) async {
+  testWidgets('常用 · 终端 says 新建 and makes a new terminal even while some run; they are listed under it', (tester) async {
     final term = FakeTermSessionPort();
     await boot(tester, termPort: term);
     s.prefs.termOpen['m1'] = 'text';
@@ -489,10 +489,23 @@ void main() {
           TermRow('term:pty:c', 'c', 'zsh', null, 1, 0, 5, true, false),
         ],
         hosts: [TermHost(null, launchers: const ['Terminal'])]);
+    final inner = t.onSend!;
+    t.onSend = (m) {
+      if (m['cmd'] == 'open_term') {
+        t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:n'});
+      } else if (m['cmd'] == 'terms') {
+        t.emit({'event': 'terms', 'req': m['req'], 'id': m['id'], 'terms': [], 'hosts': [{'host': null, 'launchers': ['Terminal']}]});
+      } else {
+        inner(m);
+      }
+    };
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
     const key = Key('ov-default-m1/terms:');
-    expect(find.descendant(of: find.byKey(key), matching: find.text('打开')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(key), matching: find.text('新建')), findsOneWidget);
+    // The running ones are right there, one card each.
+    expect(find.byKey(const Key('block-m1/term:pty:a')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:b')), findsOneWidget);
     await tester.tap(find.byKey(key));
     await tester.runAsync(() async {
       for (var j = 0; j < 8; j++) {
@@ -500,22 +513,21 @@ void main() {
       }
     });
     await tester.pump();
-    expect(s.entries.map((e) => e.app).toSet(), {'term:pty:a', 'term:pty:b'});
-    expect(s.currentKey, 'm1/term:pty:b');
-    expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
-    if (!s.overview) s.toggleOverview();
-    await tester.pump();
-    expect(find.descendant(of: find.byKey(key), matching: find.text('新建')), findsOneWidget);
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(1));
+    expect(s.entries.map((e) => e.app), isNot(contains('term:pty:a')));
+    expect(s.entries.map((e) => e.app), isNot(contains('term:pty:b')));
   });
 
-  testWidgets('常用 · 终端 tapped before the terminal list arrives waits for it, not the pixel Terminal', (tester) async {
+  testWidgets('常用 · 终端 tapped before the terminal list arrives waits for it, then makes a new one, not the pixel Terminal', (tester) async {
     final term = FakeTermSessionPort();
     await boot(tester, termPort: term);
     s.prefs.termOpen['m1'] = 'text';
     s.hub!.termLists.remove('m1');
     final inner = t.onSend!;
     t.onSend = (m) {
-      if (m['cmd'] == 'terms') {
+      if (m['cmd'] == 'open_term') {
+        t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:n'});
+      } else if (m['cmd'] == 'terms') {
         t.emit({
           'event': 'terms', 'req': m['req'], 'id': m['id'],
           'terms': [
@@ -536,7 +548,9 @@ void main() {
       }
     });
     await tester.pump();
-    expect(s.entries.map((e) => e.app), ['term:pty:a']);
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(1));
+    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['term:pty:n'],
+        reason: 'the new one only: not the pixel Terminal, not the running one');
   });
 
   testWidgets('常用 · 终端 says 新建 when every running terminal is already open', (tester) async {
@@ -711,6 +725,208 @@ void main() {
           {'app': 'com.x.Safari', 'name': 'Safari'},
         ],
       };
+
+  // ---- what is open on each device, listed on its column (session overhaul step 2) ----
+  TermList liveTerms(int n, {String id = 'm1', Set<int> dead = const {}}) => TermList(id,
+      terms: [for (var i = 1; i <= n; i++) TermRow('term:pty:t$i', 't$i', 'zsh', null, 1, 0, i, dead.contains(i), false)],
+      hosts: [TermHost(null, launchers: const ['Terminal'])]);
+
+  List<String?> counts(WidgetTester tester) =>
+      [for (final k in ['count-waiting', 'count-busy', 'count-devices']) valueOf(tester, k).data];
+
+  testWidgets('a device\'s running text terminals are listed as dashed cards; a tap opens one; ended ones are not',
+      (tester) async {
+    final term = FakeTermSessionPort();
+    await boot(tester, apps: ['m1/term:pty:t1'], termPort: term);
+    s.prefs.termOpen['m1'] = 'text';
+    s.hub!.termLists['m1'] = TermList('m1', hosts: [TermHost(null, launchers: const ['Terminal'])]);
+    await show(tester);
+    final before = counts(tester);
+    s.hub!.termLists['m1'] = liveTerms(3, dead: {3});
+    s.notifyListeners();
+    await tester.pump();
+    // t1 is open here: listed once, as itself.
+    expect(find.byKey(const Key('block-m1/term:pty:t1')), findsOneWidget);
+    final t2 = find.byKey(const Key('block-m1/term:pty:t2'));
+    expect(t2, findsOneWidget);
+    expect(find.descendant(of: t2, matching: find.text('打开')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:t3')), findsNothing, reason: 'ended');
+    // Under the pinned 终端 card.
+    expect(tester.getTopLeft(find.byKey(const Key('ov-default-m1/terms:'))).dy, lessThan(tester.getTopLeft(t2).dy));
+    // The counts row counts sessions, not these.
+    expect(counts(tester), before);
+    // The counts row's filter keeps only what it counts.
+    s.toggleWallFilter(WallFilter.busy);
+    await tester.pump();
+    expect(t2, findsNothing);
+    s.clearWallFilter();
+    await tester.pump();
+    await tester.tap(t2);
+    await tester.runAsync(() async {
+      for (var j = 0; j < 8; j++) {
+        await flush();
+      }
+    });
+    await tester.pump();
+    expect(s.entries.map((e) => e.app), contains('term:pty:t2'));
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
+  });
+
+  testWidgets('a session open on another app stands on its device\'s column, dashed: 在 X 上开着', (tester) async {
+    final sync = FakeStateSync(tmp.path)
+      ..status = StateStatus.connected
+      ..desks = [
+        {
+          'fp': 'appB',
+          'device': 'Mac',
+          'at': 200,
+          'sessions': [
+            {'id': 'm1', 'app': 'com.x', 'name': 'X'},
+          ],
+        },
+      ];
+    await boot(tester, stateSync: sync);
+    await show(tester);
+    final card = inside('column-m1', find.byKey(const Key('block-m1/com.x')));
+    expect(card, findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('mini · 在 Mac 上开着')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.text('打开')), findsOneWidget);
+    expect(t.sent.where((m) => m['cmd'] == 'open'), isEmpty);
+    await tester.tap(card);
+    await settle(tester);
+    final open = t.sent.where((m) => m['cmd'] == 'open').single;
+    expect((open['id'], open['app']), ('m1', 'com.x'));
+  });
+
+  testWidgets('打开应用 → 终端 does what the 终端 card does: 新建 while some run, 恢复 opens the list', (tester) async {
+    await boot(tester);
+    s.prefs.termOpen['m1'] = 'text';
+    var restore = false;
+    Map<String, Object?> termsOf(Object? req) => {
+          'event': 'terms',
+          'req': ?req,
+          'id': 'm1',
+          'terms': [
+            if (!restore) {'id': 'term:pty:t1', 'name': 't1', 'command': 'zsh', 'activity': 1, 'dead': false},
+          ],
+          'hosts': [
+            {
+              'host': null,
+              'launchers': ['Terminal'],
+              'saved': [
+                if (restore) {'key': 'a', 'name': 'rapp', 'prog': 'claude', 'saved': 1, 'boot': true},
+              ],
+            },
+          ],
+        };
+    final inner = t.onSend!;
+    t.onSend = (m) {
+      if (m['cmd'] == 'open_term') {
+        t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:n'});
+      } else if (m['cmd'] == 'terms') {
+        t.emit(termsOf(m['req']));
+      } else {
+        inner(m);
+      }
+    };
+    await tester.runAsync(() async {
+      t.emit(termsOf(null));
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    await show(tester);
+    expect(find.byKey(const Key('block-m1/term:pty:t1')), findsOneWidget);
+    await openMenu(tester);
+    await tester.tap(find.byKey(const Key('open-apps-row-terms:')));
+    await settle(tester);
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(1));
+    expect(s.entries.map((e) => e.app), isNot(contains('term:pty:t1')));
+    // Nothing running, some saved before the device started: the restore list, as from the card.
+    restore = true;
+    await tester.runAsync(() async {
+      t.emit(termsOf(null));
+      for (var i = 0; i < 4; i++) {
+        await flush();
+      }
+    });
+    if (!s.overview) s.toggleOverview();
+    await tester.pump();
+    await openMenu(tester);
+    await tester.tap(find.byKey(const Key('open-apps-row-terms:')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('恢复上次的终端'), findsOneWidget);
+    expect(t.sent.where((m) => m['cmd'] == 'open_term'), hasLength(1));
+  });
+
+  testWidgets('more than 6 open things: 6, then 还有 N 个 unfolds the rest and 收起 folds them; it stays open',
+      (tester) async {
+    await boot(tester);
+    s.prefs.termOpen['m1'] = 'text';
+    s.hub!.termLists['m1'] = liveTerms(8);
+    await show(tester);
+    int shown() => inside(
+            'column-m1',
+            find.byWidgetPredicate(
+                (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('block-m1/term:')))
+        .evaluate()
+        .length;
+    expect(shown(), 6);
+    // The most recently active first.
+    expect(find.byKey(const Key('block-m1/term:pty:t8')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:t1')), findsNothing);
+    final more = find.byKey(const Key('column-m1-more'));
+    expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pump();
+    expect(shown(), 8);
+    expect(find.descendant(of: more, matching: find.text('收起')), findsOneWidget);
+    expect(s.columnMoreOpen('m1'), isTrue);
+    s.notifyListeners();
+    await tester.pump();
+    expect(shown(), 8, reason: 'it stays open');
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pump();
+    expect(shown(), 6);
+    expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
+  });
+
+  testWidgets('in a project: a device shows for a running terminal of the project; the rest fold into 其他 N',
+      (tester) async {
+    await boot(tester);
+    s.prefs.termOpen['m1'] = 'text';
+    s.hub!.termLists['m1'] = liveTerms(3);
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'term:pty:t1', 't1'));
+    s.switchProject(a.id);
+    await show(tester);
+    expect(find.byKey(const Key('column-m1')), findsOneWidget, reason: 't1 is in 甲, though not open here');
+    final t1 = find.byKey(const Key('block-m1/term:pty:t1'));
+    expect(t1, findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:t2')), findsNothing);
+    final other = find.byKey(const Key('column-m1-other'));
+    expect(find.descendant(of: other, matching: find.text('其他 2')), findsOneWidget);
+    expect(tester.getTopLeft(other).dy, greaterThan(tester.getTopLeft(t1).dy));
+    // The project counts its sessions, as before: none is open.
+    expect(inside('count-project', find.text('0 个会话')), findsOneWidget);
+    await tester.ensureVisible(other);
+    await tester.tap(other);
+    await tester.pump();
+    expect(find.byKey(const Key('block-m1/term:pty:t2')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:t3')), findsOneWidget);
+    // Another scope and back: folded again.
+    s.switchFreeZone();
+    s.switchProject(a.id);
+    await tester.pump();
+    expect(find.byKey(const Key('block-m1/term:pty:t2')), findsNothing);
+    // Out of the project, nothing is folded away.
+    s.leaveProject();
+    await tester.pump();
+    expect(find.byKey(const Key('column-m1-other')), findsNothing);
+    expect(find.byKey(const Key('block-m1/term:pty:t2')), findsOneWidget);
+  });
 
   testWidgets('every device column starts with 终端, then 桌面; neither repeats under 常用', (tester) async {
     twoApps();
@@ -1180,7 +1396,7 @@ void main() {
     expect(opens.single['shell'], '/bin/zsh');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('Linux desktop-only host: 常用 · 终端 awaits missing terms list even with saved pixels mode and restores',
+  testWidgets('Linux desktop-only host: 常用 · 终端 awaits missing terms list even with saved pixels mode, then makes a new one',
       (tester) async {
     capsOf = {
       'm1': {'graphical': true, 'desktop': true, 'applications': false, 'terminal': true, 'ports': true},
@@ -1191,7 +1407,9 @@ void main() {
     s.hub!.termLists.remove('m1');
     final inner = t.onSend!;
     t.onSend = (m) {
-      if (m['cmd'] == 'terms') {
+      if (m['cmd'] == 'open_term') {
+        t.emit({'event': 'term_created', 'req': m['req'], 'id': m['id'], 'term': 'term:pty:n'});
+      } else if (m['cmd'] == 'terms') {
         t.emit({
           'event': 'terms',
           'req': m['req'],
@@ -1222,12 +1440,16 @@ void main() {
       }
     });
     await tester.pump();
-    expect(s.entries.map((e) => e.app).toSet(), {'term:pty:a', 'term:pty:b'});
-    expect(s.currentKey, 'm1/term:pty:b');
-    expect(t.sent.where((m) => m['cmd'] == 'open_term'), isEmpty);
+    final opens = t.sent.where((m) => m['cmd'] == 'open_term').toList();
+    expect(opens, hasLength(1));
+    expect((opens.single['app'], opens.single['shell']), ('foot', '/bin/bash'));
+    expect(s.entries.map((e) => e.app), isNot(contains('term:pty:a')));
     if (!s.overview) s.toggleOverview();
     await tester.pump();
     expect(find.descendant(of: find.byKey(fav), matching: find.text('新建')), findsOneWidget);
+    // The running ones are listed under it.
+    expect(find.byKey(const Key('block-m1/term:pty:a')), findsOneWidget);
+    expect(find.byKey(const Key('block-m1/term:pty:b')), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('Linux: terminal block shows fg program title with CLI subtitle and 新建 runs one at a time',
@@ -2529,6 +2751,37 @@ void main() {
       await tester.tap(row);
       await tester.pump();
       expect(m.fronted, ['term:pty:win1']);
+    });
+
+    testWidgets('本机: more than 6 terminals fold into 还有 N 个; in a project the others fold into 其他 N', (tester) async {
+      await boot(tester);
+      final m = _Mon(localId: 'L1');
+      await showPc(tester, m);
+      m.set(const []);
+      m.setTerms(terms([for (var i = 1; i <= 8; i++) ('term:pty:l$i', null)]));
+      await tester.pump();
+      Finder row(int i) => find.byKey(Key('local-term-term:pty:l$i'));
+      int shown() => [for (var i = 1; i <= 8; i++) if (row(i).evaluate().isNotEmpty) i].length;
+      expect(shown(), 6);
+      final more = find.byKey(const Key('column-local-more'));
+      expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pump();
+      expect(shown(), 8);
+      // A project holding l1 only.
+      final a = s.createProject('甲')!;
+      s.addMember(a.id, const AppRef('L1', 'term:pty:l1', 'l1'));
+      s.switchProject(a.id);
+      await tester.pump();
+      expect(row(1), findsOneWidget);
+      expect(row(2), findsNothing);
+      final other = find.byKey(const Key('column-local-other'));
+      expect(find.descendant(of: other, matching: find.text('其他 7')), findsOneWidget);
+      await tester.ensureVisible(other);
+      await tester.tap(other);
+      await tester.pump();
+      expect(shown(), 8);
     });
 
     testWidgets('本机 with its 终端 card does not also say 没有打开的 app', (tester) async {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'tokens.dart';
+import 'fold_more.dart';
 
 /// The 「其他 N」 row at the bottom of a scoped list: what the scope hides, folded to one quiet line.
 /// A tap unfolds it in place (dimmed one step), another folds it. A dot in front says something
@@ -43,45 +43,17 @@ class _OtherFoldState extends State<OtherFold> {
   @override
   Widget build(BuildContext context) {
     if (widget.count == 0) return const SizedBox.shrink();
-    final tk = Theme.of(context).extension<RappTokens>()!;
-    final touch = touchPlatform(Theme.of(context).platform);
-    final row = InkWell(
-      key: Key(widget.foldKey),
-      onTap: () {
+    return FoldMore(
+      foldKey: widget.foldKey,
+      label: widget.label ?? '其他 ${widget.count}',
+      open: _open,
+      waiting: widget.waiting,
+      dim: true,
+      onToggle: () {
         setState(() => _open = !_open);
         widget.onToggle?.call(_open);
       },
-      child: SizedBox(
-        height: touch ? 44 : 36,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (widget.waiting)
-                Container(
-                  key: Key('${widget.foldKey}-dot'),
-                  width: 6,
-                  height: 6,
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: BoxDecoration(color: tk.accent, shape: BoxShape.circle),
-                ),
-              Text(
-                widget.label ?? '其他 ${widget.count}',
-                style: TextStyle(fontSize: tk.textSize - 1, color: tk.muted),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        row,
-        if (_open) Opacity(opacity: 0.6, child: Column(mainAxisSize: MainAxisSize.min, children: widget.children)),
-      ],
+      children: widget.children,
     );
   }
 }

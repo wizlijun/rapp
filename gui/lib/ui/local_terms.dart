@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../hub_client.dart' show TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
+import 'fold_more.dart';
 import 'main_state.dart' show MainState;
 import 'session_block.dart' show SessionCard;
 import 'term_status.dart' show programWord;
@@ -12,8 +13,38 @@ import 'tokens.dart';
 import 'working_line.dart' show Strain, workingLineFor;
 
 class LocalTerms extends StatelessWidget {
-  const LocalTerms({super.key, required this.rows, required this.onNew, required this.onFront, this.strain = Strain.push, this.now});
+  const LocalTerms({
+    super.key,
+    required this.rows,
+    required this.onNew,
+    required this.onFront,
+    this.strain = Strain.push,
+    this.now,
+    this.others = const [],
+    this.foldKey = 'local-terms',
+    this.moreOpen = false,
+    this.onMore,
+    this.otherOpen = false,
+    this.onOther,
+  });
   final List<TermRow> rows;
+
+  /// In a project or the free zone, the terminals outside it: folded into 「其他 N」 under the rows.
+  final List<TermRow> others;
+
+  /// The fold rows' keys: `<foldKey>-more` (「还有 N 个」 past [shown]) and `<foldKey>-other` (「其他 N」).
+  final String foldKey;
+
+  /// Whether 「还有 N 个」 is open, and what a tap on it asks for.
+  final bool moreOpen;
+  final ValueChanged<bool>? onMore;
+
+  /// Whether 「其他 N」 is open, and what a tap on it asks for.
+  final bool otherOpen;
+  final ValueChanged<bool>? onOther;
+
+  /// How many rows show before 「还有 N 个」, as on every column.
+  static const shown = MainState.wallShown;
 
   /// How hard this machine is pushed, for a working row's line.
   final Strain strain;
@@ -40,11 +71,39 @@ class LocalTerms extends StatelessWidget {
           RappButton.secondary(key: const Key('local-terms-new'), label: '新建', size: 32, onPressed: onNew),
         ]),
       ),
-      if (rows.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
-      for (final (i, r) in rows.indexed) ...[
+      if (rows.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
+      for (final (i, r) in rows.take(shown).indexed) ...[
         if (i > 0) const SizedBox(height: 8),
         _row(r, muted),
       ],
+      if (rows.length > shown)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: FoldMore(
+            foldKey: '$foldKey-more',
+            label: '还有 ${rows.length - shown} 个',
+            closeLabel: '收起',
+            open: moreOpen,
+            onToggle: () => onMore?.call(!moreOpen),
+            children: [
+              for (final r in rows.skip(shown)) ...[const SizedBox(height: 8), _row(r, muted)],
+            ],
+          ),
+        ),
+      if (others.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: FoldMore(
+            foldKey: '$foldKey-other',
+            label: '其他 ${others.length}',
+            open: otherOpen,
+            onToggle: () => onOther?.call(!otherOpen),
+            dim: true,
+            children: [
+              for (final r in others) ...[const SizedBox(height: 8), _row(r, muted)],
+            ],
+          ),
+        ),
     ]);
   }
 

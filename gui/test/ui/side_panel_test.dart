@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:rapp/paths.dart';
@@ -892,10 +893,11 @@ void main() {
       final fav = find.byKey(const Key('favorite-111/terms:'));
       expect(fav, findsOneWidget);
       expect(find.descendant(of: fav, matching: find.text('mini')), findsOneWidget);
-      expect(find.descendant(of: fav, matching: find.text('打开')), findsOneWidget);
+      // The 终端 tile always makes a new one; a running terminal opens from its own card (the overview's).
+      expect(find.descendant(of: fav, matching: find.text('新建')), findsOneWidget);
 
-      await tester.tap(fav);
       await tester.runAsync(() async {
+        unawaited(ls.openOrSwitch('111', 'term:pty:a', 'zsh'));
         for (var i = 0; i < 6; i++) {
           await flush();
         }
