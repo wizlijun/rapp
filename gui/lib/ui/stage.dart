@@ -111,7 +111,8 @@ class Stage extends StatelessWidget {
 /// What stands over the stage's body, after it in a [Stack]: the composer layer, the offline bar, the lock banner
 /// and the host notice. The Pad's [Stage] and the phone's session view both lay these (one implementation).
 /// [term] is a live or frozen terminal on show; [picture] a picture (live or frozen); [full] a body that fills the
-/// stage (a terminal, the disconnected stage).
+/// stage (a terminal, the disconnected stage). [quick] false: no 快捷区 in the composer layer (the phone, 8a);
+/// [bannerTop]: the offline bar, lock banner and host notice stand this far down (under the phone's floating 返回, 7c).
 List<Widget> stageOverlays(
   BuildContext context, {
   required MainState state,
@@ -123,12 +124,15 @@ List<Widget> stageOverlays(
   required double keyboard,
   ComposerEditor Function()? editor,
   Widget Function(BuildContext context, VoiceHold? hold, double bottom)? phoneStack,
+  bool quick = true,
+  double bannerTop = 0,
 }) {
   if (term && rs != null) {
     final bar = rec != null && rec.frozen ? offlineBarFor(state, rec) : null;
     return [
-      if (bar != null) Positioned(top: 0, left: 0, right: 0, child: bar),
-      ...composerLayer(state: state, session: rs, port: state.portOf(rs.sid)!, keyboard: keyboard, editor: editor, phoneStack: phoneStack),
+      if (bar != null) Positioned(top: bannerTop, left: 0, right: 0, child: bar),
+      ...composerLayer(
+          state: state, session: rs, port: state.portOf(rs.sid)!, keyboard: keyboard, editor: editor, phoneStack: phoneStack, quick: quick),
     ];
   }
   final port = state.port;
@@ -137,10 +141,12 @@ List<Widget> stageOverlays(
   final offline = rec != null && rec.frozen && picture ? offlineBarFor(state, rec) : null;
   final layer = !full && (picture || (rs != null && rs.detached)) && rs != null && port != null;
   return [
-    if (layer) ...composerLayer(state: state, session: rs, port: port, keyboard: keyboard, editor: editor, phoneStack: phoneStack),
+    if (layer)
+      ...composerLayer(
+          state: state, session: rs, port: port, keyboard: keyboard, editor: editor, phoneStack: phoneStack, quick: quick),
     if (offline != null || banner != null || notice != null)
       Positioned(
-        top: 0, left: 0, right: 0,
+        top: bannerTop, left: 0, right: 0,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

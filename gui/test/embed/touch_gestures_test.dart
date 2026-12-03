@@ -658,4 +658,66 @@ void main() {
       expect(f.calls, isEmpty);
     });
   });
+
+  // 7b: the phone's picture toggles 铺满 / 整张 on a double tap; the first tap still went to A as a tap.
+  group('double tap', () {
+    testWidgets('a quick second tap near the first is a double tap, not a press', (tester) async {
+      final f = _Fingers(z: 2);
+      final taps = <Offset>[];
+      f.g.onDoubleTap = taps.add;
+      f.down(1, const Offset(100, 100));
+      await _wait(tester, f, 40);
+      f.up(1);
+      await _wait(tester, f, 120);
+      f.down(2, const Offset(110, 104));
+      await _wait(tester, f, 40);
+      f.up(2);
+      await _wait(tester, f, 600);
+      expect(f.calls, ['press 100.0,100.0', 'release 100.0,100.0']);
+      expect(taps, [const Offset(110, 104)]);
+    });
+
+    testWidgets('too late or too far: two taps', (tester) async {
+      final f = _Fingers();
+      final taps = <Offset>[];
+      f.g.onDoubleTap = taps.add;
+      f.down(1, const Offset(100, 100));
+      f.up(1);
+      await _wait(tester, f, 301);
+      f.down(2, const Offset(100, 100));
+      f.up(2);
+      await _wait(tester, f, 50);
+      f.down(3, const Offset(200, 100));
+      f.up(3);
+      await _wait(tester, f, 300);
+      expect(taps, isEmpty);
+      expect(f.calls.where((c) => c.startsWith('press')), hasLength(3));
+    });
+
+    testWidgets('without onDoubleTap a double tap is two taps', (tester) async {
+      final f = _Fingers();
+      f.down(1, const Offset(100, 100));
+      f.up(1);
+      await _wait(tester, f, 50);
+      f.down(2, const Offset(100, 100));
+      f.up(2);
+      await _wait(tester, f, 300);
+      expect(f.calls.where((c) => c.startsWith('press')), hasLength(2));
+    });
+
+    testWidgets('a second finger that moves pans when zoomed', (tester) async {
+      final f = _Fingers(z: 2);
+      final taps = <Offset>[];
+      f.g.onDoubleTap = taps.add;
+      f.down(1, const Offset(100, 100));
+      f.up(1);
+      await _wait(tester, f, 50);
+      f.down(2, const Offset(100, 100));
+      f.moveBy(2, const Offset(30, 0));
+      f.up(2);
+      await _wait(tester, f, 300);
+      expect(taps, isEmpty);
+      expect(f.calls.sublist(2), ['pan 30.0,0.0', 'settled']);
+    });
+  });
 }

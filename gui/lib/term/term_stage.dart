@@ -86,6 +86,8 @@ class TermStage extends StatefulWidget {
     this.fit,
     this.asleep = false,
     this.onWake,
+    this.widthFit = false,
+    this.cover = 0,
   });
 
   final MainState state;
@@ -106,6 +108,14 @@ class TermStage extends StatefulWidget {
   /// hover go through as usual (D16).
   final bool asleep;
   final VoidCallback? onWake;
+
+  /// The phone (7d): with [fit] false, the grid is drawn at the font that fills the stage's width (taller than the
+  /// stage is fine), and slid up so the cursor row stays above what covers the bottom. A is never asked to resize.
+  final bool widthFit;
+
+  /// The phone (8d): how far up from the stage's bottom its own controls cover (the reply stack, the text area); the
+  /// cursor row is kept above it as it is kept above the soft keyboard.
+  final double cover;
 
   @override
   State<TermStage> createState() => _TermStageState();
@@ -1199,8 +1209,12 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       final gridW = shown ? m.cols * cw : 0.0, gridH = shown ? m.rows * ch : 0.0;
       // The pane keeps the device's rows and columns; it is laid out at the font size that fits it to the
       // stage, up as well as down, and drawn at that size rather than stretched.
-      final k = gridScale(w: w, h: h, gridW: gridW, gridH: gridH, up: !_wantFit);
-      _drawn = shown ? _metricsAt(math.max(4.0, _metrics.style.fontSize! * k), m.cols, m.rows, w, h) : _metrics;
+      // The phone's raw view (7d): fill the width, however tall the grid gets.
+      final wide = widget.widthFit && !_wantFit;
+      final k = wide && gridW > 0 ? w / gridW : gridScale(w: w, h: h, gridW: gridW, gridH: gridH, up: !_wantFit);
+      _drawn = shown
+          ? _metricsAt(math.max(4.0, _metrics.style.fontSize! * k), m.cols, m.rows, w, wide ? double.infinity : h)
+          : _metrics;
       // The zoom (B's alone, never in the view asked for): the grid drawn at a bigger font, panned and clipped.
       _stage = Size(w, h);
       _fit = shown ? Rect.fromLTWH(0, 0, m.cols * _drawn.cellW, m.rows * _drawn.cellH) : Rect.zero;
@@ -1209,8 +1223,10 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       // Unzoomed the grid fills the stage, so the soft keyboard covers its last rows: slide it up until the cursor
       // row is above the keyboard (the zoomed view pans there by itself). Not counting the history offset: the
       // shift stays within what the grid has below the keyboard, so scrolled-back rows never push it off.
-      if (shown && widget.keyboard > 0 && zoom?.zoomed != true && m.cy >= 0 && m.cy < m.rows) {
-        final under = (m.cy + 1) * _drawn.cellH - (h - widget.keyboard);
+      // The phone's own controls cover the bottom too (8d), keyboard or not.
+      final covered = math.max(widget.keyboard, widget.cover);
+      if (shown && covered > 0 && zoom?.zoomed != true && m.cy >= 0 && m.cy < m.rows) {
+        final under = (m.cy + 1) * _drawn.cellH - (h - covered);
         if (under > 0) _zfit = _zfit.shift(Offset(0, -math.min(under, _fit.height)));
       }
       final z = shown ? zoom?.z ?? 1.0 : 1.0;

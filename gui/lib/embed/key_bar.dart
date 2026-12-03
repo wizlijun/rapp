@@ -196,6 +196,18 @@ void foldKeyBar(MainState state, RemoteSession session) {
   state.setQuickHidden(term: termKind(state, session), hidden: true);
 }
 
+/// Sends [key] once to [session] with the modifier [flags]: a terminal its wire name (then [RemoteSession.termSent]),
+/// an app its macOS key code. The latch is the caller's business. The key bar and the phone's 「⋯」 (Esc, ⌃C) share it.
+void sendBarKey(MainState state, RemoteSession session, SessionPort port, BarKey key, {int flags = 0}) {
+  if (_isTerm(state, session)) {
+    if (port is! TermSessionPort) return;
+    port.sendKeys(session.sid, [termWire(key.wire!, flags)]);
+    session.termSent?.call();
+  } else {
+    port.key(session.sid, key.code!, key.mods | flags);
+  }
+}
+
 class KeyBar extends StatefulWidget {
   const KeyBar(
       {super.key,
@@ -284,13 +296,9 @@ class _KeyBarState extends State<KeyBar> {
       if (on == 0 && (key.wire == 'PageUp' || key.wire == 'PageDown')) {
         if (widget.session.termPage?.call(key.wire == 'PageUp') ?? false) return 0;
       }
-      final port = widget.port;
-      if (port is! TermSessionPort) return on;
-      port.sendKeys(_sid, [termWire(key.wire!, on)]);
-      widget.session.termSent?.call();
-    } else {
-      widget.port.key(_sid, key.code!, key.mods | on);
+      if (widget.port is! TermSessionPort) return on;
     }
+    sendBarKey(widget.state, widget.session, widget.port, key, flags: on);
     if (flags == null) latch.used();
     return on;
   }
