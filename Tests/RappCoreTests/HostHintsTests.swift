@@ -65,7 +65,7 @@ final class HostHintsTests: XCTestCase {
         XCTAssertFalse(opened(regular: false))
         XCTAssertFalse(opened(nil))
         XCTAssertFalse(opened(""))
-        for id in ["com.rapp.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
+        for id in ["com.rapp.rapp", "com.rapphub.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
                    "com.apple.SecurityAgent", "com.apple.notificationcenterui", "com.apple.controlcenter"] {
             XCTAssertFalse(opened(id), id)
         }

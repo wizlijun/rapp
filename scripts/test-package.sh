@@ -244,7 +244,7 @@ check "daemon plist has two arguments" not pl "$DPL" ProgramArguments:2
 check "daemon plist RunAtLoad" eq "$(pl "$DPL" RunAtLoad)" true
 check "daemon plist KeepAlive true" eq "$(pl "$DPL" KeepAlive)" true
 check "daemon plist logs to /Library/Logs/rapp/daemon.log" eq "$(pl "$DPL" StandardErrorPath)" /Library/Logs/rapp/daemon.log
-check "daemon plist names rApp" eq "$(pl "$DPL" AssociatedBundleIdentifiers:0)" com.rapp.rapp
+check "daemon plist names rApp" eq "$(pl "$DPL" AssociatedBundleIdentifiers:0) $(pl "$DPL" AssociatedBundleIdentifiers:1)" "com.rapp.rapp com.rapphub.rapp"
 check "agent plist label" eq "$(pl "$APL" Label)" com.rapp.service
 check "agent plist runs rapp-daemon agent" eq "$(pl "$APL" ProgramArguments:0) $(pl "$APL" ProgramArguments:1)" "/Applications/rapp.app/Contents/MacOS/rapp-daemon agent"
 check "agent plist has two arguments" not pl "$APL" ProgramArguments:2
@@ -253,7 +253,7 @@ check "agent plist session types are exactly LoginWindow, Aqua" eq \
 check "agent plist RunAtLoad" eq "$(pl "$APL" RunAtLoad)" true
 check "agent plist KeepAlive is SuccessfulExit false only" eq "$(plutil -extract KeepAlive json -o - "$APL")" '{"SuccessfulExit":false}'
 check "agent plist ProcessType Interactive" eq "$(pl "$APL" ProcessType)" Interactive
-check "agent plist names rApp" eq "$(pl "$APL" AssociatedBundleIdentifiers:0)" com.rapp.rapp
+check "agent plist names rApp" eq "$(pl "$APL" AssociatedBundleIdentifiers:0) $(pl "$APL" AssociatedBundleIdentifiers:1)" "com.rapp.rapp com.rapphub.rapp"
 check "agent plist opens no log itself" not pl "$APL" StandardErrorPath
 check "agent plist opens no stdout log" not pl "$APL" StandardOutPath
 for f in "$DPL" "$APL"; do

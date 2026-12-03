@@ -11,13 +11,17 @@ pub mod runner;
 pub mod winpkg;
 
 pub use apply::{
-    adopt_legacy_previous, bundle_version, clear_marker, designated, install, previous_app, read_marker, verify,
+    adopt_legacy_previous, bundle_version, clear_marker, designated, install, previous_app, read_marker, same_signer, verify,
     verify_local, write_marker, InstallError, Marker, Verified, ASIDE, LEGACY_ASIDE, MARKER,
 };
 pub use fetch::{download, fetch_manifest, fetch_manifest_for, free_bytes, part_path, sha256_file, zip_path, Failure, Stage};
 pub use runner::{Out, Runner, SystemRunner};
 
-pub const BUNDLE_ID: &str = "com.rapp.rapp";
+/// The Mac app's bundle id up to the switch to the one App Store record shared with iOS.
+pub const LEGACY_BUNDLE_ID: &str = "com.rapp.rapp";
+/// The bundle id of the App Store record (iPhone, iPad and Mac).
+pub const APP_STORE_BUNDLE_ID: &str = "com.rapphub.rapp";
+pub const BUNDLE_ID: &str = LEGACY_BUNDLE_ID;
 pub const MACOS_ARM64_PLATFORM: &str = "macos-arm64";
 pub const MACOS_X86_64_PLATFORM: &str = "macos-x86_64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]

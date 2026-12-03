@@ -91,8 +91,9 @@ pub fn cover_dismissable(bundle_id: Option<&str>, regular: bool) -> bool {
 pub const APP_OPENED_WINDOW: f64 = 2.0;
 
 /// Processes that come to the front without being "an app the click opened".
-const NOT_OPENED_APPS: [&str; 10] = [
+const NOT_OPENED_APPS: [&str; 11] = [
     "com.rapp.rapp",
+    "com.rapphub.rapp",
     "com.apple.dock",
     "com.apple.loginwindow",
     "com.apple.systemuiserver",

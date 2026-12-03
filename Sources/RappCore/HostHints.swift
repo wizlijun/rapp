@@ -55,7 +55,7 @@ public let appOpenedWindow: TimeInterval = 2
 
 /// Processes that come to the front without being "an app the click opened".
 private let notOpenedApps: Set<String> = [
-    "com.rapp.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
+    "com.rapp.rapp", "com.rapphub.rapp", "com.apple.dock", "com.apple.loginwindow", "com.apple.systemuiserver",
     "com.apple.securityagent", "com.apple.notificationcenterui", "com.apple.controlcenter",
     "com.apple.spotlight", "com.apple.coreservices.uiagent", "com.apple.windowmanager",
 ]
