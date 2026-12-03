@@ -77,7 +77,7 @@
 
 **Files:** `rust/service/src/instance.rs`、`rust/service/src/main.rs:15-16,36-60`。
 
-- [ ] `#[cfg(target_os = "macos")] pub fn acquire(prelogin: bool) -> io::Result<Option<std::fs::File>>`：在本用户私有临时目录（`libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, …)`，取不到就 Err）下开 `com.rapp.service.lock`（prelogin 用 `com.rapp.service.prelogin.lock`），`O_CLOEXEC`，`flock(LOCK_EX | LOCK_NB)`；`EWOULDBLOCK` → `Ok(None)`。进程死了锁自动放。
+- [ ] `#[cfg(target_os = "macos")] pub fn acquire(prelogin: bool) -> io::Result<Option<std::fs::File>>`：在本用户私有临时目录（`libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, …)`，取不到就 Err）下开 `com.rapp.service.lock`（prelogin 用 `com.rapp.service.prelogin.lock`），`O_CLOEXEC`，`flock(LOCK_EX | LOCK_NB)`；`EWOULDBLOCK` → `Ok(None)`。进程死了锁自动放。**实施时改为每个用户、每个数据根一把锁**（文件名带数据根的 FNV-1a 散列）：`scripts/e2e-local.py`、`scripts/lib/rig.py` 用自己的 `RAPP_HOME` 在真服务旁边再起一份，按用户锁会把它们挡掉；同一个数据根（同一个设备 ID）仍然只许一份。
 - [ ] `main.rs`：`mod instance` 的 cfg 加上 macOS；加一段 `#[cfg(target_os = "macos")]` 的 acquire，和 Linux 那段同样的三种结果、同样的话（“already running for this user”），位置在数据目录准备之前（即试端口之前）。Linux、Windows 那两段不动。
 - [ ] 测试 `ownership_is_exclusive_and_released_on_drop` 的 macOS 版（用带 pid 的测试文件名）。
 
