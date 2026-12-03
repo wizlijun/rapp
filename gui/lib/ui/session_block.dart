@@ -427,6 +427,7 @@ class SessionBlock extends StatelessWidget {
   }
 
   String get _status =>
+      (entry.viewOnly ? otherUserCardText : null) ??
       _program ??
       switch (entry.standby) {
         Standby.stopped => '已停止',
@@ -460,7 +461,7 @@ class SessionBlock extends StatelessWidget {
     final selected = standby == null && entry.key == state.currentKey;
     final windows = standby == null ? windowsWord(state.windowsOf(entry.key)) : null;
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
-    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _program == null;
+    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _program == null && !entry.viewOnly;
     final canAct = standby == null || (state.hubUsable && !state.deviceOffline(entry.id));
     // Dropped because the device wants its password (需要密码 on the second line): the tap asks for it as well.
     final rec = standby == null && entry.lamp == Lamp.disconnected ? state.recordFor(entry.key) : null;

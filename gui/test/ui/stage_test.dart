@@ -25,6 +25,7 @@ import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/lifecycle.dart' show Phase;
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/ui/session_block.dart' show SessionBlock;
 import 'package:rapp/ui/stage.dart';
 import 'package:rapp/embed/composer_panel.dart' show composerFillOpacity, seeThroughBox;
 import 'package:rapp/embed/key_bar.dart' show KeyBar, termKind;
@@ -467,6 +468,34 @@ void main() {
         expect(port.calls.where((c) => c.$1 == m), isEmpty, reason: m);
       }
       expect(es.pictureFocused, isNull);
+    });
+
+    testWidgets('another Mac account on the screen: the banner, no input, the card says so; 3 s later all back', (tester) async {
+      await shown(tester);
+      port.emit(const InputBlockedEvent(1, 'other user'));
+      await tester.pump();
+      expect(find.text(otherUserViewOnlyText), findsOneWidget);
+      port.calls.clear();
+      final o = tester.getTopLeft(find.byKey(const Key('stage')));
+      await tester.tapAt(o + const Offset(200, 200));
+      await tester.sendEventToBinding(PointerScrollEvent(position: o + const Offset(200, 200), scrollDelta: const Offset(0, 40)));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pump();
+      for (final m in ['mouse', 'scroll', 'key']) {
+        expect(port.calls.where((c) => c.$1 == m), isEmpty, reason: m);
+      }
+      await tester.pumpWidget(wrap(SizedBox(width: 300, child: SessionBlock(state: es, entry: es.current!))));
+      expect(find.text(otherUserCardText), findsOneWidget);
+      // MainState hears the port in the zone it was made in: its 3 s is real time here.
+      await tester.runAsync(() => Future<void>.delayed(otherUserQuiet + const Duration(milliseconds: 200)));
+      await tester.pumpWidget(wrap(SizedBox(width: 300, child: SessionBlock(state: es, entry: es.current!))));
+      expect(find.text(otherUserCardText), findsNothing);
+      await tester.pumpWidget(wrap(embedded()));
+      await tester.pump();
+      expect(find.text(otherUserViewOnlyText), findsNothing);
+      await tester.tapAt(tester.getTopLeft(find.byKey(const Key('stage'))) + const Offset(200, 200));
+      await tester.pump();
+      expect(port.calls.where((c) => c.$1 == 'mouse'), isNotEmpty);
     });
 
     testWidgets('a mouse drag in flight at the drop sends nothing more', (tester) async {
