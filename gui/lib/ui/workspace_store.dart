@@ -25,11 +25,17 @@ class Member {
 }
 
 class Project {
-  Project(this.id, this.name, [List<Member>? members, this.pinned = false]) : members = members ?? [];
+  Project(this.id, this.name, [List<Member>? members, this.pinned = false, List<String>? devices])
+      : members = members ?? [],
+        devices = devices ?? [];
   final String id;
   String name;
   final List<Member> members;
   bool pinned;
+
+  /// The devices (9-digit ids) tagged with this project: their columns stay on its 全景 even with none of its
+  /// sessions (project-devices spec). Order means nothing.
+  final List<String> devices;
 }
 
 /// Folds `\r` and `\n` into spaces and trims.
@@ -77,6 +83,7 @@ class Workspace {
               'id': p.id,
               'name': p.name,
               'pinned': p.pinned,
+              if (p.devices.isNotEmpty) 'devices': [...p.devices],
               'members': [
                 for (final m in p.members)
                   {
@@ -114,7 +121,14 @@ class Workspace {
         final free = m.containsKey('freeZone') ? _bool(m['freeZone']) : false;
         if (seenKeys.add(a.key)) members.add(Member(a, task, free));
       }
-      if (seenIds.add(id)) projects.add(Project(id, name, members, pinned));
+      final devices = <String>[];
+      if (p.containsKey('devices')) {
+        for (final d in _list(p['devices'])) {
+          final s = _str(d, required: true);
+          if (!devices.contains(s)) devices.add(s);
+        }
+      }
+      if (seenIds.add(id)) projects.add(Project(id, name, members, pinned, devices));
     }
     return Workspace(favorites: favorites, projects: projects);
   }

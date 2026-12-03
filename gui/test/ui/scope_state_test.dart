@@ -72,6 +72,28 @@ void main() {
     hub.notifyListeners();
   }
 
+  test('a device tagged with a project is in that project only, and the tag is saved', () async {
+    final (st, a, b) = await setup();
+    st.tagDevice('222', a.id, true);
+    st.tagDevice('222', a.id, true);
+    expect(a.devices, ['222'], reason: 'tagged once');
+    expect(st.projectsOfDevice('222'), [a.id]);
+    expect(st.deviceInScope('222'), isFalse, reason: '全部');
+    st.switchProject(a.id);
+    expect(st.deviceInScope('222'), isTrue);
+    expect(st.deviceInScope('111'), isFalse);
+    st.switchProject(b.id);
+    expect(st.deviceInScope('222'), isFalse);
+    st.switchFreeZone();
+    expect(st.deviceInScope('222'), isFalse, reason: '自由区 has no device list');
+    final saved = loadWorkspace(DataDir(tmp.path).sharedDir).workspace;
+    expect(saved.projects.firstWhere((p) => p.id == a.id).devices, ['222']);
+    st.tagDevice('222', a.id, false);
+    expect(st.projectsOfDevice('222'), isEmpty);
+    st.tagDevice('222', 'nope', true);
+    expect(st.projectsOfDevice('222'), isEmpty);
+  });
+
   test('scope follows currentProject / freeZone; the epoch and the notifier move on a real change only', () async {
     final (st, a, b) = await setup();
     expect(st.scope, const Scope.all());

@@ -6383,6 +6383,23 @@ class MainState extends ChangeNotifier {
     _saveWorkspace();
   }
 
+  /// The projects device [id] is tagged with, in project order.
+  List<String> projectsOfDevice(String id) => [for (final p in projects) if (p.devices.contains(id)) p.id];
+
+  /// Tags device [deviceId] with project [projectId] ([on]) or takes the tag off.
+  void tagDevice(String deviceId, String projectId, bool on) {
+    final p = _project(projectId);
+    if (p == null || p.devices.contains(deviceId) == on) return;
+    on ? p.devices.add(deviceId) : p.devices.remove(deviceId);
+    _saveWorkspace();
+  }
+
+  /// Device [id]'s column stays on the current project's 全景 though none of its sessions are in it.
+  bool deviceInScope(String id) {
+    final pid = scope.projectId;
+    return pid != null && (_project(pid)?.devices.contains(id) ?? false);
+  }
+
   static const undoFor = Duration(seconds: 5);
   Timer? _undoTimer;
   ({Project project, int index, ProjectPosition? position})? _undo;
