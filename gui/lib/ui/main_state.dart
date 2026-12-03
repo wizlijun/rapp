@@ -58,7 +58,9 @@ import '../embed/modifier_latch.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
+import 'app_opens.dart';
 import 'app_profile_store.dart';
+import 'device_apps.dart';
 import 'device_os.dart';
 import 'ime_intent.dart';
 import 'lamp.dart';
@@ -2667,7 +2669,7 @@ class MainState extends ChangeNotifier {
   /// What [app] on [device] is called wherever it is listed: its label's title, else [fallback] (spec §7.6).
   String titleOf(String device, String app, String fallback) {
     final t = labelFor(device, app)?.title;
-    return t == null || t.isEmpty ? guiAppName(app, fallback) : t;
+    return t == null || t.isEmpty ? guiAppName(app, appNameOf(device, app, fallback)) : t;
   }
 
   /// Labels [app] on [device]; both empty clears it. The device's refusal is thrown with its words.
@@ -2809,6 +2811,80 @@ class MainState extends ChangeNotifier {
             openOn: peek?.inUse == null ? '在 ${where[key]!.join('、')} 上开着' : '在 ${peek!.inUse} 上用着',
           ),
     ];
+  }
+
+  /// What the overview's device columns list (session overhaul step 2): [listed], then [elsewhereEntries], then every
+  /// running text terminal of a device that neither has ([liveTermEntries]). The top bar and the side panel still go
+  /// by [listed]; the counts row too (the extra cards are not open, so no lamp of theirs counts).
+  List<SessionEntry> get wallEntries {
+    final open = listed;
+    final away = elsewhereEntries;
+    return [
+      ...open,
+      ...away,
+      ...liveTermEntries(except: {for (final e in open) e.key, for (final e in away) e.key}),
+    ];
+  }
+
+  /// A dashed 「打开」 card for each running text terminal (pty) of each on-line device that is not open here and not
+  /// in [except], most recently active first; a tap opens it ([openStandby]). Ended ones are not listed.
+  List<SessionEntry> liveTermEntries({Set<String> except = const {}}) {
+    final h = hub;
+    if (h == null) return const [];
+    final out = <SessionEntry>[];
+    final seen = <String>{};
+    for (final host in h.hosts) {
+      final id = host.id;
+      if (!seen.add(id) || deviceOffline(id)) continue;
+      final rows = [
+        for (final r in h.termLists[id]?.terms ?? const <TermRow>[])
+          if (!r.dead && parseTermId(r.id)?.backend == 'pty' && !except.contains('$id/${r.id}') && entryFor('$id/${r.id}') == null)
+            r,
+      ]..sort((a, b) => b.activity.compareTo(a.activity));
+      for (final r in rows) {
+        out.add(SessionEntry(
+          sid: null,
+          id: id,
+          app: r.id,
+          appName: termDisplayName(r.shown, r.host),
+          device: deviceName(id),
+          path: '',
+          lamp: Lamp.notOpened,
+          ps: _termPs(id, r.id),
+          fg: termFg(id, r.id),
+          label: labelFor(id, r.id),
+          standby: Standby.open,
+        ));
+      }
+    }
+    return out;
+  }
+
+  /// How many of a column's open things the overview shows before 「还有 N 个」.
+  static const wallShown = 6;
+
+  /// The overview columns whose 「还有 N 个」 is open (a device id, `local` for 本机), for as long as the app runs.
+  final _columnMore = <String>{};
+
+  bool columnMoreOpen(String column) => _columnMore.contains(column);
+
+  void openColumnMore(String column, bool open) {
+    if (!(open ? _columnMore.add(column) : _columnMore.remove(column))) return;
+    notifyListeners();
+  }
+
+  /// The overview columns whose 「其他 N」 is open, with the [scopeEpoch] it opened in: another scope folds it again.
+  final _columnOther = <String, int>{};
+
+  bool columnOtherOpen(String column) => _columnOther[column] == _scopeEpoch;
+
+  void openColumnOther(String column, bool open) {
+    if (open) {
+      _columnOther[column] = _scopeEpoch;
+    } else {
+      _columnOther.remove(column);
+    }
+    notifyListeners();
   }
 
   /// A tap on a card in [standby]: 「打开」 opens the session; 「启动」 opens a new terminal on its device that takes the
@@ -4576,10 +4652,59 @@ class MainState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> openOrSwitch(String id, String app, String appName, {bool tagCurrentProject = true}) =>
-      app == termsEntry
-          ? _openTerms(id, tagCurrentProject: tagCurrentProject)
-          : _open(id, app, appName, tagCurrentProject: tagCurrentProject);
+  Future<void> openOrSwitch(String id, String app, String appName, {bool tagCurrentProject = true}) {
+    if (app == termsEntry) return _openTerms(id, tagCurrentProject: tagCurrentProject);
+    final name = appNameOf(id, app, appName);
+    _noteOpen(id, app, name);
+    return _open(id, app, name, tagCurrentProject: tagCurrentProject);
+  }
+
+  // ---- apps opened from rApp (plan 2026-12-04-rapp-pick-apps) ----
+
+  /// How often each app was opened from here, per device; kept beside gui.json, not synced.
+  late final AppOpens appOpens = AppOpens(dir: () => data.prefsDir());
+
+  /// [id]'s apps opened from here, the most opened first.
+  List<OpenedApp> openedApps(String id) => appOpens.of(id);
+
+  /// [id] starts an app that is not running when asked by its id (macOS, Windows; a Linux id is a process).
+  bool launchesById(String id) => const {DeviceOs.macos, DeviceOs.windows}.contains(deviceOs(id));
+
+  /// [id]'s apps for 打开应用 and the device page: 终端, 屏幕, then ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
+  List<DeviceAppGroup> appGroupsOf(String id) => deviceAppGroups(
+        probes[id]?.apps,
+        hub?.termLists[id],
+        favorites: [for (final f in workspace.favorites) if (f.device == id) HubApp(f.bundle, f.name)],
+        opened: appOpens.of(id),
+        launch: launchesById(id),
+      );
+
+  /// [name], unless it is only [app]'s id: then the name the device lists it under, or the one kept from an
+  /// earlier open or a favourite. Never shows a bare id when a name is known.
+  String appNameOf(String id, String app, String name) {
+    if (name.isNotEmpty && name != app) return name;
+    for (final a in probes[id]?.apps?.apps ?? const <HubApp>[]) {
+      if (a.app == app && a.name.isNotEmpty && a.name != app) return a.name;
+    }
+    final kept = appOpens.find(id, app)?.name;
+    if (kept != null && kept.isNotEmpty && kept != app) return kept;
+    for (final f in workspace.favorites) {
+      if (f.device == id && f.bundle == app && f.name.isNotEmpty && f.name != app) return f.name;
+    }
+    return name;
+  }
+
+  /// A new open of [app] (not a switch to one already there) counts; terminals and screens have their own cards.
+  void _noteOpen(String id, String app, String name) {
+    if (isTermApp(app) || app.startsWith('desktop:') || app.isEmpty) return;
+    final key = '$id/$app';
+    if (_pending.containsKey(key) || _records.containsKey(key) || _entries.any((e) => e.key == key)) return;
+    try {
+      appOpens.note(id, app, name, _now());
+    } catch (e) {
+      hint = '偏好没有保存：${_fsReason(e)}';
+    }
+  }
 
   /// What the 终端 entry on [id] opens now: it follows the device's 打开方式 (spec §2.2).
   TermsTarget _termsTargetOf(String id) => _targetWith(termsTarget, id);
@@ -4600,34 +4725,15 @@ class MainState extends ChangeNotifier {
           apps: probes[id]?.apps?.apps ?? const [],
           graphical: _hasGraphicalApps(id));
 
-  /// Devices whose existing text terminals the 常用 · 终端 tile has reopened since launch.
-  final _termsRestored = <String>{};
-
-  /// Live text terminals of [id] that have no session here, most recently active first.
-  List<TermRow> _unopenedTerms(String id) {
-    final rows = (hub?.termLists[id]?.terms ?? const <TermRow>[])
-        .where((r) => !r.dead && parseTermId(r.id)?.backend == 'pty' && entryFor('$id/${r.id}') == null)
-        .toList()
-      ..sort((a, b) => b.activity.compareTo(a.activity));
-    return rows;
-  }
-
-  /// The first tap on 常用 · 终端 after launch reopens the device's text terminals that are still running
-  /// (the tile says 「打开」), when its terminals open as text and some have no session here.
-  bool _restoresTerms(String id) =>
-      !_termsRestored.contains(id) &&
-      _termsNewTargetOf(id) is NewText &&
-      _unopenedTerms(id).isNotEmpty;
-
   /// The saved text terminals of [id] (from its local host row); empty on an old device.
   List<TermSaved> savedTerms(String id) =>
       hub?.termLists[id]?.hosts.where((h) => h.host == null).firstOrNull?.saved ?? const [];
 
-  /// What a 常用 tile says: the 终端 entry says 「打开」 on its first tap after launch while text terminals are still
-  /// running; else 「恢复」 when the device has no live text terminal but some saved one from before it started; else
-  /// 「新建」 when it creates a new terminal; every other tile says 「打开」.
+  /// What a 常用 tile says: the 终端 entry says 「恢复」 when the device has no live text terminal but some saved one from
+  /// before it started; else 「新建」 when it creates a new terminal (the running ones have their own cards on the
+  /// overview); every other tile says 「打开」.
   String favoriteVerb(AppRef f) {
-    if (f.bundle != termsEntry || _restoresTerms(f.device)) return '打开';
+    if (f.bundle != termsEntry) return '打开';
     final live = (hub?.termLists[f.device]?.terms ?? const <TermRow>[]).any((r) => !r.dead && parseTermId(r.id)?.backend == 'pty');
     if (!live && savedTerms(f.device).any((x) => x.boot)) return '恢复';
     return _termsNewTargetOf(f.device) is NewText ? '新建' : '打开';
@@ -4688,27 +4794,14 @@ class MainState extends ChangeNotifier {
   /// 新建 from the restore list: the same new terminal the 常用 · 终端 tile makes.
   Future<void> newTermFromRestore(String device) => _openTerms(device, target: _termsNewTargetOf(device));
 
-  /// Taps a 常用 tile: the 终端 entry first reopens the running text terminals, then makes a new terminal
-  /// each tap when it can; anything else opens or switches.
+  /// Taps a 常用 tile, or a device's pinned 终端 card, or 打开应用 ▾ → 终端: the 终端 entry makes a new terminal each tap
+  /// when it can (it waits for the device's list first, right after launch); anything else opens or switches. A
+  /// running terminal is opened from its own card.
   Future<void> openFavorite(AppRef f) async {
     if (f.bundle != termsEntry) return openOrSwitch(f.device, f.bundle, f.name);
     final id = f.device;
     if (_termListMissing(id)) await _awaitTermList(id);
-    if (_restoresTerms(id)) return _restoreTerms(id);
-    _termsRestored.add(id);
     return _openTerms(id, target: _termsNewTargetOf(id));
-  }
-
-  /// Reopens every running text terminal of [id] that has no session here; the most recently active one
-  /// becomes current. One hint with the count.
-  Future<void> _restoreTerms(String id) async {
-    _termsRestored.add(id);
-    final rows = _unopenedTerms(id);
-    for (final (i, r) in rows.indexed) {
-      unawaited(_open(id, r.id, termDisplayName(r.shown, r.host), select: i == 0, quiet: true));
-    }
-    hint = '已打开 ${rows.length} 个终端';
-    notifyListeners();
   }
 
   /// Right after launch a device's terminal list may not have arrived; text mode (and any host without
@@ -5816,6 +5909,11 @@ class MainState extends ChangeNotifier {
       if (workspace.favorites.any((f) => f.device == id)) {
         workspace.favorites.removeWhere((f) => f.device == id);
         _saveWorkspace();
+      }
+      try {
+        appOpens.forget(id);
+      } on FileSystemException catch (e) {
+        hint = '偏好没有保存：${_fsReason(e)}';
       }
     } catch (e) {
       hint = disconnectWord('$e');

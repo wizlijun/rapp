@@ -36,6 +36,7 @@ void main() {
   var termHosts = <Map<String, dynamic>>[{'host': null}];
   var termRows = <Map<String, dynamic>>[];
   List<Map<String, dynamic>>? remoteApps;
+  String? appsOs;
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
@@ -53,6 +54,7 @@ void main() {
     termHosts = [{'host': null}];
     termRows = [];
     remoteApps = null;
+    appsOs = null;
     tmp = Directory.systemTemp.createTempSync('devices_tab_test');
     t = FakeTransport();
     hub = HubClient(t);
@@ -101,6 +103,7 @@ void main() {
             ],
             'permissions': ?appsPermissions,
             'capabilities': ?capabilities,
+            'os': ?appsOs,
           });
         case 'terms':
           if (termsOff) return t.emit({'event': 'terms', 'req': req, 'id': cmd['id'], 'off': true});
@@ -465,14 +468,48 @@ void main() {
     expect(s.panel, isNull);
   });
 
-  testWidgets('bundle id field opens any app', (tester) async {
+  testWidgets('no field asks for an app id; the apps are ranked; one opened before starts with a tap', (tester) async {
+    appsOs = 'macos';
+    remoteApps = [
+      {'app': 'desktop:', 'name': '桌面'},
+      {'app': 'com.apple.Safari', 'name': 'Safari'},
+      {'app': 'com.apple.Notes', 'name': 'Notes'},
+    ];
+    s.appOpens.note('111', 'com.apple.TextEdit', '文本编辑', DateTime(2026, 12, 1));
+    s.toggleFavorite('111', 'com.apple.Notes', 'Notes');
     await pumpTab(tester);
     await selectMini(tester);
-    await tester.enterText(find.byKey(const Key('bundle-id')), 'com.apple.TextEdit');
-    await tester.ensureVisible(find.byKey(const Key('open-bundle')));
-    await tester.tap(find.byKey(const Key('open-bundle')));
+    expect(find.byKey(const Key('bundle-id')), findsNothing);
+    expect(find.byKey(const Key('open-bundle')), findsNothing);
+    expect(find.textContaining('包名'), findsNothing);
+    // Rows go by name only: no ids on screen.
+    expect(find.text('com.apple.Safari'), findsNothing);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('app-desktop:'), lessThan(y('app-com.apple.Notes')));
+    expect(y('app-com.apple.Notes'), lessThan(y('app-com.apple.TextEdit')));
+    expect(y('app-com.apple.TextEdit'), lessThan(y('app-com.apple.Safari')));
+    for (final w in ['常用', '经常打开', '正在运行']) {
+      expect(find.text(w), findsOneWidget, reason: w);
+    }
+    expect(find.descendant(of: find.byKey(const Key('app-com.apple.TextEdit')), matching: find.text('没在运行')),
+        findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('app-com.apple.Safari')), matching: find.text('没在运行')),
+        findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('open-com.apple.TextEdit')));
+    await tester.tap(find.byKey(const Key('open-com.apple.TextEdit')));
     await tester.pumpAndSettle();
     expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), containsPair('app', 'com.apple.TextEdit'));
+    expect(s.openedApps('111').single.count, 2);
+  });
+
+  testWidgets('Linux: apps opened before that are not running are not listed', (tester) async {
+    appsOs = 'linux';
+    s.appOpens.note('111', 'linux:3:4', 'Gedit', DateTime(2026, 12, 1));
+    await pumpTab(tester);
+    await selectMini(tester);
+    expect(find.byKey(const Key('app-linux:3:4')), findsNothing);
+    expect(find.text('Gedit'), findsNothing);
+    expect(find.byKey(const Key('app-com.apple.Safari')), findsOneWidget);
   });
 
   testWidgets('remove device needs two taps; selected device falls back to 本机 and its sessions stay',

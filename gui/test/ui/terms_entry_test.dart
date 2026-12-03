@@ -41,13 +41,6 @@ void main() {
     expect(termsNewTarget(mode: 'text', list: list, apps: const []), isA<OpenTerm>());
   });
 
-  test('desktop first and terminal apps folded when the entry shows', () {
-    final apps = [app('com.apple.Safari'), app('com.apple.Terminal'), app('desktop:'), app('com.googlecode.iterm2')];
-    expect(orderApps(apps, entry: true).map((a) => a.app), ['desktop:', 'com.apple.Safari']);
-    expect(orderApps(apps, entry: false).map((a) => a.app),
-        ['desktop:', 'com.apple.Safari', 'com.apple.Terminal', 'com.googlecode.iterm2']);
-  });
-
   test('terminal apps are the known bundles, in list order', () {
     final apps = [app('net.kovidgoyal.kitty'), app('com.apple.Safari'), app('com.apple.Terminal')];
     expect(terminalAppsOf(apps).map((a) => a.app), ['net.kovidgoyal.kitty', 'com.apple.Terminal']);

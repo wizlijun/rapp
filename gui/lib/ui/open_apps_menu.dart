@@ -14,7 +14,10 @@ import 'lifecycle.dart' show disconnectWord, needsPassword;
 import 'password_prompt.dart';
 import 'main_state.dart';
 import 'session_model.dart';
+import 'term_restore_dialog.dart' show showTermRestore;
+import 'terms_entry.dart' show termsEntry, termsEntryName;
 import 'tokens.dart';
+import 'workspace_store.dart' show AppRef;
 
 const _menuWidth = 290.0;
 
@@ -95,7 +98,6 @@ class _OpenAppsMenu extends StatefulWidget {
 
 class _OpenAppsMenuState extends State<_OpenAppsMenu> {
   final _filter = TextEditingController();
-  final _bundle = TextEditingController();
   final _scroll = ScrollController();
   final _rowKeys = <String, GlobalKey>{};
   final _bodyKey = GlobalKey();
@@ -121,7 +123,6 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
   @override
   void dispose() {
     _filter.dispose();
-    _bundle.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -130,18 +131,27 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
 
   void _open(String app, String name) {
     if (!_canOpen) return;
+    if (app == termsEntry) return _openTerms();
     _close();
     state.openOrSwitch(id, app, name);
   }
 
-  void _openPicked() {
-    if (_rows.isNotEmpty) _open(_rows[_pick].app, _rows[_pick].name);
+  /// 终端 does what the column's pinned 终端 card does: 恢复 opens the restore list, else a new terminal (or the
+  /// pixel Terminal where text terminals cannot be made). The running ones have their own cards.
+  void _openTerms() {
+    final entry = AppRef(id, termsEntry, termsEntryName);
+    // The list opens over the window once the menu has gone: from the navigator's own context, which stays.
+    final host = Navigator.of(context).context;
+    _close();
+    if (state.favoriteVerb(entry) == '恢复') {
+      showTermRestore(host, state, id);
+    } else {
+      state.openFavorite(entry);
+    }
   }
 
-  void _openBundle() {
-    final b = _bundle.text.trim();
-    if (b.isEmpty) return;
-    _open(b, b);
+  void _openPicked() {
+    if (_rows.isNotEmpty) _open(_rows[_pick].app, _rows[_pick].name);
   }
 
   void _move(int by) {
@@ -180,7 +190,8 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
       if (offline) disconnectWord(p!.error),
       if (apps == null && !offline) '正在读取…',
       if (apps != null && apps.capabilities?['graphical'] == false) '这台设备支持文本终端和端口分享，暂不提供应用画面',
-      if (apps != null && apps.capabilities?['graphical'] != false && apps.apps.isEmpty) '对方没有可共享的窗口',
+      if (apps != null && apps.capabilities?['graphical'] != false && apps.apps.isEmpty && !groups.any((g) => g.idle.isNotEmpty))
+        '对方没有可共享的窗口',
       if (termError != null) '终端：$termError',
       if (groups.isNotEmpty && shown.isEmpty) '没有匹配的应用',
     ];
@@ -213,16 +224,13 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
               listenable: state,
               builder: (context, _) {
                 final p = state.probes[id];
-                final apps = p?.apps;
-                final groups = deviceAppGroups(apps, state.hub?.termLists[id]);
+                final groups = state.appGroupsOf(id);
                 final shown = filterAppGroups(groups, _filter.text, shownAs: (a) => state.titleOf(id, a.app, a.name));
                 _rows = [for (final g in shown) ...g.apps];
-                final applications =
-                    apps?.capabilities?['graphical'] != false && apps?.capabilities?['applications'] != false;
                 final notes = _notes(p, groups, shown);
                 var i = 0;
                 // Short of room (a landscape phone with the keyboard up): the filter, the rows and the foot scroll
-                // as one, so the bundle field and 设备详情 stay reachable.
+                // as one, so 设备详情 stays reachable.
                 return LayoutBuilder(
                   builder: (context, box) {
                     final tight = box.maxHeight < _tightHeight;
@@ -254,7 +262,7 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                             padding: const EdgeInsets.fromLTRB(8, 6, 8, 3),
                             child: Text(g.title, style: small?.copyWith(letterSpacing: t.labelSpacing * t.textSize)),
                           ),
-                          for (final a in g.apps) _row(context, a, i++),
+                          for (final a in g.apps) _row(context, a, i++, running: g.running(a)),
                         ],
                       ],
                     );
@@ -284,32 +292,6 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
                             child: SingleChildScrollView(controller: _scroll, child: list),
                           ),
                         Divider(height: 12, color: t.line),
-                        if (applications)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    key: const Key('open-apps-bundle'),
-                                    controller: _bundle,
-                                    style: small?.copyWith(color: t.text),
-                                    decoration: const InputDecoration(
-                                      isDense: true,
-                                      hintText: '其他 app 的包名（例：com.apple.TextEdit）',
-                                    ),
-                                    onSubmitted: (_) => _openBundle(),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                TextButton(
-                                  key: const Key('open-apps-bundle-open'),
-                                  onPressed: _canOpen ? _openBundle : null,
-                                  child: const Text('打开'),
-                                ),
-                              ],
-                            ),
-                          ),
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
@@ -337,13 +319,16 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
     );
   }
 
-  Widget _row(BuildContext context, HubApp a, int index) {
+  /// [running] false: an app opened before that is not running now; a tap starts it.
+  Widget _row(BuildContext context, HubApp a, int index, {bool running = true}) {
     final t = RappTokens.of(context);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     final session = _session(a.app);
     final picked = index == _pick && (_keyed || !_touch);
     final word = switch (session?.lamp) {
-      null => picked ? '打开' : '',
+      null => picked
+          ? (a.app == termsEntry ? state.favoriteVerb(AppRef(id, termsEntry, termsEntryName)) : '打开')
+          : (running ? '' : notRunningWord),
       Lamp.connecting => '连接中',
       Lamp.disconnected => '已断开',
       _ => '已打开',
@@ -359,7 +344,8 @@ class _OpenAppsMenuState extends State<_OpenAppsMenu> {
       child: Semantics(
         button: true,
         enabled: tappable,
-        label: [shown, if (shown != a.name) a.name, session == null ? '没打开' : word, if (fav) '常用'].join('，'),
+        label: [shown, if (shown != a.name) a.name, session == null ? '没打开' : word, if (!running) notRunningWord, if (fav) '常用']
+            .join('，'),
         child: Material(
           key: Key('open-apps-row-${a.app}'),
           type: MaterialType.transparency,

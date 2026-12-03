@@ -126,14 +126,14 @@ void main() {
           expect(typed('open-apps-filter'), 'sa');
           tester.view.resetViewInsets();
           await tester.pump(const Duration(milliseconds: 300));
-          await tester.showKeyboard(find.byKey(const Key('open-apps-bundle')));
+          await tester.showKeyboard(find.byKey(const Key('open-apps-filter')));
           await tester.pump();
           await keyboardUp();
-          expect(focused('open-apps-bundle'), isTrue, reason: 'bundle field still focused after keyboard up');
-          tester.testTextInput.enterText('com.x.Mail');
+          expect(focused('open-apps-filter'), isTrue, reason: 'filter focused again after keyboard up');
+          tester.testTextInput.enterText('ma');
           await tester.pump(const Duration(milliseconds: 100));
-          expect(typed('open-apps-bundle'), 'com.x.Mail');
-          // Every part of the menu can be reached: the bundle field and 设备详情 scroll into view.
+          expect(typed('open-apps-filter'), 'ma');
+          // Every part of the menu can be reached: 设备详情 scrolls into view.
           await tester.ensureVisible(find.byKey(const Key('open-apps-details')));
           await tester.pump();
           clean('open-apps menu, scrolled');
