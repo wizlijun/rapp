@@ -6,7 +6,7 @@ import XCTest
 /// The worker command line for `rust/host-core/tests/cli.rs` (host half of WorkerCLITests).
 ///
 /// - `cli-args.json`: `in` = `{"fn":"host","args","env"}`, `out` = `{"ok": command}` or
-///   `{"error": text}`. A command is `{"cmd": "serve"|"list_apps"|"check"|"version"|"lock"|"stay_awake", …}`.
+///   `{"error": text}`. A command is `{"cmd": "serve"|"list_apps"|"list_installed"|"check"|"version"|"lock"|"stay_awake", …}`.
 /// - `cli-events.json`: `fn == "event"`: `in.event` describes one `WorkerEvent` (`type` plus its
 ///   fields, absent optionals as null), `out` is Swift's `jsonLine`. `fn == "apps"`: `appsJSON`
 ///   inputs and its line. `fn == "shareable"`: `shareableApps` + `appsText`.
@@ -31,6 +31,7 @@ final class CLIFixtures: XCTestCase {
             return ["cmd": "serve", "app": F.opt(o.app), "token": o.token, "port": Int(o.port),
                     "bind": F.opt(o.bind), "json": o.json]
         case let .listApps(json): return ["cmd": "list_apps", "json": json]
+        case let .listInstalled(json): return ["cmd": "list_installed", "json": json]
         case let .check(json, prompt): return ["cmd": "check", "json": json, "prompt": prompt]
         case let .version(json): return ["cmd": "version", "json": json]
         case let .lock(json): return ["cmd": "lock", "json": json]
@@ -86,6 +87,8 @@ final class CLIFixtures: XCTestCase {
             ["dance"], ["-"], ["--token", "a", "--port", "1"], ["--token", "a", "--token-env", "RAPP_TOKEN"],
             ["--token-env", "RAPP_TOKEN"], ["check", "--prompt", "--prompt"], ["version", "--json", "extra"],
             ["list-apps", "--json"], ["lock", "--prompt"], ["Serve", "--app", "a", "--token", "t"],
+            // list-installed (plan 2026-12-04-rapp-installed-apps)
+            ["list-installed"], ["list-installed", "--json"], ["list-installed", "extra"], ["list-installed", "--prompt"],
         ]
         var cases: [[String: Any]] = []
         for (i, args) in lists.enumerated() {

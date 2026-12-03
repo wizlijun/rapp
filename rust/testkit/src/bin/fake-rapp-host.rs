@@ -1,5 +1,5 @@
 //! Test double for `rapp-host` (spec §5), just enough for rapp-service:
-//! `check --json`, `list-apps --json`, `serve --app X --bind B --port P --token-env VAR --json`.
+//! `check --json`, `list-apps --json`, `list-installed --json`, `serve --app X --bind B --port P --token-env VAR --json`.
 //! A "session" is a TCP connection whose first line must be the token; after `ok\n`
 //! every byte is echoed back. For the service's logs, `serve` writes one stderr line and each
 //! session one `transfer` event. Permissions come from a `perms` file next to argv[0]
@@ -100,6 +100,14 @@ fn main() {
                 r#"{{"apps":[{{"app":"com.example.echo","name":"Echo"}},{{"app":"com.apple.Safari","name":"Safari"}}],"permissions":{}}}"#,
                 perms_json()
             ));
+            exit(0, "ok")
+        }
+        Some("list-installed") => {
+            // `installed.log` next to argv[0] gets a line per run (the service keeps the list a minute).
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(bin_dir().join("installed.log")) {
+                let _ = writeln!(f, "list-installed");
+            }
+            emit(r#"{"apps":[{"app":"com.example.notes","name":"Notes","uses":3,"last":100},{"app":"com.example.echo","name":"Echo"}]}"#);
             exit(0, "ok")
         }
         Some("lock") => {

@@ -45,6 +45,7 @@ void main() {
   var appsOf = <String, List<Map<String, String>>>{};
   var capsOf = <String, Map<String, Object>>{};
   var osOf = <String, String>{};
+  var installedOf = <String, List<Map<String, Object>>>{};
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
@@ -60,6 +61,7 @@ void main() {
     appsOf = {};
     capsOf = {};
     osOf = {};
+    installedOf = {};
   });
 
   tearDown(() {
@@ -89,6 +91,8 @@ void main() {
         t.emit(offline.contains(m['id'])
             ? {'event': 'error', 'req': m['req'], 'error': 'connect timed out'}
             : {'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'lan', 'apps': appsOf[m['id']] ?? [], 'capabilities': ?capsOf[m['id']], 'version': ?versions[m['id']], 'os': ?osOf[m['id']]});
+      } else if (m['cmd'] == 'installed') {
+        t.emit({'event': 'installed', 'req': m['req'], 'id': m['id'], 'apps': installedOf[m['id']] ?? []});
       } else if (m['cmd'] == 'open') {
         t.emit({
           'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan',
@@ -1167,6 +1171,51 @@ void main() {
     expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), allOf(containsPair('id', 'm1'), containsPair('app', 'com.y.Mail')));
     expect(s.entries.firstWhere((e) => e.app == 'com.y.Mail').appName, 'Mail');
     expect(s.openedApps('m1').first.count, 4);
+  });
+
+  testWidgets('a Mac that lists its installed apps: 其他应用 at the end, found by the filter, one tap starts one',
+      (tester) async {
+    twoApps();
+    osOf = {'m1': 'macos'};
+    capsOf = {'m1': {'graphical': true, 'installed': true}};
+    installedOf = {
+      'm1': [
+        {'app': 'com.x.Safari', 'name': 'Safari', 'uses': 9, 'last': 300},
+        {'app': 'com.apple.Numbers', 'name': 'Numbers', 'uses': 2, 'last': 200},
+        {'app': 'com.apple.Keynote', 'name': 'Keynote'},
+      ],
+    };
+    await boot(tester, apps: []);
+    await show(tester);
+    await openMenu(tester);
+    expect(t.sent.where((m) => m['cmd'] == 'installed'), isNotEmpty);
+    double y(Finder f) => tester.getTopLeft(f).dy;
+    Finder title(String w) => find.descendant(of: find.byKey(menu), matching: find.text(w));
+    Finder row(String app) => find.byKey(Key('open-apps-row-$app'));
+    expect(y(title('正在运行')), lessThan(y(title('其他应用'))));
+    expect(y(row('com.apple.Numbers')), lessThan(y(row('com.apple.Keynote'))));
+    // Safari runs: listed once, under 正在运行.
+    expect(row('com.x.Safari'), findsOneWidget);
+    expect(y(row('com.x.Safari')), lessThan(y(title('其他应用'))));
+    expect(find.text('com.apple.Numbers'), findsNothing);
+    await tester.enterText(find.descendant(of: find.byKey(menu), matching: find.byType(TextField)), 'num');
+    await tester.pump();
+    expect(row('com.apple.Numbers'), findsOneWidget);
+    expect(row('com.apple.Keynote'), findsNothing);
+    await tester.tap(row('com.apple.Numbers'));
+    await settle(tester);
+    expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), allOf(containsPair('id', 'm1'), containsPair('app', 'com.apple.Numbers')));
+    expect(s.entries.firstWhere((e) => e.app == 'com.apple.Numbers').appName, 'Numbers');
+  });
+
+  testWidgets('an older Mac, or one that does not list installed apps, is never asked for them', (tester) async {
+    twoApps();
+    osOf = {'m1': 'macos'};
+    await boot(tester, apps: []);
+    await show(tester);
+    await openMenu(tester);
+    expect(t.sent.where((m) => m['cmd'] == 'installed'), isEmpty);
+    expect(find.text('其他应用'), findsNothing);
   });
 
   testWidgets('a Linux device lists only what runs: apps opened before are not offered', (tester) async {

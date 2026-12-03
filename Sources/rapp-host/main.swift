@@ -8,6 +8,7 @@ let usage = """
     usage: rapp-host --token <secret> [--port \(defaultPort)]
            rapp-host serve --app <bundle-id> (--token <secret> | --token-env <VAR>) [--port \(defaultPort)] [--bind <address>] [--json]
            rapp-host list-apps [--json]
+           rapp-host list-installed [--json]
            rapp-host check [--prompt] [--json]
            rapp-host lock [--json]
            rapp-host stay-awake [--json]
@@ -57,6 +58,19 @@ func listApps() -> [SharedApp] {
     return shareableApps(windows: windows, regularApps: apps)
 }
 
+/// The apps installed here, running or not, with Spotlight's record of their use; rApp itself left out.
+func listInstalled() -> [InstalledApp] {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    return installedApps(in: applicationFolders(home: home), excluding: ["com.rapphub.rapp", "com.rapp.rapp"],
+                         displayName: { FileManager.default.displayName(atPath: $0.path) },
+                         usage: { url in
+                             guard let item = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL) else { return nil }
+                             let uses = MDItemCopyAttribute(item, "kMDItemUseCount" as CFString) as? Int
+                             let last = MDItemCopyAttribute(item, "kMDItemLastUsedDate" as CFString) as? Date
+                             return AppUsage(uses: uses, lastUsed: last)
+                         })
+}
+
 switch command {
 case let .version(json):
     let output = WorkerOutput(json: json)
@@ -72,6 +86,16 @@ case let .listApps(json):
                                displays: currentDisplays()))
     } else if !apps.isEmpty {
         FileHandle.standardOutput.write(Data(appsText(apps).utf8))
+    }
+    output.finish(ExitCode.ok, "done")
+
+case let .listInstalled(json):
+    let output = WorkerOutput(json: json)
+    let apps = listInstalled()
+    if json {
+        output.result(installedJSON(apps))
+    } else if !apps.isEmpty {
+        FileHandle.standardOutput.write(Data(appsText(apps.map { SharedApp(app: $0.app, name: $0.name) }).utf8))
     }
     output.finish(ExitCode.ok, "done")
 

@@ -16,6 +16,10 @@ pub enum Op {
         name: Option<String>,
     },
     ListApps,
+    /// The apps installed on the device, running or not (plan 2026-12-04-rapp-installed-apps): `{"ok":true,"apps":[{"app",
+    /// "name","uses"?,"last"?}]}`. Asked only of a device whose `list_apps` capabilities carry `installed` (macOS);
+    /// an older device answers "unknown op".
+    ListInstalled,
     /// 看一眼 (peek spec): what `app` is doing, for a card of it that is not open on the asking device. In use: who
     /// has it; else, with `rules` (the asker's state-rules pack for it, JSON), the first state the rules read off
     /// it in a short quiet look. Old devices answer `unknown op`.
@@ -185,6 +189,8 @@ mod tests {
         let v = serde_json::to_value(Op::Auth { password: None, name: None }).unwrap();
         assert_eq!(v, json!({"op":"auth"}));
         assert_eq!(serde_json::to_value(Op::ListApps).unwrap(), json!({"op":"list_apps"}));
+        assert_eq!(serde_json::to_value(Op::ListInstalled).unwrap(), json!({"op":"list_installed"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"list_installed"})).unwrap(), Op::ListInstalled);
         assert_eq!(
             serde_json::to_value(Op::Peek { app: "com.x".into(), rules: String::new() }).unwrap(),
             json!({"op":"peek","app":"com.x"})

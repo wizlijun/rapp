@@ -268,6 +268,17 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             log_request(state, &peer, json!({"op": "list_apps"}), &r);
             reply_and_finish(&mut s, r).await
         }
+        // Read-only, asked when a menu opens: a success writes nothing (like `logs`); failures stay visible.
+        Ok(Op::ListInstalled) => {
+            let r = match workers::list_installed(state).await {
+                Ok(apps) => ok(json!({"apps": apps})),
+                Err(e) => err(&e.to_string()),
+            };
+            if r["ok"] != true {
+                log_request(state, &peer, json!({"op": "list_installed"}), &r);
+            }
+            reply_and_finish(&mut s, r).await
+        }
         Ok(Op::Logs(q)) => {
             let dir = state.log_dir.clone();
             let r = match tokio::task::spawn_blocking(move || rapp_net::logq::query(&dir, &q, std::time::SystemTime::now())).await {

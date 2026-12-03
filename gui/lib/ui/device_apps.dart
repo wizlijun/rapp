@@ -1,6 +1,7 @@
 // A device's apps in groups, for the overview's 打开应用 menu (spec 2026-11-25-rapp-overview-open-apps-design) and
 // the device page. 终端 with the terminal apps it folds in, then 屏幕, then the apps ranked (plan
-// 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
+// 2026-12-04-rapp-pick-apps): ★ 常用 → 经常打开 → 正在运行 → 最近打开过, then the other apps installed on a Mac
+// (plan 2026-12-04-rapp-installed-apps).
 import '../hub_client.dart';
 import '../term/term_id.dart';
 import 'app_opens.dart';
@@ -13,6 +14,7 @@ const groupFavorites = '常用';
 const groupFrequent = '经常打开';
 const groupRunning = '正在运行';
 const groupRecent = '最近打开过';
+const groupOthers = '其他应用';
 
 /// Said on a row whose app is not running now.
 const notRunningWord = '没在运行';
@@ -23,7 +25,7 @@ class DeviceAppGroup {
   final List<HubApp> apps;
 
   /// One of the ranked groups below 终端 and 屏幕.
-  bool get ranked => const {groupFavorites, groupFrequent, groupRunning, groupRecent}.contains(title);
+  bool get ranked => const {groupFavorites, groupFrequent, groupRunning, groupRecent, groupOthers}.contains(title);
 
   /// The ids of [apps] that are not running now: a tap starts them.
   final Set<String> idle;
@@ -33,9 +35,13 @@ class DeviceAppGroup {
 
 /// [apps] null = not probed yet. A group with nothing in it is left out.
 /// [favorites] are this device's ★ apps in their order, [opened] its apps opened before (any order); [launch]: the
-/// device starts an app that is not running when asked by its id (macOS, Windows), so those are offered too.
+/// device starts an app that is not running when asked by its id (macOS, Windows), so those are offered too, and so
+/// are its [installed] apps (a Mac that lists them).
 List<DeviceAppGroup> deviceAppGroups(AppList? apps, TermList? terms,
-    {List<HubApp> favorites = const [], List<OpenedApp> opened = const [], bool launch = false}) {
+    {List<HubApp> favorites = const [],
+    List<OpenedApp> opened = const [],
+    List<InstalledApp> installed = const [],
+    bool launch = false}) {
   final entry = showsTermsEntry(terms);
   final graphical = apps?.capabilities?['graphical'] != false;
   final applications = graphical && apps?.capabilities?['applications'] != false;
@@ -50,20 +56,28 @@ List<DeviceAppGroup> deviceAppGroups(AppList? apps, TermList? terms,
     if (screen.isNotEmpty) DeviceAppGroup('屏幕', screen),
     if (apps != null)
       ...rankedAppGroups(all,
-          entry: entry, favorites: favorites, opened: opened, launch: launch && applications),
+          entry: entry, favorites: favorites, opened: opened, installed: installed, launch: launch && applications),
   ];
 }
 
-/// The apps below 终端 and 屏幕: [running] as the device listed them, ranked with [favorites] and [opened].
+/// The apps below 终端 and 屏幕: [running] as the device listed them, ranked with [favorites] and [opened]; with
+/// [launch], the [installed] apps not listed above come last under 其他应用, the most recently used first.
 List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
-    {required bool entry, List<HubApp> favorites = const [], List<OpenedApp> opened = const [], bool launch = false}) {
+    {required bool entry,
+    List<HubApp> favorites = const [],
+    List<OpenedApp> opened = const [],
+    List<InstalledApp> installed = const [],
+    bool launch = false}) {
   bool listed(String app) =>
       app != termsEntry && !isTermApp(app) && !app.startsWith('desktop:') && !(entry && terminalApps.contains(app));
   final live = {for (final a in running) if (listed(a.app)) a.app: a};
   final names = <String, String>{
     for (final a in opened) if (a.name.isNotEmpty && a.name != a.app) a.app: a.name,
     for (final f in favorites) if (f.name.isNotEmpty && f.name != f.app) f.app: f.name,
+    // The device's own name for an installed app is the one it shows now.
+    for (final a in installed) if (a.name.isNotEmpty && a.name != a.app) a.app: a.name,
   };
+  final systemUses = {for (final a in installed) a.app: a.uses};
   final shown = <String>{};
   final idle = <String>{};
   // The app as a row: the running one's name first, then a kept name that is not just the id.
@@ -78,8 +92,14 @@ List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
   }
 
   final favs = [for (final f in favorites) ?take(f.app, f.name)];
+  // rApp's own count first; a tie goes to the system's use count, then to the latest open from here.
+  int uses(String app) => systemUses[app] ?? 0;
   final byCount = [...opened]
-    ..sort((a, b) => a.count != b.count ? b.count.compareTo(a.count) : b.last.compareTo(a.last));
+    ..sort((a, b) => a.count != b.count
+        ? b.count.compareTo(a.count)
+        : uses(a.app) != uses(b.app)
+            ? uses(b.app).compareTo(uses(a.app))
+            : b.last.compareTo(a.last));
   final frequent = <HubApp>[];
   for (final a in byCount) {
     if (frequent.length == frequentMax) break;
@@ -88,12 +108,20 @@ List<DeviceAppGroup> rankedAppGroups(List<HubApp> running,
   final now = [for (final a in running) ?take(a.app, a.name)];
   final byLast = [...opened]..sort((a, b) => b.last.compareTo(a.last));
   final recent = [for (final a in byLast) ?take(a.app, a.name)];
+  final byUse = [...installed]
+    ..sort((a, b) => a.last != b.last
+        ? b.last.compareTo(a.last)
+        : a.uses != b.uses
+            ? b.uses.compareTo(a.uses)
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  final others = [for (final a in byUse) ?take(a.app, a.name)];
   Set<String> idleOf(List<HubApp> rows) => {for (final a in rows) if (idle.contains(a.app)) a.app};
   return [
     if (favs.isNotEmpty) DeviceAppGroup(groupFavorites, favs, idle: idleOf(favs)),
     if (frequent.isNotEmpty) DeviceAppGroup(groupFrequent, frequent, idle: idleOf(frequent)),
     if (now.isNotEmpty) DeviceAppGroup(groupRunning, now),
     if (recent.isNotEmpty) DeviceAppGroup(groupRecent, recent, idle: idleOf(recent)),
+    if (others.isNotEmpty) DeviceAppGroup(groupOthers, others, idle: idleOf(others)),
   ];
 }
 

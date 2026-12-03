@@ -4781,14 +4781,52 @@ class MainState extends ChangeNotifier {
   /// [id] starts an app that is not running when asked by its id (macOS, Windows; a Linux id is a process).
   bool launchesById(String id) => const {DeviceOs.macos, DeviceOs.windows}.contains(deviceOs(id));
 
-  /// [id]'s apps for 打开应用 and the device page: 终端, 屏幕, then ★ 常用 → 经常打开 → 正在运行 → 最近打开过.
+  /// [id]'s apps for 打开应用 and the device page: 终端, 屏幕, then ★ 常用 → 经常打开 → 正在运行 → 最近打开过 → 其他应用.
   List<DeviceAppGroup> appGroupsOf(String id) => deviceAppGroups(
         probes[id]?.apps,
         hub?.termLists[id],
         favorites: [for (final f in workspace.favorites) if (f.device == id) HubApp(f.bundle, f.name)],
         opened: appOpens.of(id),
+        installed: installedApps[id] ?? const [],
         launch: launchesById(id),
       );
+
+  // ---- apps installed on a Mac (plan 2026-12-04-rapp-installed-apps) ----
+
+  /// Each device's installed apps as last read; read when 打开应用 or the device page opens, never on a timer.
+  final installedApps = <String, List<InstalledApp>>{};
+
+  /// When each device's installed apps were last asked for, and the devices being asked now.
+  final _installedAt = <String, DateTime>{};
+  final _installedLoading = <String>{};
+
+  /// How long a read of the installed apps is good for (the host keeps its own copy as long).
+  static const installedKept = Duration(minutes: 1);
+
+  /// [id] lists the apps installed on it: a Mac whose service says so (an older one does not).
+  bool listsInstalled(String id) =>
+      deviceOs(id) == DeviceOs.macos && probes[id]?.apps?.capabilities?['installed'] == true;
+
+  /// Reads [id]'s installed apps in the background, when it lists them: [again] reads once more when the last read
+  /// is over [installedKept] old (打开应用 opening); without it, only a device never read yet (the device page).
+  /// A failed read keeps what was there.
+  void loadInstalled(String id, {bool again = true}) {
+    if (!hubUsable || !listsInstalled(id) || _installedLoading.contains(id)) return;
+    final at = _installedAt[id];
+    if (at != null && (!again || _now().difference(at) < installedKept)) return;
+    _installedAt[id] = _now();
+    _installedLoading.add(id);
+    hub!.installed(id).then((apps) {
+      installedApps[id] = apps;
+      notifyListeners();
+    }, onError: (_) {}).whenComplete(() => _installedLoading.remove(id));
+  }
+
+  /// [id]'s running apps read again, and its installed apps once the answer says it lists them.
+  void readApps(String id) {
+    loadInstalled(id);
+    probe(id).then((_) => loadInstalled(id));
+  }
 
   /// [name], unless it is only [app]'s id: then the name the device lists it under, or the one kept from an
   /// earlier open or a favourite. Never shows a bare id when a name is known.
@@ -4799,6 +4837,9 @@ class MainState extends ChangeNotifier {
     }
     final kept = appOpens.find(id, app)?.name;
     if (kept != null && kept.isNotEmpty && kept != app) return kept;
+    for (final a in installedApps[id] ?? const <InstalledApp>[]) {
+      if (a.app == app && a.name.isNotEmpty && a.name != app) return a.name;
+    }
     for (final f in workspace.favorites) {
       if (f.device == id && f.bundle == app && f.name.isNotEmpty && f.name != app) return f.name;
     }
@@ -6016,6 +6057,8 @@ class MainState extends ChangeNotifier {
       probes.remove(id);
       _seenOnline.remove(id);
       _offlineSince.remove(id);
+      installedApps.remove(id);
+      _installedAt.remove(id);
       if (deviceTab == id) deviceTab = null;
       if (workspace.favorites.any((f) => f.device == id)) {
         workspace.favorites.removeWhere((f) => f.device == id);

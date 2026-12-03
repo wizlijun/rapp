@@ -17,6 +17,10 @@ fn caps(graphical: bool) -> Value {
     if cfg!(any(unix, windows)) {
         c["reply"] = json!(true);
     }
+    // Installed apps: a graphical Mac only (plan 2026-12-04-rapp-installed-apps).
+    if graphical && cfg!(target_os = "macos") {
+        c["installed"] = json!(true);
+    }
     c
 }
 
@@ -430,6 +434,21 @@ async fn list_apps_reports_and_stores_permissions() {
     assert!(["macos", "windows", "linux", "omarchy"].contains(&os.as_str()), "{r}");
     assert_eq!(r, json!({"ok":true,"apps":apps(),"permissions":perms(true, false),"capabilities":caps(true),"os":os,"version":env!("CARGO_PKG_VERSION")}));
     assert_eq!(ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["permissions"], perms(true, false));
+}
+
+/// `list_installed` (plan 2026-12-04-rapp-installed-apps): the host's list as it gave it, read once a minute.
+#[tokio::test]
+async fn list_installed_is_kept_a_minute() {
+    let a = service().await;
+    let ep = b_endpoint();
+    let (conn, _) = direct(&ep, a_addr(&a.svc), json!({"op":"auth","password":PASSWORD})).await;
+    let want = json!([{"app":"com.example.notes","name":"Notes","uses":3,"last":100},{"app":"com.example.echo","name":"Echo"}]);
+    let r = req(&conn, json!({"op":"list_installed"})).await;
+    assert_eq!(r, json!({"ok":true,"apps":want}));
+    let r = req(&conn, json!({"op":"list_installed"})).await;
+    assert_eq!(r["apps"], want);
+    let runs = std::fs::read_to_string(a.bins.path().join("installed.log")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "{runs}");
 }
 
 #[tokio::test]

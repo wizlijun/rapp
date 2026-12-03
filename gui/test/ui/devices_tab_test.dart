@@ -37,6 +37,7 @@ void main() {
   var termRows = <Map<String, dynamic>>[];
   List<Map<String, dynamic>>? remoteApps;
   String? appsOs;
+  List<Map<String, Object>>? installed;
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
@@ -55,6 +56,7 @@ void main() {
     termRows = [];
     remoteApps = null;
     appsOs = null;
+    installed = null;
     tmp = Directory.systemTemp.createTempSync('devices_tab_test');
     t = FakeTransport();
     hub = HubClient(t);
@@ -105,6 +107,8 @@ void main() {
             'capabilities': ?capabilities,
             'os': ?appsOs,
           });
+        case 'installed':
+          t.emit({'event': 'installed', 'req': req, 'id': cmd['id'], 'apps': installed ?? []});
         case 'terms':
           if (termsOff) return t.emit({'event': 'terms', 'req': req, 'id': cmd['id'], 'off': true});
           t.emit({'event': 'terms', 'req': req, 'id': cmd['id'], 'path': 'lan', 'terms': termRows, 'hosts': termHosts});
@@ -505,6 +509,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), containsPair('app', 'com.apple.TextEdit'));
     expect(s.openedApps('111').single.count, 2);
+  });
+
+  testWidgets('a Mac that lists its installed apps shows them under 其他应用; a tap starts one', (tester) async {
+    appsOs = 'macos';
+    capabilities = {'graphical': true, 'installed': true};
+    installed = [
+      {'app': 'com.apple.Safari', 'name': 'Safari', 'uses': 9, 'last': 300},
+      {'app': 'com.apple.Numbers', 'name': 'Numbers', 'uses': 2, 'last': 200},
+    ];
+    await pumpTab(tester);
+    await selectMini(tester);
+    await tester.pumpAndSettle();
+    expect(t.sent.where((m) => m['cmd'] == 'installed'), isNotEmpty);
+    expect(find.text('其他应用'), findsOneWidget);
+    expect(find.byKey(const Key('app-com.apple.Safari')), findsOneWidget);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    expect(y('app-com.apple.Safari'), lessThan(y('app-com.apple.Numbers')));
+    expect(find.descendant(of: find.byKey(const Key('app-com.apple.Numbers')), matching: find.text('没在运行')),
+        findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('open-com.apple.Numbers')));
+    await tester.tap(find.byKey(const Key('open-com.apple.Numbers')));
+    await tester.pumpAndSettle();
+    expect(t.sent.lastWhere((m) => m['cmd'] == 'open'), containsPair('app', 'com.apple.Numbers'));
   });
 
   testWidgets('Linux: apps opened before that are not running are not listed', (tester) async {

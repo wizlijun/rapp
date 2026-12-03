@@ -281,6 +281,25 @@ void main() {
       expect(await hub.stateHost(), '222');
     });
 
+    test('installed: the apps installed on a device, with the system\'s use; bad rows skipped', () async {
+      final f = hub.installed('111');
+      expect(t.sent.last, containsPair('cmd', 'installed'));
+      expect(t.sent.last, containsPair('id', '111'));
+      t.emit({
+        'event': 'installed', 'id': '111', 'req': t.sent.last['req'],
+        'apps': [
+          {'app': 'com.apple.Numbers', 'name': 'Numbers', 'uses': 3, 'last': 100},
+          {'app': 'com.x.Plain', 'name': 'Plain'},
+          {'app': '', 'name': 'Empty'},
+          {'name': 'No id'},
+          'junk',
+        ],
+      });
+      final apps = await f;
+      expect([for (final a in apps) (a.app, a.name, a.uses, a.last)],
+          [('com.apple.Numbers', 'Numbers', 3, 100), ('com.x.Plain', 'Plain', 0, 0)]);
+    });
+
     test('logs on an old peer throws unknown op', () async {
       final f = hub.logs(id: '111', query: const LogQuery());
       t.emit({'event': 'error', 'req': t.sent.last['req'], 'error': 'unknown op'});

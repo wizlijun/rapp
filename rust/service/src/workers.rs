@@ -40,11 +40,19 @@ pub struct Workers {
     map: Mutex<HashMap<String, Worker>>,
     next_gen: Mutex<u64>,
     spawn_lock: tokio::sync::Mutex<()>,
+    /// The last `list-installed` answer and when it came (kept `INSTALLED_KEEP`).
+    installed: tokio::sync::Mutex<Option<(Instant, Value)>>,
 }
 
 impl Workers {
     pub fn new(idle: Duration) -> Workers {
-        Workers { idle, map: Mutex::default(), next_gen: Mutex::new(0), spawn_lock: Default::default() }
+        Workers {
+            idle,
+            map: Mutex::default(),
+            next_gen: Mutex::new(0),
+            spawn_lock: Default::default(),
+            installed: Default::default(),
+        }
     }
 
     /// Closes every worker's stdin.
@@ -117,6 +125,19 @@ pub fn capabilities(state: &State) -> Value {
 }
 
 fn capabilities_from(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
+    let caps = capabilities_base(graphical, terminal, perms, prelogin);
+    with_installed(caps, graphical && !prelogin && perms["platform"].is_null())
+}
+
+/// `installed`: `list_installed` works here (plan 2026-12-04-rapp-installed-apps); only the macOS host lists them.
+fn with_installed(mut caps: Value, mac_host: bool) -> Value {
+    if mac_host && cfg!(target_os = "macos") {
+        caps["installed"] = json!(true);
+    }
+    caps
+}
+
+fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: bool) -> Value {
     if prelogin {
         return json!({
             "graphical": true,
@@ -309,6 +330,38 @@ pub async fn list_apps(state: &State) -> Result<(Value, Option<Value>)> {
         state.set_permissions(p.clone());
     }
     Ok((v["apps"].clone(), perms))
+}
+
+/// How long a `list-installed` answer is kept: reading the app folders and Spotlight takes most of a second.
+const INSTALLED_KEEP: Duration = Duration::from_secs(60);
+
+/// The most installed apps sent (the most recently used first, as the host orders them): keeps the reply well under
+/// the 64 KiB line limit.
+pub(crate) const INSTALLED_MAX: usize = 300;
+
+/// The apps of a `list-installed` answer, cut to `INSTALLED_MAX`; the host's `error` when it cannot list them.
+pub(crate) fn installed_apps(v: &Value) -> Result<Value> {
+    if let Some(apps) = v["apps"].as_array() {
+        return Ok(Value::Array(apps.iter().take(INSTALLED_MAX).cloned().collect()));
+    }
+    Err(anyhow!("{}", v["error"].as_str().unwrap_or("rapp-host list-installed gave no apps")))
+}
+
+/// The apps installed on this device, running or not (plan 2026-12-04-rapp-installed-apps), at most a minute old.
+pub async fn list_installed(state: &State) -> Result<Value> {
+    if state.prelogin_mode.is_some() || state.prelogin {
+        bail!("not supported before login");
+    }
+    if client_only_linux(state) {
+        bail!("not supported");
+    }
+    let mut kept = state.workers.installed.lock().await;
+    if let Some((_, apps)) = kept.as_ref().filter(|(at, _)| at.elapsed() < INSTALLED_KEEP) {
+        return Ok(apps.clone());
+    }
+    let apps = installed_apps(&run_json(state, &["list-installed"]).await?)?;
+    *kept = Some((Instant::now(), apps.clone()));
+    Ok(apps)
 }
 
 /// Port and token of the worker for `app`, starting one if needed; counts a session.
@@ -701,6 +754,33 @@ mod os_tests {
         let caps = capabilities_from(true, false, &p, false);
         assert_eq!(caps["desktop"], json!(true));
         assert_eq!(caps["applications"], json!(cfg!(target_os = "linux")));
+    }
+
+    /// Installed apps are listed on macOS only, by a graphical host (plan 2026-12-04-rapp-installed-apps).
+    #[test]
+    fn installed_only_on_a_graphical_mac() {
+        use super::capabilities_from;
+        use serde_json::json;
+        let caps = capabilities_from(true, true, &json!({}), false);
+        assert_eq!(caps.get("installed").cloned(), cfg!(target_os = "macos").then(|| json!(true)));
+        assert!(capabilities_from(false, true, &json!({}), false).get("installed").is_none());
+        assert!(capabilities_from(true, true, &json!({}), true).get("installed").is_none());
+        let windows = json!({"platform": "windows", "applications": true});
+        assert!(capabilities_from(true, true, &windows, false).get("installed").is_none());
+    }
+
+    #[test]
+    fn installed_list_is_cut_to_its_most_recent() {
+        use super::{installed_apps, INSTALLED_MAX};
+        use serde_json::json;
+        let many: Vec<_> = (0..INSTALLED_MAX + 5).map(|i| json!({"app": format!("x.{i}"), "name": "N"})).collect();
+        let v = installed_apps(&json!({"apps": many})).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), INSTALLED_MAX);
+        assert_eq!(v[0]["app"], "x.0");
+        // A host that cannot list them says why.
+        let e = installed_apps(&json!({"ok": false, "error": "not supported"})).unwrap_err();
+        assert_eq!(e.to_string(), "not supported");
+        assert!(installed_apps(&json!({"what": 1})).is_err());
     }
 
     #[test]

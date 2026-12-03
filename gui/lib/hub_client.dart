@@ -124,6 +124,16 @@ class HubApp {
   final List<RemoteDisplay> displays;
 }
 
+/// An app installed on a Mac, running or not (plan 2026-12-04-rapp-installed-apps). [uses] and [last] (unix seconds)
+/// are the system's record of its use; 0 when it has none.
+class InstalledApp {
+  const InstalledApp(this.app, this.name, {this.uses = 0, this.last = 0});
+  final String app;
+  final String name;
+  final int uses;
+  final int last;
+}
+
 /// A `version` or `os` field: a non-empty string, else none.
 String? _word(Object? v) => v is String && v.isNotEmpty ? v : null;
 
@@ -513,6 +523,17 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
         os: _word(m['os']),
         resident: _word(m['resident']),
         prelogin: m['prelogin'] == true);
+  }
+
+  /// The apps installed on host [id], running or not; ask only a host whose capabilities carry `installed`.
+  Future<List<InstalledApp>> installed(String id) async {
+    final m = await _request({'cmd': 'installed', 'id': id}, 'installed');
+    int n(Object? v) => v is int ? v : 0;
+    return [
+      for (final a in (m['apps'] as List? ?? const []).whereType<Map>())
+        if (a['app'] case final String app when app.isNotEmpty)
+          InstalledApp(app, guiAppName(app, '${a['name'] ?? app}'), uses: n(a['uses']), last: n(a['last'])),
+    ];
   }
 
   /// The 日志 screen's query, on this machine or on host [id]. An old peer answers `unknown op`.

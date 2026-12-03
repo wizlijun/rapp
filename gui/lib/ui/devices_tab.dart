@@ -97,7 +97,11 @@ class _DevicesTabState extends State<DevicesTab> {
     state.selectDevice(id);
     if (id == null) return;
     final p = state.probes[id];
-    if (p == null || p.lamp != Lamp.connecting) state.probe(id);
+    if (p == null || p.lamp != Lamp.connecting) {
+      state.readApps(id);
+    } else {
+      state.loadInstalled(id);
+    }
   }
 
   @override
@@ -266,6 +270,10 @@ class _DevicesTabState extends State<DevicesTab> {
     final pathWord = routeWord(state.pathOf(id), forced: forced);
     final terms = state.hub?.termLists[id];
     final groups = state.appGroupsOf(id);
+    // A Mac's installed apps, read once when its page first shows; picking the device again reads them again.
+    if (state.listsInstalled(id) && !state.installedApps.containsKey(id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => state.loadInstalled(id, again: false));
+    }
     final desktop = (apps?.apps ?? const <HubApp>[]).where((a) => a.app == 'desktop:').firstOrNull;
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
     return [
