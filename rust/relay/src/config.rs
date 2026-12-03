@@ -183,7 +183,7 @@ impl Default for Limits {
             max_conns: 4096,
             max_conns_per_ip: 16,
             max_streams: 128,
-            max_relayed_per_device: 32,
+            max_relayed_per_device: 99,
             max_devices: 10000,
             max_devices_per_tenant: 64,
             max_tenants: 5000,
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(c.limits.max_streams, 128);
         assert_eq!(c.audit.keep_days, 180);
         let l = &c.limits;
-        assert_eq!((l.max_conns, l.max_conns_per_ip, l.max_relayed_per_device, l.max_devices), (4096, 16, 32, 10000));
+        assert_eq!((l.max_conns, l.max_conns_per_ip, l.max_relayed_per_device, l.max_devices), (4096, 16, 99, 10000));
         assert_eq!((l.max_devices_per_tenant, l.max_tenants), (64, 5000));
         assert_eq!(c.tcp, Some("0.0.0.0:22026".parse().unwrap()));
         assert!(c.tcp_relay);

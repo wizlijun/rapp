@@ -316,7 +316,7 @@ agent 规则：不手改；要换启动参数就改上面两处模板，**两处
 | `limits.max_conns` | `RAPP_RELAY_LIMIT_MAX_CONNS` | `4096` | 总连接数 |
 | `limits.max_conns_per_ip` | `RAPP_RELAY_LIMIT_MAX_CONNS_PER_IP` | `16` | 每个来源地址的连接数 |
 | `limits.max_streams` | `RAPP_RELAY_LIMIT_MAX_STREAMS` | `128` | 每条连接的并发流 |
-| `limits.max_relayed_per_device` | `RAPP_RELAY_LIMIT_MAX_RELAYED_PER_DEVICE` | `32` | 每台设备同时被中继的流 |
+| `limits.max_relayed_per_device` | `RAPP_RELAY_LIMIT_MAX_RELAYED_PER_DEVICE` | `99` | 每台设备同时被中继的流 |
 | `limits.max_devices` | `RAPP_RELAY_LIMIT_MAX_DEVICES` | `10000` | 入网设备数（所有用户合计） |
 | `limits.max_devices_per_tenant` | `RAPP_RELAY_LIMIT_MAX_DEVICES_PER_TENANT` | `64` | 每个用户的入网设备数，只在新入网时查；单 key 升级上来的 relay 也算 |
 | `limits.max_tenants` | `RAPP_RELAY_LIMIT_MAX_TENANTS` | `5000` | 用户数（`tenant_invite` 超了回 `limit`） |

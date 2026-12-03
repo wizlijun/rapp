@@ -12,7 +12,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::compat::{Compat, FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 
@@ -411,8 +411,12 @@ async fn drive<S>(
                     line.push(b'\n');
                     closer = Some(Box::pin(async move {
                         let mut s = s.compat();
-                        if s.write_all(&line).await.is_ok() {
-                            let _ = s.shutdown().await;
+                        if s.write_all(&line).await.is_ok() && s.shutdown().await.is_ok() {
+                            // Until the device has read the line and closed its end: a socket closed
+                            // with the device's bytes unread resets the connection, and a reset can
+                            // take the line the device has not read yet with it. CLOSE_WAIT bounds this.
+                            let mut sink = [0u8; 64];
+                            while matches!(s.read(&mut sink).await, Ok(n) if n > 0) {}
                         }
                     }));
                 } else if let Some(tx) = opens.pop_front() {
