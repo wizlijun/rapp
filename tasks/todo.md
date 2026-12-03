@@ -2844,6 +2844,12 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 对齐 `0.15.126`（`d66f4494` 顶栏 `全景` 与范围菜单合二为一、`自由区` 在 `#` 清单中支持多选，及 `88886ebc` 全局设置自定义写作面板快捷键并接入 Linux `WorkerSessionPort` / `FlutterEditor` / `term_keys`，分离窗口 `rapp_windows.cc` 保持 `Ctrl+Enter` 待跟进）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,474 项测试（`+5474 ~7` 零失败一次通过）。
 - [x] `v0.15.126`（源码 `7e8a32ae`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.126` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015126-parity.md`。
 
+## Linux 0.15.129 版本跟随对齐与发布（2026-12-03）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），跳过 Windows-only `v0.15.127`–`v0.15.128`，基于 `v0.15.129`（`2640c7c0`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.129](https://github.com/wizlijun/rapp/releases/tag/v0.15.129) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`/`SHA256SUMS`、`latest.json` 共 12 项资产及 `Latest` 标记）。
+- [x] 对齐 `0.15.129`（总览首行指标格支持点击筛选与查看详情、Linux/Windows `Alt+Shift+←/→` 按菜单顺序循环切项目范围、顶栏项目名按剩余宽度自适应显示）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,482 项测试（`+5482 ~7` 零失败一次通过）。
+- [x] `v0.15.129`（源码 `eeae8b4b`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.129` 全部 12 项资产及 `v0.15.127`–`v0.15.128`、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-03-linux-015129-parity.md`。
+
 ## 打开串流前先还原隐藏 / 最小化的窗口（fix/restore-hidden-windows，2026-12-03）
 起因：Linux 上打开一个窗口全被最小化的 app，报 `rapp-host exited: application has no visible windows`；Windows、macOS 同一个根因（列窗口时把最小化 / 隐藏的跳过了，打开前也不还原）。现在正常打开（不是「看一眼」的探测）时先还原，再串流；运行中按键时窗口全没了，也先还原。
 - [x] macOS + Linux 已合进 main（cf377630）。Mac 上：`swift build`；host-linux 交叉 `cargo check` / clippy `-D warnings`（x86_64-unknown-linux-musl）；Hyprland `restore_target` 的单测在临时 crate 里跑过（host-linux 的测试这台 Mac 链接不了）。
