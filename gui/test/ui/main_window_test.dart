@@ -30,6 +30,7 @@ import 'package:rapp/layout/layout_stage.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/ui/fullscreen.dart';
 import 'package:rapp/ui/main_state.dart';
+import 'package:rapp/ui/scope.dart';
 import 'package:rapp/ui/log_screen.dart';
 import 'package:rapp/ui/main_window.dart';
 import 'package:rapp/ui/wait_card.dart';
@@ -892,7 +893,7 @@ void main() {
     }
   });
 
-  testWidgets('the shifted chord goes back to the previous project and does not step', (tester) async {
+  testWidgets('the scope arrows step through the project menu and do not step the session', (tester) async {
     debugDefaultTargetPlatformOverride = Platform.isMacOS ? TargetPlatform.macOS : TargetPlatform.linux;
     try {
       await pump(tester);
@@ -908,30 +909,28 @@ void main() {
       s.switchProject(b.id);
       s.select('111/C');
       await tester.pump();
-      Future<void> press() async {
+      Future<void> press(LogicalKeyboardKey arrow) async {
         final mods = Platform.isMacOS
-            ? [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.shiftLeft]
-            : [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.shiftLeft];
+            ? [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]
+            : [LogicalKeyboardKey.altLeft, LogicalKeyboardKey.shiftLeft];
         for (final m in mods) {
           await tester.sendKeyDownEvent(m);
         }
-        await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft);
+        await tester.sendKeyEvent(arrow);
         for (final m in mods.reversed) {
           await tester.sendKeyUpEvent(m);
         }
         await tester.pump();
       }
 
-      // No previous project: nothing happens, and it is not the previous session either.
-      await press();
-      expect((s.currentProject, s.currentKey), (b.id, '111/C'));
-      s.switchProject(a.id);
-      s.switchProject(b.id);
-      s.select('111/C');
-      await tester.pump();
-      await press();
+      // 自由区, A, B, 全部: ← from B is A, stopping where A was left; → goes back to B.
+      await press(LogicalKeyboardKey.arrowLeft);
       expect(s.currentProject, a.id);
       expect(s.currentKey, '111/A');
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(s.currentProject, b.id);
+      await press(LogicalKeyboardKey.arrowRight);
+      expect(s.scope, const Scope.all());
       await tester.pump(MainState.cueFor);
     } finally {
       debugDefaultTargetPlatformOverride = null;

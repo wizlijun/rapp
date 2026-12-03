@@ -198,11 +198,11 @@ static BOOL RappIsHotkey(unsigned short code, NSEventModifierFlags flags){
             return;
         }
         if([key isEqual:@"f"]){if(!event.isARepeat)[self.window toggleFullScreen:nil];return;}
-    }
-    // ⌃⌘⇧[ (the [ key by where it sits; Shift makes it {): back to the previous project. ⌃⌘[ stays the session's.
-    if(flags==(NSEventModifierFlagControl|NSEventModifierFlagCommand|NSEventModifierFlagShift) && event.keyCode==33){
-        if(!event.isARepeat && owner.event)owner.event(@"shortcut",@"project-back",nil);
-        return;
+        // ⌃⌘← ⌃⌘→ (by key code): the project menu's previous and next scope.
+        if(event.keyCode==123||event.keyCode==124){
+            if(!event.isARepeat && owner.event)owner.event(@"shortcut",event.keyCode==123?@"scope-prev":@"scope-next",nil);
+            return;
+        }
     }
     if((flags & ~NSEventModifierFlagShift)==NSEventModifierFlagCommand){
         NSString *key=event.charactersIgnoringModifiers;
