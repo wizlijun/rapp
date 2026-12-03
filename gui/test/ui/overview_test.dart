@@ -1585,6 +1585,45 @@ void main() {
     expect(find.byKey(const Key('column-m9')), findsNothing);
   });
 
+  testWidgets('in a project: 终端 and 桌面 stay on top of every column; 常用 keeps only the project\'s', (tester) async {
+    hosts = [
+      {'id': 'm1', 'name': 'mini'},
+      {'id': 'm2', 'name': 'gpu'},
+    ];
+    appsOf = {
+      'm1': [
+        {'app': 'desktop:', 'name': '桌面'},
+        {'app': 'com.x.Notes', 'name': 'Notes'},
+        {'app': 'com.x.Safari', 'name': 'Safari'},
+      ],
+    };
+    await boot(tester, apps: ['m1/a1', 'm1/desktop:']);
+    s.hub!.termLists['m1'] = const TermList('m1');
+    final a = s.createProject('甲')!;
+    s.addMember(a.id, const AppRef('m1', 'a1', 'a1'));
+    s.toggleFavorite('m1', 'com.x.Notes', 'Notes');
+    s.toggleFavorite('m1', 'com.x.Safari', 'Safari');
+    s.addMember(a.id, const AppRef('m1', 'com.x.Notes', 'Notes'));
+    s.switchProject(a.id);
+    await show(tester);
+    double y(String k) => tester.getTopLeft(find.byKey(Key(k))).dy;
+    // The desktop is in no project, yet it keeps its place under 终端, above the project's sessions.
+    expect(y('ov-default-m1/terms:'), lessThan(y('block-m1/desktop:')));
+    expect(y('block-m1/desktop:'), lessThan(y('block-m1/a1')));
+    expect(find.byKey(const Key('ov-favorite-m1/com.x.Notes')), findsOneWidget);
+    expect(find.byKey(const Key('ov-favorite-m1/com.x.Safari')), findsNothing, reason: 'not in 甲');
+    // A device tagged with the project, nothing of it open: its 终端 card, not an empty column.
+    s.tagDevice('m2', a.id, true);
+    await tester.pump();
+    expect(find.byKey(const Key('ov-default-m2/terms:')), findsOneWidget);
+    expect(inside('column-m2', find.text('没有打开的 app')), findsNothing);
+    // The same in 自由区.
+    s.setDeviceFreeZone('m2', true);
+    s.switchFreeZone();
+    await tester.pump();
+    expect(find.byKey(const Key('ov-default-m2/terms:')), findsOneWidget);
+  });
+
   testWidgets('a device column\'s 「⋯」 → 项目 ticks its projects, 自由区 and a 新项目; the list stays open', (tester) async {
     final p = await twoProjects(tester);
     await show(tester);
@@ -2440,6 +2479,15 @@ void main() {
       await tester.tap(row);
       await tester.pump();
       expect(m.fronted, ['term:pty:win1']);
+    });
+
+    testWidgets('本机 with its 终端 card does not also say 没有打开的 app', (tester) async {
+      await boot(tester);
+      final m = await showPc(tester);
+      m.setTerms(terms([('term:pty:a', null)]));
+      await tester.pump();
+      expect(find.byKey(const Key('local-terms')), findsOneWidget);
+      expect(inside('column-local', find.text('没有打开的 app')), findsNothing);
     });
   });
 }

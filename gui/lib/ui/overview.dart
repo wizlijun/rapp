@@ -897,7 +897,7 @@ class _Column extends StatelessWidget {
   /// 打开应用.
   final bool filtered;
 
-  /// In a project or the free zone: only its sessions, no default cards or favourites.
+  /// In a project or the free zone: only its sessions and favourites; the default cards stay.
   final bool scoped;
   final DeviceColumn col;
   final ServiceMonitor? monitor;
@@ -924,14 +924,28 @@ class _Column extends StatelessWidget {
     final t = RappTokens.of(context);
     final id = col.id;
     final small = Theme.of(context).textTheme.bodySmall;
-    // 终端 first, 桌面 second on every remote device (user, 2026-11-30); they leave 常用 and the session list.
-    final defaults = id == null || scoped || filtered
+    // 终端 first, 桌面 second on every remote device (user, 2026-11-30), in a project or 自由区 too: what is pinned
+    // never comes and goes (user, 2026-12-04). They leave 常用 and the session list. The 桌面 slot holds the device's
+    // open desktop whatever project it is in, so it is read from every session, not only the scope's.
+    final defaults = id == null || filtered
         ? null
-        : deviceDefaults(id, entries: col.entries, terms: state.hub?.termLists[id], apps: state.probes[id]?.apps);
+        : deviceDefaults(id,
+            entries: [for (final e in state.listed) if (e.id == id) e],
+            terms: state.hub?.termLists[id],
+            apps: state.probes[id]?.apps);
     final shown = {defaults?.term?.key, defaults?.deskRef?.key};
-    final entries = [for (final e in col.entries) if (!identical(e, defaults?.desk)) e];
-    final favorites =
-        id == null || scoped || filtered ? const <AppRef>[] : [for (final f in state.idleFavorites) if (f.device == id && !shown.contains(f.key)) f];
+    final entries = [for (final e in col.entries) if (e.key != defaults?.desk?.key) e];
+    // 常用: in a scope only its own, as in the side panel.
+    final favorites = id == null || filtered
+        ? const <AppRef>[]
+        : [
+            for (final f in state.splitByScope(state.idleFavorites, (f) => f.key).inside)
+              if (f.device == id && !shown.contains(f.key)) f,
+          ];
+    // 本机's own cards: its rapp terminals and who is in. With either, the column is not empty.
+    final localTerms = id == null && monitor?.localTerms != null && !filtered;
+    final inbound = id == null && monitor != null && !filtered;
+    final localBusy = localTerms || (inbound && (monitor!.status?.sessions.isNotEmpty ?? false));
     // 余力 (device-load §7), read where 需要你 reads it.
     final load = state.columnLoad(id, local: monitor, offline: col.offline);
     final loadNow = columnLoadNow(state.hub, monitor, id);
@@ -1028,7 +1042,7 @@ class _Column extends StatelessWidget {
         // so the column is as tall as what it holds.
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // The text terminals rapp-term runs here, first: the ones other devices can open too.
-          if (id == null && monitor?.localTerms != null && !filtered)
+          if (localTerms)
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: LocalTerms(
@@ -1052,14 +1066,18 @@ class _Column extends StatelessWidget {
             _defaultCard(context, f, noLock),
             const SizedBox(height: 8),
           ],
-          if (entries.isEmpty && defaults?.term == null && defaults?.desk == null && defaults?.deskRef == null)
+          if (entries.isEmpty &&
+              defaults?.term == null &&
+              defaults?.desk == null &&
+              defaults?.deskRef == null &&
+              !localBusy)
             Text('没有打开的 app', style: TextStyle(color: t.muted)),
           for (final (i, e) in entries.indexed) ...[
             if (i > 0) const SizedBox(height: 8),
             SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
           // Who is in on this machine: not tasks, so they follow the sessions and open nothing.
-          if (id == null && monitor != null && !filtered)
+          if (inbound)
             InboundGroup(
               sessions: monitor!.status?.sessions ?? const [],
               hosts: state.hub?.hosts ?? const [],
