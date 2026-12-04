@@ -360,7 +360,9 @@ final class Session {
     /// Whether this login session is on the screen (multi-account §4.1), as last looked; from the hello until the end.
     private var console: ConsoleWatcher?
     private var onScreen = true
-    private var otherUser = OtherUserPacer()
+    /// When this session last went on or off the screen (uptime), and how many captures were restarted since.
+    private var consoleChangedAt: TimeInterval?
+    private var captureRestarts = 0
 
     /// The window table last sent; input and window commands are checked against it.
     private var table: [WindowInfo] = []
@@ -447,7 +449,7 @@ final class Session {
         // Every command from B passes one gate; only input can be held back (R7).
         switch message {
         case .text, .key, .mouse, .scroll, .paste, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
-            guard started, !failing, passConsole(message), admit(message) else { return }
+            guard started, !failing, admit(message) else { return }
         default:
             break
         }
@@ -648,34 +650,43 @@ final class Session {
 
     // MARK: Another account on the screen (multi-account §4)
 
-    /// Off the screen only `setStream` and `setView` go ahead; the rest is dropped before anything acts on A,
-    /// B is told "other user" (at most once a second) and a paste gets its answer.
-    private func passConsole(_ message: Message) -> Bool {
-        guard !passesOffConsole(message), !Console.here() else { return true }
-        if otherUser.pass(at: ProcessInfo.processInfo.systemUptime) { send(.inputBlocked(by: otherUserBy)) }
-        if case let .paste(seq, _) = message { send(.pasted(seq: seq, error: otherUserNotice)) }
-        return false
-    }
-
-    /// Follows the screen for the whole session.
+    /// Follows the screen for the whole session, for the log: input goes on either way (multi-account phase 2);
+    /// unlock and lock read the screen themselves when they act.
     private func startConsole() {
         let watcher = ConsoleWatcher(queue: queue) { [weak self] here in self?.consoleLooked(here) }
         console = watcher
         watcher.start()
     }
 
-    /// Every look (each second, and on a switch): while off the screen B is told "other user" each second, which
-    /// keeps its view-only state; B lets it go after 3 s without one. Not before `ready` (`sentLocked` set).
     private func consoleLooked(_ here: Bool) {
+        guard !ended, !failing, here != onScreen else { return }
+        onScreen = here
+        consoleChangedAt = ProcessInfo.processInfo.systemUptime
+        captureRestarts = 0
+        output.log(here ? "session is on the screen" : "session left the screen")
+    }
+
+    /// The capture stopped without being asked. Right around an account switch it is started again (the watcher can
+    /// see the switch a moment after the stream stops, so this looks 2 s later); otherwise the session ends.
+    private func captureStopped(_ reason: String) {
         guard !ended, !failing else { return }
-        if here != onScreen {
-            onScreen = here
-            output.log(here ? "session is on the screen" : "session left the screen")
-        }
-        if here {
-            otherUser.reset()
-        } else if sentLocked != nil, otherUser.pass(at: ProcessInfo.processInfo.systemUptime, force: true) {
-            send(.inputBlocked(by: otherUserBy))
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.ended, !self.failing else { return }
+            guard let capture = self.capture,
+                  restartsCapture(changedAt: self.consoleChangedAt, now: ProcessInfo.processInfo.systemUptime,
+                                  restarts: self.captureRestarts) else {
+                self.fail("capture stopped: \(reason)")
+                return
+            }
+            self.captureRestarts += 1
+            self.output.log("capture stopped as the screen switched (\(reason)); starting it again")
+            Task { [weak self] in
+                do {
+                    try await capture.restart()
+                } catch {
+                    self?.queue.async { self?.fail("capture stopped: \(reason)") }
+                }
+            }
         }
     }
 
@@ -792,7 +803,7 @@ final class Session {
                     found: found, region: region, fps: fps, density: density,
                     onFrame: { [weak self] pixelBuffer, frameRegion in self?.frameArrived(pixelBuffer, region: frameRegion) },
                     onStopped: { [weak self] reason in
-                        self?.queue.async { self?.fail("capture stopped: \(reason)") }
+                        self?.queue.async { self?.captureStopped(reason) }
                     })
                 // Announce the canvas and the windows before the first frame can be sent.
                 self.queue.async {
@@ -893,7 +904,7 @@ final class Session {
                     display: scDisplay, region: region, fps: fps, density: density,
                     onFrame: { [weak self] pixelBuffer, frameRegion in self?.frameArrived(pixelBuffer, region: frameRegion) },
                     onStopped: { [weak self] reason in
-                        self?.queue.async { self?.fail("capture stopped: \(reason)") }
+                        self?.queue.async { self?.captureStopped(reason) }
                     })
                 let title = desktopTitle(computer: Host.current().localizedName ?? "", number: number)
                 self.queue.async { self.desktopReady(capture, main: info.main, title: title, region: region) }

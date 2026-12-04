@@ -32,7 +32,8 @@ void main() {
 
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  Future<void> pump(WidgetTester tester, {TargetPlatform platform = TargetPlatform.windows, DeviceNames? names}) async {
+  Future<void> pump(WidgetTester tester,
+      {TargetPlatform platform = TargetPlatform.windows, DeviceNames? names, int consoleUsers = 1}) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -53,6 +54,7 @@ void main() {
     });
     await tester.pumpWidget(wrap(SingleChildScrollView(
       child: LocalSection(platform: platform, monitor: m, control: null, data: DataDir(tmp.path), names: names,
+        consoleUsers: () async => consoleUsers,
         firewallCheck: ({required port, required localAddresses, bool authorize = false}) async => const FirewallReport()),
     )));
     await tester.pump();
@@ -181,6 +183,40 @@ void main() {
       for (final t in all) {
         expect(find.text(t), findsNothing, reason: t);
       }
+    });
+  });
+
+  group('多个账户同时登录的提醒 (multi-account phase 2)', () {
+    test('who: distinct users on console', () {
+      expect(
+          consoleUserCount('bruce    console  Dec  4 08:00\nb        console  Dec  4 09:00\n'
+              'bruce    ttys001  Dec  4 08:01\nbruce    console  Dec  4 10:00\n'),
+          2);
+      expect(consoleUserCount('bruce    console  Dec  4 08:00\nbruce    ttys001  Dec  4 08:01\n'), 1);
+      expect(consoleUserCount(''), 0);
+    });
+
+    testWidgets('macOS, two accounts: the line shows', (tester) async {
+      svc = FakeService('tok');
+      await pump(tester, platform: TargetPlatform.macOS, consoleUsers: 2);
+      await tester.pump();
+      expect(find.text(multiAccountNotice), findsOneWidget);
+    });
+
+    for (final (n, what) in [(1, 'one account'), (0, 'who unreadable')]) {
+      testWidgets('macOS, $what: no line', (tester) async {
+        svc = FakeService('tok');
+        await pump(tester, platform: TargetPlatform.macOS, consoleUsers: n);
+        await tester.pump();
+        expect(find.text(multiAccountNotice), findsNothing);
+      });
+    }
+
+    testWidgets('off macOS: no line even with two accounts', (tester) async {
+      svc = FakeService('tok');
+      await pump(tester, platform: TargetPlatform.linux, consoleUsers: 2);
+      await tester.pump();
+      expect(find.text(multiAccountNotice), findsNothing);
     });
   });
 

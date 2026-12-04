@@ -8,13 +8,14 @@ import RappCore
 enum UnlockTyper {
     /// Blocking (about 1.2 s): call it off the session queue.
     ///
-    /// Types nothing while another account has the screen (multi-account §5): the lock screen there is not
-    /// this session's, and the keys would land with whoever is on it. Still the HID tap: the lock screen is
-    /// known to take keys from it.
+    /// Every event first asks that this session is on the screen and still locked (multi-account §5): the HID
+    /// tap reaches whoever is on the screen, so once another account has it, or the lock has gone and focus is in
+    /// some app, the rest of the password is not sent. Still the HID tap: the lock screen is known to take keys
+    /// from it.
     static func type(_ password: String, display: CGRect) {
-        guard Console.here() else { return }
+        guard Console.lockedHere() else { return }
         func post(_ event: CGEvent) {
-            guard Console.here() else { return }
+            guard Console.lockedHere() else { return }
             event.post(tap: .cghidEventTap)
         }
         let source = CGEventSource(stateID: .combinedSessionState)

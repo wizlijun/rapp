@@ -5,8 +5,8 @@ import RappCore
 /// Turns input messages into system-wide events. These are the same events a
 /// real mouse and keyboard produce, so the target app needs no cooperation;
 /// the price is that the Mac's real pointer and focus are used. Every event goes out
-/// through `postHere`: into this login session only, and only while it is on the
-/// screen (multi-account spec §5).
+/// through `postHere`: into this login session only, on the screen or in the
+/// background (multi-account spec §5, phase 2).
 ///
 /// `app == nil` is a desktop session: the input goes to whatever is under the
 /// pointer or frontmost, with no activation and no top-window check.

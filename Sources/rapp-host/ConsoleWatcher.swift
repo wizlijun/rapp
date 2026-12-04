@@ -3,7 +3,7 @@ import CoreGraphics
 import RappCore
 
 /// This login session's place on the screen (multi-account spec §4.1, §5). Several macOS accounts can each run
-/// rApp; only the one on the screen may act on it. Read again right where input is about to go out.
+/// rApp; each works its own session, on the screen or not. Unlock typing and locking still ask before acting.
 enum Console {
     /// Whether this login session is the one on the screen now.
     static func here() -> Bool { onConsole(session()) }
@@ -15,9 +15,9 @@ enum Console {
 }
 
 /// Posts B's key, click or paste into this login session only (`.cgSessionEventTap`, not the machine-wide HID
-/// tap that reaches whoever is on the screen), and only while this session is on the screen (multi-account §5).
+/// tap that reaches whoever is on the screen; multi-account §5). It goes out whether or not this session is on the
+/// screen: a session in the background takes it like one in front (multi-account phase 2, checked 2026-12-04).
 func postHere(_ event: CGEvent) {
-    guard Console.here() else { return }
     event.post(tap: .cgSessionEventTap)
 }
 

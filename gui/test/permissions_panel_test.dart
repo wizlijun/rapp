@@ -161,6 +161,7 @@ void main() {
           control: null,
           data: DataDir(tmp.path),
           openSettings: (p) async => opened.add(p),
+          consoleUsers: () async => 1, // no real `who` under fake time
         ),
         GlobalSections(
           platform: TargetPlatform.macOS,

@@ -41,6 +41,13 @@ final class StayAwakeTests: XCTestCase {
         XCTAssertTrue(released.isEmpty)
     }
 
+    /// A session in the background keeps only the machine awake: the display and the idle timer belong to whoever is
+    /// on the screen, who must still idle into the screen saver and the lock (multi-account phase 2).
+    func testOffTheScreenOnlyTheMachineStaysAwake() {
+        XCTAssertEqual(awakeParts(onConsole: true), AwakeParts(display: true, userActivity: true))
+        XCTAssertEqual(awakeParts(onConsole: false), AwakeParts(display: false, userActivity: false))
+    }
+
     func testANewSessionHoldsAgain() {
         let awake = make()
         awake.begin(); awake.end()
