@@ -14,6 +14,14 @@ public func onConsole(_ session: [String: Any]?) -> Bool {
     session?[sessionOnConsoleKey] as? Bool ?? true
 }
 
+/// Whether a capture that stopped on its own is started again rather than ending the session: switching accounts can
+/// stop ScreenCaptureKit's stream, so within 12 s of this session going on or off the screen it is restarted, up to
+/// 3 times per switch. `changedAt`: when the screen last switched (uptime), nil when it has not this session.
+public func restartsCapture(changedAt: TimeInterval?, now: TimeInterval, restarts: Int) -> Bool {
+    guard let changedAt else { return false }
+    return now - changedAt < 12 && restarts < 3
+}
+
 /// Behind the lock screen, and on the screen: only then is there a lock screen to wait on or type at.
 /// A session in the background can report itself locked as well; it has no lock screen of its own to show.
 public func lockedHere(_ session: [String: Any]?) -> Bool {

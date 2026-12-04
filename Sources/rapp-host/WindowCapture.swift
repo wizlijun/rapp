@@ -31,7 +31,9 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private let onFrame: (CVPixelBuffer, CanvasRect) -> Void
     private let onStopped: (String) -> Void
-    private let filter: SCContentFilter
+    private var filter: SCContentFilter
+    /// Looks the captured content up again, for `restart()`.
+    private let refilter: () async throws -> SCContentFilter
     private let sampleQueue = DispatchQueue(label: "rapp.capture")
     private let lock = NSLock()
     private var stream: SCStream?
@@ -156,6 +158,14 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.onFrame = onFrame
         self.onStopped = onStopped
         self.filter = SCContentFilter(display: display, excludingWindows: [])
+        let displayID = display.displayID
+        self.refilter = {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                throw HostError("display \(displayID) is not connected")
+            }
+            return SCContentFilter(display: display, excludingWindows: [])
+        }
         super.init()
     }
 
@@ -168,6 +178,15 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.onFrame = onFrame
         self.onStopped = onStopped
         self.filter = SCContentFilter(display: found.display, including: [found.scApp], exceptingWindows: [])
+        let displayID = found.display.displayID, pid = found.scApp.processID
+        self.refilter = {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }),
+                  let app = content.applications.first(where: { $0.processID == pid }) else {
+                throw HostError("the app or its display is gone")
+            }
+            return SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        }
         super.init()
     }
 
@@ -176,7 +195,8 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.sourceRect = CGRect(x: CGFloat(region.x), y: CGFloat(region.y),
                                    width: CGFloat(region.w), height: CGFloat(region.h))
         // Never ask for more pixels than the display really has.
-        let factor = min(CGFloat(density), CGFloat(filter.pointPixelScale))
+        let scale = lock.withLock { filter.pointPixelScale }
+        let factor = min(CGFloat(density), CGFloat(scale))
         config.width = max(1, Int((CGFloat(region.w) * factor).rounded()))
         config.height = max(1, Int((CGFloat(region.h) * factor).rounded()))
         config.pixelFormat = kCVPixelFormatType_32BGRA
@@ -187,18 +207,55 @@ final class WindowCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func start() async throws {
-        let (region, fps, density) = lock.withLock { (configuredRegion, configuredFps, configuredDensity) }
-        let stream = SCStream(filter: filter, configuration: makeConfiguration(region: region, fps: fps, density: density),
-                              delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
-        try await stream.startCapture()
-        lock.withLock { self.stream = stream }
+        let stream = try await startStream()
         // Changes asked for while starting are applied now. If stop() ran
         // meanwhile it could not reach this stream, so stop it here.
         guard await updates.open({ [weak self] in await self?.applyConfiguration() }) else {
             lock.withLock { self.stream = nil }
             try? await stream.stopCapture()
             throw HostError("capture was stopped while starting")
+        }
+    }
+
+    /// A new stream on the current filter and configuration, kept as the active one.
+    private func startStream() async throws -> SCStream {
+        let (region, fps, density, filter) = lock.withLock { (configuredRegion, configuredFps, configuredDensity, self.filter) }
+        let stream = SCStream(filter: filter, configuration: makeConfiguration(region: region, fps: fps, density: density),
+                              delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+        try await stream.startCapture()
+        lock.withLock { self.stream = stream }
+        return stream
+    }
+
+    /// Starts a new stream in place of one that stopped on its own: switching accounts can stop ScreenCaptureKit's
+    /// stream ("Failed to find any displays or windows to capture", seen 2026-12-04, multi-account phase 2). The
+    /// content is looked up again, as the old display and app objects may be stale. Tries for up to 5 s.
+    func restart() async throws {
+        let deadline = Date().addingTimeInterval(5)
+        var lastError: Error = HostError("capture could not start again")
+        while true {
+            guard !updates.isClosed else { throw HostError("capture was stopped") }
+            do {
+                let fresh = try await refilter()
+                lock.withLock {
+                    filter = fresh
+                    stream = nil
+                }
+                let stream = try await startStream()
+                // stop() may have run meanwhile and could not reach this stream.
+                if updates.isClosed {
+                    lock.withLock { self.stream = nil }
+                    try? await stream.stopCapture()
+                    throw HostError("capture was stopped")
+                }
+                await updates.request()
+                return
+            } catch {
+                lastError = error
+            }
+            guard Date() < deadline else { throw lastError }
+            try await Task.sleep(nanoseconds: 500_000_000)
         }
     }
 

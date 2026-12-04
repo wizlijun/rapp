@@ -25,6 +25,15 @@ final class ConsoleTests: XCTestCase {
         XCTAssertFalse(lockedHere(nil))
     }
 
+    /// A capture that stops right around an account switch starts again; any other stop still ends the session.
+    func testCaptureRestartsOnlyRightAfterASwitch() {
+        XCTAssertFalse(restartsCapture(changedAt: nil, now: 100, restarts: 0))
+        XCTAssertTrue(restartsCapture(changedAt: 95, now: 100, restarts: 0))
+        XCTAssertTrue(restartsCapture(changedAt: 88.5, now: 100, restarts: 2))
+        XCTAssertFalse(restartsCapture(changedAt: 88, now: 100, restarts: 0))
+        XCTAssertFalse(restartsCapture(changedAt: 99, now: 100, restarts: 3))
+    }
+
     #if os(macOS)
     func testTheKeyIsCoreGraphicsOwn() {
         XCTAssertEqual(sessionOnConsoleKey, kCGSessionOnConsoleKey as String)
