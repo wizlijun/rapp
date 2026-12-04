@@ -1,6 +1,6 @@
 # rApp macOS 多账户二期：账户在后台也能远程操作（设计）
 
-日期：2026-12-04。状态：待用户确认。
+日期：2026-12-04。状态：已实现（计划 `docs/superpowers/plans/2026-12-04-rapp-multi-account-background-input.md`）。
 上游：`2026-12-03-rapp-multi-account-design.md`（一期，§4 只能看、§5 键鼠不外漏、§9 “在后台也能操作”）。
 
 ## 1. 为什么
@@ -51,9 +51,13 @@
 1. **后台账户让屏幕上的人不锁屏。** `PowerHold`（`Sources/rapp-host/PowerHold.swift`）开着远程会话时会挡显示器休眠，并每 30 秒声明一次“本地用户有操作”；电源管理是整台机器的，后台账户这样做，屏幕上那个人的显示器不睡、屏保不来、闲置自动锁屏不触发。改成：**不在屏幕上时只挡整机睡眠**（`PreventUserIdleSystemSleep`，保证网络不断），不挡显示器、不声明用户活动；回到屏幕上换回现在的做法。账户在屏幕上和后台之间切换时跟着换（`ConsoleWatcher` 已经每秒看一次）。`rapp-host stay-awake`（「不锁屏」）走同一条规则。
 2. **解锁打字在切换的瞬间可能打到别人屏幕上。** `UnlockTyper` 现在逐键查“在不在屏幕上”；改成逐键查“在屏幕上**而且仍锁着**”（`lockedHere`），任何一条不满足立刻停，后面的字一个不发。
 
-### 4.4 点击前的“最上面是谁”检查
+### 4.4 切换账户时抓屏被停（实现时发现）
 
-`InputInjector` 的 `clearToPointerInput` / `topOwner` 用 `optionOnScreenOnly` 的窗口列表加 AX 命中测试。后台会话里如果读不准，点击会被当成“被遮住”丢掉。实现时先用 §7 的自动检查看；读不准就在不在屏幕上时跳过这个检查（按会话入口只进本会话，跳过不会外漏），代码里写明原因。
+实测会话开着时切到登录窗口，2 次里 1 次 ScreenCaptureKit 停掉了流（“Failed to find any displays or windows to capture”），会话随之结束。改成：屏幕切换后 12 s 内停掉的，重新找内容、重开流，每次切换最多 3 次；别的停止照旧结束会话（`restartsCapture`、`WindowCapture.restart()`）。
+
+### 4.5 点击前的“最上面是谁”检查
+
+`InputInjector` 的 `clearToPointerInput` / `topOwner` 用 `optionOnScreenOnly` 的窗口列表加 AX 命中测试。后台会话里如果读不准，点击会被当成“被遮住”丢掉。实测（2026-12-04）后台会话里点击、双击、拖动、右键、滚动都没被丢，不改。原定：读不准就在不在屏幕上时跳过这个检查（按会话入口只进本会话，跳过不会外漏），代码里写明原因。
 
 ## 5. 安全提醒（不用用户点任何东西）
 
