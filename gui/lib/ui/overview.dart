@@ -973,6 +973,17 @@ class _Column extends StatelessWidget {
     final localSplit = scoped && localId != null
         ? state.splitByScope(localRows, (r) => '$localId/${r.id}')
         : (inside: localRows, outside: const <TermRow>[]);
+    // Which show and which fold under 「还有 N 个」: by what a person keeps in mind, each keeping its place.
+    final plan = state.columnPlan('column-$colKey', entries, (e) => e.key, state.entryMatters);
+    final localPlan = !localTerms
+        ? null
+        : localId == null
+            ? (
+                shown: localSplit.inside.take(MainState.wallShown).toList(),
+                folded: localSplit.inside.skip(MainState.wallShown).toList(),
+              )
+            : state.columnPlan('local-terms', localSplit.inside, (r) => '$localId/${r.id}',
+                (r) => state.localTermMatters(localId, r));
     final inbound = id == null && monitor != null && !filtered;
     final localBusy = localTerms || (inbound && (monitor!.status?.sessions.isNotEmpty ?? false));
     // 余力 (device-load §7), read where 需要你 reads it.
@@ -1075,7 +1086,8 @@ class _Column extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: LocalTerms(
-                rows: localSplit.inside,
+                rows: localPlan!.shown,
+                folded: localPlan.folded,
                 others: localSplit.outside,
                 foldKey: 'column-local',
                 moreOpen: state.columnMoreOpen('local'),
@@ -1107,22 +1119,23 @@ class _Column extends StatelessWidget {
               defaults?.deskRef == null &&
               !localBusy)
             Text('没有打开的 app', style: TextStyle(color: t.muted)),
-          // What is open on the device: the first few, the rest under 「还有 N 个」.
-          for (final (i, e) in entries.take(MainState.wallShown).indexed) ...[
+          // What is open on the device: what a person keeps in mind (and enough to fill), each in its kept place;
+          // the rest under 「还有 N 个」.
+          for (final (i, e) in plan.shown.indexed) ...[
             if (i > 0) const SizedBox(height: 8),
             SessionBlock(state: state, entry: e, middle: noLock(e.app)),
           ],
-          if (entries.length > MainState.wallShown)
+          if (plan.folded.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: FoldMore(
                 foldKey: 'column-$colKey-more',
-                label: '还有 ${entries.length - MainState.wallShown} 个',
+                label: '还有 ${plan.folded.length} 个',
                 closeLabel: '收起',
                 open: state.columnMoreOpen(colKey),
                 onToggle: () => state.openColumnMore(colKey, !state.columnMoreOpen(colKey)),
                 children: [
-                  for (final e in entries.skip(MainState.wallShown)) ...[
+                  for (final e in plan.folded) ...[
                     const SizedBox(height: 8),
                     SessionBlock(state: state, entry: e, middle: noLock(e.app)),
                   ],

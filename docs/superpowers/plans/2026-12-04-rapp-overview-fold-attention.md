@@ -54,6 +54,14 @@
 - **两段式**（顶上一小段放「需要你」）：顶段会变，仍有跳动。没选。
 - **硬上限 6 张**：列长固定，但要紧的还会被藏。没选。
 
+## 实现（2026-12-04）
+
+- `gui/lib/ui/card_memory.dart`：纯函数 `planColumn`（显示 / 折叠的切分）+ `CardMemory`（`card-memory.json`：first / alive / shown / viewed，7 天不见就忘）。显示顺序靠 `shown` 时间存盘，重启不变。
+- `MainState.columnPlan`：每列记下上次规划时的 `_overviewEpoch`；全景从别处回到前台（`notifyListeners` 里 overview 由假变真，或 app 回到前台时停在全景）时 epoch 加一，这一次才允许收。
+- 「要紧」= `cardMatters`：需要你（`Lamp.waiting`）、程序 `working` / `blocked`、有标注、24 小时内看过、★ 常用、这台设备「经常打开」前 8。
+- 「看过」记在 `_noteViewed`（当前会话变了）和 `frontLocalTerm`（本机终端拿到最前）。
+- 我的取舍：新进显示段的一批里，要紧的排在补位的前面；补位（不要紧但凑满 6 张）的卡回到总览时只要名额还在就留在原位，不为「更要紧」让位以外的原因挪动。
+
 ## 留给实现的
 
 - 「干活」的判断复用卡片流光（`workingLineFor`）那套，不另立标准。

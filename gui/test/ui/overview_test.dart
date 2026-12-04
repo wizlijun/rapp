@@ -897,6 +897,89 @@ void main() {
     expect(find.descendant(of: more, matching: find.text('还有 2 个')), findsOneWidget);
   });
 
+  group('fold by attention', () {
+    TermList hot(int n, Map<int, String> ps) => TermList('m1',
+        terms: [
+          for (var i = 1; i <= n; i++)
+            TermRow('term:pty:t$i', 't$i', 'zsh', null, 1, 0, i, false, false,
+                ps: ps[i] == null ? null : TermPs(ps[i]!)),
+        ],
+        hosts: [TermHost(null, launchers: const ['Terminal'])]);
+    Finder card(int i) => find.byKey(Key('block-m1/term:pty:t$i'));
+    String moreText(WidgetTester tester) => tester
+        .widgetList<Text>(find.descendant(of: find.byKey(const Key('column-m1-more')), matching: find.byType(Text)))
+        .first
+        .data!;
+
+    testWidgets('a working terminal past the first 6 shows without unfolding', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.hub!.termLists['m1'] = hot(8, {1: 'working'});
+      await show(tester);
+      // It shows with the 5 newest; the 2 oldest idle ones fold.
+      expect(card(1), findsOneWidget);
+      expect(card(2), findsNothing);
+      expect(card(3), findsNothing);
+      expect(moreText(tester), '还有 2 个');
+    });
+
+    testWidgets('one that stops working stays while 全景 is looked at, and folds when it comes back', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      // t2..t7 were looked at today: with them 6 matter, so t1 has no filler place to keep once it stops.
+      for (var i = 2; i <= 7; i++) {
+        s.cardMemory.noteViewed('m1/term:pty:t$i', s.now().millisecondsSinceEpoch);
+      }
+      s.hub!.termLists['m1'] = hot(8, {1: 'working'});
+      await show(tester);
+      expect(card(1), findsOneWidget);
+      expect(moreText(tester), '还有 1 个');
+      s.hub!.termLists['m1'] = hot(8, {});
+      s.notifyListeners();
+      await tester.pump();
+      expect(card(1), findsOneWidget, reason: 'nothing leaves while it is looked at');
+      s.toggleOverview();
+      await tester.pump();
+      s.toggleOverview();
+      await tester.pump();
+      expect(s.overview, isTrue);
+      expect(card(1), findsNothing);
+      expect(moreText(tester), '还有 2 个');
+    });
+
+    testWidgets('a card keeps its place when another becomes busier', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.hub!.termLists['m1'] = hot(6, {});
+      await show(tester);
+      double y(int i) => tester.getTopLeft(card(i)).dy;
+      final before = [for (var i = 1; i <= 6; i++) y(i)];
+      // t1 starts working and has the newest output: it does not jump to the top.
+      s.hub!.termLists['m1'] = TermList('m1',
+          terms: [
+            for (var i = 1; i <= 6; i++)
+              TermRow('term:pty:t$i', 't$i', 'zsh', null, 1, 0, i == 1 ? 99 : i, false, false,
+                  ps: i == 1 ? const TermPs('working') : null),
+          ],
+          hosts: [TermHost(null, launchers: const ['Terminal'])]);
+      s.toggleOverview();
+      await tester.pump();
+      s.toggleOverview();
+      await tester.pump();
+      expect([for (var i = 1; i <= 6; i++) y(i)], before);
+    });
+
+    testWidgets('a terminal looked at in the last 24 hours stays out of the fold', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.cardMemory.noteViewed('m1/term:pty:t1', s.now().millisecondsSinceEpoch);
+      s.hub!.termLists['m1'] = hot(8, {});
+      await show(tester);
+      expect(card(1), findsOneWidget);
+      expect(moreText(tester), '还有 2 个');
+    });
+  });
+
   testWidgets('in a project: a device shows for a running terminal of the project; the rest fold into 其他 N',
       (tester) async {
     await boot(tester);
@@ -2878,6 +2961,21 @@ void main() {
       await tester.tap(other);
       await tester.pump();
       expect(shown(), 8);
+    });
+
+    testWidgets('本机: a working terminal past the first 6 shows without unfolding', (tester) async {
+      await boot(tester);
+      final m = _Mon(localId: 'L1');
+      await showPc(tester, m);
+      m.set(const []);
+      m.setTerms(TermList('local', terms: [
+        for (var i = 1; i <= 8; i++)
+          TermRow('term:pty:l$i', 'l$i', 'zsh', null, 1, 0, 1, false, false, ps: i == 8 ? const TermPs('working') : null),
+      ]));
+      await tester.pump();
+      expect(find.byKey(const Key('local-term-term:pty:l8')), findsOneWidget);
+      expect(find.byKey(const Key('local-term-term:pty:l6')), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('column-local-more')), matching: find.text('还有 2 个')), findsOneWidget);
     });
 
     testWidgets('本机 with its 终端 card does not also say 没有打开的 app', (tester) async {
