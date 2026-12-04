@@ -16,6 +16,7 @@ class LocalTerms extends StatelessWidget {
   const LocalTerms({
     super.key,
     required this.rows,
+    this.folded = const [],
     required this.onNew,
     required this.onFront,
     this.strain = Strain.push,
@@ -27,12 +28,16 @@ class LocalTerms extends StatelessWidget {
     this.otherOpen = false,
     this.onOther,
   });
+  /// The terminals that show, in their order.
   final List<TermRow> rows;
+
+  /// The ones under 「还有 N 个」 (the overview decides which: plan 2026-12-04-rapp-overview-fold-attention).
+  final List<TermRow> folded;
 
   /// In a project or the free zone, the terminals outside it: folded into 「其他 N」 under the rows.
   final List<TermRow> others;
 
-  /// The fold rows' keys: `<foldKey>-more` (「还有 N 个」 past [shown]) and `<foldKey>-other` (「其他 N」).
+  /// The fold rows' keys: `<foldKey>-more` (「还有 N 个」 for [folded]) and `<foldKey>-other` (「其他 N」).
   final String foldKey;
 
   /// Whether 「还有 N 个」 is open, and what a tap on it asks for.
@@ -42,9 +47,6 @@ class LocalTerms extends StatelessWidget {
   /// Whether 「其他 N」 is open, and what a tap on it asks for.
   final bool otherOpen;
   final ValueChanged<bool>? onOther;
-
-  /// How many rows show before 「还有 N 个」, as on every column.
-  static const shown = MainState.wallShown;
 
   /// How hard this machine is pushed, for a working row's line.
   final Strain strain;
@@ -71,22 +73,22 @@ class LocalTerms extends StatelessWidget {
           RappButton.secondary(key: const Key('local-terms-new'), label: '新建', size: 32, onPressed: onNew),
         ]),
       ),
-      if (rows.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
-      for (final (i, r) in rows.take(shown).indexed) ...[
+      if (rows.isEmpty && folded.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
+      for (final (i, r) in rows.indexed) ...[
         if (i > 0) const SizedBox(height: 8),
         _row(r, muted),
       ],
-      if (rows.length > shown)
+      if (folded.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: FoldMore(
             foldKey: '$foldKey-more',
-            label: '还有 ${rows.length - shown} 个',
+            label: '还有 ${folded.length} 个',
             closeLabel: '收起',
             open: moreOpen,
             onToggle: () => onMore?.call(!moreOpen),
             children: [
-              for (final r in rows.skip(shown)) ...[const SizedBox(height: 8), _row(r, muted)],
+              for (final r in folded) ...[const SizedBox(height: 8), _row(r, muted)],
             ],
           ),
         ),

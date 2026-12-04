@@ -59,6 +59,7 @@ import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
 import 'app_opens.dart';
+import 'card_memory.dart';
 import 'app_profile_store.dart';
 import 'device_apps.dart';
 import 'device_os.dart';
@@ -455,6 +456,8 @@ class MainState extends ChangeNotifier {
   /// The app's lifecycle as [imeIntent] needs it: only resumed is in front.
   void imeLifecycle(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
+      // Back in front on the overview: a new look, its columns may let go of what no longer matters.
+      if (overview) _overviewEpoch++;
       imeIntent?.appResumed();
     } else {
       imeIntent?.appInactive();
@@ -929,6 +932,7 @@ class MainState extends ChangeNotifier {
   /// view after going back drops what was ahead, as a browser does.
   void _noteViewed(String? k) {
     if (k == null) return;
+    cardMemory.noteViewed(k, _now().millisecondsSinceEpoch);
     _recent
       ..remove(k)
       ..insert(0, k);
@@ -1801,6 +1805,8 @@ class MainState extends ChangeNotifier {
       _followCurrentKey();
       _noteViewed(currentKey);
     }
+    if (overview && !_wasOverview) _overviewEpoch++;
+    _wasOverview = overview;
     _markCurrentSeen();
     _noteLastTerm();
     if (embeds) _remap();
@@ -2997,8 +3003,45 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// How many of a column's open things the overview shows before 「还有 N 个」.
-  static const wallShown = 6;
+  /// How many of a column's open things the overview shows at least before 「还有 N 个」 (more when more matter).
+  static const wallShown = columnFloor;
+
+  /// When each card first appeared, when it was last looked at, and which show in their column (fold by attention,
+  /// plan 2026-12-04-rapp-overview-fold-attention).
+  late final CardMemory cardMemory = CardMemory(dir: () => data.prefsDir());
+
+  /// Goes up each time 全景 comes back to the front: only then may a column fold what no longer matters, so nothing
+  /// leaves while it is looked at.
+  var _overviewEpoch = 0;
+  var _wasOverview = false;
+  final _columnEpoch = <String, int>{};
+
+  /// [column]'s [items] split into the ones that show (in their kept order) and the ones under 「还有 N 个」.
+  ColumnPlan<T> columnPlan<T>(String column, List<T> items, String Function(T) key, bool Function(T) matters) {
+    final byKey = {for (final i in items) key(i): i};
+    final mayShrink = _columnEpoch[column] != _overviewEpoch;
+    _columnEpoch[column] = _overviewEpoch;
+    final p = cardMemory.plan(byKey.keys.toList(),
+        matters: (k) => matters(byKey[k] as T), mayShrink: mayShrink, now: _now().millisecondsSinceEpoch);
+    return (shown: [for (final k in p.shown) byKey[k] as T], folded: [for (final k in p.folded) byKey[k] as T]);
+  }
+
+  /// Not done yet: its program works or asks for you.
+  static bool unfinished(TermPs? ps) => ps != null && (ps.state == 'working' || ps.state == 'blocked');
+
+  /// A card a person keeps in mind: unfinished, looked at in the last 24 hours, or used often (★ 常用, a label, or
+  /// one of the device's 经常打开).
+  bool cardMatters(String device, String app, {TermPs? ps, Lamp? lamp, bool labelled = false}) {
+    if (lamp == Lamp.waiting || unfinished(ps) || labelled) return true;
+    if (cardMemory.viewedRecently('$device/$app', _now().millisecondsSinceEpoch)) return true;
+    if (isFavorite(device, app)) return true;
+    return appOpens.of(device).take(8).any((a) => a.app == app);
+  }
+
+  bool entryMatters(SessionEntry e) => cardMatters(e.id, e.app, ps: e.ps, lamp: e.lamp, labelled: e.label != null);
+
+  bool localTermMatters(String localId, TermRow r) =>
+      !r.dead && cardMatters(localId, r.id, ps: r.ps, lamp: localTermLamp(r), labelled: labelFor(localId, r.id) != null);
 
   /// The overview columns whose 「还有 N 个」 is open (a device id, `local` for 本机), for as long as the app runs.
   final _columnMore = <String>{};
@@ -5178,6 +5221,7 @@ class MainState extends ChangeNotifier {
   Future<void> frontLocalTerm(String term) async {
     final m = monitor;
     if (m == null) return;
+    if (m.status?.id case final id?) cardMemory.noteViewed('$id/$term', _now().millisecondsSinceEpoch);
     try {
       await m.termFront(term);
     } catch (e) {
