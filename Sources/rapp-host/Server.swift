@@ -360,7 +360,6 @@ final class Session {
     /// Whether this login session is on the screen (multi-account §4.1), as last looked; from the hello until the end.
     private var console: ConsoleWatcher?
     private var onScreen = true
-    private var otherUser = OtherUserPacer()
 
     /// The window table last sent; input and window commands are checked against it.
     private var table: [WindowInfo] = []
@@ -447,7 +446,7 @@ final class Session {
         // Every command from B passes one gate; only input can be held back (R7).
         switch message {
         case .text, .key, .mouse, .scroll, .paste, .focus, .menuPick, .setStream, .setView, .resize, .move, .close, .selectInput, .unlock, .dismissCover:
-            guard started, !failing, passConsole(message), admit(message) else { return }
+            guard started, !failing, admit(message) else { return }
         default:
             break
         }
@@ -648,35 +647,18 @@ final class Session {
 
     // MARK: Another account on the screen (multi-account §4)
 
-    /// Off the screen only `setStream` and `setView` go ahead; the rest is dropped before anything acts on A,
-    /// B is told "other user" (at most once a second) and a paste gets its answer.
-    private func passConsole(_ message: Message) -> Bool {
-        guard !passesOffConsole(message), !Console.here() else { return true }
-        if otherUser.pass(at: ProcessInfo.processInfo.systemUptime) { send(.inputBlocked(by: otherUserBy)) }
-        if case let .paste(seq, _) = message { send(.pasted(seq: seq, error: otherUserNotice)) }
-        return false
-    }
-
-    /// Follows the screen for the whole session.
+    /// Follows the screen for the whole session, for the log: input goes on either way (multi-account phase 2);
+    /// unlock and lock read the screen themselves when they act.
     private func startConsole() {
         let watcher = ConsoleWatcher(queue: queue) { [weak self] here in self?.consoleLooked(here) }
         console = watcher
         watcher.start()
     }
 
-    /// Every look (each second, and on a switch): while off the screen B is told "other user" each second, which
-    /// keeps its view-only state; B lets it go after 3 s without one. Not before `ready` (`sentLocked` set).
     private func consoleLooked(_ here: Bool) {
-        guard !ended, !failing else { return }
-        if here != onScreen {
-            onScreen = here
-            output.log(here ? "session is on the screen" : "session left the screen")
-        }
-        if here {
-            otherUser.reset()
-        } else if sentLocked != nil, otherUser.pass(at: ProcessInfo.processInfo.systemUptime, force: true) {
-            send(.inputBlocked(by: otherUserBy))
-        }
+        guard !ended, !failing, here != onScreen else { return }
+        onScreen = here
+        output.log(here ? "session is on the screen" : "session left the screen")
     }
 
     // MARK: Yielding to other devices
