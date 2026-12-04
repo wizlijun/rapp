@@ -30,6 +30,28 @@ const passwordMask = '••••••••';
 /// What the key row shows until 显示 is pressed.
 const keyMask = '••••••';
 
+/// macOS, two or more accounts logged in at once (multi-account phase 2 §5): a background account can be worked
+/// remotely with its rApp device password alone. One line on 本机, nothing to press.
+const multiAccountNotice = '这台 Mac 上有多个账户同时登录：切到后台的账户，知道 rApp 设备密码就能从远处操作，不需要它的登录密码。'
+    '请给每个账户设不同的设备密码。';
+
+/// The distinct users `who` lists on `console`: each account logged in to the Mac's screen, in front or switched
+/// away from.
+int consoleUserCount(String whoOutput) => {
+      for (final line in whoOutput.split('\n'))
+        if (line.trim().split(RegExp(r'\s+')) case [final user, 'console', ...]) user,
+    }.length;
+
+/// How many accounts are logged in to this Mac's screen; 0 when `who` cannot be read.
+Future<int> countConsoleUsers() async {
+  try {
+    final r = await Process.run('/usr/bin/who', const []);
+    return r.exitCode == 0 ? consoleUserCount(r.stdout as String) : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 /// How 立即升级 / 仍然安装 / 回到上一版 leave the app (K28): the service installs once rApp is gone.
 class UpdateHooks {
   const UpdateHooks({required this.confirmQuit, required this.quitNow});
@@ -71,10 +93,13 @@ class LocalSection extends StatefulWidget {
     this.openSettings = openSettingsPane,
     this.platform,
     this.firewallCheck = checkLinuxFirewall,
+    this.consoleUsers = countConsoleUsers,
   });
   /// Platform override for testing both desktop interfaces on either OS.
   final TargetPlatform? platform;
   final FirewallCheck firewallCheck;
+  /// macOS: how many accounts are logged in to the screen (`countConsoleUsers`); tests pass their own.
+  final Future<int> Function() consoleUsers;
   final ServiceMonitor monitor;
   final ServiceController? control;
   /// The current data root; the caller passes `state.data` and rebuilds when it changes.
@@ -103,6 +128,9 @@ class _LocalSectionState extends State<LocalSection> {
   Timer? _poll;
   bool _guideDecided = false;
 
+  /// macOS: accounts logged in to the screen, read at start and every 3 s.
+  int _consoleUsers = 0;
+
   /// The guide after an update that lost the permissions, once per run (K30).
   bool _lostGuided = false;
 
@@ -124,7 +152,9 @@ class _LocalSectionState extends State<LocalSection> {
     // While something is missing, look again every 3 s so a grant shows up as ✓ by itself.
     _poll = Timer.periodic(const Duration(seconds: 3), (_) {
       if (_missing) m.checkPermissions().catchError((_) {});
+      _readConsoleUsers();
     });
+    _readConsoleUsers();
     m.addListener(_onStatus);
     _onStatus();
   }
@@ -135,6 +165,11 @@ class _LocalSectionState extends State<LocalSection> {
     m.removeListener(_onStatus);
     _resetFailed.dispose();
     super.dispose();
+  }
+
+  Future<void> _readConsoleUsers() async {
+    final n = await widget.consoleUsers();
+    if (mounted && n != _consoleUsers) setState(() => _consoleUsers = n);
   }
 
   void _onStatus() {
@@ -575,6 +610,11 @@ class _LocalSectionState extends State<LocalSection> {
           // The service's state and its 启动 / 停止 / 重启 come first: they decide whether the rest means anything.
           _row('服务', st == null ? '未运行（${m.error ?? '连接中'}）' : '运行中'),
           Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: buttons),
+          if (_platform == TargetPlatform.macOS && _consoleUsers >= 2)
+            Padding(
+              padding: const EdgeInsets.only(left: 72, bottom: 2),
+              child: Text(multiAccountNotice, style: TextStyle(color: RappTokens.of(context).accent)),
+            ),
           if (st != null) ...[
             for (final line in systemCheckLines(st.systemChecks))
               Padding(
