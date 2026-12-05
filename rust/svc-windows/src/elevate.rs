@@ -2,7 +2,7 @@
 //! sessions or with another identity, or query login-session user tokens.
 //!
 //! Only executables matching `layout::sibling(current_exe, name)` for
-//! `name in {"rapp-host", "rapp-service", "rapp-svc"}` may be started.
+//! `name in {"rapp-host", "rapp-service", "rapp-svc", "rapp-term"}` may be started.
 
 use std::ffi::OsStr;
 use std::io;
@@ -11,15 +11,16 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Component, Path};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL,
-    INVALID_HANDLE_VALUE,
+    CloseHandle, LocalFree, SetHandleInformation, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT,
+    HLOCAL, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SecurityIdentification, SetTokenInformation,
-    TokenPrimary, TokenSessionId, TokenUser, PSID, SECURITY_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
-    TOKEN_ADJUST_SESSIONID, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
-    TOKEN_USER,
+    TokenElevationType, TokenElevationTypeLimited, TokenLinkedToken, TokenPrimary, TokenSessionId,
+    TokenUser, PSID, SECURITY_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
+    TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION_TYPE,
+    TOKEN_LINKED_TOKEN, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows_sys::Win32::System::Pipes::CreatePipe;
@@ -27,15 +28,16 @@ use windows_sys::Win32::System::RemoteDesktop::WTSQueryUserToken;
 use windows_sys::Win32::System::Threading::{
     CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
     InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
-    UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
-    EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute, CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CREATE_NO_WINDOW,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 
 use crate::layout;
 use crate::supervise::JobObject;
 
-const ALLOWED_SIBLINGS: [&str; 3] = ["rapp-host", "rapp-service", "rapp-svc"];
+const ALLOWED_SIBLINGS: [&str; 4] = ["rapp-host", "rapp-service", "rapp-svc", "rapp-term"];
 
 /// A process started by `start_as_user` or `start_as_system`, with its owned handles.
 pub struct Started {
@@ -534,6 +536,176 @@ pub(crate) fn start_as_user_in_job(
     let _env_guard = EnvBlockGuard(env_block);
 
     spawn_with_token(primary_tok, exe, args, env_block, stdio, job)
+}
+
+/// If `user_tok` is a UAC split limited token, returns its linked elevated Administrator token.
+fn linked_elevated_token(user_tok: HANDLE) -> Option<RawHandleGuard> {
+    let mut elev_type: TOKEN_ELEVATION_TYPE = 0;
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            user_tok,
+            TokenElevationType,
+            (&mut elev_type as *mut TOKEN_ELEVATION_TYPE).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION_TYPE>() as u32,
+            &mut len,
+        )
+    };
+    if ok == 0 || elev_type != TokenElevationTypeLimited {
+        return None;
+    }
+    let mut linked = TOKEN_LINKED_TOKEN { LinkedToken: std::ptr::null_mut() };
+    let mut linked_len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            user_tok,
+            TokenLinkedToken,
+            (&mut linked as *mut TOKEN_LINKED_TOKEN).cast(),
+            std::mem::size_of::<TOKEN_LINKED_TOKEN>() as u32,
+            &mut linked_len,
+        )
+    };
+    if ok == 0 || linked.LinkedToken.is_null() {
+        return None;
+    }
+    Some(RawHandleGuard(linked.LinkedToken))
+}
+
+/// Reads an environment variable value (case-insensitive) from a `CreateEnvironmentBlock` UTF-16 block.
+fn env_block_get(block: *const u16, key: &str) -> Option<String> {
+    if block.is_null() {
+        return None;
+    }
+    // SAFETY: `CreateEnvironmentBlock` produces a double-NUL-terminated UTF-16 block.
+    unsafe {
+        let mut p = block;
+        while *p != 0 {
+            let mut len = 0usize;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+            if let Some((k, v)) = s.split_once('=') {
+                if k.eq_ignore_ascii_case(key) && !v.is_empty() {
+                    return Some(v.to_string());
+                }
+            }
+            p = p.add(len + 1);
+        }
+    }
+    None
+}
+
+/// Starts a detached console sibling `exe` (e.g. `rapp-term.exe run ...`) in `session` as the
+/// verified `expect_sid` user with their linked Administrator token (when UAC split-token applies).
+/// Fails if `exe` is outside `rapp-svc`'s version directory or the session SID mismatches.
+pub fn start_as_elevated_user(
+    session: u32,
+    expect_sid: &str,
+    exe: &Path,
+    args: &[String],
+    cwd: Option<&Path>,
+) -> io::Result<u32> {
+    let cur = std::env::current_exe()?;
+    validate_sibling_exe(&cur, exe)?;
+
+    let mut user_tok: HANDLE = std::ptr::null_mut();
+    // SAFETY: queries the primary user token for `session` (requires SYSTEM / SE_TCB_NAME).
+    if unsafe { WTSQueryUserToken(session, &mut user_tok) } == 0 || user_tok.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let _user_guard = RawHandleGuard(user_tok);
+
+    let actual_sid = token_user_sid(user_tok)?;
+    if !actual_sid.eq_ignore_ascii_case(expect_sid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "session user SID does not match owner",
+        ));
+    }
+
+    let linked_guard = linked_elevated_token(user_tok);
+    let source_tok = linked_guard.as_ref().map_or(user_tok, |g| g.0);
+
+    let mut primary_tok: HANDLE = std::ptr::null_mut();
+    // SAFETY: duplicates the elevated (or full/standard) user token into a primary token.
+    if unsafe {
+        DuplicateTokenEx(
+            source_tok,
+            TOKEN_ALL_ACCESS,
+            std::ptr::null(),
+            SecurityIdentification,
+            TokenPrimary,
+            &mut primary_tok,
+        )
+    } == 0
+        || primary_tok.is_null()
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let _primary_guard = RawHandleGuard(primary_tok);
+
+    let mut env_block: *mut std::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: builds a fresh environment block for the target user (no inheritance from SYSTEM).
+    if unsafe { CreateEnvironmentBlock(&mut env_block, primary_tok, 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _env_guard = EnvBlockGuard(env_block);
+
+    let exe_w = wide_null(exe.as_os_str())?;
+    let mut desktop_w = wide_null(OsStr::new(r"winsta0\default"))?;
+    let workdir_w = cwd
+        .filter(|p| p.is_dir())
+        .and_then(|p| wide_null(p.as_os_str()).ok())
+        .or_else(|| {
+            env_block_get(env_block.cast(), "USERPROFILE")
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_dir())
+                .and_then(|p| wide_null(p.as_os_str()).ok())
+        })
+        .or_else(|| layout::version_dir_of(exe).and_then(|d| wide_null(d.as_os_str()).ok()));
+    let workdir_ptr = workdir_w.as_ref().map_or(std::ptr::null(), |w| w.as_ptr());
+
+    let mut try_spawn = |flags: u32| -> io::Result<u32> {
+        let mut cmd_w = build_cmdline(exe, args)?;
+        let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        si.lpDesktop = desktop_w.as_mut_ptr();
+        let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            CreateProcessAsUserW(
+                primary_tok,
+                exe_w.as_ptr(),
+                cmd_w.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                flags,
+                env_block,
+                workdir_ptr,
+                &si,
+                &mut pi,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let pid = pi.dwProcessId;
+        unsafe {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        Ok(pid)
+    };
+
+    let base_flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_CONSOLE;
+    match try_spawn(base_flags | CREATE_BREAKAWAY_FROM_JOB) {
+        Ok(pid) => Ok(pid),
+        Err(e) if e.raw_os_error().map(|c| c as u32) == Some(ERROR_ACCESS_DENIED) => {
+            try_spawn(base_flags)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Starts `exe` as SYSTEM in `session` with a fresh system environment block plus `env`,
