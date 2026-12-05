@@ -22,7 +22,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const DENIED_TEXT: &str = "需要麦克风权限，请在 Windows 设置 → 隐私和安全性 → 麦克风 中允许应用访问";
+const DENIED_TEXT: &str = "需要麦克风权限，点「去设置」允许桌面应用访问，或检查安全软件拦截";
 const UNAVAILABLE_TEXT: &str = "Windows 语音识别暂不可用，请检查麦克风和系统语音设置";
 
 pub fn emit(value: Value) {

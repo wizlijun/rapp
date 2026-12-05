@@ -86,6 +86,7 @@ fn start_refuses_a_path_outside_the_version_directory() {
     assert!(validate_sibling_exe(cur, Path::new(r"C:\Program Files\rapp\app-1.0.0\rapp-host.exe")).is_ok());
     assert!(validate_sibling_exe(cur, Path::new(r"C:\Program Files\rapp\app-1.0.0\rapp-service.exe")).is_ok());
     assert!(validate_sibling_exe(cur, Path::new(r"C:\Program Files\rapp\app-1.0.0\rapp-svc.exe")).is_ok());
+    assert!(validate_sibling_exe(cur, Path::new(r"C:\Program Files\rapp\app-1.0.0\rapp-term.exe")).is_ok());
 
     // Outside version dir, unknown binary name, or traversal must all be refused.
     assert!(validate_sibling_exe(cur, Path::new(r"C:\Windows\System32\cmd.exe")).is_err());

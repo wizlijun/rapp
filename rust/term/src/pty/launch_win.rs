@@ -158,6 +158,52 @@ pub fn spawn_detached(command_line: &str, cwd: Option<&Path>, new_console: bool)
     }
 }
 
+/// Returns `true` when the current process already holds an elevated Administrator token.
+#[cfg(windows)]
+pub fn is_elevated() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut tok: HANDLE = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0 || tok.is_null() {
+        return false;
+    }
+    let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            tok,
+            TokenElevation,
+            (&mut elev as *mut TOKEN_ELEVATION).cast(),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+    };
+    unsafe {
+        CloseHandle(tok);
+    }
+    ok != 0 && elev.TokenIsElevated != 0
+}
+
+/// Asks the `rapp` Windows system service (`\\.\pipe\rapp-svc`) to spawn a detached elevated
+/// `rapp-term.exe run ...` in the owner's desktop session (no UAC prompt).
+/// Returns `true` when `rapp-svc` accepted and started the elevated terminal; `false` when the
+/// system service is unavailable (e.g. per-user install or tests) so callers fall back cleanly.
+#[cfg(windows)]
+pub fn spawn_elevated_via_svc(run_args: &[String], cwd: Option<&Path>) -> bool {
+    use rapp_svc_windows::client;
+    use rapp_svc_windows::proto::Request;
+    use std::time::Duration;
+
+    const SYSTEM_PIPE: &str = r"\\.\pipe\rapp-svc";
+    let req = Request::SpawnTerm {
+        args: run_args.to_vec(),
+        cwd: cwd.map(|p| p.to_string_lossy().into_owned()),
+    };
+    matches!(client::request(SYSTEM_PIPE, &req, Duration::from_secs(3)), Ok(resp) if resp.ok)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

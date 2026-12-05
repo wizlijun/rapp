@@ -305,10 +305,10 @@ class VoiceInput extends ChangeNotifier {
     _abortedStop = null;
     if (aborted) {
       // The native cancel went when the abort came, after this start on the same channel: an `ok` start
-      // was ended by it, a pending one was overtaken. Silent either way.
+      // was ended by it, a pending one was overtaken. Still surface `denied` so a quick tap shows 「去设置」.
       _set(phase: VoicePhase.idle, text: '');
       waiting?.complete('');
-      return VoiceStart.cancelled;
+      return r == VoiceStart.denied ? VoiceStart.denied : VoiceStart.cancelled;
     }
     if (r != VoiceStart.ok) {
       _set(phase: VoicePhase.idle);
