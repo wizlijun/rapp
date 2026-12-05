@@ -1633,6 +1633,49 @@ void main() {
         'open x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
       ]);
     });
+
+    test('Windows 去设置 opens ms-settings via explorer.exe without cmd flash', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final ran = <String>[];
+        Future<ProcessResult> run(String c, List<String> a) async {
+          ran.add('$c ${a.join(' ')}');
+          return ProcessResult(0, 0, '', '');
+        }
+        await openVoiceSettings(VoiceSettings.privacy, run: run);
+        await openVoiceSettings(VoiceSettings.language, run: run);
+        expect(ran, [
+          'explorer.exe ms-settings:privacy-microphone',
+          'explorer.exe ms-settings:regionlanguage',
+        ]);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('Windows unavailable start still offers 去设置 for microphone privacy', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        voice.startResult = VoiceStart.unavailable;
+        voice.unavailableText = 'Windows 语音识别暂不可用';
+        await h.start();
+        expect(h.hint, 'Windows 语音识别暂不可用');
+        expect(h.settings, VoiceSettings.privacy);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('quick tap released before start resolves still surfaces denied with 去设置', () async {
+      final gate = Completer<VoiceStart>();
+      voice.startGate = gate;
+      final fut = h.start();
+      h.up();
+      gate.complete(VoiceStart.denied);
+      await fut;
+      expect(h.hint, voiceDenied);
+      expect(h.settings, VoiceSettings.privacy);
+    });
   });
 
   iosTest('macOS: the Mac row button, not the 64 round one', (tester) async {
