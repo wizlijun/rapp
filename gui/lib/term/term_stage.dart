@@ -262,6 +262,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.composer.addListener(_onComposer);
     widget.session.termCopy = _copy;
     widget.session.termTakesKey = _takesKey;
+    widget.session.termFocused = _hasKeys;
     widget.session.termCommand = _command;
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
@@ -295,6 +296,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termCopy = _copy;
       if (old.session.termTakesKey == _takesKey) old.session.termTakesKey = null;
       widget.session.termTakesKey = _takesKey;
+      if (old.session.termFocused == _hasKeys) old.session.termFocused = null;
+      widget.session.termFocused = _hasKeys;
       if (old.session.termCommand == _command) old.session.termCommand = null;
       widget.session.termCommand = _command;
       if (old.session.termPage == _page) old.session.termPage = null;
@@ -328,6 +331,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.composer.removeListener(_onComposer);
     if (widget.session.termCopy == _copy) widget.session.termCopy = null;
     if (widget.session.termTakesKey == _takesKey) widget.session.termTakesKey = null;
+    if (widget.session.termFocused == _hasKeys) widget.session.termFocused = null;
     if (widget.session.termCommand == _command) widget.session.termCommand = null;
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
@@ -454,6 +458,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       if (mounted) setState(() => _note = null);
     });
   }
+
+  bool _hasKeys() => _focus.hasFocus;
 
   /// The stage has the keyboard and [e] is the terminal's: not the voice hotkey's own down, nor any key while a
   /// hotkey hold runs or has been decided (Esc, Tab and the rest stay the hold's until the hotkey's up, §5.6). The

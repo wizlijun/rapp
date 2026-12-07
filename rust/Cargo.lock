@@ -2140,6 +2140,7 @@ dependencies = [
  "portable-pty",
  "rand 0.9.5",
  "rapp-net",
+ "rapp-svc-windows",
  "serde",
  "serde_json",
  "tempfile",

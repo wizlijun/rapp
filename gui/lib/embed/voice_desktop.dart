@@ -62,6 +62,9 @@ class DesktopVoice extends StatefulWidget {
 
 class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderStateMixin {
   late final VoiceHold _hold;
+
+  /// Kept: 「内置语音输入」 may go off (`state.voice` null) before this is taken away.
+  late final VoiceInput _voice = _state.voice!;
   // Always shown: what it holds (the column, the hint or nothing) is built with the row.
   final _portal = OverlayPortalController()..show();
   StreamSubscription<(Object, VoiceKeyPhase)>? _keys;
@@ -87,7 +90,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
-    final voice = _state.voice!;
+    final voice = _voice;
     _hold = VoiceHold(
       voice: voice,
       // The widget, not the first one: a rebuild may bring a new port for the same session.
@@ -137,7 +140,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
     _keys?.cancel();
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _clearMouseHold();
-    _state.voice?.level.removeListener(_onLevel);
+    _voice.level.removeListener(_onLevel);
     _hold.removeListener(_onHold);
     _hold.dispose();
     super.dispose();
@@ -206,8 +209,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
 
   void _onLevel() {
     if (!_hold.holding || _hold.pick == VoicePick.cancel) return;
-    final v = _state.voice;
-    if (v != null && mounted) setState(() => _levels = [..._levels.skip(1), v.level.value]);
+    if (mounted) setState(() => _levels = [..._levels.skip(1), _voice.level.value]);
   }
 
   void _onKey((Object, VoiceKeyPhase) e) {
@@ -248,7 +250,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
   void _down(PointerDownEvent e) {
     if (_pointer != null || _mouse || _hold.active || e.buttons & kPrimaryButton == 0) return;
     // A recogniser still busy (an old stop out) would refuse the start and never end the press.
-    if (_state.voice!.phase != VoicePhase.idle) return;
+    if (_voice.phase != VoicePhase.idle) return;
     _pointer = e.pointer;
     _mouse = true;
     _state.voiceMouseHold = _sid;
@@ -271,7 +273,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
-    final voice = _state.voice!;
+    final voice = _voice;
     final reduced = MediaQuery.disableAnimationsOf(context);
     return ListenableBuilder(
       listenable: Listenable.merge([_hold, voice]),
@@ -412,7 +414,7 @@ class _DesktopVoiceState extends State<DesktopVoice> with SingleTickerProviderSt
       );
 
   Widget _bubble(BuildContext context, RappTokens t, VoicePick pick, double width) {
-    final voice = _state.voice!;
+    final voice = _voice;
     final (fill, ink, border) = switch (pick) {
       VoicePick.send => (t.text, t.bg, null),
       VoicePick.cancel => (t.raise.first, t.muted, t.line),

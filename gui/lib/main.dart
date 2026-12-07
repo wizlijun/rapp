@@ -7,6 +7,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'cm_page.dart';
+import 'embed/dictation.dart';
 import 'embed/desktop_shell.dart';
 import 'embed/session_host.dart';
 import 'embed/session_port.dart';
@@ -46,6 +47,7 @@ import 'phone/phone_nav.dart';
 import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
 import 'ui/controls.dart';
+import 'voice_ime.dart';
 
 /// Builds the platform's embedded session port and terminal port for [platformCaps].
 ({SessionPort? port, TermSessionPort? termPort}) buildSessionPorts({
@@ -175,6 +177,8 @@ Future<void> main(List<String> args) async {
       stateRules: await StateRulesLibrary.load(data, builtinRules),
       builtinStateRules: builtinRules,
       monitor: monitor,
+      dictation: Platform.isMacOS ? Dictation() : null,
+      voiceIme: await voiceImeInstalled(env, os),
       log: stderr.writeln);
   mainState = state;
   // Native window visibility: macOS occlusion, Linux mapping/minimization.

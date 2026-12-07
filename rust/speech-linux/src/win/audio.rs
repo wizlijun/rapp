@@ -18,7 +18,8 @@ use windows::Win32::System::Com::{
     COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+    KEY_READ, REG_SZ,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
@@ -40,14 +41,12 @@ pub fn rms_f32(samples: &[f32]) -> f32 {
     (sum / samples.len() as f32).sqrt()
 }
 
-/// Checks Windows microphone privacy toggle in HKCU. Returns `true` when explicitly denied.
-pub fn microphone_privacy_denied() -> bool {
-    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\0"
-        .encode_utf16()
-        .collect();
+fn consent_store_denied(root: HKEY, subkey_str: &str) -> bool {
+    let subkey: Vec<u16> = subkey_str.encode_utf16().chain(std::iter::once(0)).collect();
     let val_name: Vec<u16> = "Value\0".encode_utf16().collect();
     let mut hkey = HKEY::default();
-    let open = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey) };
+    let open =
+        unsafe { RegOpenKeyExW(root, PCWSTR(subkey.as_ptr()), Some(0), KEY_READ, &mut hkey) };
     if open.is_err() {
         return false;
     }
@@ -78,6 +77,18 @@ pub fn microphone_privacy_denied() -> bool {
         .take_while(|&u| u != 0)
         .collect();
     String::from_utf16_lossy(&units).eq_ignore_ascii_case("Deny")
+}
+
+/// Checks Windows microphone privacy toggles (device-wide HKLM, user HKCU, and Win32 NonPackaged).
+/// Returns `true` when any toggle explicitly denies microphone access.
+pub fn microphone_privacy_denied() -> bool {
+    const BASE: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone";
+    const NON_PACKAGED: &str =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged";
+    consent_store_denied(HKEY_LOCAL_MACHINE, BASE)
+        || consent_store_denied(HKEY_CURRENT_USER, BASE)
+        || consent_store_denied(HKEY_CURRENT_USER, NON_PACKAGED)
 }
 
 /// Stateful linear resampler from arbitrary sample rate -> 16 kHz mono i16.

@@ -8,7 +8,15 @@ import AppKit
 public final class LocalPasteboard {
     private let board: NSPasteboard
 
+    /// The general board's change count after rapp's last write to it (main thread): a copy that came from A, or a
+    /// history pick, is not what a dictation left there (DictationClip).
+    public private(set) static var lastOwnChange = -1
+
     public init(board: NSPasteboard = .general) { self.board = board }
+
+    private func wrote() {
+        if board.name == .general { Self.lastOwnChange = board.changeCount }
+    }
 
     private func onMain<T>(_ body: () -> T) -> T {
         Thread.isMainThread ? body() : DispatchQueue.main.sync(execute: body)
@@ -18,6 +26,7 @@ public final class LocalPasteboard {
         onMain {
             board.clearContents()
             board.setString(text, forType: .string)
+            wrote()
         }
     }
 
@@ -27,6 +36,7 @@ public final class LocalPasteboard {
             if board.string(forType: .string) != text {
                 board.clearContents()
                 board.setString(text, forType: .string)
+                wrote()
             }
         }
     }
@@ -37,6 +47,7 @@ public final class LocalPasteboard {
         onMain {
             board.clearContents()
             board.setData(Data(data), forType: NSPasteboard.PasteboardType(uti))
+            wrote()
         }
     }
 
@@ -44,6 +55,7 @@ public final class LocalPasteboard {
         onMain {
             board.clearContents()
             board.writeObjects(files as [NSURL])
+            wrote()
         }
     }
 

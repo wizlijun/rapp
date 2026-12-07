@@ -122,6 +122,21 @@ pub fn check_spawn_host(
     Ok(())
 }
 
+/// Pure decision for `Request::SpawnTerm`: only the verified owner's `rapp-term` may ask `rapp-svc`
+/// to start a detached elevated `rapp-term.exe run ...` session.
+pub fn check_spawn_term(peer: &PeerFacts, owner: &str, args: &[String]) -> Result<(), &'static str> {
+    if !peer.sid.eq_ignore_ascii_case(owner) {
+        return Err("access denied");
+    }
+    if args.first().map(String::as_str) != Some("run") {
+        return Err("forbidden args");
+    }
+    if args.iter().any(|a| a.contains('\0')) {
+        return Err("forbidden args");
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod win_impl {
     use super::*;
@@ -268,6 +283,38 @@ mod win_impl {
 
         helper_jobs().lock().unwrap().insert(peer.session, job);
         Response::ok()
+    }
+
+    /// Starts a detached elevated `rapp-term.exe run ...` in `peer.session` for the verified owner.
+    pub fn spawn_term(
+        peer: &Peer,
+        owner: &str,
+        args: &[String],
+        cwd: Option<&str>,
+    ) -> Response {
+        let facts = peer_facts(peer);
+        if let Err(why) = check_spawn_term(&facts, owner, args) {
+            return Response::err(why);
+        }
+        let cur_exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => return Response::err(&format!("current_exe: {e}")),
+        };
+        let term_exe = layout::sibling(&cur_exe, "rapp-term");
+        if !peer
+            .image
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&term_exe.to_string_lossy())
+        {
+            return Response::err("access denied: caller must be rapp-term");
+        }
+        let cwd_path = cwd
+            .filter(|s| !s.is_empty() && !s.contains('\0'))
+            .map(std::path::Path::new);
+        match elevate::start_as_elevated_user(peer.session, owner, &term_exe, args, cwd_path) {
+            Ok(_) => Response::ok(),
+            Err(e) => Response::err(&format!("spawn term: {e}")),
+        }
     }
 
     fn send_sas_dll() -> Result<(), &'static str> {
@@ -517,5 +564,32 @@ mod win_impl {
 #[cfg(windows)]
 pub use win_impl::{
     helper, is_spawned_host_pid, live_spawned_host_count, reattach, sas, sas_with_prelogin,
-    spawn_host, stop_all_helpers, stop_all_spawned_hosts,
+    spawn_host, spawn_term, stop_all_helpers, stop_all_spawned_hosts,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_spawn_term_allows_owner_run_only() {
+        let owner = "S-1-5-21-100";
+        let owner_peer = PeerFacts {
+            sid: owner.into(),
+            session: 1,
+            pid: 42,
+            is_system: false,
+        };
+        let other_peer = PeerFacts {
+            sid: "S-1-5-21-999".into(),
+            session: 1,
+            pid: 43,
+            is_system: false,
+        };
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "--ticket".into(), "t".into()]), Ok(()));
+        assert_eq!(check_spawn_term(&other_peer, owner, &["run".into()]), Err("access denied"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &[]), Err("forbidden args"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["serve".into()]), Err("forbidden args"));
+        assert_eq!(check_spawn_term(&owner_peer, owner, &["run".into(), "a\0b".into()]), Err("forbidden args"));
+    }
+}

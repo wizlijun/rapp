@@ -40,6 +40,8 @@ class UiPrefs {
     this.termFit = true,
     this.voiceAiTidy = true,
     this.voiceAiThink = false,
+    this.dictationDirect = true,
+    this.builtinVoice,
     this.keepAwake = true,
     this.rimeEnabled = true,
     this.imeIntent = true,
@@ -111,6 +113,13 @@ class UiPrefs {
   /// AI 整理时先思考 (`voice_ai_think`): the tidy asks the model to think first; new names come out righter, the
   /// first word about 1.5 s later (measured 2026-11-21). Missing or bad means off (user 2026-11-21).
   bool voiceAiThink;
+
+  /// 豆包说完直接发到远端 (`dictation_direct`, macOS): what 豆包输入法 leaves on the clipboard goes to the session with
+  /// the keys. Missing or bad means on.
+  bool dictationDirect;
+
+  /// 内置语音输入 (`builtin_voice`, macOS and Windows). Null (missing or bad): on unless a voice input method is installed.
+  bool? builtinVoice;
 
   /// 屏幕常亮 (`keep_awake`, iOS): no auto-lock while a live session is on the stage. Missing or bad means on.
   bool keepAwake;
@@ -233,6 +242,8 @@ class UiPrefs {
         termFit: tf is bool ? tf : true,
         voiceAiTidy: vt is bool ? vt : true,
         voiceAiThink: vk is bool ? vk : false,
+        dictationDirect: j['dictation_direct'] != false,
+        builtinVoice: j['builtin_voice'] is bool ? j['builtin_voice'] as bool : null,
         keepAwake: ka is bool ? ka : true,
         rimeEnabled: re is bool ? re : true,
         imeIntent: ii is bool ? ii : true,
@@ -291,6 +302,8 @@ class UiPrefs {
         'term_fit': termFit,
         'voice_ai_tidy': voiceAiTidy,
         'voice_ai_think': voiceAiThink,
+        'dictation_direct': dictationDirect,
+        if (builtinVoice != null) 'builtin_voice': builtinVoice,
         'keep_awake': keepAwake,
         'rime_enabled': rimeEnabled,
         'ime_intent': imeIntent,

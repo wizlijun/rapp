@@ -72,6 +72,7 @@ import 'pin_files.dart';
 import 'prefs.dart';
 import '../embed/composer_editor.dart' show ZoomKey;
 import '../embed/tidy_diff.dart' show LearnAction, LearnItem, editLearns;
+import '../embed/dictation.dart';
 import '../embed/voice_fix.dart';
 import 'project_positions.dart';
 import '../layout/layout_controller.dart';
@@ -318,6 +319,8 @@ class MainState extends ChangeNotifier {
     UnlockStore? unlockStore,
     void Function(String line)? log,
     VoiceInput? voice,
+    this.dictation,
+    this.voiceIme = false,
     LlmApi? llmApi,
     DeviceOs? localOs,
     LocalIme? localIme,
@@ -331,7 +334,7 @@ class MainState extends ChangeNotifier {
         _builtinStateRules = builtinStateRules,
         stateRules = stateRules ?? StateRulesLibrary.parse(builtinStateRules, const {}),
         resources = ResourcesState(clock: clock),
-        voice = voice ??
+        _voice = voice ??
             (!caps.speechReady
                 ? null
                 : caps.speechWorker
@@ -360,10 +363,11 @@ class MainState extends ChangeNotifier {
     history = InputHistory(data: () => data, log: _log);
     _writtenSub = recorder.written.listen(history.add);
     recorder.onSent = history.remember;
-    this.voice?.hotwords = voiceHotwords;
-    this.voice?.onLog = _log;
+    _voice?.hotwords = voiceHotwords;
+    _voice?.onLog = _log;
     // Our own channel (tests bring theirs): which engine native was built with, and a head start on its model.
-    if (voice == null) unawaited(this.voice?.loadEngine(localDir: data.localDir));
+    _engineLoaded = voice != null;
+    _loadVoice();
     _refreshHotwords();
     _loadRules();
     resources.addListener(notifyListeners);
@@ -431,6 +435,7 @@ class MainState extends ChangeNotifier {
     _restorePins();
     unawaited(recorder.sweep());
     unawaited(history.refresh()); // never throws; the panel's ↑ has what is read by then
+    _bindDictation();
     // Tests never reach a real input method unless they pass one.
     final ime = localIme ?? (Platform.environment.containsKey('FLUTTER_TEST') ? const NoLocalIme() : localImeForPlatform());
     // No input method to switch (Windows, Android, tests): no intent, nothing queued, nothing to listen for.
@@ -568,7 +573,37 @@ class MainState extends ChangeNotifier {
   final HubClient? hub;
 
   /// Hold-to-talk speech recognition (iOS); null where there is no voice button.
-  final VoiceInput? voice;
+  /// Null too while 「内置语音输入」 is off ([builtinVoice]): then nothing of it shows and its key is A's.
+  VoiceInput? get voice => builtinVoice ? _voice : null;
+  final VoiceInput? _voice;
+
+  /// A voice input method is installed here: rApp's own voice starts off.
+  final bool voiceIme;
+
+  /// 「内置语音输入」 is offered: a Mac or a Windows PC, where other voice input methods live.
+  bool get voiceSwitchable =>
+      _voice != null &&
+      (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.windows);
+
+  bool get builtinVoice => !voiceSwitchable || (prefs.builtinVoice ?? !voiceIme);
+
+  /// 「内置语音输入」 on or off, from now on whatever is installed; saved.
+  void setBuiltinVoice(bool v) {
+    if (!v) unawaited(_voice?.cancel());
+    prefs.builtinVoice = v;
+    _loadVoice();
+    _syncCompose(); // the hotkey on the focused picture
+    _save();
+  }
+
+  /// A handed-in voice (tests, Android) is loaded by who made it.
+  bool _engineLoaded = false;
+
+  void _loadVoice() {
+    if (_engineLoaded || voice == null) return;
+    _engineLoaded = true;
+    unawaited(_voice?.loadEngine(localDir: data.localDir));
+  }
   final String? hubError;
   /// The data root; mutable so a relocation can swap it.
   DataDir data;
@@ -6359,6 +6394,59 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 豆包输入法's words for the remote (macOS); null elsewhere.
+  final Dictation? dictation;
+  bool _pasteAskTold = false;
+
+  void _bindDictation() {
+    final d = dictation;
+    if (d == null) return;
+    d
+      ..target = _dictationTarget
+      ..log = (line) {
+        _log('rapp: dictation $line');
+        syncLog('dictation', {'line': line});
+      }
+      // One key may start both (右 ⌥): 豆包 has it, or the words would go twice.
+      ..onStart = (sid) {
+        if (voice != null && voice!.phase != VoicePhase.idle) voiceKey(sid, VoiceKeyPhase.cancel);
+      }
+      ..onText = _dictated
+      ..onPasteAccess = (denied) {
+        if (!denied && _pasteAskTold) return;
+        _pasteAskTold = true;
+        hint = denied
+            ? '豆包的话没发出去：请在系统设置「隐私与安全性 → 从其他App粘贴」里允许 rApp'
+            : '不想每次都被问：在系统设置「隐私与安全性 → 从其他App粘贴」里允许 rApp';
+        notifyListeners();
+      }
+      ..setEnabled(prefs.dictationDirect);
+  }
+
+  /// The session on the stage with the keys, a picture or a text terminal, where the writing panel is allowed.
+  Object? _dictationTarget() {
+    final p = pictureFocused;
+    final rs = p != null ? remote[p] : remote.values.where((r) => r.termFocused?.call() ?? false).firstOrNull;
+    return rs == null || rs.detached || !rs.composerAllowed ? null : rs.sid;
+  }
+
+  /// At once and as 豆包 wrote it (no AI 整理, no fixing); Return follows the app's 「直接回车且隐藏」.
+  void _dictated(Object sid, String text) {
+    final rs = remote[sid], p = portOf(sid);
+    if (rs == null || p == null) return;
+    final kept = sendVoice(state: this, session: rs, port: p, text: text);
+    if (kept == null) return;
+    hint = kept;
+    notifyListeners();
+  }
+
+  /// 「豆包说完直接发到远端」 on or off; saved.
+  void setDictationDirect(bool v) {
+    prefs.dictationDirect = v;
+    dictation?.setEnabled(v);
+    _save();
+  }
+
   /// 「打开方式」 of [device]'s 终端 entry (`text` or `pixels`); saved.
   void setTermOpen(String device, String mode) {
     prefs.termOpen[device] = mode;
@@ -6381,7 +6469,13 @@ class MainState extends ChangeNotifier {
   /// since the hold (not the pane) takes Esc, Tab and the letters (R19).
   Object? voiceMouseHold;
 
-  void voiceKey(Object sid, VoiceKeyPhase p) => _voiceKeys.add((sid, p));
+  void voiceKey(Object sid, VoiceKeyPhase p) {
+    if (p == VoiceKeyPhase.start && (dictation?.recording ?? false)) {
+      voiceEnd(sid); // 豆包 is listening to the same words
+      return;
+    }
+    _voiceKeys.add((sid, p));
+  }
 
   /// Voice input on terminal stages ended (the term gate listens); app pictures tell native instead.
   Stream<Object> get voiceEnds => _voiceEnds.stream;
@@ -8095,7 +8189,8 @@ class MainState extends ChangeNotifier {
       t.dispose();
     }
     _tidies.clear();
-    voice?.dispose();
+    _voice?.dispose();
+    dictation?.dispose();
     _imeResume?.dispose();
     imeIntent?.dispose();
     _voiceKeys.close();
