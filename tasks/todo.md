@@ -68,7 +68,7 @@
 - [ ] ③ 一台还没升级的设备改一次项目名，`rapp ctx ls` 的结果不变（§9 第 7 条）
 - Windows 集成会话留意：`rapp ctx` 在 Windows 上的路径没有实测。看 `C:\` 开头的绝对路径能不能记进 `local/ctx.json`、再读回来；看 `.git` 找得对不对（普通仓库和 worktree）
 - 预设的地址 2026-12-08 逐个对过官方文档，都对得上，没有留空的（`ones` 本来就空着）。Intercom 和 Pylon 的欧盟区地址不同（`mcp.eu.intercom.com/mcp`、`mcp.eu.usepylon.com`），用欧盟区的要自己改
-- 已知缺口：令牌单独写在用户名位置的地址（`https://令牌@主机/…`，没有冒号）认不出来，会照常记下。规格只拦 `用户:口令@`
+- 已知缺口：令牌单独写在用户名位置的地址（`https://令牌@主机/…`，没有冒号），只认得 GitHub 和 GitLab 的常见前缀（`ghp_`、`gho_`、`ghu_`、`ghs_`、`ghr_`、`github_pat_`、`glpat-`），认出来就拒绝。别家的令牌还是认不出来，会照常记下
 
 ### 总览一列哪些显示、哪些折叠：按注意力，位置固定（feat/fold-attention，2026-12-04）
 
