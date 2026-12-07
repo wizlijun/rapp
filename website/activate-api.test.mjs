@@ -173,6 +173,28 @@ test('whatever goes wrong with the relay, the page hears the same thing', async 
   assert.deepEqual([...seen], ['{"error":"unavailable"}']);
 });
 
+test('a closed port, a silent port and a garbled reply all take the same time', async () => {
+  const l = link();
+  const socket = start => ({ readable: new ReadableStream({ start }), writable: new WritableStream(), close() {} });
+  const connects = {
+    closed: () => { throw new Error('refused'); },
+    silent: () => socket(() => {}),
+    garbled: () => socket(c => c.enqueue(new TextEncoder().encode('HTTP/1.1 400 Bad Request\n'))),
+  };
+  const took = {};
+  const seen = new Set();
+  for (const [name, fake] of Object.entries(connects)) {
+    const t0 = performance.now();
+    const res = await handleActivate(post({ relay: 'relay.example.com:22026', code: l.codeB32, fp16: l.fp16B32 }), { ACTIVATE_LIMIT: allow }, { connect: fake, waitMs: 100 });
+    took[name] = performance.now() - t0;
+    seen.add(res.status + ' ' + await res.text());
+  }
+  assert.deepEqual([...seen], ['503 {"error":"unavailable"}']);
+  const times = Object.values(took);
+  assert.ok(Math.min(...times) >= 200, JSON.stringify(took));
+  assert.ok(Math.max(...times) - Math.min(...times) < 50, JSON.stringify(took));
+});
+
 test('a lost reply is asked again with the very same line', async () => {
   const l = link();
   const { seal } = await fromCode(l.code);

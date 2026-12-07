@@ -150,12 +150,16 @@ export async function handleActivate(request, env, deps) {
 
   // No reply: the same line once more (the relay takes a repeat as the same activation).
   const ms = deps.waitMs ?? WAIT_MS;
+  const until = performance.now() + 2 * ms;
   let answer = await exchange(deps.connect, target, line, ms);
   if (answer === null) answer = await exchange(deps.connect, target, line, ms);
   if (answer && answer.ok === true && sameText(answer.proof, want)) {
     return reply(200, { endpoint: body.relay, key });
   }
   if (answer && answer.ok === false && answer.error === 'invalid') return reply(410, { error: 'invalid' });
+  // As long as two silent tries take: a quick "unavailable" would tell a closed port from an open one.
+  // (A loop: timers may fire a moment early.)
+  for (let left; (left = until - performance.now()) > 0;) await new Promise(r => setTimeout(r, Math.ceil(left)));
   return UNAVAILABLE();
 }
 
