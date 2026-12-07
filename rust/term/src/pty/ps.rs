@@ -550,7 +550,7 @@ pub struct Ps {
     /// The Unix second the program last stopped (working or blocked to done, error or idle); 0 if never.
     #[serde(default)]
     pub stopped: u64,
-    /// Goes up by one whenever the snapshot changes.
+    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
     #[serde(default)]
     pub seq: u64,
 }
@@ -595,6 +595,8 @@ impl Tracker {
         }
         let mut probes = 0;
         let mut stopped_changed = false;
+        // A question began in this chunk; it may look just like the one before.
+        let mut asked = false;
         let shell_was_last = self.shell_last;
         let mut prev = self.records.deciding().map(|r| r.state);
         for e in events {
@@ -620,6 +622,7 @@ impl Tracker {
                 self.stopped = now;
                 stopped_changed = true;
             }
+            asked |= cur == Some(State::Blocked) && prev != cur;
             prev = cur;
         }
         let next = self.records.deciding().map(|r| Ps {
@@ -648,7 +651,8 @@ impl Tracker {
                 Some(n)
             }
             (Some(mut n), Some(old)) => {
-                if n.state == old.state {
+                let new_question = asked && n.state == State::Blocked.as_str();
+                if n.state == old.state && !new_question {
                     n.since = old.since;
                 }
                 let same = n.state == old.state
@@ -656,7 +660,7 @@ impl Tracker {
                     && n.app == old.app
                     && n.msg == old.msg
                     && n.progress == old.progress;
-                if !same || stopped_changed {
+                if !same || stopped_changed || new_question {
                     self.seq += 1;
                     changed = true;
                 }
@@ -741,6 +745,19 @@ mod tests {
         b.extend(rep("state=done"));
         t.feed(&b, 50);
         assert_eq!(t.ps().map(|p| (p.state.as_str(), p.stopped, p.seq)), Some(("done", 50, 1)));
+    }
+    /// As in two reads, where the new question has a number and a time of its own.
+    #[test]
+    fn tracker_one_chunk_with_the_next_question_is_a_change() {
+        let mut t = Tracker::default();
+        let ask = rep("state=blocked:kind=permission");
+        t.feed(&ask, 10);
+        assert!(!t.feed(&ask, 20).changed, "the same question");
+        assert!(t.feed(&[rep("state=working"), ask.clone()].concat(), 30).changed);
+        assert_eq!(t.ps().map(|p| (p.state.as_str(), p.since, p.seq)), Some(("blocked", 30, 2)));
+        // Answered twice over in one read: still one step, as only the last can be seen.
+        assert!(t.feed(&[rep("state=working"), ask.clone(), rep("state=working"), ask].concat(), 40).changed);
+        assert_eq!(t.ps().map(|p| (p.since, p.seq)), Some((40, 3)));
     }
     #[test]
     fn tracker_idle_at_start_is_not_a_stop() {

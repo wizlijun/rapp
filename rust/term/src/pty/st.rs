@@ -208,6 +208,13 @@ mod tests {
     }
 
     #[test]
+    fn the_next_question_has_a_number_of_its_own_in_one_read_too() {
+        let (sh, _rx) = shared();
+        let got = pump(&sh, [&[HOOK, MARK, RUN, BLOCKED], &[BLOCKED], &[WORKING, BLOCKED]]);
+        assert_eq!(got, [st("blocked", 3), st("blocked", 3), st("blocked", 4)]);
+    }
+
+    #[test]
     fn a_program_in_a_shell_without_the_hook_decides() {
         let (sh, _rx) = shared();
         assert_eq!(pump(&sh, [&[DONE], &[MARK]]), [st("done", 1), st("done", 1)]);
