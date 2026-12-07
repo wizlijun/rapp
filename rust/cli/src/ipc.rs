@@ -59,17 +59,31 @@ async fn connect() -> Option<(Reader, Writer)> {
     Some((BufReader::new(Box::new(r)), Box::new(w)))
 }
 
+async fn send(cmd: Value) -> Result<(Reader, Writer), Gone> {
+    let (r, mut w) = connect().await.ok_or(Gone)?;
+    w.write_all(format!("{cmd}\n").as_bytes()).await.map_err(|_| Gone)?;
+    Ok((r, w))
+}
+
+async fn reply(r: &mut Reader) -> Option<Value> {
+    let mut line = String::new();
+    r.read_line(&mut line).await.ok()?;
+    serde_json::from_str(&line).ok()
+}
+
 /// Sends `cmd` and reads its one reply line; the stream stays open for what follows (`pipe`).
 pub async fn open(cmd: Value) -> Result<(Value, Reader, Writer), Gone> {
-    let (mut r, mut w) = connect().await.ok_or(Gone)?;
-    w.write_all(format!("{cmd}\n").as_bytes()).await.map_err(|_| Gone)?;
-    let mut line = String::new();
-    match r.read_line(&mut line).await {
-        Ok(n) if n > 0 => {}
-        _ => return Err(Gone),
-    }
-    let v = serde_json::from_str(&line).map_err(|_| Gone)?;
+    let (mut r, w) = send(cmd).await?;
+    let v = reply(&mut r).await.ok_or(Gone)?;
     Ok((v, r, w))
+}
+
+/// [`call`] for a command that may be done without a word: Gone only when the service cannot be reached; None when it has
+/// the command and gave no reply, in `wait` or at all. The sending side stays open meanwhile: closed, it says that nobody
+/// waits any more.
+pub async fn ask(cmd: Value, wait: Duration) -> Result<Option<Value>, Gone> {
+    let (mut r, _w) = send(cmd).await?;
+    Ok(tokio::time::timeout(wait, reply(&mut r)).await.ok().flatten())
 }
 
 /// One command on its own connection, which is closed as soon as the reply is in (the service

@@ -18,6 +18,8 @@ mod out;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod owner;
 mod say;
+mod session;
+mod term;
 mod update;
 
 use args::Cmd;
@@ -85,6 +87,9 @@ async fn main() {
     let cmd = match args::parse(&argv) {
         Ok(c) => c,
         Err(line) => {
+            if let Some(json) = term::asked(&argv) {
+                term::bad_usage(json, &line);
+            }
             // An agent asking for JSON gets its usage error as JSON too.
             if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens")) && argv.iter().any(|a| a == "--json") {
                 out::Out { json: true }.fail("usage", &line, None);
@@ -184,6 +189,7 @@ async fn main() {
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
+        Cmd::Term { what, json } => term::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),
