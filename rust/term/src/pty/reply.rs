@@ -3,8 +3,11 @@
 //! The bytes go straight into `shared.input`, like the local keyboard: no `view`, no `fit`, no viewer count, so the
 //! host window keeps its size and whoever it follows. With a `seq` the reply is for one status snapshot: it is
 //! refused when the snapshot moved on, or when somebody typed into the session since that state began. With
-//! `when: "prompt"` it is a command for the shell: refused unless the shell is at an empty prompt.
+//! `when: "prompt"` it is a command for the shell: refused unless the shell is at an empty prompt. The `rapp term`
+//! commands send a [`Say`] instead, always for one state as they see it ([`super::st`]).
 
+use super::grid::Modes;
+use super::shell::ShellState;
 use super::Shared;
 use crate::keys;
 use serde::{Deserialize, Serialize};
@@ -40,32 +43,8 @@ pub struct Reply {
 
 /// Checks and sends `r`. The error is the answer line for the client.
 pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
-    if r.text.as_ref().is_some_and(|t| t.len() > MAX_TEXT) {
-        return Err(json!({ "error": "too long" }));
-    }
     let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
-    let mut b = Vec::new();
-    if let Some(t) = r.text.as_deref().filter(|t| !t.is_empty()) {
-        if modes.bracketed_paste {
-            b.extend_from_slice(b"\x1b[200~");
-        }
-        b.extend_from_slice(t.as_bytes());
-        if modes.bracketed_paste {
-            b.extend_from_slice(b"\x1b[201~");
-        }
-    }
-    if r.enter {
-        b.push(b'\r');
-    }
-    for k in &r.keys {
-        match keys::to_bytes(k, modes) {
-            Some(k) => b.extend(k),
-            None => return Err(json!({ "error": "unknown key" })),
-        }
-    }
-    if b.is_empty() {
-        return Err(json!({ "error": "empty" }));
-    }
+    let b = bytes(r.text.as_deref(), r.enter, &r.keys, modes)?;
     // Held while the bytes are queued, so the output pump cannot move the snapshot between the check and the send.
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     // So is the command line, which all other input is queued under: none can come between the checks and the send.
@@ -80,21 +59,99 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
         if p.seq != want {
             return Err(json!({ "error": "changed", "seq": p.seq, "state": p.state }));
         }
-        // Only typing since this very question began counts (`since` outlives a same-state question).
-        if shared.input_ms.load(Ordering::Relaxed) >= shared.seq_ms.load(Ordering::Relaxed) {
+        if typed_since(shared) {
             return Err(json!({ "error": "typed", "seq": p.seq }));
         }
     }
+    send(shared, &mut line, b)
+}
+
+/// The bytes of one reply, in their order. The error is the answer line for the client.
+fn bytes(text: Option<&str>, enter: bool, keys: &[String], modes: Modes) -> Result<Vec<u8>, Value> {
+    if text.is_some_and(|t| t.len() > MAX_TEXT) {
+        return Err(json!({ "error": "too long" }));
+    }
+    let mut b = Vec::new();
+    if let Some(t) = text.filter(|t| !t.is_empty()) {
+        if modes.bracketed_paste {
+            b.extend_from_slice(b"\x1b[200~");
+        }
+        b.extend_from_slice(t.as_bytes());
+        if modes.bracketed_paste {
+            b.extend_from_slice(b"\x1b[201~");
+        }
+    }
+    if enter {
+        b.push(b'\r');
+    }
+    for k in keys {
+        match keys::to_bytes(k, modes) {
+            Some(k) => b.extend(k),
+            None => return Err(json!({ "error": "unknown key" })),
+        }
+    }
+    if b.is_empty() {
+        return Err(json!({ "error": "empty" }));
+    }
+    Ok(b)
+}
+
+/// Whether somebody typed since this very question began (`since` outlives a same-state question).
+fn typed_since(shared: &Shared) -> bool {
+    shared.input_ms.load(Ordering::Relaxed) >= shared.seq_ms.load(Ordering::Relaxed)
+}
+
+/// Queues `b` for who has `ps` locked, and `shell` (`line`), since its checks.
+fn send(shared: &Shared, line: &mut ShellState, b: Vec<u8>) -> Result<(), Value> {
     // Noted before the bytes go, still under the lock: a program that asks again at once cannot set its new
     // question's time before this reply's.
     shared.note_input();
-    shared.typed(&mut line, &b);
-    if shared.input.send(b).is_err() {
-        return Err(json!({ "error": "ended" }));
+    shared.typed(line, &b);
+    shared.input.send(b).map_err(|_| json!({ "error": "ended" }))
+}
+
+/// Text for who saw the state `seq`, from a `rapp term` command.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+pub struct Say {
+    /// The [`St::seq`](super::st::St) the sender saw; none when it saw no state.
+    #[serde(default)]
+    pub seq: Option<u64>,
+    /// It is meant as the answer to the question the program asks.
+    #[serde(default)]
+    pub answer: bool,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub enter: bool,
+    #[serde(default)]
+    pub keys: Vec<String>,
+}
+
+/// Checks and sends `s`; returns the state's number at that moment (whatever `s` starts gets a higher one). The error is
+/// the answer line for the client. Unlike a reply it must name the state, and a question takes only an answer. Typing
+/// since the question began refuses an answer alone: other text may go twice in one state.
+pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
+    let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
+    let b = bytes(s.text.as_deref(), s.enter, &s.keys, modes)?;
+    // Both held until the bytes are queued, as in `apply`.
+    let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+    let st = shared.st_told(&ps, &line);
+    if !s.answer && st.as_ref().is_some_and(|st| st.state == "blocked") {
+        return Err(json!({ "error": "asking" }));
     }
-    drop(line);
-    drop(ps);
-    Ok(())
+    let seq = st.as_ref().map(|st| st.seq);
+    if seq != s.seq {
+        return Err(match st {
+            Some(st) => json!({ "error": "changed", "seq": st.seq, "state": st.state }),
+            None => json!({ "error": "changed", "seq": null }),
+        });
+    }
+    if s.answer && typed_since(shared) {
+        return Err(json!({ "error": "typed", "seq": seq }));
+    }
+    send(shared, &mut line, b)?;
+    Ok(seq)
 }
 
 #[cfg(test)]
@@ -338,5 +395,116 @@ pub(super) mod tests {
         assert_eq!(apply(&sh, &Reply::default()).unwrap_err()["error"], "empty");
         assert_eq!(apply(&sh, &Reply { keys: vec!["Nope-Nope".into()], ..Default::default() }).unwrap_err()["error"], "unknown key");
         assert_eq!(apply(&sh, &Reply { text: Some("x".repeat(MAX_TEXT + 1)), ..Default::default() }).unwrap_err()["error"], "too long");
+    }
+
+    fn with_state(state: &str, seq: u64) -> Ps {
+        Ps { state: state.into(), kind: None, ..blocked(seq, 100) }
+    }
+
+    /// `text` and Enter for who saw `seq`.
+    fn line_of(text: &str, seq: Option<u64>) -> Say {
+        Say { seq, text: Some(text.into()), enter: true, ..Default::default() }
+    }
+
+    #[test]
+    fn say_refuses_a_question_without_answer() {
+        let (sh, mut rx) = shared();
+        sh.set_ps(Some(blocked(2, 100)));
+        tick();
+        for seq in [Some(2), Some(1), None] {
+            assert_eq!(say(&sh, &line_of("go on", seq)), Err(json!({ "error": "asking" })), "{seq:?}");
+        }
+        assert!(rx.try_recv().is_err());
+        // Nothing was typed by that: the answer still goes.
+        assert_eq!(say(&sh, &Say { answer: true, ..line_of("y", Some(2)) }), Ok(Some(2)));
+        assert_eq!(rx.try_recv().unwrap(), b"y\r");
+    }
+
+    #[test]
+    fn say_with_a_stale_seq_is_changed() {
+        let (sh, mut rx) = shared();
+        sh.set_ps(Some(with_state("idle", 4)));
+        let changed = Err(json!({ "error": "changed", "seq": 4, "state": "idle" }));
+        assert_eq!(say(&sh, &line_of("x", Some(3))), changed);
+        assert_eq!(say(&sh, &Say { answer: true, ..line_of("x", Some(3)) }), changed);
+        // The status is gone.
+        sh.set_ps(None);
+        assert_eq!(say(&sh, &line_of("x", Some(4))), Err(json!({ "error": "changed", "seq": null })));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn say_without_a_status_needs_none() {
+        let (sh, mut rx) = shared();
+        assert_eq!(say(&sh, &line_of("x", None)), Ok(None));
+        assert_eq!(rx.try_recv().unwrap(), b"x\r");
+        sh.set_ps(Some(with_state("working", 1)));
+        assert_eq!(say(&sh, &line_of("x", None)), Err(json!({ "error": "changed", "seq": 1, "state": "working" })));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn say_twice_in_one_state_goes() {
+        let (sh, mut rx) = shared();
+        sh.set_ps(Some(with_state("idle", 1)));
+        tick();
+        for text in ["a", "b"] {
+            assert_eq!(say(&sh, &line_of(text, Some(1))), Ok(Some(1)));
+        }
+        assert_eq!((rx.try_recv().unwrap(), rx.try_recv().unwrap()), (b"a\r".to_vec(), b"b\r".to_vec()));
+    }
+
+    #[test]
+    fn an_answer_goes_once() {
+        let (sh, mut rx) = shared();
+        sh.set_ps(Some(blocked(2, 100)));
+        tick();
+        let answer = Say { seq: Some(2), answer: true, keys: vec!["Down".into(), "Enter".into()], ..Default::default() };
+        assert_eq!(say(&sh, &answer), Ok(Some(2)));
+        assert_eq!(rx.try_recv().unwrap(), b"\x1b[B\r");
+        assert_eq!(say(&sh, &answer), Err(json!({ "error": "typed", "seq": 2 })));
+        assert!(rx.try_recv().is_err());
+        // An answer is for a number: one without is for no question.
+        sh.set_ps(Some(blocked(3, 100)));
+        assert_eq!(say(&sh, &Say { seq: None, ..answer }).unwrap_err()["error"], "changed");
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// The number is the one the status gives, the shell's part included; what is sent fills the line.
+    #[cfg(unix)]
+    #[test]
+    fn say_tells_the_seq_of_the_moment() {
+        let (sh, mut rx) = shared();
+        at_prompt(&sh);
+        assert_eq!(sh.status().st().map(|s| s.seq), Some(1));
+        assert_eq!(say(&sh, &line_of("ls", Some(1))), Ok(Some(1)));
+        assert_eq!(rx.try_recv().unwrap(), b"ls\r");
+        assert!(!empty(&sh));
+        assert_ne!(sh.status().input, 0);
+        // It ran and is over before the sender looks again.
+        at_prompt(&sh);
+        assert_eq!(say(&sh, &line_of("ls", Some(1))), Err(json!({ "error": "changed", "seq": 2, "state": "done" })));
+        assert_eq!(say(&sh, &line_of("ls", Some(2))), Ok(Some(2)));
+    }
+
+    #[test]
+    fn say_over_3000_bytes_sends_nothing() {
+        let (sh, mut rx) = shared();
+        // Bytes, not characters.
+        for text in ["x".repeat(MAX_TEXT + 1), "中".repeat(MAX_TEXT / 3 + 1)] {
+            assert_eq!(say(&sh, &line_of(&text, None)), Err(json!({ "error": "too long" })));
+        }
+        assert!(rx.try_recv().is_err());
+        assert_eq!(say(&sh, &line_of(&"x".repeat(MAX_TEXT), None)), Ok(None));
+        assert_eq!(rx.try_recv().unwrap().len(), MAX_TEXT + 1);
+    }
+
+    #[test]
+    fn an_unknown_key_sends_nothing() {
+        let (sh, mut rx) = shared();
+        let s = Say { keys: vec!["Enter".into(), "Nope-Nope".into()], ..line_of("x", None) };
+        assert_eq!(say(&sh, &s), Err(json!({ "error": "unknown key" })));
+        assert_eq!(say(&sh, &Say::default()), Err(json!({ "error": "empty" })));
+        assert!(rx.try_recv().is_err());
     }
 }

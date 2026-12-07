@@ -20,6 +20,19 @@ pub struct Modes {
     pub bracketed_paste: bool,
 }
 
+/// The screen as plain text, for who reads it once.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub cols: u16,
+    pub rows: u16,
+    /// The cursor's cell on the screen (rows of history not counted).
+    pub cx: u16,
+    pub cy: u16,
+    pub text: String,
+    /// The dim text from the cursor on, which is not in `text`: a suggestion nobody typed.
+    pub cut: String,
+}
+
 struct Size {
     cols: usize,
     rows: usize,
@@ -201,6 +214,36 @@ impl Emu {
         HistoryRows { lines: out, wrapped, size, hgen: self.hgen }
     }
 
+    /// The screen as plain text, with up to `lines` rows of scrollback (at most `MAX_HISTORY`) before it and no blank
+    /// rows at its end.
+    pub fn page(&self, lines: u32) -> Page {
+        let g = self.term.grid();
+        let (cols, rows) = (g.columns(), g.screen_lines());
+        let cursor = &g.cursor;
+        let at = cursor.point;
+        // Behind the last cell when the line is full.
+        let from = if cursor.input_needs_wrap { cols } else { at.column.0 };
+        let above = lines.min(MAX_HISTORY).min(g.history_size() as u32) as i32;
+        let mut out = Vec::with_capacity(above as usize + rows);
+        let mut cut = String::new();
+        for r in -above..rows as i32 {
+            let (text, dim) = plain_row(g, Line(r), cols, if at.line == Line(r) { from } else { cols });
+            out.push(text);
+            cut.push_str(&dim);
+        }
+        while out.last().is_some_and(String::is_empty) {
+            out.pop();
+        }
+        Page {
+            cols: cols as u16,
+            rows: rows as u16,
+            cx: at.column.0 as u16,
+            cy: at.line.0.max(0) as u16,
+            text: out.join("\n"),
+            cut,
+        }
+    }
+
     pub fn modes(&self) -> Modes {
         let m = self.term.mode();
         Modes { app_cursor: m.contains(TermMode::APP_CURSOR), bracketed_paste: m.contains(TermMode::BRACKETED_PASTE) }
@@ -374,6 +417,36 @@ fn row_text(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize) -
         out.push_str("\x1b]8;;\x1b\\");
     }
     out
+}
+
+/// Is the cell drawn dim: SGR 2 (Claude Code's suggestions), or colour 8 (those of zsh and fish).
+fn is_dim(c: &Cell) -> bool {
+    c.flags.contains(Flags::DIM) || matches!(c.fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8))
+}
+
+/// One row as plain text without its trailing blanks, and the dim text from column `from` on, which is left out of it:
+/// blanks are in its place, so what is behind it keeps its column.
+fn plain_row(g: &alacritty_terminal::grid::Grid<Cell>, line: Line, cols: usize, from: usize) -> (String, String) {
+    let row = &g[line];
+    let (mut text, mut cut) = (String::new(), String::new());
+    let mut dim = false;
+    for i in 0..cols {
+        let c = &row[Column(i)];
+        // The second cell of a wide character goes the way of the first.
+        if c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+            if dim {
+                text.push(' ');
+            }
+            continue;
+        }
+        dim = i >= from && is_dim(c);
+        let (to, other) = if dim { (&mut cut, &mut text) } else { (&mut text, &mut cut) };
+        // The emulator keeps a tab in the first of the cells it skipped.
+        to.push(if c.c == '\t' { ' ' } else { c.c });
+        to.extend(c.zerowidth().into_iter().flatten());
+        other.push(' ');
+    }
+    (text.trim_end().to_string(), cut.trim().to_string())
 }
 
 #[cfg(test)]
@@ -679,6 +752,74 @@ mod tests {
         // Mouse reports alone on the main screen are leftovers too.
         e.feed(b"\x1b[?1000h");
         assert!(!e.leftovers().is_empty());
+    }
+
+    fn page(bytes: &str) -> Page {
+        let mut e = Emu::new(20, 4);
+        e.feed(bytes.as_bytes());
+        e.page(0)
+    }
+
+    #[test]
+    fn a_page_drops_trailing_blank_lines() {
+        let p = page("\x1b[31mone\x1b[0m  \r\n\r\n  two\r\n");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("one\n\n  two", ""));
+        assert_eq!((p.cols, p.rows, p.cx, p.cy), (20, 4, 0, 3));
+        assert_eq!(page("").text, "");
+        assert_eq!(page("a\tb").text, "a       b", "a tab is the blanks it left");
+    }
+
+    #[test]
+    fn a_page_has_history_before_it() {
+        let mut e = Emu::new(10, 2);
+        for i in 0..5 {
+            e.feed(format!("{i}\r\n").as_bytes());
+        }
+        assert_eq!(e.page(0).text, "4");
+        let p = e.page(2);
+        assert_eq!((p.text.as_str(), p.rows, p.cy), ("2\n3\n4", 2, 1));
+        assert_eq!(e.page(100).text, "0\n1\n2\n3\n4");
+        assert_eq!(e.page(u32::MAX).text, "0\n1\n2\n3\n4");
+    }
+
+    #[test]
+    fn dim_text_from_the_cursor_on_is_cut() {
+        let p = page("❯ \x1b[2mTry \"x\"\x1b[22m\x1b[3G");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("❯", "Try \"x\""));
+        assert_eq!((p.cx, p.cy), (2, 0));
+        // What was typed stays.
+        let p = page("❯ ls\x1b[2m -la\x1b[22m\x1b[5G");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("❯ ls", "-la"));
+    }
+
+    #[test]
+    fn dim_text_elsewhere_stays() {
+        // On other lines, and before the cursor.
+        let p = page("\x1b[2mabove\r\nhint \x1b[22m> \x1b[2mghost\r\nbelow\x1b[22m\x1b[2;8H");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("above\nhint >\nbelow", "ghost"));
+        // Bright text behind the cursor keeps its column.
+        let p = page("> \x1b[2mghost\x1b[22m  |\x1b[3G");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), (">        |", "ghost"));
+        // A full line with the cursor waiting behind its last cell.
+        let p = page(&format!("\x1b[2m{}", "-".repeat(20)));
+        assert_eq!((p.text, p.cut.as_str()), ("-".repeat(20), ""));
+    }
+
+    #[test]
+    fn bright_black_counts_as_dim() {
+        for color in ["90", "38;5;8"] {
+            let p = page(&format!("$ gi\x1b[{color}mt status\x1b[0m\x1b[5G"));
+            assert_eq!((p.text.as_str(), p.cut.as_str()), ("$ gi", "t status"), "{color}");
+        }
+        let p = page("$ gi\x1b[34mt status\x1b[0m\x1b[5G");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("$ git status", ""));
+    }
+
+    #[test]
+    fn wide_characters_are_not_doubled() {
+        assert_eq!(page("中文😀e\u{301}x").text, "中文😀e\u{301}x");
+        let p = page("中 \x1b[2m试试\x1b[22m|\x1b[4G");
+        assert_eq!((p.text.as_str(), p.cut.as_str()), ("中     |", "试试"));
     }
 
     #[test]

@@ -1147,6 +1147,19 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             };
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
+        // The same for the `rapp term` commands, which must know the state.
+        "say" => {
+            let reply = match super::reply::say(&shared, &head.say.unwrap_or_default()) {
+                Ok(seq) => serde_json::json!({ "ok": true, "seq": seq }),
+                Err(e) => e,
+            };
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
+        // The screen once: no view, so nobody counts as watching and no size changes.
+        "read" => {
+            let reply = read_page(&shared, head.lines);
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
         "end" => {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
@@ -1158,6 +1171,20 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
     }
+}
+
+/// What a `read` answers.
+fn read_page(shared: &Shared, lines: u32) -> serde_json::Value {
+    // The state first: the screen is then as new or newer, save for the output the pump is just dealing with.
+    let st = {
+        let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+        let line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+        shared.st_told(&ps, &line)
+    };
+    let p = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).page(lines);
+    serde_json::json!({
+        "ok": true, "st": st, "cols": p.cols, "rows": p.rows, "cx": p.cx, "cy": p.cy, "text": p.text, "cut": p.cut,
+    })
 }
 
 /// The endpoint file, removed on every way out.

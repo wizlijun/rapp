@@ -42,6 +42,15 @@ impl Shared {
         Some(St { state: state.to_string(), seq: self.ps_seq.load(Ordering::Relaxed) + line.turns })
     }
 
+    /// [`Shared::st_with`] as `Status::st` tells it, for what is compared with that: on Windows the status has no `st` yet,
+    /// only the program's.
+    pub fn st_told(&self, ps: &Option<Ps>, line: &ShellState) -> Option<St> {
+        match cfg!(unix) {
+            true => self.st_with(ps, line),
+            false => ps.as_ref().map(|p| St { state: p.state.clone(), seq: p.seq }),
+        }
+    }
+
     /// Whether a program other than the terminal's own shell is known to be in front.
     fn other_in_front(&self) -> bool {
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner());

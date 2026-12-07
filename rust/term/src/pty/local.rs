@@ -1,8 +1,9 @@
 //! The local protocol between `rapp-term run`, which holds a pty in a terminal window, and `rapp-term serve`, which
 //! reaches it over a unix socket `pty/<pid>.sock` (unix) or loopback TCP via `pty\<pid>.port` (Windows). A client
-//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`) and then a line holding the token. A run of version
-//! 1 answers `status` and `view` whatever version the request names, and `rename` as an unsupported op. The token only
-//! keeps other local users out (the directory is 0700 / private ACL, the token 0600 / private ACL).
+//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`, `reply` `"reply"`, `say` `"say"`, `read` `"lines"`) and
+//! then a line holding the token. A run of version 1 answers `status` and `view` whatever version the request names,
+//! and `rename` as an unsupported op, as any run does an op it does not know. The token only keeps other local users
+//! out (the directory is 0700 / private ACL, the token 0600 / private ACL).
 
 use crate::wire::{Got, Lines, MAX_IN_LINE};
 use serde::{Deserialize, Serialize};
@@ -29,12 +30,20 @@ pub use imp::write_port_file;
 pub const LOCAL_V: u32 = 2;
 /// How long a client has to send its request line and token.
 const HEAD_WAIT: Duration = Duration::from_secs(5);
+/// The longest request line.
+const MAX_HEAD: usize = 4096;
+/// The longest one of a `say`: all of its text may be characters that JSON writes as six bytes.
+const MAX_SAY_HEAD: usize = MAX_HEAD + 6 * super::reply::MAX_TEXT;
 /// How long `status` waits for a reply before calling the endpoint busy.
 #[cfg(unix)]
 const STATUS_WAIT: Duration = Duration::from_millis(500);
 /// How long `status` waits for a reply before calling the endpoint busy.
 #[cfg(windows)]
 const STATUS_WAIT: Duration = Duration::from_millis(2500);
+/// How long `say` and `read` wait for the answer before calling the endpoint busy.
+const PAGE_WAIT: Duration = Duration::from_secs(5);
+/// The longest answer line to a `say` or `read`: a screen with `wire::MAX_HISTORY` rows before it.
+const MAX_PAGE: usize = 8 * 1024 * 1024;
 /// The length of a token: 16 random bytes in hex.
 const TOKEN_LEN: usize = 32;
 /// An empty or short token file this old was left by a crash between its creation and its write.
@@ -213,23 +222,29 @@ pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     tokio::time::timeout(STATUS_WAIT, ask).await.unwrap_or(Err(Probe::Busy))
 }
 
-/// Sends `req` with the token and reads one `{"ok":true}` or `{"error":…}` line; the error is the run's reason.
+/// [`ask`] for an answer that only says whether it was done.
 async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), Probe> {
+    ask(path, token, req, STATUS_WAIT, MAX_IN_LINE).await.map(|_| ())
+}
+
+/// Sends `req` with the token and reads one line of at most `limit` bytes, `{"ok":true,…}` or `{"error":…}`, within
+/// `wait`; the error is the run's reason.
+async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
     let ask = async {
         let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
         send_head_with(&mut s, req, token).await.map_err(|_| Probe::Busy)?;
-        let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
+        let got = Lines::new(BufReader::new(s), limit).next().await;
         let Ok(Got::Line(line)) = got else {
             return Err(Probe::Refused("bad reply".into()));
         };
         let v: serde_json::Value = serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad reply".into()))?;
         match (v.get("ok"), v.get("error")) {
-            (Some(serde_json::Value::Bool(true)), _) => Ok(()),
+            (Some(serde_json::Value::Bool(true)), _) => Ok(v),
             (_, Some(e)) => Err(Probe::Refused(e.as_str().unwrap_or("error").to_string())),
             _ => Err(Probe::Refused("bad reply".into())),
         }
     };
-    tokio::time::timeout(STATUS_WAIT, ask).await.unwrap_or(Err(Probe::Busy))
+    tokio::time::timeout(wait, ask).await.unwrap_or(Err(Probe::Busy))
 }
 
 /// Asks the run at `path` to be called `name`. A run of version 1 refuses with `unsupported`.
@@ -246,6 +261,18 @@ pub async fn end(path: &Path, token: &str) -> Result<(), Probe> {
 /// (`changed`, `typed`, `empty`…); a run without the op refuses with `unsupported`.
 pub async fn reply(path: &Path, token: &str, r: &serde_json::Value) -> Result<(), Probe> {
     ask_ok(path, token, serde_json::json!({ "op": "reply", "v": LOCAL_V, "reply": r })).await
+}
+
+/// Sends `s` (a `pty::reply::Say` as JSON) to the run at `path` with no view; `seq` of the answer is the state's number
+/// as it went. The refusal is the run's reason (`asking`, `changed`, `typed`…); an old run refuses with `unsupported`.
+pub async fn say(path: &Path, token: &str, s: &serde_json::Value) -> Result<serde_json::Value, Probe> {
+    ask(path, token, serde_json::json!({ "op": "say", "v": LOCAL_V, "say": s }), PAGE_WAIT, MAX_PAGE).await
+}
+
+/// The screen of the run at `path` as plain text (a `pty::grid::Page`, and `st`), with `lines` rows of history before
+/// it. Nobody counts as watching, and no size changes. An old run refuses with `unsupported`.
+pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Value, Probe> {
+    ask(path, token, serde_json::json!({ "op": "read", "v": LOCAL_V, "lines": lines }), PAGE_WAIT, MAX_PAGE).await
 }
 
 /// The statuses of the live endpoints in `pty/`, by name. A leftover endpoint file is removed; a busy or refusing
@@ -303,6 +330,10 @@ pub struct Head {
     pub name: Option<String>,
     /// What a `reply` sends.
     pub reply: Option<super::reply::Reply>,
+    /// What a `say` sends.
+    pub say: Option<super::reply::Say>,
+    /// The rows of history a `read` wants before the screen.
+    pub lines: u32,
 }
 
 #[derive(Deserialize)]
@@ -312,19 +343,26 @@ struct Request {
     name: Option<String>,
     #[serde(default)]
     reply: Option<super::reply::Reply>,
+    #[serde(default)]
+    say: Option<super::reply::Say>,
+    #[serde(default)]
+    lines: u32,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
 pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Result<Head, &'static str> {
     let both = async {
-        let mut lines = Lines::new(&mut *r, 4096);
-        let req = next_line(&mut lines).await?;
+        let mut lines = Lines::new(&mut *r, MAX_SAY_HEAD);
+        let line = next_line(&mut lines).await?;
         let sent = next_line(&mut lines).await?;
-        let req: Request = serde_json::from_slice(&req).map_err(|_| "bad request")?;
+        let req: Request = serde_json::from_slice(&line).map_err(|_| "bad request")?;
+        if line.len() > MAX_HEAD && req.op != "say" {
+            return Err("bad request");
+        }
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -731,5 +769,17 @@ mod tests {
         let mut r = BufReader::new(&b"{\"op\":\"rename\",\"v\":2,\"name\":\"\xe5\x90\x8e\xe7\xab\xaf\"}\ngood\n"[..]);
         let h = read_head(&mut r, "good").await.unwrap();
         assert_eq!((h.op.as_str(), h.v, h.name.as_deref()), ("rename", 2, Some("后端")));
+    }
+
+    #[tokio::test]
+    async fn a_say_of_3000_bytes_fits_however_it_is_escaped() {
+        let head = |op: &str, text: &str| format!("{}\ngood\n", serde_json::json!({ "op": op, "v": 2, op: { "text": text } }));
+        for c in ["\"", "\n", "\x1b"] {
+            let text = c.repeat(crate::pty::reply::MAX_TEXT);
+            let h = read_head(&mut head("say", &text).as_bytes(), "good").await.unwrap();
+            assert!(h.say.unwrap().text.unwrap() == text, "{c:?}");
+            // Any other op keeps its limit.
+            assert_eq!(read_head(&mut head("reply", &text).as_bytes(), "good").await.unwrap_err(), "bad request");
+        }
     }
 }
