@@ -14,7 +14,7 @@ mod ctx;
 // Parsing is not called until the entries are read (later tasks).
 #[cfg_attr(not(test), allow(dead_code))]
 mod ctx_table;
-// Not called outside tests until the ctx command lands.
+// Only `repo_root` is called so far; the rest waits for `ctx here` and `ctx ls`.
 #[cfg_attr(not(test), allow(dead_code))]
 mod ctx_store;
 mod statusline;

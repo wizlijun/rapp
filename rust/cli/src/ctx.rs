@@ -105,6 +105,19 @@ pub fn init_at(cwd: &Path, with: &[String]) -> Result<PathBuf, InitErr> {
     Ok(file)
 }
 
+/// The error code and the line `init` prints for a failure; an address with a password is never echoed.
+pub fn init_message(e: &InitErr) -> (&'static str, String) {
+    match e {
+        InitErr::NotARepo => ("failed", "要在 git 仓库里运行".into()),
+        InitErr::Exists(f) => ("failed", format!("已经有了：{}", f.display())),
+        InitErr::UnknownPreset(w) => {
+            let all: Vec<&str> = crate::ctx_table::PRESETS.iter().map(|p| p.0).collect();
+            ("usage", format!("没有叫 {} 的预设。可用：{}", crate::say::plain(&shown(w)), all.join("、")))
+        }
+        InitErr::Io(e) => ("failed", format!("没写成：{}", crate::say::plain(e))),
+    }
+}
+
 pub async fn run(what: What, json: bool) {
     let out = Out { json };
     match what {
@@ -115,13 +128,10 @@ pub async fn run(what: What, json: bool) {
                     json!({"file": f.display().to_string()}),
                     &format!("已写好 {}\n下一步：rapp ctx here <项目>", f.display()),
                 ),
-                Err(InitErr::NotARepo) => out.fail("failed", "要在 git 仓库里运行", None),
-                Err(InitErr::Exists(f)) => out.fail("failed", &format!("已经有了：{}", f.display()), None),
-                Err(InitErr::UnknownPreset(w)) => {
-                    let all: Vec<&str> = crate::ctx_table::PRESETS.iter().map(|p| p.0).collect();
-                    out.fail("usage", &format!("没有叫 {} 的预设。可用：{}", crate::say::plain(&w), all.join("、")), None)
+                Err(e) => {
+                    let (code, line) = init_message(&e);
+                    out.fail(code, &line, None)
                 }
-                Err(InitErr::Io(e)) => out.fail("failed", &format!("没写成：{}", crate::say::plain(&e)), None),
             }
         }
         What::Here { .. } | What::Ls { .. } => out.fail("failed", "还没做", None),
@@ -186,6 +196,19 @@ mod tests {
         assert_eq!(init_at(t.path(), &[]), Err(InitErr::Exists(f.clone())));
         assert_eq!(fs::read_to_string(&f).unwrap(), before);
         assert_eq!(init_at(t.path(), &s(&["nope"])), Err(InitErr::UnknownPreset("nope".into())));
+    }
+
+    #[test]
+    fn init_errors_do_not_echo_a_password() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join(".git")).unwrap();
+        let e = init_at(t.path(), &s(&["https://u:secret@h/x"])).unwrap_err();
+        let (code, line) = init_message(&e);
+        assert_eq!(code, "usage");
+        assert!(!line.contains("secret"), "{line}");
+        let (code, line) = init_message(&InitErr::UnknownPreset("nope".into()));
+        assert_eq!(code, "usage");
+        assert!(line.contains("nope") && line.contains("linear"), "{line}");
     }
 
     #[cfg(unix)]
