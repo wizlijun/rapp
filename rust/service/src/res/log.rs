@@ -1,0 +1,58 @@
+//! The trace of handed-over files (spec §4.5): one JSON line per action in `devices/<id>/res-log/<day>.jsonl`. It
+//! stays on this device and is the only log with paths; no log has contents.
+
+use crate::state::State;
+use rapp_net::log::Lvl;
+use serde_json::{json, Value};
+use std::io::{Result, Write};
+use std::path::Path;
+
+/// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `put` | `ok`),
+/// `dir` (`local` | `in` | `out`), `peer`, `term`, `path`, `bytes`, `how`, `ui`, `result`. Directory and file are this
+/// user's only.
+pub fn write(data: &Path, device: &str, line: &Value) -> Result<()> {
+    let dir = rapp_net::config::device(data, device).join("res-log");
+    if !dir.is_dir() {
+        std::fs::create_dir_all(&dir)?;
+        rapp_net::private::dir(&dir)?;
+    }
+    let day = crate::ai_usage::time::day((line["ts"].as_u64().unwrap_or(0) / 1000) as i64);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    // One write, so lines of requests at the same time never mix.
+    opts.open(dir.join(format!("{day}.jsonl")))?.write_all(format!("{line}\n").as_bytes())
+}
+
+/// `write`; a failure is one warning without the path and never fails the request.
+pub fn note(state: &State, data: &Path, device: &str, line: &Value) {
+    if let Err(e) = write(data, device, line) {
+        state.log.event(Lvl::Warn, "res_log_failed", json!({"err": e.kind().to_string()}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_appended_to_their_day() {
+        let t = tempfile::tempdir().unwrap();
+        for (ts, path) in [(1_796_083_200_000u64, "/a\nb"), (1_796_083_200_001, "/c"), (1_796_083_200_000 + 3 * 86_400_000, "/d")] {
+            write(t.path(), "123456789", &json!({"ts": ts, "path": path})).unwrap();
+        }
+        let dir = t.path().join("devices/123456789/res-log");
+        let day = |ts: i64| std::fs::read_to_string(dir.join(format!("{}.jsonl", crate::ai_usage::time::day(ts)))).unwrap();
+        let lines: Vec<Value> = day(1_796_083_200).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.iter().map(|l| l["path"].as_str().unwrap()).collect::<Vec<_>>(), ["/a\nb", "/c"]);
+        assert_eq!(day(1_796_083_200 + 3 * 86_400).lines().count(), 1);
+    }
+
+    #[test]
+    fn a_place_that_cannot_be_written_is_an_error() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("devices"), "a file").unwrap();
+        assert!(write(t.path(), "123456789", &json!({"ts": 1})).is_err());
+    }
+}

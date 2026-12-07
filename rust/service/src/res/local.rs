@@ -1,0 +1,182 @@
+//! What this device answers about its own sessions: `res_add` (a program hands files over) and the list of a session.
+
+use super::check::{denied, lexical, nearest, Refuse};
+use super::grants::{Grant, How};
+use crate::state::State;
+use rapp_net::line::{err, ok};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long the terminal worker has to list its sessions.
+const LIST_WAIT: Duration = Duration::from_secs(15);
+
+/// Held from asking for the sessions until `keep_only`: an answer from before a session started must not drop the
+/// list that session has since got.
+static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The data root and this device's id; `Err` is the reply without them (pre-login has no data root).
+fn here(state: &State) -> Result<(PathBuf, String), Value> {
+    let data = state.own_name.data_root().ok_or_else(|| err("not supported"))?;
+    let id = crate::sink::own_id(state).ok_or_else(|| err("no id yet"))?;
+    Ok((data.to_path_buf(), id))
+}
+
+/// Whether session `term` is running, as `Ok` or the `no session` reply. Asks the terminal worker once, and drops the
+/// lists of the sessions that ended. When the worker cannot be asked, `Err` is its own refusal and every list stays.
+pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
+    let _one = ASKING.lock().await;
+    let r = crate::term::local(state, &json!({"op": "list"}), LIST_WAIT).await;
+    if r["ok"] != true {
+        return Err(r);
+    }
+    let Some(rows) = r["terms"].as_array() else { return Err(err("bad reply from the terminal worker")) };
+    let live: Vec<String> = rows.iter().filter(|t| t["dead"] != true).filter_map(|t| t["id"].as_str().map(String::from)).collect();
+    state.res.keep_only(&live);
+    if live.iter().any(|t| t == term) { Ok(()) } else { Err(err(Refuse::NoSession.as_str())) }
+}
+
+/// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before
+/// anything about what is in it.
+fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
+    if !path.is_absolute() {
+        return Err("no file");
+    }
+    let canon = std::fs::canonicalize(path).ok();
+    if denied(canon.as_deref().unwrap_or(&nearest(&lexical(path))), home, data) {
+        return Err(Refuse::Denied.as_str());
+    }
+    // An address is text: a name that is not UTF-8 could never be asked for.
+    let canon = canon.filter(|c| c.to_str().is_some()).ok_or("no file")?;
+    match std::fs::metadata(&canon) {
+        Ok(m) if m.is_file() => Ok((canon, m.len())),
+        Ok(_) => Err("not a file"),
+        Err(_) => Err("no file"),
+    }
+}
+
+/// IPC `res_add` `{"term","paths"}`: puts the files on the session's list. Each path tried is one line in the trace.
+pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
+    let (data, device) = match here(state) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    let term = cmd["term"].as_str().unwrap_or("").to_string();
+    let paths: Option<Vec<String>> = cmd["paths"].as_array().and_then(|a| a.iter().map(|p| p.as_str().map(String::from)).collect());
+    let Some(paths) = paths else { return err("paths required") };
+    if let Err(r) = alive(state, &term).await {
+        return r;
+    }
+    let state = state.clone();
+    let work = move || {
+        let home = rapp_net::config::user_home();
+        let (mut added, mut skipped) = (Vec::new(), Vec::new());
+        for asked in paths {
+            let at = now_ms();
+            let (path, bytes, result) = match fit(Path::new(&asked), &home, &data) {
+                Ok((canon, size)) => {
+                    let path = canon.to_string_lossy().into_owned();
+                    added.push(json!({"path": path, "addr": rapp_net::res_addr::format(&device, &term, &path)}));
+                    state.res.add(&term, Grant { path: canon, how: How::Said, by: term.clone(), at, seen: None, ok: false });
+                    (path, size, "ok")
+                }
+                Err(why) => {
+                    skipped.push(json!({"path": asked, "why": why}));
+                    (asked, 0, why)
+                }
+            };
+            let line = json!({"ts": at, "op": "add", "dir": "local", "peer": null, "term": term, "path": path, "bytes": bytes,
+                "how": How::Said.as_str(), "ui": false, "result": result});
+            super::log::note(&state, &data, &device, &line);
+        }
+        ok(json!({"added": added, "skipped": skipped}))
+    };
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
+}
+
+/// What session `term` of this device has handed over, oldest first; `size` is null once the file is gone.
+pub async fn list(state: &Arc<State>, term: &str) -> Value {
+    let (_, device) = match here(state) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    if let Err(r) = alive(state, term).await {
+        return r;
+    }
+    let (mut grants, term) = (state.res.list(term), term.to_string());
+    // One that was seen on the screen first has its place from then but the time it was handed over.
+    grants.sort_by_key(|g| g.at);
+    let work = move || {
+        let items: Vec<Value> = grants
+            .iter()
+            .map(|g| {
+                let path = g.path.to_string_lossy();
+                let size = size_of(&g.path);
+                json!({"addr": rapp_net::res_addr::format(&device, &term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
+                    "at": g.at, "size": size, "exists": size.is_some()})
+            })
+            .collect();
+        ok(json!({"device": device, "term": term, "items": items}))
+    };
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
+}
+
+/// The size of the regular file still at `path` (canonical when it was listed). One that a link has taken the place of
+/// is gone: nothing is told about where the link leads.
+fn size_of(path: &Path) -> Option<u64> {
+    let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    (std::fs::canonicalize(path).ok()? == path).then_some(m.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn fit_table() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(t.path()).unwrap();
+        let (home, data) = (root.join("home"), root.join("data"));
+        fs::create_dir_all(home.join(".ssh/d")).unwrap();
+        fs::create_dir_all(data.join("local")).unwrap();
+        fs::create_dir_all(root.join("d")).unwrap();
+        fs::write(root.join("a.md"), "abc").unwrap();
+        let f = |p: PathBuf| fit(&p, &home, &data);
+        assert_eq!(f(root.join("d/../a.md")), Ok((root.join("a.md"), 3)));
+        assert_eq!(f("a.md".into()), Err("no file"));
+        assert_eq!(f(root.join("none")), Err("no file"));
+        assert_eq!(f(root.join("d")), Err("not a file"));
+        // Denied comes before whether there is such a file, and before what it is.
+        assert_eq!(f(home.join(".ssh/none")), Err("denied"));
+        assert_eq!(f(home.join(".ssh/d")), Err("denied"));
+        assert_eq!(f(root.join("d/../data/local/none")), Err("denied"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join(".ssh"), root.join("l")).unwrap();
+            assert_eq!(f(root.join("l/none")), Err("denied"));
+            std::os::unix::fs::symlink(root.join("a.md"), root.join("b.md")).unwrap();
+            assert_eq!(f(root.join("b.md")), Ok((root.join("a.md"), 3)));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_link_is_gone() {
+        let t = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(t.path()).unwrap();
+        fs::write(root.join("secret"), "abc").unwrap();
+        fs::write(root.join("a"), "ab").unwrap();
+        assert_eq!(size_of(&root.join("a")), Some(2));
+        fs::remove_file(root.join("a")).unwrap();
+        assert_eq!(size_of(&root.join("a")), None);
+        std::os::unix::fs::symlink(root.join("secret"), root.join("a")).unwrap();
+        assert_eq!(size_of(&root.join("a")), None);
+    }
+}

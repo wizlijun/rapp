@@ -4,6 +4,7 @@ use super::grants::{Grant, How};
 use std::path::{Component, Path, PathBuf};
 
 /// Why a read is refused. The strings are the wire errors.
+#[allow(dead_code)] // The reads of other devices (the next tasks) give the rest.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Refuse { NoSession, NotHandedOver, Denied, Gone, NeedsAPerson }
 
@@ -19,6 +20,7 @@ impl Refuse {
     }
 }
 
+#[allow(dead_code)] // Until other devices can read.
 pub struct Ask<'a> {
     /// The session is still running.
     pub alive: bool,
@@ -31,7 +33,7 @@ pub struct Ask<'a> {
 }
 
 /// Drops `.` and resolves `..` by text only (for a path that no longer resolves).
-fn lexical(p: &Path) -> PathBuf {
+pub(super) fn lexical(p: &Path) -> PathBuf {
     let mut o = PathBuf::new();
     for c in p.components() {
         match c {
@@ -44,7 +46,7 @@ fn lexical(p: &Path) -> PathBuf {
 }
 
 /// `p` (already lexical) with its nearest existing ancestor canonicalized: where a deleted file's links led.
-fn nearest(p: &Path) -> PathBuf {
+pub(super) fn nearest(p: &Path) -> PathBuf {
     for anc in p.ancestors() {
         if let Ok(c) = std::fs::canonicalize(anc) { return c.join(p.strip_prefix(anc).unwrap_or(Path::new(""))); }
     }
@@ -52,6 +54,7 @@ fn nearest(p: &Path) -> PathBuf {
 }
 
 /// The canonical path to open, or why not. Checks in the order of spec §4.4, rows 2 to 6.
+#[allow(dead_code)] // Until other devices can read.
 pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
     if !a.alive { return Err(Refuse::NoSession); }
     let canon = match std::fs::canonicalize(a.path) {

@@ -203,6 +203,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         crate::term::local(state, &json!({"op": "restore", "keys": keys}), wait).await
                     }
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
+                    "res_add" => crate::res::local::add(state, &cmd).await,
+                    "res_ls" => res_ls(state, &cmd).await,
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);
@@ -439,6 +441,16 @@ fn device_of(state: &State, name: &str) -> Device {
     match crate::pipe::known_hosts(&state.home).into_iter().find(|h| h.id.to_lowercase() == name || h.name.to_lowercase() == name) {
         Some(h) => Device::Remote(h.id, h.name),
         None => Device::Unknown,
+    }
+}
+
+/// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device.
+async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
+    let term = cmd["term"].as_str().unwrap_or("");
+    match cmd["device"].as_str().map(|d| device_of(state, d)) {
+        None | Some(Device::Local) => crate::res::local::list(state, term).await,
+        Some(Device::Unknown) => err("unknown name"),
+        Some(Device::Remote(..)) => err("not supported"),
     }
 }
 

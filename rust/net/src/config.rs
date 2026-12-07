@@ -20,6 +20,11 @@ fn user_dir(var: Var, os: &str) -> PathBuf {
     nonempty(var, k).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// This user's home directory (`HOME`; `USERPROFILE` on Windows).
+pub fn user_home() -> PathBuf {
+    user_dir(&|k| std::env::var_os(k), std::env::consts::OS)
+}
+
 /// The data root: `RAPP_HOME`, else the pointer file's path, else `~/rapp`.
 pub fn home() -> PathBuf {
     home_from(&|k| std::env::var_os(k), std::env::consts::OS, &|p| std::fs::read_to_string(p).ok())

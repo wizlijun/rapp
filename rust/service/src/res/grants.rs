@@ -11,6 +11,16 @@ pub const MAX_GRANTS: usize = 500;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum How { Said, Put, Screen }
 
+impl How {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            How::Said => "said",
+            How::Put => "put",
+            How::Screen => "screen",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Grant {
     /// Resolved (links followed) when it was added.

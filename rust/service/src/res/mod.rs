@@ -1,8 +1,8 @@
-//! Files that programs in a terminal session hand over (session-resources spec): each session's list, and the one check every read passes.
-// Not every item is used until the IPC and device requests are wired in (later tasks); they remove this.
-#![allow(dead_code)]
+//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`) and the trace (`log`).
 
 pub mod check;
 pub mod grants;
+pub mod local;
+pub mod log;
 
 pub use grants::Grants;

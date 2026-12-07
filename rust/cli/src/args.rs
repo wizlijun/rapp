@@ -29,6 +29,8 @@ rapp tokens pick [--json]                          推荐一个还有余量的�
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
+rapp res add <文件…> [--json]          把文件交给看这个终端的设备（只能在 rApp 的终端里用）
+rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -59,6 +61,8 @@ pub enum Cmd {
     Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
     Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
+    /// `rapp res …` (session-resources spec §4.2).
+    Res { what: crate::res::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
 }
@@ -129,6 +133,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
         "emit" => emit(rest),
+        "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),
@@ -330,6 +335,12 @@ mod tests {
         assert!(a(&["emit"]).is_err());
         assert!(a(&["emit", "ask", "x", "y"]).is_err());
         assert!(a(&["emit", "ask", "x", "--key"]).is_err());
+    }
+
+    #[test]
+    fn res_commands() {
+        assert_eq!(p("res ls --json"), Ok(Cmd::Res { what: crate::res::What::Ls { at: None }, json: true }));
+        assert!(USAGE.contains("rapp res add ") && USAGE.contains("rapp res ls "));
     }
 
     #[test]

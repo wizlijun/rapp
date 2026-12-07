@@ -17,6 +17,7 @@ mod out;
 // Pure; called on macOS only, its tests run everywhere.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod owner;
+mod res;
 mod say;
 mod update;
 
@@ -184,6 +185,7 @@ async fn main() {
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
+        Cmd::Res { what, json } => res::run(what, json).await,
         Cmd::TermRestore { list, forget, picks } => term_restore(list, forget, picks).await,
         Cmd::Update { what, yes, timeout, json } => update::run(what, yes, timeout, out::Out { json }).await,
         Cmd::Owner { name } => owner_cmd(name),

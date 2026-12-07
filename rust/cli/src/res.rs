@@ -1,0 +1,358 @@
+//! `rapp res` (session-resources spec §4.2): a program in a rApp terminal hands files over to the devices that look at
+//! it (`add`), and what a session has handed over (`ls`), through the local service's IPC. Everything that comes back
+//! goes through `plain`.
+
+use crate::ipc::{self, Gone};
+use crate::out::{exit_code, Out};
+use crate::say::{columns, plain};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
+/// Longer than the service's own wait for the terminals.
+const CALL: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq)]
+pub enum What {
+    Add { files: Vec<String> },
+    /// None: the session this runs in.
+    Ls { at: Option<Target> },
+}
+
+/// A session, of this device without `device`.
+#[derive(Debug, PartialEq)]
+pub struct Target {
+    pub device: Option<String>,
+    pub term: String,
+}
+
+/// `<会话>` (it starts with `term:`) or `<设备>/<会话>`.
+fn target(s: &str) -> Result<Target, String> {
+    if s.starts_with("term:") {
+        return Ok(Target { device: None, term: s.into() });
+    }
+    match s.split_once('/') {
+        Some((d, t)) if !d.is_empty() && !t.is_empty() => Ok(Target { device: Some(d.into()), term: t.into() }),
+        _ => Err(format!("要写成 <设备>/<会话>：{s}")),
+    }
+}
+
+/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, each with `--json`.
+pub fn parse(args: &[String]) -> Result<(What, bool), String> {
+    let json = args.iter().any(|a| a == "--json");
+    let words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
+    if let Some(flag) = words.iter().find(|a| a.starts_with("--")) {
+        return Err(format!("不认识的选项：{flag}"));
+    }
+    let Some((verb, rest)) = words.split_first() else { return Err("要写 add 或 ls".into()) };
+    let what = match (verb.as_str(), rest) {
+        ("add", []) => return Err("要写文件".into()),
+        ("add", files) => What::Add { files: files.iter().map(|f| f.to_string()).collect() },
+        ("ls", []) => What::Ls { at: None },
+        ("ls", [t]) => What::Ls { at: Some(target(t)?) },
+        ("ls", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
+        (other, _) => return Err(format!("不认识的命令：res {other}")),
+    };
+    Ok((what, json))
+}
+
+/// A refusal as `(code, line)`.
+fn failure(error: &str, device: &str) -> (&'static str, String) {
+    match error {
+        "old version" | "unknown op" => ("unsupported", format!("{device} 的版本太旧，不支持资源")),
+        "not supported" => ("unsupported", format!("{device} 现在不支持资源")),
+        "terminal sessions are off" => ("refused", format!("{device} 没有打开终端")),
+        "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
+        "offline" => ("offline", format!("{device} 不在线")),
+        "unknown name" => ("no_device", "没有这样的设备".into()),
+        e => ("failed", format!("没有成功：{}", plain(e))),
+    }
+}
+
+/// Why a file was not handed over.
+fn why_word(why: &str) -> &'static str {
+    match why {
+        "no file" => "没有这个文件",
+        "not a file" => "不是文件",
+        "denied" => "这个位置的文件不能交出去",
+        _ => "没有成功",
+    }
+}
+
+fn how_word(how: &str) -> &'static str {
+    match how {
+        "said" => "交出的",
+        "put" => "送来的",
+        "screen" => "屏幕上的",
+        _ => "—",
+    }
+}
+
+fn size_word(n: u64) -> String {
+    let (kb, mb) = (1024.0, 1024.0 * 1024.0);
+    match n as f64 {
+        x if x < kb => format!("{n} 字节"),
+        x if x < mb => format!("{:.1} KB", x / kb),
+        x => format!("{:.1} MB", x / mb),
+    }
+}
+
+/// The table of `ls`, newest last; `time` turns milliseconds into a local time.
+fn table(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
+    let Some(items) = reply["items"].as_array().filter(|l| !l.is_empty()) else { return "这个会话还没有交出文件".into() };
+    let mut rows = vec![["时间", "来源", "大小", "地址"].map(String::from).to_vec()];
+    for i in items {
+        let size = if i["exists"] == true { size_word(i["size"].as_u64().unwrap_or(0)) } else { "文件没了".into() };
+        rows.push(vec![time(i["at"].as_u64().unwrap_or(0)), how_word(i["how"].as_str().unwrap_or("")).into(), size, plain(i["addr"].as_str().unwrap_or(""))]);
+    }
+    columns(&rows).trim_end().to_string()
+}
+
+/// The session this runs in.
+fn own_term() -> Option<String> {
+    std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty())
+}
+
+async fn call(out: Out, cmd: Value, who: &str) -> Value {
+    let r = match ipc::call(cmd, CALL).await {
+        Ok(r) => r,
+        Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
+    };
+    if r["ok"] != true {
+        // A service from before `rapp res` does not know the command.
+        let e = r["error"].as_str().unwrap_or("");
+        let (code, line) = failure(if e == "unknown cmd" { "old version" } else { e }, who);
+        out.fail(code, &line, None);
+    }
+    r
+}
+
+pub async fn run(what: What, json: bool) {
+    let out = Out { json };
+    match what {
+        What::Add { files } => add(out, files).await,
+        What::Ls { at } => {
+            let Some(at) = at.or_else(|| own_term().map(|term| Target { device: None, term })) else {
+                out.fail("usage", "不在 rApp 的终端里，要写会话", None)
+            };
+            let mut cmd = json!({"cmd":"res_ls","term":at.term});
+            if let Some(d) = &at.device {
+                cmd["device"] = json!(d);
+            }
+            let r = call(out, cmd, at.device.as_deref().unwrap_or("本机")).await;
+            out.ok(json!({"device": r["device"], "term": r["term"], "items": r["items"]}), &table(&r, &crate::center::local_time));
+        }
+    }
+}
+
+/// Hands over `files` and what they refer to. A named file that was skipped is told and makes the exit code 1; a skipped
+/// reference is nobody's mistake.
+async fn add(out: Out, files: Vec<String>) {
+    let Some(term) = own_term() else { out.fail("usage", "只能在 rApp 的终端里用", None) };
+    // (as typed, absolute), each file once.
+    let mut named: Vec<(String, String)> = Vec::new();
+    for f in files {
+        let abs = std::path::absolute(&f).map_or_else(|_| f.clone(), |p| p.to_string_lossy().into_owned());
+        if !named.iter().any(|(_, a)| *a == abs) {
+            named.push((f, abs));
+        }
+    }
+    let mut seen: HashSet<PathBuf> = named.iter().filter_map(|(_, a)| std::fs::canonicalize(a).ok()).collect();
+    let mut paths: Vec<String> = named.iter().map(|(_, a)| a.clone()).collect();
+    for (_, abs) in &named {
+        // An address is text: a name that is not UTF-8 cannot have one.
+        paths.extend(refs(Path::new(abs)).into_iter().filter(|r| seen.insert(r.clone())).filter_map(|r| r.into_os_string().into_string().ok()));
+    }
+    let r = call(out, json!({"cmd":"res_add","term":term,"paths":paths}), "本机").await;
+    let typed = |s: &Value| named.iter().find(|(_, a)| s["path"] == a.as_str()).map(|(f, _)| f);
+    let skipped: Vec<&Value> = r["skipped"].as_array().into_iter().flatten().filter(|s| typed(s).is_some()).collect();
+    if out.json {
+        println!("{}", json!({"ok": skipped.is_empty(), "added": r["added"], "skipped": skipped}));
+    } else {
+        for a in r["added"].as_array().into_iter().flatten() {
+            println!("{}", plain(a["addr"].as_str().unwrap_or("")));
+        }
+        for s in &skipped {
+            eprintln!("{}：{}", typed(s).map(|f| plain(f)).unwrap_or_default(), why_word(s["why"].as_str().unwrap_or("")));
+        }
+    }
+    std::process::exit(if skipped.is_empty() { 0 } else { exit_code("failed") });
+}
+
+/// Most files `refs` gives.
+const MAX_REFS: usize = 200;
+/// A file longer than this is not looked through.
+const MAX_SCAN: u64 = 16 << 20;
+/// Longest reference looked at, in characters.
+const MAX_REF: usize = 4096;
+
+/// The regular files a `.md` or `.html` refers to that are, links followed, in its directory or below: canonical,
+/// in the order they are named, at most `MAX_REFS`. Known are `](path)`, `src="path"` and `href="path"`.
+pub fn refs(file: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let known = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("html"));
+    // Only a regular file is opened: a pipe would never end.
+    let Some(file) = std::fs::canonicalize(file).ok().filter(|f| known && std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_SCAN)) else { return out };
+    let (Some(dir), Ok(bytes)) = (file.parent(), std::fs::read(&file)) else { return out };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut seen = HashSet::new();
+    for (i, open) in text.match_indices(['(', '"']) {
+        let (head, rest) = text.split_at(i + open.len());
+        let raw = if head.ends_with("](") {
+            markdown_target(rest)
+        } else if head.ends_with("src=\"") || head.ends_with("href=\"") {
+            until(rest, |c| c == '"')
+        } else {
+            continue;
+        };
+        let Some(path) = raw.filter(|r| seen.insert(*r)).and_then(relative) else { continue };
+        let Ok(path) = std::fs::canonicalize(dir.join(path)) else { continue };
+        if path.starts_with(dir) && path != file && path.is_file() && !out.contains(&path) {
+            out.push(path);
+            if out.len() == MAX_REFS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// `s` up to the first character `end` takes; None when there is none within `MAX_REF`.
+fn until(s: &str, mut end: impl FnMut(char) -> bool) -> Option<&str> {
+    s.char_indices().take(MAX_REF).find(|&(_, c)| end(c)).map(|(i, _)| &s[..i])
+}
+
+/// The target right after `](`: `<in angle brackets>`, else up to a blank (a title follows) or the closing `)`.
+fn markdown_target(s: &str) -> Option<&str> {
+    let s = s.trim_start_matches(' ');
+    if let Some(s) = s.strip_prefix('<') {
+        return until(s, |c| c == '>');
+    }
+    let mut depth = 0;
+    until(s, |c| {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return true,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        c.is_whitespace()
+    })
+}
+
+/// The relative path a reference names, without `#…` and `?…`; None for one with a scheme, an absolute one, or none.
+fn relative(raw: &str) -> Option<String> {
+    let path = raw.split(['#', '?']).next()?;
+    let scheme = path.split_once(':').is_some_and(|(s, _)| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)));
+    // A stray `%` is part of the name.
+    let path = rapp_net::res_addr::decode(path).unwrap_or_else(|| path.to_string());
+    (!scheme && !path.is_empty() && !path.starts_with(['/', '\\'])).then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// `<tmp>/d` with `img/1.png` in it and `up.png` beside it; `d` is canonical.
+    fn dirs() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let d = fs::canonicalize(t.path()).unwrap().join("d");
+        fs::create_dir_all(d.join("img")).unwrap();
+        fs::write(d.join("img/1.png"), "1").unwrap();
+        fs::write(d.join("../up.png"), "u").unwrap();
+        (t, d)
+    }
+
+    fn refs_in(d: &Path, name: &str, text: &str) -> Vec<PathBuf> {
+        fs::write(d.join(name), text).unwrap();
+        refs(&d.join(name))
+    }
+
+    fn p(s: &str) -> Result<(What, bool), String> {
+        parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn commands() {
+        assert_eq!(p("add a.md b.md --json"), Ok((What::Add { files: vec!["a.md".into(), "b.md".into()] }, true)));
+        assert_eq!(p("add"), Err("要写文件".into()));
+        assert_eq!(p("ls"), Ok((What::Ls { at: None }, false)));
+        let ls = |device: Option<&str>, term: &str| Ok((What::Ls { at: Some(Target { device: device.map(String::from), term: term.into() }) }, false));
+        assert_eq!(p("ls term:pty:a/b"), ls(None, "term:pty:a/b"));
+        assert_eq!(p("ls mini/term:pty:a/b"), ls(Some("mini"), "term:pty:a/b"));
+        for bad in ["mini", "mini/", "/term:pty:a"] {
+            assert_eq!(p(&format!("ls {bad}")), Err(format!("要写成 <设备>/<会话>：{bad}")));
+        }
+        assert_eq!(p("ls term:pty:a x"), Err("多写了：x".into()));
+        assert_eq!(p(""), Err("要写 add 或 ls".into()));
+        assert_eq!(p("rm x"), Err("不认识的命令：res rm".into()));
+        assert_eq!(p("add --bad"), Err("不认识的选项：--bad".into()));
+    }
+
+    #[test]
+    fn the_table_is_readable() {
+        let r = json!({"items":[
+            {"addr":"rapp://1/t/a.md","how":"said","at":1,"size":12,"exists":true},
+            {"addr":"rapp://1/t/\u{1b}b.md","how":"put","at":2,"size":1536,"exists":true},
+            {"addr":"rapp://1/t/c.md","how":"screen","at":3,"size":null,"exists":false},
+        ]});
+        assert_eq!(
+            table(&r, &|ms| format!("T{ms}")),
+            "时间  来源      大小      地址\nT1    交出的    12 字节   rapp://1/t/a.md\nT2    送来的    1.5 KB    rapp://1/t/b.md\nT3    屏幕上的  文件没了  rapp://1/t/c.md"
+        );
+        assert_eq!(size_word(5 << 20), "5.0 MB");
+        assert_eq!(table(&json!({"items":[]}), &|_| String::new()), "这个会话还没有交出文件");
+    }
+
+    #[test]
+    fn refusals_have_their_exit_codes() {
+        for (e, code) in [("old version", 5), ("not supported", 5), ("offline", 4), ("unknown name", 4), ("no session", 1), ("x", 1)] {
+            assert_eq!(exit_code(failure(e, "mini").0), code, "{e}");
+        }
+    }
+
+    #[test]
+    fn refs_stay_under_the_file() {
+        let (_t, d) = dirs();
+        let text = "![](img/1.png) ![](../up.png) ![](https://x/y.png)\n[h](/etc/hosts) ![](missing.png) ![](img/1.png) [d](img) [me](a.md)";
+        assert_eq!(refs_in(&d, "a.md", text), [d.join("img/1.png")]);
+        assert_eq!(refs_in(&d, "a.txt", text), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn refs_know_the_ways_to_write_one() {
+        let (_t, d) = dirs();
+        for f in ["a b.png", "t.png", "p(1).png", "x.html", "图.png", "c#.png"] {
+            fs::write(d.join(f), "x").unwrap();
+        }
+        let md = "![](t.png \"title\") ![](<a b.png>) ![](p(1).png) [x](x.html#top) ![](%E5%9B%BE.png?v=1) ![](c%23.png) ](";
+        assert_eq!(refs_in(&d, "a.md", md), ["t.png", "a b.png", "p(1).png", "x.html", "图.png", "c#.png"].map(|f| d.join(f)));
+        let html = "<img src=\"./img/1.png\"><a href=\"a%20b.png\"> <img src=\"data:image/png;base64,AA\"> <a href=\"%2Fetc/hosts\"> src=\"t.png";
+        assert_eq!(refs_in(&d, "A.HTML", html), [d.join("img/1.png"), d.join("a b.png")]);
+    }
+
+    #[test]
+    fn refs_are_at_most_200_and_a_huge_file_is_not_scanned() {
+        let (_t, d) = dirs();
+        let mut text = String::new();
+        for i in 0..MAX_REFS + 5 {
+            fs::write(d.join(format!("{i}.png")), "x").unwrap();
+            text += &format!("![]({i}.png)\n");
+        }
+        assert_eq!(refs_in(&d, "a.md", &text).len(), 200);
+        fs::File::options().write(true).open(d.join("a.md")).unwrap().set_len(MAX_SCAN + 1).unwrap();
+        assert!(refs(&d.join("a.md")).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leaves_the_directory_does_not_count() {
+        let (_t, d) = dirs();
+        std::os::unix::fs::symlink(d.join("../up.png"), d.join("out.png")).unwrap();
+        std::os::unix::fs::symlink(d.join("img/1.png"), d.join("in.png")).unwrap();
+        assert_eq!(refs_in(&d, "a.md", "![](out.png) ![](in.png)"), [d.join("img/1.png")]);
+    }
+}

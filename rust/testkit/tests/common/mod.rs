@@ -1,6 +1,8 @@
 //! Shared fixtures: service (with fake rapp-host), raw B client, IPC and hub drivers.
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod live_term;
 pub mod sharing;
 
 use quinn::{Connection, Endpoint};
