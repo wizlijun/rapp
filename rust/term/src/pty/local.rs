@@ -101,6 +101,19 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<bool>,
+    /// The terminal that opened this one with a command; none when a person did. Read it with [`Status::by`]: not on
+    /// Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::by::By>,
+    /// The state the commands see; none when neither the program nor the shell says. Read it with [`Status::st`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st: Option<super::st::St>,
+    /// Whether the run keeps `by` and `st`; one without the field is an old one. Read it with [`Status::new_holder`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub say: bool,
 }
 
 impl Status {
@@ -113,6 +126,40 @@ impl Status {
         #[cfg(not(unix))]
         {
             None
+        }
+    }
+
+    /// The terminal that opened this one with a command; none when a person did, or the run (an old one, or one on
+    /// Windows) does not say.
+    pub fn by(&self) -> Option<&crate::by::By> {
+        #[cfg(unix)]
+        {
+            self.by.as_ref()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// The state the commands see. A run that does not say (an old one, or one on Windows) has its program's.
+    pub fn st(&self) -> Option<super::st::St> {
+        #[cfg(unix)]
+        if self.st.is_some() {
+            return self.st.clone();
+        }
+        self.ps.as_ref().map(|p| super::st::St { state: p.state.clone(), seq: p.seq })
+    }
+
+    /// Whether the run keeps `by` and `st`: on unix, not one started by an older version.
+    pub fn new_holder(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.say
+        }
+        #[cfg(not(unix))]
+        {
+            true
         }
     }
 }
@@ -362,6 +409,26 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_status_by_and_st_are_optional() {
+        use crate::pty::st::St;
+        let base = r#"{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7"#;
+        let old: Status = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!((old.by(), old.st(), old.new_holder()), (None, None, false));
+        assert_eq!(serde_json::to_string(&old).unwrap(), format!("{base}}}"));
+        // An old run's program still has a state of its own.
+        let ps = r#""ps":{"state":"blocked","since":1,"stopped":0,"seq":4}"#;
+        let old: Status = serde_json::from_str(&format!("{base},{ps}}}")).unwrap();
+        assert_eq!((old.st(), old.new_holder()), (Some(St { state: "blocked".into(), seq: 4 }), false));
+        let new = r#""by":{"dev":"d1","term":"term:pty:ab","name":"boss"},"st":{"state":"blocked","seq":9},"say":true"#;
+        let new: Status = serde_json::from_str(&format!("{base},{ps},{new}}}")).unwrap();
+        let by = new.by().unwrap();
+        assert_eq!((by.dev.as_str(), by.term.as_str(), by.name.as_str()), ("d1", "term:pty:ab", "boss"));
+        assert_eq!((new.st(), new.new_holder()), (Some(St { state: "blocked".into(), seq: 9 }), true));
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
+    }
+
+    #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -474,6 +541,12 @@ mod tests {
                     reply: false,
                     #[cfg(unix)]
                     prompt: None,
+                    #[cfg(unix)]
+                    by: None,
+                    #[cfg(unix)]
+                    st: None,
+                    #[cfg(unix)]
+                    say: false,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

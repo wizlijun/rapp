@@ -1,6 +1,8 @@
 //! Platform terminal launchers. Linux windows run in their own transient user service,
 //! so stopping rapp-service does not kill the terminal or its pty holder.
 
+#[cfg(unix)]
+use crate::by::{self, By};
 use anyhow::{bail, Context};
 #[cfg(unix)]
 use std::collections::BTreeMap;
@@ -59,8 +61,9 @@ pub fn quote(s: &str) -> String {
 
 /// The content of a `.command` file that runs `bin run` in `dir` for `ticket`, with `shell` as a login shell.
 /// With `cwd`, the shell starts in that directory; with `restore`, `run` restores the saved terminal of that key;
-/// with `name`, the terminal is called that.
+/// with `name`, the terminal is called that; with `by`, it remembers who opened it.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 pub fn command_file(
     bin: &Path,
     dir: &Path,
@@ -69,12 +72,15 @@ pub fn command_file(
     cwd: Option<&Path>,
     restore: Option<&str>,
     name: Option<&str>,
+    by: Option<&By>,
 ) -> String {
     let restore = restore.map(|k| format!(" --restore {}", quote(k))).unwrap_or_default();
     let name = name.map(|n| format!(" --name {}", quote(n))).unwrap_or_default();
+    let by = by.map(|b| serde_json::to_string(b).expect("always serializes"));
+    let by = by.map(|b| format!("export {}={}\n", by::ENV, quote(&b))).unwrap_or_default();
     let cwd = cwd.map(|c| format!(" --cwd {}", quote(&c.to_string_lossy()))).unwrap_or_default();
     format!(
-        "#!/bin/sh\nexec {} run --dir {} --ticket {}{restore}{name}{cwd} -- {} -l\n",
+        "#!/bin/sh\n{by}exec {} run --dir {} --ticket {}{restore}{name}{cwd} -- {} -l\n",
         quote(&bin.to_string_lossy()), quote(&dir.to_string_lossy()), quote(ticket), quote(shell)
     )
 }
@@ -760,13 +766,13 @@ mod tests {
 
     #[test]
     fn the_command_file_runs_the_shell_as_a_login_shell() {
-        let f = command_file(Path::new("/A pp/rapp-term"), Path::new("/r/local/term"), "t1", "/opt/my shells/fish", None, None, None);
+        let f = command_file(Path::new("/A pp/rapp-term"), Path::new("/r/local/term"), "t1", "/opt/my shells/fish", None, None, None, None);
         assert_eq!(f, "#!/bin/sh\nexec '/A pp/rapp-term' run --dir '/r/local/term' --ticket 't1' -- '/opt/my shells/fish' -l\n");
     }
 
     #[test]
     fn command_file_with_cwd() {
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w x/it's")), None, None);
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w x/it's")), None, None, None);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --cwd '/w x/it'\\''s' -- '/bin/zsh' -l\n");
     }
 
@@ -780,19 +786,35 @@ mod tests {
             Some(Path::new("/w x")),
             Some("0123456789abcdef"),
             None,
+            None,
         );
         assert_eq!(
             f,
             "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' --cwd '/w x' -- '/bin/zsh' -l\n"
         );
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None);
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, Some("0123456789abcdef"), None, None);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --restore '0123456789abcdef' -- '/bin/zsh' -l\n");
     }
 
     #[test]
     fn command_file_with_name() {
-        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w")), None, Some("it's $x"));
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", Some(Path::new("/w")), None, Some("it's $x"), None);
         assert_eq!(f, "#!/bin/sh\nexec '/b' run --dir '/d' --ticket 't' --name 'it'\\''s $x' --cwd '/w' -- '/bin/zsh' -l\n");
+    }
+
+    #[test]
+    fn command_file_with_by() {
+        let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "it's $x".into() };
+        let f = command_file(Path::new("/b"), Path::new("/d"), "t", "/bin/zsh", None, None, Some("w"), Some(&by));
+        assert_eq!(
+            f,
+            "#!/bin/sh\nexport RAPP_TERM_BY='{\"dev\":\"d1\",\"term\":\"term:pty:ab\",\"name\":\"it'\\''s $x\"}'\n\
+             exec '/b' run --dir '/d' --ticket 't' --name 'w' -- '/bin/zsh' -l\n"
+        );
+        // What sh makes of it is what the holder reads.
+        let line = f.lines().nth(1).unwrap();
+        let out = Command::new("/bin/sh").args(["-c", &format!("{line}\nprintf %s \"$RAPP_TERM_BY\"")]).output().unwrap();
+        assert_eq!(serde_json::from_slice::<By>(&out.stdout).unwrap(), by);
     }
 
     #[test]
@@ -813,7 +835,7 @@ mod tests {
 
     #[test]
     fn launch_script_quotes_every_argument() {
-        let f = command_file(Path::new("/x'y"), Path::new("/a b"), "t;$USER", "/shell's/bash", None, None, None);
+        let f = command_file(Path::new("/x'y"), Path::new("/a b"), "t;$USER", "/shell's/bash", None, None, None, None);
         assert_eq!(f, "#!/bin/sh\nexec '/x'\\''y' run --dir '/a b' --ticket 't;$USER' -- '/shell'\\''s/bash' -l\n");
     }
 

@@ -98,7 +98,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::pty::fg::Fg;
     use crate::pty::grid::Emu;
@@ -108,7 +108,7 @@ mod tests {
     use std::sync::Mutex;
     use tokio::sync::{mpsc, watch};
 
-    fn shared() -> (Shared, mpsc::UnboundedReceiver<Vec<u8>>) {
+    pub(in crate::pty) fn shared() -> (Shared, mpsc::UnboundedReceiver<Vec<u8>>) {
         let (input, rx) = mpsc::unbounded_channel();
         let sh = Shared {
             emu: Mutex::new(Emu::new(100, 30)),
@@ -121,6 +121,7 @@ mod tests {
                 pid: 1,
                 ticket: None,
                 named: AtomicBool::new(false),
+                by: None,
             },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
@@ -134,6 +135,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            ps_seq: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,

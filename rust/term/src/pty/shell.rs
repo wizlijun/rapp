@@ -239,6 +239,8 @@ pub struct ShellState {
     /// The last line typed ahead of its prompt has no end yet: the prompt that comes is not empty, however many whole
     /// lines are run before it. Any Enter ends it, also one typed at that prompt or into a program that got the text.
     pub half: bool,
+    /// How many runs and new lines the hook has reported: its part of [`St::seq`](super::st::St::seq).
+    pub turns: u64,
 }
 
 impl ShellState {
@@ -249,6 +251,7 @@ impl ShellState {
                 self.running = Some(c);
                 self.pending = None;
                 self.empty = false;
+                self.turns += 1;
             }
             Report::State { cwd, venv, conda, conda_name, norun } => {
                 self.norun |= norun;
@@ -273,6 +276,7 @@ impl ShellState {
                 }
                 self.empty = !std::mem::take(&mut self.early) && !self.filled && !self.half;
                 self.marked = true;
+                self.turns += 1;
             }
         }
     }

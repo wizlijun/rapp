@@ -208,12 +208,13 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let name = local::pick_name(&base, &taken);
     let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
+    let by = restoring.as_ref().map_or_else(crate::by::from_env, |r| r.by.clone());
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, name: Mutex::new(name), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named) },
+        meta: Meta { key, name: Mutex::new(name), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -226,6 +227,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        ps_seq: AtomicU64::new(0),
         dirty: watch::channel(0).0,
         tty: con.name(),
         term_program: term_program(),
@@ -307,6 +309,8 @@ async fn run_unix(
     };
     // The id the list reports for this terminal, so `rapp emit` can say which terminal it came from.
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
+    // It says who opened this terminal, not one opened from it.
+    cmd.env_remove(crate::by::ENV);
     if let Some(d) = opts.cwd.clone().or(start_dir).or_else(home_dir) {
         cmd.cwd(d);
     }
@@ -821,6 +825,7 @@ fn snapshot_with(
         started,
         saved: now,
         pid: Some(shared.meta.pid),
+        by: shared.meta.by.clone(),
     }
 }
 
@@ -1419,7 +1424,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false) },
+            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),
@@ -1432,6 +1437,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            ps_seq: AtomicU64::new(0),
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,

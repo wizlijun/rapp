@@ -46,6 +46,9 @@ pub struct Snapshot {
     /// The pid of the holder that wrote it, to tell a busy holder from a dead one. Older snapshots have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// The terminal that opened it with a command; none when a person did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::by::By>,
 }
 
 /// A terminal key: 16 lowercase hex characters. Guards file names against `../x`.
@@ -561,6 +564,19 @@ mod tests {
         assert_eq!(read(d.path(), &s.key).unwrap().name, "other");
         remove(d.path(), &s.key);
         assert_eq!(read(d.path(), &s.key), None);
+    }
+
+    #[test]
+    fn by_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let s = Snapshot { by: Some(by), ..snap(&k(1), 5, 6) };
+        write(d.path(), &s).unwrap();
+        assert_eq!(read(d.path(), &s.key), Some(s));
+        // Opened by a person: not in the file at all, as in those of older versions.
+        write(d.path(), &snap(&k(2), 5, 6)).unwrap();
+        assert!(!std::fs::read_to_string(path(d.path(), &k(2))).unwrap().contains("\"by\""));
+        assert_eq!(read(d.path(), &k(2)).unwrap().by, None);
     }
 
     #[test]

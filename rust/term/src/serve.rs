@@ -930,7 +930,7 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, name);
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, name, None);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
@@ -1336,6 +1336,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             fg: s.fg.clone(),
             shell: s.shell,
             reply: s.reply,
+            by: s.by().cloned(),
+            st: s.st(),
         })
         .collect()
 }
@@ -1606,7 +1608,27 @@ mod tests {
             reply: false,
             #[cfg(unix)]
             prompt: None,
+            #[cfg(unix)]
+            by: None,
+            #[cfg(unix)]
+            st: None,
+            #[cfg(unix)]
+            say: false,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rows_carry_by_and_st() {
+        let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let st = crate::pty::st::St { state: "done".into(), seq: 3 };
+        let opened = Status { by: Some(by.clone()), st: Some(st.clone()), ..status_with(None) };
+        let rows = status_rows(&Mutex::new(Unread::default()), &[opened, status_with(None)], 1100);
+        assert_eq!((rows[0].by.as_ref(), rows[0].st.as_ref()), (Some(&by), Some(&st)));
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["by"], json!({ "dev": "d1", "term": "term:pty:ab", "name": "boss" }));
+        assert_eq!(j[0]["st"], json!({ "state": "done", "seq": 3 }));
+        assert!(j[1].get("by").is_none() && j[1].get("st").is_none(), "{j}");
     }
 
     #[test]
@@ -1717,6 +1739,8 @@ mod tests {
             fg: None,
             shell: None,
             reply: false,
+            by: None,
+            st: None,
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
