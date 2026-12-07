@@ -16,7 +16,7 @@ rApp 的所有数据都在这个目录里。
   别的设备用 `rapp res put` 送来的放在 `files/from/<发送方编号>/<年月日>/`，同名的不会盖掉，会加上 -2、-3；送到一半的也是 `.rapp-part`，对方再送一次会接着传。
 - `local/`：本机私有，不同步。口令、密钥、`service.json`、`hosts.json` 等机密只在这里。
   `local/drafts/` 是没发出去的草稿，每个会话一个文件。
-  `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。
+  `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。`local/ctx.json` 记各项目的上下文仓库在这台的哪个目录（`rapp ctx here` 写）。
   不要把 `local/` 拷到别的电脑上用：两台设备会用同一个编号，后一台会被改号。
 
 ## 同步

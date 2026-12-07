@@ -33,6 +33,9 @@ rapp res add <文件…> [--json]          把文件交给看这个终端的设�
 rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
+rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
+rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -65,6 +68,8 @@ pub enum Cmd {
     Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
     /// `rapp res …` (session-resources spec §4.2).
     Res { what: crate::res::What, json: bool },
+    /// `rapp ctx init|here|ls`: a project's context entries.
+    Ctx { what: crate::ctx::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
 }
@@ -134,6 +139,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
+        "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "owner" => match rest {
@@ -282,6 +288,11 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn ctx_commands() {
+        assert_eq!(p("ctx ls"), Ok(Cmd::Ctx { what: crate::ctx::What::Ls { project: None, all: false }, json: false }));
     }
 
     #[test]

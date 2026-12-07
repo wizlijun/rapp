@@ -193,30 +193,39 @@ with adaptive project-name width, `Alt+Shift+←/→` cyclic scope switching,
 project-pinned devices & persistent Local column in project/free-zone overview
 (via device column `⋯` → `项目 ▸` or folded-badge context menu, including
 `自由区` and `新项目…`, keeping pinned `终端`/`桌面` cards visible, directly
-listing open terminals and apps per device column with >6 folding and project
-unopened-member dashed cards, and filtering favorites by project), back/forward
+listing open terminals and apps per device column with attention-driven folding
+and stable card positions (running, recently viewed, and favorited items stay
+visible without jumping) and project unopened-member dashed cards, and filtering
+favorites by project), back/forward
 session history on top-bar `< >` alongside `最近` and `别处开着` in the top-bar
 session dropdown, bundle-ID-free Open App picker sorted by favorites /
 frequently opened / running (with remote macOS installed-app `其他应用` listing
 and one-tap launch), multi-select `自由区` in `#` tags and overview `自由区`
 card, clickable overview top-row metric tiles (`等你`/`在忙`/`流量` filtering
 and `项目`/`算力` detail), existing-center warning before starting another
-`rapp-center` (GUI & `rapp center on`), customizable writing-panel shortcut in
-global settings, left-docked folded device badges with flight animation (compact
-OS mark, without lanyard slot or icon ring), `需要你` ignore/reminder log and
-equal-width AI usage detail tabs, restoring hidden/minimized application windows
-before streaming on X11/Hyprland, view-only client handling when another Mac
-account holds the screen, `local/ports.json` IPC port discovery and multi-account
-update-owner status copy, session-list standby peek (including `host-linux`
-quiet probe L1–L4 groundwork), and remote macOS Ghostty / Terminal consent hints
-share the macOS 0.15.139 layout and rules (alongside hardened multi-user & TCP
-relay support in `rapp-relay`, with 99 default relayed streams per device and
-reliable TCP close-line delivery).
+`rapp-center` (GUI & `rapp center on`), customizable writing-panel shortcut and
+built-in voice input toggle in global settings, one-paste device connect strings
+(`rapp connect` + Local copy / Add Device paste), local Unix-socket IPC
+(`local/ipc.sock`) alongside loopback TCP, opt-in `host` patrol component and
+prompt-gated `rapp-term` automation, `rapp emit --strict` delivery reasons,
+split top-bar overview button (clicking icon or name opens overview, `▾` opens
+scope menu, showing `全部` when selected), left-docked folded device badges
+with flight animation (compact OS mark, without lanyard slot or icon ring),
+`需要你` ignore/reminder log and equal-width AI usage detail tabs, restoring
+hidden/minimized application windows before streaming on X11/Hyprland,
+view-only client handling when another Mac account holds the screen,
+`local/ports.json` IPC port discovery and multi-account update-owner status
+copy, session-list standby peek (including `host-linux` quiet probe L1–L4
+groundwork), and remote macOS Ghostty / Terminal consent hints share the macOS
+0.15.145 layout and rules (including color-named themes and `rapp ctx` project
+context discovery, alongside hardened multi-user & TCP relay support in
+`rapp-relay`, with 99 default relayed streams per device and reliable TCP
+close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.139); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.145); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -246,12 +255,13 @@ the input method. Composition and commits remain owned by the local input method
 Linux can share ports and text terminals. New terminal windows require a graphical
 session, a supported terminal app, and a working systemd user manager.
 They run in separate transient user services and survive a rapp-service restart.
-Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp pipe`, `rapp term restore`
+Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `rapp term restore`
 (`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off` /
 `prefs`, with `rapp state` kept as an alias), `rapp load` (`pick` / `--top` /
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
-(`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json`),
+(`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
+`rapp ctx` (`ls` / `here` / `init`),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.

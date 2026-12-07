@@ -59,6 +59,17 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 项目的上下文：CONTEXT.md 和 `rapp ctx`（feat/project-context，2026-12-08）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-project-context-design.md`。§9 的 7 条在这台 Mac 上都用隔离的数据目录和临时的中心服务走过，第二台是模拟的。下面几条要真的第二台设备：
+
+- [ ] ① 第二台上还没有仓库时运行 `rapp ctx ls <项目>`：打印仓库地址和下一步，退出码 8（§9 第 3 条）
+- [ ] ② 第二台拉下仓库、运行 `rapp ctx here <项目>` 后，`rapp ctx ls <项目> --json` 的 `entries` 和第一台一样，只有 `dir` 的绝对路径不同（§9 第 4 条）
+- [ ] ③ 一台还没升级的设备改一次项目名，`rapp ctx ls` 的结果不变（§9 第 7 条）
+- Windows 集成会话留意：`rapp ctx` 在 Windows 上的路径没有实测。看 `C:\` 开头的绝对路径能不能记进 `local/ctx.json`、再读回来；看 `.git` 找得对不对（普通仓库和 worktree）
+- 预设的地址 2026-12-08 逐个对过官方文档，都对得上，没有留空的（`ones` 本来就空着）。Intercom 和 Pylon 的欧盟区地址不同（`mcp.eu.intercom.com/mcp`、`mcp.eu.usepylon.com`），用欧盟区的要自己改
+- 已知缺口：令牌单独写在用户名位置的地址（`https://令牌@主机/…`，没有冒号），只认得 GitHub 和 GitLab 的常见前缀（`ghp_`、`gho_`、`ghu_`、`ghs_`、`ghr_`、`github_pat_`、`glpat-`），认出来就拒绝。别家的令牌还是认不出来，会照常记下
+
 ### 总览一列哪些显示、哪些折叠：按注意力，位置固定（feat/fold-attention，2026-12-04）
 
 - [ ] ① 一台设备开着 8 个以上终端，让最早的那个跑起任务（卡片底边有流光）：它不在「还有 N 个」里，直接看得见
@@ -3146,6 +3157,18 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 官网和别的安装包里还带着主题的电影标志图，要不要也去掉由用户定
 - [ ] 中国大陆 App 备案；之后填备案号、安全评估、AIGC、销售地区
 - [ ] 审核联系人、连真电脑的录像、加密出口合规的回答
+
+## Linux 0.15.144 版本跟随对齐与发布（2026-12-08）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.144`（`2ddd7406` / `53f2b9ea`，合并覆盖 `0.15.140`–`0.15.144`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.144](https://github.com/wizlijun/rapp/releases/tag/v0.15.144) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.140`–`0.15.144`（在 `scripts/linux/rapp` 新增 `connect` CLI 子命令分发，并在 `scripts/test-linux-launcher.py` / `scripts/test-linux-bundle.py` 补齐 `rapp connect`、`rapp emit --json` `why: queued`、`local/ipc.sock` Unix 套接字入口与 `host` 组件检查；对齐总览注意力折叠、全局内置语音开关、手机消息时间、连接串与顶栏 `全部` 全景拆分按钮）：通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-wire`、`rapp-cli`、`rapp-term`（lib + `reply` + `shell_hook`）、`rapp-service --lib`（353/353）、`rapp-testkit`（`connect` 9/9、`ipc_sock` 5/5）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,652 项测试（`+5652 ~7` 零失败一次通过）。
+- [x] `v0.15.144`（源码 `240de300`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `local/ipc.sock`、`rapp connect`、`rapp emit --json` 与 `host` 组件）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.144` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015144-parity.md`。
+
+## Linux 0.15.145 版本跟随对齐与发布（2026-12-08）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.145`（`39dc923e` / `f1787def`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.145](https://github.com/wizlijun/rapp/releases/tag/v0.15.145) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.145`（在 `scripts/linux/rapp` 新增 `ctx` CLI 子命令分发，并在 `scripts/test-linux-launcher.py` 覆盖 `rapp ctx ls/here/init`；对齐项目上下文发现、颜色主题名与移动端演示模式）：通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（176/176 含 `ctx` 集成测试）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,665 项测试（`+5665 ~8` 零失败一次通过）。
+- [x] `v0.15.145`（源码 `ef5ef0cb`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.145` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015145-parity.md`。
 
 ## 会话资源第 1 段：rapp res add / ls / get / put（feat/session-resources-p1，2026-12-08）
 
