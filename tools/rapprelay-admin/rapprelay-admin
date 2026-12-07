@@ -12,6 +12,7 @@ import base64
 import getpass
 import hashlib
 import hmac
+import http.client
 import http.server
 import json
 import os
@@ -41,6 +42,7 @@ GOOGLE = {
     "gmail": "https://gmail.googleapis.com/gmail/v1/users/me",
 }
 LOGIN_WAIT = 300
+CALLBACK_READ_TIMEOUT = 5
 
 USAGE = """用法：
   rapprelay-admin                      第一次运行：设置；以后：显示这段说明
@@ -106,20 +108,17 @@ def activation_link(activate_url, endpoint, relay_fp, code):
 SSH_RE = re.compile(r"^[A-Za-z0-9._@:\[\]%-]+$")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 HOST_RE = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)$")
+EMAIL_RE = re.compile(
+    r"^[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 
 def check_email(s):
-    """The normalized email, or Fail: ASCII, exactly one @, no whitespace or control characters
-    (it goes into a mail header)."""
+    """The normalized email, or Fail: a plain name@domain only. It goes into a mail header, and
+    every other spelling of one mailbox ("bob@corp.com,") would be another user."""
     e = normalize_email(s or "")
-    ok = (
-        0 < len(e) <= 254
-        and all(33 <= ord(c) < 127 for c in e)
-        and e.count("@") == 1
-        and all(e.split("@"))
-    )
-    if not ok:
-        raise Fail("邮箱格式不对：%r（只能是 ASCII，恰好一个 @，不能有空格）" % s)
+    if len(e) > 254 or not EMAIL_RE.fullmatch(e):
+        raise Fail("邮箱格式不对：只接受「名字@域名」这种写法，比如 bob@example.com。")
     return e
 
 
@@ -329,23 +328,33 @@ class Gmail:
         self._token = None
 
     def login(self):
-        """Browser + loopback redirect on 127.0.0.1 + PKCE + state; one callback, then the server
-        closes. Saves the refresh token in gmail.json."""
+        """Browser + loopback redirect on 127.0.0.1 + PKCE + state; one callback with our state, then
+        the server closes. Anything else that connects is turned away and the wait goes on. Saves the
+        refresh token in gmail.json."""
         verifier = _b64url(secrets.token_bytes(32))
         challenge = _b64url(hashlib.sha256(verifier.encode()).digest())
         state = secrets.token_urlsafe(16)
         got = {}
 
         class Callback(http.server.BaseHTTPRequestHandler):
+            timeout = CALLBACK_READ_TIMEOUT  # one connection at a time: a silent one must not hold the rest
+
             def do_GET(self):
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                if urllib.parse.urlsplit(self.path).path != "/" or "state" not in q:
+                if urllib.parse.urlsplit(self.path).path != "/":
                     self.send_response(404)
                     self.end_headers()
                     return
-                ok = hmac.compare_digest(q["state"][0], state) and "code" in q
+                if not hmac.compare_digest(q.get("state", [""])[0].encode(), state.encode()):
+                    self.send_response(400)
+                    self.end_headers()
+                    return
+                ok = "code" in q
                 got["code"] = q["code"][0] if ok else None
-                got["error"] = None if ok else (q.get("error") or ["state 对不上"])[0]
+                if not ok:
+                    # It goes to the terminal.
+                    error = re.sub(r"[^A-Za-z0-9_.-]", "", q.get("error", [""])[0])[:64]
+                    got["error"] = error or "Google 没有说明原因"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.end_headers()
@@ -443,7 +452,7 @@ class Gmail:
 
     def send(self, to, subject, text):
         """Sends, then deletes the copy in Sent for good. True when the copy is gone; raises Fail
-        when nothing was sent."""
+        when Gmail did not confirm the send, never for the copy: by then the link is out."""
         msg = EmailMessage()
         msg["From"] = self.sender
         msg["To"] = to
@@ -456,7 +465,10 @@ class Gmail:
             if isinstance(err, dict):
                 err = err.get("message") or ""
             raise Fail("Gmail 发信失败：HTTP %s %s" % (status, err))
-        status, _ = request("DELETE", GOOGLE["gmail"] + "/messages/" + urllib.parse.quote(v["id"]), token=self.access_token())
+        try:
+            status, _ = request("DELETE", GOOGLE["gmail"] + "/messages/" + urllib.parse.quote(v["id"]), token=self.access_token())
+        except (Fail, OSError, http.client.HTTPException):  # the last two: cut off inside the reply
+            return False
         return status in (200, 204)
 
     def logout(self):

@@ -26,10 +26,12 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 from email import policy
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -94,8 +96,24 @@ class Vectors(unittest.TestCase):
 class Inputs(unittest.TestCase):
     def test_emails(self):
         self.assertEqual(cli.check_email("  Alice@Example.COM "), "alice@example.com")
+        self.assertEqual(cli.check_email(" Bob@Corp.com "), "bob@corp.com")
+        self.assertEqual(cli.check_email("a.b+tag@mail.example.co"), "a.b+tag@mail.example.co")
         for bad in ["", "a", "a@", "@b", "a@@b", "a@b@c", "a b@c", "a@b.c\r\nBcc: x@y", "ä@b.c", "a@b\tc", "a@b\x00"]:
             with self.assertRaises(cli.Fail, msg=repr(bad)):
+                cli.check_email(bad)
+        # Punctuation around or inside an address would open a second user for the same mailbox.
+        for bad in [
+            "bob@corp.com,",
+            "<bob@corp.com>",
+            "bob@corp.com;eve@x.com",
+            "bob(x)@corp.com",
+            "bob:1@corp.com",
+            "bob@corp",
+            "bob@-corp.com",
+            "bob@corp..com",
+            "bob@" + "a." * 125 + "com",
+        ]:
+            with self.subTest(bad), self.assertRaises(cli.Fail):
                 cli.check_email(bad)
 
     def test_ssh_and_container(self):
@@ -168,6 +186,7 @@ class FakeGoogle:
         self.deleted = []
         self.fail_send = False
         self.fail_delete = False
+        self.drop_delete = None  # the bytes sent before the connection goes away
         self.scope = " ".join(cli.SCOPES)
         self.logins = 0
         self.events = []
@@ -230,6 +249,10 @@ class FakeGoogle:
                 if self.path.startswith("/gmail/messages/") and self._bearer():
                     if fake.fail_delete:
                         return self._reply(500, {})
+                    if fake.drop_delete is not None:
+                        self.wfile.write(fake.drop_delete)
+                        self.close_connection = True
+                        return
                     fake.deleted.append(self.path.rsplit("/", 1)[1])
                     return self._reply(204)
                 self._reply(404, {})
@@ -493,6 +516,20 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.state("nobody@example.com"), {"ok": True, "state": "none"})
         self.assertEqual(self.google.sent, [])
 
+    def test_a_malformed_email_is_refused_before_the_relay_is_asked(self):
+        self.configure()
+        asked = os.path.join(self.home, "asked")
+        cfg = cli.load_config()
+        cfg["relay"]["command"] = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()", asked]
+        cli._write("config.json", cfg)
+        for args in [("add", "bob@corp.com,"), ("reset", "bob@corp.com,"), ("hash", "<bob@corp.com>")]:
+            with self.subTest(args):
+                code, out = self.run_cli(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("邮箱格式不对", out)
+                self.assertNotIn("没有这个用户", out)
+                self.assertFalse(os.path.exists(asked), "the relay was asked")
+
     def test_a_mail_that_fails_rolls_the_new_user_back(self):
         self.configure()
         self.google.fail_send = True
@@ -535,6 +572,95 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("「已发送」里还留着这封信", out)
         self.assertNotIn("发件箱未留底", out)
+
+    def test_a_copy_delete_that_drops_the_connection_keeps_the_user(self):
+        self.configure()
+        cut = {
+            "no reply": b"",
+            "cut reply": b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{",
+            "cut error": b"HTTP/1.1 500 Oops\r\nContent-Length: 100\r\n\r\n{",
+        }
+        for n, (name, raw) in enumerate(cut.items()):
+            with self.subTest(name):
+                self.google.drop_delete = raw
+                email = "gina%d@example.com" % n
+                code, out = self.run_cli("add", email)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.state(email)["state"], "pending")
+                self.assertIn(cli.SENT_COPY_LEFT, out)
+                self.assertNotIn("发件箱未留底", out)
+                self.assertEqual(self.google.mails()[-1]["to"], email)
+
+    def login_after(self, first):
+        """gmail login where first(redirect uri, state) runs before the browser comes back (False:
+        it never does): (exit code, output, seconds)."""
+
+        def browser(url):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+
+            def go():
+                if first(q["redirect_uri"], q["state"]) is not False:
+                    self.google.browser(url)
+
+            threading.Thread(target=go, daemon=True).start()
+
+        cli.open_browser = browser
+        cli.LOGIN_WAIT = 10
+        t0 = time.monotonic()
+        code, out = self.run_cli("gmail", "login")
+        return code, out, time.monotonic() - t0
+
+    def test_login_ignores_a_callback_with_the_wrong_state(self):
+        self.configure()
+        statuses = []
+
+        def first(redirect, state):
+            for query in [{"state": "wrong", "code": "x"}, {"state": "wrong", "error": "x"}, {"state": "é", "code": "x"}, {"code": "x"}, {}]:
+                try:
+                    with urllib.request.urlopen(redirect + "/?" + urllib.parse.urlencode(query), timeout=5) as r:
+                        statuses.append(r.status)
+                except urllib.error.HTTPError as e:
+                    statuses.append(e.code)
+                except OSError as e:
+                    statuses.append(type(e).__name__)
+
+        code, out, _ = self.login_after(first)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(statuses, [400] * 5)
+
+    def test_login_survives_a_silent_connection(self):
+        self.configure()
+
+        def first(redirect, state):
+            s = socket.create_connection(("127.0.0.1", urllib.parse.urlsplit(redirect).port))
+            # Without a read timeout only this ends the wait, so a failure is slow and not a hang.
+            t = threading.Timer(3, s.close)
+            t.daemon = True
+            t.start()
+
+        with mock.patch.object(cli, "CALLBACK_READ_TIMEOUT", 0.2):
+            code, out, took = self.login_after(first)
+        self.assertEqual(code, 0, out)
+        self.assertLess(took, 2)
+
+    def test_login_error_text_is_cleaned(self):
+        self.configure()
+
+        def answer(error):
+            def first(redirect, state):
+                urllib.request.urlopen(redirect + "/?" + urllib.parse.urlencode({"state": state, "error": error}), timeout=5).read()
+                return False
+
+            return first
+
+        said = "错误：Gmail 授权没有完成：%s\n"
+        code, out, _ = self.login_after(answer("access_denied"))
+        self.assertEqual((code, out), (1, said % "access_denied"))
+        code, out, _ = self.login_after(answer("a.b-c_1\r\n\x1b[31m中 " + "x" * 200))
+        self.assertEqual((code, out), (1, said % ("a.b-c_131m" + "x" * 54)))
+        code, out, took = self.login_after(answer("\x1b\n"))
+        self.assertEqual((code, out), (1, said % "Google 没有说明原因"))
+        self.assertLess(took, 5)
 
     def test_hash_prints_the_user_id(self):
         self.configure()
