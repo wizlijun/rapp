@@ -89,9 +89,9 @@ void main() {
   });
   test('dropdown order and labels', () {
     expect(themeOrder.map(themeLabel), [
-      'AVATAR',
-      'MATRIX',
-      'WESTWORLD',
+      '玻璃蓝',
+      '萤火绿',
+      '黑白',
     ]);
   });
   test('themeDataFor carries the tokens and 48px buttons', () {
