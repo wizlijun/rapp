@@ -26,10 +26,12 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
 from email import policy
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -588,6 +590,77 @@ class Flow(unittest.TestCase):
                 self.assertIn(cli.SENT_COPY_LEFT, out)
                 self.assertNotIn("发件箱未留底", out)
                 self.assertEqual(self.google.mails()[-1]["to"], email)
+
+    def login_after(self, first):
+        """gmail login where first(redirect uri, state) runs before the browser comes back (False:
+        it never does): (exit code, output, seconds)."""
+
+        def browser(url):
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+
+            def go():
+                if first(q["redirect_uri"], q["state"]) is not False:
+                    self.google.browser(url)
+
+            threading.Thread(target=go, daemon=True).start()
+
+        cli.open_browser = browser
+        cli.LOGIN_WAIT = 10
+        t0 = time.monotonic()
+        code, out = self.run_cli("gmail", "login")
+        return code, out, time.monotonic() - t0
+
+    def test_login_ignores_a_callback_with_the_wrong_state(self):
+        self.configure()
+        statuses = []
+
+        def first(redirect, state):
+            for query in [{"state": "wrong", "code": "x"}, {"state": "wrong", "error": "x"}, {"state": "é", "code": "x"}, {"code": "x"}, {}]:
+                try:
+                    with urllib.request.urlopen(redirect + "/?" + urllib.parse.urlencode(query), timeout=5) as r:
+                        statuses.append(r.status)
+                except urllib.error.HTTPError as e:
+                    statuses.append(e.code)
+                except OSError as e:
+                    statuses.append(type(e).__name__)
+
+        code, out, _ = self.login_after(first)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(statuses, [400] * 5)
+
+    def test_login_survives_a_silent_connection(self):
+        self.configure()
+
+        def first(redirect, state):
+            s = socket.create_connection(("127.0.0.1", urllib.parse.urlsplit(redirect).port))
+            # Without a read timeout only this ends the wait, so a failure is slow and not a hang.
+            t = threading.Timer(3, s.close)
+            t.daemon = True
+            t.start()
+
+        with mock.patch.object(cli, "CALLBACK_READ_TIMEOUT", 0.2):
+            code, out, took = self.login_after(first)
+        self.assertEqual(code, 0, out)
+        self.assertLess(took, 2)
+
+    def test_login_error_text_is_cleaned(self):
+        self.configure()
+
+        def answer(error):
+            def first(redirect, state):
+                urllib.request.urlopen(redirect + "/?" + urllib.parse.urlencode({"state": state, "error": error}), timeout=5).read()
+                return False
+
+            return first
+
+        said = "错误：Gmail 授权没有完成：%s\n"
+        code, out, _ = self.login_after(answer("access_denied"))
+        self.assertEqual((code, out), (1, said % "access_denied"))
+        code, out, _ = self.login_after(answer("a.b-c_1\r\n\x1b[31m中 " + "x" * 200))
+        self.assertEqual((code, out), (1, said % ("a.b-c_131m" + "x" * 54)))
+        code, out, took = self.login_after(answer("\x1b\n"))
+        self.assertEqual((code, out), (1, said % "Google 没有说明原因"))
+        self.assertLess(took, 5)
 
     def test_hash_prints_the_user_id(self):
         self.configure()
