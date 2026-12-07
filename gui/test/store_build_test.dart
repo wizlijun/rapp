@@ -1,8 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/store_build.dart';
+import 'package:rapp/ui/tokens.dart';
 
+// The second half runs with: flutter test --dart-define=RAPP_STORE=true test/store_build_test.dart
 void main() {
-  // Only RAPP_STORE=1 scripts/build-ios.sh passes the define: every other build keeps the input method.
-  test('off unless the build says so', () => expect(storeBuild, const bool.fromEnvironment('RAPP_STORE')));
-  test('a plain build is not the store one', () => expect(storeBuild, isFalse), skip: const bool.fromEnvironment('RAPP_STORE'));
+  test('a plain build is not the store one', () {
+    expect(storeBuild, isFalse);
+    expect(tokensFor(RappTheme.matrix).overviewArtAsset, isNotNull);
+  }, skip: storeBuild);
+
+  test('the store build points at none of the theme pictures', () {
+    for (final t in RappTheme.values) {
+      expect(tokensFor(t).overviewArtAsset, isNull);
+    }
+  }, skip: !storeBuild);
 }

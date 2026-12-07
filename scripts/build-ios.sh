@@ -7,7 +7,7 @@
 #   device  development-signed ipa         -> gui/build/ios/ipa/ (with --install: installed and launched on <udid>)
 #   ipa     app-store ipa for TestFlight   -> gui/build/ios/ipa/
 # RAPP_STORE=1 makes the App Store variant of any mode: system speech only, no 雾凇 data (GPL-3.0) and none of the
-#   built-in input method's settings. The built app is checked for leftovers. A TestFlight or App Store upload uses
+#   built-in input method's settings, no theme pictures (films' logos). The built app is checked for leftovers. A TestFlight or App Store upload uses
 #   RAPP_STORE=1 build-ios.sh ipa.
 # Needs no key and passes none as a --dart-define: the key and relay address are typed into the app at run time.
 set -euo pipefail
@@ -57,6 +57,16 @@ hub() { (cd "$repo/rust" && cargo build --release -p rapp-hub-ffi --target "$1" 
 rime=$repo/gui/packages/rapp_rime
 data=$rime/ios/rapp_rime/Sources/rapp_rime/RimeData
 kept=$rime/vendor/RimeData.kept
+# The themes' pictures show films' logos: the store variant goes without them too. They are in git, so a kill in
+# between is mended by the next run of any mode (or git checkout).
+art=$repo/gui/assets/themes
+art_kept=$repo/gui/build/themes.kept
+art_back() {
+  if [ -d "$art_kept" ]; then
+    rm -rf "$art"
+    mv "$art_kept" "$art"
+  fi
+}
 rime_back() {
   if [ -d "$kept" ]; then
     rm -rf "$data"
@@ -64,21 +74,26 @@ rime_back() {
   fi
 }
 rime_data() {
+  art_back
   "$rime/scripts/fetch.sh"
   [ -n "$store" ] || return 0
   rm -rf "$kept"
-  trap rime_back EXIT
+  trap 'rime_back; art_back' EXIT
+  mkdir -p "$repo/gui/build"
+  mv "$art" "$art_kept"
+  mkdir -p "$art"
+  echo "App Store build: no theme pictures" >"$art/README"
   mv "$data" "$kept"
   mkdir -p "$data"
   echo "App Store build: no input method data" >"$data/README"
 }
 
-# The store variant must hold neither 雾凇's data nor the WeChat engine.
+# The store variant must hold neither 雾凇's data, nor the themes' pictures, nor the WeChat engine.
 store_check() { # app
   [ -n "$store" ] || return 0
   local bad
   bad=$(find "$1" \( -name '*.dict.yaml' -o -name '*.schema.yaml' -o -name '*.lua' -o -name 'rapp_rime_data_version' \
-    -o -name '*.xnet' -o -name 'dict.decoder.utf8.txt' \) -print)
+    -o -name '*.xnet' -o -name 'dict.decoder.utf8.txt' -o -name 'overview_*.png' \) -print)
   if [ -n "$bad" ]; then
     echo "not fit for the App Store, the app holds:" >&2
     echo "$bad" >&2
