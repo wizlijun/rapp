@@ -2,7 +2,8 @@
 //! list (`list_of`). Getting a file from another is `fetch`.
 
 use super::local::{here, in_time, list, now_ms, open};
-use super::{CHUNK, IDLE};
+use super::{BROKEN, CHUNK, IDLE};
+use crate::activity::Activity;
 use crate::peer::log_request;
 use crate::state::{Peer, State};
 use anyhow::Result;
@@ -78,7 +79,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     let (path, bytes, result, wait) = match opened {
         Err(_) => (path.to_string(), 0, r["error"].as_str().unwrap_or("failed"), TAKE_WAIT),
         Ok(f) => {
-            let (bytes, result) = if told { send(&mut s, f.file, offset, f.size).await } else { (0, BROKEN) };
+            let (bytes, result) = if told { send(&mut s, f.file, offset, f.size, &state.activity).await } else { (0, BROKEN) };
             (f.path.to_string_lossy().into_owned(), bytes, result, TAKE_FILE_WAIT)
         }
     };
@@ -95,27 +96,28 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     taken(&mut s, wait).await;
 }
 
-/// The result of a transfer that stood still or lost its connection.
-const BROKEN: &str = "broken off";
-
 /// Sends the bytes of `file` from `offset` to `size`, never more, however long it is by now. How many went, and `ok`,
-/// `changed` (the file ended before `size`) or `BROKEN`.
-async fn send(s: &mut Pipe, file: std::fs::File, offset: u64, size: u64) -> (u64, &'static str) {
+/// `changed` (the file ended before `size`) or `BROKEN` (so does one that cannot be read on). No update restarts the
+/// service while bytes move (`activity`).
+async fn send(s: &mut Pipe, file: std::fs::File, offset: u64, size: u64, activity: &Activity) -> (u64, &'static str) {
     let (mut file, mut buf, mut sent) = (tokio::fs::File::from_std(file), vec![0; CHUNK], 0);
     let all = size.saturating_sub(offset);
     if all > 0 && file.seek(std::io::SeekFrom::Start(offset)).await.is_err() {
-        return (0, "changed");
+        return (0, BROKEN);
     }
     while sent < all {
         let most = (all - sent).min(CHUNK as u64) as usize;
         let mut out = match timeout(IDLE, file.read(&mut buf[..most])).await {
             Ok(Ok(n)) if n > 0 => &buf[..n],
-            Ok(_) => return (sent, "changed"),
-            Err(_) => return (sent, BROKEN),
+            Ok(Ok(_)) => return (sent, "changed"),
+            _ => return (sent, BROKEN),
         };
         while !out.is_empty() {
             match timeout(IDLE, s.write(out)).await {
-                Ok(Ok(n)) if n > 0 => (out, sent) = (&out[n..], sent + n as u64),
+                Ok(Ok(n)) if n > 0 => {
+                    activity.touch();
+                    (out, sent) = (&out[n..], sent + n as u64);
+                }
                 _ => return (sent, BROKEN),
             }
         }
@@ -166,7 +168,7 @@ mod tests {
         let (near, mut far) = tokio::io::duplex(1000);
         let mut near: Pipe = Box::new(near);
         let mut got = Vec::new();
-        let give = async move { send(&mut near, file, offset, size).await };
+        let give = async move { send(&mut near, file, offset, size, &Activity::default()).await };
         let (r, n) = tokio::join!(give, far.read_to_end(&mut got));
         (r, n.unwrap())
     }
@@ -187,12 +189,26 @@ mod tests {
         assert_eq!(sent(r, 0, 300_000).await, ((200_000, "changed"), 200_000));
     }
 
+    #[tokio::test]
+    async fn a_file_that_cannot_be_read_has_not_changed() {
+        let t = tempfile::NamedTempFile::new().unwrap();
+        let w = std::fs::File::options().write(true).open(t.path()).unwrap();
+        assert_eq!(sent(w, 0, 300_000).await, ((0, BROKEN), 0));
+        #[cfg(unix)]
+        {
+            // No place in it can be gone to.
+            let (r, _w) = std::io::pipe().unwrap();
+            assert_eq!(sent(std::os::fd::OwnedFd::from(r).into(), 1000, 300_000).await, ((0, BROKEN), 0));
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_reader_that_stands_still_is_given_up() {
         let (near, _far) = tokio::io::duplex(1000);
         let mut near: Pipe = Box::new(near);
-        let began = tokio::time::Instant::now();
-        assert_eq!(send(&mut near, files().0, 0, 300_000).await, (1000, BROKEN));
+        let (began, used) = (tokio::time::Instant::now(), Activity::default());
+        assert_eq!(send(&mut near, files().0, 0, 300_000, &used).await, (1000, BROKEN));
         assert_eq!(began.elapsed(), IDLE);
+        assert!(!used.quiet_for(Duration::from_secs(600)), "an update waits for it");
     }
 }

@@ -90,6 +90,8 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
         "broken off" => ("broken_off", "传到一半断了，再取一次会接着传".into()),
         "no space" => ("no_space", "本机的磁盘满了，腾出空间再取，会接着传".into()),
         "cannot write" => ("failed", "写不进本机的数据目录".into()),
+        "bad name" => ("failed", "这个文件名在本机存不了".into()),
+        "cannot read" => ("failed", format!("{device} 读不了这个文件")),
         "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
         "offline" => ("offline", format!("{device} 不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
@@ -431,6 +433,8 @@ mod tests {
             ("broken off", "传到一半断了，再取一次会接着传"),
             ("no space", "本机的磁盘满了，腾出空间再取，会接着传"),
             ("cannot write", "写不进本机的数据目录"),
+            ("bad name", "这个文件名在本机存不了"),
+            ("cannot read", "小屋 读不了这个文件"),
             ("failed", "没有成功，再试一次"),
         ] {
             assert_eq!(failure(e, "小屋").1, line, "{e}");

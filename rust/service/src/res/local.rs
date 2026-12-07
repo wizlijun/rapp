@@ -8,6 +8,7 @@ use rapp_net::line::{err, ok};
 use serde_json::{json, Value};
 use std::fs::{File, Metadata};
 use std::future::Future;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -179,27 +180,32 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
     let (state, term) = (state.clone(), term.to_string());
     let work = move || {
         let (home, grants) = (rapp_net::config::user_home(), state.res.list(&term));
-        let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data })?;
-        let (file, m) = open_file(&path).ok_or(Refuse::Gone)?;
+        let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
+        let (file, m) = open_file(&path)?;
         if ui {
             state.res.mark_ok(&term, &path);
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
     };
-    let opened: Result<Open, Refuse> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
-    opened.map_err(|r| err(r.as_str()))
+    let opened: Result<Open, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
+    opened.map_err(err)
 }
 
 /// The regular file at `path`. What may have taken its place since it was checked is not opened: a link is not
-/// followed, and a pipe not waited for.
-fn open_file(path: &Path) -> Option<(File, Metadata)> {
+/// followed, and a pipe not waited for. `gone` when there is no such file any more, `cannot read` when there is.
+fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
     let mut opts = File::options();
     opts.read(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let file = opts.open(path).ok()?;
-    let m = file.metadata().ok().filter(Metadata::is_file)?;
-    Some((file, m))
+    let opened = opts.open(path).and_then(|f| f.metadata().map(|m| (f, m)));
+    match (opened, std::fs::symlink_metadata(path)) {
+        (Ok((f, m)), _) if m.is_file() => Ok((f, m)),
+        (Ok(_), _) => Err("gone"),
+        (Err(_), Ok(m)) if !m.is_file() => Err("gone"),
+        (Err(e), _) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Err("gone"),
+        _ => Err("cannot read"),
+    }
 }
 
 /// The size of the regular file still at `path` (canonical when it was listed). One that a link has taken the place of
@@ -260,9 +266,14 @@ mod tests {
         let fifo = std::ffi::CString::new(p("pipe").to_str().unwrap()).unwrap();
         // SAFETY: a valid C string.
         assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-        assert_eq!(open_file(&p("a")).map(|(_, m)| m.len()), Some(3));
+        let len = |n: &str| open_file(&p(n)).map(|(_, m)| m.len());
+        assert_eq!(len("a"), Ok(3));
         for n in ["link", "pipe", "none", ""] {
-            assert!(open_file(&p(n)).is_none(), "{n}");
+            assert_eq!(len(n), Err("gone"), "{n}");
+        }
+        fs::set_permissions(p("a"), std::os::unix::fs::PermissionsExt::from_mode(0o0)).unwrap();
+        if File::open(p("a")).is_err() {
+            assert_eq!(len("a"), Err("cannot read"), "it is still there");
         }
     }
 

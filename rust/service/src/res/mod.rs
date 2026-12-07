@@ -14,3 +14,5 @@ pub use grants::Grants;
 const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 /// Most bytes of a file held in memory at a time.
 const CHUNK: usize = 128 * 1024;
+/// How a transfer ends that stood still, lost its connection or was given up: the next one goes on from there.
+const BROKEN: &str = "broken off";

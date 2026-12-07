@@ -11,17 +11,22 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The end of the name of a copy that is not complete.
 pub const PART: &str = ".rapp-part";
 
-/// `<data>/files/from/<device>/<src>`: the leading `/` goes, `C:\a\b` (in an address `/C:/a/b`) becomes `C/a/b`. None for
-/// a path with a `.` or `..` segment or a NUL, one without a name, and a name that is another copy's part.
-pub fn local_path(data: &Path, device: &str, src: &str) -> Option<PathBuf> {
+/// `<data>/files/from/<device>/<src>`: the leading `/` goes, `C:\a\b` (in an address `/C:/a/b`) becomes `C/a/b`.
+/// `bad address`: a path with a `.` or `..` segment or a NUL, or one without a name. `bad name`: one that another device
+/// may have, but that would be another copy's part here, or something else to Windows.
+pub fn local_path(data: &Path, device: &str, src: &str) -> std::result::Result<PathBuf, &'static str> {
     let bare = src.strip_prefix('/').unwrap_or(src);
     let drive = matches!(bare.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
     let bare = if drive { bare.replacen(':', "", 1).replace('\\', "/") } else { bare.to_string() };
     let segments: Vec<&str> = bare.split('/').filter(|s| !s.is_empty()).collect();
-    if segments.last()?.ends_with(PART) || segments.iter().any(|s| matches!(*s, "." | "..") || s.contains('\0') || (cfg!(windows) && !whole_on_windows(s))) {
-        return None;
+    let name = segments.last().ok_or("bad address")?;
+    if segments.iter().any(|s| matches!(*s, "." | "..") || s.contains('\0')) {
+        return Err("bad address");
     }
-    Some(data.join("files").join("from").join(device).join(segments.iter().collect::<PathBuf>()))
+    if name.ends_with(PART) || (cfg!(windows) && !segments.iter().all(|s| whole_on_windows(s))) {
+        return Err("bad name");
+    }
+    Ok(data.join("files").join("from").join(device).join(segments.iter().collect::<PathBuf>()))
 }
 
 /// Whether Windows takes `s` as one name, as it is: it reads `\` and `:` as more than a letter, and drops a dot or blank
@@ -73,13 +78,29 @@ pub fn look(dest: &Path) -> (Option<Held>, Option<Held>) {
     (held(dest), held(&part_of(dest)))
 }
 
+/// Makes sure that `from` is there and this user's only. One that cannot be closed to others is not left behind: the
+/// next try would take it for closed.
+fn private_dir(from: &Path) -> Result<()> {
+    let new = !from.is_dir();
+    std::fs::create_dir_all(from)?;
+    #[cfg(unix)]
+    let closed = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(from)?.permissions()) & 0o077 == 0;
+    // On Windows it goes through everything inside: once, when it is made.
+    #[cfg(not(unix))]
+    let closed = !new;
+    if closed {
+        return Ok(());
+    }
+    rapp_net::private::dir(from).inspect_err(|_| {
+        if new {
+            let _ = std::fs::remove_dir(from);
+        }
+    })
+}
+
 /// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only.
 pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
-    let from = data.join("files").join("from");
-    if !from.is_dir() {
-        std::fs::create_dir_all(&from)?;
-        rapp_net::private::dir(&from)?;
-    }
+    private_dir(&data.join("files").join("from"))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -91,12 +112,18 @@ pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
 
 /// Ends a transfer into the part `f` of `dest`. A complete one (`end` is Ok) gets the source's time and its place. One
 /// of a file that changed meanwhile goes. Any other stays, with the source's time: that is how the next one knows it
-/// for the start of the same file.
+/// for the start of the same file. The name and the time vouch for the bytes, so those are on the disk first: after a
+/// power loss there must be no copy that looks whole and is not.
 pub fn settle(f: File, dest: &Path, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<(), &'static str> {
+    settle_with(File::sync_all, f, dest, mtime, end)
+}
+
+fn settle_with(sync: impl Fn(&File) -> Result<()>, f: File, dest: &Path, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<(), &'static str> {
     let (part, stamp) = (part_of(dest), UNIX_EPOCH + Duration::from_millis(mtime));
     match end {
         Ok(()) => {
-            f.set_modified(stamp).map_err(|e| why(&e))?;
+            // Again behind the time, which has to be there with the name.
+            sync(&f).and_then(|()| f.set_modified(stamp)).and_then(|()| sync(&f)).map_err(|e| why(&e))?;
             drop(f);
             std::fs::rename(part, dest).map_err(|e| why(&e))
         }
@@ -106,7 +133,7 @@ pub fn settle(f: File, dest: &Path, mtime: u64, end: std::result::Result<(), &'s
             end
         }
         Err(_) => {
-            let _ = f.set_modified(stamp);
+            let _ = sync(&f).and_then(|()| f.set_modified(stamp));
             end
         }
     }
@@ -149,15 +176,16 @@ mod tests {
     #[test]
     fn local_path_table() {
         let p = |src: &str| local_path(Path::new("/data"), "123456789", src);
-        let at = |rest: &str| Some(Path::new("/data/files/from/123456789").join(rest));
+        let at = |rest: &str| Ok(Path::new("/data/files/from/123456789").join(rest));
         assert_eq!(p("/tmp/a.md"), at("tmp/a.md"));
         assert_eq!(p("C:\\a\\b.md"), at("C/a/b.md"));
         assert_eq!(p("/C:/a/b.md"), at("C/a/b.md"));
         assert_eq!(p("//tmp///a b.md"), at("tmp/a b.md"));
         assert_eq!(p("/tmp/..a/b..md"), at("tmp/..a/b..md"));
-        for bad in ["", "/", "//", "/a/../b", "/..", "C:\\..\\b", "/a/./b", "/a\0b", "/a.rapp-part"] {
-            assert_eq!(p(bad), None, "{bad:?}");
+        for bad in ["", "/", "//", "/a/../b", "/..", "C:\\..\\b", "/a/./b", "/a\0b", "/../a.rapp-part"] {
+            assert_eq!(p(bad), Err("bad address"), "{bad:?}");
         }
+        assert_eq!(p("/a.rapp-part"), Err("bad name"));
         #[cfg(not(windows))]
         assert_eq!(p("/tmp/a\\..\\b:c"), at("tmp/a\\..\\b:c"), "one name there and here");
     }
@@ -205,5 +233,45 @@ mod tests {
         std::fs::create_dir(&dest).unwrap();
         assert_eq!(end(Ok(())), Err("cannot write"));
         assert_eq!(look(&dest).1.map(|p| p.mtime), Some(1_700_000_000_123));
+    }
+
+    #[test]
+    fn what_is_not_on_the_disk_is_neither_whole_nor_gone_on_with() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        let stamped = || look(&dest).1.map(|p| p.mtime == 1_700_000_000_123);
+        let end = |end, sync: &dyn Fn(&File) -> Result<()>| settle_with(sync, open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, end);
+        for (how, says) in [(Err("broken off"), "broken off"), (Ok(()), "no space")] {
+            assert_eq!(end(how, &|_| Err(ErrorKind::StorageFull.into())), Err(says));
+            assert_eq!((look(&dest).0, stamped()), (None, Some(false)));
+            std::fs::remove_file(part_of(&dest)).unwrap();
+        }
+        // The bytes before the time, and both before the name.
+        let seen = std::cell::RefCell::new(Vec::new());
+        let sync = |_: &File| {
+            seen.borrow_mut().push((look(&dest).0.is_some(), stamped()));
+            Ok(())
+        };
+        assert_eq!(end(Err("broken off"), &sync), Err("broken off"));
+        assert_eq!((seen.take(), stamped()), (vec![(false, Some(false))], Some(true)));
+        std::fs::remove_file(part_of(&dest)).unwrap();
+        assert_eq!(end(Ok(()), &sync), Ok(()));
+        assert_eq!(seen.take(), [(false, Some(false)), (false, Some(true))]);
+        assert!(look(&dest).0.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_came_from_other_devices_is_this_users_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (from, dest) = (t.path().join("files/from"), local_path(t.path(), "123456789", "/d/a").unwrap());
+        let mode = || std::fs::metadata(&from).unwrap().permissions().mode() & 0o777;
+        open_part(t.path(), &dest, 0).unwrap();
+        assert_eq!(mode(), 0o700);
+        // Opened up since, or never closed.
+        std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o755)).unwrap();
+        open_part(t.path(), &dest, 0).unwrap();
+        assert_eq!(mode(), 0o700);
     }
 }

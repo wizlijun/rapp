@@ -2,7 +2,9 @@
 
 use super::local::{here, now_ms, open};
 use super::store::{self, Held};
-use super::{CHUNK, IDLE};
+use super::{BROKEN, CHUNK, IDLE};
+use crate::activity::Activity;
+use crate::ipc::Asker;
 use crate::state::State;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok};
@@ -24,11 +26,19 @@ struct Want<'a> {
     term: &'a str,
     path: &'a str,
     ui: bool,
+    asker: Asker,
+}
+
+/// The file as the header of the reply has it, and how many of its bytes the part has.
+struct Head {
+    have: u64,
+    size: u64,
+    mtime: u64,
 }
 
 /// IPC `res_get` `{"addr","ui"}`: the file of that address as a path on this device, with one line in the trace. An
-/// address of this very device gives the file itself.
-pub async fn get(state: &Arc<State>, cmd: &Value) -> Value {
+/// address of this very device gives the file itself. When `asker` goes away the transfer is broken off.
+pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return r,
@@ -43,8 +53,11 @@ pub async fn get(state: &Arc<State>, cmd: &Value) -> Value {
             Err(r) => r,
         }
     } else {
-        let Some(dest) = store::local_path(&data, &device, &path) else { return err("bad address") };
-        fetch(state, &data, &dest, &Want { device: &device, term: &term, path: &path, ui }, &mut moved).await
+        match store::local_path(&data, &device, &path) {
+            Ok(dest) => fetch(state, &data, &dest, &Want { device: &device, term: &term, path: &path, ui, asker }, &mut moved).await,
+            Err("bad address") => return err("bad address"),
+            Err(e) => err(e),
+        }
     };
     let result = r["error"].as_str().or(r["why"].as_str()).unwrap_or("ok");
     let (dir, peer) = if mine { ("local", None) } else { ("in", Some(&device)) };
@@ -74,7 +87,10 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
     let mut offset = copy.or(part).map_or(0, |h| h.size);
     for _ in 0..ASKS {
         let op = Op::ResGet { term: want.term.into(), path: want.path.into(), offset, ui: want.ui };
-        let (s, head) = crate::pipe::stream(state, want.device, &op).await.map_err(|e| e.as_str().to_string())?;
+        let (s, head) = tokio::select! {
+            r = crate::pipe::stream(state, want.device, &op) => r.map_err(|e| e.as_str().to_string())?,
+            _ = want.asker.gone() => return Err(BROKEN.into()),
+        };
         if head["ok"] != true {
             return Err(head["error"].as_str().unwrap_or("bad reply").into());
         }
@@ -86,7 +102,8 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
         }
         let have = part.filter(|p| p.mtime == mtime && p.size <= size).map_or(0, |p| p.size);
         if have == offset {
-            receive(s, data, dest, have, size, mtime, moved).await?;
+            let used = (&state.activity, &want.asker);
+            receive(s, data, dest, Head { have, size, mtime }, used, moved).await?;
             return Ok((size, true));
         }
         offset = have;
@@ -96,7 +113,8 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
 
 /// The bytes from `have` to `size` out of `s`, behind those of the part, and the part in its place. A stream that ends
 /// before that is the other device's way to say that the file got shorter; a connection that is lost is an error on it.
-async fn receive(mut s: Pipe, data: &Path, dest: &Path, have: u64, size: u64, mtime: u64, moved: &mut u64) -> Result<(), &'static str> {
+/// No update restarts the service while bytes move (`activity`).
+async fn receive(mut s: Pipe, data: &Path, dest: &Path, Head { have, size, mtime }: Head, (activity, asker): (&Activity, &Asker), moved: &mut u64) -> Result<(), &'static str> {
     let (root, at) = (data.to_path_buf(), dest.to_path_buf());
     let opened = tokio::task::spawn_blocking(move || store::open_part(&root, &at, have)).await;
     let mut f = tokio::fs::File::from_std(opened.map_err(|_| "failed")?.map_err(|e| store::why(&e))?);
@@ -104,13 +122,21 @@ async fn receive(mut s: Pipe, data: &Path, dest: &Path, have: u64, size: u64, mt
     let mut end = Ok(());
     while left > 0 && end.is_ok() {
         let most = left.min(CHUNK as u64) as usize;
-        end = match timeout(IDLE, s.read(&mut buf[..most])).await {
+        let got = tokio::select! {
+            r = timeout(IDLE, s.read(&mut buf[..most])) => r,
+            _ = asker.gone() => {
+                end = Err(BROKEN);
+                break;
+            }
+        };
+        end = match got {
             Ok(Ok(0)) => Err("changed"),
             Ok(Ok(n)) => {
+                activity.touch();
                 (*moved, left) = (*moved + n as u64, left - n as u64);
                 f.write_all(&buf[..n]).await.map_err(|e| store::why(&e))
             }
-            Ok(Err(_)) | Err(_) => Err("broken off"),
+            Ok(Err(_)) | Err(_) => Err(BROKEN),
         };
     }
     // Writes are only handed on by `write_all`: the last one's error comes out here.
@@ -122,6 +148,7 @@ async fn receive(mut s: Pipe, data: &Path, dest: &Path, have: u64, size: u64, mt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::attended;
     use std::time::Duration;
 
     #[tokio::test(start_paused = true)]
@@ -139,11 +166,15 @@ mod tests {
             }
             std::future::pending::<()>().await
         };
+        let (head, used, (_program, conn)) = (Head { have: 0, size: 5000, mtime: 1_700_000_000_123 }, Activity::default(), tokio::io::duplex(1));
+        let mut conn = tokio::io::BufReader::new(conn);
+        let (root, at, count, activity) = (t.path(), &dest, &mut moved, &used);
         let r = tokio::select! {
-            r = receive(Box::new(near), t.path(), &dest, 0, 5000, 1_700_000_000_123, &mut moved) => r,
+            r = attended(&mut conn, |asker| async move { receive(Box::new(near), root, at, head, (activity, &asker), count).await }) => r,
             _ = slow => unreachable!(),
         };
-        assert_eq!((r, moved), (Err("broken off"), 1050));
+        assert!(!used.quiet_for(Duration::from_secs(600)), "an update waits for it");
+        assert_eq!((r, moved), (Err(BROKEN), 1050));
         assert_eq!(began.elapsed().as_secs(), 5 * 59 + 60);
         let (copy, part) = store::look(&dest);
         assert_eq!((copy, part.map(|p| (p.size, p.mtime))), (None, Some((1050, 1_700_000_000_123))));

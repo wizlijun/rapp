@@ -799,6 +799,71 @@ async fn a_connection_that_breaks_keeps_the_part() {
 }
 
 #[tokio::test]
+async fn a_get_ends_with_the_program_that_asked() {
+    let key = Key::new_local();
+    let (bytes, half) = (Arc::new(noise(500_000)), 300_000);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (at, _ep) = fake_device_with(&key, {
+        let (bytes, asked) = (bytes.clone(), asked.clone());
+        move |op, mut s, _| {
+            let (bytes, asked) = (bytes.clone(), asked.clone());
+            Box::pin(async move {
+                let from = op["offset"].as_u64().unwrap_or(0) as usize;
+                let nth = {
+                    let mut a = asked.lock().unwrap();
+                    a.push(from);
+                    a.len()
+                };
+                // Says nothing the first time, and stands still in the middle the second.
+                if nth > 1 {
+                    let _ = write_json(&mut s, &ok(json!({"size":bytes.len(),"mtime":1_700_000_000_123u64}))).await;
+                    let _ = s.write_all(&bytes[from..if nth == 2 { half } else { bytes.len() }]).await;
+                }
+                if nth > 2 {
+                    let _ = s.shutdown().await;
+                }
+                let _ = s.read(&mut [0; 1]).await;
+            })
+        }
+    });
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    let (addr, copy) = fake_file(&c);
+    for nth in 1..=2 {
+        let mut program = Ipc::open(&c.svc, &c.home).await;
+        program.send(json!({"cmd":"res_get","addr":addr})).await;
+        until("asked", || asked.lock().unwrap().len() == nth).await;
+        until("half of it", || nth == 1 || size(&part(&copy)) == half as u64).await;
+        assert_eq!(c.get(&addr).await, err("busy"));
+        let left = Instant::now();
+        drop(program);
+        let l = c.gets(2 * nth).await;
+        assert_eq!(l.last().unwrap()["result"], "broken off", "{l:?}");
+        assert!(left.elapsed() < Duration::from_secs(5), "long before it counts as standing still");
+    }
+    assert!(!copy.exists());
+    assert_eq!((size(&part(&copy)), mtime_ms(&part(&copy))), (half as u64, 1_700_000_000_123));
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    assert!(std::fs::read(&copy).unwrap() == *bytes && !part(&copy).exists());
+    assert_eq!(*asked.lock().unwrap(), [0, 0, half]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_may_not_be_read_is_not_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a.md", b"one").await;
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o0)).unwrap();
+    if std::fs::File::open(&f).is_ok() {
+        return; // root reads anything
+    }
+    assert_eq!(c.get(&addr).await, err("cannot read"), "nor is the old copy given for it");
+    assert_eq!(a.get(&addr).await, err("cannot read"));
+}
+
+#[tokio::test]
 async fn get_through_the_relay_goes_on_after_a_break() {
     let rig = RelayRig::start().await;
     let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
@@ -896,6 +961,11 @@ async fn get_takes_nothing_at_its_word() {
     for bad in ["", "x", "rapp://mini/t/a", "rapp://../t/a", "rapp://023456789/t/a", "rapp://123456789/t/a/../../../../x", "rapp://123456789/t/a/./b", "rapp://123456789/t/a%00b", "rapp://123456789/t//"] {
         assert_eq!(c.get(bad).await, err("bad address"), "{bad}");
     }
+    assert_eq!(c.trace().len(), n, "nothing was asked for");
+    // A name another device may well have, but that stands for something else here.
+    assert_eq!(c.get("rapp://123456789/t/d/a.rapp-part").await, err("bad name"));
+    assert_eq!(c.trace().pop().unwrap()["result"], "bad name");
+    let n = n + 1;
     assert_eq!(c.ipc(json!({"cmd":"res_get"})).await, err("bad address"));
     assert_eq!(c.trace().len(), n, "nothing was asked for");
 }
