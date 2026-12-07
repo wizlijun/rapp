@@ -565,6 +565,8 @@ pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ps>, D::
 pub struct Fed {
     pub probes: usize,
     pub changed: bool,
+    /// `Tracker::shell_last` is not what it was.
+    pub turned: bool,
 }
 
 #[derive(Default)]
@@ -574,6 +576,7 @@ pub struct Tracker {
     ps: Option<Ps>,
     seq: u64,
     stopped: u64,
+    shell_last: bool,
 }
 
 fn cut(msg: String) -> String {
@@ -588,10 +591,11 @@ impl Tracker {
         let mut events = Vec::new();
         self.scanner.feed(bytes, |e| events.push(e));
         if events.is_empty() {
-            return Fed { probes: 0, changed: false };
+            return Fed { probes: 0, changed: false, turned: false };
         }
         let mut probes = 0;
         let mut stopped_changed = false;
+        let shell_was_last = self.shell_last;
         let mut prev = self.records.deciding().map(|r| r.state);
         for e in events {
             match e {
@@ -599,11 +603,14 @@ impl Tracker {
                 Event::Report(body) => {
                     if let Some(m) = parse(&body) {
                         self.records.apply(m);
+                        self.shell_last = false;
                     }
                 }
-                Event::Prompt { .. } => {
+                Event::Prompt { own } => {
                     self.records.drop_transient();
+                    self.shell_last |= own;
                 }
+                Event::Shell(super::shell::Report::Run(_)) => self.shell_last = true,
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
@@ -658,7 +665,12 @@ impl Tracker {
             }
         };
         self.ps = next;
-        Fed { probes, changed }
+        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// Whether the shell's hook spoke last (a run, or its own mark of a new line), not the program with a report.
+    pub fn shell_last(&self) -> bool {
+        self.shell_last
     }
 
     pub fn ps(&self) -> Option<&Ps> {

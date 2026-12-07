@@ -228,6 +228,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
         ps_seq: AtomicU64::new(0),
+        shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
         tty: con.name(),
         term_program: term_program(),
@@ -894,7 +895,7 @@ fn refresh_title<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
 /// to the emulator through `feed`. Says so on `drained` when the pty is done. `fresh_fg` probes the foreground
 /// program into `shared.fg` now: a title is credited to the program in front when it arrives, and a prompt to the
 /// shell that drew it, not to the one the last once-a-second probe saw.
-fn pump_output<W: Write>(
+pub(super) fn pump_output<W: Write>(
     mut pty: impl Read,
     window: &Mutex<Window<W>>,
     shared: &Shared,
@@ -925,8 +926,8 @@ fn pump_output<W: Write>(
                         let _line = shared.fill_line(&answer);
                         let _ = shared.input.send(answer);
                     }
-                    if fed.changed {
-                        shared.set_ps(tracker.as_ref().and_then(|t| t.ps().cloned()));
+                    if let Some(t) = tracker.as_ref().filter(|_| fed.changed || fed.turned) {
+                        shared.set_ps_and_last(t.ps().cloned(), t.shell_last());
                     }
                 }
                 // The tracker panicked and is gone: the status stops, the output keeps flowing.
@@ -1438,6 +1439,7 @@ mod tests {
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
             ps_seq: AtomicU64::new(0),
+            shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,

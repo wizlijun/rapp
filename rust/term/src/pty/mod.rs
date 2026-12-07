@@ -22,7 +22,7 @@ pub mod title;
 pub mod view;
 pub mod wintitle;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
@@ -36,7 +36,7 @@ pub struct Meta {
     pub pid: u32,
     pub ticket: Option<String>,
     /// True once the name was given by hand (`run --name` or a rename): the program's title is then not reported.
-    pub named: std::sync::atomic::AtomicBool,
+    pub named: AtomicBool,
     /// The terminal that opened this one with a command; none when a person did.
     pub by: Option<crate::by::By>,
 }
@@ -75,6 +75,8 @@ pub struct Shared {
     pub seq_ms: AtomicU64,
     /// How often `ps` changed, its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
     pub ps_seq: AtomicU64,
+    /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.
+    pub shell_last: AtomicBool,
     /// Bumped whenever anything a snapshot holds changes: shell state, name, foreground program or directory.
     pub dirty: watch::Sender<u64>,
     /// The holder's own window tty (`ttyname(0)`, read once at start); none when not a tty.
@@ -171,9 +173,16 @@ impl Shared {
         line.empty && !line.prefill && holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// Replaces the program's status; when its `seq` moved, notes the millisecond the new question began.
+    /// [`Shared::set_ps_and_last`] for a status the program just reported.
     pub fn set_ps(&self, new: Option<ps::Ps>) {
+        self.set_ps_and_last(new, false);
+    }
+
+    /// Replaces the program's status, and whether the shell spoke after it; when its `seq` moved, notes the
+    /// millisecond the new question began.
+    pub fn set_ps_and_last(&self, new: Option<ps::Ps>, shell_last: bool) {
         let mut ps = self.ps.lock().unwrap_or_else(|e| e.into_inner());
+        self.shell_last.store(shell_last, Ordering::Relaxed);
         match (&new, ps.as_ref()) {
             (Some(n), _) => self.ps_seq.store(n.seq, Ordering::Relaxed),
             // The tracker counts its going away too: the next one's is higher still.

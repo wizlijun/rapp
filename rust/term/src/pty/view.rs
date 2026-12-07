@@ -370,6 +370,7 @@ mod tests {
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
             ps_seq: AtomicU64::new(0),
+            shell_last: std::sync::atomic::AtomicBool::new(false),
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,
