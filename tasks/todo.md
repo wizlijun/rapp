@@ -3112,3 +3112,24 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 实机 3 控制端已经设了自己的中继：粘贴后中继和 key 没变，原来的设备都还在
 - [ ] 实机 4 改设备密码后粘贴旧串：提示要新的连接串
 - [ ] 第二个账户的开通（`scripts/probe-second-account/README.md` 的 S1–S6）：要先在系统设置里打开「屏幕共享」；过了再设计主账号里的「登录其他账户」
+
+## 支持 Host：emit 说明原因、套接字入口、Host 组件（2026-12-07，feat/emit-why、feat/ipc-unix-socket、feat/host-component）
+
+规格：`2026-12-07-rapp-emit-why-design.md`、`2026-12-07-rapp-ipc-unix-socket-design.md`、`2026-12-07-rapp-host-component-design.md`
+
+- [x] `rapp emit --json` 带 `why`（`queued` / `no_service` / `no_center`），`--strict` 没送达时退出码 3。各平台都有（合并 a1a066b7）
+- [x] 本机服务多一个 `<数据目录>/local/ipc.sock`，`rapp` 先试它再走 TCP。只在 `cfg(unix)` 下（合并 f4daa34a）
+- [x] 组件 `host`，默认关，只支持 macOS；Windows 和 Linux 的组件列表里多一行「不支持」（合并 feat/host-component）
+- [ ] 请 Windows 的集成会话留意这 3 次合并：没有改 `cfg(windows)` 里的代码，Windows 上只做过类型检查，没有链接、没有跑。改到的共用代码：
+  - `rust/service/src/ipc.rs`、`rust/cli/src/ipc.rs`：连接改成不分 TCP 还是套接字
+  - `rust/service/src/components/mod.rs`：`Component` 多了 `check_saved`
+  - `rust/term/src/pty/holder.rs`、`reports.rs`：窗口送来的焦点、鼠标和查询应答不再算“有人打过字”
+  - `rust/term/src/pty/hook/rapp.bash`：提示符标记变成 `133;A;rapp=1`，Git Bash 也用它；`HOOK_V` 是 5
+  - `rust/term/src/serve.rs`：新请求 `named`、`open_named`（Windows 上 `open_named` 回 `unsupported`）；问的人走了就不再送 `reply`
+- [ ] 实机 1 `rapp emit info --json --strict "x"`：`queued`，退出码 0
+- [ ] 实机 2 沙箱只放行 `~/rapp/local/ipc.sock` 时，`rapp emit` 能送达
+- [ ] 实机 3 打开 `host` 组件，结束 Host 的程序，5 分钟内回来并做 1 轮巡检
+- [ ] 实机 4 停在确认框 2 分钟，手机上出现提醒，答复后消失；这段时间没有送“巡检”；看手机上会不会重复一条
+- [ ] 实机 5 点一下 Host 的窗口再离开，下一次巡检照常
+- [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
+- [ ] 没有跑过的：fish 的钩子、bash 4 以上
