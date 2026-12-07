@@ -389,9 +389,9 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                         for d in state_snap.get('desks', [])
                     ), state_snap
                     emitted = json.loads(cli('emit', 'done', 'bundle emit smoke', '--key', 'smoke', '--json'))
-                    assert emitted == {'sink': True}, emitted
+                    assert emitted == {'sink': True, 'why': 'queued'}, emitted
                     cleared = json.loads(cli('emit', 'clear', '', '--key', 'smoke', '--json'))
-                    assert cleared == {'sink': True}, cleared
+                    assert cleared == {'sink': True, 'why': 'queued'}, cleared
                 finally:
                     desk_http.close()
                 front_res = ipc({'cmd': 'term_front', 'term': 'term:pty:missing'})
