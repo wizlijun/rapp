@@ -6,11 +6,14 @@ use crate::state::State;
 use rapp_net::line::{err, ok};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// How long the terminal worker has to list its sessions.
-const LIST_WAIT: Duration = Duration::from_secs(15);
+/// How long the terminal worker has to list its sessions; `alive` may ask twice, and `rapp res` waits 30 s.
+const LIST_WAIT: Duration = Duration::from_secs(10);
+
+/// What `keep_only` counts from: the wall clock can be set, and on a Mac this one stands still during sleep.
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Held from asking for the sessions until `keep_only`: an answer from before a session started must not drop the
 /// list that session has since got.
@@ -28,18 +31,29 @@ fn here(state: &State) -> Result<(PathBuf, String), Value> {
     Ok((data.to_path_buf(), id))
 }
 
-/// Whether session `term` is running, as `Ok` or the `no session` reply. Asks the terminal worker once, and drops the
-/// lists of the sessions that ended. When the worker cannot be asked, `Err` is its own refusal and every list stays.
+/// Whether session `term` is running, as `Ok` or the `no session` reply. A session the answer leaves out may only be too
+/// busy to report, so it is asked for once more. When the worker cannot be asked, `Err` is its own refusal.
 pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
     let _one = ASKING.lock().await;
+    for _ in 0..2 {
+        if running(state).await?.iter().any(|t| t == term) {
+            return Ok(());
+        }
+    }
+    Err(err(Refuse::NoSession.as_str()))
+}
+
+/// The sessions the terminal worker says are running; the lists of the ended ones go (`Grants::keep_only`). `Err` is
+/// the worker's own refusal, and then every list stays.
+async fn running(state: &Arc<State>) -> Result<Vec<String>, Value> {
     let r = crate::term::local(state, &json!({"op": "list"}), LIST_WAIT).await;
     if r["ok"] != true {
         return Err(r);
     }
     let Some(rows) = r["terms"].as_array() else { return Err(err("bad reply from the terminal worker")) };
     let live: Vec<String> = rows.iter().filter(|t| t["dead"] != true).filter_map(|t| t["id"].as_str().map(String::from)).collect();
-    state.res.keep_only(&live);
-    if live.iter().any(|t| t == term) { Ok(()) } else { Err(err(Refuse::NoSession.as_str())) }
+    state.res.keep_only(&live, START.elapsed().as_millis() as u64);
+    Ok(live)
 }
 
 /// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before

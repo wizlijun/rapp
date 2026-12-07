@@ -24,7 +24,12 @@ struct Rig {
 
 impl Rig {
     async fn start() -> Rig {
-        let (data, bins, scratch) = (tempfile::tempdir().unwrap(), bins_real(), tempfile::tempdir().unwrap());
+        Rig::start_on(bins_real()).await
+    }
+
+    /// With the programs in `bins` (`bins()`: the fake `rapp-term`, whose one session is `term:pty:work`).
+    async fn start_on(bins: tempfile::TempDir) -> Rig {
+        let (data, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = data.path().to_path_buf();
         let home = rapp_net::config::local(&root);
         service_json(&home);
@@ -189,6 +194,26 @@ async fn an_unanswered_question_is_not_an_ended_session() {
     let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
     assert_eq!(l, json!({"ok":false,"error":"terminal sessions are off"}));
     std::fs::write(a.home.join("term.json"), r#"{"allow":true}"#).unwrap();
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    assert_eq!(l["items"].as_array().map(Vec::len), Some(1), "{l}");
+}
+
+#[tokio::test]
+async fn a_session_left_out_of_an_answer_is_asked_for_again_and_keeps_its_list() {
+    let bins = bins();
+    let miss = bins.path().join("miss-lists");
+    let a = Rig::start_on(bins).await;
+    let (t, f) = ("term:pty:work", a.file("a.md", "x"));
+    let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":[f]})).await;
+    assert_eq!(r["added"].as_array().map(Vec::len), Some(1), "{r}");
+    // Left out once: asked again, and there it is.
+    std::fs::write(&miss, "1").unwrap();
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    assert_eq!(l["items"].as_array().map(Vec::len), Some(1), "{l}");
+    // Left out twice: no session now, but the list is still there when it answers again.
+    std::fs::write(&miss, "2").unwrap();
+    assert_eq!(a.ipc(json!({"cmd":"res_ls","term":t})).await, json!({"ok":false,"error":"no session"}));
+    assert_eq!(std::fs::read_to_string(&miss).unwrap(), "0", "asked twice, no more");
     let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
     assert_eq!(l["items"].as_array().map(Vec::len), Some(1), "{l}");
 }

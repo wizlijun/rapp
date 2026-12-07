@@ -6,6 +6,8 @@ use std::sync::Mutex;
 
 /// Most items one session's list holds.
 pub const MAX_GRANTS: usize = 500;
+/// How long a pty session must be missing from every answer before its list goes.
+const MISSING_MS: u64 = 60_000;
 
 /// How a file got on the list. Wire: `"said" | "put" | "screen"`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,9 +37,17 @@ pub struct Grant {
     pub ok: bool,
 }
 
-/// Session id → its list, oldest first.
 #[derive(Default)]
-pub struct Grants(Mutex<HashMap<String, Vec<Grant>>>);
+struct List {
+    /// Oldest first.
+    items: Vec<Grant>,
+    /// When an answer first left the session out, if every answer since has.
+    missed: Option<u64>,
+}
+
+/// Session id → its list.
+#[derive(Default)]
+pub struct Grants(Mutex<HashMap<String, List>>);
 
 impl Grants {
     /// False when `g.path` is already in `term`'s list and the entry there is kept as it is.
@@ -46,7 +56,7 @@ impl Grants {
     /// A full list first drops the oldest untapped `Screen` item, else the oldest item.
     pub fn add(&self, term: &str, g: Grant) -> bool {
         let mut m = self.0.lock().unwrap();
-        let v = m.entry(term.to_string()).or_default();
+        let v = &mut m.entry(term.to_string()).or_default().items;
         if let Some(x) = v.iter_mut().find(|x| x.path == g.path) {
             if x.how != How::Screen || g.how == How::Screen { return false; }
             (x.how, x.by, x.at) = (g.how, g.by, g.at);
@@ -62,17 +72,25 @@ impl Grants {
 
     /// Oldest first.
     pub fn list(&self, term: &str) -> Vec<Grant> {
-        self.0.lock().unwrap().get(term).cloned().unwrap_or_default()
+        self.0.lock().unwrap().get(term).map(|l| l.items.clone()).unwrap_or_default()
     }
 
     /// A person tapped this item.
     pub fn mark_ok(&self, term: &str, path: &Path) {
-        if let Some(g) = self.0.lock().unwrap().get_mut(term).and_then(|v| v.iter_mut().find(|x| x.path == path)) { g.ok = true; }
+        if let Some(g) = self.0.lock().unwrap().get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path)) { g.ok = true; }
     }
 
-    /// Drops the lists of the terms not in `live`.
-    pub fn keep_only(&self, live: &[String]) {
-        self.0.lock().unwrap().retain(|k, _| live.contains(k));
+    /// Takes in one answer about which sessions run (`live`), the only thing that drops lists. A session too busy to
+    /// report is left out of an answer, so a pty's list goes only once every answer for `MISSING_MS` left it out; any
+    /// other id can be used again by another session, so its list goes at once. `now`: ms on a clock that never goes back.
+    pub fn keep_only(&self, live: &[String], now: u64) {
+        self.0.lock().unwrap().retain(|id, l| {
+            if live.contains(id) {
+                l.missed = None;
+                return true;
+            }
+            id.starts_with("term:pty:") && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS
+        });
     }
 }
 
@@ -131,12 +149,29 @@ mod tests {
     }
 
     #[test]
-    fn keep_only_drops_ended_terms() {
+    fn keep_only_drops_a_reusable_id_at_once() {
         let s = Grants::default();
-        s.add("a", g("/x", How::Said, 1));
-        s.add("b", g("/y", How::Said, 1));
-        s.keep_only(&["b".to_string()]);
-        assert!(s.list("a").is_empty());
-        assert_eq!(s.list("b").len(), 1);
+        for t in ["term:tmux:a", "term:tmux:b", "term:pty@h:a"] { s.add(t, g("/x", How::Said, 1)); }
+        s.keep_only(&["term:tmux:b".to_string()], 0);
+        assert_eq!(["term:tmux:a", "term:tmux:b", "term:pty@h:a"].map(|t| s.list(t).len()), [0, 1, 0]);
+    }
+
+    #[test]
+    fn keep_only_drops_a_pty_once_missing_for_a_minute() {
+        let s = Grants::default();
+        let (a, live) = ("term:pty:00000000000000aa", ["term:pty:00000000000000aa".to_string()]);
+        s.add(a, g("/x", How::Said, 1));
+        s.keep_only(&[], 1_000);
+        s.keep_only(&[], 1_000 + MISSING_MS - 1);
+        assert_eq!(s.list(a).len(), 1, "missing for less than a minute");
+        // Seen again: the minute starts over at the next miss, however long ago the first one was.
+        s.keep_only(&live, 1_000 + MISSING_MS);
+        s.keep_only(&[], 500_000);
+        assert_eq!(s.list(a).len(), 1);
+        s.add(a, g("/y", How::Said, 2));
+        s.keep_only(&[], 500_000 + MISSING_MS - 1);
+        assert_eq!(s.list(a).len(), 2);
+        s.keep_only(&[], 500_000 + MISSING_MS);
+        assert!(s.list(a).is_empty());
     }
 }
