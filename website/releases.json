@@ -1,5 +1,45 @@
 [
   {
+    "tag_name": "v0.15.142",
+    "name": "rApp 0.15.142",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-07T10:57:41Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.142",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1407,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/latest.json"
+      },
+      {
+        "name": "rapp-0.15.142-android-arm64.apk",
+        "size": 53707818,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/rapp-0.15.142-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.142-macos-arm64.pkg",
+        "size": 30116544,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/rapp-0.15.142-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.142-macos-arm64.zip",
+        "size": 30138264,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/rapp-0.15.142-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.142-macos-x86_64.pkg",
+        "size": 32566113,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/rapp-0.15.142-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.142-macos-x86_64.zip",
+        "size": 32584723,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.142/rapp-0.15.142-macos-x86_64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.141",
     "name": "rApp 0.15.141",
     "draft": false,
@@ -36,6 +76,21 @@
         "name": "rapp-0.15.141-macos-x86_64.zip",
         "size": 32556532,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.141/rapp-0.15.141-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.141-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.141/rapp-0.15.141-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.141-windows-x64-setup.exe",
+        "size": 23390028,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.141/rapp-0.15.141-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.141-windows-x64.zip",
+        "size": 32879768,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.141/rapp-0.15.141-windows-x64.zip"
       }
     ]
   },
@@ -76,6 +131,21 @@
         "name": "rapp-0.15.140-macos-x86_64.zip",
         "size": 32552692,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.140/rapp-0.15.140-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.140-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.140/rapp-0.15.140-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.140-windows-x64-setup.exe",
+        "size": 23391879,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.140/rapp-0.15.140-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.140-windows-x64.zip",
+        "size": 32876476,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.140/rapp-0.15.140-windows-x64.zip"
       }
     ]
   },
@@ -198,6 +268,21 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.138/rapp-0.15.138-omarchy-x86_64.tar.gz"
       },
       {
+        "name": "rapp-0.15.138-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.138/rapp-0.15.138-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.138-windows-x64-setup.exe",
+        "size": 23382632,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.138/rapp-0.15.138-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.138-windows-x64.zip",
+        "size": 32868955,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.138/rapp-0.15.138-windows-x64.zip"
+      },
+      {
         "name": "rapp-omarchy-0.15.138-1-x86_64.pkg.tar.zst",
         "size": 28924096,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.138/rapp-omarchy-0.15.138-1-x86_64.pkg.tar.zst"
@@ -251,6 +336,21 @@
         "name": "rapp-0.15.137-omarchy-x86_64.tar.gz",
         "size": 30345636,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.137/rapp-0.15.137-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.137-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.137/rapp-0.15.137-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.137-windows-x64-setup.exe",
+        "size": 23370973,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.137/rapp-0.15.137-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.137-windows-x64.zip",
+        "size": 32839743,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.137/rapp-0.15.137-windows-x64.zip"
       },
       {
         "name": "rapp-omarchy-0.15.137-1-x86_64.pkg.tar.zst",
@@ -308,9 +408,49 @@
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.136/rapp-0.15.136-omarchy-x86_64.tar.gz"
       },
       {
+        "name": "rapp-0.15.136-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.136/rapp-0.15.136-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.136-windows-x64-setup.exe",
+        "size": 23376657,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.136/rapp-0.15.136-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.136-windows-x64.zip",
+        "size": 32843932,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.136/rapp-0.15.136-windows-x64.zip"
+      },
+      {
         "name": "rapp-omarchy-0.15.136-1-x86_64.pkg.tar.zst",
         "size": 28881277,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.136/rapp-omarchy-0.15.136-1-x86_64.pkg.tar.zst"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.135",
+    "name": "rApp 0.15.135",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T15:41:09Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.135",
+    "assets": [
+      {
+        "name": "rapp-0.15.135-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.135/rapp-0.15.135-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.135-windows-x64-setup.exe",
+        "size": 23364459,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.135/rapp-0.15.135-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.135-windows-x64.zip",
+        "size": 32827988,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.135/rapp-0.15.135-windows-x64.zip"
       }
     ]
   },
@@ -406,6 +546,21 @@
         "name": "rapp-0.15.133-macos-x86_64.zip",
         "size": 32390871,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.133/rapp-0.15.133-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.133-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.133/rapp-0.15.133-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.133-windows-x64-setup.exe",
+        "size": 23358324,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.133/rapp-0.15.133-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.133-windows-x64.zip",
+        "size": 32826537,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.133/rapp-0.15.133-windows-x64.zip"
       }
     ]
   },
@@ -526,6 +681,21 @@
         "name": "rapp-0.15.131-omarchy-x86_64.tar.gz",
         "size": 30298339,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.131/rapp-0.15.131-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.131-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.131/rapp-0.15.131-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.131-windows-x64-setup.exe",
+        "size": 23362986,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.131/rapp-0.15.131-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.131-windows-x64.zip",
+        "size": 32832258,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.131/rapp-0.15.131-windows-x64.zip"
       },
       {
         "name": "rapp-omarchy-0.15.131-1-x86_64.pkg.tar.zst",
@@ -905,6 +1075,31 @@
     ]
   },
   {
+    "tag_name": "v0.15.122",
+    "name": "rApp 0.15.122",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T04:08:45Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.122",
+    "assets": [
+      {
+        "name": "rapp-0.15.122-windows-x64-SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.122-windows-x64-setup.exe",
+        "size": 23340948,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.122-windows-x64.zip",
+        "size": 32788435,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.121",
     "name": "rApp 0.15.121",
     "draft": false,
@@ -956,31 +1151,6 @@
         "name": "rapp-omarchy-0.15.121-1-x86_64.pkg.tar.zst",
         "size": 28817258,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.121/rapp-omarchy-0.15.121-1-x86_64.pkg.tar.zst"
-      }
-    ]
-  },
-  {
-    "tag_name": "v0.15.122",
-    "name": "rApp 0.15.122",
-    "draft": false,
-    "prerelease": false,
-    "published_at": "2026-12-03T04:08:45Z",
-    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.122",
-    "assets": [
-      {
-        "name": "rapp-0.15.122-windows-x64-SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.15.122-windows-x64-setup.exe",
-        "size": 23340948,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64-setup.exe"
-      },
-      {
-        "name": "rapp-0.15.122-windows-x64.zip",
-        "size": 32788435,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.122/rapp-0.15.122-windows-x64.zip"
       }
     ]
   },
@@ -1415,6 +1585,31 @@
     ]
   },
   {
+    "tag_name": "v0.15.110",
+    "name": "rApp 0.15.110",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-02T01:42:14Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.110",
+    "assets": [
+      {
+        "name": "SHA256SUMS",
+        "size": 198,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.110-windows-x64-setup.exe",
+        "size": 22578150,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.110-windows-x64.zip",
+        "size": 31681370,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64.zip"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.109",
     "name": "rApp 0.15.109",
     "draft": false,
@@ -1466,31 +1661,6 @@
         "name": "rapp-omarchy-0.15.109-1-x86_64.pkg.tar.zst",
         "size": 27579197,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.109/rapp-omarchy-0.15.109-1-x86_64.pkg.tar.zst"
-      }
-    ]
-  },
-  {
-    "tag_name": "v0.15.110",
-    "name": "rApp 0.15.110",
-    "draft": false,
-    "prerelease": false,
-    "published_at": "2026-12-02T01:42:14Z",
-    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.110",
-    "assets": [
-      {
-        "name": "SHA256SUMS",
-        "size": 198,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.15.110-windows-x64-setup.exe",
-        "size": 22578150,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64-setup.exe"
-      },
-      {
-        "name": "rapp-0.15.110-windows-x64.zip",
-        "size": 31681370,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.110/rapp-0.15.110-windows-x64.zip"
       }
     ]
   },
@@ -2460,21 +2630,6 @@
     ]
   },
   {
-    "tag_name": "update-windows",
-    "name": "Windows update manifest",
-    "draft": false,
-    "prerelease": false,
-    "published_at": "2026-11-30T01:57:33Z",
-    "html_url": "https://github.com/wizlijun/rapp/releases/tag/update-windows",
-    "assets": [
-      {
-        "name": "latest.json",
-        "size": 505,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json"
-      }
-    ]
-  },
-  {
     "tag_name": "v0.15.80",
     "name": "rApp 0.15.80 (Windows x64)",
     "draft": false,
@@ -2526,6 +2681,21 @@
         "name": "rapp-0.15.79.pkg",
         "size": 26720981,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.79/rapp-0.15.79.pkg"
+      }
+    ]
+  },
+  {
+    "tag_name": "update-windows",
+    "name": "Windows update manifest",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-30T01:57:33Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/update-windows",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 345,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/update-windows/latest.json"
       }
     ]
   },
@@ -3611,7 +3781,7 @@
   },
   {
     "tag_name": "v0.15.44",
-    "name": "rApp 0.15.44 \u2014 Linux \u4f1a\u8bdd\u6807\u6ce8\u4e0e\u5b98\u65b9\u8bbe\u5907\u7cfb\u7edf\u6807\u5fd7\u5bf9\u9f50",
+    "name": "rApp 0.15.44 — Linux 会话标注与官方设备系统标志对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-26T06:24:14Z",
@@ -3661,7 +3831,7 @@
   },
   {
     "tag_name": "v0.15.42",
-    "name": "rApp 0.15.42 \u2014 Linux \u7edf\u4e00\u4f1a\u8bdd\u5361\u7247\u3001rapp update \u547d\u4ee4\u4e0e\u8bbe\u5907\u7cfb\u7edf\u56fe\u6807\u5bf9\u9f50",
+    "name": "rApp 0.15.42 — Linux 统一会话卡片、rapp update 命令与设备系统图标对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-26T05:08:02Z",
@@ -3735,31 +3905,6 @@
     ]
   },
   {
-    "tag_name": "v0.15.38",
-    "name": "rApp 0.15.38 \u2014 Linux \u65b0\u5efa\u7ec8\u7aef\u9632\u91cd\u5f00\u4e0e\u524d\u53f0\u7a0b\u5e8f\u6807\u9898\u5bf9\u9f50",
-    "draft": false,
-    "prerelease": false,
-    "published_at": "2026-11-26T04:02:30Z",
-    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.38",
-    "assets": [
-      {
-        "name": "rapp-0.15.38-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-0.15.38-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.15.38-omarchy-x86_64.tar.gz",
-        "size": 25379064,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-0.15.38-omarchy-x86_64.tar.gz"
-      },
-      {
-        "name": "rapp-omarchy-0.15.38-1-x86_64.pkg.tar.zst",
-        "size": 24200139,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-omarchy-0.15.38-1-x86_64.pkg.tar.zst"
-      }
-    ]
-  },
-  {
     "tag_name": "v0.15.39",
     "name": "v0.15.39",
     "draft": false,
@@ -3781,6 +3926,31 @@
         "name": "rapp-0.15.39.pkg",
         "size": 23930910,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.39/rapp-0.15.39.pkg"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.38",
+    "name": "rApp 0.15.38 — Linux 新建终端防重开与前台程序标题对齐",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-26T04:02:30Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.38",
+    "assets": [
+      {
+        "name": "rapp-0.15.38-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-0.15.38-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.38-omarchy-x86_64.tar.gz",
+        "size": 25379064,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-0.15.38-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.15.38-1-x86_64.pkg.tar.zst",
+        "size": 24200139,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.38/rapp-omarchy-0.15.38-1-x86_64.pkg.tar.zst"
       }
     ]
   },
@@ -3811,7 +3981,7 @@
   },
   {
     "tag_name": "v0.15.36",
-    "name": "rApp 0.15.36 \u2014 Linux \u534f\u8bae v16\u3001\u72b6\u6001\u89c4\u5219\u5ba2\u6237\u7aef\u3001\u672c\u673a\u63a5\u5165\u5217\u8868\u4e0e\u591a\u6587\u5b57\u7ec8\u7aef\u5bf9\u9f50",
+    "name": "rApp 0.15.36 — Linux 协议 v16、状态规则客户端、本机接入列表与多文字终端对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-26T00:40:37Z",
@@ -3861,7 +4031,7 @@
   },
   {
     "tag_name": "v0.15.34",
-    "name": "rApp 0.15.34 \u2014 Linux \u7a0b\u5e8f\u72b6\u6001\u3001\u72b6\u6001\u961f\u5217\u3001\u7ec8\u7aef\u6807\u9898\u4e0e\u5e38\u7528\u7ec8\u7aef\u6062\u590d\u5bf9\u9f50",
+    "name": "rApp 0.15.34 — Linux 程序状态、状态队列、终端标题与常用终端恢复对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T15:00:29Z",
@@ -3911,7 +4081,7 @@
   },
   {
     "tag_name": "v0.15.32",
-    "name": "rApp 0.15.32 \u2014 \u91cd\u540d\u7684\u7ec8\u7aef\u6807\u9898\u52a0\u540e\u7f00",
+    "name": "rApp 0.15.32 — 重名的终端标题加后缀",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T13:35:17Z",
@@ -3936,7 +4106,7 @@
   },
   {
     "tag_name": "v0.15.31",
-    "name": "rApp 0.15.31 \u2014 \u7ec8\u7aef\u540d\u7528\u7a0b\u5e8f\u6807\u9898\uff0c\u603b\u89c8\u300c\u7ec8\u7aef\u300d\u6539\u4e3a\u65b0\u5efa",
+    "name": "rApp 0.15.31 — 终端名用程序标题，总览「终端」改为新建",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T13:14:09Z",
@@ -3986,7 +4156,7 @@
   },
   {
     "tag_name": "v0.15.29",
-    "name": "rApp 0.15.29 \u2014 \u7ec8\u7aef\u91cc\u770b\u5f97\u5230 AI \u7a0b\u5e8f\u5728\u5e72\u4ec0\u4e48",
+    "name": "rApp 0.15.29 — 终端里看得到 AI 程序在干什么",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T10:02:44Z",
@@ -4011,7 +4181,7 @@
   },
   {
     "tag_name": "v0.15.28",
-    "name": "rApp 0.15.28 \u2014 Linux \u603b\u89c8\u300c\u6253\u5f00\u5e94\u7528\u300d\u4e0b\u62c9\u83dc\u5355\u5bf9\u9f50",
+    "name": "rApp 0.15.28 — Linux 总览「打开应用」下拉菜单对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T06:31:58Z",
@@ -4036,7 +4206,7 @@
   },
   {
     "tag_name": "v0.15.27",
-    "name": "rApp 0.15.27 \u2014 \u603b\u89c8\u91cc\u76f4\u63a5\u6253\u5f00\u5e94\u7528",
+    "name": "rApp 0.15.27 — 总览里直接打开应用",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T05:30:40Z",
@@ -4061,7 +4231,7 @@
   },
   {
     "tag_name": "v0.15.26",
-    "name": "rApp 0.15.26 \u2014 Linux \u5feb\u6377\u533a\u6309\u952e\u91cd\u6392\u3001\u6298\u53e0\u952e\u4e0e Omarchy \u9501\u5c4f\u8f93\u5165",
+    "name": "rApp 0.15.26 — Linux 快捷区按键重排、折叠键与 Omarchy 锁屏输入",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T05:07:08Z",
@@ -4086,7 +4256,7 @@
   },
   {
     "tag_name": "v0.15.25",
-    "name": "rApp 0.15.25 \u2014 \u5feb\u6377\u533a\u6309\u952e\u91cd\u6392\uff0c\u65e7\u7248\u4e0d\u518d\u968f\u5f00\u673a\u542f\u52a8",
+    "name": "rApp 0.15.25 — 快捷区按键重排，旧版不再随开机启动",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-25T03:50:55Z",
@@ -4111,7 +4281,7 @@
   },
   {
     "tag_name": "v0.15.24",
-    "name": "rApp 0.15.24 \u2014 Linux \u5feb\u6377\u533a\u5f00\u5173\u4e0e\u8f93\u5165\u4f53\u9a8c\u5bf9\u9f50",
+    "name": "rApp 0.15.24 — Linux 快捷区开关与输入体验对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T19:06:42Z",
@@ -4136,7 +4306,7 @@
   },
   {
     "tag_name": "v0.15.23",
-    "name": "rApp 0.15.23 \u2014 \u5feb\u6377\u533a\u5f00\u5173\u4fee\u6b63\uff1a\u5927\u5b57\u53f7\u3001\u6a2a\u5c4f\u548c\u5c0f\u5c4f",
+    "name": "rApp 0.15.23 — 快捷区开关修正：大字号、横屏和小屏",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T17:28:00Z",
@@ -4161,7 +4331,7 @@
   },
   {
     "tag_name": "v0.15.22",
-    "name": "rApp 0.15.22 \u2014 Linux \u8f93\u5165\u5757\u3001\u5feb\u6377\u533a\u4e0e\u8bed\u97f3\u7ea0\u8bcd\u5bf9\u9f50",
+    "name": "rApp 0.15.22 — Linux 输入块、快捷区与语音纠词对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T17:23:31Z",
@@ -4186,7 +4356,7 @@
   },
   {
     "tag_name": "v0.15.21",
-    "name": "rApp 0.15.21 \u2014 \u5feb\u6377\u533a\u5f00\u5173\u8fdb\u5199\u4f5c\u6846\uff0c\u8bed\u97f3\u672c\u673a\u7ea0\u8bcd",
+    "name": "rApp 0.15.21 — 快捷区开关进写作框，语音本机纠词",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T16:54:45Z",
@@ -4211,7 +4381,7 @@
   },
   {
     "tag_name": "v0.15.20",
-    "name": "rApp 0.15.20 \u2014 \u6d6e\u52a8\u8f93\u5165\u5757\uff0c\u753b\u9762\u4e0d\u518d\u63a8\u9ad8",
+    "name": "rApp 0.15.20 — 浮动输入块，画面不再推高",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T14:58:47Z",
@@ -4235,33 +4405,8 @@
     ]
   },
   {
-    "tag_name": "v0.15.18",
-    "name": "rApp 0.15.18 \u2014 Linux \u6309\u952e\u533a\u4e0e\u5e38\u7528\u8bed\u5bf9\u9f50",
-    "draft": false,
-    "prerelease": false,
-    "published_at": "2026-11-24T12:11:59Z",
-    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.18",
-    "assets": [
-      {
-        "name": "rapp-0.15.18-omarchy-x86_64-SHA256SUMS",
-        "size": 209,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64-SHA256SUMS"
-      },
-      {
-        "name": "rapp-0.15.18-omarchy-x86_64.tar.gz",
-        "size": 24974288,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64.tar.gz"
-      },
-      {
-        "name": "rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst",
-        "size": 23989820,
-        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst"
-      }
-    ]
-  },
-  {
     "tag_name": "v0.15.19",
-    "name": "rApp 0.15.19 \u2014 \u684c\u9762\u7aef\u56fe\u6807\u5355\u72ec\u8bbe\u8ba1",
+    "name": "rApp 0.15.19 — 桌面端图标单独设计",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T11:47:26Z",
@@ -4285,8 +4430,33 @@
     ]
   },
   {
+    "tag_name": "v0.15.18",
+    "name": "rApp 0.15.18 — Linux 按键区与常用语对齐",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-24T12:11:59Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.18",
+    "assets": [
+      {
+        "name": "rapp-0.15.18-omarchy-x86_64-SHA256SUMS",
+        "size": 209,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.18-omarchy-x86_64.tar.gz",
+        "size": 24974288,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-0.15.18-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst",
+        "size": 23989820,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.18/rapp-omarchy-0.15.18-1-x86_64.pkg.tar.zst"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.17",
-    "name": "rApp 0.15.17 \u2014 \u65b0\u56fe\u6807",
+    "name": "rApp 0.15.17 — 新图标",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T11:23:44Z",
@@ -4311,7 +4481,7 @@
   },
   {
     "tag_name": "v0.15.16",
-    "name": "rApp 0.15.16 \u2014 \u8bed\u97f3\u8bb0\u4f4f\u6539\u6cd5\u3001PC \u7aef\u6309\u952e\u533a\u3001\u5e94\u7528\u540d rApp",
+    "name": "rApp 0.15.16 — 语音记住改法、PC 端按键区、应用名 rApp",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T08:39:56Z",
@@ -4336,7 +4506,7 @@
   },
   {
     "tag_name": "v0.15.15",
-    "name": "rapp 0.15.15 \u2014 Linux 5 \u5206\u949f\u8bed\u97f3\u8f93\u5165\u5bf9\u9f50",
+    "name": "rapp 0.15.15 — Linux 5 分钟语音输入对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-24T02:49:35Z",
@@ -4361,7 +4531,7 @@
   },
   {
     "tag_name": "v0.15.14",
-    "name": "rapp 0.15.14 \u2014 \u8bed\u97f3\u8f93\u5165\u6700\u957f 5 \u5206\u949f",
+    "name": "rapp 0.15.14 — 语音输入最长 5 分钟",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-22T08:13:19Z",
@@ -4386,7 +4556,7 @@
   },
   {
     "tag_name": "v0.15.13",
-    "name": "rapp 0.15.13 \u2014 Linux \u534f\u8bae v15 \u4e0e\u540e\u53f0\u6682\u505c\u5bf9\u9f50",
+    "name": "rapp 0.15.13 — Linux 协议 v15 与后台暂停对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-22T07:49:56Z",
@@ -4411,7 +4581,7 @@
   },
   {
     "tag_name": "v0.15.12",
-    "name": "rapp 0.15.12 \u2014 \u770b\u4e0d\u89c1\u7684\u4f1a\u8bdd\u505c\u753b\u9762\uff08\u534f\u8bae v15\uff09",
+    "name": "rapp 0.15.12 — 看不见的会话停画面（协议 v15）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-22T04:12:09Z",
@@ -4436,7 +4606,7 @@
   },
   {
     "tag_name": "v0.15.11",
-    "name": "rapp 0.15.11 \u2014 iOS \u56fe\u6807\u94fa\u6ee1\u6574\u5757",
+    "name": "rapp 0.15.11 — iOS 图标铺满整块",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T23:49:49Z",
@@ -4461,7 +4631,7 @@
   },
   {
     "tag_name": "v0.15.10",
-    "name": "rapp 0.15.10 \u2014 iOS \u8f93\u5165\u952e\u5f00\u6536 + \u5e38\u7528\u6309\u952e\u533a",
+    "name": "rapp 0.15.10 — iOS 输入键开收 + 常用按键区",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T17:49:44Z",
@@ -4486,7 +4656,7 @@
   },
   {
     "tag_name": "v0.15.9",
-    "name": "rapp 0.15.9 \u2014 Linux \u975e\u8bed\u97f3\u539f\u751f\u80fd\u529b\u8865\u9f50",
+    "name": "rapp 0.15.9 — Linux 非语音原生能力补齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T17:41:29Z",
@@ -4511,7 +4681,7 @@
   },
   {
     "tag_name": "v0.15.8",
-    "name": "rapp 0.15.8 \u2014 \u65b0\u56fe\u6807\uff0c\u8bed\u97f3 AI \u6574\u7406\u66f4\u5feb",
+    "name": "rapp 0.15.8 — 新图标，语音 AI 整理更快",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T17:01:14Z",
@@ -4536,7 +4706,7 @@
   },
   {
     "tag_name": "v0.15.7",
-    "name": "rapp 0.15.7 \u2014 \u8bed\u97f3 AI \u6574\u7406\u8fb9\u6574\u7406\u8fb9\u6539\u5199",
+    "name": "rapp 0.15.7 — 语音 AI 整理边整理边改写",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T15:17:17Z",
@@ -4561,7 +4731,7 @@
   },
   {
     "tag_name": "v0.15.6",
-    "name": "rapp 0.15.6 \u2014 iOS \u4e0a\u4e5f\u80fd\u7528 localhost \u5171\u4eab\u7aef\u53e3",
+    "name": "rapp 0.15.6 — iOS 上也能用 localhost 共享端口",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T14:08:01Z",
@@ -4586,7 +4756,7 @@
   },
   {
     "tag_name": "v0.15.5",
-    "name": "rapp 0.15.5 \u2014 \u957f\u8bed\u97f3\u5148\u8ba9 AI \u6574\u7406",
+    "name": "rapp 0.15.5 — 长语音先让 AI 整理",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T12:06:56Z",
@@ -4611,7 +4781,7 @@
   },
   {
     "tag_name": "v0.15.4",
-    "name": "rapp 0.15.4 \u2014 Linux \u8f93\u5165\u5386\u53f2\u5bf9\u9f50\u4e0e\u7a84\u9762\u677f\u4fee\u590d",
+    "name": "rapp 0.15.4 — Linux 输入历史对齐与窄面板修复",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T08:34:55Z",
@@ -4636,7 +4806,7 @@
   },
   {
     "tag_name": "v0.15.3",
-    "name": "rapp 0.15.3 \u2014 \u8f93\u5165\u5386\u53f2\u4e00\u6761\u4e00\u884c",
+    "name": "rapp 0.15.3 — 输入历史一条一行",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T06:47:18Z",
@@ -4661,7 +4831,7 @@
   },
   {
     "tag_name": "v0.15.2",
-    "name": "rapp 0.15.2 \u2014 Linux \u529f\u80fd\u5bf9\u9f50\u4e0e\u8f93\u5165\u4fee\u590d",
+    "name": "rapp 0.15.2 — Linux 功能对齐与输入修复",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T06:23:48Z",
@@ -4686,7 +4856,7 @@
   },
   {
     "tag_name": "v0.15.1",
-    "name": "rapp 0.15.1 \u2014 \u4e66\u5199\u9762\u677f\u7684 \u2191/\u2193 \u8f93\u5165\u5386\u53f2",
+    "name": "rapp 0.15.1 — 书写面板的 ↑/↓ 输入历史",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T03:36:04Z",
@@ -4711,7 +4881,7 @@
   },
   {
     "tag_name": "v0.15.0",
-    "name": "rapp 0.15.0 \u2014 iPhone / iPad \u5185\u7f6e\u8f93\u5165\u6cd5",
+    "name": "rapp 0.15.0 — iPhone / iPad 内置输入法",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T02:53:55Z",
@@ -4736,7 +4906,7 @@
   },
   {
     "tag_name": "v0.14.16",
-    "name": "rapp 0.14.16 \u2014 \u591a\u5757\u5c4f\u5728\u7a97\u53e3\u83dc\u5355\u91cc\u9009",
+    "name": "rapp 0.14.16 — 多块屏在窗口菜单里选",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-20T00:20:27Z",
@@ -4761,7 +4931,7 @@
   },
   {
     "tag_name": "v0.14.15",
-    "name": "rapp 0.14.15 \u2014 \u83dc\u5355\u6bcf\u53f0\u4e3b\u673a\u53ea\u5217\u4e00\u6b21",
+    "name": "rapp 0.14.15 — 菜单每台主机只列一次",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-19T15:20:04Z",
@@ -4786,7 +4956,7 @@
   },
   {
     "tag_name": "v0.14.14",
-    "name": "rapp 0.14.14 \u2014 macOS Dock \u53f3\u952e\u83dc\u5355",
+    "name": "rapp 0.14.14 — macOS Dock 右键菜单",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-19T14:11:38Z",
@@ -4811,7 +4981,7 @@
   },
   {
     "tag_name": "v0.14.13",
-    "name": "v0.14.13 \u2014 Linux \u672c\u5730\u8bed\u97f3\u80fd\u529b\u5bf9\u9f50",
+    "name": "v0.14.13 — Linux 本地语音能力对齐",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T14:40:25Z",
@@ -4836,7 +5006,7 @@
   },
   {
     "tag_name": "v0.14.12",
-    "name": "rapp 0.14.12 \u2014 macOS \u6309\u4f4f\u8bf4\u8bdd",
+    "name": "rapp 0.14.12 — macOS 按住说话",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T12:12:11Z",
@@ -4876,7 +5046,7 @@
   },
   {
     "tag_name": "v0.14.11",
-    "name": "rapp 0.14.11 \u2014 \u7248\u672c\u53f7\u6807\u7b7e + \u7edf\u4e00\u63a7\u4ef6",
+    "name": "rapp 0.14.11 — 版本号标签 + 统一控件",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T10:24:51Z",
@@ -4916,7 +5086,7 @@
   },
   {
     "tag_name": "v0.14.10",
-    "name": "rapp 0.14.10 \u2014 \u6362\u7f51\u540e\u8fde\u4e0d\u4e0a\u7684\u6839\u56e0\u4fee\u590d",
+    "name": "rapp 0.14.10 — 换网后连不上的根因修复",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T09:07:00Z",
@@ -4941,7 +5111,7 @@
   },
   {
     "tag_name": "v0.14.9",
-    "name": "rapp 0.14.9 \u2014 \u91cd\u8fde\u4fee\u590d + \u7f51\u7edc\u8bca\u65ad",
+    "name": "rapp 0.14.9 — 重连修复 + 网络诊断",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T08:31:16Z",
@@ -4966,7 +5136,7 @@
   },
   {
     "tag_name": "v0.14.8",
-    "name": "0.14.8 \u2014 Linux desktop responsiveness and GUI crash fixes",
+    "name": "0.14.8 — Linux desktop responsiveness and GUI crash fixes",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T06:42:07Z",
@@ -4991,7 +5161,7 @@
   },
   {
     "tag_name": "v0.14.7",
-    "name": "rapp 0.14.7 \u2014 \u634f\u5408\u7f29\u653e\uff08\u534f\u8bae v14\uff09",
+    "name": "rapp 0.14.7 — 捏合缩放（协议 v14）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T04:04:07Z",
@@ -5016,7 +5186,7 @@
   },
   {
     "tag_name": "v0.14.6",
-    "name": "rapp 0.14.6 \u2014 Linux desktop connection fix",
+    "name": "rapp 0.14.6 — Linux desktop connection fix",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-18T03:07:09Z",
@@ -5091,7 +5261,7 @@
   },
   {
     "tag_name": "v0.14.3",
-    "name": "rapp 0.14.3 \u2014 Linux desktop update",
+    "name": "rapp 0.14.3 — Linux desktop update",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-17T16:21:43Z",
@@ -5141,7 +5311,7 @@
   },
   {
     "tag_name": "v0.14.1",
-    "name": "rapp 0.14.1 \u2014 Linux desktop host",
+    "name": "rapp 0.14.1 — Linux desktop host",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-17T15:37:45Z",
@@ -5666,7 +5836,7 @@
   },
   {
     "tag_name": "v0.10.4",
-    "name": "rapp 0.10.4\uff08macOS\uff09",
+    "name": "rapp 0.10.4（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-15T16:02:34Z",
@@ -5691,7 +5861,7 @@
   },
   {
     "tag_name": "v0.10.3",
-    "name": "rapp 0.10.3\uff08macOS\uff09",
+    "name": "rapp 0.10.3（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-15T14:22:00Z",
@@ -5741,7 +5911,7 @@
   },
   {
     "tag_name": "v0.10.1",
-    "name": "rapp 0.10.1\uff08macOS\uff09",
+    "name": "rapp 0.10.1（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-15T09:24:29Z",
@@ -5761,7 +5931,7 @@
   },
   {
     "tag_name": "v0.10.0",
-    "name": "rapp 0.10.0\uff08macOS\uff09",
+    "name": "rapp 0.10.0（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-15T07:47:04Z",
@@ -5786,7 +5956,7 @@
   },
   {
     "tag_name": "v0.9.0",
-    "name": "rapp 0.9.0\uff08macOS\uff09",
+    "name": "rapp 0.9.0（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-15T00:48:58Z",
@@ -5811,7 +5981,7 @@
   },
   {
     "tag_name": "v0.8.1",
-    "name": "rapp 0.8.1\uff08macOS\uff09",
+    "name": "rapp 0.8.1（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-14T13:41:10Z",
@@ -5836,7 +6006,7 @@
   },
   {
     "tag_name": "v0.8.0",
-    "name": "rapp 0.8.0\uff08macOS\uff09",
+    "name": "rapp 0.8.0（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-14T12:49:36Z",
@@ -5861,7 +6031,7 @@
   },
   {
     "tag_name": "v0.7.1",
-    "name": "rapp 0.7.1\uff08macOS\uff09",
+    "name": "rapp 0.7.1（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-14T08:26:35Z",
@@ -5886,7 +6056,7 @@
   },
   {
     "tag_name": "v0.7.0",
-    "name": "rapp 0.7.0\uff08macOS\uff09",
+    "name": "rapp 0.7.0（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-14T08:02:01Z",
@@ -5911,7 +6081,7 @@
   },
   {
     "tag_name": "v0.6.0",
-    "name": "rapp 0.6.0\uff08macOS\uff09",
+    "name": "rapp 0.6.0（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-14T01:01:19Z",
@@ -5936,7 +6106,7 @@
   },
   {
     "tag_name": "v0.5.5",
-    "name": "rapp 0.5.5\uff08macOS\uff09",
+    "name": "rapp 0.5.5（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-13T17:33:06Z",
@@ -5971,7 +6141,7 @@
   },
   {
     "tag_name": "v0.5.3",
-    "name": "rapp 0.5.3\uff08macOS\uff09",
+    "name": "rapp 0.5.3（macOS）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-13T12:39:40Z",
@@ -6006,7 +6176,7 @@
   },
   {
     "tag_name": "v0.5.2",
-    "name": "rapp 0.5.2\uff08macOS \u00b7 Apple \u82af\u7247 / Omarchy \u00b7 x86_64\uff09",
+    "name": "rapp 0.5.2（macOS · Apple 芯片 / Omarchy · x86_64）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-13T11:18:20Z",
@@ -6056,7 +6226,7 @@
   },
   {
     "tag_name": "v0.5.1",
-    "name": "rapp 0.5.1\uff08macOS \u00b7 Apple \u82af\u7247 / Omarchy \u00b7 x86_64\uff09",
+    "name": "rapp 0.5.1（macOS · Apple 芯片 / Omarchy · x86_64）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-13T06:06:26Z",
@@ -6096,7 +6266,7 @@
   },
   {
     "tag_name": "v0.5.0",
-    "name": "rapp 0.5.0\uff08macOS Apple \u82af\u7247 \u00b7 Omarchy/Linux\uff09",
+    "name": "rapp 0.5.0（macOS Apple 芯片 · Omarchy/Linux）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-12T16:34:45Z",
@@ -6136,7 +6306,7 @@
   },
   {
     "tag_name": "v0.4.1",
-    "name": "rapp 0.4.1\uff08macOS Apple \u82af\u7247 \u00b7 Omarchy/Linux\uff09",
+    "name": "rapp 0.4.1（macOS Apple 芯片 · Omarchy/Linux）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-12T09:55:48Z",
@@ -6176,7 +6346,7 @@
   },
   {
     "tag_name": "v0.4.0",
-    "name": "rapp 0.4.0\uff08macOS \u00b7 Omarchy/Linux\uff09",
+    "name": "rapp 0.4.0（macOS · Omarchy/Linux）",
     "draft": false,
     "prerelease": false,
     "published_at": "2026-11-12T08:00:22Z",
