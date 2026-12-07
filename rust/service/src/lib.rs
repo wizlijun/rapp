@@ -13,6 +13,7 @@ mod data;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+mod host;
 mod id_change;
 pub mod forward_log;
 mod ipc;
