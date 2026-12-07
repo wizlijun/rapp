@@ -206,14 +206,17 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
+    // One restored under its own name is the copy it was.
+    let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
     let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
+    let by = restoring.as_ref().map_or_else(crate::by::from_env, |r| r.by.clone());
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, name: Mutex::new(name), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named) },
+        meta: Meta { key, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -226,6 +229,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        ps_seq: AtomicU64::new(0),
+        shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
         tty: con.name(),
         term_program: term_program(),
@@ -307,6 +312,8 @@ async fn run_unix(
     };
     // The id the list reports for this terminal, so `rapp emit` can say which terminal it came from.
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
+    // It says who opened this terminal, not one opened from it.
+    cmd.env_remove(crate::by::ENV);
     if let Some(d) = opts.cwd.clone().or(start_dir).or_else(home_dir) {
         cmd.cwd(d);
     }
@@ -806,10 +813,11 @@ fn snapshot_with(
     } else {
         (None, None)
     };
+    let (name, base) = shared.meta.names();
     Snapshot {
         v: 1,
         key: shared.meta.key.clone(),
-        name: shared.meta.name(),
+        name,
         named: shared.meta.named.load(Ordering::Relaxed),
         shell: shell_path.to_string(),
         cwd,
@@ -821,6 +829,8 @@ fn snapshot_with(
         started,
         saved: now,
         pid: Some(shared.meta.pid),
+        by: shared.meta.by.clone(),
+        base,
     }
 }
 
@@ -889,7 +899,7 @@ fn refresh_title<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
 /// to the emulator through `feed`. Says so on `drained` when the pty is done. `fresh_fg` probes the foreground
 /// program into `shared.fg` now: a title is credited to the program in front when it arrives, and a prompt to the
 /// shell that drew it, not to the one the last once-a-second probe saw.
-fn pump_output<W: Write>(
+pub(super) fn pump_output<W: Write>(
     mut pty: impl Read,
     window: &Mutex<Window<W>>,
     shared: &Shared,
@@ -908,6 +918,9 @@ fn pump_output<W: Write>(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
+        // Held until the shell state has this chunk as well: whoever asks for the state takes `ps` first, and must not
+        // find only one of the two moved on.
+        let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
         // The probe's answer is queued before the window sees the chunk, so the window's own answers to whatever
         // the program sent after the probe come behind it. The tracker is outside `guarded`: an emulator panic
         // cannot stop it. At most MAX_REPLIES answers per chunk keeps an unread input queue bounded by the output.
@@ -920,12 +933,12 @@ fn pump_output<W: Write>(
                         let _line = shared.fill_line(&answer);
                         let _ = shared.input.send(answer);
                     }
-                    if fed.changed {
-                        shared.set_ps(tracker.as_ref().and_then(|t| t.ps().cloned()));
+                    if let Some(t) = tracker.as_ref().filter(|_| fed.changed || fed.turned) {
+                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
                     }
                 }
                 // The tracker panicked and is gone: the status stops, the output keeps flowing.
-                None if tracker.is_none() => shared.set_ps(None),
+                None if tracker.is_none() => shared.put_ps(&mut ps, None, false),
                 None => {}
             }
         }
@@ -977,11 +990,9 @@ fn pump_output<W: Write>(
                     }
                     super::ps::Event::Prompt { own } => {
                         // A shell on another machine marks its prompts too, through the `ssh` in front here. Only
-                        // where `prompt` is reported.
+                        // where `prompt` and `st` are reported.
                         #[cfg(unix)]
-                        if own {
-                            fresh_fg(shared);
-                        }
+                        fresh_fg(shared);
                         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
                         let was = st.running.clone();
                         st.prompt(own);
@@ -1000,6 +1011,7 @@ fn pump_output<W: Write>(
                 shell_scan = None;
             }
         }
+        drop(ps);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
@@ -1119,8 +1131,7 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         "rename" => {
             let reply = match head.name.as_deref().and_then(clean_name) {
                 Some(n) => {
-                    *shared.meta.name.lock().unwrap_or_else(|e| e.into_inner()) = n;
-                    shared.meta.named.store(true, Ordering::Relaxed);
+                    shared.meta.rename(n);
                     shared.touch();
                     serde_json::json!({ "ok": true })
                 }
@@ -1139,6 +1150,19 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             };
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
+        // The same for the `rapp term` commands, which must know the state.
+        "say" => {
+            let reply = match super::reply::say(&shared, &head.say.unwrap_or_default()) {
+                Ok(seq) => serde_json::json!({ "ok": true, "seq": seq }),
+                Err(e) => e,
+            };
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
+        // The screen once: no view, so nobody counts as watching and no size changes.
+        "read" => {
+            let reply = read_page(&shared, head.lines);
+            let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
+        }
         "end" => {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
@@ -1150,6 +1174,20 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
         }
     }
+}
+
+/// What a `read` answers.
+fn read_page(shared: &Shared, lines: u32) -> serde_json::Value {
+    // The state first: the screen is then as new or newer, save for the output the pump is just dealing with.
+    let st = {
+        let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+        let line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+        shared.st_told(&ps, &line)
+    };
+    let p = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).page(lines);
+    serde_json::json!({
+        "ok": true, "st": st, "cols": p.cols, "rows": p.rows, "cx": p.cx, "cy": p.cy, "text": p.text, "cut": p.cut,
+    })
 }
 
 /// The endpoint file, removed on every way out.
@@ -1419,7 +1457,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false) },
+            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),
@@ -1432,6 +1470,8 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            ps_seq: AtomicU64::new(0),
+            shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,

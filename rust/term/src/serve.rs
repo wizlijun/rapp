@@ -6,6 +6,9 @@
 //!
 //! Nothing a session shows or is sent, and no new session's command, goes to the events or to stderr.
 
+pub mod commands;
+
+use crate::by::Caller;
 use crate::config::{self, TermConfig};
 #[cfg(unix)]
 use crate::id::session_name;
@@ -68,6 +71,17 @@ const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
 #[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
+/// What a new terminal is called, who opened it, whether its window may leave the front alone, and whether one that comes
+/// after its open failed finds nothing to run.
+#[cfg(unix)]
+#[derive(Default)]
+struct NewTerm<'a> {
+    name: Option<&'a str>,
+    by: Option<&'a crate::by::By>,
+    background: bool,
+    never_late: bool,
+}
+
 /// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
 /// The same for a reply.
@@ -92,12 +106,22 @@ pub struct ServeOpts {
     pub shells_with: Option<Arc<dyn Fn() -> Vec<Shell> + Send + Sync>>,
     /// Read the boot time with this instead of the machine's own, for tests.
     pub boot_with: Option<fn() -> Option<u64>>,
+    /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
+    pub prompt_wait: Duration,
 }
 
 impl ServeOpts {
     pub fn new(config: PathBuf) -> ServeOpts {
         let pty_dir = config.parent().unwrap_or(&config).join("term");
-        ServeOpts { config, poll: Duration::from_secs(2), pty_dir, launch_with: None, shells_with: None, boot_with: None }
+        ServeOpts {
+            config,
+            poll: Duration::from_secs(2),
+            pty_dir,
+            launch_with: None,
+            shells_with: None,
+            boot_with: None,
+            prompt_wait: Duration::from_secs(20),
+        }
     }
 }
 
@@ -153,6 +177,39 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
+    // device's id, `caller` the terminal the command was run in, `term` an id or a name.
+    Told,
+    Find { term: String },
+    OpenCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        name: Option<String>,
+        cwd: String,
+        #[serde(default)]
+        argv: Vec<String>,
+    },
+    Say {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        term: String,
+        #[serde(flatten)]
+        text: commands::Text,
+    },
+    Read {
+        term: String,
+        #[serde(default)]
+        lines: u32,
+    },
+    EndOwn {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        term: String,
+    },
 }
 
 /// The session list: this machine's sessions, and what it offers.
@@ -428,6 +485,50 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Told => {
+                let v = match cfg {
+                    Ok(_) => self.told().await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Find { term } => {
+                let v = match cfg {
+                    Ok(_) => self.find(&term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::OpenCmd { here, caller, name, cwd, argv } => {
+                let v = match cfg {
+                    Ok(_) => {
+                        self.open_cmd(&here, caller.as_ref(), name.as_deref(), &cwd, &argv, closed(&mut r)).await
+                    }
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Say { here, caller, term, text } => {
+                let v = match cfg {
+                    Ok(_) => self.say(&here, caller.as_ref(), &term, &text, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Read { term, lines } => {
+                let v = match cfg {
+                    Ok(_) => self.read(&term, lines).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::EndOwn { here, caller, term } => {
+                let v = match cfg {
+                    Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
         };
         let _ = w.shutdown().await;
     }
@@ -523,7 +624,7 @@ impl Worker {
     /// The live terminals, and whether one more may be: some holder did not answer, or not with a status.
     async fn sure_statuses(&self) -> (Vec<Status>, bool) {
         let s = scan_told(&self.opts.pty_dir, &self.seen).await;
-        (s.live, s.busy || s.refused)
+        (s.live, s.silent > 0 || s.refused)
     }
 
     /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder gave no
@@ -628,7 +729,7 @@ impl Worker {
             }
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN.into()),
             Err(local::Probe::Refused(e)) if e == INVALID_NAME => Err(INVALID_NAME.into()),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(_) => Err(NO_TEXT_TERMINAL.into()),
         }
     }
@@ -662,7 +763,7 @@ impl Worker {
             Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_REPLY.into()),
             Err(local::Probe::Refused(e)) => Err(e),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(local::Probe::Gone) => Err(NO_TEXT_TERMINAL.into()),
         }
     }
@@ -677,17 +778,21 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN_END.into());
         }
-        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
-        let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
-        match local::end(&path, &token).await {
-            Ok(()) => {
-                self.rescan.send_modify(|g| *g += 1);
-                Ok(())
-            }
+        match self.end_run(&st).await {
+            Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_END.into()),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(_) => Err(NO_TEXT_TERMINAL.into()),
         }
+    }
+
+    /// Ask the run `st` is of to end.
+    async fn end_run(&self, st: &Status) -> Result<(), local::Probe> {
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| local::Probe::Gone)?;
+        let token = local::token(&self.opts.pty_dir).map_err(|_| local::Probe::Unsent)?;
+        local::end(&path, &token).await?;
+        self.rescan.send_modify(|g| *g += 1);
+        Ok(())
     }
 
     /// Whether the ended-tab sweep runs here: on macOS, and never with a test launcher.
@@ -798,7 +903,8 @@ impl Worker {
         if busy {
             return Err(TERM_BUSY.into());
         }
-        let st = self.start_named(&app, &shell, Some(cwd), None, None, Some(name)).await?;
+        let new = NewTerm { name: Some(name), ..NewTerm::default() };
+        let st = self.start_named(&app, &shell, Some(cwd), None, None, new).await?;
         // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
         if st.name != name {
             return Err(NAME_TAKEN.into());
@@ -909,7 +1015,7 @@ impl Worker {
         restore: Option<&str>,
         tty: Option<&str>,
     ) -> Result<Status, String> {
-        self.start_named(app, shell, cwd, restore, tty, None).await
+        self.start_named(app, shell, cwd, restore, tty, NewTerm::default()).await
     }
 
     /// [`Worker::start`], with the terminal called `name`.
@@ -921,7 +1027,7 @@ impl Worker {
         cwd: Option<&std::path::Path>,
         restore: Option<&str>,
         tty: Option<&str>,
-        name: Option<&str>,
+        new: NewTerm<'_>,
     ) -> Result<Status, String> {
         const FAILED: &str = "could not open the terminal window";
         let dir = &self.opts.pty_dir;
@@ -930,13 +1036,14 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, name);
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
-        let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
+        let how = if new.background { launch::How::Background } else { launch::How::Front };
+        let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
-        // held up by a system dialog: answered, the window starts after all.
-        if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
+        // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
+        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
             || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
             let _ = std::fs::remove_file(&file);
         }
@@ -1025,6 +1132,7 @@ impl Worker {
     }
 
     #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
     async fn wait_for(
         &self,
         file: &std::path::Path,
@@ -1033,6 +1141,7 @@ impl Worker {
         dir: &std::path::Path,
         token: &str,
         source_tty: Option<&str>,
+        how: launch::How,
     ) -> Result<Status, String> {
         let (app, file, with) = (app.to_string(), file.to_path_buf(), self.opts.launch_with.clone());
         let tty = source_tty.map(str::to_string);
@@ -1053,7 +1162,7 @@ impl Worker {
         }
         let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
-            move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours)
+            move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours, how)
         });
         let started = loop {
             tokio::select! {
@@ -1073,6 +1182,7 @@ impl Worker {
             Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
+            Ok(Err(e)) if e.to_string() == launch::TERMINAL_DENIED => return Err(launch::TERMINAL_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
         let end = tokio::time::Instant::now() + OPEN_WAIT;
@@ -1130,7 +1240,7 @@ impl Worker {
         let stream = match local::token(&self.opts.pty_dir) {
             Ok(t) => local::connect(&path, "view", &t)
                 .await
-                .map_err(|e| if local::gone(&e) { NO_TEXT_TERMINAL } else { TERM_BUSY }),
+                .map_err(|e| if local::unreached(&path, &e) == local::Probe::Gone { NO_TEXT_TERMINAL } else { TERM_BUSY }),
             Err(_) => Err(TERM_BUSY),
         };
         let stream = match stream {
@@ -1228,14 +1338,14 @@ impl Drop for Ended<'_> {
 /// pids whose socket file is still there.
 async fn scan_pty(dir: &std::path::Path, seen: &Seen) -> (Vec<Status>, bool) {
     let s = scan_told(dir, seen).await;
-    (s.live, s.busy)
+    (s.live, s.silent > 0)
 }
 
 /// [`scan_pty`], and whether a holder answered with no status.
 async fn scan_told(dir: &std::path::Path, seen: &Seen) -> local::Scan {
     let got = match local::token(dir) {
         Ok(t) => local::scan_told(dir, &t).await,
-        Err(_) => local::Scan { busy: !local::endpoints(dir).is_empty(), ..Default::default() },
+        Err(_) => local::Scan { silent: local::endpoints(dir).len(), ..Default::default() },
     };
     let mut seen = lock(seen);
     seen.retain(|_, pid| local::endpoint_path(dir, *pid).is_ok_and(|p| p.exists()));
@@ -1336,6 +1446,8 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             fg: s.fg.clone(),
             shell: s.shell,
             reply: s.reply,
+            by: s.by().cloned(),
+            st: s.st(),
         })
         .collect()
 }
@@ -1606,7 +1718,29 @@ mod tests {
             reply: false,
             #[cfg(unix)]
             prompt: None,
+            #[cfg(unix)]
+            by: None,
+            #[cfg(unix)]
+            st: None,
+            #[cfg(unix)]
+            say: false,
+            #[cfg(unix)]
+            base: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rows_carry_by_and_st() {
+        let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
+        let st = crate::pty::st::St { state: "done".into(), seq: 3 };
+        let opened = Status { by: Some(by.clone()), st: Some(st.clone()), ..status_with(None) };
+        let rows = status_rows(&Mutex::new(Unread::default()), &[opened, status_with(None)], 1100);
+        assert_eq!((rows[0].by.as_ref(), rows[0].st.as_ref()), (Some(&by), Some(&st)));
+        let j = serde_json::to_value(&rows).unwrap();
+        assert_eq!(j[0]["by"], json!({ "dev": "d1", "term": "term:pty:ab", "name": "boss" }));
+        assert_eq!(j[0]["st"], json!({ "state": "done", "seq": 3 }));
+        assert!(j[1].get("by").is_none() && j[1].get("st").is_none(), "{j}");
     }
 
     #[test]
@@ -1717,6 +1851,8 @@ mod tests {
             fg: None,
             shell: None,
             reply: false,
+            by: None,
+            st: None,
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };

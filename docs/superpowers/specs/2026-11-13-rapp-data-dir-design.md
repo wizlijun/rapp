@@ -36,6 +36,7 @@
     device.json          {"id","name","os","version"}：给别的设备和 agent 看这台是什么。没有口令和地址
     gui.json             这台的界面偏好（原 gui.json）
     inputs/<日期>.jsonl  写作面板发出去的话，一天一个文件、只在末尾加行（进 git；格式见《输入记录》§4、§5.1）
+    term-log/<日期>.jsonl  `rapp term` 开、收、答复终端的留痕，只在本机，不同步（《终端命令》`2026-12-07-rapp-term-commands-design.md` §5.4）
   agent/               agent 上下文（进 git）。rapp 只建目录和 agent/README.md（指向配置规范），里面的内容归用户和 agent
   clipboard/           钉住的文字条目，一条一个 <时间>-<短标题>.md（进 git）
   files/               二进制，不进 git

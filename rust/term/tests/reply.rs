@@ -177,6 +177,62 @@ async fn reply_too_long_unknown_key_and_empty() {
     assert_eq!(reply(d.path(), s.pid, json!({"text": ""})).await, Err(Probe::Refused("empty".into())));
 }
 
+// ---- `read` and `say`: what the `rapp term` commands use ----
+
+async fn say(dir: &std::path::Path, pid: u32, s: serde_json::Value) -> Result<serde_json::Value, Probe> {
+    local::say(&socket_of(dir, pid), &local::token(dir).unwrap(), &s).await
+}
+
+#[tokio::test]
+async fn a_read_is_no_viewer_and_resizes_nothing() {
+    let d = short_dir();
+    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", "for i in $(seq 60); do echo L$i; done; printf '> \\033[2mghost\\033[22m\\033[3G'; exec cat"]);
+    w.wait_output("ghost\x1b[22m\x1b[3G");
+    let before = wait_status(d.path(), "t").await;
+    let (sock, tok) = (socket_of(d.path(), before.pid), local::token(d.path()).unwrap());
+    let end = Instant::now() + WAIT;
+    // The window has the output a moment before the emulator.
+    let p = loop {
+        let p = local::read(&sock, &tok, 0).await.unwrap();
+        if p["cut"] == "ghost" {
+            break p;
+        }
+        assert!(Instant::now() < end, "{p}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!((&p["ok"], &p["st"], &p["cx"]), (&json!(true), &json!(null), &json!(2)));
+    assert_eq!((&p["cols"], &p["rows"], &p["cy"]), (&json!(before.cols), &json!(before.rows), &json!(before.rows - 1)));
+    let rows = |p: &serde_json::Value| p["text"].as_str().unwrap().lines().map(String::from).collect::<Vec<_>>();
+    let screen = rows(&p);
+    assert_eq!((screen.len(), screen.last().unwrap().as_str()), (usize::from(before.rows), ">"));
+    let more = rows(&local::read(&sock, &tok, 2).await.unwrap());
+    assert_eq!((more.len(), &more[2..]), (screen.len() + 2, &screen[..]));
+    let after = wait_status(d.path(), "t").await;
+    assert_eq!((before.viewers, after.viewers), (0, 0));
+    assert_eq!((after.cols, after.rows), (before.cols, before.rows));
+    assert!(!w.output().contains("\x1b[8;"), "{:?}", w.output());
+}
+
+#[tokio::test]
+async fn say_answers_a_question_only_when_told_to() {
+    let d = short_dir();
+    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+    wait_ps(d.path(), "blocked").await;
+    let pid = w.pid();
+    let seq = wait_status(d.path(), "t").await.st().unwrap().seq;
+    let refused = |e: &str| Err(Probe::Refused(e.into()));
+    assert_eq!(say(d.path(), pid, json!({"seq": seq, "text": "n", "enter": true})).await, refused("asking"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!w.output().contains("got["), "{:?}", w.output());
+    let answer = json!({"seq": seq, "answer": true, "text": "y", "enter": true});
+    assert_eq!(say(d.path(), pid, answer.clone()).await, Ok(json!({"ok": true, "seq": seq})));
+    w.wait_output("got[y]");
+    wait_ps(d.path(), "working").await;
+    assert_eq!(say(d.path(), pid, answer).await, refused("changed"));
+    let p = local::read(&socket_of(d.path(), pid), &local::token(d.path()).unwrap(), 0).await.unwrap();
+    assert_eq!(p["st"], json!({"state": "working", "seq": seq + 1}));
+}
+
 /// An old holder answers any op it does not know with `unsupported`; the status of such a run has no reply bit.
 #[tokio::test]
 async fn old_holder_says_old_run() {

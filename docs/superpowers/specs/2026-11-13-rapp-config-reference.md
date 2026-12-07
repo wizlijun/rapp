@@ -29,7 +29,7 @@
      $ROOT/
        README.md
        shared/            所有设备共用：apps.json  workspace.json  state_rules/*.json（“我的”状态规则包）
-       devices/<id>/      每台设备一份，只由这台设备写：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）  res-log/<日期>.jsonl（会话资源的留痕，只在本机；路径进这里、不进运行日志）
+       devices/<id>/      每台设备一份，只由这台设备写：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）  term-log/<日期>.jsonl（`rapp term` 的留痕，不同步，§3）  res-log/<日期>.jsonl（会话资源的留痕，只在本机；路径进这里、不进运行日志）
        agent/             用户和 agent 的内容，rapp 不动，也不同步
        clipboard/         钉住的文字条目，一条一个 .md
        files/             二进制，rapp 不同步：transfers/（收发的文件）  clipboard/（钉住的图片和文件）  from/<设备id>/（`rapp res get` 取来的，按对方的路径放；别的设备 `rapp res put` 送来的在 <发送方编号>/<年月日>/；没取完的是 .rapp-part；rapp 不清理）
@@ -268,6 +268,7 @@ agent 规则：可以改，但要先关 GUI（GUI 退出时不回写这个文件
 | `$ROOT/local/ipc.token` | A、B | GUI 连本机 service 用的 token，每次启动重新生成（`rust/service/src/lib.rs:105`） | **机密** |
 | `$ROOT/local/ports.json` | A（macOS） | `{"port": UDP 端口, "ipc_port": 本机接口端口}`：服务这次实际绑上的两个端口，0600，先写临时文件再改名（`rust/service/src/ports.rs`，多账户设计 §3.2）。默认端口被占时两个成对往后挪（第 k 组是 `port+2k`、`ipc_port+2k`，k = 0…15），下次启动先试这里记的那组。GUI、`rapp-cli`、`measure-forward` 先读它的 `ipc_port` 找本机接口；旧的或别的账户的端口连不上、口令不对，都按服务没在运行处理。登录前实例只读不写。Windows、Linux 不写 | |
 | `$ROOT/local/term/` | A | 文本终端（`rapp-term run`）的本机状态，目录 0700（`rust/term/src/pty/local.rs` `ensure_dirs`）。`pty/<pid>.sock`：每个在跑的 `run` 一个 unix socket，`run` 退出时删，`serve` 扫到连不上的旧 socket 也会删；`pty/.lock`：`run` 挑名字时的文件锁；`launch/<ticket>.command`：`serve` 为“新开文本终端”写的临时脚本（0700），等到 `run` 出现就删，10 秒没等到就先留着，下次 `open` 时删掉超过 5 分钟的（`rust/term/src/serve.rs` `sweep_launch`）；`pty.token`：本机 socket 的固定 token，0600，第一次用到时生成，之后不换（`run` 要活过服务重启）；文件是空的或不足 32 个字符、又已经超过 1 秒没改过，算是写到一半崩了留下的，重新生成。只防同机的其他用户 | token 是**机密** |
+| `$ROOT/devices/<id>/term-log/<日期>.jsonl` | A | `rapp term` 的 `open`、`end`、`send --answer` 各留一行（`rust/service/src/term_cmd.rs`，《终端命令》§5.4）：`{"ts":毫秒,"op":"open\|end\|answer","caller":{"dev","term"}或 null,"term":"term:pty:…"或 null,"result":"ok\|错误代号\|failed"}`。日期是本地日期，只在末尾加行；目录 0700，文件 0600。没有送的文字、启动命令、目录和屏幕内容。只在本机，不同步；rapp 不读它，也不清理，可以删 | |
 | `$ROOT/local/maps.json` | B（访问方） | 别的设备分享的端口在本机用哪个本机端口：`[{"id","port","local"}]`，`localhost:<local>` 就是设备 `id` 的 `port`（`rust/service/src/maps.rs`，《用本机端口访问》§3）。服务启动时读、照着监听；面板读分享表或 `rapp hosts` 时增删，整份写回（0600）。读不懂时当作空的（`service.log` 记 `maps_unreadable`），下次写时盖掉，后果只是地址重新分配。删掉这个文件也只是这样 | |
 | `$ROOT/local/res-lists.json` | A | 会话资源的交出清单：`{"lists":{"<会话编号>":[{path,how,by,at,seen,ok}]}}`（`rust/service/src/res/grants.rs`，《会话资源》§4.1）。服务启动时读，清单每变一次整份写回（0600，先写临时文件再改名），所以更新、重启服务后清单还在。只有编号是随机的会话（rApp 自己的终端，`term:pty:` 加 16 位十六进制）在里面；tmux 之类的编号会重用，它们的清单只在内存里。会话结束，它的那一份从文件里去掉。读不懂时当作没有清单（`service.log` 记 `res_lists_unreadable`，不带路径），下次写时盖掉；写不进去记 `res_lists_failed`。删掉它，后果只是程序要重新 `rapp res add` | 有文件路径，没有内容 |
 | `$ROOT/local/shares.json.bad` | A | `shares.json` 读不懂时，第一次写分享表前把它原样改名到这里，盖掉以前的（`rust/service/src/shares.rs:161-166`）。rapp 不读它；要找回原来的内容，从这里抄回 `shares.json`（§2.11） | |

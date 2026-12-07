@@ -4,6 +4,8 @@
 #[cfg(unix)]
 pub mod live_term;
 pub mod sharing;
+#[cfg(target_os = "macos")]
+pub mod window;
 
 use quinn::{Connection, Endpoint};
 use rapp_conn::{quic_facts, read_welcome, send_hello_with, Me, Pipe, Role};

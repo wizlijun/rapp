@@ -207,6 +207,21 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         watching_terms = true;
                         continue;
                     }
+                    // The `rapp term` commands; `term_open` is the app's.
+                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" => {
+                        let mut gone = false;
+                        let left = async {
+                            left(lines.get_mut()).await;
+                            gone = true;
+                        };
+                        let reply = crate::term_cmd::handle(state, &cmd, left).await;
+                        if gone {
+                            // Closed altogether, most likely.
+                            let _ = write_json(&mut w, &reply).await;
+                            return Ok(());
+                        }
+                        reply
+                    }
                     "term_open" => {
                         let mut req = json!({"op": "open", "app": cmd["app"].as_str().unwrap_or("")});
                         for k in ["shell", "from"] {
@@ -276,6 +291,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
     let tick = rapp_net::quic::TRAFFIC_TICK;
     let _ = rapp_net::quic::splice_watched(&mut near, &mut far, &meter, tick, || state.activity.touch()).await;
     Ok(())
+}
+
+/// Completes when the client closes its end. Never once it has sent something more, which stays in the buffer.
+async fn left<R: AsyncRead + Unpin>(r: &mut BufReader<R>) {
+    if r.fill_buf().await.is_ok_and(|b| !b.is_empty()) {
+        std::future::pending::<()>().await;
+    }
 }
 
 fn handle(state: &State, cmd: &Value) -> Value {
@@ -453,13 +475,13 @@ async fn hosts(state: &Arc<State>) -> Value {
 /// `load_all`: this device first, then each one in `hosts.json`, all asked at the same time. `devices` keeps
 /// only those whose id or name is one of them, in any case. A row has `load` (the reply without `ok`) or `error`.
 /// Which device `name` means (its ID or name, any case): this one, another known one (`(id, name)`), or none.
-enum Device {
+pub(crate) enum Device {
     Local,
     Remote(String, String),
     Unknown,
 }
 
-fn device_of(state: &State, name: &str) -> Device {
+pub(crate) fn device_of(state: &State, name: &str) -> Device {
     let name = name.to_lowercase();
     {
         let cfg = state.cfg.lock().unwrap();
