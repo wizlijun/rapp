@@ -1,5 +1,7 @@
-//! Local IPC (spec §3): TCP on 127.0.0.1, first line `{"token":…}` (from `ipc.token`),
-//! then JSON-line commands. No reply to a good token line; a bad one gets an error and EOF.
+//! Local IPC (spec §3): TCP on 127.0.0.1 and, on Unix, the socket `<home>/ipc.sock` (mode 0600, for
+//! programs that a sandbox lets reach a path but not a port). Both speak the same protocol: first line
+//! `{"token":…}` (from `ipc.token`), then JSON-line commands. No reply to a good token line; a bad one
+//! gets an error and EOF.
 
 use crate::state::State;
 use crate::update;
@@ -11,8 +13,8 @@ use rapp_net::log::{read_recent, Lvl};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio::net::TcpListener;
 
 /// How long `hosts` waits for each device's list of shares: the LAN addresses in `hosts.json`
 /// and the ones the relay knows cost one `DIRECT_WAIT` each list, and the relayed request follows.
@@ -32,17 +34,53 @@ impl Drop for Windows<'_> {
 
 pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
     while let Ok((tcp, _)) = listener.accept().await {
-        let (state, token) = (state.clone(), token.clone());
-        tokio::spawn(async move {
-            if let Err(e) = conn(&state, tcp, &token).await {
-                state.log.msg(Lvl::Warn, format!("ipc: {e:#}"));
-            }
-        });
+        spawn_conn(&state, tcp, &token);
     }
 }
 
-async fn conn(state: &Arc<State>, tcp: TcpStream, token: &str) -> Result<()> {
-    let (r, mut w) = tcp.into_split();
+fn spawn_conn(state: &Arc<State>, stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static, token: &str) {
+    let (state, token) = (state.clone(), token.to_string());
+    tokio::spawn(async move {
+        if let Err(e) = conn(&state, stream, &token).await {
+            state.log.msg(Lvl::Warn, format!("ipc: {e:#}"));
+        }
+    });
+}
+
+/// The socket entrance: the same connections as the TCP one. A failed accept (out of file
+/// descriptors, say) is logged and tried again after a pause, never a busy loop and never the end of the entrance.
+#[cfg(unix)]
+pub async fn serve_sock(state: Arc<State>, listener: tokio::net::UnixListener, token: String) {
+    loop {
+        match listener.accept().await {
+            Ok((sock, _)) => spawn_conn(&state, sock, &token),
+            Err(e) => {
+                state.log.event(Lvl::Warn, "ipc_sock_accept_failed", json!({"err": e.to_string()}));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+/// Binds the socket at `path`, mode 0600. An old socket there (a service that was killed) is
+/// replaced; anything else there is an error, and is left alone.
+#[cfg(unix)]
+pub fn bind_sock(path: &std::path::Path) -> Result<tokio::net::UnixListener> {
+    use anyhow::Context;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_socket() => std::fs::remove_file(path).with_context(|| format!("remove old {}", path.display()))?,
+        Ok(_) => anyhow::bail!("{} exists and is not a socket", path.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("look at {}", path.display())),
+    }
+    let listener = tokio::net::UnixListener::bind(path).with_context(|| format!("bind {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).with_context(|| format!("chmod {}", path.display()))?;
+    Ok(listener)
+}
+
+async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<State>, stream: S, token: &str) -> Result<()> {
+    let (r, mut w) = tokio::io::split(stream);
     // `Lines::next_line` is cancel-safe, so it can sit in `select!` with the change feed.
     let mut lines = BufReader::new(r).lines();
     let first: Value = serde_json::from_str(&lines.next_line().await?.unwrap_or_default()).unwrap_or_default();
@@ -633,6 +671,19 @@ fn emit_reply(outbox: &crate::outbox::Outbox, cmd: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::outbox::Outbox;
+
+    /// A path longer than `sun_path` (104 bytes on macOS, 108 on Linux) is an error: no panic, nothing made.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_sock_refuses_a_path_that_is_too_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("d".repeat(120));
+        std::fs::create_dir(&long).unwrap();
+        let path = long.join("ipc.sock");
+        assert!(path.as_os_str().len() > 108);
+        assert!(bind_sock(&path).is_err());
+        assert_eq!(std::fs::read_dir(&long).unwrap().count(), 0);
+    }
 
     #[test]
     fn emit_rejects_bad_level() {
