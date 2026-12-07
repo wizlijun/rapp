@@ -1,8 +1,10 @@
-// Add-device form: ID@IP plus password, with the error inline.
+// Add-device form: a pasted connect string, or ID@IP plus password, with the error inline.
 import 'dart:io' show InternetAddress;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard;
 
+import '../connect_text.dart';
 import '../hub_client.dart';
 import 'controls.dart';
 import 'lifecycle.dart' show connectionFailureHint;
@@ -34,6 +36,9 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
   String? _error;
   bool _busy = false;
 
+  /// The device a connect string is being used for; null otherwise.
+  String? _connecting;
+
   @override
   void dispose() {
     _id.dispose();
@@ -57,6 +62,12 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
   Future<void> _add() async {
     final id = _id.text.trim();
     if (id.isEmpty || _busy || !widget.enabled) return;
+    // Pasted while the form could not take it (`_idChanged`): never sent as an ID, which an error would quote.
+    final text = connectText(id);
+    if (text != null) {
+      _id.clear();
+      return _connect(text);
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -73,15 +84,82 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _paste() async {
+    String? clip;
+    try {
+      clip = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } catch (_) {
+      // Refused by the system (iOS asks the user): as if there were nothing.
+    }
+    if (!mounted) return;
+    final text = connectText(clip);
+    if (text == null) {
+      setState(() => _error = '剪贴板里没有连接串');
+      return;
+    }
+    await _connect(text);
+  }
+
+  /// A connect string pasted into the ID field works like the button, and does not stay on screen.
+  void _idChanged(String value) {
+    final text = connectText(value);
+    if (text == null || text.length == connectPrefix.length || _busy || !widget.enabled) return;
+    _id.clear();
+    _connect(text);
+  }
+
+  Future<void> _connect(String text) async {
+    if (_busy || !widget.enabled) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    var name = '';
+    try {
+      final named = await widget.hub.readConnect(text);
+      name = named.name.isEmpty ? named.id : named.name;
+      if (!mounted) return;
+      setState(() => _connecting = name);
+      final host = await widget.hub.addConnect(text);
+      if (!mounted) return;
+      _id.clear();
+      _pw.clear();
+      widget.onAdded(host.id);
+    } catch (e) {
+      _error = connectError('$e', name) ?? connectionFailureHint('$e');
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _connecting = null;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: RappButton.secondary(
+            key: const Key('paste-connect'),
+            label: '粘贴连接串',
+            onPressed: (_busy || !widget.enabled) ? null : _paste,
+          ),
+        ),
+        if (_connecting != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('正在连接 $_connecting…', style: TextStyle(color: t.muted)),
+          ),
+        const SizedBox(height: 8),
         TextField(
           key: const Key('add-id'),
           controller: _id,
+          onChanged: _idChanged,
           decoration: InputDecoration(labelText: widget.relaySet ? '对方的 ID' : '对方的 ID@IP'),
         ),
         const SizedBox(height: 8),

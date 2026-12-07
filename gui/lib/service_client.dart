@@ -930,6 +930,16 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     return true;
   }
 
+  /// This computer's connect string (IPC `connect`); null when the service is too old to know the command.
+  Future<String?> connectString() async {
+    try {
+      return '${(await _need().request({'cmd': 'connect'}))['text'] ?? ''}';
+    } on ServiceException catch (e) {
+      if (e.message == 'unknown cmd') return null;
+      rethrow;
+    }
+  }
+
   Future<void> checkPermissions({bool prompt = false}) async {
     await _need().permissions(prompt: prompt);
     await refresh();

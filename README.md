@@ -46,6 +46,7 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 ### One Mac, several people at once
 
 - Give each person a macOS account; each signs in, opens rApp and enters their own relay and key
+- To hand an account to someone, click 「复制连接串」 (copy connect string) on its 「本机」 page and send it to them; they paste it under 「添加设备」 (add device) and are connected (the first time, on the same LAN). The string is as good as the password: send it to that person only
 - Each account is a device of its own: its own apps, terminals and ports, unseen by the others
 - No need to log out when switching users: text terminals and port sharing keep working in the background
 - An account switched to the background can still be worked remotely, each account on its own; its rApp device password is enough (its login password is not asked), so give each account its own device password

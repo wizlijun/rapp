@@ -378,6 +378,15 @@ impl Service {
         };
         let ipc_token = rapp_net::crypto::random_hex(16);
         rapp_net::config::write_private(&opts.home.join("ipc.token"), ipc_token.as_bytes())?;
+        // The socket entrance for programs in a sandbox. Failing to bind never keeps the service from starting.
+        #[cfg(unix)]
+        let ipc_sock = match ipc::bind_sock(&opts.home.join("ipc.sock")) {
+            Ok(l) => Some(l),
+            Err(e) => {
+                log.event(Lvl::Warn, "ipc_sock_failed", json!({"err": format!("{e:#}")}));
+                None
+            }
+        };
 
         // macOS: a new data root whose ports moved (another account's rApp runs on this Mac) is
         // named `<host>-<account>` (multi-account design §6.1). A name it had is kept.
@@ -481,11 +490,11 @@ impl Service {
         update::on_start(&state).await;
         // Not in `tasks`: `stop` lets it close the child's stdin instead of aborting it; it ends by itself then.
         drop(no_lock::spawn(state.clone()));
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut tasks = vec![
             tokio::spawn(numbers::on_start(state.clone())),
             tokio::spawn(peer::accept_loop(state.clone(), endpoint)),
-            tokio::spawn(ipc::serve(state.clone(), listener, ipc_token)),
+            tokio::spawn(ipc::serve(state.clone(), listener, ipc_token.clone())),
             update::spawn(state.clone()),
             autolock::spawn(state.clone(), opts.lock_grace),
             relay_link::spawn(state.clone(), opts.advertise_lan),
@@ -495,6 +504,10 @@ impl Service {
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
         ];
+        #[cfg(unix)]
+        if let Some(sock) = ipc_sock {
+            tasks.push(tokio::spawn(ipc::serve_sock(state.clone(), sock, ipc_token.clone())));
+        }
         if let (Some(root), Some(id)) = (&opts.data_root, id.as_deref()) {
             let name = state.own_name.name.get();
             if let Err(e) = data::write_device_json(root, id, &name) {

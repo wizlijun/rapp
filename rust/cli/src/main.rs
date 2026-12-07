@@ -22,8 +22,7 @@ mod update;
 
 use args::Cmd;
 use serde_json::{json, Value};
-use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::AsyncWriteExt;
 
 const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
 
@@ -34,7 +33,7 @@ fn fail(line: &str) -> ! {
 
 /// Sends `cmd` and reads its one reply line; the reader is returned for `pipe`, whose stream
 /// follows the reply. The service not answering exits 3.
-async fn call(cmd: Value) -> (Value, BufReader<OwnedReadHalf>, OwnedWriteHalf) {
+async fn call(cmd: Value) -> (Value, ipc::Reader, ipc::Writer) {
     match ipc::open(cmd).await {
         Ok(r) => r,
         Err(ipc::Gone) => {
@@ -140,6 +139,18 @@ async fn main() {
                 fail(&format!("没有成功：{}", error_of(&r)));
             }
             print!("{}", say::hosts(&r));
+        }
+        Cmd::Connect => {
+            let (r, ..) = call(json!({"cmd":"connect"})).await;
+            match r["text"].as_str() {
+                // The string alone on stdout, so it can be piped; the warning goes beside it.
+                Some(text) => {
+                    println!("{text}");
+                    eprintln!("它等同于密码，只发给本人");
+                }
+                None if error_of(&r) == "unknown cmd" => fail("先升级本机的 rApp 服务"),
+                None => fail(&format!("没有成功：{}", error_of(&r))),
+            }
         }
         Cmd::Center { on } => {
             let mut c = json!({"cmd":"state"});

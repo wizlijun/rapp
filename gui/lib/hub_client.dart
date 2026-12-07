@@ -466,6 +466,20 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return HubHost('${m['id'] ?? id}', '${m['name'] ?? ''}');
   }
 
+  /// The device a connect string names; nothing is dialed. Throws `no connect string`, `connect string incomplete` or
+  /// `connect string too new`.
+  Future<HubHost> readConnect(String text) async {
+    final m = await _request({'cmd': 'read_connect', 'text': text}, 'connect_read');
+    return HubHost('${m['id'] ?? ''}', '${m['name'] ?? ''}');
+  }
+
+  /// Adds the device a connect string names. Throws `connect unreachable`, `connect saved before`, or
+  /// words ending in `bad password`.
+  Future<HubHost> addConnect(String text) async {
+    final m = await _request({'cmd': 'add_connect', 'text': text}, 'host_added');
+    return HubHost('${m['id'] ?? ''}', '${m['name'] ?? ''}');
+  }
+
   /// Logs this device in to the saved host [id] with the host's own password (device-password spec §5.5).
   /// The hub sends no fresh presence on success: re-read the host after it. A refusal throws its words
   /// (`bad password`, ...).
