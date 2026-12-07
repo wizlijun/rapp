@@ -170,6 +170,10 @@ fn capabilities_base(graphical: bool, terminal: bool, perms: &Value, prelogin: b
     if reply_capable(caps["terminal"] == true) {
         caps["reply"] = json!(true);
     }
+    // Sessions' handed-over files (res_list/res_get/res_put) go with terminals.
+    if terminal {
+        caps["res"] = json!(true);
+    }
     // Additional fields are advertised only by the new Linux desktop worker;
     // older/native workers retain their existing capability contract.
     #[allow(clippy::if_same_then_else)]
@@ -795,6 +799,15 @@ mod os_tests {
         let e = installed_apps(&json!({"ok": false, "error": "not supported"})).unwrap_err();
         assert_eq!(e.to_string(), "not supported");
         assert!(installed_apps(&json!({"what": 1})).is_err());
+    }
+
+    #[test]
+    fn res_capability_follows_terminal() {
+        use super::capabilities_from;
+        use serde_json::json;
+        assert_eq!(capabilities_from(true, true, &json!({}), false)["res"], true);
+        assert!(capabilities_from(true, false, &json!({}), false).get("res").is_none());
+        assert!(capabilities_from(true, true, &json!({}), true).get("res").is_none());
     }
 
     #[test]

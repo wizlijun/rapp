@@ -48,6 +48,13 @@ pub async fn request(state: &State, name: &str, op: &Op) -> Result<Value, PipeEr
     Ok(reply)
 }
 
+/// `request`, with the stream behind the reply: what follows it is read there, or written. Through the relay it yields to
+/// the sessions on this device, as what others fetch from here does.
+pub async fn stream(state: &State, name: &str, op: &Op) -> Result<(Pipe, Value), PipeErr> {
+    let (pipe, reply, path, _) = ask(state, name, op).await?;
+    Ok((if path == "relay" { state.pacer.wrap(pipe) } else { pipe }, reply))
+}
+
 /// The load of the device `name` means: its `load` reply (`top` passed on). A device that does not know the
 /// request is `Old`; any other refusal (`no data`, …) is `Refused`.
 pub async fn load_of(state: &State, name: &str, top: bool) -> Result<Value, PipeErr> {

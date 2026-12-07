@@ -11,9 +11,10 @@ use rapp_net::crypto::ct_eq;
 use rapp_net::line::{err, ok, write_json};
 use rapp_net::log::{read_recent, Lvl};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::net::TcpListener;
 
 /// How long `hosts` waits for each device's list of shares: the LAN addresses in `hosts.json`
@@ -30,6 +31,32 @@ impl Drop for Windows<'_> {
     fn drop(&mut self) {
         self.0.activity.drop_conn(self.1);
     }
+}
+
+/// The program that sent a command, for work that is to end when that program does.
+pub(crate) struct Asker(tokio::sync::watch::Receiver<bool>);
+
+impl Asker {
+    /// Once it has closed its connection; never, while it is there.
+    pub async fn gone(&self) {
+        if self.0.clone().wait_for(|gone| *gone).await.is_err() {
+            std::future::pending().await
+        }
+    }
+}
+
+/// `work` to its end, which it finds itself: it is told when the program at the other end of `near` goes away, not cut
+/// off. What that program sends meanwhile stays unread, and from then on it is not looked whether it is still there.
+pub(crate) async fn attended<T, F: Future<Output = T>>(near: &mut (impl AsyncBufRead + Unpin), work: impl FnOnce(Asker) -> F) -> T {
+    let (tell, asker) = tokio::sync::watch::channel(false);
+    let mut work = std::pin::pin!(work(Asker(asker)));
+    tokio::select! {
+        r = &mut work => return r,
+        more = near.fill_buf() => {
+            let _ = tell.send(!more.is_ok_and(|b| !b.is_empty()));
+        }
+    }
+    work.await
 }
 
 pub async fn serve(state: Arc<State>, listener: TcpListener, token: String) {
@@ -218,6 +245,10 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         crate::term::local(state, &json!({"op": "restore", "keys": keys}), wait).await
                     }
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
+                    "res_add" => crate::res::local::add(state, &cmd).await,
+                    "res_ls" => res_ls(state, &cmd).await,
+                    "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
+                    "res_put" => attended(lines.get_mut(), |asker| res_put(state, &cmd, asker)).await,
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);
@@ -462,6 +493,49 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
         Some(h) => Device::Remote(h.id, h.name),
         None => Device::Unknown,
     }
+}
+
+/// `device_of`, where a device need not be in the list when `name` is its id, which then stands for its name.
+fn device_or_id(state: &State, name: &str) -> Device {
+    match device_of(state, name) {
+        Device::Unknown if rapp_net::crypto::is_valid_id(name) => Device::Remote(name.into(), name.into()),
+        d => d,
+    }
+}
+
+/// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
+/// this device's own answer or the other one's, with its `device` and `name`.
+async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
+    let term = cmd["term"].as_str().unwrap_or("");
+    let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
+    let (mut r, id, dname) = match device_or_id(state, name) {
+        Device::Local => {
+            let (id, dname) = {
+                let cfg = state.cfg.lock().unwrap();
+                (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
+            };
+            (crate::res::local::list(state, term).await, id, dname)
+        }
+        Device::Unknown => return err("unknown name"),
+        Device::Remote(id, dname) => (crate::res::serve::list_of(state, &id, term).await, id, dname),
+    };
+    r["device"] = json!(id);
+    r["name"] = json!(dname);
+    r
+}
+
+/// `res_put` `{"to":"<device>/<session>","file"}`: sends a file of this device into a session of another, named as for
+/// `res_ls`.
+async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
+    let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
+    let Some((name, term)) = to else { return err("bad target") };
+    let Some(file) = cmd["file"].as_str() else { return err("file required") };
+    let id = match device_or_id(state, name) {
+        Device::Local => return err("this device"),
+        Device::Remote(id, _) => id,
+        Device::Unknown => return err("unknown name"),
+    };
+    crate::res::send::put(state, &id, term, file, asker).await
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the
@@ -719,6 +793,31 @@ mod tests {
         assert!(path.as_os_str().len() > 108);
         assert!(bind_sock(&path).is_err());
         assert_eq!(std::fs::read_dir(&long).unwrap().count(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn work_is_told_when_the_program_that_asked_is_gone() {
+        use tokio::io::AsyncWriteExt;
+        let hour = Duration::from_secs(3600);
+        // Whether it was told, and that more than once; it still ends by itself.
+        let work = |asker: Asker| async move {
+            let told = tokio::time::timeout(hour, asker.gone()).await.is_ok();
+            (told, tokio::time::timeout(hour, asker.gone()).await.is_ok())
+        };
+        let (program, conn) = tokio::io::duplex(100);
+        let mut near = BufReader::new(conn);
+        assert_eq!(attended(&mut near, work).await, (false, false), "it waits for the reply");
+        let (there, ()) = tokio::join!(attended(&mut near, work), async {
+            tokio::time::sleep(hour / 2).await;
+            drop(program);
+        });
+        assert_eq!(there, (true, true));
+        // The next command, sent ahead, is not lost.
+        let (mut program, conn) = tokio::io::duplex(100);
+        let mut near = BufReader::new(conn);
+        program.write_all(b"next\n").await.unwrap();
+        assert_eq!(attended(&mut near, work).await, (false, false));
+        assert_eq!(near.lines().next_line().await.unwrap().unwrap(), "next");
     }
 
     #[test]

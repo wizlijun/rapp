@@ -7,7 +7,8 @@
 //! `rename` `{"ok":true}`. `view` says hello and echoes every line back. `term.log` next to argv[0] gets
 //! `argv <arguments>` per start, `view <term> <lines>` per view (never the lines), `open <request>`,
 //! `rename <request>`, `end <request>`, `watch open` and `watch closed`. A `fake_rows` item is a key, or
-//! `{"key","ps"?,"title"?,"fg"?,"name"?}`: the row then carries those fields.
+//! `{"key","ps"?,"title"?,"fg"?,"name"?}`: the row then carries those fields. While `miss-lists` next to argv[0] holds
+//! a number above 0, `list` takes one off it and answers with no session, as the real worker does for busy ones.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -122,6 +123,13 @@ fn term_list(cfg: &Value) -> Value {
     json!({"terms":terms,"hosts":[host]})
 }
 
+/// Takes one off `miss-lists`; false when there is none left.
+fn missed() -> bool {
+    let path = bin_dir().join("miss-lists");
+    let left = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+    left > 0 && std::fs::write(&path, (left - 1).to_string()).is_ok()
+}
+
 fn send(s: &mut TcpStream, v: &Value) -> bool {
     writeln!(s, "{v}").is_ok()
 }
@@ -149,7 +157,14 @@ fn conn(mut s: TcpStream, token: &str, config_path: &str) {
     let cfg = config(config_path).1;
     match req["op"].as_str() {
         Some("list") => {
-            send(&mut s, &cfg.map_or_else(|e| json!({"error":e}), |c| term_list(&c)));
+            let list = |c| {
+                let mut v = term_list(&c);
+                if missed() {
+                    v["terms"] = json!([]);
+                }
+                v
+            };
+            send(&mut s, &cfg.map_or_else(|e| json!({"error":e}), list));
         }
         Some("watch") => match cfg {
             Ok(_) => watch(s, r, config_path),

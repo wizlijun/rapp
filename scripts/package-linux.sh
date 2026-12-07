@@ -261,7 +261,7 @@ Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `ra
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
 (`--agy`), `rapp emit` (`done` / `ask` / `info` / `clear`, with `--key` / `--json` / `--strict`),
-`rapp ctx` (`ls` / `here` / `init`),
+`rapp res` (`add` / `ls` / `get` / `put`, with `--json`), `rapp ctx` (`ls` / `here` / `init`),
 or `rapp update` (`status` / `check` / `rollback`, with `--json`) for CLI access; on Linux
 online self-replacement is disabled (`not_launchd`, exit 7) and directs to the
 release packages, while `rapp update status` reports the installed version.

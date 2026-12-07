@@ -34,6 +34,7 @@ pub mod ports;
 pub mod prelogin;
 mod probe;
 mod relay_link;
+mod res;
 mod share_cmds;
 mod sharing;
 mod shares;
@@ -353,6 +354,10 @@ impl Service {
         if let Some(why) = unreadable {
             log.event(Lvl::Warn, "state_sinks_unreadable", json!({"err": why}));
         }
+        let (res, unreadable) = res::Grants::load(&opts.home);
+        if let Some(why) = unreadable {
+            log.event(Lvl::Warn, "res_lists_unreadable", json!({"err": why}));
+        }
         let server = device_server_config(&identity, &[ALPN_DEVICE, ALPN_PEER])?;
         #[cfg(not(target_os = "macos"))]
         let endpoint = quinn::Endpoint::server(server, ([0, 0, 0, 0], port).into()).with_context(|| format!("bind udp port {port}"))?;
@@ -473,6 +478,7 @@ impl Service {
             prelogin_mode: None,
             prelogin_spawner: None,
             system_checks: Default::default(),
+            res,
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -650,6 +656,7 @@ impl Service {
             prelogin_mode: Some(pre),
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
+            res: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");

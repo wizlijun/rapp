@@ -36,6 +36,10 @@ rapp tokens pick [--json]                          推荐一个还有余量的�
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
+rapp res add <文件…> [--json]          把文件交给看这个终端的设备（只能在 rApp 的终端里用）
+rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
+rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
+rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
@@ -71,6 +75,8 @@ pub enum Cmd {
     Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
     Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
+    /// `rapp res …` (session-resources spec §4.2).
+    Res { what: crate::res::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
     Ctx { what: crate::ctx::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
@@ -145,6 +151,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
+        "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
             [n] if n.starts_with('-') => Err(format!("不认识的选项：{n}")),
@@ -351,6 +358,12 @@ mod tests {
         assert!(a(&["emit"]).is_err());
         assert!(a(&["emit", "ask", "x", "y"]).is_err());
         assert!(a(&["emit", "ask", "x", "--key"]).is_err());
+    }
+
+    #[test]
+    fn res_commands() {
+        assert_eq!(p("res ls --json"), Ok(Cmd::Res { what: crate::res::What::Ls { at: None }, json: true }));
+        assert!(["add", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
     }
 
     #[test]
