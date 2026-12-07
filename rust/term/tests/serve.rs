@@ -2040,7 +2040,7 @@ async fn a_busy_parent_is_not_gone() {
 #[tokio::test]
 async fn a_name_is_not_looked_up_past_a_silent_terminal() {
     let w = Worker::start(None).await;
-    let (first, _) = window(&w, "w", CAT).await;
+    let (first, w1) = window(&w, "w", CAT).await;
     let (mut second, id) = window(&w, "w-2", CAT).await;
     let frozen = Frozen::new(&first);
     let busy = json!({"error": "busy"});
@@ -2048,17 +2048,109 @@ async fn a_name_is_not_looked_up_past_a_silent_terminal() {
     for req in [say(None, "w", "hush-d1", None), json!({"op": "find", "term": "w"}), read("w"), end_own(None, "w")] {
         assert_eq!(one(&w, req.clone()).await, busy, "{req}");
     }
-    // Not even a name nobody who answers has; and with two that have it there may be a third.
-    assert_eq!(find(&w, "nobody").await, busy);
-    let (_third, _) = window(&w, "w-3", CAT).await;
-    assert_eq!(find(&w, "w").await, busy);
+    // Not even a name nobody who answers has; and one that has it may not be the only one.
+    for name in ["nobody", "w-2"] {
+        assert_eq!(find(&w, name).await, busy, "{name}");
+    }
     // An id is one terminal's, whoever else is silent.
     assert_eq!(one(&w, say(None, &id, "yes-d2", None)).await, json!({"ok": true, "term": id, "seq": null}));
     second.wait_output("yes-d2\r\nyes-d2");
     assert!(second.alive() && !second.output().contains("hush"), "{:?}", second.output());
     assert_eq!(one(&w, read(&id)).await["ok"], true);
     drop(frozen);
+    assert_eq!(find(&w, "w").await["term"], json!(w1));
+    w.stop().await;
+}
+
+/// A name is the terminal's that has it. One that got a number behind it because another had the name makes the name
+/// ambiguous, but never has it alone; one that was given such a name by hand is no copy.
+#[tokio::test]
+async fn a_name_is_never_another_terminals() {
+    let w = Worker::start(None).await;
+    let not_found = json!({"error": "not found"});
+    let both = |a: &str, b: &str| json!({"error": "ambiguous", "ids": [a, b]});
+    let rename = |term: &str, name: &str| json!({"op": "rename", "term": term, "name": name});
+    let (fix, fix_id) = window(&w, "fix", CAT).await;
+    let (fix88, fix88_id) = window(&w, "fix-88", CAT).await;
+    assert_eq!(find(&w, "fix").await["term"], json!(fix_id));
+    drop(fix);
+    wait_gone(&w, &fix_id).await;
+    assert_eq!(one(&w, say(None, "fix", "hush-f1", None)).await, not_found);
+    assert_eq!(one(&w, say(None, "fix-88", "yes-f2", None)).await["term"], json!(fix88_id));
+    fix88.wait_output("yes-f2\r\nyes-f2");
+    assert!(!fix88.output().contains("hush"), "{:?}", fix88.output());
+
+    let (first, w1) = window(&w, "w", CAT).await;
+    let copy = Window::start(&w.pty_dir(), &["--name", "w", "--", "/bin/cat"]);
+    let w2 = id_of(&w.pty_dir(), "w-2").await;
+    assert_eq!(find(&w, "w").await, both(&w1, &w2));
+    assert_eq!(find(&w, "w-2").await["term"], json!(w2));
+    // Restored, it still is a copy. (Its window closed, so that its snapshot stays.)
+    drop(copy);
+    wait_gone(&w, &w2).await;
+    assert_eq!(find(&w, "w").await["term"], json!(w1));
+    let key = w2.strip_prefix("term:pty:").unwrap();
+    let copy = Window::start(&w.pty_dir(), &["--restore", key, "--", "/bin/cat"]);
+    assert_eq!(id_of(&w.pty_dir(), "w-2").await, w2);
+    assert_eq!(find(&w, "w").await, both(&w1, &w2));
+    // Without the first, nobody is `w`.
+    drop(first);
+    wait_gone(&w, &w1).await;
+    assert_eq!(one(&w, say(None, "w", "hush-f3", None)).await, not_found);
+    assert!(!copy.output().contains("hush"), "{:?}", copy.output());
+    // Nor is a copy one any more once somebody has named it, even the same.
+    let (_again, again) = window(&w, "w", CAT).await;
     assert_eq!(find(&w, "w").await["error"], "ambiguous");
+    assert_eq!(one(&w, rename(&w2, "w-2")).await, json!({"ok": true}));
+    assert_eq!(find(&w, "w").await["term"], json!(again));
+    // Two that were both given it by hand.
+    assert_eq!(one(&w, rename(&w2, "w")).await, json!({"ok": true}));
+    assert_eq!(find(&w, "w").await["error"], "ambiguous");
+    w.stop().await;
+}
+
+/// After a restart of the service nobody knows which holder has which id. Its snapshot says: a terminal whose holder is
+/// there but gives no status is not gone.
+#[tokio::test]
+async fn an_id_whose_holder_gives_no_status_is_busy() {
+    use rapp_term::pty::saved::{self, Snapshot};
+    let w = Worker::start(None).await;
+    let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
+    let (busy, not_found) = (json!({"error": "busy"}), json!({"error": "not found"}));
+    let snap = |key: &str, pid: u32| {
+        let s = Snapshot { v: 1, key: key.into(), name: "t".into(), pid: Some(pid), started: 1, saved: now_secs(), ..Default::default() };
+        saved::write(&w.pty_dir(), &s).unwrap();
+    };
+    let mut dead = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+    dead.wait().unwrap();
+    snap(FAKE.strip_prefix("term:pty:").unwrap(), std::process::id());
+    snap(K1, dead.id());
+    for (answer, unknown) in [("{\"error\":\"bad token\"}\n", &not_found), ("", &busy)] {
+        let _ = std::fs::remove_file(&sock);
+        let l = tokio::net::UnixListener::bind(&sock).unwrap();
+        let holder = tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                let mut s = BufReader::new(s);
+                let mut line = String::new();
+                for _ in 0..2 {
+                    let _ = s.read_line(&mut line).await;
+                }
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        });
+        assert_eq!(find(&w, FAKE).await, busy, "{answer:?}");
+        assert_eq!(one(&w, say(None, FAKE, "x", None)).await, busy, "{answer:?}");
+        // Another's, which is gone.
+        assert_eq!(find(&w, &format!("term:pty:{K1}")).await, not_found, "{answer:?}");
+        // One without a snapshot may be the one that hung up, but one that refuses for good is not everybody.
+        assert_eq!(&find(&w, &format!("term:pty:{K2}")).await, unknown, "{answer:?}");
+        // The others ask as they did.
+        let v = w.ask(json!({"op": "view", "term": FAKE})).await;
+        assert_eq!(v, [json!({"t": "error", "error": "no such text terminal"})], "{answer:?}");
+        holder.abort();
+        let _ = holder.await;
+    }
     w.stop().await;
 }
 
@@ -2066,7 +2158,7 @@ async fn a_name_is_not_looked_up_past_a_silent_terminal() {
 #[tokio::test]
 async fn a_dropped_call_is_no_answer_to_a_name() {
     let w = Worker::start(None).await;
-    let (win, id) = window(&w, "w-2", CAT).await;
+    let (win, id) = window(&w, "w", CAT).await;
     let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
     // What the holder says to its first callers, nothing for a closed connection; then to all others.
     let holder = |mut first: usize, then: &'static str| {
@@ -2087,7 +2179,7 @@ async fn a_dropped_call_is_no_answer_to_a_name() {
     };
     let drops = holder(usize::MAX, "");
     assert_eq!(one(&w, say(None, "w", "hush-e1", None)).await, json!({"error": "busy"}));
-    assert_eq!(find(&w, "w-2").await, json!({"error": "busy"}));
+    assert_eq!(find(&w, "nobody").await, json!({"error": "busy"}));
     assert_eq!(one(&w, say(None, &id, "yes-e2", None)).await["ok"], true);
     win.wait_output("yes-e2\r\nyes-e2");
     assert!(!win.output().contains("hush"), "{:?}", win.output());
@@ -2343,6 +2435,31 @@ async fn a_say_without_an_answer_is_unsure() {
     std::fs::remove_file(&sock).unwrap();
     let _silent = tokio::net::UnixListener::bind(&sock).unwrap();
     assert_eq!(one(&w, say(None, FAKE, "x", None)).await, json!({"error": "busy"}));
+    w.stop().await;
+}
+
+/// It was asked to end: it may do so yet.
+#[tokio::test]
+async fn an_end_without_an_answer_is_unsure() {
+    let w = Worker::start(None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let kid = json!({"say": true, "by": {"dev": DEV, "term": boss, "name": "boss"}});
+    for (answer, error) in [
+        (None, "unsure"),
+        (Some(""), "unsure"),
+        (Some("{\"error\":\"ended\"}\n"), "gone"),
+        (Some("{\"error\":\"unsupported\"}\n"), "old window"),
+    ] {
+        let (task, mut asked) = fake_holder(&w, kid.clone(), move |_| answer.map(str::to_string));
+        assert_eq!(one(&w, end_own(Some(&boss), FAKE)).await, json!({"error": error, "term": FAKE}), "{answer:?}");
+        assert_eq!(asked.try_recv().unwrap().op, "end");
+        task.abort();
+        let _ = task.await;
+    }
+    let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
+    std::fs::remove_file(&sock).unwrap();
+    let _silent = tokio::net::UnixListener::bind(&sock).unwrap();
+    assert_eq!(one(&w, end_own(Some(&boss), FAKE)).await, json!({"error": "busy"}));
     w.stop().await;
 }
 

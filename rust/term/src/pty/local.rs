@@ -123,6 +123,11 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub say: bool,
+    /// The name it was to have, when another had it and it got a number behind it; none after a rename. Read it with
+    /// [`Status::base`]: not on Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl Status {
@@ -160,6 +165,19 @@ impl Status {
         self.ps.as_ref().map(|p| super::st::St { state: p.state.clone(), seq: p.seq })
     }
 
+    /// The name it was to have, when it got a number behind it because another had that; none when it has the name it was
+    /// given, or the run (an old one, or one on Windows) does not say.
+    pub fn base(&self) -> Option<&str> {
+        #[cfg(unix)]
+        {
+            self.base.as_deref()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
     /// Whether the run keeps `by` and `st`: on unix, not one started by an older version.
     pub fn new_holder(&self) -> bool {
         #[cfg(unix)]
@@ -182,8 +200,10 @@ fn is_zero(n: &u64) -> bool {
 pub enum Probe {
     /// Nobody listens: a leftover endpoint file.
     Gone,
-    /// No reply in time, or no connection though somebody listens.
+    /// No reply in time. To a `status`, also no connection though somebody listens.
     Busy,
+    /// The same to a request: the connection was not made, so nothing was sent.
+    Unsent,
     /// An error reply, or one that is no status.
     Refused(String),
 }
@@ -250,8 +270,14 @@ async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), 
 /// Sends `req` with the token and reads one line of at most `limit` bytes, `{"ok":true,…}` or `{"error":…}`, within
 /// `wait`; the error is the run's reason.
 async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
+    let end = tokio::time::Instant::now() + wait;
+    // Linux lets a caller wait while the backlog is full.
+    let dialed = tokio::time::timeout_at(end, imp::dial(path)).await.map_err(|_| Probe::Unsent)?;
+    let mut s = dialed.map_err(|e| match unreached(path, &e) {
+        Probe::Busy => Probe::Unsent,
+        p => p,
+    })?;
     let ask = async {
-        let mut s = imp::dial(path).await.map_err(|e| unreached(path, &e))?;
         send_head_with(&mut s, req, token).await.map_err(|_| Probe::Busy)?;
         let got = Lines::new(BufReader::new(s), limit).next().await;
         let Ok(Got::Line(line)) = got else {
@@ -264,7 +290,7 @@ async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, l
             _ => Err(Probe::Refused("bad reply".into())),
         }
     };
-    tokio::time::timeout(wait, ask).await.unwrap_or(Err(Probe::Busy))
+    tokio::time::timeout_at(end, ask).await.unwrap_or(Err(Probe::Busy))
 }
 
 /// Asks the run at `path` to be called `name`. A run of version 1 refuses with `unsupported`.
@@ -335,7 +361,7 @@ pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
             Err(Probe::Gone) => {
                 let _ = std::fs::remove_file(&path);
             }
-            Err(Probe::Busy) => scan.silent += 1,
+            Err(Probe::Busy | Probe::Unsent) => scan.silent += 1,
             Err(Probe::Refused(e)) => {
                 scan.refused = true;
                 scan.closed += usize::from(e == CLOSED);
@@ -610,6 +636,8 @@ mod tests {
                     st: None,
                     #[cfg(unix)]
                     say: false,
+                    #[cfg(unix)]
+                    base: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }
@@ -640,7 +668,7 @@ mod tests {
         let (l, path) = listen(d.path(), std::process::id()).await.unwrap();
         assert_eq!(fill(&path).kind(), std::io::ErrorKind::ConnectionRefused);
         assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Busy);
-        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Busy);
+        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Unsent);
         assert!(scan_all(d.path(), &tok).await.1 && path.exists());
         // However the directory is written.
         let real = std::fs::canonicalize(d.path()).unwrap();

@@ -729,7 +729,7 @@ impl Worker {
             }
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN.into()),
             Err(local::Probe::Refused(e)) if e == INVALID_NAME => Err(INVALID_NAME.into()),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(_) => Err(NO_TEXT_TERMINAL.into()),
         }
     }
@@ -763,7 +763,7 @@ impl Worker {
             Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_REPLY.into()),
             Err(local::Probe::Refused(e)) => Err(e),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(local::Probe::Gone) => Err(NO_TEXT_TERMINAL.into()),
         }
     }
@@ -778,17 +778,21 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN_END.into());
         }
-        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
-        let token = local::token(&self.opts.pty_dir).map_err(|_| TERM_BUSY)?;
-        match local::end(&path, &token).await {
-            Ok(()) => {
-                self.rescan.send_modify(|g| *g += 1);
-                Ok(())
-            }
+        match self.end_run(&st).await {
+            Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_END.into()),
-            Err(local::Probe::Busy) => Err(TERM_BUSY.into()),
+            Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
             Err(_) => Err(NO_TEXT_TERMINAL.into()),
         }
+    }
+
+    /// Ask the run `st` is of to end.
+    async fn end_run(&self, st: &Status) -> Result<(), local::Probe> {
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| local::Probe::Gone)?;
+        let token = local::token(&self.opts.pty_dir).map_err(|_| local::Probe::Unsent)?;
+        local::end(&path, &token).await?;
+        self.rescan.send_modify(|g| *g += 1);
+        Ok(())
     }
 
     /// Whether the ended-tab sweep runs here: on macOS, and never with a test launcher.
@@ -1720,6 +1724,8 @@ mod tests {
             st: None,
             #[cfg(unix)]
             say: false,
+            #[cfg(unix)]
+            base: None,
         }
     }
 

@@ -188,6 +188,7 @@ pub(super) mod tests {
             meta: Meta {
                 key: "k".into(),
                 name: Mutex::new("t".into()),
+                base: Mutex::default(),
                 command: "cat".into(),
                 pid: 1,
                 ticket: None,

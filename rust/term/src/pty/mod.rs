@@ -27,11 +27,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
 
-/// What a `run` is called and what it runs. Only the name changes, by a rename.
+/// What a `run` is called and what it runs. Only the name changes, by a rename, and `base` with it.
 pub struct Meta {
     /// The stable id of the session, made at start.
     pub key: String,
     pub name: Mutex<String>,
+    /// The name it was to have, when another had it and it got a number behind it (`w` of `w-2`). Locked after `name`.
+    pub base: Mutex<Option<String>>,
     pub command: String,
     pub pid: u32,
     pub ticket: Option<String>,
@@ -95,6 +97,20 @@ pub struct Shared {
 impl Meta {
     pub fn name(&self) -> String {
         self.name.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The name and `base`, of one moment.
+    pub fn names(&self) -> (String, Option<String>) {
+        let name = self.name.lock().unwrap_or_else(|e| e.into_inner());
+        (name.clone(), self.base.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// Somebody calls it `name`.
+    pub fn rename(&self, name: String) {
+        let mut held = self.name.lock().unwrap_or_else(|e| e.into_inner());
+        *self.base.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *held = name;
+        self.named.store(true, Ordering::Relaxed);
     }
 }
 
@@ -229,9 +245,13 @@ impl Shared {
         };
         let ps = held.clone();
         drop(held);
+        #[cfg(unix)]
+        let (name, base) = self.meta.names();
+        #[cfg(not(unix))]
+        let name = self.meta.name();
         local::Status {
             v: local::LOCAL_V,
-            name: self.meta.name(),
+            name,
             command: self.meta.command.clone(),
             cols: s.cols,
             rows: s.rows,
@@ -257,6 +277,8 @@ impl Shared {
             st,
             #[cfg(unix)]
             say: true,
+            #[cfg(unix)]
+            base,
         }
     }
 }

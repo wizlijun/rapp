@@ -206,6 +206,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
+    // One restored under its own name is the copy it was.
+    let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
     let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
     let by = restoring.as_ref().map_or_else(crate::by::from_env, |r| r.by.clone());
@@ -214,7 +216,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, name: Mutex::new(name), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
+        meta: Meta { key, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -811,10 +813,11 @@ fn snapshot_with(
     } else {
         (None, None)
     };
+    let (name, base) = shared.meta.names();
     Snapshot {
         v: 1,
         key: shared.meta.key.clone(),
-        name: shared.meta.name(),
+        name,
         named: shared.meta.named.load(Ordering::Relaxed),
         shell: shell_path.to_string(),
         cwd,
@@ -827,6 +830,7 @@ fn snapshot_with(
         saved: now,
         pid: Some(shared.meta.pid),
         by: shared.meta.by.clone(),
+        base,
     }
 }
 
@@ -1127,8 +1131,7 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
         "rename" => {
             let reply = match head.name.as_deref().and_then(clean_name) {
                 Some(n) => {
-                    *shared.meta.name.lock().unwrap_or_else(|e| e.into_inner()) = n;
-                    shared.meta.named.store(true, Ordering::Relaxed);
+                    shared.meta.rename(n);
                     shared.touch();
                     serde_json::json!({ "ok": true })
                 }
@@ -1454,7 +1457,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
+            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),

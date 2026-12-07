@@ -3139,12 +3139,14 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] `rapp term ls / open / send / read / wait / end`，只管本机；终端记着是谁开的，结束和答复只限开它的终端；开、收、答复各留一行痕
 - [x] 规格 §9 第 1 段的 1–8、10 的后半、11 有自动测试（`rust/testkit/tests/term_cmds.rs`，真的服务、`rapp-term`、`rapp-cli`，窗口和 Claude Code 是测试自己的替身）
 - [ ] 实机 1 在 Terminal 和 Ghostty 的 rApp 终端里各 `rapp term open --name w -- zsh`：终端 app 没有跳到前台；Ghostty 里是同一个窗口的标签页，Terminal 里是单独的窗口
-- [ ] 实机 2 Terminal 没有在运行时 `open`：看它会不会跳到前台，会不会多出一个空窗口
+- [ ] 实机 2 Terminal 没有在运行时 `open`：看它会不会跳到前台，会不会多出一个空窗口。`open` 报“10 秒里没有起来”之后窗口才到的，启动文件已经删了，会留下一个没用的窗口：看它是什么样子，要不要替人关掉
 - [ ] 实机 3 macOS 第一次问要不要让 rApp 控制 Terminal：命令说清要先答复，没有多出终端；允许后再开一次能成
 - [ ] 实机 4 真的 Claude Code 停在确认框：`send` 退出码 4，确认框还在；`send --answer <状态号>` 生效；再用同一个状态号是退出码 3
 - [ ] 实机 5 Claude Code 的输入框里有灰色建议时 `read`：没有这段字，`--json` 的 `cut` 里有；提示行等别的暗色字还在
 - [ ] 实机 6 严格沙箱、只放行 `~/rapp/local/ipc.sock` 的 Claude Code 会话里 `rapp term ls`：有结果
 - [ ] 实机 7 默认 shell 是 fish：`open -- 命令` 能跑，带空格、引号、反斜杠的参数原样到达（这台没装 fish，引号只按文字查过）
+- [ ] 实机 8 真的 Claude Code 闲着时 `send`，接着 `wait --after`：它开始干活之前，状态文字或进度要是先变了一下，状态号会加 1，`wait` 就提前返回 `idle`。看会不会发生
+- [ ] 已知的限制：窗口卡住时，`wait` 刚打印 `done` 就 `read`，可能少最后一小段输出；再 `read` 一次就有
 - [ ] 没有验证的：iTerm（这台没装），用的是 `open -g -a iTerm`
 - [ ] 给 Windows 的集成会话：没有改 `cfg(windows)` 里的代码，Windows 上只做过类型检查，没有跑。`ls`、`send`、`read`、`wait` 走共用代码；`open` 回 `unsupported`，`end` 和 `--answer` 因为终端不记是谁开的，都是退出码 5。补上要改 `serve.rs` 里 Windows 的 `start`，让终端带上名字和是谁开的，并过 Windows 的门禁
 - [ ] `feat/session-resources-p1`（`rapp res`）合并后，`<会话>` 的解析改成共用 `rust/cli/src/session.rs` 的 `parse`

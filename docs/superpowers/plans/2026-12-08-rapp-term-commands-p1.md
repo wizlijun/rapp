@@ -43,7 +43,7 @@
 5. **没有带 `--answer` 时由 holder 在锁里再查一次 `blocked`。** 只靠 `serve` 先看一眼，中间有空档。
 6. **`typed`（状态开始后有人打过字）只管答复。** 平常的送话只看状态号，不然连送两次，第 2 次总被拒。
 7. **旧版本开的、还开着的终端**（不认识 `say`）：有程序状态时，用旧的 `reply` 带 `seq` 送（旧 holder 会核对）；没有状态时拒绝。`read` 一律拒绝。提示“这个终端是旧版本开的，重开后再用”。
-8. **名字的歧义。** 名字 `w` 对得上 `w`，也对得上因重名改成的 `w-2`、`w-3`（`w-` 加不小于 2 的整数）。这样验收第 2 条（开了 `w` 和 `w-2` 后用 `w` 报歧义）才成立。编号永远没有歧义。
+8. **名字的歧义。** 名字要完全相同才算对上。因重名改成 `w-2` 的终端由 holder 记着原来要的名字（`base`，在 `Meta`、快照和 `Status` 里；改名就清掉），只用来判断歧义：有 `w` 也有 `base` 是 `w` 的，`w` 就是 `ambiguous`；没有 `w`，只剩 `w-2`，是 `not found`。这样验收第 2 条（开了 `w` 和 `w-2` 后用 `w` 报歧义）成立，`fix` 结束后给它的话也不会送到人起名的 `fix-88`。（原来按 `w-` 加整数的样子认，终审时改掉。）编号永远没有歧义。
 9. **`-- zsh` 这样只写一个已安装的 shell 时**，直接拿它当终端的 shell，不在 shell 里再套一层（套的那层没有钩子，`wait` 就永远是 `working`）。
 10. **启动命令**由 `serve` 在新终端第一次停在空提示符时送进去（`when: prompt`），最多等 20 秒。等不到就结束这个新终端并报错：不留下一个空的 shell。命令不写进启动文件。
 11. **灰色建议字。** 实测 Claude Code 用 SGR 2 画，光标正停在它的第一个字上。规则：光标所在行，从光标那一格起，去掉暗色字。暗色 = `Flags::DIM`，或前景是 8 号色（zsh、fish 的自动建议用它）。
@@ -170,8 +170,9 @@
 - `commands::quote_words(argv: &[String], fish: bool) -> Option<String>`：`[A-Za-z0-9_@%+:,./-]` 加不在词首的 `=` 组成的词不加引号（别名照样生效），其余用单引号；fish 里反斜杠写两个；空词写 `''`；有换行以外的控制字符时返回 None，`open_cmd` 回 `invalid command`；拼好后超过 3000 字节回 `too long`。两样都在开窗口之前查
 
 - [ ] **Step 1: 写失败的测试**
-  - 单元：`quoted_words_come_back`（对空格、`'`、`"`、`$x`、`\\`、`*`、`=ls`、`~`、中文、空串、换行，用 `/bin/sh -c 'printf "%s\0" "$@"'` 的办法跑一遍，收到的和写的相同）；`names_match_their_numbered_copies`（`w` 对上 `w`、`w-2`、`w-10`，对不上 `w-1`、`w-02`、`w-x`、`w2`）
+  - 单元：`quoted_words_come_back`（对空格、`'`、`"`、`$x`、`\\`、`*`、`=ls`、`~`、中文、空串、换行，用 `/bin/sh -c 'printf "%s\0" "$@"'` 的办法跑一遍，收到的和写的相同）
   - `tests/serve.rs`，用真的 holder 和测试启动程序：
+    - `a_name_is_never_another_terminals`：见决定 8；恢复后、改名后也查
     - `open_cmd_tells_the_new_terminals_own_id`：已有 `w` 时再开 `w`，两个编号不同，新的叫 `w-2`；`find w` 回 `ambiguous` 和 2 个 `ids`；用编号都找得到
     - `open_cmd_runs_its_command`：命令写一个文件，文件内容对；`launch/` 里的启动文件不含这条命令
     - `open_cmd_with_a_shells_name_starts_that_shell`
@@ -186,7 +187,7 @@
     - `an_old_window_is_told_apart`：一个只认 `status` / `reply` 的假 holder：有 `ps` 时 `say` 走 `reply` 带 `seq`，没有时 `old window`；`read` 回 `old window`
 - [ ] **Step 2: 跑，确认失败**
 - [ ] **Step 3: 实现。** 要点：
-  - `async fn resolve(&self, term: &str) -> Result<Status, Value>`：是 `term:` 编号就用 `find_pty`；否则按名字在 `sure_statuses` 里找；只要有 holder 没应答就是 `busy`（不然 `w` 卡住时，`send w` 会送到 `w-2`）
+  - `async fn resolve(&self, term: &str) -> Result<Status, Value>`：是 `term:` 编号就用 `find_pty`，找不到再看快照里的 holder 是不是还在（在就是 `busy`）；否则按名字找（决定 8）；只要有 holder 没应答就是 `busy`（它可能也叫这个名字）
   - `async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value>` 是唯一的核对点，`end_own` 和 `say` 的答复都用它。顺序：没有调用方或它不在活着的终端里 → `no caller`（有 holder 没应答 → `busy`）；`by::owns`。`by.dev != here` 时上级在不在本机不知道，当它还在。要靠“上级不在”才成立、而又有 holder 没应答 → `busy`
   - `open_cmd` 在 `opening` 锁里数 8 个并开窗口，然后放锁，再等提示符送命令。`by.name` 是调用方现在的名字。`busy`（不含 `refused`）时重扫最多 3 次
   - 非 unix 的 `open_cmd` 回 `unsupported`

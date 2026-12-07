@@ -49,6 +49,9 @@ pub struct Snapshot {
     /// The terminal that opened it with a command; none when a person did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<crate::by::By>,
+    /// The name it was to have, when another had it and it got a number behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 /// A terminal key: 16 lowercase hex characters. Guards file names against `../x`.

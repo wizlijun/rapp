@@ -382,6 +382,22 @@ async fn the_first_lookup_is_tried_again_until_the_timeout() {
     }
 }
 
+/// Silent since it was last seen, not from the start: it may work still.
+#[tokio::test]
+async fn busy_after_a_state_was_seen_is_working() {
+    for state in ["working", "idle"] {
+        let f = fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
+            (0, _) => vec![found(state, 5)],
+            (_, false) => vec![list(json!([])), Value::Null],
+            _ => vec![json!({"ok": false, "error": "busy", "device": ID})],
+        })
+        .await;
+        let r = f.rapp(&["wait", "w", "--timeout", "1"]).await;
+        assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, "working\n", ""), "{state}");
+        assert!(f.asked().len() > 2);
+    }
+}
+
 #[tokio::test]
 async fn wait_without_the_list_knows_nothing() {
     let f = fake(|_, cmd| match cmd["cmd"] == "term_find" {

@@ -201,7 +201,7 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
         "unsupported" => "这个系统上还不能用命令开终端",
         "unsure" => match verb {
             "open" => "没有等到回应，终端可能已经开了；先用 rapp term ls 看，再决定要不要重开",
-            "end" => "没有等到回应，终端可能已经结束；用 rapp term ls 看",
+            "end" => "没有等到回应，终端可能已经结束，也可能过一会才结束；用 rapp term ls 看，还在就再结束一次",
             _ => "没有等到回应，文字可能已经送到；先用 rapp term read 看，再决定要不要重送",
         },
         "other device" => "这一版只能管本机的终端",
@@ -734,6 +734,8 @@ mod tests {
         assert!(line("send", json!({"error": "asking"})).contains("--answer"));
         assert!(line("send", json!({"error": "unsure"})).contains("rapp term read"));
         assert!(line("open", json!({"error": "unsure"})).contains("rapp term ls"));
+        let end = line("end", json!({"error": "unsure", "term": "term:pty:a"}));
+        assert!(end.contains("过一会") && end.contains("rapp term ls") && end.contains("再结束一次"), "{end}");
         assert!(line("open", json!({"error": "gone", "term": "term:pty:a"})).contains("新终端"));
         assert_eq!(line("read", json!({"error": "old window"})), "这个终端是旧版本开的，重开后再用");
         assert_eq!(line("ls", json!({"error": "other device"})), "这一版只能管本机的终端");

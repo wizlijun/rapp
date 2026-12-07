@@ -2,7 +2,7 @@
 //! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
 //! and nowhere else. What is sent, shown or run is in no event and no error.
 
-use super::{pty_id, Worker, NO_TEXT_TERMINAL, OLD_RUN_END, PTY, REPLY_ASKER_GONE, TERM_BUSY};
+use super::{pty_id, Worker, PTY, REPLY_ASKER_GONE, TERM_BUSY};
 #[cfg(unix)]
 use super::{NewTerm, ASKER_GONE, NO_LAUNCHER, NO_SHELL};
 #[cfg(unix)]
@@ -14,8 +14,7 @@ use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{MAX_KEYS, MAX_TEXT};
 #[cfg(unix)]
 use crate::pty::reply::{When, NOT_AT_PROMPT};
-#[cfg(unix)]
-use crate::pty::saved;
+use crate::pty::saved::{self, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
@@ -29,8 +28,7 @@ pub mod code {
     pub const NOT_FOUND: &str = "not found";
     /// More than one terminal has the name; `ids` are theirs.
     pub const AMBIGUOUS: &str = "ambiguous";
-    /// A terminal did not answer: worth trying again. Nothing was sent, but for `end_own`, which may have asked the terminal to
-    /// end already; asking again does no harm.
+    /// A terminal did not answer, and nothing was sent: worth trying again.
     pub const BUSY: &str = "busy";
     /// The terminal was opened by an older version that cannot do this.
     pub const OLD_WINDOW: &str = "old window";
@@ -57,7 +55,7 @@ pub mod code {
     pub const LEFT_OPEN: &str = "left open";
     pub const INVALID_COMMAND: &str = "invalid command";
     pub const UNSUPPORTED: &str = "unsupported";
-    /// The text was on its way and no answer came: it may have arrived.
+    /// The text, or the request to end, was on its way and no answer came: it may have arrived.
     pub const UNSURE: &str = "unsure";
     /// The terminal was found, and ended before this was done.
     pub const GONE: &str = "gone";
@@ -108,23 +106,17 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
 }
 
-/// Whether a terminal called `name` is meant by `asked`: that is its name, or was until a number was put behind it
-/// because another had it (`w-2` for `w`).
-fn is_called(name: &str, asked: &str) -> bool {
-    let copy = |rest: &str| rest.strip_prefix('-')?.parse::<u64>().ok().filter(|n| *n >= 2 && format!("-{n}") == rest);
-    name.strip_prefix(asked).is_some_and(|rest| rest.is_empty() || copy(rest).is_some())
-}
-
 /// The answer for the terminal `st`, with which `code` came of it.
 fn refused(code: &str, st: &Status) -> Value {
     json!({ "error": code, "term": pty_id(st) })
 }
 
-/// The code for what came of a text sent to a run. With no answer, or half of one, it may have the text all the same.
+/// The code for what came of a text, or an end, sent to a run. With no answer, or half of one, it may have it all the same.
 fn sent_code(p: Probe) -> String {
     match p {
         Probe::Gone => code::GONE.into(),
         Probe::Busy => code::UNSURE.into(),
+        Probe::Unsent => code::BUSY.into(),
         Probe::Refused(e) => match e.as_str() {
             "ended" => code::GONE.into(),
             "bad reply" => code::UNSURE.into(),
@@ -184,25 +176,55 @@ impl Worker {
         scan
     }
 
-    /// The live terminal `term`: its id, or its name ([`is_called`]). Whose a name is can be told only once every holder has
-    /// answered; one that is still silent may have it. The error is the answer.
+    /// The live terminal `term`: its id, or its name. Whose a name is can be told only once every holder has answered; one
+    /// that is still silent may have it. A copy ([`Status::base`]) makes the name ambiguous, and is never meant by it alone:
+    /// the one that was may have ended just now. The error is the answer.
     async fn resolve(&self, term: &str) -> Result<Status, Value> {
         let none = |busy: bool| json!({ "error": if busy { code::BUSY } else { code::NOT_FOUND } });
         if is_term(term) {
             let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
             let id = id.ok_or_else(|| none(false))?;
-            return self.find_pty(&id.name).await.map_err(|e| none(e == TERM_BUSY));
+            return match self.find_pty(&id.name).await {
+                Ok(st) => Ok(st),
+                Err(e) if e == TERM_BUSY => Err(none(true)),
+                Err(_) => self.find_again(&id.name).await.map_err(none),
+            };
         }
         let scan = self.patient_scan().await;
         if scan.silent > 0 {
             return Err(none(true));
         }
-        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| is_called(&s.name, term)).collect();
+        if !scan.live.iter().any(|s| s.name == term) {
+            return Err(none(scan.refused));
+        }
+        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| s.name == term || s.base() == Some(term)).collect();
         match called.len() {
-            0 => Err(none(scan.refused)),
             1 => Ok(called.remove(0)),
             _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
         }
+    }
+
+    /// The session whose id ends in `name`, once [`Worker::find_pty`] did not find it; else whether it may live all the same,
+    /// with a holder that hung up or refused. Its snapshot says which holder it has. Without one, only a holder that hung up
+    /// may be its: one that refuses does so for good, and would stand for every id there is not.
+    async fn find_again(&self, name: &str) -> Result<Status, bool> {
+        let scan = self.patient_scan().await;
+        if let Some(st) = scan.live.iter().find(|s| super::is_session(s, name)) {
+            return Ok(st.clone());
+        }
+        if scan.silent == 0 && !scan.refused {
+            return Err(false);
+        }
+        match saved::read(&self.opts.pty_dir, name).filter(|s| s.pid.is_some()) {
+            Some(s) => Err(self.held(&s, &scan.live)),
+            None => Err(scan.silent > 0),
+        }
+    }
+
+    /// Whether the terminal that `s` is the snapshot of lives for sure, though it gave the scan that found `live` no status: the
+    /// holder that keeps the snapshot still has its socket, which the scan would have removed.
+    fn held(&self, s: &Snapshot, live: &[Status]) -> bool {
+        !live.iter().any(|l| Some(l.pid) == s.pid) && saved::held(&self.opts.pty_dir, s, self.boot_time())
     }
 
     /// Whether the terminal `st` is the `caller`'s to end and to answer for ([`by::owns`]), on this device `here`: the
@@ -309,7 +331,7 @@ impl Worker {
                 v["term"] = json!(pty_id(&st));
                 v
             }
-            Err(Probe::Busy) => refused(code::BUSY, &st),
+            Err(Probe::Busy | Probe::Unsent) => refused(code::BUSY, &st),
             Err(Probe::Gone) => refused(code::GONE, &st),
             Err(Probe::Refused(e)) if e == "unsupported" => refused(code::OLD_WINDOW, &st),
             Err(Probe::Refused(e)) => refused(&e, &st),
@@ -325,24 +347,29 @@ impl Worker {
         if let Err(e) = self.check_own(&st, here, caller).await {
             return e;
         }
-        let id = pty_id(&st);
-        match self.end(&id).await {
+        if st.key.is_none() {
+            return refused(code::OLD_WINDOW, &st);
+        }
+        match self.end_run(&st).await.map_err(sent_code) {
             Ok(()) => {
                 self.sweep_later();
-                json!({ "ok": true, "term": id })
+                json!({ "ok": true, "term": pty_id(&st) })
             }
-            Err(e) if e == TERM_BUSY => refused(code::BUSY, &st),
-            Err(e) if e == NO_TEXT_TERMINAL => refused(code::GONE, &st),
-            Err(e) if e == OLD_RUN_END => refused(code::OLD_WINDOW, &st),
-            Err(e) => refused(&e, &st),
+            Err(e) => {
+                // It may end yet.
+                if e == code::UNSURE {
+                    self.sweep_later();
+                }
+                refused(&e, &st)
+            }
         }
     }
 
     /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
-    /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does while the window opens, the
-    /// terminal is ended again.
+    /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
+    /// while the window opens, the terminal is ended again.
     #[cfg(unix)]
     pub(super) async fn open_cmd(
         &self,
@@ -452,26 +479,17 @@ impl Worker {
         if let Some(s) = scan.live.iter().find(|s| pty_id(s) == caller.term) {
             return Ok(Some((by(&s.name), Some(s.clone()))));
         }
-        match self.silent_name(caller, &scan.live) {
-            Some(name) => Ok(Some((by(&name), None))),
+        let id = TermId::parse(&caller.term).ok().filter(|id| id.backend == PTY && id.host.is_none());
+        match id.and_then(|id| saved::read(&self.opts.pty_dir, &id.name)).filter(|s| self.held(s, &scan.live)) {
+            Some(s) => Ok(Some((by(&s.name), None))),
             None if scan.silent > 0 => Err(code::BUSY),
             None => Ok(None),
         }
     }
 
-    /// The name of the terminal `caller` is, when it did not answer the scan that found `live` but lives for sure: the holder
-    /// that keeps its snapshot still has its socket, which the scan would have removed.
-    #[cfg(unix)]
-    fn silent_name(&self, caller: &Caller, live: &[Status]) -> Option<String> {
-        let id = TermId::parse(&caller.term).ok().filter(|id| id.backend == PTY && id.host.is_none())?;
-        let s = saved::read(&self.opts.pty_dir, &id.name)?;
-        let answered = live.iter().any(|l| Some(l.pid) == s.pid);
-        (!answered && saved::held(&self.opts.pty_dir, &s, self.boot_time())).then_some(s.name)
-    }
-
-    /// Type `line` in the new terminal `st` at its shell's first prompt; with none, only wait for its first state. When that cannot be done, or `gone` completes
-    /// first (nobody would be told of the terminal), it is ended, not left with an idle shell; but not when the line may
-    /// have gone. The error is the answer.
+    /// Type `line` in the new terminal `st` at its shell's first prompt; with none, only wait for its first state. When that
+    /// cannot be done, or `gone` completes first (nobody would be told of the terminal), it is ended, not left with an idle
+    /// shell; but not when the line may have gone. The error is the answer.
     #[cfg(unix)]
     async fn run_first(
         &self,
@@ -493,14 +511,10 @@ impl Worker {
     /// End the new terminal `st`, asking up to three times; whether it did.
     #[cfg(unix)]
     async fn end_new(&self, st: &Status) -> bool {
-        let id = pty_id(st);
         let mut ended = false;
         for wait in [Duration::ZERO, END_AGAIN, END_AGAIN] {
             tokio::time::sleep(wait).await;
-            ended = match self.end(&id).await {
-                Ok(()) => true,
-                Err(e) => e == NO_TEXT_TERMINAL,
-            };
+            ended = self.end_run(st).await.map_or_else(|e| sent_code(e) == code::GONE, |()| true);
             if ended {
                 break;
             }
@@ -545,8 +559,9 @@ impl Worker {
                     let what = json!({ "seq": seq, "text": line, "enter": true, "when": When::Prompt });
                     match local::say(&path, &token, &what).await.map_err(sent_code) {
                         Ok(_) => return Ok(()),
-                        // The prompt was not there yet after all: a start-up file that runs something, or the like.
-                        Err(e) if [NOT_AT_PROMPT, code::CHANGED, code::ASKING].contains(&e.as_str()) => {}
+                        // The prompt was not there yet after all (a start-up file that runs something, or the like), or the
+                        // line did not leave.
+                        Err(e) if [NOT_AT_PROMPT, code::CHANGED, code::ASKING, code::BUSY].contains(&e.as_str()) => {}
                         Err(e) => return Err(e),
                     }
                 }
@@ -599,20 +614,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn names_match_their_numbered_copies() {
-        for name in ["w", "w-2", "w-10"] {
-            assert!(is_called(name, "w"), "{name}");
-        }
-        for name in ["w-1", "w-0", "w-02", "w-", "w-x", "w-2x", "w-+2", "w2", "x", "W", "w-2-2"] {
-            assert!(!is_called(name, "w"), "{name}");
-        }
-        assert!(is_called("w-2-2", "w-2"));
+    /// Without a connection nothing can have arrived. (Only macOS refuses one while somebody listens.)
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_text_that_never_left_is_not_unsure() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
+        opts.launch_with = Some("/usr/bin/true".into());
+        local::ensure_dirs(&opts.pty_dir).unwrap();
+        let pid = std::process::id();
+        let path = local::endpoint_path(&opts.pty_dir, pid).unwrap();
+        let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
+        let _full = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        (0..5000).find_map(|_| std::os::unix::net::UnixStream::connect(&path).err()).expect("never full");
+        let mut st: Status = serde_json::from_value(json!({"v": 2, "name": "n", "command": "zsh", "cols": 80, "rows": 24, "activity": 5,
+            "viewers": 0, "pid": pid, "key": "0123456789abcdef", "reply": true, "st": {"state": "idle", "seq": 1}, "say": true}))
+        .unwrap();
+        let t: Text = serde_json::from_value(json!({"text": "x"})).unwrap();
+        assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
+        st.say = false;
+        assert_eq!(w.say_to(&st, &t).await, Err(code::BUSY.into()));
     }
 
-    /// A holder of this process that has the shell at its first prompt (its status changed by `more`), and for `say` the answer `says` (none: it never
-    /// answers); asked to end it is silent the first `mute` times. What it is asked, its status left out, comes out
-    /// of the channel.
+    /// A holder of this process that has the shell at its first prompt (its status changed by `more`), and for `say` the
+    /// answer `says` (none: it never answers); asked to end it is silent the first `mute` times. What it is asked, its
+    /// status left out, comes out of the channel.
     #[cfg(unix)]
     fn fake(
         w: &Worker,
