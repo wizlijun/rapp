@@ -108,6 +108,7 @@ mod tests {
             ("needs_reinstall", 7),
             ("not_owner", 7),
             ("not_here", 8),
+            ("center_unreachable", 1),
             ("whatever", 1),
         ] {
             assert_eq!(exit_code(code), n, "{code}");

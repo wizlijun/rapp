@@ -1,6 +1,8 @@
 //! CONTEXT.md entry table: parse, check, and template. Pure; no I/O.
 //! Only the one shape in the spec is accepted; the body after the header is never parsed.
 
+use std::ops::Range;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Dir,
@@ -34,22 +36,46 @@ fn bad<T>(line: usize, why: &str) -> Result<T, Bad> {
     Err(Bad { line, why: why.to_string() })
 }
 
-/// True when an address has `://user:password@`. Only the authority part is looked at.
-pub fn has_password(addr: &str) -> bool {
-    let mut rest = addr;
-    while let Some(i) = rest.find("://") {
-        rest = &rest[i + 3..];
+/// How GitHub and GitLab tokens start. One of these alone before the `@` is a secret too.
+const TOKENS: &[&str] = &["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-"];
+
+/// Where in `text` the user-info of an address (`://here@`) holds a password or a known token.
+/// Only the authority part of each address is looked at.
+fn secrets(text: &str) -> Vec<Range<usize>> {
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(i) = text[from..].find("://") {
+        from += i + 3;
+        let rest = &text[from..];
         let end = rest
             .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
             .unwrap_or(rest.len());
-        let auth = &rest[..end];
-        if let Some(at) = auth.rfind('@') {
-            if auth[..at].contains(':') {
-                return true;
+        if let Some(at) = rest[..end].rfind('@') {
+            let user = &rest[..at];
+            if user.contains(':') || TOKENS.iter().any(|t| user.starts_with(t)) {
+                out.push(from..from + at);
             }
         }
     }
-    false
+    out
+}
+
+/// True when an address has `://user:password@`, or a known token as the user name.
+pub fn has_password(addr: &str) -> bool {
+    !secrets(addr).is_empty()
+}
+
+/// `text` with the user-info of every address `has_password` flags as `***`; the rest stays as it is.
+pub fn mask(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for r in secrets(text) {
+        out.push_str(&text[from..r.start]);
+        out.push_str("***");
+        from = r.end;
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// A dir path must stay inside the repo.
@@ -135,6 +161,9 @@ pub fn parse(text: &str) -> Result<Table, Bad> {
             if let Some(d) = cur.take() {
                 entries.push(d.finish()?);
             }
+            if t == "-" || t.starts_with("- ") {
+                return bad(n, "每一项前面要缩进两个空格");
+            }
             let Some((k, v)) = split_kv(t) else {
                 return bad(n, "这一行的写法不对");
             };
@@ -175,7 +204,7 @@ pub fn parse(text: &str) -> Result<Table, Bad> {
         };
         let v = unquote(v);
         if has_password(&v) {
-            return bad(n, "地址里不能带口令");
+            return bad(n, "地址里不能带口令或令牌");
         }
         let dup = |present: bool| if present { bad(n, "这个键在同一项里写了两次") } else { Ok(()) };
         match k {
@@ -250,7 +279,8 @@ pub fn template(with: &[String]) -> Result<String, String> {
             return Err(w.clone());
         }
     }
-    let mut out = String::from("---\nentries:\n");
+    // The how-to is in header comments: `ls` prints the body as the project's conventions.
+    let mut out = String::from("---\n# 这张表列出项目的资料放在哪。想用哪一行，就去掉前面的 # 。\n# 约定写在表的下面，比如需求先在哪里建、想法记在哪里。\nentries:\n");
     for (name, use_, kind, addr) in PRESETS {
         let on = with.iter().any(|w| w == name);
         let pre = if on { "  " } else { "  # " };
@@ -259,7 +289,7 @@ pub fn template(with: &[String]) -> Result<String, String> {
         out.push_str(&format!("{pre}  kind: {}\n", kind_word(*kind)));
         out.push_str(&format!("{pre}  {where_line}\n"));
     }
-    out.push_str("---\n\n# 项目的上下文\n\n- 上面的表列出这个项目的资料放在哪。想用哪一行，就去掉前面的 # 。\n- 这里写约定，比如需求先在哪里建、想法记在哪里。\n");
+    out.push_str("---\n\n# 项目的上下文\n");
     Ok(out)
 }
 
@@ -345,6 +375,45 @@ mod tests {
         assert!(!has_password("git@github.com:a/b.git"));
         assert!(!has_password("https://h/x?a=b:c@d"));
         assert!(!has_password("https://u@h/x"));
+    }
+    #[test]
+    fn known_tokens_in_the_user_name_count_as_a_password() {
+        for p in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-"] {
+            assert!(has_password(&format!("https://{p}x1@github.com/a/b.git")), "{p}");
+        }
+        for clean in ["https://u@h/x", "https://org@dev.azure.com/x", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git", "https://github.com/ghp_x/b@c"] {
+            assert!(!has_password(clean), "{clean}");
+        }
+        let e = parse("---\nentries:\n  - use: a\n    kind: git\n    where: https://ghp_hunter2@github.com/a/b.git\n---\n").unwrap_err();
+        assert_eq!(e.line, 5);
+        assert!(!e.why.contains("hunter2"));
+    }
+    #[test]
+    fn mask_hides_only_the_user_info_of_flagged_addresses() {
+        assert_eq!(mask("postgres://u:p@db/x"), "postgres://***@db/x");
+        assert_eq!(mask("见 https://ghp_x1@h/a，和 http://u:p@q@h:80?x 。\r\n"), "见 https://***@h/a，和 http://***@h:80?x 。\r\n");
+        for same in ["", "git@h:a/b.git\n\n\thttps://u@h/x  ", "https://h/x?a=b:c@d", "a://b://c"] {
+            assert_eq!(mask(same), same);
+        }
+        assert!(!has_password(&mask("https://u:p@h/x https://u:p@h/y")));
+    }
+    #[test]
+    fn an_item_at_column_0_is_told_to_indent() {
+        for text in ["---\nentries:\n- use: a\n  kind: git\n  where: x\n---\n", "---\nentries:\n-\n---\n"] {
+            let e = parse(text).unwrap_err();
+            assert_eq!(e.line, 3);
+            assert!(e.why.contains("缩进") && e.why.contains("两个空格"), "{}", e.why);
+        }
+    }
+    #[test]
+    fn the_template_explains_itself_in_the_header_and_leaves_only_a_title_below() {
+        for with in [vec![], vec!["plain".to_string()]] {
+            let t = template(&with).unwrap();
+            let how = t.lines().position(|l| l.starts_with('#') && l.contains("想用哪一行，就去掉前面的 # ")).unwrap();
+            let first = t.lines().position(|l| l.contains("- use:")).unwrap();
+            assert!(how < first, "{t}");
+            assert_eq!(parse(&t).unwrap().notes, "# 项目的上下文\n");
+        }
     }
     #[test]
     fn template_round_trips() {

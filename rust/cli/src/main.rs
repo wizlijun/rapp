@@ -11,8 +11,6 @@ mod gui;
 mod ipc;
 mod components;
 mod ctx;
-// Parsing is not called until `ctx ls` reads the entries (the next task).
-#[cfg_attr(not(test), allow(dead_code))]
 mod ctx_table;
 mod ctx_store;
 mod statusline;

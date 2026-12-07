@@ -23,10 +23,40 @@ pub async fn prefs() {
     print!("{}", table(url, &all, &health, &local_time));
 }
 
-/// The center service this device's local service uses; None when it is not running or uses none.
-pub(crate) async fn url() -> Option<String> {
-    let r = crate::ipc::call(serde_json::json!({"cmd":"state"}), Duration::from_secs(3)).await.ok()?;
-    r["url"].as_str().filter(|u| !u.is_empty()).map(str::to_string)
+/// Why a document of the center service could not be read or written.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Why {
+    /// This device's own service does not answer, so the address is not known.
+    NoService,
+    /// No center service is in use.
+    NoCenter,
+    /// It keeps no settings documents.
+    TooOld,
+    /// No connection, or no whole reply; the text says where and how.
+    Offline(String),
+    /// It answered, but not with what was asked for.
+    Reply(String),
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Why::NoService => crate::NOT_RUNNING,
+            Why::NoCenter => "没有在用中心服务",
+            Why::TooOld => "这个中心服务太旧，没有设置同步",
+            Why::Offline(w) | Why::Reply(w) => w,
+        })
+    }
+}
+
+fn offline(url: &str, e: String) -> Why {
+    Why::Offline(format!("连不上中心服务（{url}）：{e}"))
+}
+
+/// The address of the center service this device's local service uses.
+pub(crate) async fn url() -> Result<String, Why> {
+    let r = crate::ipc::call(serde_json::json!({"cmd":"state"}), Duration::from_secs(3)).await.map_err(|_| Why::NoService)?;
+    r["url"].as_str().filter(|u| !u.is_empty()).map(str::to_string).ok_or(Why::NoCenter)
 }
 
 /// A reply body that is a document: `{"at": u64, "data": …}`.
@@ -35,12 +65,12 @@ fn as_doc(v: &Value) -> Option<(u64, Value)> {
 }
 
 /// `GET /prefs/v1/<name>` → (at, data); a document that is not there is (0, Null).
-pub(crate) async fn get_doc(url: &str, name: &str) -> Result<(u64, Value), String> {
+pub(crate) async fn get_doc(url: &str, name: &str) -> Result<(u64, Value), Why> {
     match get(url, &format!("/prefs/v1/{name}")).await {
-        Ok((200, v)) => as_doc(&v).ok_or_else(|| "中心服务回的不是文档".to_string()),
-        Ok((404, _)) => Err("这个中心服务太旧，没有设置同步".to_string()),
-        Ok((code, _)) => Err(format!("中心服务回了 {code}")),
-        Err(e) => Err(format!("连不上中心服务（{url}）：{e}")),
+        Ok((200, v)) => as_doc(&v).ok_or_else(|| Why::Reply("中心服务回的不是文档".into())),
+        Ok((404, _)) => Err(Why::TooOld),
+        Ok((code, _)) => Err(Why::Reply(format!("中心服务回了 {code}"))),
+        Err(e) => Err(offline(url, e)),
     }
 }
 
@@ -53,20 +83,20 @@ pub(crate) enum Put {
 }
 
 /// `PUT /prefs/v1/<name>` with `{"at","base","data"}`: 204 is Done, 409 is Stale.
-pub(crate) async fn put_doc(url: &str, name: &str, at: u64, base: u64, data: &Value) -> Result<Put, String> {
+pub(crate) async fn put_doc(url: &str, name: &str, at: u64, base: u64, data: &Value) -> Result<Put, Why> {
     let body = serde_json::json!({"at": at, "base": base, "data": data});
     match request("PUT", url, &format!("/prefs/v1/{name}"), Some(&body)).await {
         Ok((204, _)) => Ok(Put::Done),
         // Without a readable copy this is an error: writing over it blind would lose other projects.
-        Ok((409, v)) => as_doc(&v).map(|(at, data)| Put::Stale { at, data }).ok_or_else(|| "中心服务说文档变了，但没回新的那份".to_string()),
-        Ok((code, _)) => Err(format!("中心服务回了 {code}")),
-        Err(e) => Err(format!("连不上中心服务（{url}）：{e}")),
+        Ok((409, v)) => as_doc(&v).map(|(at, data)| Put::Stale { at, data }).ok_or_else(|| Why::Reply("中心服务说文档变了，但没回新的那份".into())),
+        Ok((code, _)) => Err(Why::Reply(format!("中心服务回了 {code}"))),
+        Err(e) => Err(offline(url, e)),
     }
 }
 
 /// Read, change, write; on Stale change the copy that came back and write once more.
 /// Two Stale in a row is an Err. The written `at` is always after the one it replaces.
-pub(crate) async fn edit_doc(url: &str, name: &str, now: u64, change: &dyn Fn(Value) -> Value) -> Result<(), String> {
+pub(crate) async fn edit_doc(url: &str, name: &str, now: u64, change: &dyn Fn(Value) -> Value) -> Result<(), Why> {
     let (mut base, mut data) = get_doc(url, name).await?;
     for _ in 0..2 {
         let next = change(data);
@@ -75,7 +105,7 @@ pub(crate) async fn edit_doc(url: &str, name: &str, now: u64, change: &dyn Fn(Va
             Put::Stale { at, data: theirs } => (base, data) = (at, theirs),
         }
     }
-    Err("中心服务上的设置一直在变，没写成".to_string())
+    Err(Why::Reply("中心服务上的设置一直在变，没写成".into()))
 }
 
 /// The lines printed, `time` turning milliseconds into a local time.
@@ -352,8 +382,9 @@ mod tests {
         let (url, _) = serve(vec![ok_json(r#"{"x":1}"#), reply("404 Not Found", r#"{"error":"not found"}"#), reply("500 Oops", "{}")]).await;
         assert!(get_doc(&url, "context").await.is_err());
         let old = get_doc(&url, "context").await.unwrap_err();
-        assert!(old.contains("太旧"), "{old}");
-        assert!(get_doc(&url, "context").await.unwrap_err().contains("500"));
+        assert!(old == Why::TooOld && old.to_string().contains("太旧"), "{old}");
+        assert!(matches!(get_doc(&url, "context").await, Err(Why::Reply(w)) if w.contains("500")));
+        assert!(matches!(get_doc("http://127.0.0.1:1", "context").await, Err(Why::Offline(w)) if w.contains("连不上") && w.contains("127.0.0.1:1")));
     }
 
     #[tokio::test]
@@ -371,7 +402,7 @@ mod tests {
     #[tokio::test]
     async fn put_doc_other_answers_are_errors_without_contents() {
         let (url, _) = serve(vec![reply("500 Oops", "{}"), conflict("not json"), conflict(r#"{"nope":1}"#)]).await;
-        let e = put_doc(&url, "context", 1, 0, &json!({"secret":"s3"})).await.unwrap_err();
+        let e = put_doc(&url, "context", 1, 0, &json!({"secret":"s3"})).await.unwrap_err().to_string();
         assert!(e.contains("500") && !e.contains("s3"));
         assert!(put_doc(&url, "context", 1, 0, &json!({})).await.is_err());
         assert!(put_doc(&url, "context", 1, 0, &json!({})).await.is_err());

@@ -28,18 +28,26 @@ pub fn origin(repo: &Path) -> Origin {
     }
 }
 
-fn common_dir(repo: &Path) -> Option<PathBuf> {
+/// The repo's own git directory: `.git`, or where the `.git` file points.
+fn git_dir(repo: &Path) -> Option<PathBuf> {
     let dot = repo.join(".git");
-    let gitdir = if dot.is_dir() {
-        dot
-    } else {
-        let text = std::fs::read_to_string(&dot).ok()?;
-        let line = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))?.trim();
-        if line.is_empty() {
-            return None;
-        }
-        repo.join(line) // an absolute path replaces the base
-    };
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let line = text.lines().find_map(|l| l.trim().strip_prefix("gitdir:"))?.trim();
+    // An absolute path replaces the base.
+    (!line.is_empty()).then(|| repo.join(line))
+}
+
+/// A worktree made by `git worktree add`: `.git` is a file and there is a `commondir`. A submodule has none.
+pub fn linked_worktree(repo: &Path) -> bool {
+    repo.join(".git").is_file() && git_dir(repo).is_some_and(|g| g.join("commondir").is_file())
+}
+
+/// The git directory all worktrees of a repo share.
+pub fn common_dir(repo: &Path) -> Option<PathBuf> {
+    let gitdir = git_dir(repo)?;
     match std::fs::read_to_string(gitdir.join("commondir")) {
         Ok(c) if !c.trim().is_empty() => Some(gitdir.join(c.trim())),
         _ => Some(gitdir),
@@ -193,6 +201,14 @@ mod tests {
         assert_eq!(origin(t.path()), Origin::HasPassword);
     }
     #[test]
+    fn origin_with_only_a_token_is_flagged() {
+        let t = tempfile::tempdir().unwrap();
+        repo(t.path(), "[remote \"origin\"]\n\turl = https://ghp_x1@github.com/a/b.git\n");
+        assert_eq!(origin(t.path()), Origin::HasPassword);
+        repo(t.path(), "[remote \"origin\"]\n\turl = https://org@dev.azure.com/x\n");
+        assert_eq!(origin(t.path()), Origin::Url("https://org@dev.azure.com/x".into()));
+    }
+    #[test]
     fn no_origin() {
         let t = tempfile::tempdir().unwrap();
         repo(t.path(), "[core]\n");
@@ -221,12 +237,26 @@ mod tests {
         assert_eq!(origin(&wt), Origin::Url("git@github.com:acme/hemory-vault.git".into()));
     }
     #[test]
+    fn only_a_linked_worktree_is_called_one() {
+        let t = tempfile::tempdir().unwrap();
+        let (main, wt) = (t.path().join("main"), t.path().join("wt"));
+        repo(&main, CFG);
+        let meta = main.join(".git/worktrees/wt");
+        fs::create_dir_all(&meta).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        assert!(!linked_worktree(&wt)); // no commondir, like a submodule
+        fs::write(meta.join("commondir"), "../..\n").unwrap();
+        assert!(linked_worktree(&wt) && !linked_worktree(&main) && !linked_worktree(t.path()));
+    }
+    #[test]
     fn relative_gitdir_without_commondir() {
         let t = tempfile::tempdir().unwrap();
         let sm = t.path().join("sm");
         fs::create_dir_all(sm.join("mods/x")).unwrap();
         fs::write(sm.join("mods/x/config"), CFG).unwrap();
         fs::write(sm.join(".git"), "gitdir: mods/x\n").unwrap();
+        assert!(!linked_worktree(&sm));
         assert_eq!(origin(&sm), Origin::Url("git@github.com:acme/hemory-vault.git".into()));
     }
     #[test]
