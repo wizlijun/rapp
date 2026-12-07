@@ -41,7 +41,7 @@
 | --- | --- |
 | `Open` | 没有名字完全相同的终端，`dir` 在，而且过了上次开窗口的等待时间 |
 | `Type` | 有这个终端，前台是它自己的 shell，停在空的提示符 |
-| `Push` | Host 的程序在前台，有状态且不是 `blocked`，到了巡检的时间；正在干活（`working`）就等它停下，最多多等 1 个间隔 |
+| `Push` | Host 的程序在前台，有状态且不是 `blocked`，到了巡检的时间；正在干活（`working`）就等它停下；这一段 `working` 满了 1 个间隔就照送 |
 | `Remind` | 这一次 `blocked` 已满 `blocked_minutes`，还没有提醒过 |
 | `Clear` | 提醒过的那一次 `blocked` 结束了（包括终端没了、组件被关掉） |
 | `Degraded(原因)` | 见下面 |
