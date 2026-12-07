@@ -3082,3 +3082,8 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.139`（`0027f579` / `a78713a4`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.139](https://github.com/wizlijun/rapp/releases/tag/v0.15.139) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`/`SHA256SUMS`、`latest.json` 共 12 项资产及 `Latest` 标记）。
 - [x] 对齐 `0.15.139`（随上游 `0.15.138`–`0.15.139` 版本发布与发版说明同步）：更新 `scripts/package-linux.sh` `README-LINUX.txt`，通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,586 项测试（`+5585 ~7` + `local_section_test.dart` 51/51 单独复跑全过）。
 - [x] `v0.15.139`（源码 `ddc9f6d2`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.139` 全部 12 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-04-linux-015139-parity.md`。
+
+## 手机消息显示时间、新的在前（2026-12-07，feat/phone-msg-time）
+
+- [x] 手机首页的消息卡片和消息行显示发送时间（今天只写时分，昨天写「昨天」，更早写日期）；消息新的在前；正在看的那条不会被新到的顶掉，切到后台再回来从最新的看起
+- [ ] 实机：手机上看到消息带时间、最新的在最上面；点「知道了」后换成剩下里最新的一条

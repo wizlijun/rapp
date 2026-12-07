@@ -53,6 +53,11 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   /// The item the user opened as the card (H6); null = the first one.
   String? _open;
+
+  /// The message on the card. A newer one goes to the rows, not under the finger on its way to 「知道了」;
+  /// dropped when the app hides, so coming back starts with the newest.
+  String? _reading;
+  late final AppLifecycleListener _life;
   bool _all = false;
   bool _allWorking = false;
   final _workKey = GlobalKey();
@@ -68,10 +73,12 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _enter = EnterWhenOpen(_s, _nav);
     _nav.addListener(_onNav);
+    _life = AppLifecycleListener(onHide: () => setState(() => _reading = null));
   }
 
   @override
   void dispose() {
+    _life.dispose();
     _nav.removeListener(_onNav);
     _enter.dispose();
     super.dispose();
@@ -180,7 +187,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final h7 = m.items.every((i) => i.kind == HomeKind.done);
     final items = h7 ? const <HomeItem>[] : m.items;
     final empty = h7 && m.working.isEmpty && m.recentDone.isEmpty;
-    final HomeItem? card = items.isEmpty ? null : (items.where((i) => i.id == _open).firstOrNull ?? items.first);
+    HomeItem? card = items.where((i) => i.id == _open).firstOrNull ?? items.firstOrNull;
+    if (card != null && card.id != _open && card.kind == HomeKind.message) {
+      card = items.where((i) => i.id == _reading).firstOrNull ?? card;
+    }
+    _reading = card?.kind == HomeKind.message ? card!.id : null;
     final rows = [for (final i in items) if (i != card) i];
     final from = _nav.cameFrom;
     // A session that is gone has no row: its raw key is nothing to show or tap.
