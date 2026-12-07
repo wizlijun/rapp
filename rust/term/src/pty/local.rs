@@ -517,25 +517,31 @@ mod tests {
         let done = std::sync::Arc::new(AtomicBool::new(false));
         let stop = done.clone();
         let caller = std::thread::spawn(move || {
+            use std::os::unix::fs::MetadataExt;
+            let file = || std::fs::symlink_metadata(&path).map(|m| m.ino()).ok();
             let (mut met, mut refused) = (0, 0);
             while !stop.load(Ordering::Relaxed) {
                 match std::os::unix::net::UnixStream::connect(&path) {
-                    Ok(_) => met += 1,
+                    // Once each: nobody accepts here, and on macOS a full backlog refuses as well.
+                    Ok(_) => {
+                        met += 1;
+                        let this = file();
+                        while this.is_some() && file() == this && !stop.load(Ordering::Relaxed) {}
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => refused += 1,
                     Err(_) => {}
                 }
             }
             (met, refused)
         });
-        // Each goes on listening for a while after its file is gone: a refusal is only ever from before it began.
-        let mut old = std::collections::VecDeque::new();
-        for _ in 0..3000 {
+        // All go on listening after their file is gone: a refusal is only ever from before one began.
+        let mut all = Vec::new();
+        for _ in 0..100 {
             let (l, p) = listen(d.path(), 5).await.unwrap();
+            // Time for the caller to come by.
+            std::thread::sleep(Duration::from_micros(200));
             std::fs::remove_file(p).unwrap();
-            old.push_back(l);
-            if old.len() > 50 {
-                old.pop_front();
-            }
+            all.push(l);
         }
         done.store(true, Ordering::Relaxed);
         let (met, refused) = caller.join().unwrap();
