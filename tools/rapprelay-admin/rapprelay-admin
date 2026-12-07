@@ -452,7 +452,7 @@ class Gmail:
 
     def send(self, to, subject, text):
         """Sends, then deletes the copy in Sent for good. True when the copy is gone; raises Fail
-        only when nothing was sent: after that the link is out, whatever happens to the copy."""
+        when Gmail did not confirm the send, never for the copy: by then the link is out."""
         msg = EmailMessage()
         msg["From"] = self.sender
         msg["To"] = to
