@@ -21,7 +21,6 @@ use serde_json::{json, Value};
 use std::future::Future;
 #[cfg(unix)]
 use std::pin::Pin;
-#[cfg(unix)]
 use std::time::Duration;
 
 /// Why a command was not done: the `error` of its answer, which has `term` too once the terminal was found. An open can
@@ -66,6 +65,11 @@ pub mod code {
 
 /// The most terminals one caller has open at a time.
 pub const MAX_CHILDREN: usize = 8;
+/// How long a holder that closed the connection is left alone before it is asked again.
+const CLOSED_AGAIN: Duration = Duration::from_millis(200);
+/// How long an open with nothing to run waits for the new terminal's first state.
+#[cfg(unix)]
+const STATE_WAIT: Duration = Duration::from_secs(5);
 /// How often a new terminal is asked whether its shell is at the prompt.
 #[cfg(unix)]
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
@@ -162,15 +166,21 @@ impl Worker {
         }
     }
 
-    /// A scan; with a holder too slow to answer, again up to three times.
+    /// A scan; with a holder that gave no answer, again up to three times. One that only closed the connection gave none
+    /// either, and is among the `silent` here.
     async fn patient_scan(&self) -> local::Scan {
         let mut scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
         for _ in 0..3 {
-            if scan.silent == 0 {
+            if scan.silent + scan.closed == 0 {
                 break;
+            }
+            // A silent one has taken its time already.
+            if scan.silent == 0 {
+                tokio::time::sleep(CLOSED_AGAIN).await;
             }
             scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
         }
+        scan.silent += std::mem::take(&mut scan.closed);
         scan
     }
 
@@ -330,7 +340,8 @@ impl Worker {
 
     /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
-    /// front alone. When `gone` completes before its turn, no window is opened; when it does while the window opens, the
+    /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
+    /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does while the window opens, the
     /// terminal is ended again.
     #[cfg(unix)]
     pub(super) async fn open_cmd(
@@ -458,7 +469,7 @@ impl Worker {
         (!answered && saved::held(&self.opts.pty_dir, &s, self.boot_time())).then_some(s.name)
     }
 
-    /// Type `line`, if any, in the new terminal `st` at its shell's first prompt. When that cannot be done, or `gone` completes
+    /// Type `line` in the new terminal `st` at its shell's first prompt; with none, only wait for its first state. When that cannot be done, or `gone` completes
     /// first (nobody would be told of the terminal), it is ended, not left with an idle shell; but not when the line may
     /// have gone. The error is the answer.
     #[cfg(unix)]
@@ -470,11 +481,7 @@ impl Worker {
     ) -> Result<(), Value> {
         let done = match line {
             Some(line) => self.type_first(st, line, gone).await,
-            None => tokio::select! {
-                biased;
-                _ = gone => Err(ASKER_GONE.into()),
-                _ = std::future::ready(()) => Ok(()),
-            },
+            None => self.first_state(st, gone).await,
         };
         match done {
             Ok(()) => Ok(()),
@@ -500,6 +507,26 @@ impl Worker {
         }
         self.sweep_later();
         ended
+    }
+
+    /// Wait until the new terminal `st` has a state. A shell without the hook never has: running out of time is no error.
+    #[cfg(unix)]
+    async fn first_state(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
+        let Ok((path, token)) = self.reach(st) else { return Ok(()) };
+        let end = tokio::time::Instant::now() + STATE_WAIT.min(self.opts.prompt_wait);
+        loop {
+            let now = tokio::select! {
+                biased;
+                _ = &mut gone => return Err(ASKER_GONE.into()),
+                now = local::status(&path, &token) => now,
+            };
+            match now {
+                Ok(s) if s.st().is_some() => return Ok(()),
+                Err(Probe::Gone) => return Err(code::GONE.into()),
+                _ if tokio::time::Instant::now() >= end => return Ok(()),
+                _ => tokio::time::sleep(PROMPT_EVERY).await,
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -583,18 +610,24 @@ mod tests {
         assert!(is_called("w-2-2", "w-2"));
     }
 
-    /// A holder of this process that has the shell at its first prompt, and for `say` the answer `says` (none: it never
+    /// A holder of this process that has the shell at its first prompt (its status changed by `more`), and for `say` the answer `says` (none: it never
     /// answers); asked to end it is silent the first `mute` times. What it is asked, its status left out, comes out
     /// of the channel.
     #[cfg(unix)]
-    fn fake(w: &Worker, says: Option<&'static str>, mut mute: usize) -> (Status, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    fn fake(
+        w: &Worker,
+        more: Value,
+        says: Option<&'static str>,
+        mut mute: usize,
+    ) -> (Status, tokio::sync::mpsc::UnboundedReceiver<String>) {
         let pid = std::process::id();
         let dir = &w.opts.pty_dir;
         local::ensure_dirs(dir).unwrap();
         let token = local::token(dir).unwrap();
         let l = tokio::net::UnixListener::bind(local::endpoint_path(dir, pid).unwrap()).unwrap();
-        let status = json!({"v": 2, "name": "n", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+        let mut status = json!({"v": 2, "name": "n", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
             "pid": pid, "key": "0123456789abcdef", "reply": true, "prompt": true, "st": {"state": "idle", "seq": 1}, "say": true});
+        status.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let st = serde_json::from_value(status.clone()).unwrap();
         let (tx, ops) = tokio::sync::mpsc::unbounded_channel();
         tokio::spawn(async move {
@@ -640,12 +673,23 @@ mod tests {
         mute: usize,
         gone: impl Future<Output = ()>,
     ) -> (Result<(), Value>, Vec<String>) {
+        first_with(json!({}), line, says, mute, gone).await
+    }
+
+    #[cfg(unix)]
+    async fn first_with(
+        more: Value,
+        line: Option<&str>,
+        says: Option<&'static str>,
+        mute: usize,
+        gone: impl Future<Output = ()>,
+    ) -> (Result<(), Value>, Vec<String>) {
         let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
         let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
         opts.launch_with = Some("/usr/bin/true".into());
         opts.prompt_wait = Duration::from_millis(400);
         let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
-        let (st, mut ops) = fake(&w, says, mute);
+        let (st, mut ops) = fake(&w, more, says, mute);
         tokio::pin!(gone);
         let r = w.run_first(&st, line, gone).await;
         (r, std::iter::from_fn(|| ops.try_recv().ok()).collect())
@@ -682,6 +726,20 @@ mod tests {
     async fn a_new_terminal_whose_asker_left_is_ended() {
         assert_eq!(first_of(None, None, 0, std::future::pending()).await, (Ok(()), words(&[])));
         let (r, asked) = first_of(None, None, 0, std::future::ready(())).await;
+        assert!(r.is_err());
+        assert_eq!(asked, ["end"]);
+    }
+
+    /// The first state of a shell that tells none is waited for, not insisted on; an asker that leaves meanwhile has left.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_terminal_need_not_have_a_state() {
+        let t = std::time::Instant::now();
+        let never = std::future::pending();
+        assert_eq!(first_with(json!({"st": null}), None, None, 0, never).await, (Ok(()), words(&[])));
+        assert!(t.elapsed() >= Duration::from_millis(400), "{:?}", t.elapsed());
+        let leaves = tokio::time::sleep(Duration::from_millis(200));
+        let (r, asked) = first_with(json!({"st": null}), None, None, 0, leaves).await;
         assert!(r.is_err());
         assert_eq!(asked, ["end"]);
     }

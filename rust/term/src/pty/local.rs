@@ -220,14 +220,18 @@ pub fn new_key() -> String {
     format!("{:016x}", h.finish())
 }
 
+/// What [`status`] makes of a connection that was closed with no reply at all.
+const CLOSED: &str = "closed";
+
 /// Asks the endpoint at `path` for its status.
 pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     let ask = async {
         let mut s = imp::dial(path).await.map_err(|e| unreached(path, &e))?;
         send_head(&mut s, "status", token).await.map_err(|_| Probe::Busy)?;
-        let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
-        let Ok(Got::Line(line)) = got else {
-            return Err(Probe::Refused("bad status".into()));
+        let line = match Lines::new(BufReader::new(s), MAX_IN_LINE).next().await {
+            Ok(Got::Line(line)) => line,
+            Ok(Got::TooLong) => return Err(Probe::Refused("bad status".into())),
+            Ok(Got::Eof) | Err(_) => return Err(Probe::Refused(CLOSED.into())),
         };
         let v: serde_json::Value = serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad status".into()))?;
         if let Some(e) = v.get("error") {
@@ -313,6 +317,8 @@ pub struct Scan {
     pub silent: usize,
     /// Some endpoint answered, but with no status (another token, a version not understood here, a closed connection).
     pub refused: bool,
+    /// How many of those only closed the connection, as one out of file descriptors does: it may answer the next time.
+    pub closed: usize,
 }
 
 /// [`scan_all`], and whether some endpoint refused: whoever must not miss a session counts that one too.
@@ -330,7 +336,10 @@ pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
                 let _ = std::fs::remove_file(&path);
             }
             Err(Probe::Busy) => scan.silent += 1,
-            Err(Probe::Refused(_)) => scan.refused = true,
+            Err(Probe::Refused(e)) => {
+                scan.refused = true;
+                scan.closed += usize::from(e == CLOSED);
+            }
         }
     }
     scan.live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
@@ -662,9 +671,16 @@ mod tests {
         let tok = token(d.path()).unwrap();
         let mut dead = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         dead.wait().unwrap();
-        let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        // One with no file open at all; its output ends when the last of them is closed.
+        let mut bare = std::process::Command::new("/bin/sh")
+            .args(["-c", "exec /bin/sleep 30 <&- 2>&- >&-"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Read::read_to_end(&mut bare.stdout.take().unwrap(), &mut Vec::new()).unwrap();
         // The last is root's.
-        let left = [dead.id(), other.id(), 1].map(|pid| socket_path(d.path(), pid).unwrap());
+        let left = [dead.id(), other.id(), bare.id(), 1].map(|pid| socket_path(d.path(), pid).unwrap());
         for p in &left {
             drop(std::os::unix::net::UnixListener::bind(p).unwrap());
             // A process another test starts just then has the socket too, until it runs its program.
@@ -675,8 +691,10 @@ mod tests {
             }
         }
         let (live, busy) = scan_all(d.path(), &tok).await;
-        let _ = other.kill();
-        let _ = other.wait();
+        for mut c in [other, bare] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         assert!(live.is_empty() && !busy);
         assert!(left.iter().all(|p| !p.exists()));
     }

@@ -157,10 +157,14 @@ fn listening(pid: i32) -> std::io::Result<Vec<PathBuf>> {
     loop {
         fds.clear();
         fds.reserve(room);
+        // For a process with no file open it returns 0 and leaves errno as it was.
+        // SAFETY: this thread's own errno.
+        unsafe { *libc::__error() = 0 };
         // SAFETY: `fds` has room for that many bytes.
         let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (room * one) as i32) };
         if n <= 0 {
-            return Err(std::io::Error::last_os_error());
+            let e = std::io::Error::last_os_error();
+            return if e.raw_os_error() == Some(0) { Ok(Vec::new()) } else { Err(e) };
         }
         let n = n as usize / one;
         // SAFETY: the kernel wrote `n` of them.

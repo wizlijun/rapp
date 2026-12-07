@@ -1784,17 +1784,54 @@ async fn open_cmd_runs_its_command() {
     assert!(!rest.iter().any(|l| l.contains("hush-cmd")) && !err.contains("hush-cmd"), "{rest:?} {err}");
 }
 
+/// What is sent right after an open has a state to count from: whoever waits for what comes after it can.
+#[tokio::test]
+async fn a_shell_just_opened_has_a_state() {
+    let w = homed_worker().await;
+    if !hooked(&w).await {
+        return;
+    }
+    // As with many a start-up file, the prompt comes some time after the window.
+    for f in [".zshrc", ".bash_profile"] {
+        std::fs::write(w.dir.path().join("home").join(f), "PS1='$ '\nHISTFILE=\nsleep 1\n").unwrap();
+    }
+    let shell = default_shell(&w).await;
+    for argv in [&[shell.as_str()][..], &[]] {
+        let v = one(&w, open_cmd(None, None, "/tmp", argv)).await;
+        assert_eq!(v["ok"], true, "{v}");
+        let id = v["term"].as_str().unwrap();
+        let v = one(&w, say(None, id, "echo hi", None)).await;
+        assert_eq!(v["ok"], true, "{v}");
+        let seq = v["seq"].as_u64().unwrap_or_else(|| panic!("no state: {v}"));
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let v = find(&w, id).await;
+            if v["st"]["state"] == "done" && v["st"]["seq"].as_u64().unwrap() > seq {
+                break;
+            }
+            assert!(Instant::now() < end, "nothing after {seq}: {v}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn open_cmd_with_a_shells_name_starts_that_shell() {
     let w = homed_worker().await;
     let list = &w.ask(json!({"op": "list"})).await[0];
     let sh = list["hosts"][0]["shells"].as_array().unwrap().iter().find(|s| s["name"] == "sh").unwrap().clone();
     let path = sh["path"].as_str().unwrap();
-    for word in ["sh", path] {
-        let v = one(&w, open_cmd(None, None, "/tmp", &[word])).await;
+    // It has no hook, so its state is never known: waited for a while, then opened all the same.
+    let t = Instant::now();
+    let opens = ["sh", path].map(|word| open_cmd(None, None, "/tmp", &[word]));
+    let (a, b) = tokio::join!(one(&w, opens[0].clone()), one(&w, opens[1].clone()));
+    assert!(t.elapsed() >= Duration::from_secs(5), "{:?}", t.elapsed());
+    for v in [a, b] {
         assert_eq!(v["ok"], true, "{v}");
-        let name = v["name"].as_str().unwrap();
-        assert_eq!(pty::wait_status(&w.pty_dir(), name).await.command, format!("{path} -l"));
+        let st = pty::wait_status(&w.pty_dir(), v["name"].as_str().unwrap()).await;
+        assert_eq!((st.command.as_str(), st.st()), (format!("{path} -l").as_str(), None));
     }
     end_all(&w.pty_dir()).await;
     w.stop().await;
@@ -2022,6 +2059,44 @@ async fn a_name_is_not_looked_up_past_a_silent_terminal() {
     assert_eq!(one(&w, read(&id)).await["ok"], true);
     drop(frozen);
     assert_eq!(find(&w, "w").await["error"], "ambiguous");
+    w.stop().await;
+}
+
+/// A holder out of file descriptors takes a call and drops it: that is no answer. An error is one.
+#[tokio::test]
+async fn a_dropped_call_is_no_answer_to_a_name() {
+    let w = Worker::start(None).await;
+    let (win, id) = window(&w, "w-2", CAT).await;
+    let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
+    // What the holder says to its first callers, nothing for a closed connection; then to all others.
+    let holder = |mut first: usize, then: &'static str| {
+        let _ = std::fs::remove_file(&sock);
+        let l = tokio::net::UnixListener::bind(&sock).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                let mut s = BufReader::new(s);
+                let mut line = String::new();
+                for _ in 0..2 {
+                    let _ = s.read_line(&mut line).await;
+                }
+                let _ = s.write_all(if first > 0 { "" } else { then }.as_bytes()).await;
+                first = first.saturating_sub(1);
+            }
+        })
+    };
+    let drops = holder(usize::MAX, "");
+    assert_eq!(one(&w, say(None, "w", "hush-e1", None)).await, json!({"error": "busy"}));
+    assert_eq!(find(&w, "w-2").await, json!({"error": "busy"}));
+    assert_eq!(one(&w, say(None, &id, "yes-e2", None)).await["ok"], true);
+    win.wait_output("yes-e2\r\nyes-e2");
+    assert!(!win.output().contains("hush"), "{:?}", win.output());
+    drops.abort();
+    let _ = drops.await;
+    // It has one again after a moment; and it is not a terminal of ours.
+    let answers = holder(2, "{\"error\":\"bad token\"}\n");
+    assert_eq!(find(&w, "w").await["term"], json!(id));
+    answers.abort();
     w.stop().await;
 }
 
