@@ -1,0 +1,138 @@
+//! A service with the real `rapp-term` on a data root of its own. No Terminal.app: a launcher of the test's own runs each
+//! window's file in a pty.
+
+use super::{bins, term_bin, PASSWORD, TEST_PORTS};
+use rapp_service::{HostOpts, Service};
+use rapp_update::fake::FakeRunner;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+/// The device's id.
+pub const ID: &str = "123456789";
+/// Shells start slowly on a busy machine.
+pub const LONG: Duration = Duration::from_secs(30);
+
+/// The data root, a short directory (for the terminals' sockets), and the programs. Dropped, it ends every window, terminal
+/// and program started in it: drop the service first.
+pub struct Windows {
+    pub root: PathBuf,
+    bins: TempDir,
+    _dir: TempDir,
+}
+
+pub fn script(path: &Path, body: &str) {
+    std::fs::write(path, body).unwrap();
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+}
+
+impl Windows {
+    pub fn new() -> Windows {
+        let dir = tempfile::Builder::new().prefix("rh").tempdir_in("/tmp").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (home, bins, at) = (root.join("l"), bins(), root.display());
+        for d in [&home, &root.join("home")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let key = rapp_wire::Key::new_local().to_string();
+        let cfg = json!({"id": ID, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0, "key": key});
+        rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
+        std::fs::write(home.join("term.json"), r#"{"allow":true}"#).unwrap();
+        // A shell that ends after its test writes nothing.
+        for f in [".zshrc", ".bash_profile"] {
+            std::fs::write(root.join("home").join(f), "PS1='$ '\nHISTFILE=\n").unwrap();
+        }
+        // `script` gives up its window when its input ends, so the input is held open. The whole window is one process
+        // group, noted to be ended.
+        script(
+            &root.join("launch.sh"),
+            &format!(
+                "#!/bin/sh\necho \"${{RAPP_LAUNCH_BACKGROUND:-0}}\" >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
+                 unset ZDOTDIR RAPP_ZDOTDIR TERM_PROGRAM\nexport HOME='{at}/home'\nset -m\n\
+                 {{ sleep 600 | script -q /dev/null sh \"$2\"; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
+            ),
+        );
+        let term = bins.path().join("rapp-term");
+        std::fs::remove_file(&term).unwrap();
+        script(
+            &term,
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = serve ] && [ -e '{at}/serve.sh' ] && exec '{at}/serve.sh'\n\
+                 [ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh'\nexec '{bin}' \"$@\"\n",
+                bin = term_bin().display()
+            ),
+        );
+        Windows { root, bins, _dir: dir }
+    }
+
+    pub async fn service(&self, host: Option<HostOpts>) -> Service {
+        let home = self.home();
+        Service::start(rapp_service::Opts {
+            home: home.clone(),
+            bin_dir: Some(self.bins.path().to_path_buf()),
+            gui: None,
+            lock_grace: Duration::from_secs(1),
+            worker_idle: Duration::from_secs(60),
+            log_dir: home.join("logs"),
+            runner: Arc::new(FakeRunner::new()),
+            update: None,
+            data_root: Some(self.root.clone()),
+            advertise_lan: None,
+            forward_sum_every: Duration::from_secs(600),
+            forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
+            channels: true,
+            pacing: true,
+            map_ports: TEST_PORTS,
+            own_ports: true,
+            load: None,
+            ai_usage: None,
+            host,
+            resident: None,
+            prelogin: false,
+        })
+        .await
+        .unwrap()
+    }
+
+    /// The service's `local/`.
+    pub fn home(&self) -> PathBuf {
+        self.root.join("l")
+    }
+
+    /// The lines of `<root>/<file>`. `launches` has one for each window: `1` when its app was to stay where it is.
+    /// What a test's program writes to `pids` is ended with the rest.
+    pub fn lines(&self, file: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(self.root.join(file)).unwrap_or_default();
+        text.lines().map(String::from).collect()
+    }
+}
+
+impl Drop for Windows {
+    fn drop(&mut self) {
+        // SIGTERM first, so that a terminal ends its program.
+        for (signal, rounds) in [("-TERM", 30), ("-KILL", 30)] {
+            for _ in 0..rounds {
+                let mut all = self.lines("pids");
+                all.extend(self.lines("groups").iter().map(|g| format!("-{g}")));
+                let sockets = std::fs::read_dir(self.home().join("term/pty")).into_iter().flatten().flatten();
+                all.extend(sockets.filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".sock")?.to_string())));
+                // Every one of them, also once one was still there.
+                if all.iter().filter(|p| kill(signal, p)).count() == 0 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        eprintln!("some of the test's programs did not end: {}", self.root.display());
+    }
+}
+
+/// Whether there was such a process (or, `-<pid>`, group).
+pub fn kill(signal: &str, pid: &str) -> bool {
+    let mut c = Command::new("/bin/kill");
+    c.args([signal, "--", pid]).stdout(Stdio::null()).stderr(Stdio::null());
+    c.status().is_ok_and(|s| s.success())
+}
