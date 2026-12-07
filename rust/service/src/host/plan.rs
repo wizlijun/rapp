@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 // Shown as the component's reason.
 pub const NO_DIR: &str = "Host 的目录不见了";
 pub const NO_DESKTOP: &str = "桌面没有登录，开不出终端窗口";
+pub const ASKING: &str = "系统在问能不能控制终端，请在这台电脑上点允许";
+pub const DENIED: &str = "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许";
+pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
 pub const OTHER_PROGRAM: &str = "叫这个名字的终端里在跑别的程序";
 pub const SAME_NAME: &str = "有不止一个终端叫这个名字";
 pub const LINE_NOT_EMPTY: &str = "命令行里有没执行的字，或者看不出是不是空的，没有启动 Host";
@@ -101,6 +104,8 @@ pub struct TermRow {
     /// Whether its shell is at an empty prompt; none from an old holder.
     pub prompt: Option<bool>,
     pub ps: Option<PsRow>,
+    /// When something was last typed into it, by anybody (what the component sends counts too); none when nothing was.
+    pub input: Option<u64>,
 }
 
 /// What the program says about itself.
@@ -137,6 +142,8 @@ pub struct Waits {
     pub open_failed: [u64; 3],
     /// After an open that worked; the terminal must be there this long for the open to count as one that worked.
     pub opened: u64,
+    /// Before saying that a terminal which does not answer keeps a new one from being opened.
+    pub unclear: u64,
     /// Before the start command is sent again.
     pub typed: u64,
     /// A start that runs this long worked.
@@ -147,6 +154,8 @@ pub struct Waits {
     pub settle: u64,
     /// Before a Host started in sight gets its first patrol.
     pub first_push: u64,
+    /// After somebody else typed, before a patrol: what they typed may not be sent yet.
+    pub others: u64,
     /// Before saying that the command line is not empty.
     pub line: u64,
     /// Before saying that the Host has no status.
@@ -160,11 +169,13 @@ impl Default for Waits {
         Waits {
             open_failed: [60, 120, 300],
             opened: 60,
+            unclear: 120,
             typed: 30,
             ran: 60,
             starts_failed: 600,
             settle: 30,
             first_push: 20,
+            others: 300,
             line: 60,
             no_status: 120,
             unsent: 600,
@@ -177,6 +188,24 @@ const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", 
 
 /// This many failed starts in a row, and the next waits for `Waits::starts_failed`.
 const STARTS: u32 = 3;
+
+/// Input noted within this many seconds of what the component sent is the component's own.
+const OWN_INPUT: u64 = 2;
+
+// Answers of rapp-term's `open_named` and `reply`, as in its serve.rs and pty/reply.rs (private there).
+/// Not opened: it could not see whether the name is taken.
+const TERM_BUSY: &str = "text terminal busy";
+/// Not opened: the name is taken.
+const NAME_TAKEN: &str = "name taken";
+/// Not sent: somebody typed since the status began.
+const TYPED: &str = "typed";
+/// The others that surely sent nothing: another status by now, the terminal gone (two ways), an old holder.
+const NOT_SENT: [&str; 4] = [
+    "changed",
+    "ended",
+    "no such text terminal",
+    "this window was opened by an older version and cannot take a reply",
+];
 
 /// What is in front in a terminal.
 #[derive(Clone, Copy, PartialEq)]
@@ -219,12 +248,15 @@ struct HostRun {
     no_status: Option<u64>,
 }
 
-/// What is remembered from one look to the next.
+/// What is remembered from one look to the next, for one `HostCfg`: changed settings need a new `Mem`, once the
+/// reminder was taken back if `reminder_stands`.
 pub struct Mem {
     waits: Waits,
     /// When the component started.
     started: u64,
     busy: bool,
+    /// Since when there is no telling whether the terminal is there.
+    unclear: Option<u64>,
     dir_ok: bool,
     /// The terminal seen last, and when it was first seen.
     term: Option<(String, u64)>,
@@ -254,6 +286,11 @@ pub struct Mem {
     /// The status seen last, and since when patrols are refused for what was typed at it.
     seq: Option<u64>,
     unsent: Option<u64>,
+    /// The status the last patrol was sent to: that patrol is input too.
+    pushed_seq: Option<u64>,
+    /// The last input as the terminal gives it, and the same on this clock when it was not the component's.
+    input: Option<u64>,
+    others: Option<u64>,
     /// The question the Host is at: its `since`, and the same on this clock.
     question: Option<(u64, u64)>,
     /// The `since` of the question there is a reminder of.
@@ -268,6 +305,7 @@ impl Mem {
             waits,
             started: now,
             busy: false,
+            unclear: None,
             dir_ok: true,
             term: None,
             watched: false,
@@ -284,6 +322,9 @@ impl Mem {
             line: None,
             seq: None,
             unsent: None,
+            pushed_seq: None,
+            input: None,
+            others: None,
             question: None,
             reminded: None,
             may_stand: true,
@@ -295,7 +336,9 @@ impl Mem {
     pub fn see(&mut self, cfg: &HostCfg, terms: &[TermRow], busy: bool, dir_ok: bool, now: u64) {
         self.set_back(now);
         (self.busy, self.dir_ok) = (busy, dir_ok);
-        match named(cfg, terms)[..] {
+        let rows = named(cfg, terms);
+        self.unclear = (busy && rows.is_empty()).then(|| self.unclear.unwrap_or(now));
+        match rows[..] {
             [] if busy => {}
             [] => {
                 self.left(now);
@@ -323,6 +366,10 @@ impl Mem {
         let seq = row.ps.as_ref().map(|ps| ps.seq);
         if self.seq != seq {
             (self.seq, self.unsent) = (seq, None);
+        }
+        if self.input != row.input {
+            self.input = row.input;
+            self.others = row.input.filter(|t| !self.is_own(*t)).map(|t| t.min(now));
         }
         let front = front(cfg, row);
         match front {
@@ -359,10 +406,18 @@ impl Mem {
         });
     }
 
+    /// Whether input at `t` is what the component sent last.
+    fn is_own(&self, t: u64) -> bool {
+        let pushed = self.run.as_ref().and_then(|r| r.pushed);
+        [self.typed, pushed].into_iter().flatten().any(|own| own.abs_diff(t) <= OWN_INPUT)
+    }
+
     /// The terminal seen so far is gone, and what ran in it.
     fn left(&mut self, now: u64) {
         self.start_ended(now);
-        (self.run, self.line, self.seq, self.unsent, self.question) = (None, None, None, None, None);
+        (self.run, self.line, self.question) = (None, None, None);
+        (self.seq, self.unsent, self.pushed_seq) = (None, None, None);
+        (self.input, self.others) = (None, None);
     }
 
     /// The Host is not running: a start that did not last until now failed.
@@ -389,6 +444,8 @@ impl Mem {
             self.start_failed.as_mut(),
             self.line.as_mut(),
             self.unsent.as_mut(),
+            self.unclear.as_mut(),
+            self.others.as_mut(),
             self.question.as_mut().map(|q| &mut q.1),
         ];
         for t in times.into_iter().flatten() {
@@ -403,6 +460,8 @@ impl Mem {
                 (self.opened, self.open_pending, self.open_why) = (Some(now), true, None);
                 self.open_wait = Some((now, self.waits.opened));
             }
+            // No window was tried: the next look tells more.
+            Err(e) if e == TERM_BUSY || e == NAME_TAKEN => {}
             Err(e) => self.open_failed(Some(&e), now),
         }
     }
@@ -416,8 +475,8 @@ impl Mem {
         self.open_why = Some(match e {
             Some(launch::NO_DESKTOP) => NO_DESKTOP.into(),
             Some(rapp_term::config::OFF) => TERM_OFF.into(),
-            // macOS is asking (or, with no answer, most likely is): rapp-term says what to allow.
-            Some(e) if is_asking(e) => e.into(),
+            Some(launch::GHOSTTY_DENIED) => DENIED.into(),
+            Some(e) if is_asking(e) => ASKING.into(),
             _ => format!("终端窗口没有开出来，{}后再试", span(wait)),
         });
     }
@@ -427,19 +486,19 @@ impl Mem {
         (self.typed, self.start_pending) = (Some(now), true);
     }
 
-    /// The patrol was sent, or refused with rapp-term's error.
+    /// The patrol for the status seen last was sent, or not: the error is rapp-term's. With one that is not a sure
+    /// refusal it may have been, and counts as sent: else a slow machine gets one more at every look.
     pub fn pushed(&mut self, r: Result<(), String>, now: u64) {
         match r.as_ref().map_err(String::as_str) {
-            Ok(()) => {
-                self.unsent = None;
+            Err(TYPED) if self.seq != self.pushed_seq => self.unsent = self.unsent.or(Some(now)),
+            Err(TYPED) => {}
+            Err(e) if NOT_SENT.contains(&e) => self.unsent = None,
+            Ok(()) | Err(_) => {
+                (self.unsent, self.pushed_seq) = (None, self.seq);
                 if let Some(run) = &mut self.run {
                     run.pushed = Some(now);
                 }
             }
-            // The two refusals of rapp-term's pty/reply.rs: somebody typed at this status, or it is another one by now.
-            Err("typed") => self.unsent = self.unsent.or(Some(now)),
-            Err("changed") => self.unsent = None,
-            Err(_) => {}
         }
     }
 
@@ -469,6 +528,7 @@ fn within(t: Option<u64>, wait: u64, now: u64) -> bool {
     t.is_some_and(|t| now.saturating_sub(t) < wait)
 }
 
+/// Whether macOS is asking for the user's consent or, when the terminal app gave no answer, most likely is.
 fn is_asking(e: &str) -> bool {
     [launch::ASKING, launch::GHOSTTY_ASKING, launch::NO_ANSWER, launch::GHOSTTY_NO_ANSWER].contains(&e)
         || sysdialog::is_message(e)
@@ -497,7 +557,8 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
     let (action, why) = match rows[..] {
         [] => {
             let wait = mem.open_wait.is_some_and(|(t, wait)| within(Some(t), wait, now));
-            ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), mem.open_why.as_deref())
+            let unclear = past(mem.unclear, mem.waits.unclear, now).then_some(UNCLEAR);
+            ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
         }
         [row] => {
             if let Some((since, at)) = mem.question {
@@ -530,6 +591,7 @@ fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>
         Some(t) => past(Some(t), cfg.patrol, now),
         None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { cfg.patrol }, now),
     };
+    let due = due && !within(mem.others, mem.waits.others, now);
     // Without a status there is no telling a question from an input box.
     let ps = row.ps.as_ref().filter(|ps| due && ps.state != "blocked");
     let push = ps.map(|ps| Action::Push { term: row.id.clone(), seq: ps.seq });
@@ -740,14 +802,16 @@ mod tests {
 
     #[test]
     fn why_a_window_did_not_open() {
+        let asking = "系统在问能不能控制终端，请在这台电脑上点允许";
         let dialog = format!("{} (SecurityAgent): x", sysdialog::PREFIX);
         for (e, why) in [
             (launch::NO_DESKTOP, "桌面没有登录，开不出终端窗口"),
-            (launch::ASKING, launch::ASKING),
-            (launch::GHOSTTY_ASKING, launch::GHOSTTY_ASKING),
-            (launch::NO_ANSWER, launch::NO_ANSWER),
-            (launch::GHOSTTY_NO_ANSWER, launch::GHOSTTY_NO_ANSWER),
-            (&dialog, &dialog),
+            (launch::ASKING, asking),
+            (launch::GHOSTTY_ASKING, asking),
+            (launch::NO_ANSWER, asking),
+            (launch::GHOSTTY_NO_ANSWER, asking),
+            (&dialog, asking),
+            (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),
         ] {
@@ -755,6 +819,41 @@ mod tests {
             s.open_err(0, e);
             assert_eq!(s.at(30, &[]), [degraded(why)], "{e}");
         }
+    }
+
+    #[test]
+    fn an_open_that_tried_no_window_is_not_a_failed_one() {
+        for e in ["text terminal busy", "name taken"] {
+            let mut s = Sim::new(cfg());
+            for t in [0, 30, 60] {
+                assert_eq!(s.at(t, &[]), [Action::Open], "{e}");
+                s.open_err(t, e);
+            }
+            // The first that failed waits as the first.
+            s.open_err(90, "x");
+            assert_eq!(s.at(149, &[]), [degraded("终端窗口没有开出来，1 分钟后再试")], "{e}");
+            assert!(s.at(150, &[]).contains(&Action::Open), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_look_that_stays_unclear_is_said_after_2_minutes() {
+        let why = [degraded("有终端没有应答，看不清 Host 在不在，先不开新的")];
+        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 0})));
+        s.busy = true;
+        assert_eq!(s.at(10, &[]), []);
+        assert_eq!(s.at(129, &[]), []);
+        assert_eq!(s.at(130, &[]), why);
+        assert_eq!(s.at(9000, &[]), why);
+        // Seen meanwhile: it starts over.
+        assert_eq!(s.at(9030, &[host("idle", 1, T0)]), []);
+        assert_eq!(s.at(9060, &[]), []);
+        assert_eq!(s.at(9179, &[]), []);
+        assert_eq!(s.at(9180, &[]), why);
+        s.dir_ok = false;
+        assert_eq!(s.at(9210, &[]), [degraded(NO_DIR)]);
+        (s.busy, s.dir_ok) = (false, true);
+        assert_eq!(s.at(9240, &[]), [Action::Open]);
     }
 
     #[test]
@@ -926,9 +1025,92 @@ mod tests {
         assert_eq!(s.at(1560, &idle(4)), [push(4)]);
         s.mem.pushed(Ok(()), T0 + 1560);
         assert_eq!(s.at(2200, &idle(4)), []);
-        // Other failures say nothing about typing.
-        s.mem.pushed(Err("text terminal busy".into()), T0 + 2500);
-        assert_eq!(s.at(3200, &idle(4)), [push(4)]);
+    }
+
+    #[test]
+    fn a_patrol_counts_as_sent_unless_it_was_surely_refused() {
+        for (r, sent) in [
+            (Ok(()), true),
+            (Err("text terminal busy"), true),
+            (Err("bad reply"), true),
+            (Err("the terminal worker did not answer"), true),
+            (Err("changed"), false),
+            (Err("typed"), false),
+            (Err("ended"), false),
+            (Err("no such text terminal"), false),
+            (Err("this window was opened by an older version and cannot take a reply"), false),
+        ] {
+            let mut s = Sim::new(cfg());
+            s.at(0, &[host("idle", 3, T0)]);
+            assert_eq!(s.at(900, &[host("idle", 3, T0)]), [push(3)]);
+            s.mem.pushed(r.map_err(String::from), T0 + 900);
+            // The status moved on: rapp-term would take a second one.
+            for t in [930, 1799] {
+                let want = if sent { vec![] } else { vec![push(4)] };
+                assert_eq!(s.at(t, &[host("working", 4, T0)]), want, "{r:?} at {t}");
+            }
+            assert_eq!(s.at(1800, &[host("working", 4, T0)]), [push(4)], "{r:?}");
+        }
+    }
+
+    #[test]
+    fn the_components_own_patrol_is_not_unsent_input() {
+        for first in [Ok(()), Err("text terminal busy".to_string())] {
+            let mut s = Sim::new(cfg());
+            s.at(0, &[host("idle", 3, T0)]);
+            s.mem.pushed(first, T0 + 900);
+            // The Host says nothing new: the last patrol is what was typed at this status.
+            for t in [1800, 1830, 2400, 9000] {
+                assert_eq!(s.at(t, &[host("idle", 3, T0)]), [push(3)], "at {t}");
+                s.mem.pushed(Err("typed".into()), T0 + t);
+            }
+            // At another status it was somebody else.
+            assert_eq!(s.at(9030, &[host("idle", 4, T0)]), [push(4)]);
+            s.mem.pushed(Err("typed".into()), T0 + 9030);
+            assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [push(4), degraded(UNSENT_INPUT)]);
+        }
+    }
+
+    #[test]
+    fn no_patrol_while_somebody_is_typing() {
+        let typed = |t: u64| [TermRow { input: Some(T0 + t), ..host("idle", 3, T0) }];
+        // (what, when the last input was, when it is looked at, whether the patrol goes)
+        for (what, input, t, goes) in [
+            ("just now", 900, 900, false),
+            ("less than 5 minutes ago", 700, 999, false),
+            ("5 minutes ago", 700, 1000, true),
+            ("long ago", 0, 900, true),
+        ] {
+            let mut s = Sim::new(cfg());
+            s.at(0, &[host("idle", 3, T0)]);
+            let want = if goes { vec![push(3)] } else { vec![] };
+            assert_eq!(s.at(t, &typed(input)), want, "{what}");
+        }
+        // Waiting for it is not a problem to show, however long it goes on.
+        let mut s = Sim::new(cfg());
+        for t in (0..9000).step_by(30) {
+            assert_eq!(s.at(t, &typed(t)), [], "at {t}");
+        }
+    }
+
+    #[test]
+    fn what_the_component_sends_is_nobodys_typing() {
+        let typed = |seq, t: u64| [TermRow { input: Some(T0 + t), ..host("idle", seq, T0) }];
+        for off in [0, 1, 2] {
+            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+            s.at(0, &[prompt()]);
+            s.mem.typed(T0 + 10);
+            // The start command, then each patrol: noted up to 2 s before the answer came.
+            assert_eq!(s.at(30, &typed(3, 10 - off)), [push(3)], "{off}");
+            s.mem.pushed(Ok(()), T0 + 40);
+            assert_eq!(s.at(99, &typed(4, 40 - off)), [], "{off}");
+            assert_eq!(s.at(100, &typed(4, 40 - off)), [push(4)], "{off}");
+            s.mem.pushed(Ok(()), T0 + 100);
+            // Then somebody types.
+            assert_eq!(s.at(160, &typed(5, 110)), [], "{off}");
+            assert_eq!(s.at(409, &typed(5, 110)), [], "{off}");
+            assert_eq!(s.at(410, &typed(5, 110)), [push(5)], "{off}");
+        }
     }
 
     #[test]
@@ -1023,6 +1205,21 @@ mod tests {
         assert_eq!(look(&mut s, back, &[host("idle", 3, T0)]), []);
         assert_eq!(look(&mut s, back + 900, &[host("idle", 3, T0)]), [push(3)]);
 
+        // Somebody typed in what is now the future.
+        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let typed = [TermRow { input: Some(T0), ..host("idle", 3, T0) }];
+        s.at(0, &typed);
+        assert_eq!(look(&mut s, back, &typed), []);
+        assert_eq!(look(&mut s, back + 299, &typed), []);
+        assert_eq!(look(&mut s, back + 300, &typed), [push(3)]);
+
+        let mut s = Sim::new(cfg());
+        s.busy = true;
+        s.at(0, &[]);
+        s.mem.see(&s.cfg, &[], true, true, back);
+        s.mem.see(&s.cfg, &[], true, true, back + 120);
+        assert_eq!(next(&s.cfg, &[], &s.mem, back + 120), [degraded(UNCLEAR)]);
+
         // The question began in what is now the future.
         let mut s = Sim::new(cfg());
         s.at(0, &[host("blocked", 3, T0)]);
@@ -1047,7 +1244,8 @@ mod tests {
             "ps": {"state": "blocked", "kind": "permission", "msg": "x", "since": 7, "stopped": 1, "seq": 9},
         }))
         .unwrap();
-        assert_eq!((r.fg, r.shell, r.prompt), (None, None, None));
+        assert_eq!((r.fg, r.shell, r.prompt, r.input), (None, None, None, None));
+        assert_eq!(row(json!({"input": 7})).input, Some(7));
         assert_eq!(r.ps, Some(PsRow { state: "blocked".into(), seq: 9, since: 7 }));
     }
 
