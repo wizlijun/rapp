@@ -14,8 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
-/// The most text one reply carries, in UTF-8 bytes: the request head is one line of at most 4096.
+/// The most text one reply carries, in UTF-8 bytes. More is refused, never cut short.
 pub const MAX_TEXT: usize = 3000;
+/// The most keys one [`Say`] carries.
+pub const MAX_KEYS: usize = 100;
+/// The refusal of what was only for an empty prompt.
+pub const NOT_AT_PROMPT: &str = "not at an empty prompt";
 
 /// What must hold, at the moment the bytes go, for a reply to be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -50,7 +54,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     // So is the command line, which all other input is queued under: none can come between the checks and the send.
     let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
     if r.when == Some(When::Prompt) && !shared.at_empty_prompt(&line) {
-        return Err(json!({ "error": "not at an empty prompt" }));
+        return Err(json!({ "error": NOT_AT_PROMPT }));
     }
     if let Some(want) = r.seq {
         let Some(p) = ps.as_ref() else {
@@ -125,12 +129,18 @@ pub struct Say {
     pub enter: bool,
     #[serde(default)]
     pub keys: Vec<String>,
+    /// For the command a new terminal is opened with.
+    #[serde(default)]
+    pub when: Option<When>,
 }
 
 /// Checks and sends `s`; returns the state's number at that moment (whatever `s` starts gets a higher one). The error is
 /// the answer line for the client. Unlike a reply it must name the state, and a question takes only an answer. Typing
 /// since the question began refuses an answer alone: other text may go twice in one state.
 pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
+    if s.keys.len() > MAX_KEYS {
+        return Err(json!({ "error": "too long" }));
+    }
     let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
     let b = bytes(s.text.as_deref(), s.enter, &s.keys, modes)?;
     // Both held until the bytes are queued, as in `apply`.
@@ -146,6 +156,10 @@ pub fn say(shared: &Shared, s: &Say) -> Result<Option<u64>, Value> {
             Some(st) => json!({ "error": "changed", "seq": st.seq, "state": st.state }),
             None => json!({ "error": "changed", "seq": null }),
         });
+    }
+    // A long line typed before the shell reads it key by key would be cut short by the terminal driver.
+    if s.when == Some(When::Prompt) && !(shared.at_empty_prompt(&line) && !shared.collects_lines()) {
+        return Err(json!({ "error": NOT_AT_PROMPT }));
     }
     if s.answer && typed_since(shared) {
         return Err(json!({ "error": "typed", "seq": seq }));
@@ -506,5 +520,62 @@ pub(super) mod tests {
         assert_eq!(say(&sh, &s), Err(json!({ "error": "unknown key" })));
         assert_eq!(say(&sh, &Say::default()), Err(json!({ "error": "empty" })));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn say_takes_at_most_100_keys() {
+        let (sh, mut rx) = shared();
+        let keys = |n: usize| vec!["Down".to_string(); n];
+        assert_eq!(say(&sh, &Say { keys: keys(MAX_KEYS + 1), ..Default::default() }), Err(json!({ "error": "too long" })));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(say(&sh, &Say { keys: keys(MAX_KEYS), ..Default::default() }), Ok(None));
+        assert_eq!(rx.try_recv().unwrap().len(), 300);
+        // A reply has no such limit.
+        assert_eq!(apply(&sh, &Reply { keys: keys(MAX_KEYS + 1), ..Default::default() }), Ok(()));
+    }
+
+    #[test]
+    fn a_say_for_the_prompt_goes_only_to_an_empty_one() {
+        let (sh, mut rx) = shared();
+        let first = |seq| Say { when: Some(When::Prompt), ..line_of("claude", seq) };
+        let refused = Err(json!({ "error": NOT_AT_PROMPT }));
+        assert_eq!(say(&sh, &first(None)), refused);
+        at_prompt(&sh);
+        let seq = sh.st().map(|s| s.seq);
+        assert_eq!(say(&sh, &first(seq)), Ok(seq));
+        assert_eq!(rx.try_recv().unwrap(), b"claude\r");
+        assert_eq!(say(&sh, &first(seq)), refused, "it is in the line now");
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// While the driver still collects lines (the shell has marked its prompt, but not begun to read it) it would cut
+    /// a long one short.
+    #[cfg(unix)]
+    #[test]
+    fn a_say_for_the_prompt_waits_until_the_shell_reads_keys() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let (sh, mut rx) = shared();
+        let (mut master, mut slave) = (0, 0);
+        let null = std::ptr::null_mut();
+        // SAFETY: two descriptors for openpty to fill in, each then owned once.
+        let (master, slave) = unsafe {
+            assert_eq!(libc::openpty(&mut master, &mut slave, null, null as *mut _, null as *mut _), 0);
+            (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
+        };
+        assert!(sh.pty.set((master, 1)).is_ok());
+        at_prompt(&sh);
+        let first = Say { when: Some(When::Prompt), ..line_of("claude", sh.st().map(|s| s.seq)) };
+        assert_eq!(say(&sh, &first), Err(json!({ "error": NOT_AT_PROMPT })));
+        assert!(rx.try_recv().is_err());
+        // SAFETY: a termios is plain numbers; tcgetattr fills it in.
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave.as_raw_fd(), &mut t), 0);
+            t.c_lflag &= !libc::ICANON;
+            assert_eq!(libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &t), 0);
+        }
+        // `typed` looks up who is in front: there is nobody on this pty.
+        assert_eq!(say(&sh, &first), Ok(first.seq));
+        assert_eq!(rx.try_recv().unwrap(), b"claude\r");
     }
 }

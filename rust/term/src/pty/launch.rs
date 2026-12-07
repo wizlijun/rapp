@@ -68,7 +68,6 @@ const LINUX_APPS: &[&str] = &["ghostty", "kitty", "alacritty", "foot", "wezterm"
 const DESKTOP_ENV: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "PATH"];
 
 /// `s` in single quotes for `sh`.
-#[cfg(unix)]
 pub fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -693,8 +692,9 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
         super::consent::Open::Denied => bail!(GHOSTTY_DENIED),
         super::consent::Open::Go => {}
     }
+    let script = if how == How::Background { GHOSTTY_OPEN_BACKGROUND } else { GHOSTTY_OPEN };
     let mut c = Command::new("osascript");
-    c.arg("-e").arg(if how == How::Background { GHOSTTY_OPEN_BACKGROUND } else { GHOSTTY_OPEN }).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
+    c.arg("-e").arg(script).arg(file).arg(source_tty.unwrap_or("")).arg(rapp_ttys.join("\n"));
     match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
         Ok(l) => Ok(l),
         Err(()) => bail!("the program that opens the window failed"),

@@ -134,7 +134,7 @@ impl Shared {
     fn ahead(&self, bytes: &[u8]) -> usize {
         #[cfg(unix)]
         if !reports::only_reports(bytes) {
-            if self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0) {
+            if self.collects_lines() {
                 return 0;
             }
             let ran = bytes.iter().position(|b| matches!(b, b'\r' | b'\n')).map_or(bytes.len(), |i| i + 1);
@@ -146,6 +146,14 @@ impl Shared {
             }
         }
         bytes.len()
+    }
+
+    /// Whether the terminal driver collects whole lines now, rather than hand on key by key. Not known on Windows.
+    fn collects_lines(&self) -> bool {
+        #[cfg(unix)]
+        return self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0);
+        #[cfg(not(unix))]
+        false
     }
 
     /// The terminal driver's settings now; none before the pty is there.

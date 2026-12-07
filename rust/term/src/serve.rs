@@ -6,6 +6,9 @@
 //!
 //! Nothing a session shows or is sent, and no new session's command, goes to the events or to stderr.
 
+pub mod commands;
+
+use crate::by::Caller;
 use crate::config::{self, TermConfig};
 #[cfg(unix)]
 use crate::id::session_name;
@@ -68,7 +71,6 @@ const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
 #[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
-/// An open whose asker closed before its turn; nobody reads it.
 /// What a new terminal is called, who opened it, and whether its window may leave the front alone.
 #[cfg(unix)]
 #[derive(Default)]
@@ -78,6 +80,7 @@ struct NewTerm<'a> {
     background: bool,
 }
 
+/// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
 /// The same for a reply.
 const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
@@ -101,12 +104,22 @@ pub struct ServeOpts {
     pub shells_with: Option<Arc<dyn Fn() -> Vec<Shell> + Send + Sync>>,
     /// Read the boot time with this instead of the machine's own, for tests.
     pub boot_with: Option<fn() -> Option<u64>>,
+    /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
+    pub prompt_wait: Duration,
 }
 
 impl ServeOpts {
     pub fn new(config: PathBuf) -> ServeOpts {
         let pty_dir = config.parent().unwrap_or(&config).join("term");
-        ServeOpts { config, poll: Duration::from_secs(2), pty_dir, launch_with: None, shells_with: None, boot_with: None }
+        ServeOpts {
+            config,
+            poll: Duration::from_secs(2),
+            pty_dir,
+            launch_with: None,
+            shells_with: None,
+            boot_with: None,
+            prompt_wait: Duration::from_secs(20),
+        }
     }
 }
 
@@ -162,6 +175,39 @@ enum Req {
     OpenNamed { name: String, cwd: String },
     /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
+    // The rest is what the `rapp term` commands ask ([`commands`]), for this machine's own service. `here` is this
+    // device's id, `caller` the terminal the command was run in, `term` an id or a name.
+    Told,
+    Find { term: String },
+    OpenCmd {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        #[serde(default)]
+        name: Option<String>,
+        cwd: String,
+        #[serde(default)]
+        argv: Vec<String>,
+    },
+    Say {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        term: String,
+        #[serde(flatten)]
+        text: commands::Text,
+    },
+    Read {
+        term: String,
+        #[serde(default)]
+        lines: u32,
+    },
+    EndOwn {
+        here: String,
+        #[serde(default)]
+        caller: Option<Caller>,
+        term: String,
+    },
 }
 
 /// The session list: this machine's sessions, and what it offers.
@@ -433,6 +479,50 @@ impl Worker {
                         Ok(id) => json!({ "id": id }),
                         Err(e) => json!({ "error": e }),
                     },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Told => {
+                let v = match cfg {
+                    Ok(_) => self.told().await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Find { term } => {
+                let v = match cfg {
+                    Ok(_) => self.find(&term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::OpenCmd { here, caller, name, cwd, argv } => {
+                let v = match cfg {
+                    Ok(_) => {
+                        self.open_cmd(&here, caller.as_ref(), name.as_deref(), &cwd, &argv, closed(&mut r)).await
+                    }
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Say { here, caller, term, text } => {
+                let v = match cfg {
+                    Ok(_) => self.say(&here, caller.as_ref(), &term, &text, closed(&mut r)).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Read { term, lines } => {
+                let v = match cfg {
+                    Ok(_) => self.read(&term, lines).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::EndOwn { here, caller, term } => {
+                let v = match cfg {
+                    Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await

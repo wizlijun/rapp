@@ -1,0 +1,602 @@
+//! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end. Only this machine's
+//! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
+//! and nowhere else. What is sent, shown or run is in no event and no error.
+
+use super::{pty_id, Worker, NO_TEXT_TERMINAL, OLD_RUN_END, PTY, REPLY_ASKER_GONE, TERM_BUSY};
+#[cfg(unix)]
+use super::{NewTerm, ASKER_GONE, NO_LAUNCHER, NO_SHELL};
+#[cfg(unix)]
+use crate::by::By;
+use crate::by::{self, Caller};
+use crate::id::{is_term, TermId};
+use crate::pty::launch;
+use crate::pty::local::{self, Probe, Status};
+use crate::pty::reply::{MAX_KEYS, MAX_TEXT};
+#[cfg(unix)]
+use crate::pty::reply::{When, NOT_AT_PROMPT};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::future::Future;
+#[cfg(unix)]
+use std::pin::Pin;
+#[cfg(unix)]
+use std::time::Duration;
+
+/// Why a command was not done: the `error` of its answer, which has `term` too once the terminal was found. An open can
+/// also fail with one of `open`'s own errors.
+pub mod code {
+    pub const NOT_FOUND: &str = "not found";
+    /// More than one terminal has the name; `ids` are theirs.
+    pub const AMBIGUOUS: &str = "ambiguous";
+    /// A terminal did not answer before anything was sent: worth trying again.
+    pub const BUSY: &str = "busy";
+    /// The terminal was opened by an older version that cannot do this.
+    pub const OLD_WINDOW: &str = "old window";
+    /// Its program waits for an answer, and this was not meant as one.
+    pub const ASKING: &str = "asking";
+    /// Its state is not the one the text was for.
+    pub const CHANGED: &str = "changed";
+    /// Somebody typed since the question began.
+    pub const TYPED: &str = "typed";
+    pub const TOO_LONG: &str = "too long";
+    pub const UNKNOWN_KEY: &str = "unknown key";
+    pub const EMPTY: &str = "empty";
+    /// The command was run in no live terminal of this device.
+    pub const NO_CALLER: &str = "no caller";
+    /// The caller did not open this terminal.
+    pub const NOT_OWN: &str = "not own";
+    /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open.
+    pub const TOO_MANY: &str = "too many";
+    pub const INVALID_NAME: &str = "invalid name";
+    pub const NO_DIR: &str = "no such directory";
+    /// The new terminal's shell never came to a prompt; the terminal was ended again.
+    pub const NO_PROMPT: &str = "no prompt";
+    pub const INVALID_COMMAND: &str = "invalid command";
+    pub const UNSUPPORTED: &str = "unsupported";
+    /// The text was on its way and no answer came: it may have arrived.
+    pub const UNSURE: &str = "unsure";
+    /// The terminal was found, and ended before this was done.
+    pub const GONE: &str = "gone";
+}
+
+/// The most terminals one caller has open at a time.
+pub const MAX_CHILDREN: usize = 8;
+/// How often a new terminal is asked whether its shell is at the prompt.
+#[cfg(unix)]
+const PROMPT_EVERY: Duration = Duration::from_millis(100);
+
+/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
+#[derive(Deserialize, Debug)]
+pub(super) struct Text {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    enter: bool,
+    #[serde(default)]
+    keys: Vec<String>,
+    #[serde(default)]
+    answer: Option<u64>,
+}
+
+/// `argv` as one line for a shell (`fish`: for that one), which hands its words on as they are. A plain word stays
+/// unquoted, so that an alias still is one. None with a control character other than a newline: typed in, it would be
+/// a key.
+pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
+    let plain = |i: usize, c: char| c.is_ascii_alphanumeric() || "_@%+:,./-".contains(c) || (c == '=' && i > 0);
+    let word = |w: &String| {
+        if w.chars().any(|c| c.is_control() && c != '\n') {
+            return None;
+        }
+        if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
+            return Some(w.clone());
+        }
+        // Between single quotes fish still takes a backslash for an escape.
+        Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
+    };
+    Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
+}
+
+/// Whether a terminal called `name` is meant by `asked`: that is its name, or was until a number was put behind it
+/// because another had it (`w-2` for `w`).
+fn is_called(name: &str, asked: &str) -> bool {
+    let copy = |rest: &str| rest.strip_prefix('-')?.parse::<u64>().ok().filter(|n| *n >= 2 && format!("-{n}") == rest);
+    name.strip_prefix(asked).is_some_and(|rest| rest.is_empty() || copy(rest).is_some())
+}
+
+/// The answer for the terminal `st`, with which `code` came of it.
+fn refused(code: &str, st: &Status) -> Value {
+    json!({ "error": code, "term": pty_id(st) })
+}
+
+/// The code for what came of a text sent to a run. With no answer, or half of one, it may have the text all the same.
+fn sent_code(p: Probe) -> String {
+    match p {
+        Probe::Gone => code::GONE.into(),
+        Probe::Busy => code::UNSURE.into(),
+        Probe::Refused(e) => match e.as_str() {
+            "ended" => code::GONE.into(),
+            "bad reply" => code::UNSURE.into(),
+            "unsupported" => code::OLD_WINDOW.into(),
+            _ => e,
+        },
+    }
+}
+
+impl Worker {
+    /// Every live terminal as `rapp term ls` shows it; `busy` when one more may be.
+    pub(super) async fn told(&self) -> Value {
+        let (live, busy) = self.sure_statuses().await;
+        let terms: Vec<Value> = live
+            .iter()
+            .map(|s| {
+                let mut v = json!({ "id": pty_id(s), "name": s.name });
+                for (k, x) in [
+                    ("st", s.st().map(|x| json!(x))),
+                    ("fg", s.fg.as_ref().map(|x| json!(x))),
+                    ("cwd", s.cwd.as_ref().map(|x| json!(x))),
+                    ("by", s.by().map(|x| json!(x))),
+                ] {
+                    if let Some(x) = x {
+                        v[k] = x;
+                    }
+                }
+                v
+            })
+            .collect();
+        json!({ "ok": true, "busy": busy, "terms": terms })
+    }
+
+    /// Which terminal `term` is, and its state.
+    pub(super) async fn find(&self, term: &str) -> Value {
+        match self.resolve(term).await {
+            Ok(st) => json!({ "ok": true, "term": pty_id(&st), "name": st.name, "st": st.st() }),
+            Err(e) => e,
+        }
+    }
+
+    /// The live terminal `term`: its id, or its name ([`is_called`]). The error is the answer.
+    async fn resolve(&self, term: &str) -> Result<Status, Value> {
+        let none = |busy: bool| json!({ "error": if busy { code::BUSY } else { code::NOT_FOUND } });
+        if is_term(term) {
+            let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
+            let id = id.ok_or_else(|| none(false))?;
+            return self.find_pty(&id.name).await.map_err(|e| none(e == TERM_BUSY));
+        }
+        let (live, busy) = self.sure_statuses().await;
+        let mut called: Vec<Status> = live.into_iter().filter(|s| is_called(&s.name, term)).collect();
+        match called.len() {
+            0 => Err(none(busy)),
+            1 => Ok(called.remove(0)),
+            _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
+        }
+    }
+
+    /// Whether the terminal `st` is the `caller`'s to end and to answer for ([`by::owns`]), on this device `here`: the
+    /// one place this is checked. A terminal that does not answer is not gone. The error is the answer.
+    async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value> {
+        // One on another device cannot be looked up here.
+        let caller = caller.filter(|c| c.dev == here).ok_or_else(|| refused(code::NO_CALLER, st))?;
+        let (live, busy) = self.sure_statuses().await;
+        let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
+            return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
+        };
+        let owns = |parent_gone| by::owns(st.by(), caller, Some(&me.name), parent_gone);
+        if owns(false) {
+            return Ok(());
+        }
+        let parent_lives = st.by().is_some_and(|b| live.iter().any(|s| pty_id(s) == b.term));
+        // Only a parent on the caller's device, which is this one, can be gone for sure.
+        match owns(true) && !parent_lives {
+            true if busy => Err(refused(code::BUSY, st)),
+            true => Ok(()),
+            false => Err(refused(code::NOT_OWN, st)),
+        }
+    }
+
+    /// Send `t` to the terminal `term`, for the state it has now or, as an answer, for the one the caller saw. An answer
+    /// takes the one who opened the terminal. When `gone` completes before it is sent (its asker gave up waiting),
+    /// nothing is.
+    pub(super) async fn say(
+        &self,
+        here: &str,
+        caller: Option<&Caller>,
+        term: &str,
+        t: &Text,
+        gone: impl Future<Output = ()>,
+    ) -> Value {
+        if t.text.len() > MAX_TEXT || t.keys.len() > MAX_KEYS {
+            return json!({ "error": code::TOO_LONG });
+        }
+        let allowed = async {
+            let st = self.resolve(term).await?;
+            if t.answer.is_some() {
+                self.check_own(&st, here, caller).await?;
+            }
+            Ok(st)
+        };
+        let st = tokio::select! {
+            biased;
+            _ = gone => return json!({ "error": REPLY_ASKER_GONE }),
+            st = allowed => match st {
+                Ok(st) => st,
+                Err(e) => return e,
+            },
+        };
+        match self.say_to(&st, t).await {
+            Ok(seq) => json!({ "ok": true, "term": pty_id(&st), "seq": seq }),
+            Err(e) => refused(&e, &st),
+        }
+    }
+
+    /// [`Worker::say`] to the run `st` is of; the state's number as it went.
+    async fn say_to(&self, st: &Status, t: &Text) -> Result<Value, String> {
+        let now = st.st();
+        // The run looks again, but for an old one.
+        if t.answer.is_none() && now.as_ref().is_some_and(|s| s.state == "blocked") {
+            return Err(code::ASKING.into());
+        }
+        let seq = t.answer.or(now.map(|s| s.seq));
+        let mut what = json!({ "seq": seq, "text": t.text, "enter": t.enter, "keys": t.keys });
+        let (path, token) = self.reach(st)?;
+        if st.new_holder() {
+            what["answer"] = json!(t.answer.is_some());
+            return local::say(&path, &token, &what).await.map(|v| v["seq"].clone()).map_err(sent_code);
+        }
+        // An old run takes a `reply`, and checks its state only when there is one.
+        if seq.is_none() {
+            return Err(code::OLD_WINDOW.into());
+        }
+        match local::reply(&path, &token, &what).await {
+            Ok(()) => Ok(json!(seq)),
+            // Its request line is shorter: a text with much to escape does not fit.
+            Err(Probe::Refused(e)) if e == "bad request" => Err(code::OLD_WINDOW.into()),
+            Err(e) => Err(sent_code(e)),
+        }
+    }
+
+    /// Where the run `st` is of listens, and the token for it.
+    fn reach(&self, st: &Status) -> Result<(std::path::PathBuf, String), &'static str> {
+        let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| code::GONE)?;
+        Ok((path, local::token(&self.opts.pty_dir).map_err(|_| code::BUSY)?))
+    }
+
+    /// The screen of the terminal `term` as text, with `lines` rows of history before it.
+    pub(super) async fn read(&self, term: &str, lines: u32) -> Value {
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        let (path, token) = match self.reach(&st) {
+            Ok(r) => r,
+            Err(e) => return refused(e, &st),
+        };
+        match local::read(&path, &token, lines).await {
+            Ok(mut v) => {
+                v["term"] = json!(pty_id(&st));
+                v
+            }
+            Err(Probe::Busy) => refused(code::BUSY, &st),
+            Err(Probe::Gone) => refused(code::GONE, &st),
+            Err(Probe::Refused(e)) if e == "unsupported" => refused(code::OLD_WINDOW, &st),
+            Err(Probe::Refused(e)) => refused(&e, &st),
+        }
+    }
+
+    /// End the terminal `term` for the one who opened it.
+    pub(super) async fn end_own(&self, here: &str, caller: Option<&Caller>, term: &str) -> Value {
+        let st = match self.resolve(term).await {
+            Ok(st) => st,
+            Err(e) => return e,
+        };
+        if let Err(e) = self.check_own(&st, here, caller).await {
+            return e;
+        }
+        let id = pty_id(&st);
+        match self.end(&id).await {
+            Ok(()) => {
+                self.sweep_later();
+                json!({ "ok": true, "term": id })
+            }
+            Err(e) if e == TERM_BUSY => refused(code::BUSY, &st),
+            Err(e) if e == NO_TEXT_TERMINAL => refused(code::GONE, &st),
+            Err(e) if e == OLD_RUN_END => refused(code::OLD_WINDOW, &st),
+            Err(e) => refused(&e, &st),
+        }
+    }
+
+    /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
+    /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
+    /// front alone. When `gone` completes before its turn, no window is opened.
+    #[cfg(unix)]
+    pub(super) async fn open_cmd(
+        &self,
+        here: &str,
+        caller: Option<&Caller>,
+        name: Option<&str>,
+        cwd: &str,
+        argv: &[String],
+        gone: impl Future<Output = ()>,
+    ) -> Value {
+        tokio::pin!(gone);
+        let (st, line) = match self.open_for(here, caller, name, cwd, argv, gone.as_mut()).await {
+            Ok(x) => x,
+            Err(e) => return json!({ "error": e }),
+        };
+        // `opening` is free again: the shell may take its time.
+        if let Some(line) = line {
+            if let Err(e) = self.run_first(&st, &line, gone).await {
+                return e;
+            }
+        }
+        json!({ "ok": true, "term": pty_id(&st), "name": st.name })
+    }
+
+    #[cfg(not(unix))]
+    pub(super) async fn open_cmd(
+        &self,
+        _here: &str,
+        _caller: Option<&Caller>,
+        _name: Option<&str>,
+        _cwd: &str,
+        _argv: &[String],
+        _gone: impl Future<Output = ()>,
+    ) -> Value {
+        json!({ "error": code::UNSUPPORTED })
+    }
+
+    /// The window of [`Worker::open_cmd`], and the line to type in it.
+    #[cfg(unix)]
+    async fn open_for(
+        &self,
+        here: &str,
+        caller: Option<&Caller>,
+        name: Option<&str>,
+        cwd: &str,
+        argv: &[String],
+        gone: Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<(Status, Option<String>), String> {
+        // As for `open_named`: one that `run` would change is no good.
+        if name.is_some_and(|n| crate::id::session_name(n).as_deref() != Some(n)) {
+            return Err(code::INVALID_NAME.into());
+        }
+        let cwd = std::path::Path::new(cwd);
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return Err(code::NO_DIR.into());
+        }
+        let shells = self.shells();
+        let asked = match argv {
+            [one] => shells.iter().find(|s| s.name == *one || s.path == *one),
+            _ => None,
+        };
+        let shell = asked.or_else(|| shells.iter().find(|s| s.default)).ok_or(NO_SHELL)?;
+        let line = match asked.is_some() || argv.is_empty() {
+            true => None,
+            false => Some(quote_words(argv, shell.name == "fish").ok_or(code::INVALID_COMMAND)?),
+        };
+        if line.as_ref().is_some_and(|l| l.len() > MAX_TEXT) {
+            return Err(code::TOO_LONG.into());
+        }
+        let launchers = self.available_launchers().await;
+        let _one = tokio::select! {
+            biased;
+            _ = gone => return Err(ASKER_GONE.into()),
+            one = self.opening.lock() => one,
+        };
+        let opener = match caller.filter(|c| c.dev == here) {
+            Some(c) => self.opener(c).await?,
+            None => None,
+        };
+        let by = opener.as_ref().map(|s| By { dev: here.into(), term: pty_id(s), name: s.name.clone() });
+        let app = match opener.as_ref().and_then(|s| s.term_program.as_deref()) {
+            Some("Apple_Terminal") => Some("Terminal"),
+            Some("ghostty") => Some("Ghostty"),
+            Some("iTerm.app") => Some("iTerm"),
+            _ => None,
+        };
+        let app = app.filter(|a| self.app_ok(a, &launchers).is_ok()).map(String::from);
+        let app = app.or_else(|| self.first_app(&launchers)).ok_or(NO_LAUNCHER)?;
+        let tty = opener.and_then(|s| s.tty).filter(|t| !t.is_empty());
+        let new = NewTerm { name, by: by.as_ref(), background: true };
+        let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
+        Ok((st, line))
+    }
+
+    /// The terminal `caller` is, when it may open one more; none when it is gone. With a holder too slow to answer, that
+    /// cannot be told: looked again up to three times.
+    #[cfg(unix)]
+    async fn opener(&self, caller: &Caller) -> Result<Option<Status>, &'static str> {
+        let mut scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
+        for _ in 0..3 {
+            if !scan.busy {
+                break;
+            }
+            scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
+        }
+        let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
+        if scan.live.iter().filter(opened).count() >= MAX_CHILDREN {
+            return Err(code::TOO_MANY);
+        }
+        if scan.busy {
+            return Err(code::BUSY);
+        }
+        Ok(scan.live.into_iter().find(|s| pty_id(s) == caller.term))
+    }
+
+    /// Type `line` in the new terminal `st` at its shell's first prompt. When that cannot be done, or `gone` completes first
+    /// (nobody would be told of it), the terminal is ended, not left with an idle shell; but not when the line may have
+    /// gone. The error is the answer.
+    #[cfg(unix)]
+    async fn run_first(&self, st: &Status, line: &str, gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), Value> {
+        let e = match self.type_first(st, line, gone).await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        if e != code::UNSURE {
+            let id = pty_id(st);
+            for _ in 0..3 {
+                if !matches!(self.end(&id).await, Err(e) if e == TERM_BUSY) {
+                    break;
+                }
+            }
+            self.sweep_later();
+        }
+        Err(refused(&e, st))
+    }
+
+    #[cfg(unix)]
+    async fn type_first(&self, st: &Status, line: &str, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
+        let (path, token) = self.reach(st)?;
+        let end = tokio::time::Instant::now() + self.opts.prompt_wait;
+        loop {
+            let now = tokio::select! {
+                biased;
+                _ = &mut gone => return Err(ASKER_GONE.into()),
+                now = local::status(&path, &token) => now,
+            };
+            match now {
+                Ok(s) if s.prompt() == Some(true) => {
+                    let seq = s.st().map(|s| s.seq);
+                    let what = json!({ "seq": seq, "text": line, "enter": true, "when": When::Prompt });
+                    match local::say(&path, &token, &what).await.map_err(sent_code) {
+                        Ok(_) => return Ok(()),
+                        // The prompt was not there yet after all: a start-up file that runs something, or the like.
+                        Err(e) if [NOT_AT_PROMPT, code::CHANGED, code::ASKING].contains(&e.as_str()) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(Probe::Gone) => return Err(code::GONE.into()),
+                _ => {}
+            }
+            if tokio::time::Instant::now() >= end {
+                return Err(code::NO_PROMPT.into());
+            }
+            tokio::time::sleep(PROMPT_EVERY).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn plain_words_are_not_quoted() {
+        let line = |w: &[&str]| quote_words(&words(w), false).unwrap();
+        // So that an alias still is one.
+        assert_eq!(line(&["ls", "-l", "a/b.c", "x=1", "me@host:22,+%_"]), "ls -l a/b.c x=1 me@host:22,+%_");
+        assert_eq!(line(&["=ls", "~", "", "it's", "中"]), r"'=ls' '~' '' 'it'\''s' '中'");
+        assert_eq!(quote_words(&words(&[r"a\b"]), true).unwrap(), r"'a\\b'");
+        for bad in ["\x1b[201~", "a\rb", "\t", "\u{7f}", "\u{9b}"] {
+            assert_eq!(quote_words(&words(&["echo", bad]), false), None, "{bad:?}");
+        }
+    }
+
+    /// Every shell here hands the words on as they were written.
+    #[cfg(unix)]
+    #[test]
+    fn quoted_words_come_back() {
+        let odd = [
+            "a b", "it's", "'", "\"q\"", "$x", "$(id)", "`id`", "\\", "a\\", "\\'", "\\n", "*", "=ls", "a=b", "a=~", "~", "~root", "中文", "",
+            "two\nlines", "\n", "!!", "#x", "{a,b}", "[a]", "a;b", "a&b", "<x", "%1", "^x", "-n", "?",
+        ];
+        let mut argv = words(&["/bin/sh", "-c", "printf '%s\\0' \"$@\"", "x"]);
+        argv.extend(words(&odd));
+        for shell in crate::shells::here().into_iter().filter(|s| ["sh", "bash", "zsh", "fish"].contains(&s.name.as_str())) {
+            let line = quote_words(&argv, shell.name == "fish").unwrap();
+            let out = std::process::Command::new(&shell.path).args(["-c", &line]).output().unwrap();
+            let got = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(got.split_terminator('\0').collect::<Vec<_>>(), odd, "{}", shell.path);
+        }
+    }
+
+    #[test]
+    fn names_match_their_numbered_copies() {
+        for name in ["w", "w-2", "w-10"] {
+            assert!(is_called(name, "w"), "{name}");
+        }
+        for name in ["w-1", "w-0", "w-02", "w-", "w-x", "w-2x", "w-+2", "w2", "x", "W", "w-2-2"] {
+            assert!(!is_called(name, "w"), "{name}");
+        }
+        assert!(is_called("w-2-2", "w-2"));
+    }
+
+    /// A holder of this process that has the shell at its first prompt, and for `say` the answer `says` (none: it never
+    /// answers). What it is asked, its status left out, comes out of the channel.
+    #[cfg(unix)]
+    fn fake(w: &Worker, says: Option<&'static str>) -> (Status, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let pid = std::process::id();
+        let dir = &w.opts.pty_dir;
+        local::ensure_dirs(dir).unwrap();
+        let token = local::token(dir).unwrap();
+        let l = tokio::net::UnixListener::bind(local::endpoint_path(dir, pid).unwrap()).unwrap();
+        let status = json!({"v": 2, "name": "n", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+            "pid": pid, "key": "0123456789abcdef", "reply": true, "prompt": true, "st": {"state": "idle", "seq": 1}, "say": true});
+        let st = serde_json::from_value(status.clone()).unwrap();
+        let (tx, ops) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let head = local::read_head(&mut tokio::io::BufReader::new(&mut s), &token).await.unwrap();
+                let answer = match (head.op.as_str(), says) {
+                    ("status", _) => status.to_string(),
+                    ("say", None) => {
+                        let _ = tx.send(head.op);
+                        held.push(s);
+                        continue;
+                    }
+                    ("say", Some(a)) => a.to_string(),
+                    _ => json!({ "ok": true }).to_string(),
+                };
+                if head.op != "status" {
+                    let _ = tx.send(head.op);
+                }
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut s, format!("{answer}\n").as_bytes()).await;
+            }
+        });
+        (st, ops)
+    }
+
+    /// What `run_first` answers with such a holder, and what that was asked.
+    #[cfg(unix)]
+    async fn first(says: Option<&'static str>, gone: impl Future<Output = ()>) -> (Result<(), Value>, Vec<String>) {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
+        opts.launch_with = Some("/usr/bin/true".into());
+        opts.prompt_wait = Duration::from_millis(400);
+        let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
+        let (st, mut ops) = fake(&w, says);
+        tokio::pin!(gone);
+        let r = w.run_first(&st, "hush-cmd", gone).await;
+        (r, std::iter::from_fn(|| ops.try_recv().ok()).collect())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_first_command_not_sent_ends_the_terminal_and_one_perhaps_sent_does_not() {
+        let term = "term:pty:0123456789abcdef";
+        let never = std::future::pending::<()>;
+        assert_eq!(first(Some(r#"{"ok":true,"seq":1}"#), never()).await, (Ok(()), words(&["say"])));
+        // No answer, and an answer cut off: it may have gone.
+        for says in [None, Some("")] {
+            let (r, asked) = first(says, never()).await;
+            assert_eq!((r, asked), (Err(json!({"error": code::UNSURE, "term": term})), words(&["say"])), "{says:?}");
+        }
+        // Never a prompt that stays: asked again until the time is up.
+        for says in [r#"{"error":"not at an empty prompt"}"#, r#"{"error":"changed","seq":2}"#] {
+            let (r, asked) = first(Some(says), never()).await;
+            assert_eq!(r, Err(json!({"error": code::NO_PROMPT, "term": term})));
+            assert!(asked.len() > 2 && asked[0] == "say" && asked[asked.len() - 1] == "end", "{asked:?}");
+        }
+        let (r, asked) = first(Some(r#"{"error":"unsupported"}"#), never()).await;
+        assert_eq!((r, asked), (Err(json!({"error": code::OLD_WINDOW, "term": term})), words(&["say", "end"])));
+        // Nobody would be told of it.
+        let (r, asked) = first(Some(r#"{"ok":true,"seq":1}"#), std::future::ready(())).await;
+        assert!(r.is_err());
+        assert_eq!(asked, ["end"]);
+    }
+}
