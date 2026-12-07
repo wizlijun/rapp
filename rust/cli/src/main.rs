@@ -13,6 +13,9 @@ mod components;
 // Not called outside tests until the ctx command lands.
 #[cfg_attr(not(test), allow(dead_code))]
 mod ctx_table;
+// Not called outside tests until the ctx command lands.
+#[cfg_attr(not(test), allow(dead_code))]
+mod ctx_store;
 mod statusline;
 mod tokens;
 mod load;
