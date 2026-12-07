@@ -428,6 +428,10 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                 comp_ids = {c['id']: c for c in comps['components']}
                 assert 'load' in comp_ids and comp_ids['load']['on'] is True, comps
                 assert 'ai_usage' in comp_ids and comp_ids['ai_usage']['on'] is False, comps
+                assert 'host' in comp_ids and comp_ids['host']['on'] is False, comps
+                assert (local / 'ipc.sock').exists(), 'bundled service did not expose local/ipc.sock'
+                connect_str = cli('connect').strip()
+                assert connect_str.startswith('rapp-connect:'), connect_str
                 comp_on = json.loads(cli('components', 'on', 'ai_usage', '--json'))
                 assert comp_on['ok'] is True and comp_on['component']['id'] == 'ai_usage' and comp_on['component']['on'] is True, comp_on
                 tokens_res = json.loads(cli('tokens', '--json'))
