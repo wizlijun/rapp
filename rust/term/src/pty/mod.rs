@@ -12,6 +12,7 @@ pub mod local;
 pub mod saved;
 pub mod ps;
 pub mod reply;
+pub mod reports;
 pub mod resume;
 pub mod shell;
 pub mod sweep;
@@ -21,7 +22,7 @@ pub mod view;
 pub mod wintitle;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
 
@@ -43,7 +44,7 @@ pub struct Shared {
     pub emu: Mutex<grid::Emu>,
     /// Bumped on new output or a size change.
     pub rev: watch::Sender<u64>,
-    /// Bytes for the pty.
+    /// Bytes for the pty. Whoever sends some holds [`Shared::fill_line`]'s guard (or `shell`) while it does.
     pub input: mpsc::UnboundedSender<Vec<u8>>,
     pub meta: Meta,
     pub viewers: AtomicU32,
@@ -75,6 +76,9 @@ pub struct Shared {
     pub tty: Option<String>,
     /// The holder's `TERM_PROGRAM` (read once at start); none when unset or empty.
     pub term_program: Option<String>,
+    /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
+    #[cfg(unix)]
+    pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
     pub end: tokio::sync::Notify,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
@@ -93,6 +97,73 @@ impl Shared {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         self.input_at.store(d.as_secs(), Ordering::Relaxed);
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
+    /// until they are, so that `reply` cannot find the line empty with these bytes already on their way.
+    pub fn fill_line(&self, bytes: &[u8]) -> MutexGuard<'_, shell::ShellState> {
+        let mut line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
+        self.typed(&mut line, bytes);
+        line
+    }
+
+    /// [`Shared::fill_line`] for who has `shell` locked already.
+    pub fn typed(&self, line: &mut shell::ShellState, bytes: &[u8]) {
+        // Only bash: what Ctrl-O puts in the line of another shell is there before its hook looks.
+        let to_bash = bytes.contains(&shell::CTRL_O) && {
+            // Now: a program may have started since the last look. What bash reports does not tell, it leaves runs out.
+            #[cfg(unix)]
+            holder::fresh_fg(self);
+            let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner());
+            holder::own_shell(&fg) && fg.prog.as_deref() == Some("bash") && !self.driver_takes_ctrl_o()
+        };
+        line.typed(bytes, to_bash, self.ahead(bytes));
+    }
+
+    /// From where on `bytes` are typed ahead of a prompt. All of them while the driver collects lines, as it does
+    /// between a shell's prompts; a shell at its prompt and programs like Claude Code read key by key. At the prompt,
+    /// those behind an Enter. The window's own reports are no text, and must not keep a prompt from being empty: some
+    /// come just after the program that asked for them has ended.
+    fn ahead(&self, bytes: &[u8]) -> usize {
+        #[cfg(unix)]
+        if !reports::only_reports(bytes) {
+            if self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0) {
+                return 0;
+            }
+            let ran = bytes.iter().position(|b| matches!(b, b'\r' | b'\n')).map_or(bytes.len(), |i| i + 1);
+            if ran < bytes.len() {
+                holder::fresh_fg(self);
+                if holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner())) {
+                    return ran;
+                }
+            }
+        }
+        bytes.len()
+    }
+
+    /// The terminal driver's settings now; none before the pty is there.
+    #[cfg(unix)]
+    fn termios(&self) -> Option<libc::termios> {
+        use std::os::fd::AsRawFd;
+        let (fd, _) = self.pty.get()?;
+        // SAFETY: a termios is plain numbers; tcgetattr fills it in.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        (unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut t) } == 0).then_some(t)
+    }
+
+    /// Whether the terminal driver keeps Ctrl-O for itself (macOS, unless `stty discard undef`).
+    fn driver_takes_ctrl_o(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self
+            .termios()
+            .is_some_and(|t| t.c_lflag & libc::IEXTEN != 0 && t.c_cc[libc::VDISCARD] == shell::CTRL_O);
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    /// Whether the terminal's own shell is in front, at a prompt with nothing typed; `line` is what `shell` holds.
+    pub fn at_empty_prompt(&self, line: &shell::ShellState) -> bool {
+        line.empty && !line.prefill && holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Replaces the program's status; when its `seq` moved, notes the millisecond the new question began.
@@ -120,6 +191,8 @@ impl Shared {
     pub fn status(&self) -> local::Status {
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
+        #[cfg(unix)]
+        let prompt = self.at_empty_prompt(&self.shell.lock().unwrap_or_else(|e| e.into_inner()));
         local::Status {
             v: local::LOCAL_V,
             name: self.meta.name(),
@@ -140,6 +213,8 @@ impl Shared {
             term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
             reply: true,
+            #[cfg(unix)]
+            prompt: Some(prompt),
         }
     }
 }

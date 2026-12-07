@@ -576,7 +576,7 @@ async fn restore_never_answers_a_startup_question() {
     w.wait_output("GOT<n>");
     // Typed at the prompt that follows.
     let end = Instant::now() + WAIT;
-    while !w.output().split_once("GOT<n>").is_some_and(|(_, after)| after.contains("133;A\x07echo RAN")) {
+    while !w.output().split_once("GOT<n>").is_some_and(|(_, after)| after.contains("133;A;rapp=1\x07echo RAN")) {
         assert!(Instant::now() < end, "never typed at the prompt: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }

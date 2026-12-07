@@ -28,6 +28,8 @@ const MAX_BUFFER: usize = MAX_SEQUENCE - OSC_INTRO - BEL_LEN;
 const P7501: &[u8] = b"7501;";
 const P7502: &[u8] = b"7502;";
 const P133A: &[u8] = b"133;A";
+/// The mark of rApp's own shell hook. Its parameter means nothing to a terminal, nor to an older rapp-term.
+const P133A_OWN: &[u8] = b"133;A;rapp=1";
 const P99: &[u8] = b"9;9;";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,8 +38,9 @@ pub enum Event {
     Probe,
     /// Text between `ESC ] 7501 ;` and the terminator.
     Report(String),
-    /// `OSC 133;A`, a shell prompt start.
-    Prompt,
+    /// `OSC 133;A`, a shell prompt start. `own`: rApp's hook sent it (`133;A;rapp=1`), which it does once for each
+    /// new command line that starts empty; any other may be a prompt drawn again.
+    Prompt { own: bool },
     /// `OSC 0|1|2 ; text`: slot is the OSC number.
     Title { slot: u8, text: String },
     /// `OSC 7502`: a shell hook's report.
@@ -130,7 +133,14 @@ impl Scanner {
 
     fn osc_byte(&mut self, c: u8) {
         match self.kind {
-            Kind::Skip | Kind::Prompt => return,
+            Kind::Skip => return,
+            Kind::Prompt => {
+                // Only as much as tells the own mark from another.
+                if self.buf.len() <= P133A_OWN.len() {
+                    self.buf.push(c);
+                }
+                return;
+            }
             Kind::Is7501 | Kind::Is7502 | Kind::Is99 | Kind::Title(_) => {
                 if self.buf.len() >= MAX_BUFFER {
                     self.kind = Kind::Skip;
@@ -169,8 +179,8 @@ impl Scanner {
     fn finish(&mut self, term_len: usize, emit: &mut impl FnMut(Event)) {
         self.state = Mode::Ground;
         match self.kind {
-            Kind::Prompt => emit(Event::Prompt),
-            Kind::Pending if self.buf == P133A => emit(Event::Prompt),
+            Kind::Prompt => emit(Event::Prompt { own: self.buf == P133A_OWN }),
+            Kind::Pending if self.buf == P133A => emit(Event::Prompt { own: false }),
             Kind::Is7501 => {
                 if OSC_INTRO + self.buf.len() + term_len > MAX_SEQUENCE {
                     return;
@@ -591,7 +601,7 @@ impl Tracker {
                         self.records.apply(m);
                     }
                 }
-                Event::Prompt => {
+                Event::Prompt { .. } => {
                     self.records.drop_transient();
                 }
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
@@ -678,7 +688,7 @@ mod tests {
         sc.feed(&big, |e| got.push(e));
         assert!(got.is_empty());
         sc.feed(b"\x1b]133;A\x07", |e| got.push(e));
-        assert_eq!(got, [Event::Prompt]);
+        assert_eq!(got, [Event::Prompt { own: false }]);
     }
 
     use super::*;
@@ -779,7 +789,7 @@ mod tests {
             s.feed(c, |e| {
                 out.push(match e {
                     Event::Probe => "probe".to_string(),
-                    Event::Prompt => "prompt".to_string(),
+                    Event::Prompt { own } => if own { "own prompt" } else { "prompt" }.to_string(),
                     Event::Report(b) => format!("report:{b}"),
                     Event::Title { slot, text } => format!("title{slot}:{text}"),
                     Event::Shell(_) => "shell".to_string(),
@@ -803,6 +813,15 @@ mod tests {
             ["report:state=working", "prompt"]
         );
         assert_eq!(events(&[b"\x1b]133;A;k=v\x1b\\"]), ["prompt"]);
+    }
+
+    #[test]
+    fn only_the_hooks_own_mark_is_own() {
+        assert_eq!(events(&[b"\x1b]133;A;rapp=1\x07"]), ["own prompt"]);
+        assert_eq!(events(&[b"\x1b]133;A;ra", b"pp=1\x1b", b"\\"]), ["own prompt"]);
+        for other in ["", ";", ";rapp", ";rapp=", ";rapp=12", ";rapp=1;k=v", ";k=v;rapp=1", ";cl=m;aid=123456789012345"] {
+            assert_eq!(events(&[format!("\x1b]133;A{other}\x07").as_bytes()]), ["prompt"], "{other}");
+        }
     }
 
     #[test]
@@ -986,7 +1005,7 @@ mod tests {
             sc.feed(&c, |e| match e {
                 Event::Probe => out.push("probe".to_string()),
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
-                Event::Prompt => {
+                Event::Prompt { .. } => {
                     recs.drop_transient();
                     out.push("prompt".to_string());
                 }
@@ -1014,7 +1033,7 @@ mod tests {
         let mut recs = Records::default();
         for c in chunks(name) {
             sc.feed(&c, |e| match e {
-                Event::Prompt => {
+                Event::Prompt { .. } => {
                     recs.drop_transient();
                 }
                 Event::Report(b) => {

@@ -125,6 +125,7 @@ fn base_opts(home: PathBuf, log_dir: PathBuf, bin_dir: Option<PathBuf>, gui: Opt
         own_ports: false,
         load: None,
         ai_usage: None,
+        host: None,
         resident: Some(Resident::System),
         prelogin: true,
     }

@@ -1,0 +1,351 @@
+//! Host as a component: looks at the terminals every `HostOpts::tick` and does what `plan` decides. What it sends to a
+//! terminal, the start command and the directory never go to the log; of each action only how it ended does.
+
+use super::plan::{self, Action, HostCfg, Mem, TermRow, Waits};
+use crate::components::{Component, Ctx, Run, RunAs, Spec};
+use crate::state::State;
+use crate::term;
+use rapp_net::log::Lvl;
+use rapp_term::pty::{launch, sysdialog};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::Instant;
+
+pub static SPEC: Spec = Spec {
+    id: "host",
+    name: "Host",
+    desc: "开机后让这台电脑的 Host 回到岗位，按时巡检，卡住时提醒你",
+    default_on: false,
+    run_as: RunAs::User,
+    config_version: 1,
+};
+
+/// The reason while its saved settings are bad: it does nothing, where others run on their defaults.
+const BAD_CONFIG: &str = "配置有误";
+/// What the Host is sent on its patrols.
+const PATROL: &str = "巡检";
+/// The reminder's key in the center service.
+const KEY: &str = "host-blocked";
+/// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
+const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+
+/// How long the system has to say whether there is a desktop.
+const DESKTOP_WAIT: Duration = Duration::from_secs(5);
+/// How long a reply under way has to end once the component is to stop: less than the registry's grace (3 s), more
+/// than rapp-term gives a terminal to answer.
+const LAST_REPLY: Duration = Duration::from_secs(2);
+
+/// The component's times, and what it asks the system.
+#[derive(Clone)]
+pub struct HostOpts {
+    /// How often it looks.
+    pub tick: Duration,
+    /// How many seconds a minute of its settings lasts.
+    pub minute: u64,
+    pub waits: Waits,
+    /// Whether this user has a desktop to open a window on.
+    pub desktop: fn() -> bool,
+}
+
+impl HostOpts {
+    pub fn system() -> HostOpts {
+        HostOpts { tick: Duration::from_secs(30), minute: 60, waits: Waits::default(), desktop }
+    }
+}
+
+/// Logged in at the screen, or behind another account.
+#[cfg(target_os = "macos")]
+fn desktop() -> bool {
+    use rapp_svc_macos::console::{MacSystem, System};
+    // SAFETY: geteuid takes no pointers and cannot fail.
+    MacSystem.owner_session(unsafe { libc::geteuid() })
+}
+
+/// rapp-term itself says so where there is none.
+#[cfg(not(target_os = "macos"))]
+fn desktop() -> bool {
+    true
+}
+
+pub struct HostComponent {
+    opts: HostOpts,
+    /// The Host's directory when the settings name none; empty when there is none.
+    dir: PathBuf,
+}
+
+impl HostComponent {
+    /// `id`: this device's. Without one there is no default directory: `agent` itself is there on every device.
+    pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
+        let id = id.filter(|id| !id.is_empty());
+        HostComponent { opts, dir: id.map(|id| data_root.join("agent").join(id)).unwrap_or_default() }
+    }
+}
+
+impl Component<State> for HostComponent {
+    fn spec(&self) -> &'static Spec {
+        &SPEC
+    }
+
+    fn supported(&self) -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    fn check(&self, config: &Value) -> Result<(), String> {
+        self.check_saved(config)?;
+        match config["dir"].as_str() {
+            Some(d) if !Path::new(d).is_dir() => Err("dir is not there".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the directory is there is for each look: its disk may not be mounted yet.
+    fn check_saved(&self, config: &Value) -> Result<(), String> {
+        HostCfg::parse(config, &self.dir, self.opts.minute).map(drop)
+    }
+
+    fn run(&self, state: Arc<State>, ctx: Ctx) -> Run {
+        let opts = self.opts.clone();
+        let cfg = HostCfg::parse(&ctx.config, &self.dir, opts.minute).ok().filter(|_| !ctx.bad_config());
+        Box::pin(async move {
+            let Some(cfg) = cfg else {
+                ctx.degraded(BAD_CONFIG);
+                ctx.stopped().await;
+                return Ok(());
+            };
+            let mem = Mem::new(opts.waits.clone(), now());
+            let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None };
+            host.watch(&ctx).await;
+            if host.mem.reminder_stands() {
+                host.clear();
+            }
+            Ok(())
+        })
+    }
+}
+
+/// One run of the component.
+struct Host {
+    state: Arc<State>,
+    opts: HostOpts,
+    cfg: HostCfg,
+    mem: Mem,
+    /// The looks still to come after an open.
+    soon: VecDeque<Instant>,
+    /// What failed last, and how: the same again is not logged at every look.
+    failed: Option<(&'static str, String)>,
+}
+
+impl Host {
+    /// Looks until the component is to stop.
+    async fn watch(&mut self, ctx: &Ctx) {
+        while self.look(ctx).await.is_some() {
+            let tick = Instant::now() + self.opts.tick;
+            let next = self.soon.pop_front().map_or(tick, |t| t.min(tick));
+            if unless_stopped(ctx, tokio::time::sleep_until(next)).await.is_none() {
+                return;
+            }
+        }
+    }
+
+    /// None when the component is to stop. Only then is anything given up halfway, and never a reply: what was asked
+    /// for could still be sent after the switch was answered.
+    async fn look(&mut self, ctx: &Ctx) -> Option<()> {
+        // Asked here first: `term::local` logs a `term.json` it cannot read each time.
+        if !term::usable(&self.state) {
+            ctx.degraded(plan::TERM_OFF);
+            return Some(());
+        }
+        let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
+        let at = now();
+        self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
+        for action in plan::next(&self.cfg, &terms, &self.mem, at) {
+            self.act(ctx, action).await?;
+        }
+        // Asked again, so that a window that did not open is said now and not at the next look.
+        let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
+            Action::Degraded(why) => Some(why),
+            _ => None,
+        });
+        match why {
+            Some(why) => ctx.degraded(&why),
+            None => ctx.running(),
+        }
+        Some(())
+    }
+
+    /// The terminals with the Host's name, and whether there may be one more.
+    async fn terms(&self) -> (Vec<TermRow>, bool) {
+        let answer = self.ask(json!({"op": "named", "name": self.cfg.name}), term::ASK_WAIT).await;
+        let rows = answer.ok().and_then(|v| Some((serde_json::from_value(v["terms"].clone()).ok()?, v["busy"] == true)));
+        rows.unwrap_or((Vec::new(), true))
+    }
+
+    /// None when the component is to stop and this was not done.
+    async fn act(&mut self, ctx: &Ctx, action: Action) -> Option<()> {
+        match action {
+            Action::Open => {
+                // It can take most of a minute.
+                let r = unless_stopped(ctx, self.open()).await?;
+                if r.is_ok() {
+                    self.soon = AFTER_OPEN.map(|d| Instant::now() + d).into();
+                }
+                self.ended("host_open", &r);
+                self.mem.opened(r, now());
+            }
+            Action::Type { term } => {
+                let asked = now();
+                let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line(), "when": "prompt"})).await?;
+                self.ended("host_type", &r);
+                self.mem.typed(r, asked, now());
+            }
+            Action::Push { term, seq } => {
+                let asked = now();
+                let r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
+                self.ended("host_push", &r);
+                self.mem.pushed(r, asked, now());
+            }
+            Action::Remind { term, since } => {
+                let text = format!("{} 停在确认框，等你答复", self.cfg.name);
+                if self.emit("host_remind", json!({"level": "ask", "text": text, "session": term})) {
+                    self.mem.reminded(since);
+                }
+            }
+            Action::Clear => self.clear(),
+            // `look` shows it.
+            Action::Degraded(_) => {}
+        }
+        Some(())
+    }
+
+    async fn open(&self) -> Result<(), String> {
+        // On macOS rapp-term would only see that no window came.
+        if !self.has_desktop().await {
+            return Err(launch::NO_DESKTOP.into());
+        }
+        let req = json!({"op": "open_named", "name": self.cfg.name, "cwd": self.cfg.dir});
+        self.ask(req, term::RESTORE_WAIT_PER_KEY).await.map(drop)
+    }
+
+    /// True also when the system does not say: rapp-term then finds out.
+    async fn has_desktop(&self) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let desktop = self.opts.desktop;
+        // Not `spawn_blocking`: one that hangs would keep the service from ending.
+        let _ = std::thread::Builder::new().name("host-desktop".into()).spawn(move || tx.send(desktop()));
+        !matches!(tokio::time::timeout(DESKTOP_WAIT, rx).await, Ok(Ok(false)))
+    }
+
+    /// `what` and Return, to a terminal. None when the component is to stop: nothing was asked for. One under way
+    /// then still has `LAST_REPLY` to end.
+    async fn reply(&self, ctx: &Ctx, mut what: Value) -> Option<Result<(), String>> {
+        if ctx.is_stopped() {
+            return None;
+        }
+        (what["op"], what["enter"]) = (json!("reply"), json!(true));
+        let ask = self.ask(what, term::ASK_WAIT);
+        tokio::pin!(ask);
+        let r = match unless_stopped(ctx, &mut ask).await {
+            Some(r) => r,
+            None => tokio::time::timeout(LAST_REPLY, ask).await.unwrap_or_else(|_| Err("stopped".into())),
+        };
+        Some(r.map(drop))
+    }
+
+    /// The answer of this machine's own rapp-term; the error is its text.
+    async fn ask(&self, req: Value, wait: Duration) -> Result<Value, String> {
+        let v = term::local(&self.state, &req, wait).await;
+        match v["error"].as_str() {
+            Some(e) => Err(e.into()),
+            None => Ok(v),
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.emit("host_clear", json!({"level": "clear", "text": ""})) {
+            self.mem.cleared(now());
+        }
+    }
+
+    /// Tells the center service, as `rapp emit` does; false when there is none.
+    fn emit(&self, ev: &str, mut body: Value) -> bool {
+        (body["t"], body["src"], body["key"]) = (json!("emit"), json!("emit"), json!(KEY));
+        let sent = self.state.outbox.emit(body);
+        if sent {
+            self.state.log.event(Lvl::Info, ev, json!({}));
+        }
+        sent
+    }
+
+    /// Logs how an action ended.
+    fn ended(&mut self, ev: &'static str, r: &Result<(), String>) {
+        let Err(e) = r else {
+            self.failed = None;
+            return self.state.log.event(Lvl::Info, ev, json!({"ok": true}));
+        };
+        // Not what the dialog says.
+        let e = if sysdialog::is_message(e) { sysdialog::PREFIX } else { e };
+        if self.failed.as_ref().is_some_and(|(was, how)| *was == ev && how == e) {
+            return;
+        }
+        self.state.log.event(Lvl::Warn, ev, json!({"ok": false, "err": e}));
+        self.failed = Some((ev, e.into()));
+    }
+}
+
+/// What `f` gives; None, with `f` given up, once the component is to stop.
+async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
+    tokio::select! {
+        biased;
+        _ = ctx.stopped() => None,
+        r = f => Some(r),
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn host(dir: &str) -> HostComponent {
+        HostComponent { opts: HostOpts::system(), dir: dir.into() }
+    }
+
+    #[test]
+    fn a_device_without_an_id_has_no_default_directory() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("agent/5")).unwrap();
+        for (id, there) in [(Some("5"), true), (Some("6"), false), (Some(""), false), (None, false)] {
+            let h = HostComponent::new(HostOpts::system(), t.path(), id);
+            // Good settings: what is shown is that the directory is not there.
+            assert_eq!(h.check_saved(&Value::Null), Ok(()), "{id:?}");
+            let cfg = HostCfg::parse(&Value::Null, &h.dir, 60).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(cfg.dir.is_dir(), there, "{id:?}");
+            // One the settings name is as good as ever.
+            assert_eq!(h.check(&json!({"dir": t.path()})), Ok(()), "{id:?}");
+            assert!(h.check_saved(&json!({"dir": ""})).is_err(), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn settings_of_a_missing_directory_are_refused_only_when_given() {
+        let t = tempfile::tempdir().unwrap();
+        let (there, gone) = (t.path().to_path_buf(), t.path().join("zq"));
+        let h = host(gone.to_str().unwrap());
+        assert_eq!(h.check(&json!({"dir": there})), Ok(()));
+        assert_eq!(h.check(&json!({"dir": gone})), Err("dir is not there".into()));
+        // A disk that is not mounted now: they stay good.
+        assert_eq!(h.check_saved(&json!({"dir": gone})), Ok(()));
+        // The default one is nobody's setting; the component says that it is not there.
+        assert_eq!(h.check(&json!({"patrol_minutes": 5})), Ok(()));
+        assert!(h.check(&json!({"dir": there, "start": []})).is_err() && h.check_saved(&json!({"start": []})).is_err());
+    }
+}

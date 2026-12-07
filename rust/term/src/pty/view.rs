@@ -214,11 +214,18 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
         if bytes.is_empty() {
             return Ok(true);
         }
-        if self.shared.input.send(bytes).is_err() {
+        let sent = {
+            let _line = self.shared.fill_line(&bytes);
+            let sent = self.shared.input.send(bytes).is_ok();
+            if sent {
+                self.shared.note_input();
+            }
+            sent
+        };
+        if !sent {
             self.ended().await?;
             return Ok(false);
         }
-        self.shared.note_input();
         let now = std::time::Instant::now();
         self.shared.fit.lock().unwrap_or_else(|e| e.into_inner()).input(self.conn, now);
         Ok(true)
@@ -310,9 +317,13 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             }
             In::Text { .. } => {}
             In::Wheel { x, y, lines, .. } => {
-                // Not user input: no note_input, no fit hand-over.
+                // Not user input: no note_input, no fit hand-over. A shell would still take it as keys.
                 let bytes = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).wheel(x, y, lines);
-                if !bytes.is_empty() && self.shared.input.send(bytes).is_err() {
+                let sent = bytes.is_empty() || {
+                    let _line = self.shared.fill_line(&bytes);
+                    self.shared.input.send(bytes).is_ok()
+                };
+                if !sent {
                     self.ended().await?;
                     return Ok(false);
                 }
@@ -361,6 +372,8 @@ mod tests {
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,
+            #[cfg(unix)]
+            pty: std::sync::OnceLock::new(),
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };
@@ -462,6 +475,26 @@ mod tests {
         settle().await;
         assert_eq!(sh.input_at.load(Ordering::Relaxed), 0);
         assert_eq!(sh.fit.lock().unwrap().take(), None);
+    }
+
+    #[tokio::test]
+    async fn what_a_viewer_sends_fills_the_prompt_line() {
+        let (sh, mut input) = shared(20, 5);
+        let mut c = viewer(&sh);
+        c.open().await;
+        // The wheel goes as arrow keys on a screen left in the alternate one: the shell takes them for history.
+        sh.emu.lock().unwrap().feed(b"\x1b[?1049h");
+        for m in [
+            json!({"t":"type","pane":"%0","text":"a"}),
+            json!({"t":"keys","pane":"%0","keys":["Up"]}),
+            json!({"t":"text","pane":"%0","data":"a","enter":false}),
+            json!({"t":"wheel","pane":"%0","x":0,"y":0,"lines":2}),
+        ] {
+            *sh.shell.lock().unwrap() = crate::pty::shell::ShellState { hooked: true, empty: true, ..Default::default() };
+            c.send(m.clone()).await;
+            input.recv().await.unwrap();
+            assert!(!sh.shell.lock().unwrap().empty, "{m}");
+        }
     }
 
     #[tokio::test]

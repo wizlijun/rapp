@@ -6177,6 +6177,9 @@ class MainState extends ChangeNotifier {
   /// The app runs its own hub and it has said it holds no devices: the 还没有设备 card (LAN first launch).
   bool get noDevicesYet => caps.hubInProcess && (hub?.hostsKnown ?? false) && hub!.hosts.isEmpty;
 
+  /// 看演示 on the 还没有设备 card (`main_mobile.dart` sets it); null where there is none.
+  VoidCallback? openDemo;
+
   /// 添加设备 was tapped somewhere else (the 还没有设备 card): the device list opens with its add form.
   bool get addDeviceAsked => _addDeviceAsked;
   bool _addDeviceAsked = false;

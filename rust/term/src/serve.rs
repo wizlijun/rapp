@@ -7,11 +7,14 @@
 //! Nothing a session shows or is sent, and no new session's command, goes to the events or to stderr.
 
 use crate::config::{self, TermConfig};
+#[cfg(unix)]
+use crate::id::session_name;
 use crate::id::{clean_name, TermId};
 use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
+use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
 #[cfg(unix)]
@@ -55,6 +58,11 @@ const UNKNOWN_APP: &str = "unknown terminal app";
 const NOT_STARTED: &str = "the terminal window did not start in 10 s";
 const NO_LAUNCHER: &str = "terminal app unavailable: a graphical desktop and installed terminal are required";
 const NO_SHELL: &str = "this shell is not found any more";
+/// `open_named`: a live terminal has that name.
+#[cfg(unix)]
+const NAME_TAKEN: &str = "name taken";
+#[cfg(unix)]
+const NO_DIR: &str = "no such directory";
 /// `open`'s `from` for 新建: beside the terminal used last, else where the newest saved one was.
 const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
@@ -62,6 +70,8 @@ const FROM_LAST: &str = "last";
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
+/// The same for a reply.
+const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
 
 /// The error for the system dialogs on this Mac's screen now ([`sysdialog::message`]); None when there are none.
 #[cfg(unix)]
@@ -105,7 +115,8 @@ enum Req {
         from: Option<String>,
     },
     End { term: String },
-    /// Send text and keys to `term` with no view; with `seq`, only while its status is that one.
+    /// Send text and keys to `term` with no view; with `seq`, only while its status is that one; with `when` (for
+    /// this machine's own service, which never forwards it from a peer), only while that holds.
     Reply {
         term: String,
         #[serde(default)]
@@ -116,6 +127,8 @@ enum Req {
         enter: bool,
         #[serde(default)]
         keys: Vec<String>,
+        #[serde(default)]
+        when: Option<When>,
     },
     Rename { term: String, name: String },
     /// Restore these saved terminals (all there are when none is named), one tab beside the other, in `app`.
@@ -132,7 +145,13 @@ enum Req {
     },
     /// The saved terminals with their directory and command, for this machine's own CLI: the service never
     /// forwards it from a peer.
-    Saved,    /// Bring this machine's terminal `term` to the front in its Terminal window.
+    Saved,
+    /// The live terminals called exactly `name`, and whether some holder did not answer. For this machine's own
+    /// service, like `Saved`.
+    Named { name: String },
+    /// Open a terminal called `name` in `cwd`, unless there is one of that name. For this machine's own service.
+    OpenNamed { name: String, cwd: String },
+    /// Bring this machine's terminal `term` to the front in its Terminal window.
     Front { term: String },
 }
 
@@ -326,10 +345,10 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
-            Req::Reply { term, seq, text, enter, keys } => {
-                let r = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys });
+            Req::Reply { term, seq, text, enter, keys, when } => {
+                let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
-                    Ok(_) => match self.reply(&term, &r).await {
+                    Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
                         Ok(()) => json!({ "ok": true }),
                         Err(e) => json!({ "error": e }),
                     },
@@ -388,6 +407,23 @@ impl Worker {
             Req::Saved => {
                 let v = match cfg {
                     Ok(_) => json!({ "ok": true, "saved": self.saved_local().await }),
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Named { name } => {
+                let v = match cfg {
+                    Ok(_) => self.named(&name).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::OpenNamed { name, cwd } => {
+                let v = match cfg {
+                    Ok(_) => match self.open_named(&name, &cwd, closed(&mut r)).await {
+                        Ok(id) => json!({ "id": id }),
+                        Err(e) => json!({ "error": e }),
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -484,6 +520,34 @@ impl Worker {
             .collect()
     }
 
+    /// The live terminals, and whether one more may be: some holder did not answer, or not with a status.
+    async fn sure_statuses(&self) -> (Vec<Status>, bool) {
+        let s = scan_told(&self.opts.pty_dir, &self.seen).await;
+        (s.live, s.busy || s.refused)
+    }
+
+    /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder gave no
+    /// status, so that one more may be. An old holder's `prompt` is null. `input` (the second it was last
+    /// typed in, a `reply` counted too) is left out when there was none.
+    async fn named(&self, name: &str) -> Value {
+        let (statuses, busy) = self.sure_statuses().await;
+        let terms: Vec<Value> = statuses
+            .iter()
+            .filter(|s| s.name == name)
+            .map(|s| {
+                let mut v = json!({ "id": pty_id(s), "name": s.name, "fg": s.fg, "shell": s.shell, "prompt": s.prompt() });
+                if let Some(ps) = &s.ps {
+                    v["ps"] = json!(ps);
+                }
+                if s.input != 0 {
+                    v["input"] = json!(s.input);
+                }
+                v
+            })
+            .collect();
+        json!({ "ok": true, "busy": busy, "terms": terms })
+    }
+
     async fn available_launchers(&self) -> Vec<String> {
         if cfg!(target_os = "linux") {
             // The user bus can be unavailable: keep its bounded wait off the I/O runtime.
@@ -570,14 +634,26 @@ impl Worker {
     }
 
     /// The reply `r` to the session `term`, straight to its run. The run's own refusals (`changed`, `typed`…)
-    /// come back as they are.
-    async fn reply(&self, term: &str, r: &Value) -> Result<(), String> {
+    /// come back as they are. An old run does not know `when` and would send all the same, so it never gets one.
+    /// When `gone` completes while the run is looked for (its asker gave up waiting), nothing is sent. Closing only
+    /// the sending side looks the same here, so an asker keeps it open until it has its answer.
+    async fn reply(
+        &self,
+        term: &str,
+        r: &Value,
+        when: Option<When>,
+        gone: impl Future<Output = ()>,
+    ) -> Result<(), String> {
         let id = match TermId::parse(term) {
             Ok(id) if id.backend == PTY && id.host.is_none() => id,
             _ => return Err(BAD_ID.into()),
         };
-        let st = self.find_pty(&id.name).await?;
-        if st.key.is_none() || !st.reply {
+        let st = tokio::select! {
+            biased;
+            _ = gone => return Err(REPLY_ASKER_GONE.into()),
+            st = self.find_pty(&id.name) => st?,
+        };
+        if st.key.is_none() || !st.reply || (when.is_some() && st.prompt().is_none()) {
             return Err(OLD_RUN_REPLY.into());
         }
         let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| NO_TEXT_TERMINAL)?;
@@ -694,6 +770,52 @@ impl Worker {
         self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await.map(|s| pty_id(&s))
     }
 
+    /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
+    /// with the default shell. Refused when the name is taken, or when a holder that gives no status may have it;
+    /// looked at with `opening` held, so that two of these never both open.
+    #[cfg(unix)]
+    async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
+        // A name `run` would change is no good: the terminal would not be found by it.
+        if session_name(name).as_deref() != Some(name) {
+            return Err(INVALID_NAME.into());
+        }
+        let cwd = std::path::Path::new(cwd);
+        if !cwd.is_absolute() || !cwd.is_dir() {
+            return Err(NO_DIR.into());
+        }
+        let app = self.first_app(&self.available_launchers().await).ok_or(NO_LAUNCHER)?;
+        let shell = self.shells().into_iter().find(|s| s.default).ok_or(NO_SHELL)?.path;
+        tokio::pin!(gone);
+        let _one = tokio::select! {
+            biased;
+            _ = &mut gone => return Err(ASKER_GONE.into()),
+            one = self.opening.lock() => one,
+        };
+        let (live, busy) = self.sure_statuses().await;
+        if live.iter().any(|s| s.name == name) {
+            return Err(NAME_TAKEN.into());
+        }
+        if busy {
+            return Err(TERM_BUSY.into());
+        }
+        let st = self.start_named(&app, &shell, Some(cwd), None, None, Some(name)).await?;
+        // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
+        if st.name != name {
+            return Err(NAME_TAKEN.into());
+        }
+        Ok(pty_id(&st))
+    }
+
+    #[cfg(not(unix))]
+    async fn open_named(&self, _name: &str, _cwd: &str, _gone: impl Future<Output = ()>) -> Result<String, String> {
+        Err("unsupported".into())
+    }
+
+    /// The terminal app used when none is asked for: the first this machine has.
+    fn first_app(&self, launchers: &[String]) -> Option<String> {
+        launchers.first().cloned().or_else(|| self.opts.launch_with.is_some().then(|| "Terminal".into()))
+    }
+
     /// Bring the live local pty session `term` to the front by its holder's tty.
     async fn front(&self, term: &str) -> Result<(), launch::FrontRefused> {
         let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
@@ -739,9 +861,8 @@ impl Worker {
         let launchers = self.available_launchers().await;
         let app = match app.filter(|a| self.app_ok(a, &launchers).is_ok()) {
             Some(a) => a.to_string(),
-            None => match launchers.first() {
-                Some(a) => a.clone(),
-                None if self.opts.launch_with.is_some() => "Terminal".into(),
+            None => match self.first_app(&launchers) {
+                Some(a) => a,
                 None => return (ids, Some(NO_LAUNCHER.into())),
             },
         };
@@ -788,6 +909,20 @@ impl Worker {
         restore: Option<&str>,
         tty: Option<&str>,
     ) -> Result<Status, String> {
+        self.start_named(app, shell, cwd, restore, tty, None).await
+    }
+
+    /// [`Worker::start`], with the terminal called `name`.
+    #[cfg(unix)]
+    async fn start_named(
+        &self,
+        app: &str,
+        shell: &str,
+        cwd: Option<&std::path::Path>,
+        restore: Option<&str>,
+        tty: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Status, String> {
         const FAILED: &str = "could not open the terminal window";
         let dir = &self.opts.pty_dir;
         local::ensure_dirs(dir).map_err(|_| FAILED)?;
@@ -795,7 +930,7 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore);
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, name);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
@@ -1092,16 +1227,19 @@ impl Drop for Ended<'_> {
 /// time (with no token, whether there is any socket). Each one's holder pid goes in `seen`, which keeps only the
 /// pids whose socket file is still there.
 async fn scan_pty(dir: &std::path::Path, seen: &Seen) -> (Vec<Status>, bool) {
+    let s = scan_told(dir, seen).await;
+    (s.live, s.busy)
+}
+
+/// [`scan_pty`], and whether a holder answered with no status.
+async fn scan_told(dir: &std::path::Path, seen: &Seen) -> local::Scan {
     let got = match local::token(dir) {
-        Ok(t) => local::scan_all(dir, &t).await,
-        Err(_) => {
-            let any = !local::endpoints(dir).is_empty();
-            (Vec::new(), any)
-        }
+        Ok(t) => local::scan_told(dir, &t).await,
+        Err(_) => local::Scan { busy: !local::endpoints(dir).is_empty(), ..Default::default() },
     };
     let mut seen = lock(seen);
     seen.retain(|_, pid| local::endpoint_path(dir, *pid).is_ok_and(|p| p.exists()));
-    for s in &got.0 {
+    for s in &got.live {
         seen.insert(s.key.clone().unwrap_or_else(|| s.name.clone()), s.pid);
     }
     got
@@ -1466,6 +1604,8 @@ mod tests {
             term_program: None,
             input: 0,
             reply: false,
+            #[cfg(unix)]
+            prompt: None,
         }
     }
 

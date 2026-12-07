@@ -1,9 +1,9 @@
 # rApp shell integration for bash 3.2 and later. rapp-term starts bash as `bash --init-file <this file> -i`, so bash
 # reads this instead of ~/.bashrc; this reads the user's files the way bash would have (the login files when
 # RAPP_BASH_LOGIN=1, else ~/.bashrc). At each prompt it reports the directory and the virtual environments
-# (OSC 7502 state, only when they changed) and marks the prompt (OSC 133;A); before each command line it reports
-# the line (OSC 7502 run), unless a DEBUG trap is already set (then it reports no commands, and says so in each
-# state report: norun).
+# (OSC 7502 state, only when they changed) and marks the prompt (OSC 133;A, with rapp=1 when the line is a new and
+# empty one); before each command line it reports the line (OSC 7502 run), unless a DEBUG trap is already set (then it
+# reports no commands, and says so in each state report: norun).
 # Written by rapp-term; changes here are overwritten.
 if [ "${RAPP_BASH_LOGIN-}" = 1 ]; then
   unset RAPP_BASH_LOGIN
@@ -56,7 +56,8 @@ _rapp_prompt() {
       _rapp_hist
     fi
     _rapp_state
-    printf '\033]133;A\007'
+    # READLINE_LINE is set only inside a key's own command (bind -x): the line being edited is still there.
+    if [ -z "${READLINE_LINE+x}" ]; then printf '\033]133;A;rapp=1\007'; else printf '\033]133;A\007'; fi
   } 2>/dev/null
   _rapp_ready=1
   return $ret

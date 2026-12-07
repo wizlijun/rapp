@@ -14,6 +14,7 @@ import '../embed/strip_cmds.dart';
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
 import '../pages/phrases_page.dart';
+import '../store_build.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
 import 'controls.dart';
 import 'voice_engine_row.dart';
@@ -268,7 +269,8 @@ class _Footer extends StatelessWidget {
             if (state.imeIntent != null)
               toggle(const Key('ime-intent-switch'), '打开写作版时切到中文，回到画面时切回英文', state.prefs.imeIntent,
                   state.setImeIntent),
-            if (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android)
+            if (!storeBuild &&
+                (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android))
               toggle(const Key('rime-switch'), '实体键盘用内置输入法', state.prefs.rimeEnabled, state.setRimeEnabled,
                   note: 'Rime 雾凇拼音，候选在文字下一行'),
             if (defaultTargetPlatform == TargetPlatform.macOS ||

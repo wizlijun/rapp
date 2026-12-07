@@ -13,6 +13,7 @@ mod data;
 #[cfg(target_os = "macos")]
 pub mod daemon_link;
 mod forward;
+mod host;
 mod id_change;
 pub mod forward_log;
 mod ipc;
@@ -64,6 +65,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 
 pub use ai_usage::AiUsageOpts;
+pub use host::{HostOpts, Waits};
 pub use load::LoadOpts;
 pub use prelogin::{HostSpawner, Prelogin, SharedHostSpawner, SpawnedHost, REASON_OCCUPIED};
 pub use rapp_update::{Runner, SystemRunner};
@@ -190,6 +192,8 @@ pub struct Opts {
     pub load: Option<LoadOpts>,
     /// None: no AI usage component (`AiUsageOpts::system()` in the real service).
     pub ai_usage: Option<AiUsageOpts>,
+    /// None: no Host component (`HostOpts::system()` in the real service). It needs `data_root`.
+    pub host: Option<HostOpts>,
     /// Resident mode (`--resident <system|user>`): Windows and macOS system mode; None on Linux,
     /// the macOS user mode and manual runs.
     pub resident: Option<Resident>,
@@ -411,6 +415,10 @@ impl Service {
         }
         if opts.ai_usage.is_some() {
             list.push(Arc::new(ai_usage::AiUsageComponent));
+        }
+        if let (Some(h), Some(root)) = (opts.host, &opts.data_root) {
+            // A device that gets another id restarts its service (`id_change`).
+            list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
         }
         let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
         let own_id = cfg.id.clone().unwrap_or_default();

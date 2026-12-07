@@ -73,11 +73,23 @@ pub fn endpoint_path(term_dir: &Path, pid: u32) -> anyhow::Result<PathBuf> {
     socket_path(term_dir, pid)
 }
 
-/// Binds `pty/<pid>.sock`, removing any leftover file first.
+/// Listens on `pty/<pid>.sock`, replacing any leftover file. Called with [`name_lock`] held.
+/// Between bind and listen a socket refuses, and a scan would remove it as a dead holder's. So it is bound as
+/// `<pid>.new`, which no scan looks at (and which is no longer than the name it gets), and renamed once it listens.
 pub async fn listen(term_dir: &Path, pid: u32) -> anyhow::Result<(Listener, PathBuf)> {
     let path = endpoint_path(term_dir, pid)?;
-    let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).with_context(|| format!("cannot listen on {}", path.display()))?;
+    // Left by holders killed half way. With the lock held nobody else is on the way.
+    for old in files(term_dir, "new") {
+        let _ = std::fs::remove_file(old);
+    }
+    let new = path.with_extension("new");
+    let listener = UnixListener::bind(&new).with_context(|| format!("cannot listen on {}", path.display()))?;
+    let shown = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o600))
+        .and_then(|()| std::fs::rename(&new, &path));
+    if let Err(e) = shown {
+        let _ = std::fs::remove_file(&new);
+        return Err(e).with_context(|| format!("cannot listen on {}", path.display()));
+    }
     Ok((listener, path))
 }
 
@@ -100,10 +112,14 @@ pub fn gone(e: &std::io::Error) -> bool {
 
 /// The socket files under `pty/`.
 pub fn endpoints(term_dir: &Path) -> Vec<PathBuf> {
+    files(term_dir, "sock")
+}
+
+fn files(term_dir: &Path, extension: &str) -> Vec<PathBuf> {
     let Ok(dir) = std::fs::read_dir(term_dir.join("pty")) else {
         return Vec::new();
     };
-    dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sock")).collect()
+    dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == extension)).collect()
 }
 
 /// Opens `pty/.lock` and locks it; dropping the file releases the lock. Held while a name is picked and bound.

@@ -125,7 +125,13 @@ impl Worker {
         if let Some(p) = bin_path {
             c.env("PATH", p);
         }
-        let mut child = c.spawn().unwrap();
+        // One at a time: on macOS a pipe is made first and kept from other children after, so a worker started in
+        // between would hold this one's output open.
+        static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let mut child = {
+            let _one = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+            c.spawn().unwrap()
+        };
         let stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let (tx, out) = mpsc::unbounded_channel();
@@ -1301,6 +1307,49 @@ async fn reply_reaches_the_program_with_no_view() {
     assert!(!rest.iter().any(|l| l.contains("secret-word-3")) && !err.contains("secret-word-3"), "{rest:?} {err}");
 }
 
+/// A service that gave up on a reply closes the connection; with the run still being looked for, nothing is sent.
+#[tokio::test]
+async fn a_reply_whose_asker_left_is_not_sent() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let token = rapp_term::pty::local::token(&dir).unwrap();
+    // A holder that takes 300 ms to say its status, and notes what it is asked.
+    let pid = std::process::id();
+    let l = tokio::net::UnixListener::bind(dir.join(format!("pty/{pid}.sock"))).unwrap();
+    let (asked, mut ops) = tokio::sync::mpsc::unbounded_channel();
+    let holder = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let (token, asked) = (token.clone(), asked.clone());
+            tokio::spawn(async move {
+                let (r, mut w) = s.split();
+                let Ok(head) = rapp_term::pty::local::read_head(&mut BufReader::new(r), &token).await else { return };
+                asked.send(head.op.clone()).unwrap();
+                let answer = match head.op.as_str() {
+                    "status" => {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        json!({"v": 2, "name": "slow", "command": "sh", "cols": 80, "rows": 24, "activity": 5,
+                            "viewers": 0, "pid": pid, "key": "0123456789abcdef", "reply": true})
+                    }
+                    _ => json!({"ok": true}),
+                };
+                let _ = w.write_all(format!("{answer}\n").as_bytes()).await;
+            });
+        }
+    });
+    let req = json!({"op": "reply", "term": "term:pty:0123456789abcdef", "text": "x", "enter": true});
+    // Who waits is served.
+    assert_eq!(w.ask(req.clone()).await, [json!({"ok": true})]);
+    assert_eq!((ops.recv().await.as_deref(), ops.recv().await.as_deref()), (Some("status"), Some("reply")));
+    let asker = w.connect(&req, TOKEN).await;
+    assert_eq!(timeout(WAIT, ops.recv()).await.unwrap().as_deref(), Some("status"));
+    drop(asker);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(ops.try_recv().is_err(), "sent after the asker left");
+    holder.abort();
+    w.stop().await;
+}
+
 /// Neither the words nor the session id reach any log line.
 #[tokio::test]
 async fn reply_text_not_logged() {
@@ -1322,4 +1371,250 @@ async fn reply_text_not_logged() {
         assert!(!err.contains(bad), "{err}");
         assert!(!rest.iter().any(|l| l.contains(bad)), "{rest:?}");
     }
+}
+
+// ---- The service's own terminal: opened by name, found by name, typed into only at an empty prompt ----
+
+/// A launcher whose windows have a home of their own (`dir/home`), so the shell in them reads known startup files.
+async fn homed_worker() -> Worker {
+    let dir = short_dir();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    for f in [".zshrc", ".bash_profile"] {
+        std::fs::write(home.join(f), "PS1='$ '\n").unwrap();
+    }
+    let script = dir.path().join("launch.sh");
+    let start = if cfg!(target_os = "linux") {
+        "export RAPP_TEST_COMMAND_FILE=\"$2\"\nsleep 40 | script -q -c 'exec sh \"$RAPP_TEST_COMMAND_FILE\"' /dev/null >/dev/null 2>&1 &\n"
+    } else {
+        "sleep 40 | script -q /dev/null sh \"$2\" >/dev/null 2>&1 &\n"
+    };
+    let body = format!("#!/bin/sh\nunset ZDOTDIR RAPP_ZDOTDIR\nexport HOME='{}'\n{start}", home.display());
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    Worker::start_with(dir, None, None, Some(&script)).await
+}
+
+/// Asks `named` until its first terminal's `prompt` is `want`; that row.
+async fn wait_named(w: &Worker, name: &str, want: bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let v = w.ask(json!({"op": "named", "name": name})).await;
+        if v[0]["terms"][0]["prompt"] == want {
+            return v[0]["terms"][0].clone();
+        }
+        assert!(Instant::now() < end, "prompt never {want}: {v:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn open_named_opens_one_terminal_and_a_prompt_reply_runs_in_it() {
+    let w = homed_worker().await;
+    let shell = default_shell(&w).await;
+    let (_d, cwd) = real_dir();
+    let open = json!({"op": "open_named", "name": "it's host", "cwd": cwd});
+    let r = w.ask(open.clone()).await;
+    let st = pty::wait_status(&w.pty_dir(), "it's host").await;
+    let id = format!("term:pty:{}", st.key.clone().unwrap());
+    assert_eq!(r, [json!({"id": id})]);
+    assert_eq!(st.command, format!("{shell} -l"));
+    wait_cwd(&w.pty_dir(), "it's host").await;
+    assert_eq!(pty::wait_status(&w.pty_dir(), "it's host").await.cwd.as_deref(), Some(cwd.as_str()));
+    // The same name again: nothing is opened.
+    assert_eq!(w.ask(open).await, [json!({"error": "name taken"})]);
+    assert_eq!(w.ask(json!({"op": "list"})).await[0]["terms"].as_array().unwrap().len(), 1);
+    if !["zsh", "bash", "fish"].contains(&shell.rsplit('/').next().unwrap()) {
+        eprintln!("note: the default shell here has no hook; the rest of this test is skipped");
+        end_all(&w.pty_dir()).await;
+        return;
+    }
+    let row = wait_named(&w, "it's host", true).await;
+    assert_eq!((&row["id"], &row["name"], &row["shell"]), (&json!(id), &json!("it's host"), &json!(true)), "{row}");
+    assert!(row.get("ps").is_none(), "{row}");
+    // Half a line: refused, and not a byte of it goes in.
+    let mark = Path::new(&cwd).join("ran");
+    let run = json!({"op": "reply", "term": id, "text": "pwd >> ran", "enter": true, "when": "prompt"});
+    assert_eq!(w.ask(json!({"op": "reply", "term": id, "text": "ech"})).await, [json!({"ok": true})]);
+    assert_eq!(w.ask(run.clone()).await, [json!({"error": "not at an empty prompt"})]);
+    assert_eq!(w.ask(json!({"op": "reply", "term": id, "text": "o half > half", "enter": true})).await, [json!({"ok": true})]);
+    wait_named(&w, "it's host", true).await;
+    assert_eq!(std::fs::read_to_string(Path::new(&cwd).join("half")).unwrap(), "half\n");
+    assert!(!mark.exists());
+    // An empty line: it runs.
+    assert_eq!(w.ask(run).await, [json!({"ok": true})]);
+    wait_named(&w, "it's host", true).await;
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{cwd}\n"));
+    end_all(&w.pty_dir()).await;
+    let (rest, err, _) = w.stop().await;
+    assert!(!rest.iter().any(|l| l.contains("ran") || l.contains(&cwd)) && !err.contains(&cwd), "{rest:?} {err}");
+}
+
+#[tokio::test]
+async fn open_named_refuses_a_bad_name_or_directory() {
+    let (w, log) = logging_worker(false, None).await;
+    let (_d, cwd) = real_dir();
+    // One `run --name` would change is refused too: the terminal would not be found by it.
+    for name in ["", "a\nb", "a:b", "a.b"] {
+        let r = w.ask(json!({"op": "open_named", "name": name, "cwd": cwd})).await;
+        assert_eq!(r, [json!({"error": "invalid name"})], "{name:?}");
+    }
+    for dir in ["", "tmp", "/no/such/dir", "/bin/sh"] {
+        let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": dir})).await;
+        assert_eq!(r, [json!({"error": "no such directory"})], "{dir:?}");
+    }
+    assert_eq!(launches(&log), 0);
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn open_named_and_named_are_off_with_terminals() {
+    let w = Worker::start(Some(r#"{"allow":false}"#)).await;
+    for req in [json!({"op": "named", "name": "x"}), json!({"op": "open_named", "name": "x", "cwd": "/tmp"})] {
+        assert_eq!(w.ask(req).await, [json!({"error": "terminal sessions are off"})]);
+    }
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn named_finds_only_the_exact_name() {
+    let w = Worker::start(None).await;
+    let none = json!({"ok": true, "busy": false, "terms": []});
+    assert_eq!(w.ask(json!({"op": "named", "name": "x"})).await, std::slice::from_ref(&none));
+    let mut x = Window::start(&w.pty_dir(), &["--name", "x", "--", "/bin/cat"]);
+    let id = id_of(&w.pty_dir(), "x").await;
+    let _x2 = Window::start(&w.pty_dir(), &["--name", "x", "--", "/bin/cat"]);
+    pty::wait_status(&w.pty_dir(), "x-2").await;
+    let v = w.ask(json!({"op": "named", "name": "x"})).await;
+    let t = v[0]["terms"].as_array().unwrap();
+    assert_eq!((t.len(), &t[0]["id"], &t[0]["name"], &t[0]["prompt"]), (1, &json!(id), &json!("x"), &json!(false)), "{v:?}");
+    assert_eq!(v[0]["busy"], false);
+    // When it was last typed in; not there before.
+    assert!(t[0].get("input").is_none(), "{v:?}");
+    let before = now_secs();
+    x.type_in(b"a");
+    let end = Instant::now() + WAIT;
+    let input = loop {
+        let v = w.ask(json!({"op": "named", "name": "x"})).await;
+        if let Some(n) = v[0]["terms"][0].get("input") {
+            break n.as_u64().unwrap();
+        }
+        assert!(Instant::now() < end, "{v:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!((before..=now_secs()).contains(&input), "{input}");
+    assert_eq!(w.ask(json!({"op": "named", "name": "X"})).await, [none]);
+    w.stop().await;
+}
+
+/// With a holder that does not answer, whether the name is taken cannot be told: nothing is opened.
+#[tokio::test]
+async fn open_named_opens_nothing_while_a_holder_is_silent() {
+    let (w, log) = logging_worker(false, None).await;
+    let _silent = tokio::net::UnixListener::bind(w.pty_dir().join(format!("pty/{}.sock", std::process::id()))).unwrap();
+    let v = w.ask(json!({"op": "named", "name": "host"})).await;
+    assert_eq!(v, [json!({"ok": true, "busy": true, "terms": []})]);
+    let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
+    assert_eq!(r, [json!({"error": "text terminal busy"})]);
+    assert_eq!(launches(&log), 0);
+    w.stop().await;
+}
+
+/// A holder that answers, but not with a status (it has another token, or is of a version not understood here), may
+/// have the name too. A socket nobody listens on has not.
+#[tokio::test]
+async fn open_named_opens_nothing_while_a_holder_gives_no_status() {
+    let (w, log) = logging_worker(true, None).await;
+    let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
+    for answer in ["{\"error\":\"bad token\"}\n", "{\"v\":99}\n", "what?\n", ""] {
+        let l = tokio::net::UnixListener::bind(&sock).unwrap();
+        let holder = tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                let mut s = BufReader::new(s);
+                let mut line = String::new();
+                for _ in 0..2 {
+                    let _ = s.read_line(&mut line).await;
+                }
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        });
+        let v = w.ask(json!({"op": "named", "name": "host"})).await;
+        assert_eq!(v, [json!({"ok": true, "busy": true, "terms": []})], "{answer:?}");
+        let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
+        assert_eq!(r, [json!({"error": "text terminal busy"})], "{answer:?}");
+        assert_eq!(launches(&log), 0);
+        // For everyone else it is still no terminal, not one that is busy.
+        let v = w.ask(json!({"op": "view", "term": "term:pty:fedcba9876543210"})).await;
+        assert_eq!(v, [json!({"t": "error", "error": "no such text terminal"})], "{answer:?}");
+        holder.abort();
+        let _ = holder.await;
+        std::fs::remove_file(&sock).unwrap();
+    }
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    assert!(sock.exists());
+    let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
+    assert!(r[0]["id"].is_string(), "{r:?}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn two_open_named_at_once_open_one_terminal() {
+    let (w, log) = logging_worker(true, None).await;
+    let req = json!({"op": "open_named", "name": "host", "cwd": "/tmp"});
+    let (mut a, mut b) = (w.connect(&req, TOKEN).await, w.connect(&req, TOKEN).await);
+    let wait = Duration::from_secs(15);
+    let (ra, rb) = tokio::join!(a.line(wait), b.line(wait));
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    let (opened, refused) = if ra.get("id").is_some() { (ra, rb) } else { (rb, ra) };
+    assert!(opened["id"].is_string(), "{opened} {refused}");
+    assert_eq!(refused, json!({"error": "name taken"}));
+    assert_eq!(launches(&log), 1);
+    // Nor was a second one opened and found to be called `host-2`.
+    let v = w.ask(json!({"op": "list"})).await;
+    assert_eq!(terms_of(&v), [opened["id"].as_str().unwrap()], "{v:?}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// A holder from before `when` would send whatever the prompt: it never gets such a reply.
+#[tokio::test]
+async fn a_prompt_reply_never_reaches_an_old_holder() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let token = rapp_term::pty::local::token(&dir).unwrap();
+    let listener = tokio::net::UnixListener::bind(dir.join("pty/4242.sock")).unwrap();
+    let (tx, mut replies) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let (token, tx) = (token.clone(), tx.clone());
+            tokio::spawn(async move {
+                let (r, mut w) = s.split();
+                let head = rapp_term::pty::local::read_head(&mut BufReader::new(r), &token).await.unwrap();
+                let answer = match head.op.as_str() {
+                    "status" => json!({"v": 2, "name": "old", "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5,
+                        "viewers": 0, "pid": 4242, "key": "0123456789abcdef", "shell": true, "fg": "zsh", "reply": true}),
+                    _ => {
+                        tx.send(head.op).unwrap();
+                        json!({"ok": true})
+                    }
+                };
+                w.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
+            });
+        }
+    });
+    let id = "term:pty:0123456789abcdef";
+    let v = w.ask(json!({"op": "named", "name": "old"})).await;
+    assert_eq!(v[0]["terms"], json!([{"id": id, "name": "old", "fg": "zsh", "shell": true, "prompt": null}]), "{v:?}");
+    let r = w.ask(json!({"op": "reply", "term": id, "text": "x", "enter": true, "when": "prompt"})).await;
+    assert_eq!(r, [json!({"error": "this window was opened by an older version and cannot take a reply"})]);
+    assert!(replies.try_recv().is_err(), "nothing was sent to it");
+    // Without the condition it takes one as before; one this build does not know is no request.
+    assert_eq!(w.ask(json!({"op": "reply", "term": id, "text": "x"})).await, [json!({"ok": true})]);
+    assert_eq!(replies.recv().await.as_deref(), Some("reply"));
+    let r = w.ask(json!({"op": "reply", "term": id, "text": "x", "when": "later"})).await;
+    assert_eq!(r, [json!({"error": "bad request"})]);
+    w.stop().await;
 }

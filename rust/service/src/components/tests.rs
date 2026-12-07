@@ -9,6 +9,8 @@ struct Env {
     live: AtomicUsize,
     starts: Mutex<Vec<tokio::time::Instant>>,
     offs: AtomicUsize,
+    /// What each run was given: its settings, and whether the saved ones were bad.
+    given: Mutex<Vec<(Value, bool)>>,
 }
 
 /// Counts itself alive while it exists (a run cut off drops it too).
@@ -71,14 +73,22 @@ impl Component<Env> for Fake {
         }
         match config {
             Value::Null => Ok(()),
+            Value::Object(m) if m.contains_key("gone") => Err("not there now".into()),
             Value::Object(m) if m.get("n").is_some_and(Value::is_u64) => Ok(()),
             _ => Err("n must be a number".into()),
         }
+    }
+    fn check_saved(&self, config: &Value) -> Result<(), String> {
+        if config.get("gone").is_some() {
+            return Ok(());
+        }
+        self.check(config)
     }
     fn run(&self, env: Arc<Env>, ctx: Ctx) -> Run {
         let kind = self.kind;
         Box::pin(async move {
             env.starts.lock().unwrap().push(tokio::time::Instant::now());
+            env.given.lock().unwrap().push((ctx.config.clone(), ctx.bad_config()));
             let _alive = Alive::new(&env);
             match kind {
                 Kind::Panics => panic!("boom"),
@@ -327,4 +337,20 @@ async fn stop_all_cuts_everything_off() {
     until("two runs", || env.live.load(Ordering::SeqCst) == 2).await;
     c.stop_all();
     until("none", || env.live.load(Ordering::SeqCst) == 0).await;
+}
+
+#[tokio::test]
+async fn saved_settings_are_checked_on_their_own_terms() {
+    let gone = json!({"gone": true});
+    for (saved, given) in [(gone.clone(), (gone.clone(), false)), (json!({"n": "x"}), (Value::Null, true))] {
+        let d = tempfile::tempdir().unwrap();
+        let file = json!({"version": 1, "components": {"fake": {"on": true, "rev": 1, "config": saved}}});
+        std::fs::write(d.path().join(file::NAME), file.to_string()).unwrap();
+        let (c, env) = registry(d.path(), Kind::Good);
+        c.start_all(&env);
+        until("the fake ran", || env.given.lock().unwrap().contains(&given)).await;
+        // Saving it is another matter.
+        let r = c.set(&env, "fake", None, Some(gone.clone()), Some(1), Value::Null).await;
+        assert_eq!(r["error"], "bad config: not there now", "{r}");
+    }
 }

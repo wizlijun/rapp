@@ -54,38 +54,45 @@ pub fn bins_with_host(program: &str) -> TempDir {
     dir
 }
 
-/// `rapp-cli`, built next to the other programs of this test run. `cargo build` is the same
-/// build the test run itself did (a no-op when the binary is current); it is bounded so a held
-/// build lock cannot make the test wait forever.
-pub fn cli_bin() -> std::path::PathBuf {
-    static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    BIN.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_BIN_EXE_fake-rapp-host")).parent().unwrap().to_path_buf();
-        let mut build = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        build.args(["build", "-p", "rapp-cli", "--quiet"]);
-        if dir.file_name().is_some_and(|n| n == "release") {
-            build.arg("--release");
-        }
-        let mut child = build.spawn().expect("cargo starts");
-        let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        loop {
-            match child.try_wait().unwrap() {
-                Some(status) => {
-                    assert!(status.success(), "cargo build -p rapp-cli failed");
-                    break;
-                }
-                None if std::time::Instant::now() > deadline => {
-                    let _ = child.kill();
-                    panic!("cargo build -p rapp-cli took too long");
-                }
-                None => std::thread::sleep(Duration::from_millis(100)),
+/// `rapp-cli`, built next to the other programs of this test run.
+pub fn cli_bin() -> PathBuf {
+    static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| built("rapp-cli")).clone()
+}
+
+/// The real `rapp-term`, built the same way.
+pub fn term_bin() -> PathBuf {
+    static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BIN.get_or_init(|| built("rapp-term")).clone()
+}
+
+/// The program of `package`. `cargo build` is the same build the test run itself did (a no-op when the binary is
+/// current); it is bounded so a held build lock cannot make the test wait forever.
+fn built(package: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_BIN_EXE_fake-rapp-host")).parent().unwrap().to_path_buf();
+    let mut build = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    build.args(["build", "-p", package, "--quiet"]);
+    if dir.file_name().is_some_and(|n| n == "release") {
+        build.arg("--release");
+    }
+    let mut child = build.spawn().expect("cargo starts");
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        match child.try_wait().unwrap() {
+            Some(status) => {
+                assert!(status.success(), "cargo build -p {package} failed");
+                break;
             }
+            None if std::time::Instant::now() > deadline => {
+                let _ = child.kill();
+                panic!("cargo build -p {package} took too long");
+            }
+            None => std::thread::sleep(Duration::from_millis(100)),
         }
-        let bin = dir.join(format!("rapp-cli{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.exists(), "{} was not built", bin.display());
-        bin
-    })
-    .clone()
+    }
+    let bin = dir.join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
+    assert!(bin.exists(), "{} was not built", bin.display());
+    bin
 }
 
 pub fn host_log(bins: &Path) -> String {
@@ -138,6 +145,7 @@ pub async fn start_service_opts(home: &Path, bins: &Path, idle: Duration, map_po
         own_ports,
         load: Some(fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     })
@@ -171,6 +179,7 @@ pub async fn start_service_with(
         own_ports: true,
         load: Some(fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     })
@@ -206,6 +215,7 @@ pub async fn service_for_autolock() -> TestService {
         own_ports: true,
         load: Some(fake_load()),
         ai_usage: None,
+        host: None,
         resident: if cfg!(windows) { Some(rapp_service::Resident::System) } else { None },
         prelogin: false,
     })
@@ -813,6 +823,7 @@ pub async fn service_on_relay_with(
         own_ports: true,
         load: Some(fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     };
