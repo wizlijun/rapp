@@ -173,7 +173,26 @@ class PhoneButton extends StatelessWidget {
   }
 }
 
-String _source(HomeItem i) => [i.what, if (i.program.isNotEmpty) i.program, if (i.device.isNotEmpty) i.device].join(' · ');
+/// When a message was sent ([at] in Unix seconds): today the time, yesterday 「昨天」, earlier the date.
+String phoneWhen(int at, DateTime now) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  final d = DateTime.fromMillisecondsSinceEpoch(at * 1000);
+  final hm = '${two(d.hour)}:${two(d.minute)}';
+  bool on(DateTime day) => d.year == day.year && d.month == day.month && d.day == day.day;
+  if (on(now)) return hm;
+  if (on(DateTime(now.year, now.month, now.day - 1))) return '昨天 $hm';
+  return '${d.year == now.year ? '' : '${d.year}年'}${d.month}月${d.day}日 $hm';
+}
+
+/// Only a message has a time to show: the others are about now.
+String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWhen(i.since, DateTime.now()) : null;
+
+String _source(HomeItem i) =>
+    [i.what, if (i.program.isNotEmpty) i.program, if (i.device.isNotEmpty) i.device, ?_sent(i)].join(' · ');
+
+String _spoken(HomeItem i) => i.kind == HomeKind.message
+    ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
+    : '${i.what}，${i.program} 在 ${i.device}，${i.line}';
 
 String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.goLook => '进去看',
@@ -198,7 +217,7 @@ class PhoneRow extends StatelessWidget {
       child: Semantics(
         button: true,
         excludeSemantics: true,
-        label: '${item.what}，${item.program} 在 ${item.device}，${item.line}',
+        label: _spoken(item),
         onTap: onTap,
         child: InkWell(
           onTap: onTap,
@@ -252,7 +271,7 @@ class PhoneCard extends StatelessWidget {
     final open = item.sessionKey == null ? null : onOpen;
     return Semantics(
       container: true,
-      label: '${item.what}，${item.program} 在 ${item.device}，${item.line}',
+      label: _spoken(item),
       onTap: open,
       child: DecoratedBox(
         decoration: deco,

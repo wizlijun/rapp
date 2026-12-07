@@ -154,6 +154,23 @@ void main() {
     expect(m.recentDone.map((d) => d.id), ['term\nA\nd2', 'term\nA\nd1']);
   });
 
+  test('messages: newest first, after everything before them in H5', () {
+    final m = build(
+      needs: [blocked('A', 't30', 30), blocked('A', 't5', 5)],
+      lists: {
+        'A': TermList('A', terms: [row('t30', 'blocked', since: 30), row('t5', 'blocked', since: 5)]),
+      },
+      fromService: true,
+      rows: [
+        {'t': 'emit', 'level': 'info', 'text': 'old', 'at': 10, 'eid': 'e1'},
+        {'t': 'emit', 'level': 'ask', 'text': 'new', 'at': 40, 'eid': 'e2'},
+        {'t': 'emit', 'level': 'info', 'text': 'mid', 'at': 20, 'eid': 'e3'},
+      ],
+    );
+    expect(m.items.map((i) => i.since), [5, 30, 40, 20, 10]);
+    expect(m.items.skip(2).map((i) => i.line), ['new', 'mid', 'old']);
+  });
+
   test('messages: only from service, cleared and handled ones leave', () {
     final m = build(
       fromService: true,
@@ -165,8 +182,8 @@ void main() {
         {'t': 'emit', 'level': 'info', 'text': 'fyi', 'at': 8, 'eid': 'e4'},
       ],
     );
-    expect(m.items.map((i) => i.id), ['msg\ne3', 'msg\ne4']);
-    expect(m.items.first.line, '做完了');
+    expect(m.items.map((i) => i.id), ['msg\ne4', 'msg\ne3']);
+    expect(m.items.last.line, '做完了');
     expect(m.items.every((i) => i.button == HomeButton.gotIt), isTrue);
   });
 

@@ -397,6 +397,46 @@ void main() {
     expect(find.text('hi'), findsNothing);
   });
 
+  testWidgets('a new message does not take the place of the one being read; after 知道了 the newest is next', (tester) async {
+    final sync = _Sync(tmp.path)..status = StateStatus.connected;
+    await boot(tester, sync: sync);
+    Map<String, Object?> msg(String eid, int at) => {'t': 'emit', 'level': 'info', 'eid': eid, 'id': 'm1', 'text': 'text-$eid', 'at': at};
+    Finder onCard(String s) => find.descendant(of: find.byType(PhoneCard), matching: find.text(s));
+    sync.rows = [msg('e1', 5), msg('e2', 6)];
+    sync.push();
+    await tester.pumpAndSettle();
+    expect(onCard('text-e2'), findsOneWidget);
+    sync.rows = [msg('e1', 5), msg('e2', 6), msg('e3', 7)];
+    sync.push();
+    await tester.pumpAndSettle();
+    expect(onCard('text-e2'), findsOneWidget);
+    expect(find.text('text-e3'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(sync.handled, ['e2']);
+    expect(onCard('text-e3'), findsOneWidget);
+  });
+
+  testWidgets('back from the background the newest message is on the card', (tester) async {
+    final sync = _Sync(tmp.path)..status = StateStatus.connected;
+    await boot(tester, sync: sync);
+    Map<String, Object?> msg(String eid, int at) => {'t': 'emit', 'level': 'info', 'eid': eid, 'id': 'm1', 'text': 'text-$eid', 'at': at};
+    Finder onCard(String s) => find.descendant(of: find.byType(PhoneCard), matching: find.text(s));
+    sync.rows = [msg('e1', 5)];
+    sync.push();
+    await tester.pumpAndSettle();
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    sync.rows = [msg('e1', 5), msg('e2', 6)];
+    sync.push();
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await tester.pumpAndSettle();
+    expect(onCard('text-e2'), findsOneWidget);
+  });
+
   testWidgets('a device that wants its password: the card says so and its button asks for it', (tester) async {
     await boot(tester);
     final inner = t.onSend!;

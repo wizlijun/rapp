@@ -32,7 +32,50 @@ Widget wrap(RappTheme th, Widget child, {Size size = const Size(390, 844), doubl
       ),
     );
 
+HomeItem message(DateTime at) => HomeItem(
+      kind: HomeKind.message,
+      id: 'msg\ne1',
+      lamp: Lamp.idle,
+      what: '消息',
+      program: '',
+      device: 'mac2',
+      line: '都好',
+      since: at.millisecondsSinceEpoch ~/ 1000,
+      button: HomeButton.gotIt,
+      eid: 'e1',
+    );
+
 void main() {
+  test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {
+    final now = DateTime(2026, 3, 1, 0, 5);
+    String when(DateTime d) => phoneWhen(d.millisecondsSinceEpoch ~/ 1000, now);
+    expect(when(DateTime(2026, 3, 1, 0, 4)), '00:04');
+    expect(when(DateTime(2026, 2, 28, 23, 59)), '昨天 23:59');
+    expect(when(DateTime(2026, 2, 27, 8, 3)), '2月27日 08:03');
+    expect(when(DateTime(2025, 12, 31, 8, 3)), '2025年12月31日 08:03');
+  });
+
+  testWidgets('a message says when it was sent, on the card and in the row; other things do not', (tester) async {
+    final h = tester.ensureSemantics();
+    final at = DateTime(2020, 12, 4, 23, 17);
+    await tester.pumpWidget(wrap(RappTheme.values.first, Column(children: [
+      PhoneCard(item: message(at), onOpen: null, onButton: () {}),
+      PhoneRow(item: message(at), onTap: () {}),
+      PhoneRow(item: item(), onTap: () {}),
+    ])));
+    expect(find.text('消息 · mac2 · 2020年12月4日 23:17'), findsNWidgets(2));
+    expect(find.text('在等确认 · Claude · mac2'), findsOneWidget);
+    // Nothing to open: the button's own label joins the card's.
+    expect(tester.getSemantics(find.byType(PhoneCard)).label, startsWith('消息，mac2，2020年12月4日 23:17，都好'));
+    h.dispose();
+  });
+
+  testWidgets('a message without a time shows none', (tester) async {
+    await tester.pumpWidget(wrap(RappTheme.values.first,
+        PhoneRow(item: message(DateTime.fromMillisecondsSinceEpoch(0)), onTap: () {})));
+    expect(find.text('消息 · mac2'), findsOneWidget);
+  });
+
   for (final th in RappTheme.values) {
     group(th.name, () {
       testWidgets('buttons are tall enough', (tester) async {

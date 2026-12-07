@@ -84,7 +84,7 @@ class HomeItem {
   final String what;
   final String program, device, line;
 
-  /// Unix seconds, for ordering: smaller first.
+  /// Unix seconds, for ordering: smaller first, but the newest message first. A message shows it as its time.
   final int since;
 
   /// The MainState entry key to open; null when it cannot be opened.
@@ -485,13 +485,14 @@ HomeModel buildHome({
     }
   }
 
-  // Sort by group, then since (smaller first), then arrival.
+  // Sort by group, then since (smaller first; messages newest first), then arrival.
   final indexed = [for (var i = 0; i < out.length; i++) (out[i].$1, out[i].$2, i)];
   indexed.sort((a, b) {
     final g = a.$2.compareTo(b.$2);
     if (g != 0) return g;
     final s = a.$1.since.compareTo(b.$1.since);
-    return s != 0 ? s : a.$3.compareTo(b.$3);
+    if (s != 0) return a.$1.kind == HomeKind.message ? -s : s;
+    return a.$3.compareTo(b.$3);
   });
   final items = [for (final x in indexed) x.$1];
   working.sort((a, b) => a.since.compareTo(b.since));
