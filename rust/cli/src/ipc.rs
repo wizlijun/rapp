@@ -116,6 +116,8 @@ mod tests {
             async { tokio::time::timeout(Duration::from_secs(10), asked).await.expect("it is over") }
         };
         assert!(matches!(ask("x".into()).await, Ok(None)), "it has the command");
+        // Winsock may take a send of any size whole, read or not.
+        #[cfg(unix)]
         assert!(matches!(ask("x".repeat(64 << 20)).await, Err(Gone)), "it never had it whole");
     }
 
