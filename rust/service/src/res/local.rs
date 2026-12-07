@@ -38,7 +38,7 @@ fn here(state: &State) -> Result<(PathBuf, String), Value> {
 /// Whether session `term` is running, as `Ok` or the `no session` reply. A session the answer leaves out may only be too
 /// busy to report, so it is asked for once more. When the worker cannot be asked, `Err` is its own refusal.
 pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
-    in_time(async {
+    in_time(ALIVE_WAIT, async {
         let _one = ASKING.lock().await;
         for _ in 0..2 {
             if running(state).await?.iter().any(|t| t == term) {
@@ -50,9 +50,9 @@ pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
     .await
 }
 
-/// `asked`, or the worker's silence as a refusal after `ALIVE_WAIT`.
-async fn in_time<T>(asked: impl Future<Output = Result<T, Value>>) -> Result<T, Value> {
-    tokio::time::timeout(ALIVE_WAIT, asked).await.unwrap_or_else(|_| Err(err("the terminal worker did not answer")))
+/// `asked`, or the worker's silence as a refusal after `wait`.
+pub(super) async fn in_time<T>(wait: Duration, asked: impl Future<Output = Result<T, Value>>) -> Result<T, Value> {
+    tokio::time::timeout(wait, asked).await.unwrap_or_else(|_| Err(err("the terminal worker did not answer")))
 }
 
 /// The sessions the terminal worker says are running; the lists of the ended ones go (`Grants::keep_only`). `Err` is
@@ -87,8 +87,9 @@ fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static
     }
 }
 
-/// IPC `res_add` `{"term","paths"}`: puts the files on the session's list, the last one as the newest. Each path tried
-/// is one line in the trace. More paths than a list holds are refused: the first would be gone before the reply.
+/// IPC `res_add` `{"term","paths"}`: puts the files on the session's list, the last one as the last to go when it is
+/// full (in `list` one already there keeps its time and place). Each path tried is one line in the trace. More paths than
+/// a list holds are refused: the first would be gone before the reply.
 pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     let (data, device) = match here(state) {
         Ok(h) => h,
@@ -199,10 +200,10 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn asking_for_the_sessions_ends_before_the_program_gives_up() {
         let began = tokio::time::Instant::now();
-        let r = in_time(std::future::pending::<Result<(), Value>>()).await;
+        let r = in_time(ALIVE_WAIT, std::future::pending::<Result<(), Value>>()).await;
         assert_eq!(r, Err(err("the terminal worker did not answer")));
         assert_eq!(began.elapsed(), Duration::from_secs(25));
-        assert_eq!(in_time(async { Ok(1) }).await, Ok(1));
+        assert_eq!(in_time(ALIVE_WAIT, async { Ok(1) }).await, Ok(1));
     }
 
     #[cfg(unix)]

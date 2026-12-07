@@ -1,6 +1,7 @@
 //! Session files between devices: what another device asks of this one (`request`), and asking another for a session's
 //! list (`list_of`).
 
+use super::local::{in_time, list};
 use crate::peer::log_request;
 use crate::state::{Peer, State};
 use anyhow::Result;
@@ -14,6 +15,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// How long another device has for its list, finding a way to it included: less than the 30 s `rapp res` waits.
 const LIST_WAIT: Duration = Duration::from_secs(25);
+
+/// How long this device takes to find a reply for another: that one gives up after 20 s, and then closes the direct
+/// connection it holds with everything on it.
+const ANSWER_WAIT: Duration = Duration::from_secs(15);
 
 /// How long the other device has to take a reply; it gives up on one after 20 s itself.
 const TAKE_WAIT: Duration = Duration::from_secs(20);
@@ -30,7 +35,7 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> Re
     let r = match crate::term::allowed(state) {
         Err(e) => err(&e),
         Ok(_) => match op {
-            Op::ResList { term } => super::local::list(state, &term).await,
+            Op::ResList { term } => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
             _ => err("unknown op"),
         },
     };
