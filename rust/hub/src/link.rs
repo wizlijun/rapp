@@ -22,7 +22,7 @@ use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{bi, connect, ALPN_PEER};
 use rapp_wire::tls::{device_client_config, ALPN_DEVICE, SNI};
-use rapp_wire::{Fp, Identity, Key};
+use rapp_wire::{Connect, Fp, Identity, Key};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -30,6 +30,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const LAN_WAIT: Duration = Duration::from_millis(500);
+/// How long an address in a connect string has to answer. Longer than `LAN_WAIT`: they are asked together, and
+/// it may be this device's first packet on that network.
+const CONNECT_WAIT: Duration = Duration::from_millis(1500);
 const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// `open_term`'s reply: the host's service waits up to 30 s for its terminal worker, whose open may queue behind
 /// another one and then waits up to 20 s for the window.
@@ -224,6 +227,20 @@ impl Dialer {
                 conn.close(0u32.into(), b"hello failed");
                 Err(e)
             }
+        }
+    }
+
+    /// Whether a device answers at `addr`: the handshake only, nothing about this device's key or any password.
+    async fn answers(&self, addr: SocketAddr, wait: Duration) -> bool {
+        let Ok(cfg) = device_client_config(&self.identity, ALPN_DEVICE) else { return false };
+        let addr = if self.dual { rapp_net::quic::mapped(addr) } else { addr };
+        let Ok(connecting) = self.ep.connect_with(cfg, addr, SNI) else { return false };
+        match tokio::time::timeout(wait, connecting).await {
+            Ok(Ok(conn)) => {
+                conn.close(0u32.into(), b"answered");
+                true
+            }
+            _ => false,
         }
     }
 
@@ -728,6 +745,41 @@ impl Hub {
         }
         let name = r["name"].as_str().unwrap_or(&id).to_string();
         self.save_host(Host { id, name, password: password.into(), lan: vec![addr], fp: None, route, os: saved.and_then(|h| h.os) })
+    }
+
+    /// `add_connect`: adds the host a connect string names (connect-string spec §6).
+    pub(crate) async fn add_connect(&self, text: &str) -> Result<Value> {
+        let c = Connect::decode(text)?;
+        self.unless_away(self.add_connect_now(&c)).await
+    }
+
+    /// The string's addresses are asked together and the password goes to one that answered at a time: A counts
+    /// wrong passwords, and one changed since must cost one miss, not one per address. Then B's own relay, if
+    /// it has one: A may be on it too. B's relay and key are only read.
+    async fn add_connect_now(&self, c: &Connect) -> Result<Value> {
+        let dialer = self.dialer(None, None);
+        let mut asked = tokio::task::JoinSet::new();
+        for &addr in &c.addrs {
+            let dialer = dialer.clone();
+            asked.spawn(async move { dialer.answers(addr, CONNECT_WAIT).await.then_some(addr) });
+        }
+        // "bad password" also comes with the address in front (`dial`).
+        let wrong = |e: &anyhow::Error| e.to_string().ends_with("bad password");
+        let mut why = None;
+        while let Some(done) = asked.join_next().await {
+            let Ok(Some(addr)) = done else { continue };
+            match self.add_host_now(&format!("{}@{addr}", c.id), Some(&c.password)).await {
+                Err(e) if !wrong(&e) => why = Some(e),
+                done => return done,
+            }
+        }
+        if matches!(self.relay().await, Ok(Some(_))) {
+            match self.add_by_id(c.id.clone(), Some(&c.password)).await {
+                Err(e) if !wrong(&e) => {}
+                done => return done,
+            }
+        }
+        Err(why.unwrap_or_else(|| anyhow!("connect unreachable")))
     }
 
     /// `add_host` by bare ID: found through the relay, reached on the addresses it reports or else

@@ -379,6 +379,16 @@ impl Hub {
                 self.poke_ports();
                 ev
             }
+            // What a pasted connect string names, before anything is dialed (the app shows the name).
+            Some("read_connect") => {
+                let c = rapp_wire::Connect::decode(s("text")?)?;
+                json!({"event":"connect_read","id":c.id,"name":c.name})
+            }
+            Some("add_connect") => {
+                let ev = self.add_connect(s("text")?).await?;
+                self.poke_ports();
+                ev
+            }
             Some("login_host") => {
                 let ev = self.login_host(s("id")?, s("password")?).await?;
                 // Shares to the host may get through now.

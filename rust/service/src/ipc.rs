@@ -219,6 +219,7 @@ fn handle(state: &State, cmd: &Value) -> Value {
             None => err("password required"),
         },
         "set_relay" => set_relay(state, cmd),
+        "connect" => connect(state),
         "show_key" => ok(json!({"key": state.cfg.lock().unwrap().key})),
         "kick" => match cmd["sid"].as_u64() {
             Some(sid) if state.kick(sid) => ok(json!({})),
@@ -282,6 +283,19 @@ fn update(state: &State, f: impl FnOnce(&mut crate::config::Config)) -> Value {
     drop(cfg);
     state.notify();
     ok(json!({}))
+}
+
+/// This device's connect string (connect-string spec §7): as good as the password, so never logged.
+fn connect(state: &State) -> Value {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let Some(id) = cfg.id else { return err("no id yet") };
+    // Far past any password typed by hand; keeps the string one that can be pasted.
+    if cfg.password.len() > 256 {
+        return err("password too long");
+    }
+    let addrs = rapp_net::addr::local_ipv4s().into_iter().map(|ip| (ip, state.port).into()).collect();
+    let text = rapp_wire::Connect { name: cfg.name, id, addrs, password: cfg.password }.encode();
+    ok(json!({"text": text}))
 }
 
 /// A new device password (device-password spec §5.3): the devices that logged in with the old

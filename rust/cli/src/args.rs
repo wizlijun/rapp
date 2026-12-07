@@ -4,6 +4,7 @@ pub const USAGE: &str = "\
 rapp share [端口…] [--allow 设备,设备] [--raw] [--note 备注] [--proto http|https|tcp|ssh]
 rapp unshare <端口>
 rapp hosts
+rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
 rapp term restore [名字或序号…]
 rapp term restore --list
@@ -36,6 +37,8 @@ pub enum Cmd {
     Share { ports: Vec<u16>, allow: Vec<String>, raw: bool, note: Option<String>, proto: Option<String> },
     Unshare { port: u16 },
     Hosts,
+    /// `rapp connect`: this device's connect string.
+    Connect,
     Pipe { to: String, port: u16 },
     /// `rapp term restore`: no picks = all; `list` and `forget` stand alone.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
@@ -87,6 +90,10 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
         },
         "hosts" => match rest {
             [] => Ok(Cmd::Hosts),
+            [extra, ..] => Err(format!("多写了：{extra}")),
+        },
+        "connect" => match rest {
+            [] => Ok(Cmd::Connect),
             [extra, ..] => Err(format!("多写了：{extra}")),
         },
         "pipe" => match rest {
@@ -275,6 +282,13 @@ mod tests {
         assert_eq!(p("owner bob x"), Err("多写了：x".into()));
         assert_eq!(p("owner --json"), Err("不认识的选项：--json".into()));
         assert!(USAGE.contains("sudo rapp owner <名字>"));
+    }
+
+    #[test]
+    fn connect_takes_nothing() {
+        assert_eq!(p("connect"), Ok(Cmd::Connect));
+        assert_eq!(p("connect x"), Err("多写了：x".into()));
+        assert!(USAGE.contains("rapp connect "));
     }
 
     #[test]

@@ -141,6 +141,18 @@ async fn main() {
             }
             print!("{}", say::hosts(&r));
         }
+        Cmd::Connect => {
+            let (r, ..) = call(json!({"cmd":"connect"})).await;
+            match r["text"].as_str() {
+                // The string alone on stdout, so it can be piped; the warning goes beside it.
+                Some(text) => {
+                    println!("{text}");
+                    eprintln!("它等同于密码，只发给本人");
+                }
+                None if error_of(&r) == "unknown cmd" => fail("先升级本机的 rApp 服务"),
+                None => fail(&format!("没有成功：{}", error_of(&r))),
+            }
+        }
         Cmd::Center { on } => {
             let mut c = json!({"cmd":"state"});
             if let Some(on) = on {
