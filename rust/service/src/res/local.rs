@@ -98,6 +98,12 @@ pub(super) async fn saved(state: &Arc<State>) {
     }
 }
 
+/// This user's home, where most of the denied places are. Without it nobody could tell them: then nothing is read or handed
+/// over.
+pub(super) fn user_home() -> Result<PathBuf, &'static str> {
+    rapp_net::config::user_home().ok_or("not supported")
+}
+
 /// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before
 /// anything about what is in it.
 pub(super) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
@@ -125,6 +131,10 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
         Ok(h) => h,
         Err(r) => return r,
     };
+    let home = match user_home() {
+        Ok(h) => h,
+        Err(e) => return err(e),
+    };
     let term = cmd["term"].as_str().unwrap_or("").to_string();
     let paths: Option<Vec<String>> = cmd["paths"].as_array().and_then(|a| a.iter().map(|p| p.as_str().map(String::from)).collect());
     let Some(paths) = paths else { return err("paths required") };
@@ -136,7 +146,6 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     }
     let state = state.clone();
     let work = move || {
-        let home = rapp_net::config::user_home();
         let (mut added, mut skipped) = (Vec::new(), Vec::new());
         for asked in paths {
             let at = now_ms();
@@ -207,7 +216,7 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
     let path = PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path });
     let (state, term) = (state.clone(), term.to_string());
     let work = move || {
-        let (home, grants) = (rapp_net::config::user_home(), state.res.list(&term));
+        let (home, grants) = (user_home()?, state.res.list(&term));
         let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
         let (file, m) = open_file(&path)?;
         if ui {

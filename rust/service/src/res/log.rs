@@ -13,10 +13,7 @@ use std::sync::Arc;
 /// user's only.
 pub fn write(data: &Path, device: &str, line: &Value) -> Result<()> {
     let dir = rapp_net::config::device(data, device).join("res-log");
-    if !dir.is_dir() {
-        std::fs::create_dir_all(&dir)?;
-        rapp_net::private::dir(&dir)?;
-    }
+    super::store::private_dir(&dir)?;
     let day = crate::ai_usage::time::day((line["ts"].as_u64().unwrap_or(0) / 1000) as i64);
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);
@@ -54,6 +51,18 @@ mod tests {
         let lines: Vec<Value> = day(1_796_083_200).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines.iter().map(|l| l["path"].as_str().unwrap()).collect::<Vec<_>>(), ["/a\nb", "/c"]);
         assert_eq!(day(1_796_083_200 + 3 * 86_400).lines().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_is_open_to_others_is_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("devices/123456789/res-log");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write(t.path(), "123456789", &json!({"ts": 1})).unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]

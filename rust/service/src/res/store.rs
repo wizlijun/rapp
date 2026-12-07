@@ -90,22 +90,22 @@ pub fn start_of(part: Option<Held>, size: u64, mtime: u64) -> u64 {
     part.filter(|p| p.mtime == mtime && p.size <= size).map_or(0, |p| p.size)
 }
 
-/// Makes sure that `from` is there and this user's only. One that cannot be closed to others is not left behind: the
+/// Makes sure that `dir` is there and this user's only. One that cannot be closed to others is not left behind: the
 /// next try would take it for closed.
-fn private_dir(from: &Path) -> Result<()> {
-    let new = !from.is_dir();
-    std::fs::create_dir_all(from)?;
+pub(super) fn private_dir(dir: &Path) -> Result<()> {
+    let new = !dir.is_dir();
+    std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
-    let closed = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(from)?.permissions()) & 0o077 == 0;
+    let closed = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir)?.permissions()) & 0o077 == 0;
     // On Windows it goes through everything inside: once, when it is made.
     #[cfg(not(unix))]
     let closed = !new;
     if closed {
         return Ok(());
     }
-    rapp_net::private::dir(from).inspect_err(|_| {
+    rapp_net::private::dir(dir).inspect_err(|_| {
         if new {
-            let _ = std::fs::remove_dir(from);
+            let _ = std::fs::remove_dir(dir);
         }
     })
 }

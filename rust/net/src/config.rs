@@ -20,9 +20,10 @@ fn user_dir(var: Var, os: &str) -> PathBuf {
     nonempty(var, k).unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// This user's home directory (`HOME`; `USERPROFILE` on Windows).
-pub fn user_home() -> PathBuf {
-    user_dir(&|k| std::env::var_os(k), std::env::consts::OS)
+/// This user's home directory (`HOME`; `USERPROFILE` on Windows). None when it is not set or not absolute: a path below
+/// wherever the program was started is nobody's home.
+pub fn user_home() -> Option<PathBuf> {
+    Some(user_dir(&|k| std::env::var_os(k), std::env::consts::OS)).filter(|h| h.is_absolute())
 }
 
 /// The data root: `RAPP_HOME`, else the pointer file's path, else `~/rapp`.

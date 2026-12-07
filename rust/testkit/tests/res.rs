@@ -301,6 +301,34 @@ async fn without_a_data_root_it_is_not_supported() {
     }
 }
 
+/// The deny list is about places in the home directory. Run in a process of its own: the variable is the whole process's.
+#[tokio::test]
+async fn without_a_home_nothing_is_read_or_handed_over() {
+    for home in [None, Some(""), Some("a/b")] {
+        let mut c = tokio::process::Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact", "in_a_process_without_a_home", "--ignored"]).env_remove("HOME").env_remove("USERPROFILE");
+        if let Some(h) = home {
+            c.env("HOME", h);
+        }
+        let o = c.output().await.unwrap();
+        let said = String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.success() && said.contains("1 passed"), "{home:?}: {said}{}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+#[tokio::test]
+#[ignore = "run by without_a_home_nothing_is_read_or_handed_over"]
+async fn in_a_process_without_a_home() {
+    let (a, c) = pair().await;
+    let f = a.file("a.md", "x");
+    assert_eq!(a.ipc(json!({"cmd":"res_add","term":WORK,"paths":[f]})).await, err("not supported"));
+    assert!(a.listed(WORK).await.is_empty());
+    let addr = res_addr::format(&a.id, WORK, &f);
+    assert_eq!(c.get(&addr).await, err("not supported"), "the other device's lack");
+    assert_eq!(a.get(&addr).await, err("no data here"));
+    assert_eq!(c.put(&to_work(), Path::new(&f)).await, err("no data here"));
+}
+
 // ---- the lists and a restart ----
 
 #[tokio::test]

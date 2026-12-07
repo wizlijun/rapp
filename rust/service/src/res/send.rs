@@ -1,7 +1,7 @@
 //! Sending a file into a session of another device (spec §4.2, put).
 
 use super::fetch::{ask, refusal};
-use super::local::{fit, here, now_ms, open_file, own_lack, Open};
+use super::local::{fit, here, now_ms, open_file, own_lack, user_home, Open};
 use super::serve::send;
 use super::{store, BROKEN, IDLE};
 use crate::activity::Activity;
@@ -36,7 +36,7 @@ pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker
     let (asked, root) = (PathBuf::from(file), data.clone());
     let opened = tokio::task::spawn_blocking(move || source(&asked, &root)).await.unwrap_or(Err("failed"));
     let (path, r) = match opened {
-        Err(e) => (file.to_string(), err(e)),
+        Err(e) => (file.to_string(), own_lack(err(e))),
         Ok(f) => {
             let path = f.path.to_string_lossy().into_owned();
             // As it is called here, also when that is a link.
@@ -52,7 +52,7 @@ pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker
 
 /// The file at `path`, open; what may not be handed over may not be sent either.
 fn source(path: &Path, data: &Path) -> Result<Open, &'static str> {
-    let (path, _) = fit(path, &rapp_net::config::user_home(), data)?;
+    let (path, _) = fit(path, &user_home()?, data)?;
     let (file, m) = open_file(&path).map_err(|e| if e == "gone" { "no file" } else { e })?;
     Ok(Open { file, path, size: m.len(), mtime: store::mtime_ms(&m) })
 }
