@@ -1,5 +1,5 @@
 // The top bar's 全景 button once there is a project, ahead of the session list: the 全景 icon and the scope's name (a
-// project or 自由区; 全部 has none), raised while 全景 shows. Its menu goes to a scope's 全景, with no dividers: 全部 first,
+// project, 自由区 or 全部), raised while 全景 shows. Its menu goes to a scope's 全景, with no dividers: 全部 first,
 // ↩ the previous project (no keys: ⌃⌘← / ⌃⌘→ step through the rows instead, shown on the two rows they go to), then
 // 自由区 at the top of the projects (pinned first); the current scope's row opens 全景, or in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
 // row of where it waits. A tap on the icon itself goes straight to the scope's 全景 (or back, like the plain 全景
@@ -48,9 +48,6 @@ class ProjectMenu extends StatelessWidget {
 
   /// The button's icon: 全景's, whatever it is narrowed to.
   static const buttonIcon = Icons.grid_view;
-
-  /// The button carries a name: in a project or 自由区, not in 全部.
-  static bool named(MainState state) => state.scope.filters;
 
   /// What the button names: the current project, 自由区, or 全部.
   static String labelOf(MainState state) {
@@ -107,8 +104,6 @@ class ProjectMenu extends StatelessWidget {
     }
     final back = state.projects.where((p) => p.id == state.previousProject).firstOrNull;
     final names = '全景：$label${outside ? '，其他有等你' : ''}';
-    // 全部 has no name on the button: the icon and the ▾.
-    final bare = compact || !named(state);
     // The icon goes straight to the scope's 全景 (or back from it, as the plain 全景 button does); the rest of the
     // button, the name and the ▾, opens the menu.
     final icon = GestureDetector(
@@ -126,24 +121,24 @@ class ProjectMenu extends StatelessWidget {
         label: names,
         excludeSemantics: true,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: bare ? compactWidth : width),
+          constraints: BoxConstraints(maxWidth: compact ? compactWidth : width),
           child: RappDropdown<String>(
             current: now,
             // Raised while 全景 shows, as the plain 全景 button is.
             selected: state.overview,
-            padding: bare ? const EdgeInsets.only(left: 4, right: 2) : null,
+            padding: compact ? const EdgeInsets.only(left: 4, right: 2) : null,
             // Room for a row's keys beside a project name.
             menuConstraints: (w) => BoxConstraints(minWidth: math.max(w, 112), maxWidth: math.max(w, 360)),
             label: Row(mainAxisSize: MainAxisSize.min, children: [
               // No room by the name when compact: the dot sits on the icon's corner.
-              if (bare && outside)
+              if (compact && outside)
                 Stack(clipBehavior: Clip.none, children: [
                   icon,
                   Positioned(right: -2, top: -2, child: dot('project-menu-dot')),
                 ])
               else
                 icon,
-              if (!bare) ...[
+              if (!compact) ...[
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(label,

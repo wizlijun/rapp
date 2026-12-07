@@ -1560,10 +1560,10 @@ void main() {
       await tester.pump();
       final btn = find.byKey(const Key('project-menu'));
       expect(btn, findsOneWidget);
-      // It is 全景 now: no separate button; in 全部 it has no name, the icon and the ▾ only.
+      // It is 全景 now: no separate button; 全部 is named like any scope, so the button is as easy to hit.
       expect(find.byKey(const Key('overview-button')), findsNothing);
-      expect(find.byKey(const Key('project-menu-label')), findsNothing);
-      expect(tester.getSize(btn).width, lessThanOrEqualTo(ProjectMenu.compactWidth));
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      expect(tester.getSize(btn).width, greaterThan(ProjectMenu.compactWidth));
       expect(tester.widget<Icon>(find.byKey(const Key('project-menu-icon'))).icon, ProjectMenu.buttonIcon);
       expect(tester.getSize(btn).height, greaterThanOrEqualTo(48));
       // Compact: icon and arrow fit the 48 the top bar budgets for it, without an overflow.
@@ -1622,7 +1622,7 @@ void main() {
       await tester.tap(find.byKey(const Key('project-row-all')));
       await tester.pumpAndSettle();
       expect((s.freeZone, s.currentProject), (false, null));
-      expect(find.byKey(const Key('project-menu-label')), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
       s.switchFreeZone();
       s.deleteProject(a.id);
       s.deleteProject(b.id);
@@ -1710,6 +1710,11 @@ void main() {
       // Too narrow for the icon, the ▾ and a few letters: the icon alone.
       expect((await at(400)).width, lessThanOrEqualTo(ProjectMenu.compactWidth));
       expect(find.byKey(const Key('project-menu-label')), findsNothing);
+      // 全部 shows and folds at the same widths.
+      s.leaveProject();
+      await at(640);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
+      expect((await at(400)).width, lessThanOrEqualTo(ProjectMenu.compactWidth));
       // A long name is cut to what is left, never past the widest.
       s.switchProject(long.id);
       for (final w in [520.0, 560.0, 640.0, 1200.0]) {
@@ -1726,7 +1731,7 @@ void main() {
       await tester.pump();
       expect(s.scope, const Scope.all());
       expect(find.byKey(const Key('project-menu')), findsOneWidget);
-      expect(find.byKey(const Key('project-menu-label')), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('project-menu-label'))).data, '全部');
       expect(find.byKey(const Key('project-menu-dot')), findsNothing);
     });
 
