@@ -10,6 +10,9 @@ mod emit;
 mod gui;
 mod ipc;
 mod components;
+// Not called outside tests until the ctx command lands.
+#[cfg_attr(not(test), allow(dead_code))]
+mod ctx_table;
 mod statusline;
 mod tokens;
 mod load;
