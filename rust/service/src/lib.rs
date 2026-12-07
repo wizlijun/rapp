@@ -417,8 +417,7 @@ impl Service {
         }
         if let (Some(h), Some(root)) = (opts.host, &opts.data_root) {
             // A device that gets another id restarts its service (`id_change`).
-            let dir = root.join("agent").join(cfg.id.as_deref().unwrap_or_default());
-            list.push(Arc::new(host::HostComponent { opts: h, dir }));
+            list.push(Arc::new(host::HostComponent::new(h, root, cfg.id.as_deref())));
         }
         let components = components::Components::new(&opts.home, list, log.clone(), components::Timing::default());
         let own_id = cfg.id.clone().unwrap_or_default();

@@ -72,9 +72,17 @@ fn desktop() -> bool {
 }
 
 pub struct HostComponent {
-    pub opts: HostOpts,
-    /// The Host's directory when the settings name none.
-    pub dir: PathBuf,
+    opts: HostOpts,
+    /// The Host's directory when the settings name none; empty when there is none.
+    dir: PathBuf,
+}
+
+impl HostComponent {
+    /// `id`: this device's. Without one there is no default directory: `agent` itself is there on every device.
+    pub fn new(opts: HostOpts, data_root: &Path, id: Option<&str>) -> HostComponent {
+        let id = id.filter(|id| !id.is_empty());
+        HostComponent { opts, dir: id.map(|id| data_root.join("agent").join(id)).unwrap_or_default() }
+    }
 }
 
 impl Component<State> for HostComponent {
@@ -190,14 +198,16 @@ impl Host {
                 self.mem.opened(r, now());
             }
             Action::Type { term } => {
+                let asked = now();
                 let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line(), "when": "prompt"})).await?;
                 self.ended("host_type", &r);
-                self.mem.typed(r, now());
+                self.mem.typed(r, asked, now());
             }
             Action::Push { term, seq } => {
+                let asked = now();
                 let r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
                 self.ended("host_push", &r);
-                self.mem.pushed(r, now());
+                self.mem.pushed(r, asked, now());
             }
             Action::Remind { term, since } => {
                 let text = format!("{} 停在确认框，等你答复", self.cfg.name);
@@ -307,6 +317,22 @@ mod tests {
 
     fn host(dir: &str) -> HostComponent {
         HostComponent { opts: HostOpts::system(), dir: dir.into() }
+    }
+
+    #[test]
+    fn a_device_without_an_id_has_no_default_directory() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("agent/5")).unwrap();
+        for (id, there) in [(Some("5"), true), (Some("6"), false), (Some(""), false), (None, false)] {
+            let h = HostComponent::new(HostOpts::system(), t.path(), id);
+            // Good settings: what is shown is that the directory is not there.
+            assert_eq!(h.check_saved(&Value::Null), Ok(()), "{id:?}");
+            let cfg = HostCfg::parse(&Value::Null, &h.dir, 60).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(cfg.dir.is_dir(), there, "{id:?}");
+            // One the settings name is as good as ever.
+            assert_eq!(h.check(&json!({"dir": t.path()})), Ok(()), "{id:?}");
+            assert!(h.check_saved(&json!({"dir": ""})).is_err(), "{id:?}");
+        }
     }
 
     #[test]

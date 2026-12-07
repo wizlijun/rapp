@@ -26,6 +26,7 @@ pub const TERM_OFF: &str = "文字终端没有打开";
 
 /// The component's settings. No `Debug`: the directory and the start command must not reach a log.
 pub struct HostCfg {
+    /// Empty when the settings name none and there is no default: it counts as one that is not there.
     pub dir: PathBuf,
     /// The program, then its arguments.
     pub start: Vec<String>,
@@ -41,8 +42,9 @@ pub struct HostCfg {
 const LINE_MAX: usize = 2000;
 
 impl HostCfg {
-    /// Checks and reads settings given whole, all but whether `dir` is there; Null is every default. `minute` is how
-    /// many seconds one lasts. The error repeats nothing from `v`: it goes to the log.
+    /// Checks and reads settings given whole, all but whether `dir` is there; Null is every default. An empty
+    /// `default_dir` is none. `minute` is how many seconds one lasts. The error repeats nothing from `v`: it goes to
+    /// the log.
     pub fn parse(v: &Value, default_dir: &Path, minute: u64) -> Result<HostCfg, String> {
         let mut c = HostCfg {
             dir: default_dir.to_path_buf(),
@@ -68,7 +70,8 @@ impl HostCfg {
             }
         }
         let control = |s: &str| s.chars().any(char::is_control);
-        if !c.dir.is_absolute() || c.dir.to_str().is_none_or(control) {
+        let no_dir = !fields.contains_key("dir") && c.dir.as_os_str().is_empty();
+        if !no_dir && (!c.dir.is_absolute() || c.dir.to_str().is_none_or(control)) {
             return Err("dir must be an absolute path without control characters".into());
         }
         if c.start.first().is_none_or(String::is_empty) || c.start.iter().any(|w| control(w)) {
@@ -187,11 +190,14 @@ impl Default for Waits {
 /// The shells a terminal can have of its own; the same as `SHELLS` in rapp-term's pty/holder.rs.
 const SHELLS: [&str; 11] = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "cmd", "powershell", "pwsh"];
 
+/// The state of a program that is at work.
+const WORKING: &str = "working";
+
 /// This many failed starts in a row, and the next waits for `Waits::starts_failed`.
 const STARTS: u32 = 3;
 
-/// Input noted within this many seconds of what the component sent is the component's own.
-const OWN_INPUT: u64 = 2;
+/// Whole seconds are compared, on two sides: input this much outside the time a reply took is still the component's.
+const ROUNDING: u64 = 1;
 
 /// A reminder waits this long after a `clear`. The app hides one that is not from a later second, and the outbox puts
 /// the time on each when it takes it: the `clear` may have the next second already.
@@ -297,11 +303,15 @@ pub struct Mem {
     unsent: Option<u64>,
     /// The status the last patrol was sent to: that patrol is input too.
     pushed_seq: Option<u64>,
+    /// When the last text the component sent was asked for, and answered.
+    sent: Option<(u64, u64)>,
     /// The last input as the terminal gives it, and the same on this clock when it was not the component's.
     input: Option<u64>,
     others: Option<u64>,
     /// The question the Host is at: its `since`, and the same on this clock.
     question: Option<(u64, u64)>,
+    /// The same of its work.
+    working: Option<(u64, u64)>,
     /// The `since` of the question there is a reminder of.
     reminded: Option<u64>,
     /// An earlier run of the component may have left a reminder.
@@ -335,9 +345,11 @@ impl Mem {
             seq: None,
             unsent: None,
             pushed_seq: None,
+            sent: None,
             input: None,
             others: None,
             question: None,
+            working: None,
             reminded: None,
             may_stand: true,
             cleared: None,
@@ -417,22 +429,24 @@ impl Mem {
         }
         let line = matches!(front, Front::Shell | Front::Unknown) && row.prompt == Some(false);
         self.line = line.then(|| self.line.unwrap_or(now));
-        self.question = question(cfg, row).filter(|_| front == Front::Host).map(|since| match self.question {
-            Some(q) if q.0 == since => q,
-            _ => (since, since.min(now)),
-        });
+        let here = |since: Option<u64>, was: Option<(u64, u64)>| {
+            let since = since.filter(|_| front == Front::Host)?;
+            Some(was.filter(|w| w.0 == since).unwrap_or((since, since.min(now))))
+        };
+        self.question = here(question(cfg, row), self.question);
+        let working = row.ps.as_ref().filter(|ps| ps.state == WORKING).map(|ps| ps.since);
+        self.working = here(working, self.working);
     }
 
     /// Whether input at `t` is what the component sent last.
     fn is_own(&self, t: u64) -> bool {
-        let pushed = self.run.as_ref().and_then(|r| r.pushed);
-        [self.typed, pushed].into_iter().flatten().any(|own| own.abs_diff(t) <= OWN_INPUT)
+        self.sent.is_some_and(|(asked, answered)| t >= asked.saturating_sub(ROUNDING) && t <= answered + ROUNDING)
     }
 
     /// The terminal seen so far is gone, and what ran in it.
     fn left(&mut self, now: u64) {
         self.start_ended(now);
-        (self.run, self.line, self.question) = (None, None, None);
+        (self.run, self.line, self.question, self.working) = (None, None, None, None);
         (self.seq, self.unsent, self.pushed_seq) = (None, None, None);
         (self.input, self.others) = (None, None);
     }
@@ -465,6 +479,7 @@ impl Mem {
             self.others.as_mut(),
             self.cleared.as_mut(),
             self.question.as_mut().map(|q| &mut q.1),
+            self.working.as_mut().map(|w| &mut w.1),
         ];
         for t in times.into_iter().flatten() {
             *t = (*t).min(now);
@@ -504,21 +519,24 @@ impl Mem {
 
     /// The start command was sent, or not: the error is rapp-term's, or the service's own when it got no answer.
     /// With one that is not a sure refusal it may have been: what the terminal last got tells, at the next look.
-    pub fn typed(&mut self, r: Result<(), String>, now: u64) {
+    /// `asked` is just before rapp-term was.
+    pub fn typed(&mut self, r: Result<(), String>, asked: u64, now: u64) {
         if !r.as_ref().is_err_and(|e| refused(e)) {
+            self.sent = Some((asked, now));
             (self.typed, self.start_pending, self.start_unsure) = (Some(now), true, r.is_err());
         }
     }
 
     /// The patrol for the status seen last was sent, or not: the error is rapp-term's. With one that is not a sure
-    /// refusal it may have been, and counts as sent: else a slow machine gets one more at every look.
-    pub fn pushed(&mut self, r: Result<(), String>, now: u64) {
+    /// refusal it may have been, and counts as sent: else a slow machine gets one more at every look. `asked`: as for
+    /// `typed`.
+    pub fn pushed(&mut self, r: Result<(), String>, asked: u64, now: u64) {
         match r.as_ref().map_err(String::as_str) {
             Err(TYPED) if self.seq != self.pushed_seq => self.unsent = self.unsent.or(Some(now)),
             Err(TYPED) => {}
             Err(e) if NOT_SENT.contains(&e) => self.unsent = None,
             Ok(()) | Err(_) => {
-                (self.unsent, self.pushed_seq) = (None, self.seq);
+                (self.unsent, self.pushed_seq, self.sent) = (None, self.seq, Some((asked, now)));
                 if let Some(run) = &mut self.run {
                     run.pushed = Some(now);
                 }
@@ -620,6 +638,9 @@ fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>
         None => past(Some(run.began), if run.in_sight { mem.waits.first_push } else { cfg.patrol }, now),
     };
     let due = due && !within(mem.others, mem.waits.others, now);
+    // At work, a question may be up that the status does not tell yet: it waits for the end of that. Not for ever, the
+    // status may be stuck.
+    let due = due && !within(mem.working.map(|w| w.1), cfg.patrol, now);
     // Without a status there is no telling a question from an input box.
     let ps = row.ps.as_ref().filter(|ps| due && ps.state != "blocked");
     let push = ps.map(|ps| Action::Push { term: row.id.clone(), seq: ps.seq });
@@ -748,7 +769,7 @@ mod tests {
         /// The start command sent at `t` from the empty prompt, as `at` must have decided.
         fn types(&mut self, t: u64) {
             assert_eq!(self.at(t, &[prompt()]), [type_it()], "at {t}");
-            self.mem.typed(Ok(()), T0 + t);
+            self.mem.typed(Ok(()), T0 + t, T0 + t);
         }
     }
 
@@ -763,7 +784,6 @@ mod tests {
             ("an empty prompt: start it", json!({}), vec![prompt()], vec![prompt()], 0, vec![type_it()]),
             ("patrol due", json!({}), vec![host("idle", 3, T0)], vec![host("idle", 4, T0)], 15 * MIN, vec![push(4)]),
             ("patrol not due", json!({}), vec![host("idle", 3, T0)], vec![host("idle", 4, T0)], 15 * MIN - 1, vec![]),
-            ("working takes one too", json!({}), vec![host("working", 3, T0)], vec![host("working", 3, T0)], 900, vec![push(3)]),
             ("patrol is off", json!({"patrol_minutes": 0}), vec![host("idle", 3, T0)], vec![host("idle", 3, T0)], 90_000, vec![]),
             ("blocked for 2 minutes", json!({}), vec![], vec![host("blocked", 3, T0)], 120, vec![remind(T0)]),
             ("blocked for less", json!({}), vec![], vec![host("blocked", 3, T0)], 119, vec![]),
@@ -982,7 +1002,7 @@ mod tests {
             let mut s = Sim::new(cfg());
             for t in (0..300).step_by(30) {
                 assert_eq!(s.at(t, &[prompt()]), [type_it()], "{e} at {t}");
-                s.mem.typed(Err(e.into()), T0 + t);
+                s.mem.typed(Err(e.into()), T0 + t, T0 + t);
             }
         }
         // It was sent all the same: the terminal says when it last got something.
@@ -992,7 +1012,7 @@ mod tests {
             s.types(0);
             for t in [30, 60] {
                 assert_eq!(s.at(t, &after(t - 30)), [type_it()], "{e} at {t}");
-                s.mem.typed(Err(e.into()), T0 + t);
+                s.mem.typed(Err(e.into()), T0 + t, T0 + t);
             }
             assert_eq!(s.at(90, &after(60)), [degraded(STARTS_FAILED)], "{e}");
         }
@@ -1004,7 +1024,7 @@ mod tests {
         for (i, t) in [0, 100, 200].into_iter().enumerate() {
             let there = TermRow { id: format!("term:pty:{i}"), ..prompt() };
             assert!(matches!(s.at(t, &[there])[..], [Action::Type { .. }]));
-            s.mem.typed(Ok(()), T0 + t);
+            s.mem.typed(Ok(()), T0 + t, T0 + t);
             s.at(t + 30, &[]);
         }
         assert_eq!(s.at(300, &[prompt()]), [degraded(STARTS_FAILED)]);
@@ -1016,7 +1036,7 @@ mod tests {
         assert_eq!(s.at(0, &[host("idle", 3, 5)]), []);
         assert_eq!(s.at(899, &[host("idle", 3, 5)]), []);
         assert_eq!(s.at(900, &[host("idle", 3, 5)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 900);
+        s.mem.pushed(Ok(()), T0 + 900, T0 + 900);
         assert_eq!(s.at(1799, &[host("idle", 5, 5)]), []);
         assert_eq!(s.at(1800, &[host("idle", 5, 5)]), [push(5)]);
     }
@@ -1035,7 +1055,7 @@ mod tests {
         s.at(0, &[half_typed()]);
         assert_eq!(s.at(30, &[host("idle", 3, T0)]), []);
         assert_eq!(s.at(50, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 50);
+        s.mem.pushed(Ok(()), T0 + 50, T0 + 50);
         // An editor over it is not a new start.
         assert_eq!(s.at(80, &[vim()]), [degraded(OTHER_PROGRAM)]);
         assert_eq!(s.at(110, &[host("idle", 4, T0)]), []);
@@ -1051,10 +1071,10 @@ mod tests {
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
         assert_eq!(s.at(900, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Err("changed".into()), T0 + 900);
+        s.mem.pushed(Err("changed".into()), T0 + 900, T0 + 900);
         assert_eq!(s.at(930, &[host("working", 4, T0)]), [push(4)]);
         // It became a question: nothing until that is over.
-        s.mem.pushed(Err("changed".into()), T0 + 930);
+        s.mem.pushed(Err("changed".into()), T0 + 930, T0 + 930);
         assert_eq!(s.at(960, &[host("blocked", 5, T0 + 940)]), []);
         assert_eq!(s.at(990, &[host("idle", 6, T0 + 980)]), [push(6)]);
     }
@@ -1066,15 +1086,15 @@ mod tests {
         s.at(0, &idle(3));
         for t in [900, 930, 1499] {
             assert_eq!(s.at(t, &idle(3)), [push(3)], "at {t}");
-            s.mem.pushed(Err("typed".into()), T0 + t);
+            s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
         }
         let why = degraded("Host 的输入框里有没发出去的字，巡检先停了");
         assert_eq!(s.at(1500, &idle(3)), [push(3), why]);
         // Sent, so the status moved on: what was typed is gone.
         assert_eq!(s.at(1530, &idle(4)), [push(4)]);
-        s.mem.pushed(Err("typed".into()), T0 + 1530);
+        s.mem.pushed(Err("typed".into()), T0 + 1530, T0 + 1530);
         assert_eq!(s.at(1560, &idle(4)), [push(4)]);
-        s.mem.pushed(Ok(()), T0 + 1560);
+        s.mem.pushed(Ok(()), T0 + 1560, T0 + 1560);
         assert_eq!(s.at(2200, &idle(4)), []);
     }
 
@@ -1094,7 +1114,7 @@ mod tests {
             let mut s = Sim::new(cfg());
             s.at(0, &[host("idle", 3, T0)]);
             assert_eq!(s.at(900, &[host("idle", 3, T0)]), [push(3)]);
-            s.mem.pushed(r.map_err(String::from), T0 + 900);
+            s.mem.pushed(r.map_err(String::from), T0 + 900, T0 + 900);
             // The status moved on: rapp-term would take a second one.
             for t in [930, 1799] {
                 let want = if sent { vec![] } else { vec![push(4)] };
@@ -1109,15 +1129,15 @@ mod tests {
         for first in [Ok(()), Err("text terminal busy".to_string())] {
             let mut s = Sim::new(cfg());
             s.at(0, &[host("idle", 3, T0)]);
-            s.mem.pushed(first, T0 + 900);
+            s.mem.pushed(first, T0 + 900, T0 + 900);
             // The Host says nothing new: the last patrol is what was typed at this status.
             for t in [1800, 1830, 2400, 9000] {
                 assert_eq!(s.at(t, &[host("idle", 3, T0)]), [push(3)], "at {t}");
-                s.mem.pushed(Err("typed".into()), T0 + t);
+                s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
             }
             // At another status it was somebody else.
             assert_eq!(s.at(9030, &[host("idle", 4, T0)]), [push(4)]);
-            s.mem.pushed(Err("typed".into()), T0 + 9030);
+            s.mem.pushed(Err("typed".into()), T0 + 9030, T0 + 9030);
             assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [push(4), degraded(UNSENT_INPUT)]);
         }
     }
@@ -1147,20 +1167,77 @@ mod tests {
     #[test]
     fn what_the_component_sends_is_nobodys_typing() {
         let typed = |seq, t: u64| [TermRow { input: Some(T0 + t), ..host("idle", seq, T0) }];
-        for off in [0, 1, 2] {
+        // How long before the answer it was noted, and asked for.
+        for (off, took) in [(0, 0), (0, 1), (1, 1), (4, 4), (2, 9), (9, 9)] {
             let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
             s.at(0, &[prompt()]);
-            s.mem.typed(Ok(()), T0 + 10);
-            // The start command, then each patrol: noted up to 2 s before the answer came.
+            s.mem.typed(Ok(()), T0 + 10 - took, T0 + 10);
             assert_eq!(s.at(30, &typed(3, 10 - off)), [push(3)], "{off}");
-            s.mem.pushed(Ok(()), T0 + 40);
+            s.mem.pushed(Ok(()), T0 + 40 - took, T0 + 40);
             assert_eq!(s.at(99, &typed(4, 40 - off)), [], "{off}");
             assert_eq!(s.at(100, &typed(4, 40 - off)), [push(4)], "{off}");
-            s.mem.pushed(Ok(()), T0 + 100);
+            s.mem.pushed(Ok(()), T0 + 100, T0 + 100);
             // Then somebody types.
             assert_eq!(s.at(160, &typed(5, 110)), [], "{off}");
             assert_eq!(s.at(409, &typed(5, 110)), [], "{off}");
             assert_eq!(s.at(410, &typed(5, 110)), [push(5)], "{off}");
+        }
+        // Somebody's right after, or right before: not the component's, however short the wait for its answer was.
+        for (t, own) in [(37, false), (39, true), (41, true), (42, false)] {
+            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+            s.at(0, &[prompt()]);
+            s.at(10, &typed(3, 0));
+            s.mem.pushed(Ok(()), T0 + 40, T0 + 40);
+            assert_eq!(s.at(100, &typed(4, t)), if own { vec![push(4)] } else { vec![] }, "{t}");
+        }
+        // It is the component's also once the Host it went to has ended.
+        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        s.at(0, &typed(3, 0));
+        s.mem.pushed(Ok(()), T0 + 60, T0 + 60);
+        s.at(90, &[TermRow { input: Some(T0 + 60), ..half_typed() }]);
+        s.at(91, &typed(4, 60));
+        assert_eq!(s.at(111, &typed(4, 60)), [push(4)]);
+    }
+
+    #[test]
+    fn a_patrol_waits_for_the_host_to_stop_working() {
+        // (minutes between patrols, when the work began, when it is looked at, whether the patrol goes)
+        for (patrol, since, t, goes) in [
+            (15, 899, 900, false),
+            (15, 600, 900, false),
+            (15, 600, 1499, false),
+            (15, 600, 1500, true),
+            // Working for an interval already when it is due.
+            (15, 0, 900, true),
+            (1, 30, 60, false),
+            (1, 30, 89, false),
+            (1, 30, 90, true),
+            (4, 100, 240, false),
+            (4, 100, 339, false),
+            (4, 100, 340, true),
+        ] {
+            let mut s = Sim::new(cfg_of(json!({"patrol_minutes": patrol})));
+            s.at(0, &[host("idle", 3, T0)]);
+            let want = if goes { vec![push(4)] } else { vec![] };
+            assert_eq!(s.at(t, &[host("working", 4, T0 + since)]), want, "{patrol} {since} {t}");
+            // It stops: at once.
+            assert_eq!(s.at(t, &[host("idle", 5, T0 + t)]), [push(5)], "{patrol} {since} {t}");
+        }
+        // A status that stays at that gets one an interval.
+        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        let stuck = [host("working", 4, T0)];
+        s.at(0, &stuck);
+        for t in [60, 120, 180] {
+            assert_eq!(s.at(t - 1, &stuck), [], "at {t}");
+            assert_eq!(s.at(t, &stuck), [push(4)], "at {t}");
+            s.mem.pushed(Ok(()), T0 + t, T0 + t);
+        }
+        // Work that began in what is now the future.
+        let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
+        s.at(0, &stuck);
+        for (t, want) in [(T0 - 5000, vec![]), (T0 - 4941, vec![]), (T0 - 4940, vec![push(4)])] {
+            s.mem.see(&s.cfg, &stuck, false, true, t);
+            assert_eq!(next(&s.cfg, &stuck, &s.mem, t), want, "at {t}");
         }
     }
 
@@ -1253,7 +1330,7 @@ mod tests {
 
         let mut s = Sim::new(cfg());
         s.at(0, &[half_typed()]);
-        s.mem.typed(Ok(()), T0 + 50);
+        s.mem.typed(Ok(()), T0 + 50, T0 + 50);
         assert_eq!(s.at(79, &[half_typed()]), []);
         assert_eq!(s.at(80, &[half_typed()]), [degraded(LINE_NOT_EMPTY)]);
     }
@@ -1309,7 +1386,7 @@ mod tests {
         let mut s = Sim::new(cfg());
         s.at(0, &[host("idle", 3, T0)]);
         assert_eq!(s.at(100_000, &[host("idle", 3, T0)]), [push(3)]);
-        s.mem.pushed(Ok(()), T0 + 100_000);
+        s.mem.pushed(Ok(()), T0 + 100_000, T0 + 100_000);
         assert_eq!(s.at(100_030, &[host("idle", 5, T0)]), []);
     }
 
