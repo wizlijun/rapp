@@ -184,6 +184,7 @@ class FakeGoogle:
         self.deleted = []
         self.fail_send = False
         self.fail_delete = False
+        self.drop_delete = None  # the bytes sent before the connection goes away
         self.scope = " ".join(cli.SCOPES)
         self.logins = 0
         self.events = []
@@ -246,6 +247,10 @@ class FakeGoogle:
                 if self.path.startswith("/gmail/messages/") and self._bearer():
                     if fake.fail_delete:
                         return self._reply(500, {})
+                    if fake.drop_delete is not None:
+                        self.wfile.write(fake.drop_delete)
+                        self.close_connection = True
+                        return
                     fake.deleted.append(self.path.rsplit("/", 1)[1])
                     return self._reply(204)
                 self._reply(404, {})
@@ -565,6 +570,24 @@ class Flow(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("「已发送」里还留着这封信", out)
         self.assertNotIn("发件箱未留底", out)
+
+    def test_a_copy_delete_that_drops_the_connection_keeps_the_user(self):
+        self.configure()
+        cut = {
+            "no reply": b"",
+            "cut reply": b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{",
+            "cut error": b"HTTP/1.1 500 Oops\r\nContent-Length: 100\r\n\r\n{",
+        }
+        for n, (name, raw) in enumerate(cut.items()):
+            with self.subTest(name):
+                self.google.drop_delete = raw
+                email = "gina%d@example.com" % n
+                code, out = self.run_cli("add", email)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.state(email)["state"], "pending")
+                self.assertIn(cli.SENT_COPY_LEFT, out)
+                self.assertNotIn("发件箱未留底", out)
+                self.assertEqual(self.google.mails()[-1]["to"], email)
 
     def test_hash_prints_the_user_id(self):
         self.configure()

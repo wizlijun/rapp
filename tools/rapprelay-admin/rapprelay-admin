@@ -12,6 +12,7 @@ import base64
 import getpass
 import hashlib
 import hmac
+import http.client
 import http.server
 import json
 import os
@@ -440,7 +441,7 @@ class Gmail:
 
     def send(self, to, subject, text):
         """Sends, then deletes the copy in Sent for good. True when the copy is gone; raises Fail
-        when nothing was sent."""
+        only when nothing was sent: after that the link is out, whatever happens to the copy."""
         msg = EmailMessage()
         msg["From"] = self.sender
         msg["To"] = to
@@ -453,7 +454,10 @@ class Gmail:
             if isinstance(err, dict):
                 err = err.get("message") or ""
             raise Fail("Gmail 发信失败：HTTP %s %s" % (status, err))
-        status, _ = request("DELETE", GOOGLE["gmail"] + "/messages/" + urllib.parse.quote(v["id"]), token=self.access_token())
+        try:
+            status, _ = request("DELETE", GOOGLE["gmail"] + "/messages/" + urllib.parse.quote(v["id"]), token=self.access_token())
+        except (Fail, OSError, http.client.HTTPException):  # the last two: cut off inside the reply
+            return False
         return status in (200, 204)
 
     def logout(self):
