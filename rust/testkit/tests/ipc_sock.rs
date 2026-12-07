@@ -80,23 +80,6 @@ async fn something_else_there_is_kept_and_the_service_starts_anyway() {
 
 // ---- the program ----
 
-fn cli_bin() -> std::path::PathBuf {
-    static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    BIN.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_BIN_EXE_fake-rapp-host")).parent().unwrap().to_path_buf();
-        let mut build = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        build.args(["build", "-p", "rapp-cli", "--quiet"]);
-        if dir.file_name().is_some_and(|n| n == "release") {
-            build.arg("--release");
-        }
-        assert!(build.status().expect("cargo starts").success(), "cargo build -p rapp-cli failed");
-        let bin = dir.join(format!("rapp-cli{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.exists(), "{} was not built", bin.display());
-        bin
-    })
-    .clone()
-}
-
 /// Runs `rapp-cli share` against `local`: whether it reached a service.
 async fn reaches(local: &Path) -> bool {
     let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
@@ -109,7 +92,7 @@ async fn reaches(local: &Path) -> bool {
     out.status.success()
 }
 
-/// A `local/` with the service's token; `tcp` says which IPC port `service.json` names.
+/// A `local/` with the service's token and `service.json` naming `ipc_port`.
 fn local_of(home: &Path, ipc_port: u16) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("ipc.token"), token_of(home)).unwrap();

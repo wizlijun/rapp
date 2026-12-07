@@ -48,10 +48,10 @@ async fn connect() -> Option<(Reader, Writer)> {
     let first = format!("{}\n", json!({"token": token.trim()}));
     #[cfg(unix)]
     if let Ok(sock) = tokio::net::UnixStream::connect(local.join("ipc.sock")).await {
+        // Once it is connected, an error is the answer: no other way is tried.
         let (r, mut w) = sock.into_split();
-        if w.write_all(first.as_bytes()).await.is_ok() {
-            return Some((BufReader::new(Box::new(r)), Box::new(w)));
-        }
+        w.write_all(first.as_bytes()).await.ok()?;
+        return Some((BufReader::new(Box::new(r)), Box::new(w)));
     }
     let tcp = TcpStream::connect(("127.0.0.1", ipc_port(&local))).await.ok()?;
     let (r, mut w) = tcp.into_split();

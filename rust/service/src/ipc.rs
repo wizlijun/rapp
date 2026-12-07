@@ -672,6 +672,19 @@ mod tests {
     use super::*;
     use crate::outbox::Outbox;
 
+    /// A path longer than `sun_path` (104 bytes on macOS, 108 on Linux) is an error: no panic, nothing made.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bind_sock_refuses_a_path_that_is_too_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = dir.path().join("d".repeat(120));
+        std::fs::create_dir(&long).unwrap();
+        let path = long.join("ipc.sock");
+        assert!(path.as_os_str().len() > 108);
+        assert!(bind_sock(&path).is_err());
+        assert_eq!(std::fs::read_dir(&long).unwrap().count(), 0);
+    }
+
     #[test]
     fn emit_rejects_bad_level() {
         let o = Outbox::new();
