@@ -29,10 +29,10 @@
      $ROOT/
        README.md
        shared/            所有设备共用：apps.json  workspace.json  state_rules/*.json（“我的”状态规则包）
-       devices/<id>/      每台设备一份，只由这台设备写：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）
+       devices/<id>/      每台设备一份，只由这台设备写：device.json  gui.json  inputs/<日期>.jsonl（写作面板发出去的话，《输入记录》§4、§5.1）  res-log/<日期>.jsonl（会话资源的留痕，只在本机；路径进这里、不进运行日志）
        agent/             用户和 agent 的内容，rapp 不动，也不同步
        clipboard/         钉住的文字条目，一条一个 .md
-       files/             二进制，rapp 不同步：transfers/（收发的文件）  clipboard/（钉住的图片和文件）
+       files/             二进制，rapp 不同步：transfers/（收发的文件）  clipboard/（钉住的图片和文件）  from/<设备id>/（`rapp res get` 取来的，按对方的路径放；别的设备 `rapp res put` 送来的在 <发送方编号>/<年月日>/；没取完的是 .rapp-part；rapp 不清理）
        local/             本机私有，不同步，0700：service.json  hosts.json  shares.json  maps.json  ipc.token  ports.json（macOS）  update.json  llm.json  drafts/（没发出去的草稿，《输入记录》§5.2）  ……（§3）
      ```
    - **不再用 git**（《中心服务同步》`2026-12-02-rapp-center-sync-design.md` §7.8）：rapp 不建仓库、不提交、不推拉，新数据目录不写 `.gitignore`；已有的 `.git`、`.gitignore` 原样留着，rapp 不碰。设备之间的同步走中心服务（同步清单见那份规格 §5）；`agent/`、`files/` 不由 rapp 同步。下文零星的「进 git / 不进 git」只剩历史意义。
