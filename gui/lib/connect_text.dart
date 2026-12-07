@@ -20,6 +20,7 @@ String? connectError(String raw, String name) {
   if (raw.contains('connect string incomplete')) return '连接串不完整，请重新复制';
   if (raw.contains('connect string too new')) return '这个连接串要更新 rApp 才能用';
   if (raw.endsWith('bad password')) return '密码已经改过，请向对方要新的连接串';
+  if (raw.contains('connect saved before')) return '$name 以前加过，现在登录不上：先删除这台设备，再粘贴一次';
   if (raw.contains('connect unreachable')) return '连不上 $name：要和它在同一个局域网，并且它的 rApp 在运行';
   return null;
 }

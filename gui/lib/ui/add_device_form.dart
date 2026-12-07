@@ -62,6 +62,12 @@ class _AddDeviceFormState extends State<AddDeviceForm> {
   Future<void> _add() async {
     final id = _id.text.trim();
     if (id.isEmpty || _busy || !widget.enabled) return;
+    // Pasted while the form could not take it (`_idChanged`): never sent as an ID, which an error would quote.
+    final text = connectText(id);
+    if (text != null) {
+      _id.clear();
+      return _connect(text);
+    }
     setState(() {
       _busy = true;
       _error = null;

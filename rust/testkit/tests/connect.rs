@@ -90,6 +90,48 @@ async fn adds_without_any_key_past_a_dead_address() {
     hub.finish().await;
     let log = std::fs::read_to_string(home.path().join("logs/hub.log")).unwrap_or_default();
     assert!(!log.contains("rapp-connect:") && !log.contains(PASSWORD), "{log}");
+    // Asking who answers leaves no refusal in A's log.
+    let log = std::fs::read_to_string(a.home.path().join("logs/service.log")).unwrap_or_default();
+    assert!(!log.contains("refused") && !log.contains("auth_fail"), "{log}");
+}
+
+/// Another rApp at one of the addresses calls the password wrong: A is still found, on the LAN or the relay.
+#[tokio::test]
+async fn another_device_at_an_address_does_not_stop_it() {
+    let rig = RelayRig::start().await;
+    let other = service().await;
+    ipc_once(&other.svc, other.home.path(), json!({"cmd":"set_password","password":"other-pass"})).await;
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let text = string_of(&a, &[a_addr(&other.svc), a_addr(&a.svc)]).await;
+    assert_eq!(answer(&mut hub, add(&text)).await, added(&a));
+    hub.finish().await;
+
+    let a = a_on_relay(&rig, Some(vec!["127.0.0.1:1".into()])).await;
+    let home = tempfile::tempdir().unwrap();
+    hub_relay(home.path(), &rig.addr, &rig.key);
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let text = string_of(&a, &[a_addr(&other.svc)]).await;
+    assert_eq!(answer(&mut hub, add(&text)).await, added(&a));
+    hub.finish().await;
+}
+
+/// Added with a shared key once, and B has no key now: never by password, and it says so.
+#[tokio::test]
+async fn a_device_seen_with_a_key_is_not_added_by_password() {
+    let a = service().await;
+    let fp = ipc_once(&a.svc, a.home.path(), json!({"cmd":"status"})).await["fp"].clone();
+    let home = tempfile::tempdir().unwrap();
+    let saved = json!([{"id":a.id,"name":"test-a","password":"","lan":[a_addr(&a.svc).to_string()],"fp":fp}]);
+    rapp_net::config::write_json(&home.path().join("hosts.json"), &saved).unwrap();
+    let mut hub = Hub::start(home.path(), a.bins.path());
+    let text = string_of(&a, &[a_addr(&a.svc)]).await;
+    let r = answer(&mut hub, add(&text)).await;
+    assert_eq!(r, json!({"event":"error","error":"connect saved before","req":1}));
+    assert_eq!(answer(&mut hub, json!({"cmd":"remove_host","id":a.id,"req":1})).await["event"], "hosts");
+    assert_eq!(answer(&mut hub, add(&text)).await, added(&a));
+    hub.finish().await;
 }
 
 /// B is on a relay of its own with another key: it stays there, its settings untouched.

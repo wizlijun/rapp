@@ -473,7 +473,8 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return HubHost('${m['id'] ?? ''}', '${m['name'] ?? ''}');
   }
 
-  /// Adds the device a connect string names. Throws `connect unreachable`, or words ending in `bad password`.
+  /// Adds the device a connect string names. Throws `connect unreachable`, `connect saved before`, or
+  /// words ending in `bad password`.
   Future<HubHost> addConnect(String text) async {
     final m = await _request({'cmd': 'add_connect', 'text': text}, 'host_added');
     return HubHost('${m['id'] ?? ''}', '${m['name'] ?? ''}');

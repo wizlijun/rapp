@@ -12,10 +12,12 @@ import 'helpers.dart';
 
 void main() {
   late FakeTransport t;
+  HubClient? client;
   late List<String> added;
 
   setUp(() {
     t = FakeTransport();
+    client = null;
     added = [];
     t.onSend = (cmd) {
       if (cmd['cmd'] == 'add_host') {
@@ -24,9 +26,9 @@ void main() {
     };
   });
 
-  Future<void> pump(WidgetTester tester, {bool relaySet = false}) => tester.pumpWidget(wrap(SizedBox(
+  Future<void> pump(WidgetTester tester, {bool relaySet = false, bool enabled = true}) => tester.pumpWidget(wrap(SizedBox(
         width: 420,
-        child: AddDeviceForm(hub: HubClient(t), onAdded: added.add, relaySet: relaySet),
+        child: AddDeviceForm(hub: client ??= HubClient(t), onAdded: added.add, relaySet: relaySet, enabled: enabled),
       )));
 
   testWidgets('without a relay the form asks for ID@IP and a password', (tester) async {
@@ -161,6 +163,20 @@ void main() {
       expect(find.textContaining('rapp-connect'), findsNothing);
     });
 
+    testWidgets('left in the ID field from while the form was off: 添加设备 takes it as one', (tester) async {
+      hub();
+      await pump(tester, enabled: false);
+      await tester.enterText(find.byKey(const Key('add-id')), text);
+      await tester.pumpAndSettle();
+      expect(sent('read_connect'), isEmpty);
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('add-button')));
+      await tester.pumpAndSettle();
+      expect(t.sent.where((m) => m['cmd'] == 'add_host'), isEmpty);
+      expect(sent('add_connect'), [text]);
+      expect(added, ['123456789']);
+    });
+
     testWidgets('missing from the clipboard: said at once, the hub is not asked', (tester) async {
       hub();
       await pump(tester);
@@ -186,6 +202,7 @@ void main() {
 
     for (final (raw, words) in [
       ('10.0.0.2:22030: bad password', '密码已经改过，请向对方要新的连接串'),
+      ('connect saved before', '书房 以前加过，现在登录不上：先删除这台设备，再粘贴一次'),
       ('connect unreachable', '连不上 书房：要和它在同一个局域网，并且它的 rApp 在运行'),
     ]) {
       testWidgets('that does not get in: $words', (tester) async {
