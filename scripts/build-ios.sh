@@ -6,7 +6,10 @@
 #   sim     arm64 simulator app            -> gui/build/ios/iphonesimulator/Runner.app
 #   device  development-signed ipa         -> gui/build/ios/ipa/ (with --install: installed and launched on <udid>)
 #   ipa     app-store ipa for TestFlight   -> gui/build/ios/ipa/
-# Needs no key and passes no --dart-define: the key and relay address are typed into the app at run time.
+# RAPP_STORE=1 makes the App Store variant of any mode: system speech only, no 雾凇 data (GPL-3.0) and none of the
+#   built-in input method's settings. The built app is checked for leftovers. A TestFlight or App Store upload uses
+#   RAPP_STORE=1 build-ios.sh ipa.
+# Needs no key and passes none as a --dart-define: the key and relay address are typed into the app at run time.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 mode=${1:-sim}
@@ -18,6 +21,16 @@ fi
 flutter=${FLUTTER:-$HOME/development/flutter/bin/flutter}
 bundle=com.rapphub.rapp
 export PATH=$HOME/.cargo/bin:$PATH
+store=${RAPP_STORE:-}
+defines=()
+if [ -n "$store" ]; then
+  if [ "${RAPP_SPEECH:-apple}" != apple ]; then
+    echo "RAPP_STORE=1 ships the system's speech only, not RAPP_SPEECH=$RAPP_SPEECH" >&2
+    exit 2
+  fi
+  RAPP_SPEECH=apple
+  defines=(--dart-define=RAPP_STORE=true)
+fi
 speech=${RAPP_SPEECH:-wx}
 case $speech in
 apple | wx) ;;
@@ -39,11 +52,56 @@ if [ "$speech" = wx ]; then
 fi
 hub() { (cd "$repo/rust" && cargo build --release -p rapp-hub-ffi --target "$1" ${hub_args[@]+"${hub_args[@]}"}); }
 
+# The input method's data. The store variant builds with an empty folder in its place and puts the real one back
+# at the end; after a kill in between, fetch.sh sees its version file missing and unpacks the data again.
+rime=$repo/gui/packages/rapp_rime
+data=$rime/ios/rapp_rime/Sources/rapp_rime/RimeData
+kept=$rime/vendor/RimeData.kept
+rime_back() {
+  if [ -d "$kept" ]; then
+    rm -rf "$data"
+    mv "$kept" "$data"
+  fi
+}
+rime_data() {
+  "$rime/scripts/fetch.sh"
+  [ -n "$store" ] || return 0
+  rm -rf "$kept"
+  trap rime_back EXIT
+  mv "$data" "$kept"
+  mkdir -p "$data"
+  echo "App Store build: no input method data" >"$data/README"
+}
+
+# The store variant must hold neither 雾凇's data nor the WeChat engine.
+store_check() { # app
+  [ -n "$store" ] || return 0
+  local bad
+  bad=$(find "$1" \( -name '*.dict.yaml' -o -name '*.schema.yaml' -o -name '*.lua' -o -name 'rapp_rime_data_version' \
+    -o -name '*.xnet' -o -name 'dict.decoder.utf8.txt' \) -print)
+  if [ -n "$bad" ]; then
+    echo "not fit for the App Store, the app holds:" >&2
+    echo "$bad" >&2
+    exit 1
+  fi
+  # Counted, not `grep -q`: under pipefail an early exit would fail `strings`.
+  if [ "$(strings -a "$1/Runner" | grep -cE 'wx_unpack|dict\.decoder\.utf8|\.xnet' || true)" != 0 ]; then
+    echo "not fit for the App Store: the WeChat speech engine is linked in" >&2
+    exit 1
+  fi
+  if [ ! -f "$1/PrivacyInfo.xcprivacy" ]; then
+    echo "not fit for the App Store: PrivacyInfo.xcprivacy is missing" >&2
+    exit 1
+  fi
+  echo "store check passed: $1"
+}
+
 case $mode in
 sim)
   hub aarch64-apple-ios-sim
-  "$repo/gui/packages/rapp_rime/scripts/fetch.sh"
-  (cd "$repo/gui" && "$flutter" build ios --simulator)
+  rime_data
+  (cd "$repo/gui" && "$flutter" build ios --simulator ${defines[@]+"${defines[@]}"})
+  store_check "$repo/gui/build/ios/iphonesimulator/Runner.app"
   if [ -n "$udid" ]; then
     xcrun simctl install "$udid" "$repo/gui/build/ios/iphonesimulator/Runner.app"
     xcrun simctl launch "$udid" $bundle
@@ -51,10 +109,11 @@ sim)
   ;;
 device|ipa)
   hub aarch64-apple-ios
-  "$repo/gui/packages/rapp_rime/scripts/fetch.sh"
+  rime_data
   method=development
   [ "$mode" = ipa ] && method=app-store
-  (cd "$repo/gui" && "$flutter" build ipa --export-method $method)
+  (cd "$repo/gui" && "$flutter" build ipa --export-method $method ${defines[@]+"${defines[@]}"})
+  store_check "$repo/gui/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
   if [ "$mode" = device ] && [ -n "$udid" ]; then
     ipa=$(ls "$repo"/gui/build/ios/ipa/*.ipa | head -1)
     xcrun devicectl device install app --device "$udid" "$ipa"
