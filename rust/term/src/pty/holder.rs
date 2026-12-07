@@ -914,6 +914,9 @@ pub(super) fn pump_output<W: Write>(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         };
+        // Held until the shell state has this chunk as well: whoever asks for the state takes `ps` first, and must not
+        // find only one of the two moved on.
+        let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
         // The probe's answer is queued before the window sees the chunk, so the window's own answers to whatever
         // the program sent after the probe come behind it. The tracker is outside `guarded`: an emulator panic
         // cannot stop it. At most MAX_REPLIES answers per chunk keeps an unread input queue bounded by the output.
@@ -927,11 +930,11 @@ pub(super) fn pump_output<W: Write>(
                         let _ = shared.input.send(answer);
                     }
                     if let Some(t) = tracker.as_ref().filter(|_| fed.changed || fed.turned) {
-                        shared.set_ps_and_last(t.ps().cloned(), t.shell_last());
+                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
                     }
                 }
                 // The tracker panicked and is gone: the status stops, the output keeps flowing.
-                None if tracker.is_none() => shared.set_ps(None),
+                None if tracker.is_none() => shared.put_ps(&mut ps, None, false),
                 None => {}
             }
         }
@@ -983,11 +986,9 @@ pub(super) fn pump_output<W: Write>(
                     }
                     super::ps::Event::Prompt { own } => {
                         // A shell on another machine marks its prompts too, through the `ssh` in front here. Only
-                        // where `prompt` is reported.
+                        // where `prompt` and `st` are reported.
                         #[cfg(unix)]
-                        if own {
-                            fresh_fg(shared);
-                        }
+                        fresh_fg(shared);
                         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
                         let was = st.running.clone();
                         st.prompt(own);
@@ -1006,6 +1007,7 @@ pub(super) fn pump_output<W: Write>(
                 shell_scan = None;
             }
         }
+        drop(ps);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());

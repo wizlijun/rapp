@@ -13,6 +13,9 @@ pub struct St {
     /// idle | working | done | blocked | error
     pub state: String,
     /// How often the program's status changed and the hook marked a new line or a run: it only goes up. Not `ps.seq`.
+    /// The state can change without it: when a program reports just what the one before it left in `ps`, when the shell
+    /// is back with a line that is not empty, and when a run the hook does not report starts. So what to wait past is the
+    /// number from before the command was sent: its run, or else the next new line, is always higher.
     pub seq: u64,
 }
 
@@ -31,7 +34,7 @@ impl Shared {
         let state = match ps {
             Some(p) if !shell_last || p.state == "blocked" => p.state.as_str(),
             _ if !line.marked => return None,
-            _ if line.running.is_some() || line.norun && self.other_in_front() => "working",
+            _ if line.running.is_some() || (line.norun || line.ran) && self.other_in_front() => "working",
             // The first line: nothing has run yet.
             _ if line.turns == 1 => "idle",
             _ => "done",
@@ -87,14 +90,23 @@ mod tests {
 
     /// The state after each of `reads`, which go through the output pump.
     fn pump<const N: usize>(sh: &Shared, reads: [&[&str]; N]) -> [Option<St>; N] {
+        pump_with(sh, reads, |_| {})
+    }
+
+    /// [`pump`], with `fresh_fg` to look up who is in front.
+    fn pump_with<const N: usize>(sh: &Shared, reads: [&[&str]; N], fresh_fg: impl Fn(&Shared)) -> [Option<St>; N] {
         let mut seen = Vec::new();
         let reads = reads.map(|r| r.concat()).to_vec().into_iter();
         let pty = Pty { sh, reads, seen: &mut seen };
         let (tx, _drained) = tokio::sync::oneshot::channel();
         let window = Mutex::new(Window::new(Vec::new()));
-        holder::pump_output(pty, &window, sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
+        holder::pump_output(pty, &window, sh, tx, Emu::feed, Some(Tracker::default()), fresh_fg);
         // The first is from before any of them.
         seen.split_off(1).try_into().unwrap()
+    }
+
+    fn front(sh: &Shared, prog: &str, shell: bool) {
+        *sh.fg.lock().unwrap() = Fg { prog: Some(prog.into()), shell, probed: true, ..Default::default() };
     }
 
     fn st(state: &str, seq: u64) -> Option<St> {
@@ -131,13 +143,44 @@ mod tests {
     fn a_program_that_says_the_same_as_the_last_one_decides_too() {
         let (sh, _rx) = shared();
         let got = pump(&sh, [&[HOOK, MARK, RUN, ERROR], &[MARK], &[RUN], &[ERROR]]);
-        assert_eq!(got.map(|s| s.unwrap().state), ["error", "done", "working", "error"]);
+        // Its report changed nothing in `ps`: the state moves, the number does not.
+        assert_eq!(got, [st("error", 3), st("done", 4), st("working", 5), st("error", 5)]);
     }
 
     #[test]
     fn a_mark_that_is_not_the_hooks_decides_nothing() {
         let (sh, _rx) = shared();
         assert_eq!(pump(&sh, [&[HOOK, MARK, RUN, ERROR], &[OTHER_MARK]]), [st("error", 3), st("error", 3)]);
+    }
+
+    #[test]
+    fn a_prompt_of_a_shell_inside_the_run_does_not_end_it() {
+        let (zsh, ssh) = (|sh: &Shared| front(sh, "zsh", true), |sh: &Shared| front(sh, "ssh", false));
+        let (sh, _rx) = shared();
+        assert_eq!(pump_with(&sh, [&[HOOK, MARK], &[RUN]], zsh), [st("idle", 1), st("working", 2)]);
+        // The last look still saw zsh: the mark has to look again.
+        assert_eq!(pump_with(&sh, [&[OTHER_MARK]], ssh), [st("working", 2)]);
+        assert_eq!(pump_with(&sh, [&[MARK]], zsh), [st("done", 3)]);
+        ssh(&sh);
+        assert_eq!(sh.st(), st("done", 3), "that run is over");
+        // The hook sends such a mark too, when the new line has text in it already.
+        let (sh, _rx) = shared();
+        assert_eq!(pump_with(&sh, [&[HOOK, MARK], &[RUN], &[OTHER_MARK]], zsh)[2], st("done", 2));
+    }
+
+    #[test]
+    fn nobody_sees_a_read_half_dealt_with() {
+        let (sh, _rx) = shared();
+        let seen = std::cell::RefCell::new(Vec::new());
+        // Called at each mark: what one who asks just then is told, unless it has to wait.
+        let ask = |sh: &Shared| {
+            if let Ok(ps) = sh.ps.try_lock() {
+                seen.borrow_mut().push(sh.st_with(&ps, &sh.shell.lock().unwrap()));
+            }
+        };
+        let got = pump_with(&sh, [&[HOOK, MARK, RUN, DONE, MARK], &[MARK, RUN, CLEAR]], ask);
+        assert_eq!(got, [st("done", 4), st("working", 7)]);
+        assert_eq!(seen.take(), []);
     }
 
     #[test]
@@ -182,14 +225,11 @@ mod tests {
     fn bash_without_runs_is_working_while_another_program_is_in_front() {
         let (sh, _rx) = shared();
         assert_eq!(pump(&sh, [&["\x1b]7502;state;norun=MQ==\x07", MARK]]), [st("idle", 1)], "not looked up yet");
-        let front = |prog: &str, shell: bool| {
-            *sh.fg.lock().unwrap() = Fg { prog: Some(prog.into()), shell, probed: true, ..Default::default() };
-        };
-        front("bash", true);
+        front(&sh, "bash", true);
         assert_eq!(sh.st(), st("idle", 1));
-        front("sleep", false);
+        front(&sh, "sleep", false);
         assert_eq!(sh.st(), st("working", 1));
-        front("bash", true);
+        front(&sh, "bash", true);
         assert_eq!(pump(&sh, [&[MARK]]), [st("done", 2)]);
     }
 }

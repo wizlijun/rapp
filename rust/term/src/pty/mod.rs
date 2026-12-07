@@ -173,15 +173,16 @@ impl Shared {
         line.empty && !line.prefill && holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// [`Shared::set_ps_and_last`] for a status the program just reported.
+    /// [`Shared::put_ps`] for a test that has not `ps` locked, as for a status the program just reported.
+    #[cfg(test)]
     pub fn set_ps(&self, new: Option<ps::Ps>) {
-        self.set_ps_and_last(new, false);
+        self.put_ps(&mut self.ps.lock().unwrap_or_else(|e| e.into_inner()), new, false);
     }
 
-    /// Replaces the program's status, and whether the shell spoke after it; when its `seq` moved, notes the
-    /// millisecond the new question began.
-    pub fn set_ps_and_last(&self, new: Option<ps::Ps>, shell_last: bool) {
-        let mut ps = self.ps.lock().unwrap_or_else(|e| e.into_inner());
+    /// Replaces the program's status (`ps` is what `self.ps` holds; none when it has none, or can no longer be
+    /// followed), and whether the shell spoke after it; when its `seq` moved, notes the millisecond the new question
+    /// began.
+    pub fn put_ps(&self, ps: &mut Option<ps::Ps>, new: Option<ps::Ps>, shell_last: bool) {
         self.shell_last.store(shell_last, Ordering::Relaxed);
         match (&new, ps.as_ref()) {
             (Some(n), _) => self.ps_seq.store(n.seq, Ordering::Relaxed),
@@ -212,7 +213,7 @@ impl Shared {
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
-        // Under both locks, so that `ps`, `prompt` and `st` are of one moment.
+        // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
         #[cfg(unix)]
         let (prompt, st) = {
             let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
