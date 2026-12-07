@@ -18,7 +18,7 @@ pub struct Grant {
     pub how: How,
     /// Who handed it over (a program or device name).
     pub by: String,
-    /// Unix seconds.
+    /// Unix milliseconds.
     pub at: u64,
     pub seen: Option<String>,
     /// A person tapped it (only matters for `Screen`).
@@ -30,12 +30,18 @@ pub struct Grant {
 pub struct Grants(Mutex<HashMap<String, Vec<Grant>>>);
 
 impl Grants {
-    /// False when `g.path` is already in `term`'s list (the entry there is kept as it is).
+    /// False when `g.path` is already in `term`'s list and the entry there is kept as it is.
+    /// The one exception: a listed `Screen` item that a program now hands over (`Said` or `Put`) is
+    /// upgraded in place (how, by, at; `seen` kept) and gives true.
     /// A full list first drops the oldest untapped `Screen` item, else the oldest item.
     pub fn add(&self, term: &str, g: Grant) -> bool {
         let mut m = self.0.lock().unwrap();
         let v = m.entry(term.to_string()).or_default();
-        if v.iter().any(|x| x.path == g.path) { return false; }
+        if let Some(x) = v.iter_mut().find(|x| x.path == g.path) {
+            if x.how != How::Screen || g.how == How::Screen { return false; }
+            (x.how, x.by, x.at) = (g.how, g.by, g.at);
+            return true;
+        }
         if v.len() >= MAX_GRANTS {
             let i = v.iter().position(|x| x.how == How::Screen && !x.ok).unwrap_or(0);
             v.remove(i);
@@ -90,6 +96,20 @@ mod tests {
         // Without an untapped Screen item the oldest goes.
         assert!(s.add("t", g("/newer", How::Said, 1001)));
         assert!(!s.list("t").iter().any(|x| x.path == Path::new("/s0")));
+    }
+
+    #[test]
+    fn said_or_put_upgrades_a_listed_screen_item_in_place() {
+        let s = Grants::default();
+        s.add("t", Grant { seen: Some("s".into()), ..g("/a", How::Screen, 1) });
+        assert!(s.add("t", Grant { by: "u".into(), ..g("/a", How::Put, 5) }));
+        let l = s.list("t");
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].how, l[0].by.as_str(), l[0].at, l[0].seen.as_deref()), (How::Put, "u", 5, Some("s")));
+        // Anything else keeps the entry.
+        assert!(!s.add("t", g("/a", How::Screen, 9)));
+        assert!(!s.add("t", g("/a", How::Said, 9)));
+        assert_eq!(s.list("t")[0].at, 5);
     }
 
     #[test]

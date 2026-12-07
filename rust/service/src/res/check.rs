@@ -43,15 +43,29 @@ fn lexical(p: &Path) -> PathBuf {
     o
 }
 
+/// `p` (already lexical) with its nearest existing ancestor canonicalized: where a deleted file's links led.
+fn nearest(p: &Path) -> PathBuf {
+    for anc in p.ancestors() {
+        if let Ok(c) = std::fs::canonicalize(anc) { return c.join(p.strip_prefix(anc).unwrap_or(Path::new(""))); }
+    }
+    p.to_path_buf()
+}
+
 /// The canonical path to open, or why not. Checks in the order of spec §4.4, rows 2 to 6.
 pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
     if !a.alive { return Err(Refuse::NoSession); }
     let canon = match std::fs::canonicalize(a.path) {
         Ok(c) => c,
-        // Gone: it can only be told from "never handed over" by the list.
+        // Gone: it can only be told from "never handed over" by the list. Never more than `Gone` comes out of here.
         Err(_) => {
             let l = lexical(a.path);
-            return Err(if a.grants.iter().any(|g| g.path == l) { Refuse::Gone } else { Refuse::NotHandedOver });
+            let near = nearest(&l);
+            let hit = [&l, &near].into_iter().find(|p| a.grants.iter().any(|g| &g.path == *p));
+            return Err(match hit {
+                Some(p) if denied(p, a.home, a.data) => Refuse::Denied,
+                Some(_) => Refuse::Gone,
+                None => Refuse::NotHandedOver,
+            });
         }
     };
     let g = a.grants.iter().find(|g| g.path == canon).ok_or(Refuse::NotHandedOver)?;
@@ -80,8 +94,16 @@ fn under(a: &Path, b: &Path) -> bool {
 /// Whether `canon` is under one of the five places of the deny list.
 /// Each place is compared as written, under its canonicalized parent, and fully canonicalized,
 /// so links in home, the data dir or the place itself cannot hide it.
+/// On unix a place that exists is also matched by identity (device, inode) against `canon` and each of its
+/// ancestors, which catches aliases that differ only in text (macOS `/System/Volumes/Data/…`).
 pub fn denied(canon: &Path, home: &Path, data: &Path) -> bool {
     let places = [data.join("local"), home.join(".ssh"), home.join(".gnupg"), home.join(".aws"), home.join(".rapp")];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ids: Vec<(u64, u64)> = places.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| (m.dev(), m.ino())).collect();
+        if canon.ancestors().filter_map(|x| std::fs::metadata(x).ok()).any(|m| ids.contains(&(m.dev(), m.ino()))) { return true; }
+    }
     places.iter().any(|p| {
         let mut forms = vec![p.clone()];
         if let (Some(par), Some(name)) = (p.parent().and_then(|x| std::fs::canonicalize(x).ok()), p.file_name()) { forms.push(par.join(name)); }
@@ -154,6 +176,37 @@ mod tests {
         let a = e.root.join("d/none.md");
         assert_eq!(run(&e, true, &[grant(a.clone(), How::Said, false)], &e.root.join("d/x/../none.md"), false), Err(Refuse::Gone));
         assert_eq!(run(&e, true, &[], &a, false), Err(Refuse::NotHandedOver));
+    }
+
+    #[test]
+    fn deleted_file_in_a_denied_place_is_denied_not_gone() {
+        let e = env();
+        let p = e.home.join(".ssh/gone");
+        assert_eq!(run(&e, true, &[grant(p.clone(), How::Said, false)], &p, false), Err(Refuse::Denied));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleted_file_asked_through_a_linked_parent_is_gone() {
+        let e = env();
+        let lnk = e.root.join("lnk");
+        std::os::unix::fs::symlink(e.root.join("d"), &lnk).unwrap();
+        let listed = e.root.join("d/gone.md");
+        assert_eq!(run(&e, true, &[grant(listed, How::Said, false)], &lnk.join("gone.md"), false), Err(Refuse::Gone));
+        assert_eq!(run(&e, true, &[], &lnk.join("gone.md"), false), Err(Refuse::NotHandedOver));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn denied_through_the_firmlink_alias() {
+        let e = env();
+        let id = e.home.join(".ssh/id");
+        fs::write(&id, "k").unwrap();
+        let alias = PathBuf::from("/System/Volumes/Data").join(id.strip_prefix("/").unwrap());
+        assert!(alias.exists(), "the alias must exist or this test proves nothing");
+        let canon = fs::canonicalize(&alias).unwrap();
+        assert!(denied(&canon, &e.home, &e.data));
+        assert_eq!(run(&e, true, &[grant(canon, How::Said, false)], &alias, false), Err(Refuse::Denied));
     }
 
     #[cfg(unix)]
