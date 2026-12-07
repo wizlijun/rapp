@@ -1,8 +1,15 @@
-//! Each session's list of files handed over. Kept in memory only; a session's list goes when the session ends.
+//! Each session's list of files handed over. A session's list goes when the session ends, and not before: the service is
+//! restarted by every update while the sessions live on, so the lists are in a file too (`Grants::load`, `Grants::save`).
 
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+
+/// In the service's `local/`, which is a denied place itself.
+const FILE: &str = "res-lists.json";
 
 /// Most items one session's list holds.
 pub const MAX_GRANTS: usize = 500;
@@ -10,7 +17,8 @@ pub const MAX_GRANTS: usize = 500;
 const MISSING_MS: u64 = 60_000;
 
 /// How a file got on the list. Wire: `"said" | "put" | "screen"`.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum How { Said, Put, Screen }
 
 impl How {
@@ -23,7 +31,7 @@ impl How {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Grant {
     /// Resolved (links followed) when it was added.
     pub path: PathBuf,
@@ -45,21 +53,93 @@ struct List {
     missed: Option<u64>,
 }
 
-/// Session id → its list.
 #[derive(Default)]
-pub struct Grants(Mutex<HashMap<String, List>>);
+struct Lists {
+    /// By session id.
+    of: HashMap<String, List>,
+    /// One more with every change that belongs in the file.
+    turn: u64,
+}
+
+/// Every session's list. In the file are those of ids never given to another session (`random`): any other id can mean
+/// another session after a restart.
+#[derive(Default)]
+pub struct Grants {
+    lists: Mutex<Lists>,
+    /// None: they are in memory only.
+    file: Option<PathBuf>,
+    /// Held while the file is written, from before the lists are read for it.
+    writing: Mutex<()>,
+    /// The `turn` that is in the file.
+    saved: AtomicU64,
+}
+
+/// What is in the file.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    lists: BTreeMap<String, Vec<Grant>>,
+}
 
 impl Grants {
+    /// The lists kept in `home`. A missing file is no lists. So is one that cannot be read; the second value then says why,
+    /// without anything that is in it. The next `save` replaces it.
+    pub fn load(home: &Path) -> (Grants, Option<String>) {
+        let file = home.join(FILE);
+        let (kept, why) = match std::fs::read(&file) {
+            Ok(b) => match serde_json::from_slice::<Kept>(&b) {
+                Ok(k) => (k.lists, None),
+                // Its own text can quote the file.
+                Err(e) => (BTreeMap::new(), Some(format!("{:?} error in line {}", e.classify(), e.line()))),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => (BTreeMap::new(), None),
+            Err(e) => (BTreeMap::new(), Some(e.kind().to_string())),
+        };
+        let list = |(id, mut items): (String, Vec<Grant>)| {
+            items.drain(..items.len().saturating_sub(MAX_GRANTS));
+            (id, List { items, missed: None })
+        };
+        let of = kept.into_iter().filter(|(id, _)| random(id)).map(list).collect();
+        (Grants { lists: Mutex::new(Lists { of, turn: 0 }), file: Some(file), ..Default::default() }, why)
+    }
+
+    /// Whether the file is behind the lists.
+    pub fn unsaved(&self) -> bool {
+        self.file.is_some() && self.lists.lock().unwrap().turn != self.saved.load(Ordering::SeqCst)
+    }
+
+    /// Writes the file when it is behind. Whoever waited for another's write finds its own change written with it, or writes
+    /// what is newest then; never an older state over a newer one. `Err` is the kind of the failure, without a path: the
+    /// next `save` tries again. Blocks.
+    pub fn save(&self) -> Result<(), String> {
+        let Some(file) = &self.file else { return Ok(()) };
+        let _one = self.writing.lock().unwrap();
+        let (turn, lists) = {
+            let l = self.lists.lock().unwrap();
+            if l.turn == self.saved.load(Ordering::SeqCst) { return Ok(()); }
+            // JSON has no path that is not text, and neither has an address.
+            let items = |l: &List| l.items.iter().filter(|g| g.path.to_str().is_some()).cloned().collect();
+            (l.turn, l.of.iter().filter(|(id, _)| random(id)).map(|(id, l)| (id.clone(), items(l))).collect())
+        };
+        let text = serde_json::to_vec(&Kept { lists }).map_err(|_| "not written".to_string())?;
+        rapp_net::config::write_private(file, &text)
+            .map_err(|e| e.chain().find_map(|c| c.downcast_ref::<std::io::Error>()).map_or("not written".into(), |e| e.kind().to_string()))?;
+        self.saved.store(turn, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// False when `g.path` is already in `term`'s list and the entry there is kept as it is.
     /// The one exception: a listed `Screen` item that a program now hands over (`Said` or `Put`) is
     /// upgraded (how, by, at; `seen` kept) and gives true.
     /// A full list first drops the oldest untapped `Screen` item, else the one handed over longest ago; handing a
     /// listed file over again counts, so nothing that one `res_add` reports is dropped by the rest of it.
     pub fn add(&self, term: &str, g: Grant) -> bool {
-        let mut m = self.0.lock().unwrap();
-        let v = &mut m.entry(term.to_string()).or_default().items;
-        if let Some(i) = v.iter().position(|x| x.path == g.path) {
-            if g.how == How::Screen { return false; }
+        let Lists { of, turn } = &mut *self.lists.lock().unwrap();
+        let v = &mut of.entry(term.to_string()).or_default().items;
+        let listed = v.iter().position(|x| x.path == g.path);
+        if listed.is_some() && g.how == How::Screen { return false; }
+        // Also when only its place changes: that says which goes next.
+        *turn += u64::from(random(term));
+        if let Some(i) = listed {
             let mut x = v.remove(i);
             let upgrade = x.how == How::Screen;
             if upgrade { (x.how, x.by, x.at) = (g.how, g.by, g.at); }
@@ -76,29 +156,38 @@ impl Grants {
 
     /// In the order they would go.
     pub fn list(&self, term: &str) -> Vec<Grant> {
-        self.0.lock().unwrap().get(term).map(|l| l.items.clone()).unwrap_or_default()
+        self.lists.lock().unwrap().of.get(term).map(|l| l.items.clone()).unwrap_or_default()
     }
 
     /// A person tapped this item.
     pub fn mark_ok(&self, term: &str, path: &Path) {
-        if let Some(g) = self.0.lock().unwrap().get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path)) { g.ok = true; }
+        let Lists { of, turn } = &mut *self.lists.lock().unwrap();
+        if let Some(g) = of.get_mut(term).and_then(|l| l.items.iter_mut().find(|x| x.path == path && !x.ok)) {
+            g.ok = true;
+            *turn += u64::from(random(term));
+        }
     }
 
     /// Takes in one answer about which sessions run (`live`), the only thing that drops lists. A session too busy to
     /// report is left out of an answer, so the list of one with a random key goes only once every answer for `MISSING_MS`
     /// left it out; any other id can be used again by another session, so its list goes at once. `now`: ms on a clock that never goes back.
     pub fn keep_only(&self, live: &[String], now: u64) {
-        self.0.lock().unwrap().retain(|id, l| {
+        let Lists { of, turn } = &mut *self.lists.lock().unwrap();
+        of.retain(|id, l| {
             if live.contains(id) {
                 l.missed = None;
                 return true;
             }
-            random(id) && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS
+            let random = random(id);
+            let stays = random && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS;
+            *turn += u64::from(random && !stays);
+            stays
         });
     }
 }
 
-/// Whether `id` is a pty's with a random key (16 lowercase hex), never given twice. An old holder's has the session's name there.
+/// Whether `id` is a pty's with a random key (16 lowercase hex), never given to another session (one restored after a
+/// reboot has its own again). An old holder's has the session's name there.
 fn random(id: &str) -> bool {
     id.strip_prefix("term:pty:").is_some_and(|k| k.len() == 16 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
@@ -179,6 +268,115 @@ mod tests {
         let l = s.list("t");
         let has = |p: &str| l.iter().any(|x| x.path == Path::new(p));
         assert!(l.len() == MAX_GRANTS && has("/s1") && has("/screen") && has("/new") && !has("/s2"));
+    }
+
+    const A: &str = "term:pty:00000000000000aa";
+    const B: &str = "term:pty:00000000000000bb";
+
+    #[test]
+    fn the_lists_of_random_ids_are_read_again() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, why) = Grants::load(t.path());
+        assert!(why.is_none() && !s.unsaved());
+        // Nothing for the file: no file.
+        for id in ["term:tmux:work", "term:pty:work"] { s.add(id, g("/no", How::Said, 1)); }
+        assert!(!s.unsaved());
+        s.save().unwrap();
+        assert!(!t.path().join(FILE).exists());
+        s.add(A, g("/2", How::Said, 2));
+        s.add(A, Grant { seen: Some("./1".into()), ..g("/1", How::Screen, 1) });
+        s.add(B, g("/3", How::Put, 3));
+        s.mark_ok(A, Path::new("/1"));
+        assert!(s.unsaved() && !t.path().join(FILE).exists(), "written once, not by every change");
+        s.save().unwrap();
+        assert!(!s.unsaved());
+        let (r, why) = Grants::load(t.path());
+        assert!(why.is_none() && !r.unsaved());
+        assert_eq!((r.list(A), r.list(B)), (s.list(A), s.list(B)));
+        assert!(r.list(A)[1].ok && r.list("term:tmux:work").is_empty() && r.list("term:pty:work").is_empty());
+        let text = std::fs::read_to_string(t.path().join(FILE)).unwrap();
+        assert!(!text.contains("/no") && !text.contains("work"), "{text}");
+        // A tap and a new place in the line are changes; a second tap is none.
+        s.mark_ok(A, Path::new("/1"));
+        assert!(!s.unsaved());
+        s.add(A, g("/2", How::Said, 9));
+        assert!(s.unsaved());
+        s.save().unwrap();
+        assert_eq!(Grants::load(t.path()).0.list(A).last().unwrap().path, Path::new("/2"));
+    }
+
+    #[test]
+    fn the_list_of_an_ended_session_leaves_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, _) = Grants::load(t.path());
+        for id in [A, B] { s.add(id, g("/x", How::Said, 1)); }
+        s.save().unwrap();
+        // It ended while the service was away: the minute begins with the first answer.
+        let (s, _) = Grants::load(t.path());
+        s.keep_only(&[B.to_string()], 5);
+        assert!(!s.unsaved() && s.list(A).len() == 1);
+        s.keep_only(&[B.to_string()], 5 + MISSING_MS);
+        assert!(s.unsaved());
+        s.save().unwrap();
+        let (s, _) = Grants::load(t.path());
+        assert_eq!((s.list(A).len(), s.list(B).len()), (0, 1));
+    }
+
+    #[test]
+    fn a_file_that_is_no_list_is_none() {
+        let t = tempfile::tempdir().unwrap();
+        let bad = format!(r#"{{"lists":{{"{A}":[{{"path":"/secret","how":"/secret","by":"t","at":1,"seen":null,"ok":false}}]}}}}"#);
+        for text in ["", "{", "[]", "{}", r#"{"lists":["/secret"]}"#, &bad] {
+            std::fs::write(t.path().join(FILE), text).unwrap();
+            let (s, why) = Grants::load(t.path());
+            assert!(s.list(A).is_empty() && why.as_ref().is_some_and(|w| !w.contains("secret")), "{text}: {why:?}");
+            s.add(A, g("/x", How::Said, 1));
+            s.save().unwrap();
+            assert_eq!(Grants::load(t.path()).0.list(A).len(), 1);
+        }
+        // More than a list holds: the newest. An id that can mean another session: nothing.
+        let many: Vec<Grant> = (0..MAX_GRANTS + 3).map(|i| g(&format!("/{i}"), How::Said, 1)).collect();
+        let lists = BTreeMap::from([(A.to_string(), many.clone()), ("term:tmux:a".to_string(), many)]);
+        std::fs::write(t.path().join(FILE), serde_json::to_vec(&Kept { lists }).unwrap()).unwrap();
+        let (s, why) = Grants::load(t.path());
+        assert!(why.is_none() && s.list(A).len() == MAX_GRANTS && s.list(A)[0].path == Path::new("/3") && s.list("term:tmux:a").is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_is_told_without_the_path_and_tried_again() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("secret");
+        std::fs::write(&home, "a file").unwrap();
+        // Not `load`: reading below a file fails too.
+        let s = Grants { file: Some(home.join(FILE)), ..Default::default() };
+        s.add(A, g("/x", How::Said, 1));
+        let why = s.save().unwrap_err();
+        assert!(!why.contains("secret") && s.unsaved(), "{why}");
+        std::fs::remove_file(&home).unwrap();
+        s.save().unwrap();
+        assert_eq!(Grants::load(&home).0.list(A).len(), 1);
+    }
+
+    #[test]
+    fn changes_at_once_are_all_in_the_file() {
+        let t = tempfile::tempdir().unwrap();
+        let (s, _) = Grants::load(t.path());
+        std::thread::scope(|on| {
+            for n in 0..8 {
+                let (s, t) = (&s, &t);
+                on.spawn(move || {
+                    for i in 0..10 {
+                        s.add(if n % 2 == 0 { A } else { B }, g(&format!("/{n}/{i}"), How::Said, 1));
+                        s.save().unwrap();
+                        let path = format!("\"/{n}/{i}\"");
+                        assert!(std::fs::read_to_string(t.path().join(FILE)).unwrap().contains(&path), "there once it is saved, and from then on");
+                    }
+                });
+            }
+        });
+        let (r, _) = Grants::load(t.path());
+        assert!(!s.unsaved() && r.list(A) == s.list(A) && r.list(B) == s.list(B));
+        assert_eq!((r.list(A).len(), r.list(B).len()), (40, 40));
     }
 
     #[test]

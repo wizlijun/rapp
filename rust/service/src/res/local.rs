@@ -5,6 +5,7 @@ use super::check::{denied, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
 use rapp_net::line::{err, ok};
+use rapp_net::log::Lvl;
 use serde_json::{json, Value};
 use std::fs::{File, Metadata};
 use std::future::Future;
@@ -77,7 +78,24 @@ async fn running(state: &Arc<State>) -> Result<Vec<String>, Value> {
     let Some(rows) = r["terms"].as_array() else { return Err(err("bad reply from the terminal worker")) };
     let live: Vec<String> = rows.iter().filter(|t| t["dead"] != true).filter_map(|t| t["id"].as_str().map(String::from)).collect();
     state.res.keep_only(&live, START.elapsed().as_millis() as u64);
+    saved(state).await;
     Ok(live)
+}
+
+/// Writes the lists to their file if they changed. A failure is one warning without the path and never fails the
+/// request: the lists are right until the next restart. Blocks.
+fn save(state: &State) {
+    if let Err(why) = state.res.save() {
+        state.log.event(Lvl::Warn, "res_lists_failed", json!({"err": why}));
+    }
+}
+
+/// `save`, off the async threads.
+pub(super) async fn saved(state: &Arc<State>) {
+    if state.res.unsaved() {
+        let state = state.clone();
+        let _ = tokio::task::spawn_blocking(move || save(&state)).await;
+    }
 }
 
 /// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before
@@ -138,6 +156,7 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
                 "how": How::Said.as_str(), "ui": false, "result": result});
             super::log::note(&state, &data, &device, &line);
         }
+        save(&state);
         ok(json!({"added": added, "skipped": skipped}))
     };
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
@@ -193,6 +212,7 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
         let (file, m) = open_file(&path)?;
         if ui {
             state.res.mark_ok(&term, &path);
+            save(&state);
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
     };

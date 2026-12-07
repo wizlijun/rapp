@@ -3,7 +3,7 @@
 
 use super::fetch::{fill, MAX_MTIME};
 use super::grants::{Grant, How};
-use super::local::{alive, here, in_time, list, now_ms, open};
+use super::local::{alive, here, in_time, list, now_ms, open, saved};
 use super::{name, store, BROKEN, CHUNK, IDLE};
 use crate::activity::Activity;
 use crate::peer::log_request;
@@ -195,6 +195,7 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
                 path = p.to_string_lossy().into_owned();
                 let by = peer.id.clone().unwrap_or_default();
                 state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
+                saved(state).await;
                 let addr = here(state).map(|(_, device)| rapp_net::res_addr::format(&device, term, &path)).ok();
                 ok(json!({"path": path, "addr": addr}))
             }

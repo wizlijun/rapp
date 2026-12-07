@@ -156,7 +156,7 @@ pub struct State {
     pub prelogin_spawner: Option<crate::prelogin::SharedHostSpawner>,
     /// macOS system mode: the last [`crate::system_checks`] result, `None` until the first.
     pub system_checks: Mutex<Option<Value>>,
-    /// The files programs in each terminal session handed over.
+    /// The files programs in each terminal session handed over (`res-lists.json`).
     pub res: crate::res::Grants,
 }
 

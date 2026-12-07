@@ -84,6 +84,18 @@ impl Rig {
         .unwrap()
     }
 
+    /// Stops the service, does `between`, and starts it again on the same data, as an update does. The sessions live on.
+    async fn restart(&mut self, between: impl FnOnce(&Rig)) {
+        self.svc.stop();
+        between(self);
+        self.svc = Rig::serve(&self.root, self._dirs[1].path()).await;
+    }
+
+    /// The file its lists are kept in, as text; empty when there is none.
+    fn kept(&self) -> String {
+        std::fs::read_to_string(self.home.join("res-lists.json")).unwrap_or_default()
+    }
+
     async fn ipc(&self, cmd: Value) -> Value {
         ipc_once(&self.svc, &self.home, cmd).await
     }
@@ -287,6 +299,65 @@ async fn without_a_data_root_it_is_not_supported() {
     for cmd in [json!({"cmd":"res_put","to":"123456789/term:pty:a","file":"/x"}), json!({"cmd":"res_get","addr":"rapp://123456789/term:pty:a/x"})] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd).await, json!({"ok":false,"error":"no data here"}));
     }
+}
+
+// ---- the lists and a restart ----
+
+#[tokio::test]
+async fn a_list_outlives_the_service() {
+    let key = Key::new_local();
+    let mut a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (_win, t) = a.term("res", &[]).await;
+    let (f, addr) = a.hand(&t, "报告.md", b"hello").await;
+    let before = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    assert_eq!(mode(&a.home.join("res-lists.json")), 0o600);
+    a.restart(|_| ()).await;
+    assert_eq!(a.ipc(json!({"cmd":"res_ls","term":t})).await, before);
+    c.lists(&a.id, &[a_addr(&a.svc).to_string()]);
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    assert_eq!(std::fs::read(c.copy(&a.id, &f)).unwrap(), b"hello");
+    a.log_has_no("报告");
+}
+
+/// A session of the fake `rapp-term` with a random key.
+const RANDOM: &str = "term:pty:00000000000000aa";
+
+#[tokio::test]
+async fn only_the_list_of_an_id_never_given_twice_is_kept() {
+    let (mut a, c) = pair().await;
+    std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["00000000000000aa"]}"#).unwrap();
+    a.hand(WORK, "named.md", b"x").await;
+    assert_eq!(a.kept(), "", "nothing to keep");
+    // Handed over by a program, and sent by another device.
+    let (f, _) = a.hand(RANDOM, "random.md", b"x").await;
+    let sent = c.put(&format!("mini/{RANDOM}"), Path::new(&c.file("sent.md", "x"))).await;
+    let want = [f.to_str().unwrap(), sent["path"].as_str().unwrap_or_else(|| panic!("{sent}"))];
+    a.hand(WORK, "named-2.md", b"x").await;
+    assert!(a.kept().contains("random.md") && !a.kept().contains("named") && !a.kept().contains(WORK), "{}", a.kept());
+    a.restart(|_| ()).await;
+    assert_eq!(a.listed(RANDOM).await, want);
+    assert!(a.listed(WORK).await.is_empty());
+}
+
+#[tokio::test]
+async fn what_the_file_of_the_lists_says_is_checked_like_the_rest() {
+    let (mut a, _c) = pair().await;
+    std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["00000000000000aa"]}"#).unwrap();
+    let (f, _) = a.hand(RANDOM, "a.md", b"x").await;
+    let secret = std::fs::canonicalize(&a.home).unwrap().join("secret");
+    std::fs::write(&secret, "k").unwrap();
+    a.restart(|a| std::fs::write(a.home.join("res-lists.json"), a.kept().replace(f.to_str().unwrap(), secret.to_str().unwrap())).unwrap()).await;
+    assert_eq!(a.listed(RANDOM).await, [secret.to_str().unwrap()]);
+    assert_eq!(a.get(&res_addr::format(&a.id, RANDOM, secret.to_str().unwrap())).await, err("denied"));
+    // One that cannot be read is no list, and says nothing of what is in it.
+    a.restart(|a| std::fs::write(a.home.join("res-lists.json"), r#"{"lists":{"term:pty:00000000000000aa":"/secret"}}"#).unwrap()).await;
+    assert!(a.listed(RANDOM).await.is_empty());
+    assert_eq!(wait_log(&a.home, "res_lists_unreadable", |_| true).await["lvl"], "warn");
+    a.log_has_no("secret");
+    a.hand(RANDOM, "b.md", b"x").await;
+    assert!(a.kept().contains("b.md"), "{}", a.kept());
 }
 
 // ---- another device ----
