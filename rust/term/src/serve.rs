@@ -525,7 +525,8 @@ impl Worker {
     }
 
     /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder gave no
-    /// status, so that one more may be. An old holder's `prompt` is null.
+    /// status, so that one more may be. An old holder's `prompt` is null. `input` (the second it was last
+    /// typed in, a `reply` counted too) is left out when there was none.
     async fn named(&self, name: &str) -> Value {
         let (statuses, busy) = self.sure_statuses().await;
         let terms: Vec<Value> = statuses
@@ -535,6 +536,9 @@ impl Worker {
                 let mut v = json!({ "id": pty_id(s), "name": s.name, "fg": s.fg, "shell": s.shell, "prompt": s.prompt() });
                 if let Some(ps) = &s.ps {
                     v["ps"] = json!(ps);
+                }
+                if s.input != 0 {
+                    v["input"] = json!(s.input);
                 }
                 v
             })

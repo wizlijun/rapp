@@ -105,6 +105,31 @@ async fn reply_refuses_after_typing() {
     assert_eq!(reply(d.path(), w.pid(), json!({"seq": seq, "keys":["Enter"]})).await, Err(Probe::Refused("typed".into())));
 }
 
+/// What the window itself sends (here: it came to the front, and a click) is not typing.
+#[tokio::test]
+async fn a_windows_own_reports_are_not_typing() {
+    for (then, want) in [("", Ok(())), ("n", Err(Probe::Refused("typed".into())))] {
+        let d = short_dir();
+        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+        let seq = wait_ps(d.path(), "blocked").await;
+        for (report, echo) in [("\x1b[I", "^[[I"), ("\x1b[<0;12;3M\x1b[<0;12;3m", "3m")] {
+            w.type_in(report.as_bytes());
+            // It reaches the program all the same.
+            w.wait_output(echo);
+        }
+        assert_eq!(wait_status(d.path(), "t").await.input, 0);
+        if !then.is_empty() {
+            w.type_in(then.as_bytes());
+            let end = Instant::now() + WAIT;
+            while wait_status(d.path(), "t").await.input == 0 {
+                assert!(Instant::now() < end);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert_eq!(reply(d.path(), w.pid(), json!({"seq": seq, "keys":["y","Enter"]})).await, want);
+    }
+}
+
 fn now_ns() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
 }

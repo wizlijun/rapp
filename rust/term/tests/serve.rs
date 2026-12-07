@@ -1438,7 +1438,7 @@ async fn named_finds_only_the_exact_name() {
     let w = Worker::start(None).await;
     let none = json!({"ok": true, "busy": false, "terms": []});
     assert_eq!(w.ask(json!({"op": "named", "name": "x"})).await, std::slice::from_ref(&none));
-    let _x = Window::start(&w.pty_dir(), &["--name", "x", "--", "/bin/cat"]);
+    let mut x = Window::start(&w.pty_dir(), &["--name", "x", "--", "/bin/cat"]);
     let id = id_of(&w.pty_dir(), "x").await;
     let _x2 = Window::start(&w.pty_dir(), &["--name", "x", "--", "/bin/cat"]);
     pty::wait_status(&w.pty_dir(), "x-2").await;
@@ -1446,6 +1446,20 @@ async fn named_finds_only_the_exact_name() {
     let t = v[0]["terms"].as_array().unwrap();
     assert_eq!((t.len(), &t[0]["id"], &t[0]["name"], &t[0]["prompt"]), (1, &json!(id), &json!("x"), &json!(false)), "{v:?}");
     assert_eq!(v[0]["busy"], false);
+    // When it was last typed in; not there before.
+    assert!(t[0].get("input").is_none(), "{v:?}");
+    let before = now_secs();
+    x.type_in(b"a");
+    let end = Instant::now() + WAIT;
+    let input = loop {
+        let v = w.ask(json!({"op": "named", "name": "x"})).await;
+        if let Some(n) = v[0]["terms"][0].get("input") {
+            break n.as_u64().unwrap();
+        }
+        assert!(Instant::now() < end, "{v:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!((before..=now_secs()).contains(&input), "{input}");
     assert_eq!(w.ask(json!({"op": "named", "name": "X"})).await, [none]);
     w.stop().await;
 }

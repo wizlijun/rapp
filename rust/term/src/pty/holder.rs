@@ -1042,7 +1042,8 @@ fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Em
     }
 }
 
-/// The window's keyboard, into the same queue viewers type into.
+/// The window's keyboard, into the same queue viewers type into. What the window sends by itself goes along, but is
+/// not noted as typing.
 fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
     let mut stdin = std::io::stdin();
     let mut b = [0u8; 4096];
@@ -1054,7 +1055,9 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }
-                shared.note_input();
+                if !super::reports::only_reports(&b[..n]) {
+                    shared.note_input();
+                }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return,

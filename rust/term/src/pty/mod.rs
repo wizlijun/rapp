@@ -12,6 +12,7 @@ pub mod local;
 pub mod saved;
 pub mod ps;
 pub mod reply;
+pub mod reports;
 pub mod resume;
 pub mod shell;
 pub mod sweep;
