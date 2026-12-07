@@ -506,6 +506,67 @@ mod tests {
         assert!(!gone(&Error::from_raw_os_error(libc::EACCES)));
     }
 
+    /// A scan takes a socket that refuses for a dead holder's and removes it: one must not be there before it listens.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_socket_listens_from_the_moment_it_is_there() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let path = socket_path(d.path(), 5).unwrap();
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let caller = std::thread::spawn(move || {
+            let (mut met, mut refused) = (0, 0);
+            while !stop.load(Ordering::Relaxed) {
+                match std::os::unix::net::UnixStream::connect(&path) {
+                    Ok(_) => met += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => refused += 1,
+                    Err(_) => {}
+                }
+            }
+            (met, refused)
+        });
+        // Each goes on listening for a while after its file is gone: a refusal is only ever from before it began.
+        let mut old = std::collections::VecDeque::new();
+        for _ in 0..3000 {
+            let (l, p) = listen(d.path(), 5).await.unwrap();
+            std::fs::remove_file(p).unwrap();
+            old.push_back(l);
+            if old.len() > 50 {
+                old.pop_front();
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        let (met, refused) = caller.join().unwrap();
+        assert!(met > 0, "never met");
+        assert_eq!(refused, 0, "met {met} times");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn listening_leaves_one_private_socket_and_nothing_else() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        // Left by holders killed before they listened, and by one that had the same pid.
+        for f in ["5.new", "77.new", "5.sock"] {
+            drop(std::os::unix::net::UnixListener::bind(d.path().join("pty").join(f)).unwrap());
+        }
+        let (l, p) = listen(d.path(), 5).await.unwrap();
+        assert_eq!(p, socket_path(d.path(), 5).unwrap());
+        let all: Vec<_> = std::fs::read_dir(d.path().join("pty")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(all, ["5.sock"]);
+        assert_eq!(mode(&p), 0o600);
+        let (c, a) = tokio::join!(tokio::net::UnixStream::connect(&p), l.accept());
+        assert!(c.is_ok() && a.is_ok());
+        // The longest path that fits still does on the way there.
+        let long = "x".repeat(103 - d.path().as_os_str().len() - "//pty/5.sock".len());
+        let deep = d.path().join(long);
+        ensure_dirs(&deep).unwrap();
+        let (_l, p) = listen(&deep, 5).await.unwrap();
+        assert_eq!(p.as_os_str().len(), 103);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn an_unreadable_socket_is_not_removed() {
