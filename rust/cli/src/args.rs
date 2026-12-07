@@ -29,6 +29,9 @@ rapp tokens pick [--json]                          推荐一个还有余量的�
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
+rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
+rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
+rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -59,6 +62,8 @@ pub enum Cmd {
     Statusline { agy: bool },
     /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
     Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
+    /// `rapp ctx init|here|ls`: a project's context entries.
+    Ctx { what: crate::ctx::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
 }
@@ -128,6 +133,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
+        "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
         "owner" => match rest {
             [] => Ok(Cmd::Owner { name: None }),
@@ -275,6 +281,11 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn ctx_commands() {
+        assert_eq!(p("ctx ls"), Ok(Cmd::Ctx { what: crate::ctx::What::Ls { project: None, all: false }, json: false }));
     }
 
     #[test]

@@ -10,7 +10,8 @@ mod emit;
 mod gui;
 mod ipc;
 mod components;
-// Not called outside tests until the ctx command lands.
+mod ctx;
+// Parsing is not called until the entries are read (later tasks).
 #[cfg_attr(not(test), allow(dead_code))]
 mod ctx_table;
 // Not called outside tests until the ctx command lands.
@@ -92,7 +93,7 @@ async fn main() {
         Ok(c) => c,
         Err(line) => {
             // An agent asking for JSON gets its usage error as JSON too.
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens")) && argv.iter().any(|a| a == "--json") {
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx")) && argv.iter().any(|a| a == "--json") {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);
@@ -187,6 +188,7 @@ async fn main() {
         Cmd::Pipe { to, port } => pipe(to, port).await,
         Cmd::Load { .. } | Cmd::LoadPick { .. } => load::run(cmd).await,
         Cmd::Components { what, device, json } => components::run(what, device, json).await,
+        Cmd::Ctx { what, json } => ctx::run(what, json).await,
         Cmd::Tokens { what, json } => tokens::run(what, json).await,
         Cmd::Statusline { agy } => statusline::run(agy),
         Cmd::Emit { .. } => emit::run(cmd).await,
