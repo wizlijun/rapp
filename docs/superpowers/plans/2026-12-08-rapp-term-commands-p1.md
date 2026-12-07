@@ -125,7 +125,7 @@
   - `grid.rs`：`a_page_drops_trailing_blank_lines`；`a_page_has_history_before_it`（`lines=2` 多出屏幕上方的 2 行，不够就有多少给多少）；`dim_text_from_the_cursor_on_is_cut`：喂 `❯ \x1b[2mTry "x"\x1b[22m` 并把光标放回第 3 列，`text` 那一行是 `❯`，`cut` 是 `Try "x"`；`dim_text_elsewhere_stays`（别的行、光标前面、光标后面的亮字）；`bright_black_counts_as_dim`；`wide_characters_are_not_doubled`
   - `tests/reply.rs`：真的 `rapp-term run` 收 `read` 前后，`viewers` 是 0、行列数不变
 - [ ] **Step 2: 跑，确认失败**
-- [ ] **Step 3: 实现。** `apply` 里拼字节的那段提成 `bytes(text, enter, keys, modes)`，两边共用；`apply` 的行为不变。`say` 的顺序：长度和键 → 锁 `ps`、`shell` → `seq` 和现在的不同回 `changed` → 不是答复而 `blocked` 回 `asking` → 是答复而打过字回 `typed` → 送。两样都成立时 `asking` 优先于 `changed`
+- [ ] **Step 3: 实现。** `apply` 里拼字节的那段提成 `bytes(text, enter, keys, modes)`，两边共用；`apply` 的行为不变。`say` 的顺序：长度和键 → 锁 `ps`、`shell` → 不是答复而 `blocked` 回 `asking` → `seq` 和现在的不同回 `changed` → 是答复而打过字回 `typed` → 送
 - [ ] **Step 4: 跑，确认通过**：`nice -n 19 ~/.cargo/bin/cargo test -p rapp-term`
 - [ ] **Step 5: Commit** `feat(term): 不打开画面也能读一屏；送话先核对状态，确认框要明说`
 
@@ -165,9 +165,9 @@
 | `{"op":"read","term","lines":N}` | `{"ok":true,"term":id, 其余同 Task 2 的 read}` |
 | `{"op":"end_own","here","caller"?,"term"}` | `{"ok":true,"term":id}` |
 
-代号（`pub mod code`，后面两个任务引用）：`not found`、`ambiguous`（另带 `ids`）、`busy`、`old window`、`asking`、`changed`、`typed`、`too long`、`unknown key`、`empty`、`no caller`、`not own`、`too many`、`invalid name`、`no such directory`、`no prompt`、`unsupported`。开窗口的其他错误原样传出。
+代号（`pub mod code`，后面两个任务引用）：`not found`、`ambiguous`（另带 `ids`）、`busy`、`old window`、`asking`、`changed`、`typed`、`too long`、`unknown key`、`empty`、`no caller`、`not own`、`too many`、`invalid name`、`no such directory`、`no prompt`、`invalid command`、`unsupported`。开窗口的其他错误原样传出。
 
-- `commands::quote_words(argv: &[String], fish: bool) -> Option<String>`：`[A-Za-z0-9_@%+:,./-]` 加不在词首的 `=` 组成的词不加引号（别名照样生效），其余用单引号；fish 里反斜杠写两个；空词写 `''`；除换行以外的控制字符返回 None（→ `empty` 以外的用法错误 `invalid command`，也是代号）
+- `commands::quote_words(argv: &[String], fish: bool) -> Option<String>`：`[A-Za-z0-9_@%+:,./-]` 加不在词首的 `=` 组成的词不加引号（别名照样生效），其余用单引号；fish 里反斜杠写两个；空词写 `''`；有换行以外的控制字符时返回 None，`open_cmd` 回 `invalid command`；拼好后超过 3000 字节回 `too long`。两样都在开窗口之前查
 
 - [ ] **Step 1: 写失败的测试**
   - 单元：`quoted_words_come_back`（对空格、`'`、`"`、`$x`、`\\`、`*`、`=ls`、`~`、中文、空串、换行，用 `/bin/sh -c 'printf "%s\0" "$@"'` 的办法跑一遍，收到的和写的相同）；`names_match_their_numbered_copies`（`w` 对上 `w`、`w-2`、`w-10`，对不上 `w-1`、`w-02`、`w-x`、`w2`）
@@ -175,7 +175,7 @@
     - `open_cmd_tells_the_new_terminals_own_id`：已有 `w` 时再开 `w`，两个编号不同，新的叫 `w-2`；`find w` 回 `ambiguous` 和 2 个 `ids`；用编号都找得到
     - `open_cmd_runs_its_command`：命令写一个文件，文件内容对；`launch/` 里的启动文件不含这条命令
     - `open_cmd_with_a_shells_name_starts_that_shell`
-    - `a_shell_that_never_prompts_is_ended_again`：回 `no prompt`，列表里没有多出终端（等待时间在测试里可缩短：`ServeOpts::new` 以外不加字段，用 `cfg(test)` 不可见时改用环境变量 `RAPP_TERM_PROMPT_WAIT_MS`，只在带 `--launch-with` 时读）
+    - `a_shell_that_never_prompts_is_ended_again`：回 `no prompt`，列表里没有多出终端（`ServeOpts` 加 `prompt_wait: Duration`，`ServeOpts::new` 里是 20 秒，测试里改短）
     - `the_ninth_child_is_refused`：同一个调用方 8 个都活着时回 `too many`；结束 1 个后又能开；别的调用方不受影响
     - `only_the_opener_ends_it`：别的调用方 `not own`，没有调用方 `no caller`，终端都还在；人开的终端谁也收不了；开它的调用方收得了
     - `a_reopened_opener_takes_over`：上级结束后，同名的新终端收得了；不同名的收不了
