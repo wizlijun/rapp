@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/add_device_form.dart';
+import 'package:rapp/ui/controls.dart';
 
 import '../fakes.dart';
 import 'helpers.dart';
@@ -100,4 +104,98 @@ void main() {
     expect(find.textContaining('UDP 24128'), findsNothing);
   });
 
+  group('a connect string', () {
+    const text = 'rapp-connect:aeaaabbccdd';
+    String? clip;
+
+    /// The hub's answers: the string names 书房; adding it gives [error] or the device, once [gate] opens.
+    void hub({String? readError, String? error, Completer<void>? gate}) {
+      t.onSend = (cmd) async {
+        final req = cmd['req'];
+        if (cmd['cmd'] == 'read_connect') {
+          t.emit(readError != null
+              ? {'event': 'error', 'req': req, 'error': readError}
+              : {'event': 'connect_read', 'req': req, 'id': '123456789', 'name': '书房'});
+        } else if (cmd['cmd'] == 'add_connect') {
+          await gate?.future;
+          t.emit(error != null
+              ? {'event': 'error', 'req': req, 'error': error}
+              : {'event': 'host_added', 'req': req, 'id': '123456789', 'name': '书房'});
+        }
+      };
+    }
+
+    Future<void> paste(WidgetTester tester, String? text) async {
+      clip = text;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' && clip != null ? <String, dynamic>{'text': clip} : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.tap(find.byKey(const Key('paste-connect')));
+      await tester.pumpAndSettle();
+    }
+
+    List<Object?> sent(String cmd) => [for (final m in t.sent) if (m['cmd'] == cmd) m['text']];
+
+    testWidgets('is pasted, named while it connects, and added', (tester) async {
+      final gate = Completer<void>();
+      hub(gate: gate);
+      await pump(tester);
+      await paste(tester, '给你：\nrapp-connect:aeaaa\nbbccdd\n');
+      expect(find.text('正在连接 书房…'), findsOneWidget);
+      expect(tester.widget<RappButton>(find.byKey(const Key('paste-connect'))).onPressed, isNull);
+      expect(tester.widget<RappButton>(find.byKey(const Key('add-button'))).onPressed, isNull);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(sent('add_connect'), [text]);
+      expect(added, ['123456789']);
+      expect(find.textContaining('正在连接'), findsNothing);
+    });
+
+    testWidgets('pasted into the ID field works the same and does not stay there', (tester) async {
+      hub();
+      await pump(tester);
+      await tester.enterText(find.byKey(const Key('add-id')), text);
+      await tester.pumpAndSettle();
+      expect(sent('add_connect'), [text]);
+      expect(added, ['123456789']);
+      expect(find.textContaining('rapp-connect'), findsNothing);
+    });
+
+    testWidgets('missing from the clipboard: said at once, the hub is not asked', (tester) async {
+      hub();
+      await pump(tester);
+      for (final clip in [null, '', '123456789@10.0.0.2', 'x' * 200000]) {
+        await paste(tester, clip);
+        expect(find.text('剪贴板里没有连接串'), findsOneWidget);
+      }
+      expect(sent('read_connect'), isEmpty);
+    });
+
+    for (final (raw, words) in [
+      ('connect string incomplete', '连接串不完整，请重新复制'),
+      ('connect string too new', '这个连接串要更新 rApp 才能用'),
+    ]) {
+      testWidgets('that cannot be read: $words', (tester) async {
+        hub(readError: raw);
+        await pump(tester);
+        await paste(tester, text);
+        expect(find.text(words), findsOneWidget);
+        expect(sent('add_connect'), isEmpty);
+      });
+    }
+
+    for (final (raw, words) in [
+      ('10.0.0.2:22030: bad password', '密码已经改过，请向对方要新的连接串'),
+      ('connect unreachable', '连不上 书房：要和它在同一个局域网，并且它的 rApp 在运行'),
+    ]) {
+      testWidgets('that does not get in: $words', (tester) async {
+        hub(error: raw);
+        await pump(tester);
+        await paste(tester, text);
+        expect(find.text(words), findsOneWidget);
+        expect(added, isEmpty);
+        expect(tester.widget<RappButton>(find.byKey(const Key('paste-connect'))).onPressed, isNotNull);
+      });
+    }
+  });
 }

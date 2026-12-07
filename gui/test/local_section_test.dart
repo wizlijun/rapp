@@ -85,6 +85,29 @@ void main() {
     expect(find.text('已复制密码'), findsOneWidget);
   });
 
+  Future<void> tapConnect(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('copy-connect')));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+  }
+
+  testWidgets('复制连接串 copies the string the service writes and says what it is worth', (tester) async {
+    svc = FakeService('tok')..replies['connect'] = {'ok': true, 'text': 'rapp-connect:abc'};
+    await pump(tester);
+    await tapConnect(tester);
+    expect(copied, ['rapp-connect:abc']);
+    expect(find.text('已复制连接串。它等同于密码，只发给本人'), findsOneWidget);
+    expect(find.textContaining('rapp-connect:'), findsNothing);
+  });
+
+  testWidgets('复制连接串 with an older service asks for its upgrade and copies nothing', (tester) async {
+    svc = FakeService('tok')..replies['connect'] = {'ok': false, 'error': 'unknown cmd'};
+    await pump(tester);
+    await tapConnect(tester);
+    expect(copied, isEmpty);
+    expect(find.text('先升级本机的 rApp 服务'), findsOneWidget);
+  });
+
   testWidgets('修改密码 says the connected devices are disconnected', (tester) async {
     svc = FakeService('tok');
     await pump(tester);
