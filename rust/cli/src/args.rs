@@ -27,7 +27,8 @@ rapp tokens tasks [设备] [--today|--week|--days N] [--json]   每个任务的�
 rapp tokens daily [设备] [--days N] [--json]      每天的汇总
 rapp tokens pick [--json]                          推荐一个还有余量的订阅和设备
 rapp statusline [--agy]                            Claude / agy 的状态栏中转（接入额度时自动写进它们的设置）
-rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json]   把一句话告诉中心服务
+rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
+                                     （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -56,8 +57,8 @@ pub enum Cmd {
     Tokens { what: crate::tokens::What, json: bool },
     /// `rapp statusline [--agy]`: the status-bar relay.
     Statusline { agy: bool },
-    /// `rapp emit <level> <text> [--key k] [--json]`: the program tells the center service.
-    Emit { level: String, text: String, key: Option<String>, json: bool },
+    /// `rapp emit <level> <text> [--key k] [--json] [--strict]`: the program tells the center service.
+    Emit { level: String, text: String, key: Option<String>, json: bool, strict: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
 }
@@ -139,11 +140,12 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
 }
 
 fn emit(args: &[String]) -> Result<Cmd, String> {
-    let (mut json, mut key, mut words) = (false, None, Vec::new());
+    let (mut json, mut strict, mut key, mut words) = (false, false, None, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
+            "--strict" => strict = true,
             "--key" => key = Some(it.next().ok_or("--key 后面要写键")?.clone()),
             flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
             _ => words.push(a.clone()),
@@ -155,7 +157,7 @@ fn emit(args: &[String]) -> Result<Cmd, String> {
     if let Some(extra) = w.next() {
         return Err(format!("多写了：{extra}"));
     }
-    Ok(Cmd::Emit { level, text, key, json })
+    Ok(Cmd::Emit { level, text, key, json, strict })
 }
 
 fn load(args: &[String]) -> Result<Cmd, String> {
@@ -316,9 +318,14 @@ mod tests {
         let a = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(
             a(&["emit", "ask", "要你看一下", "--key", "k1", "--json"]),
-            Ok(Cmd::Emit { level: "ask".into(), text: "要你看一下".into(), key: Some("k1".into()), json: true })
+            Ok(Cmd::Emit { level: "ask".into(), text: "要你看一下".into(), key: Some("k1".into()), json: true, strict: false })
         );
-        assert_eq!(a(&["emit", "info", "x"]), Ok(Cmd::Emit { level: "info".into(), text: "x".into(), key: None, json: false }));
+        assert_eq!(a(&["emit", "info", "x"]), Ok(Cmd::Emit { level: "info".into(), text: "x".into(), key: None, json: false, strict: false }));
+        assert_eq!(
+            a(&["emit", "info", "x", "--strict"]),
+            Ok(Cmd::Emit { level: "info".into(), text: "x".into(), key: None, json: false, strict: true })
+        );
+        assert!(USAGE.contains("[--strict]"));
         assert!(a(&["emit", "ask"]).is_err());
         assert!(a(&["emit"]).is_err());
         assert!(a(&["emit", "ask", "x", "y"]).is_err());
