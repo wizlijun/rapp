@@ -3157,3 +3157,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 官网和别的安装包里还带着主题的电影标志图，要不要也去掉由用户定
 - [ ] 中国大陆 App 备案；之后填备案号、安全评估、AIGC、销售地区
 - [ ] 审核联系人、连真电脑的录像、加密出口合规的回答
+
+## Linux 0.15.144 版本跟随对齐与发布（2026-12-08）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.144`（`2ddd7406` / `53f2b9ea`，合并覆盖 `0.15.140`–`0.15.144`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.144](https://github.com/wizlijun/rapp/releases/tag/v0.15.144) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、Windows x64 `.exe`/`.zip`、`latest.json` 共 11 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.140`–`0.15.144`（在 `scripts/linux/rapp` 新增 `connect` CLI 子命令分发，并在 `scripts/test-linux-launcher.py` / `scripts/test-linux-bundle.py` 补齐 `rapp connect`、`rapp emit --json` `why: queued`、`local/ipc.sock` Unix 套接字入口与 `host` 组件检查；对齐总览注意力折叠、全局内置语音开关、手机消息时间、连接串与顶栏 `全部` 全景拆分按钮）：通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-wire`、`rapp-cli`、`rapp-term`（lib + `reply` + `shell_hook`）、`rapp-service --lib`（353/353）、`rapp-testkit`（`connect` 9/9、`ipc_sock` 5/5）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 Flutter 全量 5,652 项测试（`+5652 ~7` 零失败一次通过）。
+- [x] `v0.15.144`（源码 `240de300`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试（含 `local/ipc.sock`、`rapp connect`、`rapp emit --json` 与 `host` 组件）全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.144` 全部 11 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015144-parity.md`。
