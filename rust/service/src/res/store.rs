@@ -35,6 +35,13 @@ fn whole_on_windows(s: &str) -> bool {
     !s.contains(['\\', ':']) && !s.ends_with(['.', ' '])
 }
 
+/// Where the file `name` (`safe_name`) that `device` sends here on `day` is written until it is complete: the part of this
+/// path (`look`, `open_part`, `settle_new`). Its size and time are in the name, so another version has another part.
+pub fn sent_path(data: &Path, device: &str, day: &str, name: &str, size: u64, mtime: u64) -> PathBuf {
+    let version = if mtime == 0 { format!("{name}.{size}") } else { format!("{name}.{size}.{mtime}") };
+    data.join("files").join("from").join(device).join(day).join(version)
+}
+
 fn part_of(dest: &Path) -> PathBuf {
     let mut p = dest.as_os_str().to_os_string();
     p.push(PART);
@@ -78,6 +85,11 @@ pub fn look(dest: &Path) -> (Option<Held>, Option<Held>) {
     (held(dest), held(&part_of(dest)))
 }
 
+/// How many bytes of `part` are surely the start of the file of that size and time.
+pub fn start_of(part: Option<Held>, size: u64, mtime: u64) -> u64 {
+    part.filter(|p| p.mtime == mtime && p.size <= size).map_or(0, |p| p.size)
+}
+
 /// Makes sure that `from` is there and this user's only. One that cannot be closed to others is not left behind: the
 /// next try would take it for closed.
 fn private_dir(from: &Path) -> Result<()> {
@@ -115,26 +127,50 @@ pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
 /// for the start of the same file. The name and the time vouch for the bytes, so those are on the disk first: after a
 /// power loss there must be no copy that looks whole and is not.
 pub fn settle(f: File, dest: &Path, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<(), &'static str> {
-    settle_with(File::sync_all, f, dest, mtime, end)
+    settle_with(File::sync_all, f, dest, mtime, end, |part| std::fs::rename(part, dest))
 }
 
-fn settle_with(sync: impl Fn(&File) -> Result<()>, f: File, dest: &Path, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<(), &'static str> {
+/// Held from looking for a free name until a file has it.
+static NAMING: Mutex<()> = Mutex::new(());
+
+/// `settle` for a file sent here, into the part of `at` (`sent_path`). A complete one gets the first free name that
+/// `unique` makes of `name`, and never another's place: its path, links followed. `mtime` 0: none is known, and it keeps
+/// the time it came.
+pub fn settle_new(f: File, at: &Path, name: &str, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<PathBuf, &'static str> {
+    let mtime = if mtime == 0 && end.is_ok() { ms(SystemTime::now()) } else { mtime };
+    settle_with(File::sync_all, f, at, mtime, end, |part| {
+        let _one = NAMING.lock().unwrap();
+        let dest = at.with_file_name(super::name::unique(name, &|n| at.with_file_name(n).symlink_metadata().is_ok()));
+        std::fs::rename(part, &dest)?;
+        Ok(std::fs::canonicalize(&dest).unwrap_or(dest))
+    })
+}
+
+/// `place` gives the complete part its name.
+fn settle_with<T>(
+    sync: impl Fn(&File) -> Result<()>,
+    f: File,
+    dest: &Path,
+    mtime: u64,
+    end: std::result::Result<(), &'static str>,
+    place: impl FnOnce(&Path) -> Result<T>,
+) -> std::result::Result<T, &'static str> {
     let (part, stamp) = (part_of(dest), UNIX_EPOCH + Duration::from_millis(mtime));
     match end {
         Ok(()) => {
             // Again behind the time, which has to be there with the name.
             sync(&f).and_then(|()| f.set_modified(stamp)).and_then(|()| sync(&f)).map_err(|e| why(&e))?;
             drop(f);
-            std::fs::rename(part, dest).map_err(|e| why(&e))
+            place(&part).map_err(|e| why(&e))
         }
         Err("changed") => {
             drop(f);
             let _ = std::fs::remove_file(part);
-            end
+            Err("changed")
         }
-        Err(_) => {
+        Err(e) => {
             let _ = sync(&f).and_then(|()| f.set_modified(stamp));
-            end
+            Err(e)
         }
     }
 }
@@ -240,7 +276,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
         let stamped = || look(&dest).1.map(|p| p.mtime == 1_700_000_000_123);
-        let end = |end, sync: &dyn Fn(&File) -> Result<()>| settle_with(sync, open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, end);
+        let end = |end, sync: &dyn Fn(&File) -> Result<()>| settle_with(sync, open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, end, |part| std::fs::rename(part, &dest));
         for (how, says) in [(Err("broken off"), "broken off"), (Ok(()), "no space")] {
             assert_eq!(end(how, &|_| Err(ErrorKind::StorageFull.into())), Err(says));
             assert_eq!((look(&dest).0, stamped()), (None, Some(false)));
@@ -258,6 +294,35 @@ mod tests {
         assert_eq!(end(Ok(()), &sync), Ok(()));
         assert_eq!(seen.take(), [(false, Some(false)), (false, Some(true))]);
         assert!(look(&dest).0.is_some());
+    }
+
+    #[test]
+    fn a_sent_file_gets_a_free_name() {
+        let t = tempfile::tempdir().unwrap();
+        let send = |text: &str, mtime| {
+            let at = sent_path(t.path(), "123456789", "20261207", "a.md", text.len() as u64, mtime);
+            let mut f = open_part(t.path(), &at, 0).unwrap();
+            std::io::Write::write_all(&mut f, text.as_bytes()).unwrap();
+            settle_new(f, &at, "a.md", mtime, Ok(())).unwrap()
+        };
+        let dir = std::fs::canonicalize(t.path()).unwrap().join("files/from/123456789/20261207");
+        assert_eq!(send("one", 1_700_000_000_123), dir.join("a.md"));
+        assert_eq!(held(&dir.join("a.md")).unwrap().mtime, 1_700_000_000_123);
+        std::fs::create_dir(dir.join("a-2.md")).unwrap();
+        assert_eq!(send("two", 0), dir.join("a-3.md"));
+        assert!(held(&dir.join("a-3.md")).unwrap().mtime > 1_700_000_000_123);
+        assert_eq!(std::fs::read(dir.join("a.md")).unwrap(), b"one");
+        // Many at once, all ready before the first has its name.
+        let ready: Vec<_> = (10..30)
+            .map(|n| {
+                let at = sent_path(t.path(), "123456789", "20261207", "b", n, 0);
+                (open_part(t.path(), &at, n).unwrap(), at)
+            })
+            .collect();
+        let threads: Vec<_> = ready.into_iter().map(|(f, at)| std::thread::spawn(move || settle_new(f, &at, "b", 0, Ok(())).unwrap())).collect();
+        let mut sizes: Vec<u64> = threads.into_iter().map(|t| std::fs::metadata(t.join().unwrap()).unwrap().len()).collect();
+        sizes.sort();
+        assert_eq!(sizes, (10..30).collect::<Vec<u64>>());
     }
 
     #[cfg(unix)]

@@ -32,6 +32,7 @@ rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   �
 rapp res add <文件…> [--json]          把文件交给看这个终端的设备（只能在 rApp 的终端里用）
 rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
+rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -341,7 +342,7 @@ mod tests {
     #[test]
     fn res_commands() {
         assert_eq!(p("res ls --json"), Ok(Cmd::Res { what: crate::res::What::Ls { at: None }, json: true }));
-        assert!(USAGE.contains("rapp res add ") && USAGE.contains("rapp res ls ") && USAGE.contains("rapp res get "));
+        assert!(["add", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
     }
 
     #[test]

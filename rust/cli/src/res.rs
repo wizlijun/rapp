@@ -1,6 +1,6 @@
 //! `rapp res` (session-resources spec §4.2): a program in a rApp terminal hands files over to the devices that look at
-//! it (`add`), what a session of this device or another has handed over (`ls`), and a copy of such a file (`get`), through
-//! the local service's IPC.
+//! it (`add`), what a session of this device or another has handed over (`ls`), a copy of such a file (`get`), and a
+//! file sent into a session of another device (`put`), through the local service's IPC.
 //! What comes back goes through `plain` before people see it; `--json` has it as it is.
 
 use crate::ipc::{self, Gone};
@@ -25,6 +25,7 @@ pub enum What {
     /// None: the session this runs in.
     Ls { at: Option<Target> },
     Get { addr: String },
+    Put { files: Vec<String>, to: Target },
 }
 
 /// A session, of this device without `device`.
@@ -45,21 +46,32 @@ fn target(s: &str) -> Result<Target, String> {
     }
 }
 
-/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, `rapp res get <地址>`, each with `--json`.
+/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, `rapp res get <地址>`, `rapp res put <文件…> --to <设备>/<会话>`,
+/// each with `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     let json = args.iter().any(|a| a == "--json");
-    let words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
+    let mut words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
+    let mut to = None;
+    if let Some(i) = words.iter().position(|a| *a == "--to") {
+        let value = words.get(i + 1).filter(|t| !t.starts_with("--")).ok_or("--to 后面要写 <设备>/<会话>")?;
+        to = Some(value.to_string());
+        words.drain(i..i + 2);
+    }
     if let Some(flag) = words.iter().find(|a| a.starts_with("--")) {
         return Err(format!("不认识的选项：{flag}"));
     }
-    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、ls 或 get".into()) };
+    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、ls、get 或 put".into()) };
+    if to.is_some() && *verb != "put" {
+        return Err("不认识的选项：--to".into());
+    }
     let what = match (verb.as_str(), rest) {
-        ("add", []) => return Err("要写文件".into()),
+        ("add" | "put", []) => return Err("要写文件".into()),
         ("add", files) => What::Add { files: files.iter().map(|f| f.to_string()).collect() },
         ("ls", []) => What::Ls { at: None },
         ("ls", [t]) => What::Ls { at: Some(target(t)?) },
         ("get", []) => return Err("要写地址".into()),
         ("get", [a]) => What::Get { addr: a.to_string() },
+        ("put", files) => What::Put { files: files.iter().map(|f| f.to_string()).collect(), to: target(&to.ok_or("要写 --to <设备>/<会话>")?)? },
         ("ls" | "get", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
         (other, _) => return Err(format!("不认识的命令：res {other}")),
     };
@@ -115,6 +127,26 @@ fn why_word(why: &str) -> &'static str {
         "not a file" => "不是文件",
         "denied" => "这个位置的文件不能交出去",
         _ => "没有成功",
+    }
+}
+
+/// Why a file was not sent to `device`.
+fn put_word(why: &str, device: &str) -> String {
+    match why {
+        "denied" => "这个位置的文件不能送".into(),
+        "no file" | "not a file" => why_word(why).into(),
+        "cannot read" => "这个文件读不了".into(),
+        "this device" => "这个会话就在本机，直接用文件的路径就行".into(),
+        "busy" => "正在送这个文件，等它送完再试".into(),
+        "changed" => "送的时候文件变了，再送一次".into(),
+        "broken off" => "传到一半断了，再送一次会接着传".into(),
+        "no space" => format!("{device} 的磁盘满了，腾出空间再送，会接着传"),
+        "cannot write" => format!("{device} 写不进它的数据目录"),
+        "no device id" => "这台设备还没有编号，等 rApp 启动好再试".into(),
+        "not running" => NOT_RUNNING.into(),
+        // This device's own service, from before the command.
+        "unknown cmd" => failure("old version", "本机").1,
+        e => failure(e, device).1,
     }
 }
 
@@ -213,7 +245,44 @@ pub async fn run(what: What, json: bool) {
             let path = plain(r["path"].as_str().unwrap_or(""));
             out.ok(r, &path);
         }
+        What::Put { files, to } => put(out, files, to).await,
     }
+}
+
+/// `f` from here as an absolute path: the service has another working directory.
+fn absolute(f: &str) -> String {
+    std::path::absolute(f).map_or_else(|_| f.to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// Sends `files` one after another and prints where each is on the other device. One that fails is told, makes the exit
+/// code 1 and does not stop the rest.
+async fn put(out: Out, files: Vec<String>, to: Target) {
+    let (mut sent, mut failed) = (Vec::new(), Vec::new());
+    for f in files {
+        let file = absolute(&f);
+        let r = match &to.device {
+            // However long the file takes, as for `get`.
+            Some(d) => ipc::open(json!({"cmd":"res_put","to":format!("{d}/{}", to.term),"file":file})).await.map_or_else(|Gone| json!({"error":"not running"}), |(r, ..)| r),
+            None => json!({"error":"this device"}),
+        };
+        if r["ok"] == true {
+            if !out.json {
+                println!("{}", plain(r["path"].as_str().unwrap_or("")));
+            }
+            sent.push(json!({"file": file, "path": r["path"], "addr": r["addr"]}));
+        } else {
+            let why = r["error"].as_str().unwrap_or("failed");
+            out.progress(&format!("{}：{}", plain(&f), put_word(why, to.device.as_deref().unwrap_or("本机"))));
+            failed.push(json!({"file": file, "why": why}));
+        }
+    }
+    let code = if failed.is_empty() { 0 } else { exit_code("not_sent") };
+    if out.json {
+        let mut v = if failed.is_empty() { json!({"ok": true}) } else { error_json("not_sent", &format!("有 {} 个文件没有送到", failed.len()), None) };
+        (v["sent"], v["failed"]) = (json!(sent), json!(failed));
+        println!("{v}");
+    }
+    std::process::exit(code);
 }
 
 /// Hands over `files` and, as far as there is room, what they refer to. A named file that was skipped is told and makes
@@ -223,7 +292,7 @@ async fn add(out: Out, files: Vec<String>) {
     // (as typed, absolute), each file once.
     let mut named: Vec<(String, String)> = Vec::new();
     for f in files {
-        let abs = std::path::absolute(&f).map_or_else(|_| f.clone(), |p| p.to_string_lossy().into_owned());
+        let abs = absolute(&f);
         if !named.iter().any(|(_, a)| *a == abs) {
             named.push((f, abs));
         }
@@ -374,7 +443,20 @@ mod tests {
         assert_eq!(p("get rapp://1/t/a --json"), Ok((What::Get { addr: "rapp://1/t/a".into() }, true)));
         assert_eq!(p("get"), Err("要写地址".into()));
         assert_eq!(p("get a b"), Err("多写了：b".into()));
-        assert_eq!(p(""), Err("要写 add、ls 或 get".into()));
+        let put = |files: &[&str], device: Option<&str>| {
+            Ok((What::Put { files: files.iter().map(|f| f.to_string()).collect(), to: Target { device: device.map(String::from), term: "term:pty:a/b".into() } }, true))
+        };
+        for s in ["put a b --to mini/term:pty:a/b --json", "put --json --to mini/term:pty:a/b a b", "put a --to mini/term:pty:a/b --json b"] {
+            assert_eq!(p(s), put(&["a", "b"], Some("mini")), "{s}");
+        }
+        assert_eq!(p("put a --to term:pty:a/b --json"), put(&["a"], None));
+        assert_eq!(p("put --to mini/t"), Err("要写文件".into()));
+        assert_eq!(p("put a"), Err("要写 --to <设备>/<会话>".into()));
+        assert_eq!(p("put a --to"), Err("--to 后面要写 <设备>/<会话>".into()));
+        assert_eq!(p("put a --to --json"), Err("--to 后面要写 <设备>/<会话>".into()));
+        assert_eq!(p("put a --to mini"), Err("要写成 <设备>/<会话>：mini".into()));
+        assert_eq!(p("add a --to mini/t"), Err("不认识的选项：--to".into()));
+        assert_eq!(p(""), Err("要写 add、ls、get 或 put".into()));
         assert_eq!(p("rm x"), Err("不认识的命令：res rm".into()));
         assert_eq!(p("add --bad"), Err("不认识的选项：--bad".into()));
     }
@@ -440,6 +522,30 @@ mod tests {
             assert_eq!(failure(e, "小屋").1, line, "{e}");
         }
         assert_eq!(failure("odd\u{1b}[31m", "小屋").1, "没有成功：odd[31m");
+    }
+
+    #[test]
+    fn why_a_file_was_not_sent_is_told_in_the_users_words() {
+        for (e, line) in [
+            ("no file", "没有这个文件"),
+            ("not a file", "不是文件"),
+            ("denied", "这个位置的文件不能送"),
+            ("cannot read", "这个文件读不了"),
+            ("this device", "这个会话就在本机，直接用文件的路径就行"),
+            ("busy", "正在送这个文件，等它送完再试"),
+            ("changed", "送的时候文件变了，再送一次"),
+            ("broken off", "传到一半断了，再送一次会接着传"),
+            ("no space", "小屋 的磁盘满了，腾出空间再送，会接着传"),
+            ("cannot write", "小屋 写不进它的数据目录"),
+            ("no device id", "这台设备还没有编号，等 rApp 启动好再试"),
+            ("unknown op", "小屋 的版本太旧，不支持资源"),
+            ("unknown cmd", "本机 的版本太旧，不支持资源"),
+            ("not running", "本机的 rApp 服务没有在运行"),
+            ("offline", "小屋 不在线"),
+            ("no session", "没有这个会话，或者它已经结束"),
+        ] {
+            assert_eq!(put_word(e, "小屋"), line, "{e}");
+        }
     }
 
     #[test]

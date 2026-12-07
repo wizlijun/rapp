@@ -73,7 +73,7 @@ async fn running(state: &Arc<State>) -> Result<Vec<String>, Value> {
 
 /// `path` as it goes on a list (links followed) and its size, or the `why` it is skipped. A denied place is told before
 /// anything about what is in it.
-fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
+pub(super) fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static str> {
     if !path.is_absolute() {
         return Err("no file");
     }
@@ -193,7 +193,7 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
 
 /// The regular file at `path`. What may have taken its place since it was checked is not opened: a link is not
 /// followed, and a pipe not waited for. `gone` when there is no such file any more, `cannot read` when there is.
-fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
+pub(super) fn open_file(path: &Path) -> Result<(File, Metadata), &'static str> {
     let mut opts = File::options();
     opts.read(true);
     #[cfg(unix)]

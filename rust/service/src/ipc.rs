@@ -233,6 +233,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
+                    "res_put" => attended(lines.get_mut(), |asker| res_put(state, &cmd, asker)).await,
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);
@@ -491,6 +492,21 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     r["device"] = json!(id);
     r["name"] = json!(dname);
     r
+}
+
+/// `res_put` `{"to":"<device>/<session>","file"}`: sends a file of this device into a session of another, named as for
+/// `res_ls` or by an id that need not be in the list.
+async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
+    let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
+    let Some((name, term)) = to else { return err("bad target") };
+    let Some(file) = cmd["file"].as_str() else { return err("file required") };
+    let id = match device_of(state, name) {
+        Device::Local => return err("this device"),
+        Device::Remote(id, _) => id,
+        Device::Unknown if rapp_net::crypto::is_valid_id(name) => name.to_string(),
+        Device::Unknown => return err("unknown name"),
+    };
+    crate::res::send::put(state, &id, term, file, asker).await
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the

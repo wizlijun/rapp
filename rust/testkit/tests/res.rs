@@ -7,6 +7,7 @@ mod common;
 use common::live_term::{bins_real, Win};
 use common::sharing::visitor;
 use common::*;
+use rapp_conn::dial::Outbound;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json};
 use rapp_net::quic::bi;
@@ -533,7 +534,12 @@ impl Rig {
 
     /// The `get` lines of its trace, once there are `n` of them.
     async fn gets(&self, n: usize) -> Vec<Value> {
-        let lines = || self.trace().into_iter().filter(|l| l["op"] == "get").collect::<Vec<Value>>();
+        self.traced("get", n).await
+    }
+
+    /// The same for `op`.
+    async fn traced(&self, op: &str, n: usize) -> Vec<Value> {
+        let lines = || self.trace().into_iter().filter(|l| l["op"] == op).collect::<Vec<Value>>();
         until(&format!("{n} lines: {:?}", lines()), || lines().len() >= n).await;
         // One more would be on its way by now.
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -907,7 +913,7 @@ async fn get_through_the_relay_goes_on_after_a_break() {
 /// In a channel the giver can be done while the last bytes still wait for the window: they must not go with its stream.
 #[tokio::test]
 async fn the_end_of_a_file_waits_for_a_slow_reader() {
-    use rapp_conn::dial::{Outbound, Target, Via};
+    use rapp_conn::dial::{Target, Via};
     let rig = RelayRig::start().await;
     let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
     let a = Rig::start_with(bins(), on.clone()).await;
@@ -968,6 +974,398 @@ async fn get_takes_nothing_at_its_word() {
     let n = n + 1;
     assert_eq!(c.ipc(json!({"cmd":"res_get"})).await, err("bad address"));
     assert_eq!(c.trace().len(), n, "nothing was asked for");
+}
+
+// ---- put ----
+
+/// Every file below `dir`, by name, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut l: Vec<String> = std::fs::read_dir(dir).map_or(vec![], |d| d.map(|e| e.unwrap().file_name().into_string().unwrap()).collect());
+    l.sort();
+    l
+}
+
+impl Rig {
+    async fn put(&self, to: &str, file: &Path) -> Value {
+        self.ipc(json!({"cmd":"res_put","to":to,"file":file})).await
+    }
+
+    /// Where it keeps what device `from` sends it today.
+    fn inbox(&self, from: &str) -> PathBuf {
+        let day = std::process::Command::new("date").arg("+%Y%m%d").output().unwrap().stdout;
+        std::fs::canonicalize(&self.root).unwrap().join("files/from").join(from).join(String::from_utf8(day).unwrap().trim())
+    }
+
+    /// The paths on the list of `term`.
+    async fn listed(&self, term: &str) -> Vec<String> {
+        let l = self.ipc(json!({"cmd":"res_ls","term":term})).await;
+        l["items"].as_array().unwrap_or_else(|| panic!("{l}")).iter().map(|i| i["path"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// `res_put` to `a` by hand, as the device `id` (empty: none given): the stream behind the reply, the reply, and what
+    /// closes the connection when dropped.
+    async fn put_by_hand(&self, a: &Rig, id: &str, op: Value) -> (Pipe, Value, Outbound) {
+        use rapp_conn::dial::{Target, Via};
+        let key: Key = self.ipc(json!({"cmd":"show_key"})).await["key"].as_str().unwrap().parse().unwrap();
+        let out = Outbound::new(b_endpoint(), Arc::new(Identity::load_or_create(&self.home, "device").unwrap()), "c".into()).with_id(id.into());
+        let lan = [a_addr(&a.svc).to_string()];
+        let mut op = op;
+        (op["op"], op["term"]) = (json!("res_put"), json!(WORK));
+        let op = serde_json::from_value(op).unwrap();
+        let sent = out.request(&Via { relay: None, key: &key }, &Target { id: &a.id, lan: &lan, known: None }, &op).await.unwrap();
+        (sent.pipe, sent.reply, out)
+    }
+}
+
+/// `mini/<WORK>`.
+fn to_work() -> String {
+    format!("mini/{WORK}")
+}
+
+#[tokio::test]
+async fn put_lands_in_the_inbox() {
+    let (a, c) = pair().await;
+    let (bytes, f) = (noise(1 << 20), c.files.join("报告 1.bin"));
+    std::fs::write(&f, &bytes).unwrap();
+    set_mtime(&f, SystemTime::now() - Duration::from_secs(5000));
+    let landed = a.inbox(&c.id).join("报告_1.bin");
+    let addr = res_addr::format(&a.id, WORK, landed.to_str().unwrap());
+    assert_eq!(c.put(&to_work(), &f).await, json!({"ok":true,"path":landed,"addr":addr}));
+    assert!(std::fs::read(&landed).unwrap() == bytes);
+    assert_eq!(mtime_ms(&landed), mtime_ms(&f));
+    assert_eq!(names(landed.parent().unwrap()), ["报告_1.bin"]);
+    assert_eq!(mode(&a.root.join("files/from")), 0o700);
+    let l = a.ipc(json!({"cmd":"res_ls","term":WORK})).await;
+    let i = &l["items"][0];
+    assert_eq!((&i["addr"], &i["path"], &i["how"], &i["by"], &i["size"]), (&json!(addr), &json!(landed), &json!("put"), &json!(c.id), &json!(1 << 20)), "{l}");
+
+    let mut line = json!({"ts":null,"op":"put","dir":"in","peer":c.id,"term":WORK,"path":landed,"bytes":1 << 20,"how":"put","ui":false,"result":"ok"});
+    let mut got = a.traced("put", 1).await.remove(0);
+    assert!(got["ts"].take().as_u64().unwrap() > 1_700_000_000_000);
+    assert_eq!(got, line);
+    (line["dir"], line["peer"], line["path"], line["how"]) = (json!("out"), json!(a.id), json!(f), Value::Null);
+    got = c.traced("put", 1).await.remove(0);
+    got["ts"] = Value::Null;
+    assert_eq!(got, line);
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_put").await;
+    assert!(l["result"] == "ok" && !l.to_string().contains(WORK), "{l}");
+    for x in [&a, &c] {
+        x.log_has_no("报告");
+    }
+    // What was sent can be got, and an empty file be sent, to a device by its id.
+    assert_eq!(c.get(&addr).await["bytes"], 1 << 20);
+    let r = c.put(&format!("{}/{WORK}", a.id), Path::new(&c.file("empty", ""))).await;
+    assert_eq!((&r["ok"], size(&a.inbox(&c.id).join("empty"))), (&json!(true), 0), "{r}");
+}
+
+#[tokio::test]
+async fn put_never_overwrites() {
+    let (a, c) = pair().await;
+    let dir = a.inbox(&c.id);
+    for (text, name) in [("one", "a.md"), ("two!", "a-2.md"), ("two!", "a-3.md")] {
+        let f = c.file("a.md", text);
+        assert_eq!(c.put(&to_work(), Path::new(&f)).await["path"], json!(dir.join(name)));
+    }
+    let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+    assert_eq!((read("a.md"), read("a-2.md"), read("a-3.md")), ("one".into(), "two!".into(), "two!".into()));
+    assert_eq!(names(&dir), ["a-2.md", "a-3.md", "a.md"]);
+    assert_eq!(a.listed(WORK).await.len(), 3);
+}
+
+#[tokio::test]
+async fn files_of_one_name_sent_at_once_are_all_kept() {
+    let (a, c) = pair().await;
+    let all: Vec<(PathBuf, Vec<u8>)> = (0..6)
+        .map(|i| {
+            let (dir, bytes) = (c.files.join(i.to_string()), noise(1000 + i));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("a.bin"), &bytes).unwrap();
+            (dir.join("a.bin"), bytes)
+        })
+        .collect();
+    let to = to_work();
+    let p = |i: usize| c.put(&to, &all[i].0);
+    let r = tokio::join!(p(0), p(1), p(2), p(3), p(4), p(5));
+    for (r, (_, bytes)) in [r.0, r.1, r.2, r.3, r.4, r.5].iter().zip(&all) {
+        assert!(std::fs::read(r["path"].as_str().unwrap_or_else(|| panic!("{r}"))).unwrap() == *bytes, "{r}");
+    }
+    assert_eq!(names(&a.inbox(&c.id)), ["a-2.bin", "a-3.bin", "a-4.bin", "a-5.bin", "a-6.bin", "a.bin"]);
+}
+
+#[tokio::test]
+async fn put_with_a_path_for_a_name() {
+    let (a, c) = pair().await;
+    let (mut s, r, _out) = c.put_by_hand(&a, &c.id, json!({"name":"../../../x","size":5})).await;
+    assert_eq!(r, ok(json!({"have":0})));
+    let began = SystemTime::now();
+    s.write_all(b"hello").await.unwrap();
+    let landed = a.inbox(&c.id).join("x");
+    assert_eq!(read_json(&mut s).await.unwrap(), ok(json!({"path":landed,"addr":res_addr::format(&a.id, WORK, landed.to_str().unwrap())})));
+    assert_eq!(std::fs::read(&landed).unwrap(), b"hello");
+    assert!(mtime_ms(&landed) + 5000 > began.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis(), "without a time it has its own");
+    assert_eq!(names(&a.root.join("files/from")), [c.id.as_str()]);
+    // Who does not say which device it is has no place; nor has a time that is none.
+    assert_eq!(c.put_by_hand(&a, "", json!({"name":"x","size":5})).await.1, err("no device id"));
+    assert_eq!(c.put_by_hand(&a, &c.id, json!({"name":"x","size":5,"mtime":u64::MAX})).await.1, err("bad request"));
+    assert_eq!(names(&a.inbox(&c.id)), ["x"]);
+}
+
+#[tokio::test]
+async fn put_resumes() {
+    let (a, c) = pair().await;
+    let (bytes, half, f) = (noise(500_000), 300_000, c.files.join("a.bin"));
+    std::fs::write(&f, &bytes).unwrap();
+    let (dir, ms) = (a.inbox(&c.id), mtime_ms(&f) as u64);
+    let op = json!({"name":"a.bin","size":500_000,"mtime":ms});
+    let (mut s, r, _out) = c.put_by_hand(&a, &c.id, op.clone()).await;
+    assert_eq!(r["have"], 0, "{r}");
+    s.write_all(&bytes[..half]).await.unwrap();
+    s.shutdown().await.unwrap();
+    let l = a.traced("put", 1).await;
+    assert_eq!((&l[0]["bytes"], &l[0]["result"]), (&json!(half), &json!("broken off")), "{l:?}");
+    let part = format!("a.bin.500000.{ms}.rapp-part");
+    assert_eq!(names(&dir), [part.as_str()]);
+    assert!(a.listed(WORK).await.is_empty());
+    // It says how much it has, whatever offset it is told.
+    let mut other = op.clone();
+    other["offset"] = json!(7);
+    let (s, r, out) = c.put_by_hand(&a, &c.id, other).await;
+    assert_eq!(r, ok(json!({"have":half})));
+    drop((s, out));
+    a.traced("put", 2).await;
+
+    let r = c.put(&to_work(), &f).await;
+    assert_eq!(r["path"], json!(dir.join("a.bin")), "{r}");
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == bytes);
+    assert_eq!(names(&dir), ["a.bin"]);
+    assert_eq!(a.listed(WORK).await, [dir.join("a.bin").to_str().unwrap()]);
+    for x in [&a.traced("put", 3).await[2], &c.traced("put", 1).await[0]] {
+        assert_eq!(x["bytes"], 500_000 - half, "{x}");
+    }
+}
+
+#[tokio::test]
+async fn put_goes_on_only_with_what_is_surely_the_same() {
+    let (a, c) = pair().await;
+    let dir = a.inbox(&c.id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = |ms: u64| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
+    let t = 1_700_000_000_123u64;
+    // (the part's name, its length, its time, the request's time, have)
+    for (part, len, stamp, mtime, have) in [
+        (format!("a.9.{t}"), 4, t, t, 4),
+        (format!("a.9.{t}"), 9, t, t, 9),
+        (format!("a.9.{t}"), 10, t, t, 0),
+        (format!("a.9.{t}"), 4, t + 1, t, 0),
+        (format!("a.9.{t}"), 4, t, t + 1, 0),
+        ("a.9".into(), 4, 0, 0, 4),
+        ("a.9".into(), 4, t, 0, 0),
+    ] {
+        let p = dir.join(format!("{part}.rapp-part"));
+        std::fs::write(&p, vec![b'x'; len]).unwrap();
+        set_mtime(&p, at(stamp));
+        let (mut s, r, _out) = c.put_by_hand(&a, &c.id, json!({"name":"a","size":9,"mtime":mtime})).await;
+        assert_eq!(r, ok(json!({"have":have})), "{part} {len} {stamp} {mtime}");
+        s.write_all(&vec![b'y'; 9 - have]).await.unwrap();
+        let r = read_json(&mut s).await.unwrap();
+        let want = "x".repeat(have) + &"y".repeat(9 - have);
+        assert_eq!(std::fs::read_to_string(r["path"].as_str().unwrap_or_else(|| panic!("{r}"))).unwrap(), want);
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+#[tokio::test]
+async fn put_to_an_ended_session() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (win, t) = a.term("res", &[]).await;
+    drop(win);
+    let end = Instant::now() + WAIT;
+    while a.ipc(json!({"cmd":"res_ls","term":t})).await["ok"] == true {
+        assert!(Instant::now() < end);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let f = c.file("secret.md", "x");
+    assert_eq!(c.put(&format!("mini/{t}"), Path::new(&f)).await, err("no session"));
+    assert!(!a.root.join("files/from").exists());
+    assert_eq!((&a.traced("put", 1).await[0]["result"], &c.traced("put", 1).await[0]["result"]), (&json!("no session"), &json!("no session")));
+    a.log_has_no("secret");
+    c.log_has_no("secret");
+}
+
+#[tokio::test]
+async fn two_puts_of_one_file() {
+    let (a, c) = pair().await;
+    let (f, to) = (c.files.join("a.bin"), to_work());
+    let bytes = noise(32 << 20);
+    std::fs::write(&f, &bytes).unwrap();
+    let (x, y) = tokio::join!(c.put(&to, &f), c.put(&to, &f));
+    let (won, lost) = if x["ok"] == true { (x, y) } else { (y, x) };
+    assert_eq!(lost, err("busy"), "{won}");
+    assert!(std::fs::read(won["path"].as_str().unwrap()).unwrap() == bytes);
+    assert_eq!(names(&a.inbox(&c.id)), ["a.bin"]);
+    assert_eq!(c.put(&to, &f).await["ok"], true, "free again");
+}
+
+#[tokio::test]
+async fn what_may_not_or_cannot_be_put() {
+    let (a, c) = pair().await;
+    let f = c.file("a.md", "x");
+    let link = c.files.join("link");
+    std::fs::write(c.home.join("x"), "x").unwrap();
+    std::os::unix::fs::symlink(c.home.join("x"), &link).unwrap();
+    for (file, why) in [(c.files.join("none"), "no file"), (c.files.clone(), "not a file"), (c.home.join("x"), "denied"), (link, "denied"), ("a.md".into(), "no file")] {
+        assert_eq!(c.put(&to_work(), &file).await, err(why), "{}", file.display());
+    }
+    assert_eq!(c.traced("put", 5).await[0]["result"], "no file");
+    assert!(a.trace().is_empty(), "the other device was not asked");
+    for (to, why) in [("test-a/t", "this device"), (&format!("{}/t", c.id), "this device"), ("nobody/t", "unknown name"), ("mini", "bad target"), ("/t", "bad target"), ("mini/", "bad target")] {
+        assert_eq!(c.put(to, Path::new(&f)).await, err(why), "{to}");
+    }
+    assert_eq!(c.put("234567891/t", Path::new(&f)).await, err("offline"), "an id need not be in the list");
+    std::fs::write(a.home.join("term.json"), r#"{"allow":false}"#).unwrap();
+    assert_eq!(c.put(&to_work(), Path::new(&f)).await, err("terminal sessions are off"));
+    assert!(!a.root.join("files/from").exists());
+}
+
+/// `c`, and a fake device `mini` that answers `res_put` with `head`, reads `take` bytes, then does what `then` says.
+async fn with_fake_taker(head: Value, take: usize, then: impl Fn(Pipe, quinn::Connection) -> Served + Send + Sync + 'static) -> (Rig, quinn::Endpoint) {
+    let key = Key::new_local();
+    let then = Arc::new(then);
+    let (at, ep) = fake_device_with(&key, move |_, mut s, conn| {
+        let (head, then) = (head.clone(), then.clone());
+        Box::pin(async move {
+            let _ = write_json(&mut s, &head).await;
+            let _ = s.read_exact(&mut vec![0; take]).await;
+            then(s, conn).await
+        })
+    });
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    (c, ep)
+}
+
+/// The other device says so while most of the file is still to come, and reads no more of it.
+#[tokio::test]
+async fn a_refusal_in_the_middle_is_heard_while_sending() {
+    for stays in [true, false] {
+        let (c, _ep) = with_fake_taker(ok(json!({"have":0})), 1000, move |mut s, _| {
+            Box::pin(async move {
+                let _ = write_json(&mut s, &err("no space")).await;
+                if stays {
+                    std::future::pending::<()>().await;
+                }
+            })
+        })
+        .await;
+        let f = c.files.join("a.bin");
+        std::fs::write(&f, noise(16 << 20)).unwrap();
+        let began = Instant::now();
+        assert_eq!(c.put(&to_work(), &f).await, err("no space"), "{stays}");
+        assert!(began.elapsed() < Duration::from_secs(20));
+        let l = c.traced("put", 1).await;
+        assert!(l[0]["result"] == "no space" && l[0]["bytes"].as_u64().unwrap() < 16 << 20, "{l:?}");
+    }
+}
+
+#[tokio::test]
+async fn put_takes_nothing_at_its_word() {
+    for (head, last, want) in [
+        (json!({"ok":true}), None, err("bad reply")),
+        (json!({"ok":true,"have":"1"}), None, err("bad reply")),
+        (json!({"ok":true,"have":6}), None, err("bad reply")),
+        (json!({"ok":false}), None, err("bad reply")),
+        (err("unknown op"), None, err("unknown op")),
+        (ok(json!({"have":0})), Some(json!({"ok":true})), err("bad reply")),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":7})), err("bad reply")),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":"a/b"})), err("bad reply")),
+        (ok(json!({"have":0})), Some(err("cannot write")), err("cannot write")),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":"/d/a b","addr":"rapp://999999999/x/y","more":1})), ok(json!({"path":"/d/a b","addr":"rapp://123456789/term:pty:work/d/a%20b"}))),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":r"D:\d\a"})), ok(json!({"path":r"D:\d\a","addr":"rapp://123456789/term:pty:work/D:/d/a"}))),
+    ] {
+        let said = last.clone();
+        let (c, _ep) = with_fake_taker(head.clone(), if last.is_some() { 5 } else { 0 }, move |mut s, _| {
+            let said = said.clone();
+            Box::pin(async move {
+                if let Some(v) = said {
+                    let _ = write_json(&mut s, &v).await;
+                }
+                let _ = s.shutdown().await;
+            })
+        })
+        .await;
+        let f = c.file("a.md", "hello");
+        assert_eq!(c.put(&to_work(), Path::new(&f)).await, want, "{head} {last:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_put_whose_connection_is_lost_is_broken_off() {
+    let (c, _ep) = with_fake_taker(ok(json!({"have":0})), 1000, |s, conn| {
+        Box::pin(async move {
+            let _open = s;
+            conn.close(0u32.into(), b"gone")
+        })
+    })
+    .await;
+    let f = c.files.join("a.bin");
+    std::fs::write(&f, noise(32 << 20)).unwrap();
+    assert_eq!(c.put(&to_work(), &f).await, err("broken off"));
+}
+
+#[tokio::test]
+async fn a_put_ends_with_the_program_that_asked() {
+    let (c, _ep) = with_fake_taker(ok(json!({"have":0})), 1000, |s, _| {
+        Box::pin(async move {
+            let _open = s;
+            std::future::pending().await
+        })
+    })
+    .await;
+    let f = c.files.join("a.bin");
+    // Stands still while sending, and while waiting for the last word.
+    for (i, n) in [32 << 20, 1000].into_iter().enumerate() {
+        std::fs::write(&f, noise(n)).unwrap();
+        let mut program = Ipc::open(&c.svc, &c.home).await;
+        program.send(json!({"cmd":"res_put","to":to_work(),"file":f})).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(c.traced("put", i).await.len(), i, "still at it");
+        let left = Instant::now();
+        drop(program);
+        assert_eq!(c.traced("put", i + 1).await[i]["result"], "broken off");
+        assert!(left.elapsed() < Duration::from_secs(5));
+    }
+}
+
+#[tokio::test]
+async fn put_through_the_relay_goes_on_after_a_break() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    let connected = |s: &Value| s["relay"] == "connected";
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, connected).await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[]).await;
+    let (bytes, f, dir, to) = (noise(32 << 20), c.files.join("a.bin"), a.inbox(&c.id), to_work());
+    std::fs::write(&f, &bytes).unwrap();
+    let part = dir.join(format!("a.bin.{}.{}.rapp-part", 32 << 20, mtime_ms(&f)));
+    let (r, ()) = tokio::join!(c.put(&to, &f), async {
+        until("some of it", || size(&part) > 2 << 20).await;
+        a.ipc(json!({"cmd":"set_relay","relay":rig.addr,"key":rig.key.to_string()})).await;
+    });
+    assert_eq!(r, err("broken off"));
+    assert_eq!(a.traced("put", 1).await[0]["result"], "broken off");
+    let had = size(&part);
+    assert!(had > 2 << 20 && had < 32 << 20 && names(&dir).len() == 1, "{had}");
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, connected).await;
+    let r = c.put(&to, &f).await;
+    assert_eq!(r["path"], json!(dir.join("a.bin")), "{r}");
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == bytes);
+    assert_eq!(a.traced("put", 2).await[1]["bytes"], (32 << 20) - had);
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_put").await;
+    assert_eq!(l["path"], "relay", "{l}");
 }
 
 // ---- the program ----
@@ -1076,6 +1474,49 @@ async fn cli_ls_lists_this_session_or_the_one_named() {
     assert_eq!((r.code, r.out.as_str(), r.err.trim()), (1, "", "没有这个会话，或者它已经结束"));
     let r = rapp(&a, None, &["ls"]).await;
     assert_eq!((r.code, r.out.as_str()), (2, ""), "{}", r.err);
+}
+
+#[tokio::test]
+async fn cli_put_prints_one_path_per_file() {
+    let (a, c) = pair().await;
+    let (x, y) = (c.file("a b.md", "x"), c.file("b.md", "yy"));
+    let (dir, to) = (a.inbox(&c.id), to_work());
+    let r = rapp(&c, None, &["put", "a b.md", "none.md", "b.md", "--to", &to]).await;
+    assert_eq!((r.code, r.out, r.err.as_str()), (1, format!("{0}/a_b.md\n{0}/b.md\n", dir.display()), "none.md：没有这个文件\n"));
+    let r = rapp(&c, None, &["put", "--to", &to, "--json", "a b.md", "b.md"]).await;
+    let sent = |f: &str, n: &str| json!({"file":f,"path":dir.join(n),"addr":res_addr::format(&a.id, WORK, dir.join(n).to_str().unwrap())});
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!((r.code, r.err.as_str(), v), (0, "", json!({"ok":true,"sent":[sent(&x, "a_b-2.md"), sent(&y, "b-2.md")],"failed":[]})));
+    let r = rapp(&c, None, &["put", ".", "b.md", "--json", "--to", &to]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    let want = json!({"ok":false,"error":"not_sent","message":"有 1 个文件没有送到","page":null,"sent":[sent(&y, "b-3.md")],"failed":[{"file":c.files,"why":"not a file"}]});
+    assert_eq!((r.code, r.err.as_str(), v), (1, "", want));
+
+    for to in [WORK.to_string(), format!("{}/{WORK}", c.id)] {
+        let r = rapp(&c, None, &["put", "b.md", "--to", &to]).await;
+        assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (1, "", "b.md：这个会话就在本机，直接用文件的路径就行\n"), "{to}");
+    }
+    let r = rapp(&c, None, &["put", "b.md"]).await;
+    assert_eq!((r.code, r.out.as_str()), (2, ""), "{}", r.err);
+}
+
+/// The path comes from the other device; an old one says that it is.
+#[tokio::test]
+async fn cli_put_to_a_device_that_says_odd_things() {
+    let (c, _ep) = with_fake_taker(ok(json!({"have":0})), 1, |mut s, _| {
+        Box::pin(async move {
+            let _ = write_json(&mut s, &ok(json!({"path":"/d/\u{1b}[31ma\nb"}))).await;
+            let _ = s.shutdown().await;
+        })
+    })
+    .await;
+    c.file("a.md", "x");
+    let r = rapp(&c, None, &["put", "a.md", "--to", &to_work()]).await;
+    assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (0, "/d/[31mab\n", ""));
+    let (c, _ep) = with_fake_taker(err("unknown op"), 0, |_, _| Box::pin(async {})).await;
+    c.file("a.md", "x");
+    let r = rapp(&c, None, &["put", "a.md", "--to", &to_work()]).await;
+    assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (1, "", "a.md：mini 的版本太旧，不支持资源\n"));
 }
 
 #[tokio::test]

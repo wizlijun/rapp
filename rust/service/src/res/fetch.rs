@@ -10,6 +10,8 @@ use rapp_conn::Pipe;
 use rapp_net::line::{err, ok};
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
+use std::fs::File;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -18,7 +20,7 @@ use tokio::time::timeout;
 /// How often the other device is asked before its file counts as one that does not stop changing.
 const ASKS: usize = 5;
 /// The last ms of the year 9999: a file's time past this is not taken for one.
-const MAX_MTIME: u64 = 253_402_300_799_999;
+pub(super) const MAX_MTIME: u64 = 253_402_300_799_999;
 
 /// What is wanted, and from where.
 struct Want<'a> {
@@ -80,6 +82,23 @@ async fn fetch(state: &State, data: &Path, dest: &Path, want: &Want<'_>, moved: 
     }
 }
 
+/// `op` to `device`: the stream behind its reply, and the reply, which is `ok`. Any other is the error.
+pub(super) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> Result<(Pipe, Value), String> {
+    let (s, head) = tokio::select! {
+        r = crate::pipe::stream(state, device, op) => r.map_err(|e| e.as_str().to_string())?,
+        _ = asker.gone() => return Err(BROKEN.into()),
+    };
+    if head["ok"] != true {
+        return Err(refusal(&head));
+    }
+    Ok((s, head))
+}
+
+/// The error of a reply that is not `ok`.
+pub(super) fn refusal(reply: &Value) -> String {
+    reply["error"].as_str().unwrap_or("bad reply").into()
+}
+
 /// Makes `dest` the file as it is now: its size, and whether anything had to be done. The first reply tells whether the
 /// copy is still the same, so it is asked for what follows a copy of that size: nothing. Only then is it known whether
 /// `part` is the start of this file, and what to ask for.
@@ -87,20 +106,14 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
     let mut offset = copy.or(part).map_or(0, |h| h.size);
     for _ in 0..ASKS {
         let op = Op::ResGet { term: want.term.into(), path: want.path.into(), offset, ui: want.ui };
-        let (s, head) = tokio::select! {
-            r = crate::pipe::stream(state, want.device, &op) => r.map_err(|e| e.as_str().to_string())?,
-            _ = want.asker.gone() => return Err(BROKEN.into()),
-        };
-        if head["ok"] != true {
-            return Err(head["error"].as_str().unwrap_or("bad reply").into());
-        }
+        let (s, head) = ask(state, want.device, &op, &want.asker).await?;
         let (Some(size), Some(mtime)) = (head["size"].as_u64(), head["mtime"].as_u64().filter(|t| *t <= MAX_MTIME)) else {
             return Err("bad reply".into());
         };
         if copy.is_some_and(|c| (c.size, c.mtime) == (size, mtime)) {
             return Ok((size, false));
         }
-        let have = part.filter(|p| p.mtime == mtime && p.size <= size).map_or(0, |p| p.size);
+        let have = store::start_of(part, size, mtime);
         if have == offset {
             let used = (&state.activity, &want.asker);
             receive(s, data, dest, Head { have, size, mtime }, used, moved).await?;
@@ -113,24 +126,32 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
 
 /// The bytes from `have` to `size` out of `s`, behind those of the part, and the part in its place. A stream that ends
 /// before that is the other device's way to say that the file got shorter; a connection that is lost is an error on it.
-/// No update restarts the service while bytes move (`activity`).
 async fn receive(mut s: Pipe, data: &Path, dest: &Path, Head { have, size, mtime }: Head, (activity, asker): (&Activity, &Asker), moved: &mut u64) -> Result<(), &'static str> {
     let (root, at) = (data.to_path_buf(), dest.to_path_buf());
     let opened = tokio::task::spawn_blocking(move || store::open_part(&root, &at, have)).await;
-    let mut f = tokio::fs::File::from_std(opened.map_err(|_| "failed")?.map_err(|e| store::why(&e))?);
-    let (mut left, mut buf) = (size - have, vec![0; CHUNK]);
-    let mut end = Ok(());
+    let f = opened.map_err(|_| "failed")?.map_err(|e| store::why(&e))?;
+    let (f, end) = fill(&mut s, f, size - have, "changed", (activity, asker.gone()), moved).await;
+    let at = dest.to_path_buf();
+    tokio::task::spawn_blocking(move || store::settle(f, &at, mtime, end)).await.map_err(|_| "failed")?
+}
+
+/// Writes `left` bytes out of `s` into the part `f`; `moved` counts them. It ends early as `short` when the stream does, as
+/// `BROKEN` when that stands still or is lost, or once `gone` is done, and with the reason when the part cannot be
+/// written. No update restarts the service while bytes move (`activity`).
+pub(super) async fn fill(s: &mut Pipe, f: File, mut left: u64, short: &'static str, (activity, gone): (&Activity, impl Future<Output = ()>), moved: &mut u64) -> (File, Result<(), &'static str>) {
+    let (mut f, mut buf, mut end) = (tokio::fs::File::from_std(f), vec![0; CHUNK], Ok(()));
+    let mut gone = std::pin::pin!(gone);
     while left > 0 && end.is_ok() {
         let most = left.min(CHUNK as u64) as usize;
         let got = tokio::select! {
             r = timeout(IDLE, s.read(&mut buf[..most])) => r,
-            _ = asker.gone() => {
+            _ = &mut gone => {
                 end = Err(BROKEN);
                 break;
             }
         };
         end = match got {
-            Ok(Ok(0)) => Err("changed"),
+            Ok(Ok(0)) => Err(short),
             Ok(Ok(n)) => {
                 activity.touch();
                 (*moved, left) = (*moved + n as u64, left - n as u64);
@@ -141,8 +162,7 @@ async fn receive(mut s: Pipe, data: &Path, dest: &Path, Head { have, size, mtime
     }
     // Writes are only handed on by `write_all`: the last one's error comes out here.
     let flushed = f.flush().await.map_err(|e| store::why(&e));
-    let (f, at) = (f.into_std().await, dest.to_path_buf());
-    tokio::task::spawn_blocking(move || store::settle(f, &at, mtime, end.and(flushed))).await.map_err(|_| "failed")?
+    (f.into_std().await, end.and(flushed))
 }
 
 #[cfg(test)]

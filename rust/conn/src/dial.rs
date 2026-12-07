@@ -721,11 +721,11 @@ async fn send_on(mux: &Mux, fp: &OnceLock<Fp>, op: &Op) -> Result<Sent> {
 }
 
 /// The priority of a relayed stream that carries `op` alone: a forward (to an older version, or
-/// on the way without a channel) yields to the sessions on the same relay connection, as one on a
-/// channel does; any other request keeps quinn's default.
+/// on the way without a channel) or a file sent yields to the sessions on the same relay connection,
+/// as one on a channel does; any other request keeps quinn's default.
 fn priority_of(op: &Op) -> i32 {
     match op {
-        Op::Forward { .. } => FORWARD_PRIORITY,
+        Op::Forward { .. } | Op::ResPut { .. } => FORWARD_PRIORITY,
         _ => 0,
     }
 }
@@ -852,6 +852,7 @@ mod tests {
     #[test]
     fn a_lone_forward_goes_at_forward_priority() {
         assert_eq!(priority_of(&Op::Forward { port: 22 }), FORWARD_PRIORITY);
+        assert_eq!(priority_of(&Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0 }), FORWARD_PRIORITY);
         assert_eq!(priority_of(&Op::ListShares), 0);
         assert_eq!(priority_of(&Op::Ping), 0);
     }
