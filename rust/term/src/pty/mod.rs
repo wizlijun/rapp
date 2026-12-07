@@ -76,6 +76,9 @@ pub struct Shared {
     pub tty: Option<String>,
     /// The holder's `TERM_PROGRAM` (read once at start); none when unset or empty.
     pub term_program: Option<String>,
+    /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
+    #[cfg(unix)]
+    pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
     pub end: tokio::sync::Notify,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
@@ -100,8 +103,19 @@ impl Shared {
     /// until they are, so that `reply` cannot find the line empty with these bytes already on their way.
     pub fn fill_line(&self, bytes: &[u8]) -> MutexGuard<'_, shell::ShellState> {
         let mut line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
-        line.typed(bytes);
+        self.typed(&mut line, bytes);
         line
+    }
+
+    /// [`Shared::fill_line`] for who has `shell` locked already.
+    pub fn typed(&self, line: &mut shell::ShellState, bytes: &[u8]) {
+        let to_shell = bytes.contains(&shell::CTRL_O) && {
+            // Now: a program may have started since the last look. What bash reports does not tell, it leaves runs out.
+            #[cfg(unix)]
+            holder::fresh_fg(self);
+            holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
+        };
+        line.typed(bytes, to_shell);
     }
 
     /// Whether the terminal's own shell is in front, at a prompt with nothing typed; `line` is what `shell` holds.

@@ -56,9 +56,10 @@ fn csi(b: &[u8]) -> Option<usize> {
     let report = match (private, between, last) {
         // The mouse (SGR).
         (Some(b'<'), b"", b'M' | b'm') => n.len() == 3,
-        // What the terminal is (c), the cursor (R), a mode (y), the keyboard mode (u), light or dark (n): no key is
-        // sent with these marks.
-        (Some(b'?' | b'>' | b'='), _, 0x40..=0x7e) => !n.is_empty(),
+        // What the terminal is (c), the cursor (R), light or dark (n), the keyboard mode (u), a mode (y).
+        (Some(b'?'), b"", b'c' | b'R' | b'n' | b'u') | (Some(b'?'), b"$", b'y') => !n.is_empty(),
+        // Which terminal, which version. xterm can send keys with this mark too (modifyCursorKeys 3 and the like).
+        (Some(b'>'), b"", b'c') => n.len() == 3,
         // The window came to the front, or left it.
         (None, b"", b'I' | b'O') => n.is_empty(),
         // The mouse (urxvt).
@@ -79,7 +80,7 @@ fn csi(b: &[u8]) -> Option<usize> {
 mod tests {
     use super::only_reports;
 
-    const REPORTS: [&str; 28] = [
+    const REPORTS: [&str; 27] = [
         "\x1b[I",
         "\x1b[O",
         "\x1b[<0;12;3M",
@@ -97,7 +98,6 @@ mod tests {
         "\x1b[?2026;2$y",
         "\x1b[4;2$y",
         "\x1b[?1u",
-        "\x1b[>4;2m",
         "\x1b[8;24;80t",
         "\x1b[48;24;80;480;640t",
         "\x1b]11;rgb:1e1e/1e1e/1e1e\x07",
@@ -140,6 +140,8 @@ mod tests {
             "\x1b[1;5R", "\x1b[1;2P", "\x1b[3~", "\x1b[15;5~", "\x1b[13;2~", "\x1b[Z",
             // The keyboard modes of kitty, xterm and Windows.
             "\x1b[97u", "\x1b[97;5u", "\x1b[13;2u", "\x1b[97;1:3u", "\x1b[1;1:1R", "\x1b[27;5;13~", "\x1b[65;30;97;1;0;1_",
+            // xterm's modified keys with modifyCursorKeys, modifyFunctionKeys or modifyOtherKeys 3.
+            "\x1b[>1;2C", "\x1b[>1;5A", "\x1b[>1;2R", "\x1b[>1;2m", "\x1b[>15;5~", "\x1b[>27;5;13~", "\x1b[>97;5u",
             // A paste.
             "\x1b[200~hi\x1b[201~", "\x1b[200~\x1b[I\x1b[201~",
             // Alt with a character and more typed after it.

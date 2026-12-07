@@ -88,7 +88,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     // Noted before the bytes go, still under the lock: a program that asks again at once cannot set its new
     // question's time before this reply's.
     shared.note_input();
-    line.typed(&b);
+    shared.typed(&mut line, &b);
     if shared.input.send(b).is_err() {
         return Err(json!({ "error": "ended" }));
     }
@@ -137,6 +137,8 @@ mod tests {
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,
+            #[cfg(unix)]
+            pty: std::sync::OnceLock::new(),
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

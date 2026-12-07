@@ -229,6 +229,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         dirty: watch::channel(0).0,
         tty: con.name(),
         term_program: term_program(),
+        #[cfg(unix)]
+        pty: std::sync::OnceLock::new(),
         end: tokio::sync::Notify::new(),
         prompted: tokio::sync::Notify::new(),
     });
@@ -334,18 +336,15 @@ async fn run_unix(
     let window = Arc::new(Mutex::new(win_obj));
     let (sh, win) = (shared.clone(), window.clone());
     let tracker = opts.program_status.then(Tracker::default);
-    // The output pump's own copy of the master, to look up the foreground group the moment a title arrives.
+    // A copy of the master of its own, to look up the foreground group the moment a title or a Ctrl-O arrives.
     let fg_fd = pair.master.as_raw_fd().and_then(|fd| {
         let d = unsafe { libc::dup(fd) };
         // SAFETY: a descriptor `dup` just made, owned by nobody else.
         (d >= 0).then(|| unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(d) })
     });
-    let pid0 = child_pid.unwrap_or(0);
-    let fresh_fg = move |sh: &Shared| {
-        use std::os::fd::AsRawFd;
-        let g = fg_fd.as_ref().map(|fd| unsafe { libc::tcgetpgrp(fd.as_raw_fd()) }).filter(|&g| g > 0);
-        probe_fg(sh, g, pid0);
-    };
+    if let Some(fd) = fg_fd {
+        let _ = shared.pty.set((fd, child_pid.unwrap_or(0)));
+    }
     std::thread::spawn(move || pump_output(from_pty, &win, &sh, drained_tx, Emu::feed, tracker, fresh_fg));
     let to_window = shared.input.clone();
     // It may stay blocked on a read when run ends; the process exits under it.
@@ -624,6 +623,16 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     if changed {
         shared.fg_rev.send_modify(|v| *v += 1);
         shared.touch();
+    }
+}
+
+/// [`probe_fg`] now. Nothing before the pty is there.
+#[cfg(unix)]
+pub(super) fn fresh_fg(shared: &Shared) {
+    use std::os::fd::AsRawFd;
+    if let Some((fd, child_pid)) = shared.pty.get() {
+        let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+        probe_fg(shared, (g > 0).then_some(g), *child_pid);
     }
 }
 
@@ -1426,6 +1435,8 @@ mod tests {
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,
+            #[cfg(unix)]
+            pty: std::sync::OnceLock::new(),
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

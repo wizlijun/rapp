@@ -274,8 +274,8 @@ async fn prompt_is_true_only_at_an_empty_prompt() {
     wait_prompt(&t, true).await;
     w.type_in(b"e");
     wait_prompt(&t, false).await;
-    w.type_in(b"cho D$((1+1))\r");
-    w.wait_output("D2");
+    w.type_in(b"cho D-$((1+1))\r");
+    w.wait_output("D-2");
     wait_prompt(&t, true).await;
     // While a program runs, and whatever it is sent.
     w.type_in(b"/bin/cat\r");
@@ -297,16 +297,16 @@ async fn a_prompt_reply_runs_at_an_empty_prompt_and_never_behind_half_a_line() {
     local::ensure_dirs(&t).unwrap();
     let mut w = shell_window(d.path(), &["--name", "t"]);
     wait_prompt(&t, true).await;
-    let run = json!({"text":"echo R$((2+3))","enter":true,"when":"prompt"});
-    w.type_in(b"echo H");
+    let run = json!({"text":"echo R-$((2+3))","enter":true,"when":"prompt"});
+    w.type_in(b"echo H-");
     wait_prompt(&t, false).await;
     assert_eq!(reply(&t, w.pid(), run.clone()).await, not_empty());
     w.type_in(b"$((3+4))\r");
-    w.wait_output("H7");
+    w.wait_output("H-7");
     wait_prompt(&t, true).await;
-    assert!(!w.output().contains("R$") && !w.output().contains("R5"), "{:?}", w.output());
+    assert!(!w.output().contains("R-$") && !w.output().contains("R-5"), "{:?}", w.output());
     reply(&t, w.pid(), run).await.unwrap();
-    w.wait_output("R5");
+    w.wait_output("R-5");
 }
 
 #[tokio::test]
@@ -316,8 +316,8 @@ async fn a_shell_without_the_hook_is_never_at_an_empty_prompt() {
     local::ensure_dirs(&t).unwrap();
     std::fs::write(d.path().join("term.json"), r#"{"shellHook":false}"#).unwrap();
     let mut w = shell_window(d.path(), &["--name", "t"]);
-    w.type_in(b"echo D$((1+1))\r");
-    w.wait_output("D2");
+    w.type_in(b"echo D-$((1+1))\r");
+    w.wait_output("D-2");
     assert_eq!(wait_status(&t, "t").await.prompt, Some(false));
     assert_eq!(reply(&t, w.pid(), json!({"text":"x","when":"prompt"})).await, not_empty());
 }
@@ -426,16 +426,16 @@ async fn a_pasted_text_of_two_lines_is_not_an_empty_prompt() {
     let d = short_dir();
     let t = d.path().join("t");
     let Some(mut w) = zsh_window(d.path(), MARKED).await else { return };
-    w.type_in(b"\x1b[200~echo A$((1+1))\recho B$((1+2))\x1b[201~");
-    w.wait_output("echo B$((1+2))");
+    w.type_in(b"\x1b[200~echo A-$((1+1))\recho B-$((1+2))\x1b[201~");
+    w.wait_output("echo B-$((1+2))");
     let n = marks(&w);
     w.type_in(b"\x18\x12");
     wait_marks(&w, n);
     assert_filled(&t, &w).await;
     w.type_in(b"\r");
-    w.wait_output("B3");
+    w.wait_output("B-3");
     wait_prompt(&t, true).await;
-    assert!(w.output().contains("A2") && !w.output().contains("HOST"), "{:?}", w.output());
+    assert!(w.output().contains("A-2") && !w.output().contains("HOST"), "{:?}", w.output());
 }
 
 /// What zsh itself puts in a new line (`print -z`, push-line, HIST_VERIFY) is there before anyone types, and the
@@ -467,11 +467,11 @@ async fn an_empty_line_zsh_holds_back_keeps_its_place() {
     wait_prompt(&t, false).await;
     w.type_in(b"\r");
     wait_prompt(&t, true).await;
-    let run = json!({"text":"echo R$((1+1))","enter":true,"when":"prompt"});
+    let run = json!({"text":"echo R-$((1+1))","enter":true,"when":"prompt"});
     reply(&t, w.pid(), run).await.unwrap();
-    w.wait_output("R2");
+    w.wait_output("R-2");
     assert!(!w.output().contains("PUSHEDecho"), "{:?}", w.output());
-    wait_after(&w, "R2", "echo PUSHED");
+    wait_after(&w, "R-2", "echo PUSHED");
     assert_filled(&t, &w).await;
     w.type_in(b"$((1+2))\r");
     w.wait_output("PUSHED3");
@@ -498,9 +498,9 @@ put() {
     w.type_in(b"\r");
     wait_prompt(&t, true).await;
     assert_eq!(out(), "1\\t \n");
-    w.type_in(b"echo E$((1+1))\r");
-    w.wait_output("E2");
-    wait_after(&w, "E2", "/out");
+    w.type_in(b"echo E-$((1+1))\r");
+    w.wait_output("E-2");
+    wait_after(&w, "E-2", "/out");
     assert_filled(&t, &w).await;
     w.type_in(b"\r");
     wait_prompt(&t, true).await;
@@ -509,9 +509,14 @@ put() {
 
 /// Waits until the window shows `text` after the first `mark`.
 fn wait_after(w: &Window, mark: &str, text: &str) {
+    wait_in_order(w, &[mark, text]);
+}
+
+/// Waits until the window shows `texts`, each somewhere after the one before.
+fn wait_in_order(w: &Window, texts: &[&str]) {
     let end = Instant::now() + WAIT;
-    while !w.output().split_once(mark).is_some_and(|(_, after)| after.contains(text)) {
-        assert!(Instant::now() < end, "never {text:?} after {mark:?}: {:?}", w.output());
+    while texts.iter().try_fold(w.output().as_str(), |rest, t| rest.split_once(t).map(|(_, after)| after)).is_none() {
+        assert!(Instant::now() < end, "never {texts:?}: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -523,57 +528,99 @@ fn without_titles(s: &str) -> String {
     parts.fold(first, |out, p| out + p.split_once('\x07').map_or("", |(_, rest)| rest))
 }
 
+/// [`shell_window`] with bash and `rc`; none where there is no bash.
+fn bash_window(d: &std::path::Path, rc: &str) -> Option<Window> {
+    if !std::path::Path::new("/bin/bash").is_file() {
+        eprintln!("note: no bash here; this test is skipped");
+        return None;
+    }
+    local::ensure_dirs(&d.join("t")).unwrap();
+    // On macOS the terminal driver would take Ctrl-O.
+    Some(window_of("/bin/bash", d, &["--name", "t"], &format!("PS1='$ '\nHISTFILE=\nstty discard undef\n{rc}\n")))
+}
+
+/// Types `keys` in bash at an empty prompt, once readline has drawn it.
+async fn bash_line(t: &std::path::Path, w: &mut Window, keys: &str) {
+    wait_prompt(t, true).await;
+    let end = Instant::now() + WAIT;
+    while !without_titles(&w.output()).ends_with("$ ") {
+        assert!(Instant::now() < end, "{:?}", w.output());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Seen by the holder before the rest goes, so that the next wait is not for this same prompt.
+    w.type_in(&keys.as_bytes()[..1]);
+    wait_prompt(t, false).await;
+    w.type_in(&keys.as_bytes()[1..]);
+}
+
 /// bash's Ctrl-O runs the line and puts the next one of the history in the new line, after the hook marked it.
 #[tokio::test]
 async fn the_line_after_ctrl_o_in_bash_is_not_an_empty_prompt() {
-    if !std::path::Path::new("/bin/bash").is_file() {
-        eprintln!("note: no bash here; this test is skipped");
-        return;
-    }
     let d = short_dir();
     let t = d.path().join("t");
-    local::ensure_dirs(&t).unwrap();
-    // On macOS the terminal driver would take the key.
-    let mut w = window_of("/bin/bash", d.path(), &["--name", "t"], "PS1='$ '\nHISTFILE=\nstty discard undef\n");
-    // A line typed at an empty prompt, once readline has drawn it.
-    async fn line(t: &std::path::Path, w: &mut Window, keys: &[u8]) {
-        wait_prompt(t, true).await;
-        let end = Instant::now() + WAIT;
-        while !without_titles(&w.output()).ends_with("$ ") {
-            assert!(Instant::now() < end, "{:?}", w.output());
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        // Seen by the holder before the rest goes, so that the next wait is not for this same prompt.
-        w.type_in(&keys[..1]);
-        wait_prompt(t, false).await;
-        w.type_in(&keys[1..]);
+    let Some(mut w) = bash_window(d.path(), "") else { return };
+    for l in ["echo A-$((1+1))\r", "echo B-$((1+2))\r", "echo C-$((1+3))\r"] {
+        bash_line(&t, &mut w, l).await;
     }
-    for l in ["echo A$((1+1))\r", "echo B$((1+2))\r", "echo C$((1+3))\r"] {
-        line(&t, &mut w, l.as_bytes()).await;
-    }
-    w.wait_output("C4");
+    w.wait_output("C-4");
     // Once, then twice at a time.
-    line(&t, &mut w, b"\x1b[A\x1b[A\x1b[A\x0f").await;
-    wait_after(&w, "C4", "A2");
-    wait_after(&w, "C4", "$ echo B$((1+2))");
+    bash_line(&t, &mut w, "\x1b[A\x1b[A\x1b[A\x0f").await;
+    wait_in_order(&w, &["C-4", "A-2", "$ echo B-$((1+2))"]);
     assert_filled(&t, &w).await;
-    w.type_in(b" D$((1+4))\r");
-    w.wait_output("B3 D5");
-    line(&t, &mut w, b"echo E$((1+5))\r").await;
-    w.wait_output("E6");
-    line(&t, &mut w, b"\x1b[A\x1b[A\x1b[A\x0f\x0f").await;
-    wait_after(&w, "E6", "B3 D5");
-    wait_after(&w, "E6", "$ echo E$((1+5))");
+    w.type_in(b" D-$((1+4))\r");
+    w.wait_output("B-3 D-5");
+    bash_line(&t, &mut w, "echo E-$((1+5))\r").await;
+    w.wait_output("E-6");
+    bash_line(&t, &mut w, "\x1b[A\x1b[A\x1b[A\x0f\x0f").await;
+    wait_in_order(&w, &["E-6", "B-3 D-5", "$ echo E-$((1+5))"]);
     assert_filled(&t, &w).await;
     w.type_in(b"\r");
-    // The same key in a program is the program's.
-    line(&t, &mut w, b"/bin/cat\r").await;
-    let end = Instant::now() + WAIT;
-    while wait_status(&t, "t").await.fg.as_deref() != Some("cat") {
-        assert!(Instant::now() < end, "cat never came to the front");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    w.type_in(b"\x0f\r\x04");
     wait_prompt(&t, true).await;
     assert!(!w.output().contains("HOST"), "{:?}", w.output());
+}
+
+/// Enter for a command that Ctrl-O ran is not Enter for the line that comes behind it.
+#[tokio::test]
+async fn an_answer_between_two_ctrl_o_does_not_empty_the_line() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    let Some(mut w) = bash_window(d.path(), "") else { return };
+    bash_line(&t, &mut w, "echo A-$((1+1))\r").await;
+    bash_line(&t, &mut w, "read -p Q-$((1+2))? x\r").await;
+    w.wait_output("Q-3?");
+    w.type_in(b"n\r");
+    bash_line(&t, &mut w, "echo C-$((1+3))\r").await;
+    w.wait_output("C-4");
+    bash_line(&t, &mut w, "\x1b[A\x1b[A\x1b[A\x0f\x0f").await;
+    wait_after(&w, "C-4", "Q-3?");
+    w.type_in(b"y\r");
+    wait_in_order(&w, &["C-4", "Q-3?y", "$ echo C-$((1+3))"]);
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    wait_prompt(&t, true).await;
+}
+
+/// In a program the key is the program's (Claude Code has one), also when bash did not report the run: the same line
+/// again with HISTCONTROL=ignoreboth, a DEBUG trap of the user's own, a line kept out of the history.
+#[tokio::test]
+async fn ctrl_o_in_a_program_leaves_the_next_prompt_empty() {
+    for rc in ["", "HISTCONTROL=ignoreboth", "trap 'X=1' DEBUG", "HISTIGNORE='*sh*'"] {
+        let d = short_dir();
+        let t = d.path().join("t");
+        let Some(mut w) = bash_window(d.path(), rc) else { return };
+        for n in 1..=2 {
+            bash_line(&t, &mut w, "/bin/sh -c 'echo U-$((1+1)); read x'\r").await;
+            let end = Instant::now() + WAIT;
+            while w.output().matches("U-2").count() < n {
+                assert!(Instant::now() < end, "{rc}: {:?}", w.output());
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // At once: the once-a-second look at who is in front need not have seen the program yet.
+            w.type_in(b"\x0f");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            w.type_in(b"\r");
+            eprintln!("{rc:?}, run {n}");
+            wait_prompt(&t, true).await;
+        }
+    }
 }

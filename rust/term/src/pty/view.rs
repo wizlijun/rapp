@@ -372,6 +372,8 @@ mod tests {
             dirty: watch::channel(0).0,
             tty: None,
             term_program: None,
+            #[cfg(unix)]
+            pty: std::sync::OnceLock::new(),
             end: tokio::sync::Notify::new(),
             prompted: tokio::sync::Notify::new(),
         };

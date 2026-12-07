@@ -206,6 +206,8 @@ pub fn parse_report(body: &[u8]) -> Option<Report> {
     }
 }
 
+pub const CTRL_O: u8 = 0x0f;
+
 /// What the holder knows about the shell it runs.
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct ShellState {
@@ -230,19 +232,11 @@ pub struct ShellState {
     pub prefill: bool,
     /// It was pre-typed before the hook's first mark (at some other mark): that mark's line is not empty.
     pub early: bool,
-    pub ctrl_o: CtrlO,
-}
-
-/// What Ctrl-O does to the lines: bash (and zsh) runs the line and puts the next one of the history in the new line.
-/// bash does so after the hook's mark, where no hook can see it.
-#[derive(Default, Clone, Copy, PartialEq, Debug)]
-pub enum CtrlO {
-    #[default]
-    No,
-    /// Pressed, not for a program: the next line marked will be filled.
-    Pressed,
-    /// That line was marked. Lines are not empty until it is run or dropped (the key may have been held down).
-    Filled,
+    /// How many Ctrl-O went to the shell whose new line is still to be marked. bash runs the line and puts the next one
+    /// of the history in the new one, after the hook's mark, where no hook can see it.
+    pub ctrl_o: u32,
+    /// A Ctrl-O filled the line, and no Enter or ^C has gone to it since.
+    pub filled: bool,
 }
 
 impl ShellState {
@@ -271,22 +265,24 @@ impl ShellState {
         if self.hooked {
             self.running = None;
             if own {
-                if self.ctrl_o == CtrlO::Pressed {
-                    self.ctrl_o = CtrlO::Filled;
+                if self.ctrl_o > 0 {
+                    self.ctrl_o -= 1;
+                    self.filled = true;
                 }
-                self.empty = !std::mem::take(&mut self.early) && self.ctrl_o == CtrlO::No;
+                self.empty = !std::mem::take(&mut self.early) && !self.filled;
                 self.marked = true;
             }
         }
     }
 
-    /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next.
-    pub fn typed(&mut self, bytes: &[u8]) {
+    /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next. `to_shell`: the shell is in
+    /// front, not a program (asked only about a Ctrl-O). With a Ctrl-O still at work, Enter is for what it ran.
+    pub fn typed(&mut self, bytes: &[u8], to_shell: bool) {
         self.empty = false;
         for b in bytes {
             match b {
-                0x0f if self.running.is_none() => self.ctrl_o = CtrlO::Pressed,
-                b'\r' | b'\n' | 0x03 if self.ctrl_o == CtrlO::Filled => self.ctrl_o = CtrlO::No,
+                &CTRL_O if to_shell => self.ctrl_o = self.ctrl_o.saturating_add(1),
+                b'\r' | b'\n' | 0x03 if self.ctrl_o == 0 => self.filled = false,
                 _ => {}
             }
         }
@@ -475,7 +471,7 @@ mod tests {
         assert!(!s.empty, "a report is no prompt");
         s.prompt(true);
         assert!(s.empty);
-        s.typed(b"x");
+        s.typed(b"x", true);
         assert!(!s.empty);
         s.prompt(true);
         assert!(s.empty);
@@ -495,7 +491,7 @@ mod tests {
         // The prompt's own mark, right behind the hook's.
         s.prompt(false);
         assert!(s.empty);
-        s.typed(b"x");
+        s.typed(b"x", true);
         s.prompt(false);
         assert!(!s.empty);
     }
@@ -503,37 +499,31 @@ mod tests {
     #[test]
     fn a_line_after_ctrl_o_is_not_empty_until_it_is_run() {
         let at_prompt = || ShellState { hooked: true, marked: true, empty: true, ..Default::default() };
-        let run = |s: &mut ShellState| s.apply(Report::Run("ls".into()));
         let mut s = at_prompt();
-        s.typed(b"\x1b[A\x0f");
-        run(&mut s);
+        s.typed(b"\x1b[A\x0f", true);
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"\r");
+        s.typed(b"\r", true);
         s.prompt(true);
         assert!(s.empty);
-        // Held down: the second came while the first line ran.
-        s.typed(b"\x0f");
-        run(&mut s);
-        s.typed(b"\x0f");
+        // Twice, and the second line asks something: that Enter is not for the line behind it.
+        s.typed(b"\x0f\x0f", true);
         s.prompt(true);
-        run(&mut s);
+        s.typed(b"y\r", true);
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"\x03");
+        s.typed(b"\x03", true);
         s.prompt(true);
         assert!(s.empty);
-        // Enter for the program that Ctrl-O ran does not run the line waiting behind it.
-        s.typed(b"\x0f");
-        run(&mut s);
-        s.typed(b"y\r");
+        // The same with a program in front.
+        s.typed(b"\x0f", true);
+        s.typed(b"y\r", false);
         s.prompt(true);
         assert!(!s.empty);
-        // In a program the key is the program's.
+        // In a program the key is the program's, whether the run was reported or not.
         let mut s = at_prompt();
-        s.typed(b"claude\r");
-        run(&mut s);
-        s.typed(b"\x0f");
+        s.typed(b"claude\r", true);
+        s.typed(b"\x0f", false);
         s.prompt(true);
         assert!(s.empty);
     }
@@ -545,7 +535,7 @@ mod tests {
         s.pre_typed();
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"x");
+        s.typed(b"x", true);
         s.prompt(true);
         assert!(s.empty);
         // After it: the next mark is the next line's.
