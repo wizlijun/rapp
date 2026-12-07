@@ -217,7 +217,7 @@ view-only client handling when another Mac account holds the screen,
 `local/ports.json` IPC port discovery and multi-account update-owner status
 copy, session-list standby peek (including `host-linux` quiet probe L1–L4
 groundwork), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.146 layout and rules (including color-named themes, `rapp ctx` project
+0.15.147 layout and rules (including color-named themes, `rapp ctx` project
 context discovery, `rapp term ls/open/send/read/wait/end` terminal automation,
 and `rapp res add/ls/get/put` session resource sharing, alongside hardened
 multi-user & TCP relay support in `rapp-relay`, with 99 default relayed streams
@@ -226,7 +226,7 @@ per device and reliable TCP close-line delivery).
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.146); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.147); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
