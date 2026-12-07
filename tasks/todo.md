@@ -3155,14 +3155,14 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 规格 §10 第 1 段 9 条都有测试（`rust/testkit/tests/res.rs`、`rust/service/src/res/` 里的单测）；用符号链接的测试只在 `cfg(unix)` 下跑
 - [ ] 请 Windows 的集成会话留意：新代码只做过 Windows 的类型检查，没有链接、没有跑；符号链接的测试都在 `cfg(unix)` 下
 - 实机检查（两台 Mac：A 和 B，B 要装同一个版本；A 的会话编号在 A 的终端里 `echo $RAPP_TERM`，或看 `add` 打印的地址）：
-  - [ ] 1 A 的终端：`echo hi > /tmp/a.md; rapp res add /tmp/a.md`，打印一个地址。B：`rapp res ls <A 的名字>/<会话>` 看得到这一行；`rapp res get <地址>` 打印的路径是 `~/rapp/files/from/<A 的编号>/tmp/a.md`，`cmp` 和原件一样
-  - [ ] 3 A 上交出一个 1 GB 的文件（`mkfile 1g /tmp/big`）。B：`rapp res get` 到一半拔网线或关 Wi-Fi：本机只有 `big.rapp-part`，没有 `big`。恢复后再运行一次同样的命令：接着传，最后 `cmp` 一样
+  - [ ] 1 A 的终端：`echo hi > /tmp/a.md; rapp res add /tmp/a.md`，打印一个地址。B：`rapp res ls <A 的名字>/<会话>` 看得到这一行；`rapp res get <地址>` 打印的路径是 `~/rapp/files/from/<A 的编号>/private/tmp/a.md`（Mac 的 `/tmp` 是指向 `/private/tmp` 的链接，清单记的是解开后的路径），`cmp` 和原件一样
+  - [ ] 3 A 上交出一个 1 GB 的文件（`mkfile 1g /tmp/big`）。B：`rapp res get` 到一半拔网线或关 Wi-Fi：`~/rapp/files/from/<A 的编号>/private/tmp/` 里只有 `big.rapp-part`，没有 `big`。恢复后再运行一次同样的命令：接着传，最后 `cmp` 一样
   - [ ] 4 B：`rapp res put /tmp/b.md --to <A 的名字>/<会话>`，打印的路径在 A 的 `~/rapp/files/from/<B 的编号>/<年月日>/b.md`，A 上 `rapp res ls` 看得到。再送一次同名：得到 `b-2.md`，`b.md` 没变
-  - [ ] 5 关掉 A 的那个终端。B：`rapp res ls` 回「没有这个会话，或者它已经结束」；`rapp res get` 被拒；B 上已取的副本还在
-  - [ ] 7 A 退出 rApp 或断网。B：`rapp res get <之前取过的地址>` 打印本机副本的路径，并说明是旧的、什么时候取的
+  - [ ] 5 关掉 A 的那个终端。B：`rapp res ls` 回「没有这个会话，或者它已经结束」；`rapp res get <取过的地址>` 照样打印本机副本的路径，并说「那个终端已经结束，这是 <时间> 取的」；`rapp res get <没取过的地址>` 被拒，也回「没有这个会话，或者它已经结束」
+  - [ ] 7 A 退出 rApp 或断网。B：`rapp res get <之前取过的地址>` 打印本机副本的路径，并说「连不上对方，这是 <时间> 取的」；没取过的地址回「连不上 <A 的编号>」。改成 B 自己断网，说法一样
   - 其余几条（2、6、8、9）有自动测试，不用实机
+- 清单跟着会话走：更新、重启服务后，rApp 自己的终端的清单还在（`local/res-lists.json`），重启电脑后恢复出来的终端也还是原来的清单；tmux 之类的编号会重用，清单只在内存里，服务重启后要重新 `add`
 - 留给第 2 段：
   - 人在界面上点一下，要写一行 `ok` 的留痕（现在只有命令写）
   - `put` 打印的路径，在 Windows 上会是 `\\?\` 开头的，要整理
   - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会被清理
-  - 清单在服务的内存里：更新或重启服务就清空，程序要重新 `add`；恢复出来的终端也还留着旧清单
