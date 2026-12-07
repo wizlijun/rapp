@@ -59,6 +59,17 @@
 
 ## 未经实机验证（交给用户验收）
 
+### 项目的上下文：CONTEXT.md 和 `rapp ctx`（feat/project-context，2026-12-08）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-project-context-design.md`。§9 的 7 条在这台 Mac 上都用隔离的数据目录和临时的中心服务走过，第二台是模拟的。下面几条要真的第二台设备：
+
+- [ ] ① 第二台上还没有仓库时运行 `rapp ctx ls <项目>`：打印仓库地址和下一步，退出码 8（§9 第 3 条）
+- [ ] ② 第二台拉下仓库、运行 `rapp ctx here <项目>` 后，`rapp ctx ls <项目> --json` 的 `entries` 和第一台一样，只有 `dir` 的绝对路径不同（§9 第 4 条）
+- [ ] ③ 一台还没升级的设备改一次项目名，`rapp ctx ls` 的结果不变（§9 第 7 条）
+- Windows 集成会话留意：`rapp ctx` 在 Windows 上的路径没有实测。看 `C:\` 开头的绝对路径能不能记进 `local/ctx.json`、再读回来；看 `.git` 找得对不对（普通仓库和 worktree）
+- 预设的地址 2026-12-08 逐个对过官方文档，都对得上，没有留空的（`ones` 本来就空着）。Intercom 和 Pylon 的欧盟区地址不同（`mcp.eu.intercom.com/mcp`、`mcp.eu.usepylon.com`），用欧盟区的要自己改
+- 已知缺口：令牌单独写在用户名位置的地址（`https://令牌@主机/…`，没有冒号），只认得 GitHub 和 GitLab 的常见前缀（`ghp_`、`gho_`、`ghu_`、`ghs_`、`ghr_`、`github_pat_`、`glpat-`），认出来就拒绝。别家的令牌还是认不出来，会照常记下
+
 ### 总览一列哪些显示、哪些折叠：按注意力，位置固定（feat/fold-attention，2026-12-04）
 
 - [ ] ① 一台设备开着 8 个以上终端，让最早的那个跑起任务（卡片底边有流光）：它不在「还有 N 个」里，直接看得见
