@@ -217,15 +217,16 @@ view-only client handling when another Mac account holds the screen,
 `local/ports.json` IPC port discovery and multi-account update-owner status
 copy, session-list standby peek (including `host-linux` quiet probe L1–L4
 groundwork), and remote macOS Ghostty / Terminal consent hints share the macOS
-0.15.145 layout and rules (including color-named themes and `rapp ctx` project
-context discovery, alongside hardened multi-user & TCP relay support in
-`rapp-relay`, with 99 default relayed streams per device and reliable TCP
-close-line delivery).
+0.15.146 layout and rules (including color-named themes, `rapp ctx` project
+context discovery, `rapp term ls/open/send/read/wait/end` terminal automation,
+and `rapp res add/ls/get/put` session resource sharing, alongside hardened
+multi-user & TCP relay support in `rapp-relay`, with 99 default relayed streams
+per device and reliable TCP close-line delivery).
 
 Remote applications render inside the app. The standalone `./rapp-client` is
 also available with native per-app windows. Embedded sessions can detach and
 reattach without reconnecting. This release uses protocol v16 (compatible with
-macOS 0.15.35–0.15.145); update both peers when coming from protocol v15. Incoming GUI
+macOS 0.15.35–0.15.146); update both peers when coming from protocol v15. Incoming GUI
 state rules are forwarded by the Linux client to compatible hosts (such as
 macOS 0.15.35+) and safely ignored by the Linux desktop/app host. Off-stage and
 hidden/minimized embedded or detached sessions pause pictures but keep activity
@@ -255,8 +256,8 @@ the input method. Composition and commits remain owned by the local input method
 Linux can share ports and text terminals. New terminal windows require a graphical
 session, a supported terminal app, and a working systemd user manager.
 They run in separate transient user services and survive a rapp-service restart.
-Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `rapp term restore`
-(`--list` / `--forget` / `<number|name>...`), `rapp center` (`on` / `off` /
+Run `rapp share`, `rapp unshare`, `rapp hosts`, `rapp connect`, `rapp pipe`, `rapp term`
+(`ls` / `open` / `send` / `read` / `wait` / `end` / `restore --list|--forget|<number|name>...`), `rapp center` (`on` / `off` /
 `prefs`, with `rapp state` kept as an alias), `rapp load` (`pick` / `--top` /
 `--json`), `rapp components` (`on` / `off` / `set` / `--json`), `rapp tokens`
 (`tasks` / `daily` / `pick` / `--refresh` / `--json`), `rapp statusline`
