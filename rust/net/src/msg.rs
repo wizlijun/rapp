@@ -4,6 +4,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -84,6 +88,28 @@ pub enum Op {
     },
     /// Give terminal session `term` the name `name`.
     RenameTerm { term: String, name: String },
+    /// What terminal session `term` has handed over.
+    ResList { term: String },
+    /// The bytes of `path`, which `term` has handed over, from `offset` on. `ui`: a person tapped it.
+    ResGet {
+        term: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ui: bool,
+    },
+    /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
+    /// modification time, so a resumed upload never continues a different file of the same name and size.
+    ResPut {
+        term: String,
+        name: String,
+        size: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        mtime: u64,
+    },
     /// The device's session labels now and whenever they change (the whole table each time), until the stream closes.
     WatchLabels,
     /// Label session `app` (a bundle id or a terminal id) with `title` and `note`; both empty clears it.
@@ -257,6 +283,28 @@ mod tests {
         let v = json!({"op":"state_sink","id":"123456789","port":8102,"on":true});
         assert_eq!(serde_json::to_value(&op).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+    }
+
+    #[test]
+    fn res_ops_round_trip() {
+        let v = json!({"op":"res_get","term":"term:pty:a","path":"/tmp/a.md"});
+        let get = Op::ResGet { term: "term:pty:a".into(), path: "/tmp/a.md".into(), offset: 0, ui: false };
+        assert_eq!(serde_json::from_value::<Op>(v.clone()).unwrap(), get);
+        assert_eq!(serde_json::to_value(&get).unwrap(), v);
+        let get = Op::ResGet { term: "t".into(), path: "/p".into(), offset: 5, ui: true };
+        assert_eq!(serde_json::to_value(&get).unwrap(), json!({"op":"res_get","term":"t","path":"/p","offset":5,"ui":true}));
+        let list = json!({"op":"res_list","term":"t"});
+        assert_eq!(serde_json::from_value::<Op>(list.clone()).unwrap(), Op::ResList { term: "t".into() });
+        assert_eq!(serde_json::to_value(Op::ResList { term: "t".into() }).unwrap(), list);
+        let put = json!({"op":"res_put","term":"t","name":"a.png","size":9});
+        let bare = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 0, mtime: 0 };
+        assert_eq!(serde_json::from_value::<Op>(put.clone()).unwrap(), bare);
+        assert_eq!(serde_json::to_value(&bare).unwrap(), put);
+        let resumed = Op::ResPut { term: "t".into(), name: "a.png".into(), size: 9, offset: 4, mtime: 1700 };
+        let v = json!({"op":"res_put","term":"t","name":"a.png","size":9,"offset":4,"mtime":1700});
+        assert_eq!(serde_json::to_value(&resumed).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), resumed);
+        assert!(serde_json::from_value::<Op>(json!({"op":"res_put","term":"t","name":"a.png"})).is_err()); // size is required
     }
 
     #[test]
