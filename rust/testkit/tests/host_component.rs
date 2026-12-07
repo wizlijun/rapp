@@ -11,9 +11,11 @@ use rapp_update::fake::FakeRunner;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const ID: &str = "123456789";
 /// In the start command, so that the log can be searched for it.
@@ -74,7 +76,8 @@ impl Rig {
         script(
             &term,
             &format!(
-                "#!/bin/sh\n[ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh'\nexec '{bin}' \"$@\"\n",
+                "#!/bin/sh\n[ \"$1\" = serve ] && [ -e '{at}/serve.sh' ] && exec '{at}/serve.sh'\n\
+                 [ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh'\nexec '{bin}' \"$@\"\n",
                 bin = term_bin().display()
             ),
         );
@@ -242,6 +245,7 @@ async fn the_host_is_opened_patrolled_and_started_again() {
     // Switched off: the Host stays, and hears nothing more.
     let r = a.set(json!({"on": false})).await;
     assert_eq!(r["component"]["status"], "off", "{r}");
+    // The script may still have to read what it was sent before (what is sent after: `Slow`).
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let n = a.lines("got").len();
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -259,6 +263,103 @@ async fn the_host_is_opened_patrolled_and_started_again() {
     }
 }
 
+// ---- switched off while something is sent ----
+
+/// A `rapp-term serve` of the test's own: one terminal at an empty prompt, and each reply goes out only `after` it was
+/// asked for, also when the asker is gone by then.
+struct Slow {
+    port: u16,
+    asked: Arc<AtomicUsize>,
+    /// The texts that went out.
+    sent: Arc<Mutex<Vec<String>>>,
+}
+
+impl Slow {
+    async fn start(after: Duration) -> Slow {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow = Slow { port: l.local_addr().unwrap().port(), asked: Arc::default(), sent: Arc::default() };
+        let (asked, sent) = (slow.asked.clone(), slow.sent.clone());
+        tokio::spawn(async move {
+            while let Ok((s, _)) = l.accept().await {
+                let (asked, sent) = (asked.clone(), sent.clone());
+                tokio::spawn(async move {
+                    let mut s = BufReader::new(s);
+                    let (mut req, mut token) = (String::new(), String::new());
+                    s.read_line(&mut req).await.unwrap();
+                    s.read_line(&mut token).await.unwrap();
+                    let req: Value = serde_json::from_str(&req).unwrap();
+                    let row = json!({"id": "term:pty:1", "name": "host", "fg": "zsh", "shell": true, "prompt": true});
+                    let answer = if req["op"] == "reply" {
+                        asked.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(after).await;
+                        sent.lock().unwrap().push(req["text"].as_str().unwrap().into());
+                        json!({})
+                    } else {
+                        json!({"terms": [row], "busy": false})
+                    };
+                    let _ = s.write_all(format!("{answer}\n").as_bytes()).await;
+                });
+            }
+        });
+        slow
+    }
+
+    /// The service with this in place of rapp-term, once a start command was asked for and has not gone out.
+    async fn rig(&self) -> Rig {
+        let a = Rig::start(host_opts(), |root| {
+            let says = json!({"event": "listening", "port": self.port});
+            script(&root.join("serve.sh"), &format!("#!/bin/sh\necho '{says}'\nexec cat >/dev/null\n"));
+            saved(root, settings(root));
+        })
+        .await;
+        a.until("a start command is asked for", |_| self.asked.load(Ordering::SeqCst) > 0).await;
+        assert_eq!(self.sent().len(), 0, "too late to test anything");
+        a
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_sent_once_off_is_answered() {
+    let slow = Slow::start(Duration::from_secs(1)).await;
+    let a = slow.rig().await;
+    let r = a.set(json!({"on": false})).await;
+    let n = slow.sent().len();
+    assert_eq!(r["component"]["status"], "off", "{r}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!((n, slow.sent().len(), slow.asked.load(Ordering::SeqCst)), (1, 1, 1));
+    // How it ended is known, though the component was to stop.
+    wait_log(&a.home(), "host_type", |v| v["ok"] == true).await;
+}
+
+#[tokio::test]
+async fn the_old_command_is_not_sent_once_new_settings_are_answered() {
+    let slow = Slow::start(Duration::from_secs(1)).await;
+    let a = slow.rig().await;
+    let mut new = a.settings();
+    new["start"][2] = json!("zqnew");
+    let r = a.set(json!({"config": new, "rev": 1})).await;
+    let n = slow.sent().len();
+    assert_eq!(r["ok"], true, "{r}");
+    a.until("the new command", |_| slow.sent().iter().any(|l| l.contains("zqnew"))).await;
+    let sent = slow.sent();
+    assert!(sent[n..].iter().all(|l| l.contains("zqnew")), "{n} {sent:?}");
+}
+
+#[tokio::test]
+async fn a_reply_that_takes_too_long_does_not_hold_up_the_switch() {
+    let slow = Slow::start(Duration::from_secs(60)).await;
+    let a = slow.rig().await;
+    let began = Instant::now();
+    let r = a.set(json!({"on": false})).await;
+    assert_eq!(r["component"]["status"], "off", "{r}");
+    assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+    assert!(!log_events(&a.home()).iter().any(|v| v["ev"] == "component_stuck"));
+}
+
 // ---- the reminder ----
 
 fn free_port() -> u16 {
@@ -267,7 +368,6 @@ fn free_port() -> u16 {
 
 /// The `emit` events the center service on `port` has, oldest first.
 async fn emits(port: u16) -> Vec<Value> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let get = async {
         let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
         tcp.write_all(b"GET /v1/queue?limit=200 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.ok()?;
@@ -321,11 +421,21 @@ async fn a_question_is_told_once_and_never_answered() {
     assert_eq!(got[2]["key"], "host-blocked");
     a.until("patrols again", |a| a.lines("got").len() > n).await;
 
-    // Switched off at a question: the reminder goes with it.
+    // Other settings at a question: the reminder is taken back and, as the question still stands, sent again. The app
+    // hides one that is not from a later second than the `clear`.
     std::fs::write(&ask, "").unwrap();
     wait_emits(&a, port, &["clear", "ask", "clear", "ask"]).await;
+    let mut new = a.settings();
+    new["patrol_minutes"] = json!(3);
+    let r = a.set(json!({"config": new, "rev": 1})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    let got = wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear", "ask"]).await;
+    let at: Vec<u64> = got.iter().map(|e| e["at"].as_u64().unwrap()).collect();
+    assert!(at[1] > at[0] && at[3] > at[2] && at[5] > at[4], "{at:?}");
+
+    // Switched off at a question: the reminder goes with it.
     a.set(json!({"on": false})).await;
-    wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear"]).await;
+    wait_emits(&a, port, &["clear", "ask", "clear", "ask", "clear", "ask", "clear"]).await;
 }
 
 // ---- when it does nothing ----
@@ -390,6 +500,16 @@ async fn no_terminals_or_no_desktop_is_said() {
     assert_eq!(r["ok"], true, "{r}");
     a.wait_item("degraded", Some("桌面没有登录，开不出终端窗口")).await;
     assert_eq!(a.lines("launches").len(), 0);
+}
+
+#[tokio::test]
+async fn a_desktop_check_that_hangs_is_not_waited_for() {
+    let hangs = || {
+        std::thread::sleep(Duration::from_secs(45));
+        true
+    };
+    let a = Rig::start(HostOpts { desktop: hangs, ..host_opts() }, |root| saved(root, settings(root))).await;
+    a.until("a window is asked for", |a| !a.lines("launches").is_empty()).await;
 }
 
 #[tokio::test]

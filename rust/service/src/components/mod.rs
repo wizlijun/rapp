@@ -149,6 +149,11 @@ impl Ctx {
         let _ = stop.wait_for(|s| *s).await;
     }
 
+    /// Whether the component is to stop.
+    pub fn is_stopped(&self) -> bool {
+        *self.stop.borrow()
+    }
+
     /// Whether the saved settings were bad: `config` is then Null. A component that must not run on its defaults
     /// instead asks this first.
     pub fn bad_config(&self) -> bool {

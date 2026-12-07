@@ -193,6 +193,10 @@ const STARTS: u32 = 3;
 /// Input noted within this many seconds of what the component sent is the component's own.
 const OWN_INPUT: u64 = 2;
 
+/// A reminder waits this long after a `clear`. The app hides one that is not from a later second, and the outbox puts
+/// the time on each when it takes it: the `clear` may have the next second already.
+const AFTER_CLEAR: u64 = 2;
+
 // Answers of rapp-term's `open_named` and `reply`, as in its serve.rs and pty/reply.rs (private there).
 /// Not opened: it could not see whether the name is taken.
 const TERM_BUSY: &str = "text terminal busy";
@@ -280,6 +284,8 @@ pub struct Mem {
     typed: Option<u64>,
     /// It has neither run for `Waits::ran` nor ended yet.
     start_pending: bool,
+    /// There is no telling yet whether it was sent at all.
+    start_unsure: bool,
     start_fails: u32,
     start_failed: Option<u64>,
 
@@ -300,6 +306,8 @@ pub struct Mem {
     reminded: Option<u64>,
     /// An earlier run of the component may have left a reminder.
     may_stand: bool,
+    /// When the last `clear` was sent, as far as is known: an earlier run may have sent one just before the first look.
+    cleared: Option<u64>,
 }
 
 impl Mem {
@@ -319,6 +327,7 @@ impl Mem {
             open_pending: false,
             typed: None,
             start_pending: false,
+            start_unsure: false,
             start_fails: 0,
             start_failed: None,
             run: None,
@@ -331,6 +340,7 @@ impl Mem {
             question: None,
             reminded: None,
             may_stand: true,
+            cleared: None,
         }
     }
 
@@ -338,6 +348,7 @@ impl Mem {
     /// `terms` may still be there. `dir_ok`: the Host's directory is there.
     pub fn see(&mut self, cfg: &HostCfg, terms: &[TermRow], busy: bool, dir_ok: bool, now: u64) {
         self.set_back(now);
+        self.cleared.get_or_insert(now);
         (self.busy, self.dir_ok) = (busy, dir_ok);
         let rows = named(cfg, terms);
         self.unclear = (busy && rows.is_empty()).then(|| self.unclear.unwrap_or(now));
@@ -369,6 +380,9 @@ impl Mem {
         let seq = row.ps.as_ref().map(|ps| ps.seq);
         if self.seq != seq {
             (self.seq, self.unsent) = (seq, None);
+        }
+        if std::mem::take(&mut self.start_unsure) && self.input == row.input {
+            self.start_pending = false;
         }
         if self.input != row.input {
             self.input = row.input;
@@ -449,6 +463,7 @@ impl Mem {
             self.unsent.as_mut(),
             self.unclear.as_mut(),
             self.others.as_mut(),
+            self.cleared.as_mut(),
             self.question.as_mut().map(|q| &mut q.1),
         ];
         for t in times.into_iter().flatten() {
@@ -487,9 +502,12 @@ impl Mem {
         });
     }
 
-    /// The start command was sent, or may have been (no answer came); not when it was `refused`.
-    pub fn typed(&mut self, now: u64) {
-        (self.typed, self.start_pending) = (Some(now), true);
+    /// The start command was sent, or not: the error is rapp-term's, or the service's own when it got no answer.
+    /// With one that is not a sure refusal it may have been: what the terminal last got tells, at the next look.
+    pub fn typed(&mut self, r: Result<(), String>, now: u64) {
+        if !r.as_ref().is_err_and(|e| refused(e)) {
+            (self.typed, self.start_pending, self.start_unsure) = (Some(now), true, r.is_err());
+        }
     }
 
     /// The patrol for the status seen last was sent, or not: the error is rapp-term's. With one that is not a sure
@@ -514,8 +532,8 @@ impl Mem {
     }
 
     /// The reminder was taken back.
-    pub fn cleared(&mut self) {
-        (self.reminded, self.may_stand) = (None, false);
+    pub fn cleared(&mut self, now: u64) {
+        (self.reminded, self.may_stand, self.cleared) = (None, false, Some(now));
     }
 
     /// Whether a reminder was sent and not taken back: a component that stops does that first.
@@ -540,7 +558,7 @@ fn is_asking(e: &str) -> bool {
 }
 
 /// Whether rapp-term's error `e` says that the reply was surely not sent.
-pub fn refused(e: &str) -> bool {
+fn refused(e: &str) -> bool {
     e == TYPED || NOT_SENT.contains(&e)
 }
 
@@ -571,7 +589,7 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
             ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
         }
         [row] => {
-            if let Some((since, at)) = mem.question {
+            if let Some((since, at)) = mem.question.filter(|_| !over && past(mem.cleared, AFTER_CLEAR, now)) {
                 if cfg.blocked > 0 && mem.reminded != Some(since) && past(Some(at), cfg.blocked, now) {
                     out.push(Action::Remind { term: row.id.clone(), since });
                 }
@@ -705,7 +723,7 @@ mod tests {
         /// One that already knows that no reminder stands.
         fn new(cfg: HostCfg) -> Sim {
             let mut s = Sim::started(cfg);
-            s.mem.cleared();
+            s.mem.cleared(T0);
             s
         }
 
@@ -730,7 +748,7 @@ mod tests {
         /// The start command sent at `t` from the empty prompt, as `at` must have decided.
         fn types(&mut self, t: u64) {
             assert_eq!(self.at(t, &[prompt()]), [type_it()], "at {t}");
-            self.mem.typed(T0 + t);
+            self.mem.typed(Ok(()), T0 + t);
         }
     }
 
@@ -958,12 +976,35 @@ mod tests {
     }
 
     #[test]
+    fn a_start_that_was_not_sent_is_not_a_failed_one() {
+        let no_answer = "the terminal worker did not answer";
+        for e in [rapp_term::config::OFF, "text terminal busy", "rapp-term did not start", no_answer] {
+            let mut s = Sim::new(cfg());
+            for t in (0..300).step_by(30) {
+                assert_eq!(s.at(t, &[prompt()]), [type_it()], "{e} at {t}");
+                s.mem.typed(Err(e.into()), T0 + t);
+            }
+        }
+        // It was sent all the same: the terminal says when it last got something.
+        for e in ["text terminal busy", no_answer] {
+            let mut s = Sim::new(cfg());
+            let after = |t: u64| [TermRow { input: Some(T0 + t), ..prompt() }];
+            s.types(0);
+            for t in [30, 60] {
+                assert_eq!(s.at(t, &after(t - 30)), [type_it()], "{e} at {t}");
+                s.mem.typed(Err(e.into()), T0 + t);
+            }
+            assert_eq!(s.at(90, &after(60)), [degraded(STARTS_FAILED)], "{e}");
+        }
+    }
+
+    #[test]
     fn a_terminal_that_goes_with_its_start_is_a_failed_start() {
         let mut s = Sim::new(cfg());
         for (i, t) in [0, 100, 200].into_iter().enumerate() {
             let there = TermRow { id: format!("term:pty:{i}"), ..prompt() };
             assert!(matches!(s.at(t, &[there])[..], [Action::Type { .. }]));
-            s.mem.typed(T0 + t);
+            s.mem.typed(Ok(()), T0 + t);
             s.at(t + 30, &[]);
         }
         assert_eq!(s.at(300, &[prompt()]), [degraded(STARTS_FAILED)]);
@@ -1109,7 +1150,7 @@ mod tests {
         for off in [0, 1, 2] {
             let mut s = Sim::new(cfg_of(json!({"patrol_minutes": 1})));
             s.at(0, &[prompt()]);
-            s.mem.typed(T0 + 10);
+            s.mem.typed(Ok(()), T0 + 10);
             // The start command, then each patrol: noted up to 2 s before the answer came.
             assert_eq!(s.at(30, &typed(3, 10 - off)), [push(3)], "{off}");
             s.mem.pushed(Ok(()), T0 + 40);
@@ -1137,12 +1178,37 @@ mod tests {
         assert_eq!(s.at(9000, &q(10)), []);
         // Another question: the old reminder goes, the new one has its own 2 minutes.
         assert_eq!(s.at(9030, &q(9020)), [Action::Clear]);
-        s.mem.cleared();
+        s.mem.cleared(T0 + 9030);
         assert_eq!(s.at(9139, &q(9020)), []);
         assert_eq!(s.at(9140, &q(9020)), [remind(T0 + 9020)]);
         s.mem.reminded(T0 + 9020);
         // Asleep meanwhile: the next question is already old.
-        assert_eq!(s.at(20_000, &q(9500)), [Action::Clear, remind(T0 + 9500)]);
+        assert_eq!(s.at(20_000, &q(9500)), [Action::Clear]);
+        // It could not be sent: still before the new reminder.
+        assert_eq!(s.at(20_030, &q(9500)), [Action::Clear]);
+        s.mem.cleared(T0 + 20_030);
+        assert_eq!(s.at(20_030, &q(9500)), []);
+        assert_eq!(s.at(20_031, &q(9500)), []);
+        assert_eq!(s.at(20_032, &q(9500)), [remind(T0 + 9500)]);
+    }
+
+    #[test]
+    fn a_new_component_does_not_remind_at_its_first_look() {
+        // The one before it took its reminder back just now.
+        let q = [host("blocked", 3, T0 - 500)];
+        let mut s = Sim::started(cfg());
+        // However long that look took.
+        assert_eq!(s.at(40, &q), []);
+        assert_eq!(s.at(41, &q), []);
+        assert_eq!(s.at(42, &q), [remind(T0 - 500)]);
+
+        let mut s = Sim::started(cfg());
+        s.at(40, &q);
+        // The clock was set back.
+        s.mem.see(&s.cfg, &q, false, true, T0 - 100);
+        assert_eq!(next(&s.cfg, &q, &s.mem, T0 - 100), []);
+        s.mem.see(&s.cfg, &q, false, true, T0 - 98);
+        assert_eq!(next(&s.cfg, &q, &s.mem, T0 - 98), [remind(T0 - 500)]);
     }
 
     #[test]
@@ -1168,7 +1234,7 @@ mod tests {
         let mut s = Sim::started(cfg());
         assert_eq!(s.at(0, &[host("blocked", 3, T0)]), []);
         assert_eq!(s.at(30, &[host("idle", 4, T0 + 10)]), [Action::Clear]);
-        s.mem.cleared();
+        s.mem.cleared(T0 + 30);
         assert_eq!(s.at(60, &[host("idle", 4, T0 + 10)]), []);
 
         let mut s = Sim::started(cfg());
@@ -1187,7 +1253,7 @@ mod tests {
 
         let mut s = Sim::new(cfg());
         s.at(0, &[half_typed()]);
-        s.mem.typed(T0 + 50);
+        s.mem.typed(Ok(()), T0 + 50);
         assert_eq!(s.at(79, &[half_typed()]), []);
         assert_eq!(s.at(80, &[half_typed()]), [degraded(LINE_NOT_EMPTY)]);
     }

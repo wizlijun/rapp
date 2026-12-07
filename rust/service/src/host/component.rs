@@ -9,6 +9,7 @@ use rapp_net::log::Lvl;
 use rapp_term::pty::{launch, sysdialog};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +32,12 @@ const PATROL: &str = "巡检";
 const KEY: &str = "host-blocked";
 /// The looks after a terminal was opened, beside those at every tick: its shell is soon ready for the start command.
 const AFTER_OPEN: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+
+/// How long the system has to say whether there is a desktop.
+const DESKTOP_WAIT: Duration = Duration::from_secs(5);
+/// How long a reply under way has to end once the component is to stop: less than the registry's grace (3 s), more
+/// than rapp-term gives a terminal to answer.
+const LAST_REPLY: Duration = Duration::from_secs(2);
 
 /// The component's times, and what it asks the system.
 #[derive(Clone)]
@@ -103,11 +110,7 @@ impl Component<State> for HostComponent {
             };
             let mem = Mem::new(opts.waits.clone(), now());
             let mut host = Host { state, opts, cfg, mem, soon: VecDeque::new(), failed: None };
-            // An open can take most of a minute: it is not waited for.
-            tokio::select! {
-                _ = ctx.stopped() => {}
-                _ = host.watch(&ctx) => {}
-            }
+            host.watch(&ctx).await;
             if host.mem.reminder_stands() {
                 host.clear();
             }
@@ -129,25 +132,31 @@ struct Host {
 }
 
 impl Host {
+    /// Looks until the component is to stop.
     async fn watch(&mut self, ctx: &Ctx) {
-        loop {
-            self.look(ctx).await;
+        while self.look(ctx).await.is_some() {
             let tick = Instant::now() + self.opts.tick;
-            tokio::time::sleep_until(self.soon.pop_front().map_or(tick, |t| t.min(tick))).await;
+            let next = self.soon.pop_front().map_or(tick, |t| t.min(tick));
+            if unless_stopped(ctx, tokio::time::sleep_until(next)).await.is_none() {
+                return;
+            }
         }
     }
 
-    async fn look(&mut self, ctx: &Ctx) {
+    /// None when the component is to stop. Only then is anything given up halfway, and never a reply: what was asked
+    /// for could still be sent after the switch was answered.
+    async fn look(&mut self, ctx: &Ctx) -> Option<()> {
         // Asked here first: `term::local` logs a `term.json` it cannot read each time.
         if !term::usable(&self.state) {
-            return ctx.degraded(plan::TERM_OFF);
+            ctx.degraded(plan::TERM_OFF);
+            return Some(());
         }
-        let (terms, busy) = self.terms().await;
-        let dir_ok = tokio::fs::metadata(&self.cfg.dir).await.is_ok_and(|m| m.is_dir());
+        let (terms, busy) = unless_stopped(ctx, self.terms()).await?;
+        let dir_ok = unless_stopped(ctx, tokio::fs::metadata(&self.cfg.dir)).await?.is_ok_and(|m| m.is_dir());
         let at = now();
         self.mem.see(&self.cfg, &terms, busy, dir_ok, at);
         for action in plan::next(&self.cfg, &terms, &self.mem, at) {
-            self.act(action).await;
+            self.act(ctx, action).await?;
         }
         // Asked again, so that a window that did not open is said now and not at the next look.
         let why = plan::next(&self.cfg, &terms, &self.mem, now()).into_iter().find_map(|a| match a {
@@ -158,6 +167,7 @@ impl Host {
             Some(why) => ctx.degraded(&why),
             None => ctx.running(),
         }
+        Some(())
     }
 
     /// The terminals with the Host's name, and whether there may be one more.
@@ -167,10 +177,12 @@ impl Host {
         rows.unwrap_or((Vec::new(), true))
     }
 
-    async fn act(&mut self, action: Action) {
+    /// None when the component is to stop and this was not done.
+    async fn act(&mut self, ctx: &Ctx, action: Action) -> Option<()> {
         match action {
             Action::Open => {
-                let r = self.open().await;
+                // It can take most of a minute.
+                let r = unless_stopped(ctx, self.open()).await?;
                 if r.is_ok() {
                     self.soon = AFTER_OPEN.map(|d| Instant::now() + d).into();
                 }
@@ -178,14 +190,12 @@ impl Host {
                 self.mem.opened(r, now());
             }
             Action::Type { term } => {
-                let r = self.reply(json!({"term": term, "text": self.cfg.line(), "when": "prompt"})).await;
-                if !r.as_ref().is_err_and(|e| plan::refused(e)) {
-                    self.mem.typed(now());
-                }
+                let r = self.reply(ctx, json!({"term": term, "text": self.cfg.line(), "when": "prompt"})).await?;
                 self.ended("host_type", &r);
+                self.mem.typed(r, now());
             }
             Action::Push { term, seq } => {
-                let r = self.reply(json!({"term": term, "text": PATROL, "seq": seq})).await;
+                let r = self.reply(ctx, json!({"term": term, "text": PATROL, "seq": seq})).await?;
                 self.ended("host_push", &r);
                 self.mem.pushed(r, now());
             }
@@ -199,21 +209,41 @@ impl Host {
             // `look` shows it.
             Action::Degraded(_) => {}
         }
+        Some(())
     }
 
     async fn open(&self) -> Result<(), String> {
         // On macOS rapp-term would only see that no window came.
-        if !tokio::task::spawn_blocking(self.opts.desktop).await.unwrap_or(true) {
+        if !self.has_desktop().await {
             return Err(launch::NO_DESKTOP.into());
         }
         let req = json!({"op": "open_named", "name": self.cfg.name, "cwd": self.cfg.dir});
         self.ask(req, term::RESTORE_WAIT_PER_KEY).await.map(drop)
     }
 
-    /// `what` and Return, to a terminal.
-    async fn reply(&self, mut what: Value) -> Result<(), String> {
+    /// True also when the system does not say: rapp-term then finds out.
+    async fn has_desktop(&self) -> bool {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let desktop = self.opts.desktop;
+        // Not `spawn_blocking`: one that hangs would keep the service from ending.
+        let _ = std::thread::Builder::new().name("host-desktop".into()).spawn(move || tx.send(desktop()));
+        !matches!(tokio::time::timeout(DESKTOP_WAIT, rx).await, Ok(Ok(false)))
+    }
+
+    /// `what` and Return, to a terminal. None when the component is to stop: nothing was asked for. One under way
+    /// then still has `LAST_REPLY` to end.
+    async fn reply(&self, ctx: &Ctx, mut what: Value) -> Option<Result<(), String>> {
+        if ctx.is_stopped() {
+            return None;
+        }
         (what["op"], what["enter"]) = (json!("reply"), json!(true));
-        self.ask(what, term::ASK_WAIT).await.map(drop)
+        let ask = self.ask(what, term::ASK_WAIT);
+        tokio::pin!(ask);
+        let r = match unless_stopped(ctx, &mut ask).await {
+            Some(r) => r,
+            None => tokio::time::timeout(LAST_REPLY, ask).await.unwrap_or_else(|_| Err("stopped".into())),
+        };
+        Some(r.map(drop))
     }
 
     /// The answer of this machine's own rapp-term; the error is its text.
@@ -227,7 +257,7 @@ impl Host {
 
     fn clear(&mut self) {
         if self.emit("host_clear", json!({"level": "clear", "text": ""})) {
-            self.mem.cleared();
+            self.mem.cleared(now());
         }
     }
 
@@ -254,6 +284,15 @@ impl Host {
         }
         self.state.log.event(Lvl::Warn, ev, json!({"ok": false, "err": e}));
         self.failed = Some((ev, e.into()));
+    }
+}
+
+/// What `f` gives; None, with `f` given up, once the component is to stop.
+async fn unless_stopped<F: Future>(ctx: &Ctx, f: F) -> Option<F::Output> {
+    tokio::select! {
+        biased;
+        _ = ctx.stopped() => None,
+        r = f => Some(r),
     }
 }
 
