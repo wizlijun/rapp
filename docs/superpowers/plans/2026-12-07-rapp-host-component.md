@@ -33,7 +33,7 @@
 - `local::Status` 多一项 `prompt: Option<bool>`（`#[serde(default, skip_serializing_if = "Option::is_none")]`）。新 holder 总是 `Some`：前台是 shell、钩子在、停在空的提示符时为 true。旧 holder 没有这一项。
 - `reply::Reply` 多一项 `when: Option<When>`，`enum When { Prompt }`，JSON 里是 `"when":"prompt"`。holder 在送的那一刻核对，不是空的提示符就回 `{"error":"not at an empty prompt"}`，一个字节也不送。核对和把字节放进队列之间，不能让另一处输入插进来后仍然通过。
 - `serve` 的请求：
-  - `{"op":"named","name":N}` → `{"ok":true,"busy":bool,"terms":[{"id","name","fg","shell","prompt","ps"}]}`，只有名字完全等于 N 的；`ps` 是现有的 `Ps`，没有就不写。
+  - `{"op":"named","name":N}` → `{"ok":true,"busy":bool,"terms":[{"id","name","fg","shell","prompt","ps","input"}]}`，只有名字完全等于 N 的；`input` 是最后一次有人打字的 Unix 秒，没有就不写；`ps` 是现有的 `Ps`，没有就不写。
   - `{"op":"open_named","name":N,"cwd":D}` → `{"id":…}`；名字已经有了 → `{"error":"name taken"}`；有 holder 没应答、看不清 → `{"error":"text terminal busy"}`（现有的 `TERM_BUSY`）；`cwd` 不是目录 → `{"error":"no such directory"}`；名字不合规 → 现有的 `INVALID_NAME`。非 unix 回 `{"error":"unsupported"}`。
   - `{"op":"reply", …, "when":"prompt"}`：对没有 `prompt` 的旧 holder 回 `OLD_RUN_REPLY`，不转给它。
 - `launch::command_file` 能带 `--name`（引号包好）。`start` 的 `cfg(windows)` 版本不动：unix 这边另起一个带名字的函数，`start` 调它。
@@ -53,7 +53,7 @@
 - `HostCfg { dir: PathBuf, start: Vec<String>, name: String, patrol: u64, blocked: u64 }`（后 2 个是秒，0 是不做）
 - `HostCfg::parse(v: &Value, default_dir: &Path, minute: u64) -> Result<HostCfg, String>`：规格里 `check` 的规则，除了“目录在不在”；`Null` 是全用默认。`minute` 是 1 分钟算几秒（真的服务是 60，测试可以小）。
 - `HostCfg::line(&self) -> String`：`cd '<dir>' && '<start0>' …`，单引号包好。
-- `TermRow { id, name: String, fg: Option<String>, shell: Option<bool>, prompt: Option<bool>, ps: Option<PsRow> }`、`PsRow { state: String, seq: u64, since: u64 }`，能从 `named` 的应答反序列化，不认识的字段忽略。
+- `TermRow { id, name: String, fg: Option<String>, shell: Option<bool>, prompt: Option<bool>, ps: Option<PsRow>, input: Option<u64> }`、`PsRow { state: String, seq: u64, since: u64 }`，能从 `named` 的应答反序列化，不认识的字段忽略。
 - `enum Action { Open, Type { term: String }, Push { term: String, seq: u64 }, Remind { term: String, since: u64 }, Clear, Degraded(String) }`
 - `Mem`：记着的东西和各个等待时间（`Waits`，`Default` 是规格里的数）。`Mem::new(waits, now)`；判断前 `mem.see(cfg, terms, busy, dir_ok, now)`；做完后 `mem.opened(Result<(), String>, now)`、`mem.typed(now)`、`mem.pushed(Result<(), String>, now)`、`mem.reminded(since)`、`mem.cleared()`。
 - `fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action>`：`terms` 可以含别的名字，只认完全相同的。一次最多 1 个会往终端里送东西的动作。
