@@ -340,6 +340,26 @@ class _LocalSectionState extends State<LocalSection> {
         _icon('edit-password', '修改密码', Icons.edit, () => _editPassword(pw)),
       ]));
 
+  /// Everything another device needs to add this one, in one line to paste (connect-string spec §4).
+  Widget _connectRow() => Padding(
+        padding: const EdgeInsets.only(left: 72, bottom: 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: RappButton.secondary(key: const Key('copy-connect'), label: '复制连接串', onPressed: _copyConnect),
+        ),
+      );
+
+  Future<void> _copyConnect() async {
+    try {
+      final text = await m.connectString();
+      if (text == null) return _say(upgradeServiceText);
+      await Clipboard.setData(ClipboardData(text: text));
+      _say('已复制连接串。它等同于密码，只发给本人');
+    } catch (e) {
+      _say('失败：$e');
+    }
+  }
+
   /// 名称 and its 改名 pencil, grey with the reason under it while the center cannot take a name.
   List<Widget> _nameRows(ServiceStatus st) {
     final names = widget.names;
@@ -624,6 +644,7 @@ class _LocalSectionState extends State<LocalSection> {
             ..._idRows(st),
             ..._nameRows(st),
             _passwordRow(st.password),
+            _connectRow(),
             if (st.pairedUnreadable)
               Padding(
                 padding: const EdgeInsets.only(left: 72, bottom: 2),

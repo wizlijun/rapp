@@ -112,6 +112,7 @@ class FakeService {
               'gui_windows' ||
               'state' ||
               'set_name' ||
+              'connect' ||
               'permissions_reset':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true})}\n');
         case 'shares' || 'share' || 'unshare':

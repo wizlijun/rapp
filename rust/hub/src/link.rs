@@ -21,8 +21,8 @@ use rapp_net::line::{read_json, read_json_max, write_json, LineTooLong, HISTORY_
 use rapp_net::log::Lvl;
 use rapp_net::msg::Op;
 use rapp_net::quic::{bi, connect, ALPN_PEER};
-use rapp_wire::tls::{device_client_config, ALPN_DEVICE, SNI};
-use rapp_wire::{Fp, Identity, Key};
+use rapp_wire::tls::{device_client_config, peer_fp, ALPN_DEVICE, SNI};
+use rapp_wire::{Connect, Fp, Identity, Key};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -30,6 +30,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const LAN_WAIT: Duration = Duration::from_millis(500);
+/// How long an address in a connect string has to answer. Longer than `LAN_WAIT`: they are asked together, and
+/// it may be this device's first packet on that network.
+const CONNECT_WAIT: Duration = Duration::from_millis(1500);
 const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// `open_term`'s reply: the host's service waits up to 30 s for its terminal worker, whose open may queue behind
 /// another one and then waits up to 20 s for the window.
@@ -243,6 +246,15 @@ impl Dialer {
         };
         tokio::time::timeout(REPLY_WAIT, wait).await.map_err(|_| anyhow!("no reply"))?
     }
+}
+
+/// The device that answers at `addr`, by its certificate: the handshake only, no password. Over `rapp/1`, where A
+/// takes a connection that says nothing for a dropped probe; over `rapp/2` it would log a refusal.
+async fn who_answers(ep: &Endpoint, addr: SocketAddr) -> Option<Fp> {
+    let conn = connect(ep, addr, ALPN_PEER, CONNECT_WAIT).await.ok()?;
+    let fp = peer_fp(&conn).ok();
+    conn.close(0u32.into(), b"answered");
+    fp
 }
 
 /// A definite answer of the host (or of the stored fingerprint) that retrying cannot change.
@@ -728,6 +740,54 @@ impl Hub {
         }
         let name = r["name"].as_str().unwrap_or(&id).to_string();
         self.save_host(Host { id, name, password: password.into(), lan: vec![addr], fp: None, route, os: saved.and_then(|h| h.os) })
+    }
+
+    /// `add_connect`: adds the host a connect string names (connect-string spec §6).
+    pub(crate) async fn add_connect(&self, text: &str) -> Result<Value> {
+        let c = Connect::decode(text)?;
+        self.unless_away(self.add_connect_now(&c)).await
+    }
+
+    /// The string's addresses are asked together, and the password goes to one that answered at a time. A device
+    /// that calls it wrong is not asked again at its other addresses: A counts misses. The others still are: an
+    /// address (a VM bridge, a lease handed on) may be another rApp's here. Then B's own relay, if it has one: A
+    /// may be on it too. B's relay and key are only read.
+    async fn add_connect_now(&self, c: &Connect) -> Result<Value> {
+        let mut asked = tokio::task::JoinSet::new();
+        for &addr in &c.addrs {
+            let (ep, to) = (self.ep.clone(), if self.dual_stack { rapp_net::quic::mapped(addr) } else { addr });
+            asked.spawn(async move { who_answers(&ep, to).await.map(|fp| (addr, fp)) });
+        }
+        // "bad password" also comes with the address in front (`dial`).
+        let wrong = |e: &anyhow::Error| e.to_string().ends_with("bad password");
+        let (mut refused, mut why) = (Vec::new(), None);
+        while let Some(done) = asked.join_next().await {
+            let Ok(Some((addr, fp))) = done else { continue };
+            if refused.contains(&fp) {
+                continue;
+            }
+            match self.add_host_now(&format!("{}@{addr}", c.id), Some(&c.password)).await {
+                Ok(added) => return Ok(added),
+                Err(e) if wrong(&e) => refused.push(fp),
+                Err(e) => why = Some(e),
+            }
+        }
+        if matches!(self.relay().await, Ok(Some(_))) {
+            match self.add_by_id(c.id.clone(), Some(&c.password)).await {
+                Err(e) if !wrong(&e) => {}
+                done => return done,
+            }
+        }
+        if !refused.is_empty() {
+            bail!("bad password");
+        }
+        let why = why.unwrap_or_else(|| anyhow!("connect unreachable"));
+        // Seen over `rapp/2` before, so never added by password (`add_host_now`), and the key no longer gets in.
+        let seen = self.hosts.get(&c.id).is_some_and(|h| h.fp.is_some());
+        if seen && matches!(why.to_string().as_str(), "missing password" | "not trusted") {
+            bail!("connect saved before");
+        }
+        Err(why)
     }
 
     /// `add_host` by bare ID: found through the relay, reached on the addresses it reports or else
