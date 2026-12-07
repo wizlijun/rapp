@@ -14,6 +14,8 @@ use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{MAX_KEYS, MAX_TEXT};
 #[cfg(unix)]
 use crate::pty::reply::{When, NOT_AT_PROMPT};
+#[cfg(unix)]
+use crate::pty::saved;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
@@ -28,7 +30,8 @@ pub mod code {
     pub const NOT_FOUND: &str = "not found";
     /// More than one terminal has the name; `ids` are theirs.
     pub const AMBIGUOUS: &str = "ambiguous";
-    /// A terminal did not answer before anything was sent: worth trying again.
+    /// A terminal did not answer: worth trying again. Nothing was sent, but for `end_own`, which may have asked the terminal to
+    /// end already; asking again does no harm.
     pub const BUSY: &str = "busy";
     /// The terminal was opened by an older version that cannot do this.
     pub const OLD_WINDOW: &str = "old window";
@@ -51,6 +54,8 @@ pub mod code {
     pub const NO_DIR: &str = "no such directory";
     /// The new terminal's shell never came to a prompt; the terminal was ended again.
     pub const NO_PROMPT: &str = "no prompt";
+    /// What was to run in the new terminal did not, and the terminal could not be ended again for all that is known.
+    pub const LEFT_OPEN: &str = "left open";
     pub const INVALID_COMMAND: &str = "invalid command";
     pub const UNSUPPORTED: &str = "unsupported";
     /// The text was on its way and no answer came: it may have arrived.
@@ -64,6 +69,9 @@ pub const MAX_CHILDREN: usize = 8;
 /// How often a new terminal is asked whether its shell is at the prompt.
 #[cfg(unix)]
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
+/// How long a new terminal that did not answer is left alone before it is asked to end again.
+#[cfg(unix)]
+const END_AGAIN: Duration = Duration::from_secs(1);
 
 /// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
 #[derive(Deserialize, Debug)]
@@ -154,7 +162,20 @@ impl Worker {
         }
     }
 
-    /// The live terminal `term`: its id, or its name ([`is_called`]). The error is the answer.
+    /// A scan; with a holder too slow to answer, again up to three times.
+    async fn patient_scan(&self) -> local::Scan {
+        let mut scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
+        for _ in 0..3 {
+            if scan.silent == 0 {
+                break;
+            }
+            scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
+        }
+        scan
+    }
+
+    /// The live terminal `term`: its id, or its name ([`is_called`]). Whose a name is can be told only once every holder has
+    /// answered; one that is still silent may have it. The error is the answer.
     async fn resolve(&self, term: &str) -> Result<Status, Value> {
         let none = |busy: bool| json!({ "error": if busy { code::BUSY } else { code::NOT_FOUND } });
         if is_term(term) {
@@ -162,10 +183,13 @@ impl Worker {
             let id = id.ok_or_else(|| none(false))?;
             return self.find_pty(&id.name).await.map_err(|e| none(e == TERM_BUSY));
         }
-        let (live, busy) = self.sure_statuses().await;
-        let mut called: Vec<Status> = live.into_iter().filter(|s| is_called(&s.name, term)).collect();
+        let scan = self.patient_scan().await;
+        if scan.silent > 0 {
+            return Err(none(true));
+        }
+        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| is_called(&s.name, term)).collect();
         match called.len() {
-            0 => Err(none(busy)),
+            0 => Err(none(scan.refused)),
             1 => Ok(called.remove(0)),
             _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
         }
@@ -306,7 +330,8 @@ impl Worker {
 
     /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
-    /// front alone. When `gone` completes before its turn, no window is opened.
+    /// front alone. When `gone` completes before its turn, no window is opened; when it does while the window opens, the
+    /// terminal is ended again.
     #[cfg(unix)]
     pub(super) async fn open_cmd(
         &self,
@@ -323,10 +348,8 @@ impl Worker {
             Err(e) => return json!({ "error": e }),
         };
         // `opening` is free again: the shell may take its time.
-        if let Some(line) = line {
-            if let Err(e) = self.run_first(&st, &line, gone).await {
-                return e;
-            }
+        if let Err(e) = self.run_first(&st, line.as_deref(), gone).await {
+            return e;
         }
         json!({ "ok": true, "term": pty_id(&st), "name": st.name })
     }
@@ -386,7 +409,7 @@ impl Worker {
             Some(c) => self.opener(c).await?,
             None => None,
         };
-        let by = opener.as_ref().map(|s| By { dev: here.into(), term: pty_id(s), name: s.name.clone() });
+        let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
         let app = match opener.as_ref().and_then(|s| s.term_program.as_deref()) {
             Some("Apple_Terminal") => Some("Terminal"),
             Some("ghostty") => Some("Ghostty"),
@@ -396,51 +419,87 @@ impl Worker {
         let app = app.filter(|a| self.app_ok(a, &launchers).is_ok()).map(String::from);
         let app = app.or_else(|| self.first_app(&launchers)).ok_or(NO_LAUNCHER)?;
         let tty = opener.and_then(|s| s.tty).filter(|t| !t.is_empty());
-        let new = NewTerm { name, by: by.as_ref(), background: true };
+        let new = NewTerm { name, by: by.as_ref(), background: true, never_late: true };
         let st = self.start_named(&app, &shell.path, Some(cwd), None, tty.as_deref(), new).await?;
         Ok((st, line))
     }
 
-    /// The terminal `caller` is, when it may open one more; none when it is gone. With a holder too slow to answer, that
-    /// cannot be told: looked again up to three times.
+    /// The terminal `caller` is, when it may open one more, and its status when it answers; none when it is gone. A silent
+    /// holder may be one more of the caller's, and counts as one.
     #[cfg(unix)]
-    async fn opener(&self, caller: &Caller) -> Result<Option<Status>, &'static str> {
-        let mut scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
-        for _ in 0..3 {
-            if !scan.busy {
-                break;
-            }
-            scan = super::scan_told(&self.opts.pty_dir, &self.seen).await;
-        }
+    async fn opener(&self, caller: &Caller) -> Result<Option<(By, Option<Status>)>, &'static str> {
+        let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
-        if scan.live.iter().filter(opened).count() >= MAX_CHILDREN {
+        let open = scan.live.iter().filter(opened).count();
+        if open >= MAX_CHILDREN {
             return Err(code::TOO_MANY);
         }
-        if scan.busy {
+        if open + scan.silent >= MAX_CHILDREN {
             return Err(code::BUSY);
         }
-        Ok(scan.live.into_iter().find(|s| pty_id(s) == caller.term))
+        let by = |name: &str| By { dev: caller.dev.clone(), term: caller.term.clone(), name: name.into() };
+        if let Some(s) = scan.live.iter().find(|s| pty_id(s) == caller.term) {
+            return Ok(Some((by(&s.name), Some(s.clone()))));
+        }
+        match self.silent_name(caller, &scan.live) {
+            Some(name) => Ok(Some((by(&name), None))),
+            None if scan.silent > 0 => Err(code::BUSY),
+            None => Ok(None),
+        }
     }
 
-    /// Type `line` in the new terminal `st` at its shell's first prompt. When that cannot be done, or `gone` completes first
-    /// (nobody would be told of it), the terminal is ended, not left with an idle shell; but not when the line may have
-    /// gone. The error is the answer.
+    /// The name of the terminal `caller` is, when it did not answer the scan that found `live` but lives for sure: the holder
+    /// that keeps its snapshot still has its socket, which the scan would have removed.
     #[cfg(unix)]
-    async fn run_first(&self, st: &Status, line: &str, gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), Value> {
-        let e = match self.type_first(st, line, gone).await {
-            Ok(()) => return Ok(()),
-            Err(e) => e,
+    fn silent_name(&self, caller: &Caller, live: &[Status]) -> Option<String> {
+        let id = TermId::parse(&caller.term).ok().filter(|id| id.backend == PTY && id.host.is_none())?;
+        let s = saved::read(&self.opts.pty_dir, &id.name)?;
+        let answered = live.iter().any(|l| Some(l.pid) == s.pid);
+        (!answered && saved::held(&self.opts.pty_dir, &s, self.boot_time())).then_some(s.name)
+    }
+
+    /// Type `line`, if any, in the new terminal `st` at its shell's first prompt. When that cannot be done, or `gone` completes
+    /// first (nobody would be told of the terminal), it is ended, not left with an idle shell; but not when the line may
+    /// have gone. The error is the answer.
+    #[cfg(unix)]
+    async fn run_first(
+        &self,
+        st: &Status,
+        line: Option<&str>,
+        gone: Pin<&mut impl Future<Output = ()>>,
+    ) -> Result<(), Value> {
+        let done = match line {
+            Some(line) => self.type_first(st, line, gone).await,
+            None => tokio::select! {
+                biased;
+                _ = gone => Err(ASKER_GONE.into()),
+                _ = std::future::ready(()) => Ok(()),
+            },
         };
-        if e != code::UNSURE {
-            let id = pty_id(st);
-            for _ in 0..3 {
-                if !matches!(self.end(&id).await, Err(e) if e == TERM_BUSY) {
-                    break;
-                }
-            }
-            self.sweep_later();
+        match done {
+            Ok(()) => Ok(()),
+            Err(e) if e == code::UNSURE || self.end_new(st).await => Err(refused(&e, st)),
+            Err(_) => Err(refused(code::LEFT_OPEN, st)),
         }
-        Err(refused(&e, st))
+    }
+
+    /// End the new terminal `st`, asking up to three times; whether it did.
+    #[cfg(unix)]
+    async fn end_new(&self, st: &Status) -> bool {
+        let id = pty_id(st);
+        let mut ended = false;
+        for wait in [Duration::ZERO, END_AGAIN, END_AGAIN] {
+            tokio::time::sleep(wait).await;
+            ended = match self.end(&id).await {
+                Ok(()) => true,
+                Err(e) => e == NO_TEXT_TERMINAL,
+            };
+            if ended {
+                break;
+            }
+        }
+        self.sweep_later();
+        ended
     }
 
     #[cfg(unix)]
@@ -525,9 +584,10 @@ mod tests {
     }
 
     /// A holder of this process that has the shell at its first prompt, and for `say` the answer `says` (none: it never
-    /// answers). What it is asked, its status left out, comes out of the channel.
+    /// answers); asked to end it is silent the first `mute` times. What it is asked, its status left out, comes out
+    /// of the channel.
     #[cfg(unix)]
-    fn fake(w: &Worker, says: Option<&'static str>) -> (Status, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    fn fake(w: &Worker, says: Option<&'static str>, mut mute: usize) -> (Status, tokio::sync::mpsc::UnboundedReceiver<String>) {
         let pid = std::process::id();
         let dir = &w.opts.pty_dir;
         local::ensure_dirs(dir).unwrap();
@@ -549,6 +609,12 @@ mod tests {
                         held.push(s);
                         continue;
                     }
+                    ("end", _) if mute > 0 => {
+                        mute -= 1;
+                        let _ = tx.send(head.op);
+                        held.push(s);
+                        continue;
+                    }
                     ("say", Some(a)) => a.to_string(),
                     _ => json!({ "ok": true }).to_string(),
                 };
@@ -564,14 +630,24 @@ mod tests {
     /// What `run_first` answers with such a holder, and what that was asked.
     #[cfg(unix)]
     async fn first(says: Option<&'static str>, gone: impl Future<Output = ()>) -> (Result<(), Value>, Vec<String>) {
+        first_of(Some("hush-cmd"), says, 0, gone).await
+    }
+
+    #[cfg(unix)]
+    async fn first_of(
+        line: Option<&str>,
+        says: Option<&'static str>,
+        mute: usize,
+        gone: impl Future<Output = ()>,
+    ) -> (Result<(), Value>, Vec<String>) {
         let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
         let mut opts = super::super::ServeOpts::new(d.path().join("term.json"));
         opts.launch_with = Some("/usr/bin/true".into());
         opts.prompt_wait = Duration::from_millis(400);
         let w = Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0);
-        let (st, mut ops) = fake(&w, says);
+        let (st, mut ops) = fake(&w, says, mute);
         tokio::pin!(gone);
-        let r = w.run_first(&st, "hush-cmd", gone).await;
+        let r = w.run_first(&st, line, gone).await;
         (r, std::iter::from_fn(|| ops.try_recv().ok()).collect())
     }
 
@@ -598,5 +674,26 @@ mod tests {
         let (r, asked) = first(Some(r#"{"ok":true,"seq":1}"#), std::future::ready(())).await;
         assert!(r.is_err());
         assert_eq!(asked, ["end"]);
+    }
+
+    /// The same with nothing to run: nobody would know of the terminal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_terminal_whose_asker_left_is_ended() {
+        assert_eq!(first_of(None, None, 0, std::future::pending()).await, (Ok(()), words(&[])));
+        let (r, asked) = first_of(None, None, 0, std::future::ready(())).await;
+        assert!(r.is_err());
+        assert_eq!(asked, ["end"]);
+    }
+
+    /// That the terminal is gone again is said only when it is.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_terminal_that_does_not_end_is_said_to_be_open() {
+        let says = Some(r#"{"error":"unsupported"}"#);
+        for (mute, error) in [(1, code::OLD_WINDOW), (usize::MAX, code::LEFT_OPEN)] {
+            let (r, asked) = first_of(Some("hush-cmd"), says, mute, std::future::pending()).await;
+            assert_eq!(r, Err(json!({"error": error, "term": "term:pty:0123456789abcdef"})), "{asked:?}");
+        }
     }
 }

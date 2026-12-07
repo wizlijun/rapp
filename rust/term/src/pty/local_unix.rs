@@ -1,5 +1,4 @@
 //! Unix transport for `pty::local`: `UnixStream` / `UnixListener` over `pty/<pid>.sock`.
-//! Moved from `local.rs` without changing behaviour.
 
 use anyhow::{anyhow, bail, Context};
 use std::io::Read;
@@ -104,10 +103,89 @@ pub async fn connect(path: &Path, op: &str, token: &str) -> std::io::Result<Stre
     Ok(s)
 }
 
-/// Whether a failed connect means nobody listens. Any other error (too many files, a full backlog, no access)
-/// says nothing about the process behind the socket, so its file must stay.
+/// Whether a failed connect means nobody listens (on macOS, a refused one only unless [`listens`]). Any other error (too
+/// many files, a full backlog on Linux, no access) says nothing about the process behind the socket, so its file must stay.
 pub fn gone(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound)
+}
+
+/// Whether the process that the refusing socket `path` is named after listens on it all the same. macOS refuses when the
+/// backlog is full too, as it gets with a holder that is stopped or stuck. The process's own sockets are looked at: its pid
+/// may be another process's by now, another holder's even.
+#[cfg(target_os = "macos")]
+pub(super) fn listens(path: &Path) -> bool {
+    let pid = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<i32>().ok()).filter(|p| *p > 0);
+    let Some(pid) = pid else { return false };
+    match listening(pid) {
+        Ok(bound) => bound.iter().any(|b| same_socket(b, path)),
+        // No such process, or another user's: not the holder. Anything else says nothing.
+        Err(e) => !matches!(e.raw_os_error(), Some(libc::ESRCH | libc::EPERM)),
+    }
+}
+
+/// Linux refuses only where nobody listens: with a full backlog the caller waits.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn listens(_path: &Path) -> bool {
+    false
+}
+
+/// Whether a socket bound as `bound` is the one at `path`: `listen` gives it another extension first, and its directory may
+/// be written in another way. One that cannot be looked up (relative, moved since) is taken for the same.
+#[cfg(target_os = "macos")]
+fn same_socket(bound: &Path, path: &Path) -> bool {
+    let dir = |p: &Path| p.parent().filter(|d| d.is_absolute()).and_then(|d| std::fs::canonicalize(d).ok());
+    let named = bound.file_stem() == path.file_stem() && bound.extension().is_some_and(|x| x == "new" || x == "sock");
+    named && dir(bound).zip(dir(path)).is_none_or(|(a, b)| a == b)
+}
+
+/// The addresses of the unix sockets process `pid` listens on, as they were bound.
+#[cfg(target_os = "macos")]
+fn listening(pid: i32) -> std::io::Result<Vec<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    // `struct socket_fdinfo` of <sys/proc_info.h>, which the libc crate does not have: its size, and where in it are
+    // `soi_options`, `soi_kind` and `unsi_addr` (a `sockaddr_un`: length, family, path).
+    const SIZE: usize = 792;
+    const OPTIONS: usize = 188;
+    const KIND: usize = 256;
+    const ADDR: usize = 280;
+    const PROC_PIDFDSOCKETINFO: i32 = 3;
+    const SOCKINFO_UN: i32 = 3;
+
+    let one = std::mem::size_of::<libc::proc_fdinfo>();
+    let mut fds: Vec<libc::proc_fdinfo> = Vec::new();
+    let mut room = 256;
+    loop {
+        fds.clear();
+        fds.reserve(room);
+        // SAFETY: `fds` has room for that many bytes.
+        let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (room * one) as i32) };
+        if n <= 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let n = n as usize / one;
+        // SAFETY: the kernel wrote `n` of them.
+        unsafe { fds.set_len(n) };
+        // A full list may be cut short.
+        if n < room {
+            break;
+        }
+        room *= 2;
+    }
+    let mut bound = Vec::new();
+    for fd in fds.iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32) {
+        let mut info = [0u8; SIZE];
+        // SAFETY: `info` is as long as said.
+        let n = unsafe { libc::proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, info.as_mut_ptr().cast(), SIZE as i32) };
+        let kind = i32::from_ne_bytes([info[KIND], info[KIND + 1], info[KIND + 2], info[KIND + 3]]);
+        let options = i16::from_ne_bytes([info[OPTIONS], info[OPTIONS + 1]]);
+        if n as usize != SIZE || kind != SOCKINFO_UN || i32::from(options) & libc::SO_ACCEPTCONN == 0 {
+            continue;
+        }
+        let end = ADDR + (info[ADDR] as usize).max(2);
+        let addr = info[ADDR + 2..end].split(|b| *b == 0).next().unwrap_or_default();
+        bound.push(PathBuf::from(std::ffi::OsStr::from_bytes(addr)));
+    }
+    Ok(bound)
 }
 
 /// The socket files under `pty/`.

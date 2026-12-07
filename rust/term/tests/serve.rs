@@ -1937,29 +1937,144 @@ async fn a_reopened_opener_takes_over() {
     w.stop().await;
 }
 
+/// A process that is stopped, as a stuck one is; it goes on when this is dropped.
+struct Frozen(i32);
+
+impl Frozen {
+    fn new(win: &Window) -> Frozen {
+        let pid = win.pid() as i32;
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+        Frozen(pid)
+    }
+
+    /// Its socket has so many callers waiting that on macOS it refuses the next, as one nobody listens on does. Linux lets
+    /// that one wait.
+    fn fill(&self, w: &Worker) -> std::path::PathBuf {
+        let sock = rapp_term::pty::local::socket_path(&w.pty_dir(), self.0 as u32).unwrap();
+        if cfg!(target_os = "macos") {
+            let refused = (0..5000).find_map(|_| std::os::unix::net::UnixStream::connect(&sock).err()).expect("never full");
+            assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+        }
+        sock
+    }
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        unsafe { libc::kill(self.0, libc::SIGCONT) };
+    }
+}
+
 #[tokio::test]
 async fn a_busy_parent_is_not_gone() {
     let w = Worker::start(None).await;
     let (boss_win, boss) = window(&w, "boss", CAT).await;
     let (_other, other) = window(&w, "other", CAT).await;
     let (_third, third) = window(&w, "third", CAT).await;
-    let (mut kid_win, kid) = child(&w, "kid", CAT, &boss, "boss").await;
+    let (mut kid_win, kid) = child(&w, "kid", ASKS, &boss, "boss").await;
+    let seq = wait_st(&w, &kid, "blocked").await;
     assert_eq!(one(&w, json!({"op": "rename", "term": other, "name": "boss"})).await, json!({"ok": true}));
-    unsafe { libc::kill(boss_win.pid() as i32, libc::SIGSTOP) };
+    let frozen = Frozen::new(&boss_win);
     let busy = json!({"error": "busy", "term": kid});
-    assert_eq!(one(&w, end_own(Some(&other), &kid)).await, busy);
-    // The caller itself may be the one that does not answer.
-    assert_eq!(one(&w, end_own(Some(&boss), &kid)).await, busy);
-    // Gone or not, it is not this one's.
-    assert_eq!(one(&w, end_own(Some(&third), &kid)).await, json!({"error": "not own", "term": kid}));
-    // Nor is anything opened for a caller whose terminals cannot all be counted, or who cannot be found.
-    for who in [&boss, &other] {
-        assert_eq!(one(&w, open_cmd(Some(who), None, "/tmp", &[])).await, json!({"error": "busy"}));
+    // However long it has been: first it does not answer, in the end it cannot even be called.
+    for full in [false, true] {
+        let sock = if full { frozen.fill(&w) } else { rapp_term::pty::local::socket_path(&w.pty_dir(), boss_win.pid()).unwrap() };
+        assert_eq!(one(&w, end_own(Some(&other), &kid)).await, busy, "{full}");
+        assert_eq!(one(&w, say(Some(&other), &kid, "hush-c1", Some(seq))).await, busy, "{full}");
+        // The caller itself may be the one that does not answer.
+        assert_eq!(one(&w, end_own(Some(&boss), &kid)).await, busy, "{full}");
+        // Gone or not, it is not this one's.
+        assert_eq!(one(&w, end_own(Some(&third), &kid)).await, json!({"error": "not own", "term": kid}), "{full}");
+        // Nor is the silent one itself gone.
+        assert_eq!(find(&w, &boss).await, json!({"error": "busy"}), "{full}");
+        assert!(sock.exists(), "{full}");
     }
-    // A name nobody who answers has may be the silent one's.
-    assert_eq!(find(&w, "nobody").await, json!({"error": "busy"}));
-    unsafe { libc::kill(boss_win.pid() as i32, libc::SIGCONT) };
-    assert!(kid_win.alive());
+    drop(frozen);
+    assert!(kid_win.alive() && !kid_win.output().contains("hush"));
+    let end = Instant::now() + Duration::from_secs(10);
+    while find(&w, &boss).await["ok"] != true {
+        assert!(Instant::now() < end, "it never came back");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    w.stop().await;
+}
+
+/// Which terminal has a name can be told only when all of them have said theirs.
+#[tokio::test]
+async fn a_name_is_not_looked_up_past_a_silent_terminal() {
+    let w = Worker::start(None).await;
+    let (first, _) = window(&w, "w", CAT).await;
+    let (mut second, id) = window(&w, "w-2", CAT).await;
+    let frozen = Frozen::new(&first);
+    let busy = json!({"error": "busy"});
+    let read = |term: &str| json!({"op": "read", "term": term, "lines": 0});
+    for req in [say(None, "w", "hush-d1", None), json!({"op": "find", "term": "w"}), read("w"), end_own(None, "w")] {
+        assert_eq!(one(&w, req.clone()).await, busy, "{req}");
+    }
+    // Not even a name nobody who answers has; and with two that have it there may be a third.
+    assert_eq!(find(&w, "nobody").await, busy);
+    let (_third, _) = window(&w, "w-3", CAT).await;
+    assert_eq!(find(&w, "w").await, busy);
+    // An id is one terminal's, whoever else is silent.
+    assert_eq!(one(&w, say(None, &id, "yes-d2", None)).await, json!({"ok": true, "term": id, "seq": null}));
+    second.wait_output("yes-d2\r\nyes-d2");
+    assert!(second.alive() && !second.output().contains("hush"), "{:?}", second.output());
+    assert_eq!(one(&w, read(&id)).await["ok"], true);
+    drop(frozen);
+    assert_eq!(find(&w, "w").await["error"], "ambiguous");
+    w.stop().await;
+}
+
+/// A silent terminal may be one of the caller's: it counts as one, and stops nothing else.
+#[tokio::test]
+async fn one_silent_terminal_does_not_stop_every_open() {
+    let w = homed_worker().await;
+    let (boss_win, boss) = window(&w, "boss", CAT).await;
+    let mut kids = Vec::new();
+    for n in 1..=8 {
+        kids.push(child(&w, &format!("kid{n}"), CAT, &boss, "boss").await);
+    }
+    let open = |name| open_cmd(Some(&boss), Some(name), "/tmp", &[]);
+    let (last, _) = kids.pop().unwrap();
+    let frozen = Frozen::new(&last);
+    // Seven, and perhaps an eighth.
+    assert_eq!(one(&w, open("new1")).await, json!({"error": "busy"}));
+    let (mut kid, id) = kids.pop().unwrap();
+    assert_eq!(one(&w, end_own(Some(&boss), &id)).await, json!({"ok": true, "term": id}));
+    kid.wait_exit();
+    assert_eq!(one(&w, open("new2")).await["ok"], true);
+    assert_eq!(one(&w, open("new3")).await, json!({"error": "busy"}));
+    drop(frozen);
+    assert_eq!(one(&w, open("new4")).await, json!({"error": "too many"}));
+    let (mut kid, id) = kids.pop().unwrap();
+    assert_eq!(one(&w, end_own(Some(&boss), &id)).await, json!({"ok": true, "term": id}));
+    kid.wait_exit();
+
+    // The silent one is the caller: it lives, so what it opens is its own.
+    let frozen = Frozen::new(&boss_win);
+    // One nobody knows may be the silent one, or gone.
+    assert_eq!(one(&w, open_cmd(Some(FAKE), Some("new5"), "/tmp", &[])).await, json!({"error": "busy"}));
+    drop(kids.pop());
+    let v = one(&w, open("new6")).await;
+    assert_eq!(v["ok"], true, "{v}");
+    let by = pty::wait_status(&w.pty_dir(), "new6").await.by.unwrap();
+    assert_eq!((by.dev.as_str(), by.term.as_str(), by.name.as_str()), (DEV, boss.as_str(), "boss"));
+    drop(frozen);
+    let told = one(&w, json!({"op": "told"})).await;
+    for n in [1, 3, 4, 5] {
+        assert!(!told["terms"].as_array().unwrap().iter().any(|t| t["name"] == format!("new{n}")), "{told}");
+    }
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+/// The command has failed: a window that comes after all must not become a terminal nobody knows of.
+#[tokio::test]
+async fn a_window_too_late_for_open_cmd_finds_nothing_to_run() {
+    let w = Worker::start_with(short_dir(), None, None, Some(Path::new("/usr/bin/true"))).await;
+    let v = one(&w, open_cmd(None, None, "/tmp", &["echo", "x"])).await;
+    assert_eq!(v, json!({"error": "the terminal window did not start in 10 s"}));
+    assert_eq!(std::fs::read_dir(w.pty_dir().join("launch")).unwrap().count(), 0);
     w.stop().await;
 }
 

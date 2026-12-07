@@ -182,10 +182,26 @@ fn is_zero(n: &u64) -> bool {
 pub enum Probe {
     /// Nobody listens: a leftover endpoint file.
     Gone,
-    /// Connected but no reply in time.
+    /// No reply in time, or no connection though somebody listens.
     Busy,
     /// An error reply, or one that is no status.
     Refused(String),
+}
+
+/// What the failed connect `e` to `path` says of its holder: [`Probe::Gone`] only when that is sure.
+pub fn unreached(path: &Path, e: &std::io::Error) -> Probe {
+    #[cfg(unix)]
+    let there = e.kind() == std::io::ErrorKind::ConnectionRefused && imp::listens(path);
+    #[cfg(not(unix))]
+    let there = {
+        let _ = path;
+        false
+    };
+    if gone(e) && !there {
+        Probe::Gone
+    } else {
+        Probe::Busy
+    }
 }
 
 async fn send_head(s: &mut Stream, op: &str, token: &str) -> std::io::Result<()> {
@@ -207,7 +223,7 @@ pub fn new_key() -> String {
 /// Asks the endpoint at `path` for its status.
 pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     let ask = async {
-        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
+        let mut s = imp::dial(path).await.map_err(|e| unreached(path, &e))?;
         send_head(&mut s, "status", token).await.map_err(|_| Probe::Busy)?;
         let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
         let Ok(Got::Line(line)) = got else {
@@ -231,7 +247,7 @@ async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), 
 /// `wait`; the error is the run's reason.
 async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
     let ask = async {
-        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
+        let mut s = imp::dial(path).await.map_err(|e| unreached(path, &e))?;
         send_head_with(&mut s, req, token).await.map_err(|_| Probe::Busy)?;
         let got = Lines::new(BufReader::new(s), limit).next().await;
         let Ok(Got::Line(line)) = got else {
@@ -285,7 +301,7 @@ pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
 /// session missing from the statuses may be that one.
 pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
     let s = scan_told(term_dir, token).await;
-    (s.live, s.busy)
+    (s.live, s.silent > 0)
 }
 
 /// What a scan of `pty/` found.
@@ -293,8 +309,8 @@ pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
 pub struct Scan {
     /// The statuses, by name.
     pub live: Vec<Status>,
-    /// Some endpoint gave no status in time.
-    pub busy: bool,
+    /// How many endpoints gave no status in time.
+    pub silent: usize,
     /// Some endpoint answered, but with no status (another token, a version not understood here, a closed connection).
     pub refused: bool,
 }
@@ -313,7 +329,7 @@ pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
             Err(Probe::Gone) => {
                 let _ = std::fs::remove_file(&path);
             }
-            Err(Probe::Busy) => scan.busy = true,
+            Err(Probe::Busy) => scan.silent += 1,
             Err(Probe::Refused(_)) => scan.refused = true,
         }
     }
@@ -602,6 +618,67 @@ mod tests {
         assert!(!dir.join("pty/1.sock").exists() && dir.join("pty/3.sock").exists());
         assert_eq!(status(&dir.join("pty/3.sock"), &tok).await.unwrap_err(), Probe::Busy);
         assert_eq!(status(&dir.join("pty/1.sock"), &tok).await.unwrap_err(), Probe::Gone);
+    }
+
+    /// On macOS a socket with too many callers waiting refuses as well: its holder is stuck, not gone.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_full_socket_is_busy_and_stays() {
+        let fill = |p: &Path| (0..5000).find_map(|_| std::os::unix::net::UnixStream::connect(p).err()).expect("never full");
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let tok = token(d.path()).unwrap();
+        let (l, path) = listen(d.path(), std::process::id()).await.unwrap();
+        assert_eq!(fill(&path).kind(), std::io::ErrorKind::ConnectionRefused);
+        assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Busy);
+        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Busy);
+        assert!(scan_all(d.path(), &tok).await.1 && path.exists());
+        // However the directory is written.
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        assert_ne!(real, d.path());
+        assert!(scan_all(&real, &tok).await.1 && path.exists());
+        // This process goes on, but listens there no more. That it does elsewhere is another terminal's matter.
+        let d2 = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d2.path()).unwrap();
+        let _elsewhere = listen(d2.path(), std::process::id()).await.unwrap();
+        // Nor does one who was let in count as listening.
+        let (_let_in, _) = l.accept().await.unwrap();
+        fill(&path);
+        drop(l);
+        assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Gone);
+        assert!(!scan_all(d.path(), &tok).await.1 && !path.exists());
+        // One from before sockets were put in place under another name.
+        let _old = tokio::net::UnixListener::bind(&path).unwrap();
+        fill(&path);
+        assert!(scan_all(d.path(), &tok).await.1 && path.exists());
+    }
+
+    /// Left by a holder that was killed: its pid is nobody's, or has gone to another process since.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_leftover_socket_goes_whoever_has_its_pid_now() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let tok = token(d.path()).unwrap();
+        let mut dead = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        dead.wait().unwrap();
+        let mut other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        // The last is root's.
+        let left = [dead.id(), other.id(), 1].map(|pid| socket_path(d.path(), pid).unwrap());
+        for p in &left {
+            drop(std::os::unix::net::UnixListener::bind(p).unwrap());
+            // A process another test starts just then has the socket too, until it runs its program.
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while std::os::unix::net::UnixStream::connect(p).is_ok() {
+                assert!(std::time::Instant::now() < end, "somebody listens on {p:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (live, busy) = scan_all(d.path(), &tok).await;
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(live.is_empty() && !busy);
+        assert!(left.iter().all(|p| !p.exists()));
     }
 
     #[cfg(unix)]

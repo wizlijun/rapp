@@ -71,13 +71,15 @@ const FROM_LAST: &str = "last";
 /// How often a new terminal looks for a system dialog on the screen while its window is awaited.
 #[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
-/// What a new terminal is called, who opened it, and whether its window may leave the front alone.
+/// What a new terminal is called, who opened it, whether its window may leave the front alone, and whether one that comes
+/// after its open failed finds nothing to run.
 #[cfg(unix)]
 #[derive(Default)]
 struct NewTerm<'a> {
     name: Option<&'a str>,
     by: Option<&'a crate::by::By>,
     background: bool,
+    never_late: bool,
 }
 
 /// An open whose asker closed before its turn; nobody reads it.
@@ -622,7 +624,7 @@ impl Worker {
     /// The live terminals, and whether one more may be: some holder did not answer, or not with a status.
     async fn sure_statuses(&self) -> (Vec<Status>, bool) {
         let s = scan_told(&self.opts.pty_dir, &self.seen).await;
-        (s.live, s.busy || s.refused)
+        (s.live, s.silent > 0 || s.refused)
     }
 
     /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder gave no
@@ -1036,8 +1038,8 @@ impl Worker {
         let how = if new.background { launch::How::Background } else { launch::How::Front };
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
-        // held up by a system dialog: answered, the window starts after all.
-        if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
+        // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
+        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
             || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
             let _ = std::fs::remove_file(&file);
         }
@@ -1234,7 +1236,7 @@ impl Worker {
         let stream = match local::token(&self.opts.pty_dir) {
             Ok(t) => local::connect(&path, "view", &t)
                 .await
-                .map_err(|e| if local::gone(&e) { NO_TEXT_TERMINAL } else { TERM_BUSY }),
+                .map_err(|e| if local::unreached(&path, &e) == local::Probe::Gone { NO_TEXT_TERMINAL } else { TERM_BUSY }),
             Err(_) => Err(TERM_BUSY),
         };
         let stream = match stream {
@@ -1332,14 +1334,14 @@ impl Drop for Ended<'_> {
 /// pids whose socket file is still there.
 async fn scan_pty(dir: &std::path::Path, seen: &Seen) -> (Vec<Status>, bool) {
     let s = scan_told(dir, seen).await;
-    (s.live, s.busy)
+    (s.live, s.silent > 0)
 }
 
 /// [`scan_pty`], and whether a holder answered with no status.
 async fn scan_told(dir: &std::path::Path, seen: &Seen) -> local::Scan {
     let got = match local::token(dir) {
         Ok(t) => local::scan_told(dir, &t).await,
-        Err(_) => local::Scan { busy: !local::endpoints(dir).is_empty(), ..Default::default() },
+        Err(_) => local::Scan { silent: local::endpoints(dir).len(), ..Default::default() },
     };
     let mut seen = lock(seen);
     seen.retain(|_, pid| local::endpoint_path(dir, *pid).is_ok_and(|p| p.exists()));
