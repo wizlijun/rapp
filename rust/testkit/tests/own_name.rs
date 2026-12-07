@@ -89,6 +89,7 @@ async fn set_name_rewrites_device_json() {
         own_ports: true,
         load: Some(fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     })

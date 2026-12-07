@@ -475,6 +475,7 @@ async fn resident_appears_only_with_the_argument() {
         own_ports: true,
         load: Some(common::fake_load()),
         ai_usage: None,
+        host: None,
         resident: Some(rapp_service::Resident::User),
         prelogin: false,
     })
@@ -909,6 +910,7 @@ async fn service_with_a_data_dir_writes_its_device_json_and_no_git() {
         own_ports: true,
         load: Some(common::fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     })

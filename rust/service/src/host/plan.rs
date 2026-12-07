@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub const NO_DIR: &str = "Host 的目录不见了";
 pub const NO_DESKTOP: &str = "桌面没有登录，开不出终端窗口";
 pub const ASKING: &str = "系统在问能不能控制终端，请在这台电脑上点允许";
+pub const DIALOG: &str = "这台电脑上弹出了系统的询问，请去看一下";
 pub const DENIED: &str = "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许";
 pub const UNCLEAR: &str = "有终端没有应答，看不清 Host 在不在，先不开新的";
 pub const OTHER_PROGRAM: &str = "叫这个名字的终端里在跑别的程序";
@@ -199,9 +200,11 @@ const TERM_BUSY: &str = "text terminal busy";
 const NAME_TAKEN: &str = "name taken";
 /// Not sent: somebody typed since the status began.
 const TYPED: &str = "typed";
-/// The others that surely sent nothing: another status by now, the terminal gone (two ways), an old holder.
-const NOT_SENT: [&str; 4] = [
+/// The others that surely sent nothing: another status by now, no empty prompt any more, the terminal gone (two
+/// ways), an old holder.
+const NOT_SENT: [&str; 5] = [
     "changed",
+    "not at an empty prompt",
     "ended",
     "no such text terminal",
     "this window was opened by an older version and cannot take a reply",
@@ -460,7 +463,8 @@ impl Mem {
                 (self.opened, self.open_pending, self.open_why) = (Some(now), true, None);
                 self.open_wait = Some((now, self.waits.opened));
             }
-            // No window was tried: the next look tells more.
+            // Mostly no window was tried. With the name taken there can be one more, called `<name>-2`: somebody
+            // else's terminal got the name meanwhile. Either way the next look tells more.
             Err(e) if e == TERM_BUSY || e == NAME_TAKEN => {}
             Err(e) => self.open_failed(Some(&e), now),
         }
@@ -477,11 +481,13 @@ impl Mem {
             Some(rapp_term::config::OFF) => TERM_OFF.into(),
             Some(launch::GHOSTTY_DENIED) => DENIED.into(),
             Some(e) if is_asking(e) => ASKING.into(),
+            // It may be about anything.
+            Some(e) if sysdialog::is_message(e) => DIALOG.into(),
             _ => format!("终端窗口没有开出来，{}后再试", span(wait)),
         });
     }
 
-    /// The start command was sent, or may have been (no answer came); not when it was refused.
+    /// The start command was sent, or may have been (no answer came); not when it was `refused`.
     pub fn typed(&mut self, now: u64) {
         (self.typed, self.start_pending) = (Some(now), true);
     }
@@ -531,7 +537,11 @@ fn within(t: Option<u64>, wait: u64, now: u64) -> bool {
 /// Whether macOS is asking for the user's consent or, when the terminal app gave no answer, most likely is.
 fn is_asking(e: &str) -> bool {
     [launch::ASKING, launch::GHOSTTY_ASKING, launch::NO_ANSWER, launch::GHOSTTY_NO_ANSWER].contains(&e)
-        || sysdialog::is_message(e)
+}
+
+/// Whether rapp-term's error `e` says that the reply was surely not sent.
+pub fn refused(e: &str) -> bool {
+    e == TYPED || NOT_SENT.contains(&e)
 }
 
 fn span(secs: u64) -> String {
@@ -810,7 +820,7 @@ mod tests {
             (launch::GHOSTTY_ASKING, asking),
             (launch::NO_ANSWER, asking),
             (launch::GHOSTTY_NO_ANSWER, asking),
-            (&dialog, asking),
+            (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),
