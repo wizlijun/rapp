@@ -1,8 +1,9 @@
 //! The local protocol between `rapp-term run`, which holds a pty in a terminal window, and `rapp-term serve`, which
 //! reaches it over a unix socket `pty/<pid>.sock` (unix) or loopback TCP via `pty\<pid>.port` (Windows). A client
-//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`) and then a line holding the token. A run of version
-//! 1 answers `status` and `view` whatever version the request names, and `rename` as an unsupported op. The token only
-//! keeps other local users out (the directory is 0700 / private ACL, the token 0600 / private ACL).
+//! writes a request line `{"op":…,"v":2}` (`rename` adds `"name"`, `reply` `"reply"`, `say` `"say"`, `read` `"lines"`) and
+//! then a line holding the token. A run of version 1 answers `status` and `view` whatever version the request names,
+//! and `rename` as an unsupported op, as any run does an op it does not know. The token only keeps other local users
+//! out (the directory is 0700 / private ACL, the token 0600 / private ACL).
 
 use crate::wire::{Got, Lines, MAX_IN_LINE};
 use serde::{Deserialize, Serialize};
@@ -29,12 +30,20 @@ pub use imp::write_port_file;
 pub const LOCAL_V: u32 = 2;
 /// How long a client has to send its request line and token.
 const HEAD_WAIT: Duration = Duration::from_secs(5);
+/// The longest request line.
+const MAX_HEAD: usize = 4096;
+/// The longest one of a `say`: all of its text may be characters that JSON writes as six bytes.
+const MAX_SAY_HEAD: usize = MAX_HEAD + 6 * super::reply::MAX_TEXT;
 /// How long `status` waits for a reply before calling the endpoint busy.
 #[cfg(unix)]
 const STATUS_WAIT: Duration = Duration::from_millis(500);
 /// How long `status` waits for a reply before calling the endpoint busy.
 #[cfg(windows)]
 const STATUS_WAIT: Duration = Duration::from_millis(2500);
+/// How long `say` and `read` wait for the answer before calling the endpoint busy.
+const PAGE_WAIT: Duration = Duration::from_secs(5);
+/// The longest answer line to a `say` or `read`: a screen with `wire::MAX_HISTORY` rows before it.
+const MAX_PAGE: usize = 8 * 1024 * 1024;
 /// The length of a token: 16 random bytes in hex.
 const TOKEN_LEN: usize = 32;
 /// An empty or short token file this old was left by a crash between its creation and its write.
@@ -101,6 +110,24 @@ pub struct Status {
     #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<bool>,
+    /// The terminal that opened this one with a command; none when a person did. Read it with [`Status::by`]: not on
+    /// Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::by::By>,
+    /// The state the commands see; none when neither the program nor the shell says. Read it with [`Status::st`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st: Option<super::st::St>,
+    /// Whether the run keeps `by` and `st`; one without the field is an old one. Read it with [`Status::new_holder`].
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub say: bool,
+    /// The name it was to have, when another had it and it got a number behind it; none after a rename. Read it with
+    /// [`Status::base`]: not on Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl Status {
@@ -115,6 +142,53 @@ impl Status {
             None
         }
     }
+
+    /// The terminal that opened this one with a command; none when a person did, or the run (an old one, or one on
+    /// Windows) does not say.
+    pub fn by(&self) -> Option<&crate::by::By> {
+        #[cfg(unix)]
+        {
+            self.by.as_ref()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// The state the commands see. A run that does not say (an old one, or one on Windows) has its program's.
+    pub fn st(&self) -> Option<super::st::St> {
+        #[cfg(unix)]
+        if self.st.is_some() {
+            return self.st.clone();
+        }
+        self.ps.as_ref().map(|p| super::st::St { state: p.state.clone(), seq: p.seq })
+    }
+
+    /// The name it was to have, when it got a number behind it because another had that; none when it has the name it was
+    /// given, or the run (an old one, or one on Windows) does not say.
+    pub fn base(&self) -> Option<&str> {
+        #[cfg(unix)]
+        {
+            self.base.as_deref()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    /// Whether the run keeps `by` and `st`: on unix, not one started by an older version.
+    pub fn new_holder(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.say
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -126,10 +200,28 @@ fn is_zero(n: &u64) -> bool {
 pub enum Probe {
     /// Nobody listens: a leftover endpoint file.
     Gone,
-    /// Connected but no reply in time.
+    /// No reply in time. To a `status`, also no connection though somebody listens.
     Busy,
+    /// The same to a request: the connection was not made, so nothing was sent.
+    Unsent,
     /// An error reply, or one that is no status.
     Refused(String),
+}
+
+/// What the failed connect `e` to `path` says of its holder: [`Probe::Gone`] only when that is sure.
+pub fn unreached(path: &Path, e: &std::io::Error) -> Probe {
+    #[cfg(unix)]
+    let there = e.kind() == std::io::ErrorKind::ConnectionRefused && imp::listens(path);
+    #[cfg(not(unix))]
+    let there = {
+        let _ = path;
+        false
+    };
+    if gone(e) && !there {
+        Probe::Gone
+    } else {
+        Probe::Busy
+    }
 }
 
 async fn send_head(s: &mut Stream, op: &str, token: &str) -> std::io::Result<()> {
@@ -148,14 +240,18 @@ pub fn new_key() -> String {
     format!("{:016x}", h.finish())
 }
 
+/// What [`status`] makes of a connection that was closed with no reply at all.
+const CLOSED: &str = "closed";
+
 /// Asks the endpoint at `path` for its status.
 pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     let ask = async {
-        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
+        let mut s = imp::dial(path).await.map_err(|e| unreached(path, &e))?;
         send_head(&mut s, "status", token).await.map_err(|_| Probe::Busy)?;
-        let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
-        let Ok(Got::Line(line)) = got else {
-            return Err(Probe::Refused("bad status".into()));
+        let line = match Lines::new(BufReader::new(s), MAX_IN_LINE).next().await {
+            Ok(Got::Line(line)) => line,
+            Ok(Got::TooLong) => return Err(Probe::Refused("bad status".into())),
+            Ok(Got::Eof) | Err(_) => return Err(Probe::Refused(CLOSED.into())),
         };
         let v: serde_json::Value = serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad status".into()))?;
         if let Some(e) = v.get("error") {
@@ -166,23 +262,35 @@ pub async fn status(path: &Path, token: &str) -> Result<Status, Probe> {
     tokio::time::timeout(STATUS_WAIT, ask).await.unwrap_or(Err(Probe::Busy))
 }
 
-/// Sends `req` with the token and reads one `{"ok":true}` or `{"error":…}` line; the error is the run's reason.
+/// [`ask`] for an answer that only says whether it was done.
 async fn ask_ok(path: &Path, token: &str, req: serde_json::Value) -> Result<(), Probe> {
+    ask(path, token, req, STATUS_WAIT, MAX_IN_LINE).await.map(|_| ())
+}
+
+/// Sends `req` with the token and reads one line of at most `limit` bytes, `{"ok":true,…}` or `{"error":…}`, within
+/// `wait`; the error is the run's reason.
+async fn ask(path: &Path, token: &str, req: serde_json::Value, wait: Duration, limit: usize) -> Result<serde_json::Value, Probe> {
+    let end = tokio::time::Instant::now() + wait;
+    // Linux lets a caller wait while the backlog is full.
+    let dialed = tokio::time::timeout_at(end, imp::dial(path)).await.map_err(|_| Probe::Unsent)?;
+    let mut s = dialed.map_err(|e| match unreached(path, &e) {
+        Probe::Busy => Probe::Unsent,
+        p => p,
+    })?;
     let ask = async {
-        let mut s = imp::dial(path).await.map_err(|e| if gone(&e) { Probe::Gone } else { Probe::Busy })?;
         send_head_with(&mut s, req, token).await.map_err(|_| Probe::Busy)?;
-        let got = Lines::new(BufReader::new(s), MAX_IN_LINE).next().await;
+        let got = Lines::new(BufReader::new(s), limit).next().await;
         let Ok(Got::Line(line)) = got else {
             return Err(Probe::Refused("bad reply".into()));
         };
         let v: serde_json::Value = serde_json::from_slice(&line).map_err(|_| Probe::Refused("bad reply".into()))?;
         match (v.get("ok"), v.get("error")) {
-            (Some(serde_json::Value::Bool(true)), _) => Ok(()),
+            (Some(serde_json::Value::Bool(true)), _) => Ok(v),
             (_, Some(e)) => Err(Probe::Refused(e.as_str().unwrap_or("error").to_string())),
             _ => Err(Probe::Refused("bad reply".into())),
         }
     };
-    tokio::time::timeout(STATUS_WAIT, ask).await.unwrap_or(Err(Probe::Busy))
+    tokio::time::timeout_at(end, ask).await.unwrap_or(Err(Probe::Busy))
 }
 
 /// Asks the run at `path` to be called `name`. A run of version 1 refuses with `unsupported`.
@@ -201,6 +309,18 @@ pub async fn reply(path: &Path, token: &str, r: &serde_json::Value) -> Result<()
     ask_ok(path, token, serde_json::json!({ "op": "reply", "v": LOCAL_V, "reply": r })).await
 }
 
+/// Sends `s` (a `pty::reply::Say` as JSON) to the run at `path` with no view; `seq` of the answer is the state's number
+/// as it went. The refusal is the run's reason (`asking`, `changed`, `typed`…); an old run refuses with `unsupported`.
+pub async fn say(path: &Path, token: &str, s: &serde_json::Value) -> Result<serde_json::Value, Probe> {
+    ask(path, token, serde_json::json!({ "op": "say", "v": LOCAL_V, "say": s }), PAGE_WAIT, MAX_PAGE).await
+}
+
+/// The screen of the run at `path` as plain text (a `pty::grid::Page`, and `st`), with `lines` rows of history before
+/// it. Nobody counts as watching, and no size changes. An old run refuses with `unsupported`.
+pub async fn read(path: &Path, token: &str, lines: u32) -> Result<serde_json::Value, Probe> {
+    ask(path, token, serde_json::json!({ "op": "read", "v": LOCAL_V, "lines": lines }), PAGE_WAIT, MAX_PAGE).await
+}
+
 /// The statuses of the live endpoints in `pty/`, by name. A leftover endpoint file is removed; a busy or refusing
 /// endpoint is skipped.
 pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
@@ -211,7 +331,7 @@ pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
 /// session missing from the statuses may be that one.
 pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
     let s = scan_told(term_dir, token).await;
-    (s.live, s.busy)
+    (s.live, s.silent > 0)
 }
 
 /// What a scan of `pty/` found.
@@ -219,10 +339,12 @@ pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
 pub struct Scan {
     /// The statuses, by name.
     pub live: Vec<Status>,
-    /// Some endpoint gave no status in time.
-    pub busy: bool,
+    /// How many endpoints gave no status in time.
+    pub silent: usize,
     /// Some endpoint answered, but with no status (another token, a version not understood here, a closed connection).
     pub refused: bool,
+    /// How many of those only closed the connection, as one out of file descriptors does: it may answer the next time.
+    pub closed: usize,
 }
 
 /// [`scan_all`], and whether some endpoint refused: whoever must not miss a session counts that one too.
@@ -239,8 +361,11 @@ pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
             Err(Probe::Gone) => {
                 let _ = std::fs::remove_file(&path);
             }
-            Err(Probe::Busy) => scan.busy = true,
-            Err(Probe::Refused(_)) => scan.refused = true,
+            Err(Probe::Busy | Probe::Unsent) => scan.silent += 1,
+            Err(Probe::Refused(e)) => {
+                scan.refused = true;
+                scan.closed += usize::from(e == CLOSED);
+            }
         }
     }
     scan.live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
@@ -256,6 +381,10 @@ pub struct Head {
     pub name: Option<String>,
     /// What a `reply` sends.
     pub reply: Option<super::reply::Reply>,
+    /// What a `say` sends.
+    pub say: Option<super::reply::Say>,
+    /// The rows of history a `read` wants before the screen.
+    pub lines: u32,
 }
 
 #[derive(Deserialize)]
@@ -265,19 +394,26 @@ struct Request {
     name: Option<String>,
     #[serde(default)]
     reply: Option<super::reply::Reply>,
+    #[serde(default)]
+    say: Option<super::reply::Say>,
+    #[serde(default)]
+    lines: u32,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
 pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Result<Head, &'static str> {
     let both = async {
-        let mut lines = Lines::new(&mut *r, 4096);
-        let req = next_line(&mut lines).await?;
+        let mut lines = Lines::new(&mut *r, MAX_SAY_HEAD);
+        let line = next_line(&mut lines).await?;
         let sent = next_line(&mut lines).await?;
-        let req: Request = serde_json::from_slice(&req).map_err(|_| "bad request")?;
+        let req: Request = serde_json::from_slice(&line).map_err(|_| "bad request")?;
+        if line.len() > MAX_HEAD && req.op != "say" {
+            return Err("bad request");
+        }
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -359,6 +495,26 @@ mod tests {
         let new: Status = serde_json::from_str(&format!(r#"{base},"prompt":false}}"#)).unwrap();
         assert_eq!(new.prompt(), Some(false));
         assert!(serde_json::to_string(&new).unwrap().contains(r#""prompt":false"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_by_and_st_are_optional() {
+        use crate::pty::st::St;
+        let base = r#"{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7"#;
+        let old: Status = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!((old.by(), old.st(), old.new_holder()), (None, None, false));
+        assert_eq!(serde_json::to_string(&old).unwrap(), format!("{base}}}"));
+        // An old run's program still has a state of its own.
+        let ps = r#""ps":{"state":"blocked","since":1,"stopped":0,"seq":4}"#;
+        let old: Status = serde_json::from_str(&format!("{base},{ps}}}")).unwrap();
+        assert_eq!((old.st(), old.new_holder()), (Some(St { state: "blocked".into(), seq: 4 }), false));
+        let new = r#""by":{"dev":"d1","term":"term:pty:ab","name":"boss"},"st":{"state":"blocked","seq":9},"say":true"#;
+        let new: Status = serde_json::from_str(&format!("{base},{ps},{new}}}")).unwrap();
+        let by = new.by().unwrap();
+        assert_eq!((by.dev.as_str(), by.term.as_str(), by.name.as_str()), ("d1", "term:pty:ab", "boss"));
+        assert_eq!((new.st(), new.new_holder()), (Some(St { state: "blocked".into(), seq: 9 }), true));
+        assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&new).unwrap()).unwrap(), new);
     }
 
     #[cfg(unix)]
@@ -474,6 +630,14 @@ mod tests {
                     reply: false,
                     #[cfg(unix)]
                     prompt: None,
+                    #[cfg(unix)]
+                    by: None,
+                    #[cfg(unix)]
+                    st: None,
+                    #[cfg(unix)]
+                    say: false,
+                    #[cfg(unix)]
+                    base: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }
@@ -491,6 +655,76 @@ mod tests {
         assert!(!dir.join("pty/1.sock").exists() && dir.join("pty/3.sock").exists());
         assert_eq!(status(&dir.join("pty/3.sock"), &tok).await.unwrap_err(), Probe::Busy);
         assert_eq!(status(&dir.join("pty/1.sock"), &tok).await.unwrap_err(), Probe::Gone);
+    }
+
+    /// On macOS a socket with too many callers waiting refuses as well: its holder is stuck, not gone.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_full_socket_is_busy_and_stays() {
+        let fill = |p: &Path| (0..5000).find_map(|_| std::os::unix::net::UnixStream::connect(p).err()).expect("never full");
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let tok = token(d.path()).unwrap();
+        let (l, path) = listen(d.path(), std::process::id()).await.unwrap();
+        assert_eq!(fill(&path).kind(), std::io::ErrorKind::ConnectionRefused);
+        assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Busy);
+        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Unsent);
+        assert!(scan_all(d.path(), &tok).await.1 && path.exists());
+        // However the directory is written.
+        let real = std::fs::canonicalize(d.path()).unwrap();
+        assert_ne!(real, d.path());
+        assert!(scan_all(&real, &tok).await.1 && path.exists());
+        // This process goes on, but listens there no more. That it does elsewhere is another terminal's matter.
+        let d2 = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d2.path()).unwrap();
+        let _elsewhere = listen(d2.path(), std::process::id()).await.unwrap();
+        // Nor does one who was let in count as listening.
+        let (_let_in, _) = l.accept().await.unwrap();
+        fill(&path);
+        drop(l);
+        assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Gone);
+        assert!(!scan_all(d.path(), &tok).await.1 && !path.exists());
+        // One from before sockets were put in place under another name.
+        let _old = tokio::net::UnixListener::bind(&path).unwrap();
+        fill(&path);
+        assert!(scan_all(d.path(), &tok).await.1 && path.exists());
+    }
+
+    /// Left by a holder that was killed: its pid is nobody's, or has gone to another process since.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_leftover_socket_goes_whoever_has_its_pid_now() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let tok = token(d.path()).unwrap();
+        let mut dead = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        dead.wait().unwrap();
+        let other = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        // One with no file open at all; its output ends when the last of them is closed.
+        let mut bare = std::process::Command::new("/bin/sh")
+            .args(["-c", "exec /bin/sleep 30 <&- 2>&- >&-"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Read::read_to_end(&mut bare.stdout.take().unwrap(), &mut Vec::new()).unwrap();
+        // The last is root's.
+        let left = [dead.id(), other.id(), bare.id(), 1].map(|pid| socket_path(d.path(), pid).unwrap());
+        for p in &left {
+            drop(std::os::unix::net::UnixListener::bind(p).unwrap());
+            // A process another test starts just then has the socket too, until it runs its program.
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while std::os::unix::net::UnixStream::connect(p).is_ok() {
+                assert!(std::time::Instant::now() < end, "somebody listens on {p:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (live, busy) = scan_all(d.path(), &tok).await;
+        for mut c in [other, bare] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert!(live.is_empty() && !busy);
+        assert!(left.iter().all(|p| !p.exists()));
     }
 
     #[cfg(unix)]
@@ -658,5 +892,17 @@ mod tests {
         let mut r = BufReader::new(&b"{\"op\":\"rename\",\"v\":2,\"name\":\"\xe5\x90\x8e\xe7\xab\xaf\"}\ngood\n"[..]);
         let h = read_head(&mut r, "good").await.unwrap();
         assert_eq!((h.op.as_str(), h.v, h.name.as_deref()), ("rename", 2, Some("后端")));
+    }
+
+    #[tokio::test]
+    async fn a_say_of_3000_bytes_fits_however_it_is_escaped() {
+        let head = |op: &str, text: &str| format!("{}\ngood\n", serde_json::json!({ "op": op, "v": 2, op: { "text": text } }));
+        for c in ["\"", "\n", "\x1b"] {
+            let text = c.repeat(crate::pty::reply::MAX_TEXT);
+            let h = read_head(&mut head("say", &text).as_bytes(), "good").await.unwrap();
+            assert!(h.say.unwrap().text.unwrap() == text, "{c:?}");
+            // Any other op keeps its limit.
+            assert_eq!(read_head(&mut head("reply", &text).as_bytes(), "good").await.unwrap_err(), "bad request");
+        }
     }
 }

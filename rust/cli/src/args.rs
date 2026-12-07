@@ -6,6 +6,13 @@ rapp unshare <端口>
 rapp hosts
 rapp connect                         本机的连接串：对方在「添加设备」里粘贴就能连上（等同于密码）
 rapp pipe <名字> <端口>
+rapp term ls [设备] [--json]          列出终端：编号、名字、状态、状态号、前台程序、目录、谁开的
+rapp term open [--on 设备] [--name 名字] [--cwd 目录] [--json] [-- 命令…]   开一个终端，不抢到前台
+rapp term send <会话> <文字> [--no-enter] [--keys 键,键…] [--answer 状态号] [--json]   送文字，默认带回车
+rapp term read <会话> [--lines N] [--json]   读当前这一屏
+rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
+rapp term end <会话> [--json]         结束自己开的终端
+（<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget
@@ -44,6 +51,8 @@ pub enum Cmd {
     /// `rapp connect`: this device's connect string.
     Connect,
     Pipe { to: String, port: u16 },
+    /// `rapp term ls|open|send|read|wait|end` (term-commands spec §4).
+    Term { what: crate::term::What, json: bool },
     /// `rapp term restore`: no picks = all; `list` and `forget` stand alone.
     TermRestore { list: bool, forget: bool, picks: Vec<String> },
     Update { what: Upd, yes: bool, timeout: Option<u64>, json: bool },
@@ -108,8 +117,9 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [_, _, extra, ..] => Err(format!("多写了：{extra}")),
         },
         "term" => match rest.split_first() {
-            None => Err("要写 restore".into()),
+            None => Err("要写 ls、open、send、read、wait、end 或 restore".into()),
             Some((c, rest)) if c == "restore" => term_restore(rest),
+            Some((c, rest)) if crate::term::VERBS.contains(&c.as_str()) => crate::term::parse(c, rest).map(|(what, json)| Cmd::Term { what, json }),
             Some((c, _)) => Err(format!("不认识的命令：term {c}")),
         },
         "update" => update(rest),
@@ -375,6 +385,12 @@ mod tests {
     }
 
     #[test]
+    fn term_commands() {
+        assert_eq!(p("term ls --json"), Ok(Cmd::Term { what: crate::term::What::Ls { device: None }, json: true }));
+        assert!(crate::term::VERBS.iter().all(|v| USAGE.contains(&format!("\nrapp term {v} "))));
+    }
+
+    #[test]
     fn term_restore_forms() {
         let r = |list, forget, picks: &[&str]| Ok(Cmd::TermRestore { list, forget, picks: picks.iter().map(|s| s.to_string()).collect() });
         assert_eq!(p("term restore"), r(false, false, &[]));
@@ -383,7 +399,7 @@ mod tests {
         assert_eq!(p("term restore train 2"), r(false, false, &["train", "2"]));
         assert_eq!(p("term restore --list x").unwrap_err(), "多写了：x");
         assert_eq!(p("term restore --forget x").unwrap_err(), "多写了：x");
-        assert_eq!(p("term").unwrap_err(), "要写 restore");
+        assert_eq!(p("term").unwrap_err(), "要写 ls、open、send、read、wait、end 或 restore");
         assert!(p("term restore --list --forget").is_err());
         assert_eq!(p("term restore --bogus").unwrap_err(), "不认识的选项：--bogus");
         assert_eq!(p("term frob").unwrap_err(), "不认识的命令：term frob");

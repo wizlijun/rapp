@@ -15,27 +15,32 @@ pub mod reply;
 pub mod reports;
 pub mod resume;
 pub mod shell;
+pub mod st;
 pub mod sweep;
 pub mod sysdialog;
 pub mod title;
 pub mod view;
 pub mod wintitle;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
 
-/// What a `run` is called and what it runs. Only the name changes, by a rename.
+/// What a `run` is called and what it runs. Only the name changes, by a rename, and `base` with it.
 pub struct Meta {
     /// The stable id of the session, made at start.
     pub key: String,
     pub name: Mutex<String>,
+    /// The name it was to have, when another had it and it got a number behind it (`w` of `w-2`). Locked after `name`.
+    pub base: Mutex<Option<String>>,
     pub command: String,
     pub pid: u32,
     pub ticket: Option<String>,
     /// True once the name was given by hand (`run --name` or a rename): the program's title is then not reported.
-    pub named: std::sync::atomic::AtomicBool,
+    pub named: AtomicBool,
+    /// The terminal that opened this one with a command; none when a person did.
+    pub by: Option<crate::by::By>,
 }
 
 /// What `run`'s tasks share: the emulator, how to reach the program, and who is watching.
@@ -70,6 +75,10 @@ pub struct Shared {
     pub input_ms: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
+    /// How often `ps` changed, its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
+    pub ps_seq: AtomicU64,
+    /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.
+    pub shell_last: AtomicBool,
     /// Bumped whenever anything a snapshot holds changes: shell state, name, foreground program or directory.
     pub dirty: watch::Sender<u64>,
     /// The holder's own window tty (`ttyname(0)`, read once at start); none when not a tty.
@@ -88,6 +97,20 @@ pub struct Shared {
 impl Meta {
     pub fn name(&self) -> String {
         self.name.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The name and `base`, of one moment.
+    pub fn names(&self) -> (String, Option<String>) {
+        let name = self.name.lock().unwrap_or_else(|e| e.into_inner());
+        (name.clone(), self.base.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    /// Somebody calls it `name`.
+    pub fn rename(&self, name: String) {
+        let mut held = self.name.lock().unwrap_or_else(|e| e.into_inner());
+        *self.base.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *held = name;
+        self.named.store(true, Ordering::Relaxed);
     }
 }
 
@@ -127,7 +150,7 @@ impl Shared {
     fn ahead(&self, bytes: &[u8]) -> usize {
         #[cfg(unix)]
         if !reports::only_reports(bytes) {
-            if self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0) {
+            if self.collects_lines() {
                 return 0;
             }
             let ran = bytes.iter().position(|b| matches!(b, b'\r' | b'\n')).map_or(bytes.len(), |i| i + 1);
@@ -139,6 +162,14 @@ impl Shared {
             }
         }
         bytes.len()
+    }
+
+    /// Whether the terminal driver collects whole lines now, rather than hand on key by key. Not known on Windows.
+    fn collects_lines(&self) -> bool {
+        #[cfg(unix)]
+        return self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0);
+        #[cfg(not(unix))]
+        false
     }
 
     /// The terminal driver's settings now; none before the pty is there.
@@ -166,9 +197,23 @@ impl Shared {
         line.empty && !line.prefill && holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// Replaces the program's status; when its `seq` moved, notes the millisecond the new question began.
+    /// [`Shared::put_ps`] for a test that has not `ps` locked, as for a status the program just reported.
+    #[cfg(test)]
     pub fn set_ps(&self, new: Option<ps::Ps>) {
-        let mut ps = self.ps.lock().unwrap_or_else(|e| e.into_inner());
+        self.put_ps(&mut self.ps.lock().unwrap_or_else(|e| e.into_inner()), new, false);
+    }
+
+    /// Replaces the program's status (`ps` is what `self.ps` holds; none when it has none, or can no longer be
+    /// followed), and whether the shell spoke after it; when its `seq` moved, notes the millisecond the new question
+    /// began.
+    pub fn put_ps(&self, ps: &mut Option<ps::Ps>, new: Option<ps::Ps>, shell_last: bool) {
+        self.shell_last.store(shell_last, Ordering::Relaxed);
+        match (&new, ps.as_ref()) {
+            (Some(n), _) => self.ps_seq.store(n.seq, Ordering::Relaxed),
+            // The tracker counts its going away too: the next one's is higher still.
+            (None, Some(o)) => self.ps_seq.store(o.seq + 1, Ordering::Relaxed),
+            (None, None) => {}
+        }
         let ms = match &new {
             None => 0,
             Some(n) if ps.as_ref().is_some_and(|o| o.seq == n.seq) => self.seq_ms.load(Ordering::Relaxed),
@@ -191,11 +236,22 @@ impl Shared {
     pub fn status(&self) -> local::Status {
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
+        let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
+        // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
         #[cfg(unix)]
-        let prompt = self.at_empty_prompt(&self.shell.lock().unwrap_or_else(|e| e.into_inner()));
+        let (prompt, st) = {
+            let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
+            (self.at_empty_prompt(&line), self.st_with(&held, &line))
+        };
+        let ps = held.clone();
+        drop(held);
+        #[cfg(unix)]
+        let (name, base) = self.meta.names();
+        #[cfg(not(unix))]
+        let name = self.meta.name();
         local::Status {
             v: local::LOCAL_V,
-            name: self.meta.name(),
+            name,
             command: self.meta.command.clone(),
             cols: s.cols,
             rows: s.rows,
@@ -204,7 +260,7 @@ impl Shared {
             pid: self.meta.pid,
             ticket: self.meta.ticket.clone(),
             key: Some(self.meta.key.clone()),
-            ps: self.ps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            ps,
             title: if self.meta.named.load(Ordering::Relaxed) { None } else { self.title.lock().unwrap_or_else(|e| e.into_inner()).clone() },
             fg: fg.prog.clone(),
             cwd: fg.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -215,6 +271,14 @@ impl Shared {
             reply: true,
             #[cfg(unix)]
             prompt: Some(prompt),
+            #[cfg(unix)]
+            by: self.meta.by.clone(),
+            #[cfg(unix)]
+            st,
+            #[cfg(unix)]
+            say: true,
+            #[cfg(unix)]
+            base,
         }
     }
 }

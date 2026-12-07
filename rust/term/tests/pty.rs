@@ -409,7 +409,9 @@ async fn a_ticketed_run_leaves_a_marker_named_for_its_tty() {
 
 // Snapshots (`saved/<key>.json`) and `--restore`: a real zsh through the hook, with a home of its own.
 
+use rapp_term::by::{self, By};
 use rapp_term::pty::saved::{self, Snapshot};
+use rapp_term::pty::st::St;
 use std::path::Path;
 
 /// Taken out of the holder's environment, so a ZDOTDIR or hook variable set where the tests run changes nothing.
@@ -660,6 +662,71 @@ async fn a_child_killed_by_a_signal_keeps_the_snapshot() {
     unsafe { libc::kill(child, libc::SIGKILL) };
     assert_eq!(w.wait_exit(), 1);
     assert!(saved::path(d.path(), &key).exists());
+}
+
+fn by(name: &str) -> By {
+    By { dev: "d1".into(), term: "term:pty:00000000000000c0".into(), name: name.into() }
+}
+
+#[tokio::test]
+async fn by_comes_from_the_environment_and_stays_out_of_the_program() {
+    let d = short_dir();
+    let out = d.path().join("out");
+    let script = format!("printf %s \"${{RAPP_TERM_BY-none}}\" > {}; sleep 30", out.display());
+    let env = [(by::ENV, serde_json::to_string(&by("it's")).unwrap())];
+    let _w = Window::start_env(d.path(), &["--name", "t", "--", "/bin/sh", "-c", &script], &env, &[]);
+    let s = wait_status(d.path(), "t").await;
+    assert_eq!((s.by(), s.new_holder()), (Some(&by("it's")), true));
+    let end = Instant::now() + WAIT;
+    while std::fs::read_to_string(&out).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < end, "the program never wrote");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "none");
+    let snap = wait_snapshot(d.path(), s.key.as_deref().unwrap(), WAIT, |_| true);
+    assert_eq!(snap.by, Some(by("it's")));
+    // One that cannot be read is none.
+    let _u = Window::start_env(d.path(), &["--name", "u", "--", "/bin/cat"], &[(by::ENV, "{\"dev\":1}".into())], &[]);
+    assert_eq!(wait_status(d.path(), "u").await.by(), None);
+}
+
+#[tokio::test]
+async fn a_restored_terminal_keeps_by() {
+    let d = short_dir();
+    let env = [(by::ENV, serde_json::to_string(&by("other")).unwrap())];
+    // Whoever opens it again, it is whose it was: the one that opened it, or nobody's.
+    for (k, name, was) in [("00000000000000c1", "a", Some(by("boss"))), ("00000000000000c2", "b", None)] {
+        let snap = Snapshot { v: 1, key: k.into(), name: name.into(), by: was.clone(), started: 1, saved: 2, ..Default::default() };
+        saved::write(d.path(), &snap).unwrap();
+        let _w = Window::start_env(d.path(), &["--restore", k, "--", "/bin/cat"], &env, &[]);
+        wait_dir(d.path());
+        let s = wait_status(d.path(), name).await;
+        assert_eq!((s.key.as_deref(), s.by()), (Some(k), was.as_ref()));
+        assert_eq!(wait_snapshot(d.path(), k, WAIT, |s| s.saved != 2).by, was);
+    }
+}
+
+/// The status of `t`, waiting for a state with a `seq` over `after` that is not `working`.
+async fn settled(term: &Path, after: u64) -> St {
+    let end = Instant::now() + WAIT;
+    loop {
+        let st = wait_status(term, "t").await.st();
+        if let Some(st) = st.clone().filter(|s| s.seq > after && s.state != "working") {
+            return st;
+        }
+        assert!(Instant::now() < end, "never settled: {st:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_plain_shell_has_a_state() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let mut w = zsh_window(&term, home.path(), &["--name", "t"]);
+    wait_dir(&term);
+    assert_eq!(settled(&term, 0).await, St { state: "idle".into(), seq: 1 });
+    w.type_in(b"echo ok\r");
+    assert_eq!(settled(&term, 2).await, St { state: "done".into(), seq: 3 });
 }
 
 /// A term dir and a home whose `.bash_profile` is `profile`; none when /bin/bash is not here.

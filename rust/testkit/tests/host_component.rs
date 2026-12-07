@@ -1,34 +1,38 @@
 #![cfg(target_os = "macos")]
-//! The Host component (spec 2026-12-07) in a running service, with the real `rapp-term`. No Terminal.app: a launcher of
-//! the test's own runs each window's file in a pty. The Host is a small script that says its status, keeps every line
-//! it gets, and stops at a question while the test wants it to.
+//! The Host component (spec 2026-12-07) in a running service, with the real `rapp-term` and windows of the test's own
+//! (`common/window.rs`). The Host is a small script that says its status, keeps every line it gets, and stops at a question
+//! while the test wants it to.
 
 mod common;
 
+use common::window::{kill, script, Windows, ID, LONG};
 use common::*;
 use rapp_service::{HostOpts, Service, Waits};
-use rapp_update::fake::FakeRunner;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-const ID: &str = "123456789";
 /// In the start command, so that the log can be searched for it.
 const WORD: &str = "zqword";
-/// Shells start slowly on a busy machine.
-const LONG: Duration = Duration::from_secs(30);
 
-/// A service with the component, its data root a short directory (for the terminals' sockets). Dropped, it ends every
-/// window, terminal and program it started.
+/// A service with the component. Of its files, `starts` has the directory of each start of the Host, `got` what it was
+/// sent, `pids` its own.
 struct Rig {
-    root: PathBuf,
+    // Before the windows: dropped, it stops.
     svc: Service,
-    _dirs: [TempDir; 2],
+    windows: Windows,
+}
+
+impl std::ops::Deref for Rig {
+    type Target = Windows;
+
+    fn deref(&self) -> &Windows {
+        &self.windows
+    }
 }
 
 /// Every second counts as a minute of the settings.
@@ -41,46 +45,11 @@ fn host_opts() -> HostOpts {
     }
 }
 
-fn script(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-}
-
 impl Rig {
     async fn start(opts: HostOpts, prepare: impl FnOnce(&Path)) -> Rig {
-        let dir = tempfile::Builder::new().prefix("rh").tempdir_in("/tmp").unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let (home, bins, at) = (root.join("l"), bins(), root.display());
-        for d in [&home, &root.join("home"), &root.join("agent").join(ID)] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let key = rapp_wire::Key::new_local().to_string();
-        let cfg = json!({"id": ID, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0, "key": key});
-        rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
-        std::fs::write(home.join("term.json"), r#"{"allow":true}"#).unwrap();
-        for f in [".zshrc", ".bash_profile"] {
-            std::fs::write(root.join("home").join(f), "PS1='$ '\n").unwrap();
-        }
-        // `script` gives up its window when its input ends, so the input is held open. The whole window is one process
-        // group, noted to be ended.
-        script(
-            &root.join("launch.sh"),
-            &format!(
-                "#!/bin/sh\necho x >> '{at}/launches'\n[ -e '{at}/no-window' ] && exit 0\n\
-                 unset ZDOTDIR RAPP_ZDOTDIR\nexport HOME='{at}/home'\nset -m\n\
-                 {{ sleep 600 | script -q /dev/null sh \"$2\"; }} >/dev/null 2>&1 &\necho $! >> '{at}/groups'\n"
-            ),
-        );
-        let term = bins.path().join("rapp-term");
-        std::fs::remove_file(&term).unwrap();
-        script(
-            &term,
-            &format!(
-                "#!/bin/sh\n[ \"$1\" = serve ] && [ -e '{at}/serve.sh' ] && exec '{at}/serve.sh'\n\
-                 [ \"$1\" = serve ] && exec '{bin}' \"$@\" --launch-with '{at}/launch.sh'\nexec '{bin}' \"$@\"\n",
-                bin = term_bin().display()
-            ),
-        );
+        let windows = Windows::new();
+        let (root, at) = (&windows.root, windows.root.display());
+        std::fs::create_dir_all(root.join("agent").join(ID)).unwrap();
         script(
             &root.join("host.sh"),
             &format!(
@@ -92,47 +61,13 @@ impl Rig {
                  printf '%s\\n' \"$line\" >> '{at}/got'\nprintf '\\033]7501;state=working\\007'\nsaid=\nfi\ndone\n"
             ),
         );
-        prepare(&root);
-        let svc = Service::start(rapp_service::Opts {
-            home: home.clone(),
-            bin_dir: Some(bins.path().to_path_buf()),
-            gui: None,
-            lock_grace: Duration::from_secs(1),
-            worker_idle: Duration::from_secs(60),
-            log_dir: home.join("logs"),
-            runner: Arc::new(FakeRunner::new()),
-            update: None,
-            data_root: Some(root.clone()),
-            advertise_lan: None,
-            forward_sum_every: Duration::from_secs(600),
-            forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
-            channels: true,
-            pacing: true,
-            map_ports: TEST_PORTS,
-            own_ports: true,
-            load: None,
-            ai_usage: None,
-            host: Some(opts),
-            resident: None,
-            prelogin: false,
-        })
-        .await
-        .unwrap();
-        Rig { root, svc, _dirs: [dir, bins] }
-    }
-
-    fn home(&self) -> PathBuf {
-        self.root.join("l")
+        prepare(root);
+        let svc = windows.service(Some(opts)).await;
+        Rig { svc, windows }
     }
 
     async fn ipc(&self, cmd: Value) -> Value {
         ipc_once(&self.svc, &self.home(), cmd).await
-    }
-
-    /// The lines of `<root>/<file>`: `starts` (the directory of each start of the Host), `got` (what it was sent),
-    /// `pids` (its own), `launches` (one a window).
-    fn lines(&self, file: &str) -> Vec<String> {
-        lines(&self.root.join(file))
     }
 
     async fn set(&self, mut cmd: Value) -> Value {
@@ -178,38 +113,6 @@ impl Rig {
     fn settings(&self) -> Value {
         settings(&self.root)
     }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        self.svc.stop();
-        // SIGTERM first, so that a terminal ends its program.
-        for (signal, rounds) in [("-TERM", 30), ("-KILL", 30)] {
-            for _ in 0..rounds {
-                let mut all = self.lines("pids");
-                all.extend(self.lines("groups").iter().map(|g| format!("-{g}")));
-                let sockets = std::fs::read_dir(self.home().join("term/pty")).into_iter().flatten().flatten();
-                all.extend(sockets.filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".sock")?.to_string())));
-                // Every one of them, also once one was still there.
-                if all.iter().filter(|p| kill(signal, p)).count() == 0 {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-        eprintln!("some of the test's programs did not end: {}", self.root.display());
-    }
-}
-
-/// Whether there was such a process (or, `-<pid>`, group).
-fn kill(signal: &str, pid: &str) -> bool {
-    let mut c = Command::new("/bin/kill");
-    c.args([signal, "--", pid]).stdout(Stdio::null()).stderr(Stdio::null());
-    c.status().is_ok_and(|s| s.success())
-}
-
-fn lines(path: &Path) -> Vec<String> {
-    std::fs::read_to_string(path).unwrap_or_default().lines().map(String::from).collect()
 }
 
 /// The script as the Host: a patrol every 2 seconds, a reminder after 1.

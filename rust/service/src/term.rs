@@ -14,6 +14,7 @@ use rapp_net::msg::Op;
 use rapp_net::quic::{splice_metered, Meter};
 use rapp_term::config::{TermConfig, INVALID, OFF};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -89,15 +90,63 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     if let Err(e) = allowed(state) {
         return err(&e);
     }
-    match ask_for(state, req, wait).await {
-        Ok(mut v) => match v["error"].as_str().map(String::from) {
-            Some(e) => {
-                v["error"] = json!(e);
-                v["ok"] = json!(false);
-                v
-            }
-            None => ok(v),
-        },
+    whole_answer(ask_for(state, req, wait).await)
+}
+
+/// [`local`] for an asker that may leave. When `left` completes before serve has the request, it never gets it. When it does
+/// later, serve sees the request closed, and what that stops is up to serve; its answer is waited for all the same. A
+/// request it took and did not answer, for whatever reason, is the error `silent`.
+pub(crate) async fn local_watched(
+    state: &Arc<State>,
+    req: &Value,
+    wait: Duration,
+    left: impl Future<Output = ()>,
+    silent: &str,
+) -> Value {
+    if let Err(e) = allowed(state) {
+        return err(&e);
+    }
+    tokio::pin!(left);
+    // Given up halfway, serve has no whole request, and takes none that is not.
+    let asking = async {
+        let (port, token, counted) = start(state).await?;
+        let end = tokio::time::Instant::now() + wait;
+        let w = tokio::time::timeout_at(end, connect(port, &token, req)).await.context("the terminal worker did not answer")??;
+        Ok((w, end, counted))
+    };
+    let asked = tokio::select! {
+        biased;
+        () = &mut left => Err(anyhow!("the asker left before this was asked")),
+        r = asking => r,
+    };
+    let (mut w, end, _counted) = match asked {
+        Ok(a) => a,
+        Err(e) => return whole_answer(Err(e)),
+    };
+    let answer = async {
+        tokio::select! {
+            biased;
+            v = next(&mut w) => return v,
+            () = &mut left => {}
+        }
+        // Only this end: the answer still comes.
+        let _ = w.get_mut().get_mut().shutdown().await;
+        next(&mut w).await
+    };
+    match tokio::time::timeout_at(end, answer).await {
+        Ok(Ok(Some(v))) => whole_answer(Ok(v)),
+        _ => err(silent),
+    }
+}
+
+/// A worker line as it is, with `ok`.
+fn whole_answer(r: Result<Value>) -> Value {
+    match r {
+        Ok(mut v) if v["error"].is_string() => {
+            v["ok"] = json!(false);
+            v
+        }
+        Ok(v) => ok(v),
         Err(e) => err(&format!("{e:#}")),
     }
 }

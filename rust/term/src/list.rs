@@ -29,4 +29,10 @@ pub struct TermRow {
     /// Whether the session takes a reply with no view open; false for a run that predates it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
+    /// The terminal that opened it with a command; none when a person did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<crate::by::By>,
+    /// The state the `rapp term` commands see; none when neither the program nor the shell says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub st: Option<crate::pty::st::St>,
 }

@@ -550,7 +550,7 @@ pub struct Ps {
     /// The Unix second the program last stopped (working or blocked to done, error or idle); 0 if never.
     #[serde(default)]
     pub stopped: u64,
-    /// Goes up by one whenever the snapshot changes.
+    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
     #[serde(default)]
     pub seq: u64,
 }
@@ -565,6 +565,8 @@ pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Ps>, D::
 pub struct Fed {
     pub probes: usize,
     pub changed: bool,
+    /// `Tracker::shell_last` is not what it was.
+    pub turned: bool,
 }
 
 #[derive(Default)]
@@ -574,6 +576,7 @@ pub struct Tracker {
     ps: Option<Ps>,
     seq: u64,
     stopped: u64,
+    shell_last: bool,
 }
 
 fn cut(msg: String) -> String {
@@ -588,10 +591,13 @@ impl Tracker {
         let mut events = Vec::new();
         self.scanner.feed(bytes, |e| events.push(e));
         if events.is_empty() {
-            return Fed { probes: 0, changed: false };
+            return Fed { probes: 0, changed: false, turned: false };
         }
         let mut probes = 0;
         let mut stopped_changed = false;
+        // A question began in this chunk; it may look just like the one before.
+        let mut asked = false;
+        let shell_was_last = self.shell_last;
         let mut prev = self.records.deciding().map(|r| r.state);
         for e in events {
             match e {
@@ -599,11 +605,14 @@ impl Tracker {
                 Event::Report(body) => {
                     if let Some(m) = parse(&body) {
                         self.records.apply(m);
+                        self.shell_last = false;
                     }
                 }
-                Event::Prompt { .. } => {
+                Event::Prompt { own } => {
                     self.records.drop_transient();
+                    self.shell_last |= own;
                 }
+                Event::Shell(super::shell::Report::Run(_)) => self.shell_last = true,
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
@@ -613,6 +622,7 @@ impl Tracker {
                 self.stopped = now;
                 stopped_changed = true;
             }
+            asked |= cur == Some(State::Blocked) && prev != cur;
             prev = cur;
         }
         let next = self.records.deciding().map(|r| Ps {
@@ -641,7 +651,8 @@ impl Tracker {
                 Some(n)
             }
             (Some(mut n), Some(old)) => {
-                if n.state == old.state {
+                let new_question = asked && n.state == State::Blocked.as_str();
+                if n.state == old.state && !new_question {
                     n.since = old.since;
                 }
                 let same = n.state == old.state
@@ -649,7 +660,7 @@ impl Tracker {
                     && n.app == old.app
                     && n.msg == old.msg
                     && n.progress == old.progress;
-                if !same || stopped_changed {
+                if !same || stopped_changed || new_question {
                     self.seq += 1;
                     changed = true;
                 }
@@ -658,7 +669,12 @@ impl Tracker {
             }
         };
         self.ps = next;
-        Fed { probes, changed }
+        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// Whether the shell's hook spoke last (a run, or its own mark of a new line), not the program with a report.
+    pub fn shell_last(&self) -> bool {
+        self.shell_last
     }
 
     pub fn ps(&self) -> Option<&Ps> {
@@ -729,6 +745,19 @@ mod tests {
         b.extend(rep("state=done"));
         t.feed(&b, 50);
         assert_eq!(t.ps().map(|p| (p.state.as_str(), p.stopped, p.seq)), Some(("done", 50, 1)));
+    }
+    /// As in two reads, where the new question has a number and a time of its own.
+    #[test]
+    fn tracker_one_chunk_with_the_next_question_is_a_change() {
+        let mut t = Tracker::default();
+        let ask = rep("state=blocked:kind=permission");
+        t.feed(&ask, 10);
+        assert!(!t.feed(&ask, 20).changed, "the same question");
+        assert!(t.feed(&[rep("state=working"), ask.clone()].concat(), 30).changed);
+        assert_eq!(t.ps().map(|p| (p.state.as_str(), p.since, p.seq)), Some(("blocked", 30, 2)));
+        // Answered twice over in one read: still one step, as only the last can be seen.
+        assert!(t.feed(&[rep("state=working"), ask.clone(), rep("state=working"), ask].concat(), 40).changed);
+        assert_eq!(t.ps().map(|p| (p.since, p.seq)), Some((40, 3)));
     }
     #[test]
     fn tracker_idle_at_start_is_not_a_stop() {
