@@ -228,6 +228,22 @@ void main() {
     expect(UiPrefs.load(tmp.path).stageButtonsSide, StageSide.right);
   });
 
+  test('builtin_voice: null until chosen, then kept', () {
+    UiPrefs().save(tmp.path);
+    expect(UiPrefs.load(tmp.path).builtinVoice, isNull);
+    for (final v in [true, false]) {
+      UiPrefs(builtinVoice: v).save(tmp.path);
+      expect(UiPrefs.load(tmp.path).builtinVoice, v);
+    }
+  });
+
+  test('dictation_direct round-trips; missing or bad is on', () {
+    UiPrefs(dictationDirect: false).save(tmp.path);
+    expect(UiPrefs.load(tmp.path).dictationDirect, isFalse);
+    File('${tmp.path}/gui.json').writeAsStringSync('{"dictation_direct":7}');
+    expect(UiPrefs.load(tmp.path).dictationDirect, isTrue);
+  });
+
   test('voice_hotkey and voice_language_hint_shown round-trip, with fallbacks', () {
     UiPrefs(voiceHotkey: const VoiceHotkey.holdCombo(49, 786432), voiceLanguageHintShown: true).save(tmp.path);
     final p = UiPrefs.load(tmp.path);

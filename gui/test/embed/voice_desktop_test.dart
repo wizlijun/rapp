@@ -218,6 +218,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   });
 
+  desktopTest('内置语音输入 off: no button, even mid-hold, and the hotkey is the picture\'s', macOnly: true, (tester) async {
+    await view(tester);
+    await goLive(tester);
+    // The key is left out of the call when false.
+    bool told() => port.calls.lastWhere((c) => c.$1 == 'picture_focus').$2['voice'] == true;
+    es.focusPicture(1);
+    expect(told(), isTrue);
+    await tester.pumpWidget(layer());
+    es.voiceKey(1, VoiceKeyPhase.start);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('正在听…'), findsOneWidget);
+    es.setBuiltinVoice(false);
+    expect(told(), isFalse);
+    await tester.pumpWidget(layer());
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(hold, findsNothing);
+    expect(open, findsOneWidget);
+    expect(sends(), isEmpty);
+    es.setBuiltinVoice(true);
+    expect(told(), isTrue);
+    await tester.pumpWidget(layer());
+    expect(hold, findsOneWidget);
+  });
+
   desktopTest('press shows 正在听… then send', (tester) async {
     await view(tester);
     await goLive(tester);
