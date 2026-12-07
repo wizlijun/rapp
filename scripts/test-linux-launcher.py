@@ -53,6 +53,9 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['emit', 'done', 'build ok', '--key', 'k1', '--json'], 'rapp-cli'),
                          (['emit', 'info', 'check', '--strict'], 'rapp-cli'),
                          (['emit', 'clear', '', '--key', 'k1', '--json'], 'rapp-cli'),
+                         (['ctx', 'ls', '--json'], 'rapp-cli'),
+                         (['ctx', 'here', 'rapp'], 'rapp-cli'),
+                         (['ctx', 'init', '--with', 'issues,wiki'], 'rapp-cli'),
                          (['owner'], 'rapp-cli'),
                          (['owner', 'alice'], 'rapp-cli')]:
         out = json.loads(subprocess.check_output([entry, *args], text=True))
