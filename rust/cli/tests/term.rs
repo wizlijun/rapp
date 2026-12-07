@@ -186,11 +186,22 @@ async fn nothing_to_print_is_a_dash_or_no_line() {
 
 #[tokio::test]
 async fn a_list_that_may_lack_one_says_so() {
-    let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "busy": true, "terms": []})]).await;
+    let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "busy": true, "terms": [{"id": W, "name": "w"}]})]).await;
     let r = f.rapp(&["ls"]).await;
-    assert_eq!((r.code, r.stdout.as_str(), r.stderr.lines().count()), (0, "", 1));
+    one_line(&r);
+    assert_eq!((r.code, r.stdout.lines().count()), (0, 1));
     let r = f.rapp(&["ls", "--json"]).await;
     assert_eq!((r.code, object(&r)["busy"].clone(), r.stderr.as_str()), (0, json!(true), ""));
+    // None that answered: nothing is known, not "there are none".
+    let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "busy": true, "terms": []})]).await;
+    let r = f.rapp(&["ls"]).await;
+    one_line(&r);
+    assert_eq!((r.code, r.stdout.as_str()), (3, ""));
+    let r = f.rapp(&["ls", "--json"]).await;
+    assert_eq!((r.code, object(&r)["error"].clone()), (3, json!("busy")));
+    let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "busy": false, "terms": []})]).await;
+    let r = f.rapp(&["ls"]).await;
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, "", ""));
 }
 
 #[tokio::test]
@@ -304,8 +315,71 @@ async fn wait_connects_again() {
         _ => vec![list(json!([row("error", 6)])), Value::Null],
     })
     .await;
-    let r = f.rapp(&["wait", "w"]).await;
+    let r = f.rapp(&["wait", "w", "--after", "5"]).await;
     assert_eq!((r.code, r.stdout.as_str(), f.asked().len()), (0, "error\n", 4), "{}", r.stderr);
+}
+
+#[tokio::test]
+async fn wait_looks_again_before_it_says_stopped() {
+    // The list is behind: idle, all the while.
+    let f = fake(|n, cmd| match (n, cmd["cmd"] == "term_find") {
+        (0, _) => vec![found("idle", 5)],
+        (_, false) => vec![list(json!([row("idle", 5)])), Value::Null],
+        (2, _) => vec![json!({"ok": false, "error": "busy", "device": ID})],
+        (3, _) => vec![found("working", 6)],
+        _ => vec![found("done", 7)],
+    })
+    .await;
+    let r = f.rapp(&["wait", "w", "--json"]).await;
+    assert_eq!((r.code, object(&r)["state"].clone(), object(&r)["seq"].clone()), (0, json!("done"), json!(7)));
+    let asked = f.asked();
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert!(asked[2..].iter().all(|c| *c == json!({"cmd": "term_find", "device": null, "term": W})), "{asked:?}");
+}
+
+#[tokio::test]
+async fn an_id_that_is_no_more_is_gone() {
+    let f = fake(|_, _| vec![json!({"ok": false, "error": "not found", "device": ID})]).await;
+    for at in [W.to_string(), format!("{ID}/{W}")] {
+        let r = f.rapp(&["wait", &at]).await;
+        one_line(&r);
+        assert_eq!((r.code, r.stdout.as_str()), (1, "gone\n"), "{at}");
+        let r = f.rapp(&["wait", &at, "--json"]).await;
+        one_line(&r);
+        assert_eq!((r.code, object(&r)["error"].clone(), object(&r)["term"].clone()), (1, json!("gone"), json!(W)), "{at}");
+    }
+    let r = f.rapp(&["wait", "w"]).await;
+    assert_eq!((r.code, r.stdout.as_str()), (1, ""));
+}
+
+#[tokio::test]
+async fn a_list_that_is_slow_to_come_is_no_failure() {
+    for (state, args, want) in [
+        ("working", &["wait", "w", "--timeout", "1"][..], "working\n"),
+        ("idle", &["wait", "w", "--timeout", "1", "--after", "5"], "working\n"),
+        // It never began: what it is now.
+        ("idle", &["wait", "w", "--timeout", "1"], "idle\n"),
+    ] {
+        let f = fake(move |_, cmd| if cmd["cmd"] == "term_find" { vec![found(state, 5)] } else { vec![Value::Null] }).await;
+        let r = f.rapp(args).await;
+        assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, want, ""), "{args:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_first_lookup_is_tried_again_until_the_timeout() {
+    let busy = || vec![json!({"ok": false, "error": "busy", "device": ID})];
+    let f = fake(move |n, _| if n < 2 { busy() } else { vec![found("done", 7)] }).await;
+    let r = f.rapp(&["wait", "w", "--after", "5"]).await;
+    assert_eq!((r.code, r.stdout.as_str(), f.asked().len()), (0, "done\n", 3), "{}", r.stderr);
+    for silent in [false, true] {
+        let f = fake(move |_, _| if silent { vec![Value::Null] } else { busy() }).await;
+        let start = std::time::Instant::now();
+        let r = f.rapp(&["wait", "w", "--timeout", "1", "--json"]).await;
+        one_line(&r);
+        assert_eq!((r.code, object(&r)["error"].clone()), (3, json!("busy")));
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+    }
 }
 
 #[tokio::test]

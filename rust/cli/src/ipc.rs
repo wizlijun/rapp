@@ -42,8 +42,7 @@ fn ipc_port_in(path: &Path) -> Option<u16> {
 }
 
 /// A connection with the token line already sent: the socket if it answers, else TCP.
-async fn connect() -> Option<(Reader, Writer)> {
-    let local = local_dir();
+async fn connect(local: &Path) -> Option<(Reader, Writer)> {
     let token = std::fs::read_to_string(local.join("ipc.token")).ok()?;
     let first = format!("{}\n", json!({"token": token.trim()}));
     #[cfg(unix)]
@@ -53,14 +52,14 @@ async fn connect() -> Option<(Reader, Writer)> {
         w.write_all(first.as_bytes()).await.ok()?;
         return Some((BufReader::new(Box::new(r)), Box::new(w)));
     }
-    let tcp = TcpStream::connect(("127.0.0.1", ipc_port(&local))).await.ok()?;
+    let tcp = TcpStream::connect(("127.0.0.1", ipc_port(local))).await.ok()?;
     let (r, mut w) = tcp.into_split();
     w.write_all(first.as_bytes()).await.ok()?;
     Some((BufReader::new(Box::new(r)), Box::new(w)))
 }
 
-async fn send(cmd: Value) -> Result<(Reader, Writer), Gone> {
-    let (r, mut w) = connect().await.ok_or(Gone)?;
+async fn send(local: &Path, cmd: Value) -> Result<(Reader, Writer), Gone> {
+    let (r, mut w) = connect(local).await.ok_or(Gone)?;
     w.write_all(format!("{cmd}\n").as_bytes()).await.map_err(|_| Gone)?;
     Ok((r, w))
 }
@@ -73,17 +72,23 @@ async fn reply(r: &mut Reader) -> Option<Value> {
 
 /// Sends `cmd` and reads its one reply line; the stream stays open for what follows (`pipe`).
 pub async fn open(cmd: Value) -> Result<(Value, Reader, Writer), Gone> {
-    let (mut r, w) = send(cmd).await?;
+    let (mut r, w) = send(&local_dir(), cmd).await?;
     let v = reply(&mut r).await.ok_or(Gone)?;
     Ok((v, r, w))
 }
 
-/// [`call`] for a command that may be done without a word: Gone only when the service cannot be reached; None when it has
-/// the command and gave no reply, in `wait` or at all. The sending side stays open meanwhile: closed, it says that nobody
+/// [`call`] for a command that may be done without a word: Gone only when the service never had the whole command; None when
+/// it has it and gave no reply. `wait` is for all of it. The sending side stays open meanwhile: closed, it says that nobody
 /// waits any more.
 pub async fn ask(cmd: Value, wait: Duration) -> Result<Option<Value>, Gone> {
-    let (mut r, _w) = send(cmd).await?;
-    Ok(tokio::time::timeout(wait, reply(&mut r)).await.ok().flatten())
+    ask_at(&local_dir(), cmd, wait).await
+}
+
+async fn ask_at(local: &Path, cmd: Value, wait: Duration) -> Result<Option<Value>, Gone> {
+    let start = std::time::Instant::now();
+    // Cut off halfway, the service has no command.
+    let (mut r, _w) = tokio::time::timeout(wait, send(local, cmd)).await.map_err(|_| Gone)??;
+    Ok(tokio::time::timeout(wait.saturating_sub(start.elapsed()), reply(&mut r)).await.ok().flatten())
 }
 
 /// One command on its own connection, which is closed as soon as the reply is in (the service
@@ -98,6 +103,21 @@ pub async fn call(cmd: Value, wait: Duration) -> Result<Value, Gone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn ask_is_over_in_time_whether_the_command_went_or_not() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ipc.token"), "tok").unwrap();
+        // Connections are taken by the system; nobody reads them.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::write(dir.path().join("ports.json"), json!({"ipc_port": l.local_addr().unwrap().port()}).to_string()).unwrap();
+        let ask = |text: String| {
+            let asked = ask_at(dir.path(), json!({"cmd": text}), Duration::from_millis(300));
+            async { tokio::time::timeout(Duration::from_secs(10), asked).await.expect("it is over") }
+        };
+        assert!(matches!(ask("x".into()).await, Ok(None)), "it has the command");
+        assert!(matches!(ask("x".repeat(64 << 20)).await, Err(Gone)), "it never had it whole");
+    }
 
     #[test]
     fn ipc_port_reads_ports_json_then_service_json() {

@@ -31,6 +31,8 @@ const USAGE: &str = "usage";
 const FAILED: &str = "failed";
 
 const WORKING: &str = "working";
+/// What `wait` says of a terminal without a state.
+const UNKNOWN: &str = "unknown";
 
 #[derive(Debug, PartialEq)]
 pub enum What {
@@ -171,6 +173,7 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
             let ids: Vec<String> = r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect();
             return (code, format!("有不止一个终端叫这个名字，改写编号：{}", ids.join("、")));
         }
+        "gone" if verb == "open" => "新终端刚开就结束了；看看它的 shell 能不能正常启动",
         "gone" => "这个终端已经结束",
         "busy" => "有终端没有回应，等一会再试",
         "old window" => "这个终端是旧版本开的，重开后再用",
@@ -207,9 +210,47 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
         "unknown cmd" => "本机的 rApp 服务版本旧，重开 rApp 再试",
         // The files are those of a service that is gone.
         NO_SERVICE | "bad token" => return (NO_SERVICE, crate::NOT_RUNNING.into()),
-        _ => return (FAILED, format!("没有成功：{}", plain(code))),
+        _ => return (FAILED, told(code)),
     };
     (code, line.into())
+}
+
+/// The line for an error that is no code: the texts of rapp-term and the service, which have no number to go by.
+fn told(error: &str) -> String {
+    // With what the dialog says behind it, where that could be read.
+    if let Some(dialog) = error.strip_prefix("a system dialog is up on that Mac") {
+        return format!("这台 Mac 上有系统弹框，没有开终端；先答复它，再开一次{}", plain(dialog));
+    }
+    let line = match error {
+        "terminal sessions are off" => "本机关掉了终端；把数据目录里 local/term.json 的 allow 改成 true 再试",
+        "term.json is invalid" => "数据目录里的 local/term.json 写坏了；改好再试",
+        "the terminal window did not start in 10 s" => "终端窗口 10 秒里没有起来，没有开终端；再试一次",
+        "could not open the terminal window" => "终端窗口打不开，没有开终端；再试一次",
+        "terminal launcher did not respond within 5 s" => "终端 app 没有回应，没有开终端；再试一次",
+        "terminal app unavailable: a graphical desktop and installed terminal are required" => "没有能用的终端 app；要有图形桌面，还要装着终端 app",
+        "no graphical desktop session is available" => "现在没有图形桌面，开不了终端窗口",
+        "this shell is not found any more" => "没有找到能用的 shell",
+        "macOS is asking on that Mac whether rApp may control Terminal: answer it there, then open again" => {
+            "macOS 正在问要不要让 rApp 控制 Terminal，没有开终端；在这台 Mac 上答复它，再开一次"
+        }
+        "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again" => {
+            "macOS 正在问要不要让 rApp 控制 Ghostty，没有开终端；在这台 Mac 上答复它，再开一次"
+        }
+        "Terminal did not answer: on that Mac, allow rApp to control Terminal and System Events" => {
+            "Terminal 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Terminal 和 System Events，再开一次"
+        }
+        "Ghostty did not answer: on that Mac, allow rApp to control Ghostty" => {
+            "Ghostty 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Ghostty，再开一次"
+        }
+        "rApp may not control Terminal on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
+            "macOS 不让 rApp 控制 Terminal，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
+        "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
+            "macOS 不让 rApp 控制 Ghostty，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
+        }
+        _ => return format!("没有成功：{}", plain(error)),
+    };
+    line.into()
 }
 
 /// `text` to stdout. A reader that has seen enough (`| head`) is no failure.
@@ -301,7 +342,7 @@ enum Step {
     Wait(Duration),
     /// The state to print, and its number.
     Done(String, Option<u64>),
-    /// The terminal is not on the list: ask whether it is gone.
+    /// The list does not say enough: look the terminal up.
     Check,
 }
 
@@ -320,10 +361,18 @@ impl Waiter {
         Waiter { after, timeout, first: None, worked: false }
     }
 
-    /// `row` is the terminal as it is now, `at` after the start: anything with its `st`.
+    /// `row` is the terminal on the list, `at` after the start; none when it is not there. The list can be 2 s behind. That
+    /// the terminal stopped after the number stays true all the same; that it is not working has to be so now.
     fn see(&mut self, row: Option<&Value>, at: Duration) -> Step {
-        let Some(row) = row else { return Step::Check };
-        let Some(state) = row["st"]["state"].as_str() else { return Step::Done("unknown".into(), None) };
+        match row.map(|r| self.look(r, at)) {
+            Some(Step::Done(state, _)) if state == UNKNOWN || (self.after.is_none() && state != WORKING) => Step::Check,
+            step => step.unwrap_or(Step::Check),
+        }
+    }
+
+    /// `row` is the terminal as it is now, `at` after the start: the answer to a lookup.
+    fn look(&mut self, row: &Value, at: Duration) -> Step {
+        let Some(state) = row["st"]["state"].as_str() else { return Step::Done(UNKNOWN.into(), None) };
         let seq = row["st"]["seq"].as_u64();
         let first = *self.first.get_or_insert(at);
         self.worked |= state == WORKING;
@@ -345,24 +394,18 @@ impl Waiter {
 struct Feed {
     /// The sending side too: closed, it ends the stream.
     conn: Option<(Lines<ipc::Reader>, ipc::Writer)>,
-    /// Why there is no connection, as an answer.
-    down: Value,
-    /// A connection was lost or refused.
-    lost: bool,
+    /// Why the last connection was refused or lost, as an answer; none while it works, and before the first.
+    down: Option<Value>,
 }
 
 impl Feed {
-    fn new() -> Feed {
-        Feed { conn: None, down: json!({"ok": false, "error": "busy"}), lost: false }
-    }
-
     /// The next list. Given up halfway, nothing is lost.
     async fn next(&mut self) -> Value {
         loop {
             let got = match &mut self.conn {
                 Some((lines, _)) => lines.next_line().await.ok().flatten().and_then(|l| serde_json::from_str(&l).ok()),
                 None => {
-                    if self.lost {
+                    if self.down.is_some() {
                         tokio::time::sleep(AGAIN).await;
                     }
                     match ipc::open(json!({"cmd": "term_watch"})).await {
@@ -374,69 +417,77 @@ impl Feed {
                     }
                 }
             };
-            match got {
-                Some(v) if v["ok"] == true => return v,
-                // An error is the last line.
-                Some(v) => self.down = v,
-                None => self.down = json!({"ok": false, "error": "busy"}),
+            if let Some(v) = got.as_ref().filter(|v| v["ok"] == true) {
+                self.down = None;
+                return v.clone();
             }
-            (self.conn, self.lost) = (None, true);
+            // An error is the last line.
+            (self.conn, self.down) = (None, Some(got.unwrap_or_else(|| json!({"ok": false, "error": "busy"}))));
         }
     }
+}
+
+fn gone(json: bool, device: &Value, term: &str) -> ! {
+    if !json {
+        put("gone\n");
+    }
+    refuse(json, "wait", &json!({"error": "gone", "device": device, "term": term}))
 }
 
 async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) -> ! {
     let start = Instant::now();
     let left = || timeout.saturating_sub(start.elapsed());
-    let find = |device: Option<String>, term: &str| json!({"cmd": "term_find", "device": device, "term": term});
-    let found = must(json, "wait", find(at.device, &at.term), CALL).await;
+    let find = |device: &Option<String>, term: &str| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(AGAIN));
+    let found = loop {
+        let r = find(&at.device, &at.term).await;
+        match r["error"].as_str() {
+            None => break r,
+            Some("busy") if !left().is_zero() => tokio::time::sleep(AGAIN.min(left())).await,
+            // An id was a terminal's once; a name may never have been.
+            Some("not found") if at.term.starts_with("term:") => gone(json, &r["device"], &at.term),
+            Some(_) => refuse(json, "wait", &r),
+        }
+    };
     // From here on the one with this id, whatever it is called.
     let term = found["term"].as_str().unwrap_or_default().to_string();
-    let (mut waiter, mut feed) = (Waiter::new(after, timeout), Feed::new());
-    let mut step = waiter.see(Some(&found), start.elapsed());
+    let (mut waiter, mut feed) = (Waiter::new(after, timeout), Feed { conn: None, down: None });
+    let mut step = waiter.look(&found, start.elapsed());
+    // The terminal on the list; none when it is not there or the list is behind, so that no change there says nothing.
     let mut row = Some(found.clone());
     loop {
         let mut limit = match step {
+            Step::Wait(d) => d,
             Step::Done(state, seq) => {
                 let v = json!({"ok": true, "device": found["device"], "term": term, "state": state, "seq": seq});
                 done(json, &v, &format!("{state}\n"))
             }
             Step::Check => {
-                let r = ask(find(None, &term), left().max(AGAIN)).await;
+                let r = find(&None, &term).await;
                 step = match r["error"].as_str() {
-                    None => waiter.see(Some(&r), start.elapsed()),
-                    Some("not found" | "gone") => {
-                        if !json {
-                            put("gone\n");
-                        }
-                        refuse(json, "wait", &json!({"error": "gone", "device": found["device"], "term": term}))
+                    None => {
+                        row = row.filter(|l| l["st"] == r["st"]);
+                        waiter.look(&r, start.elapsed())
                     }
-                    Some(_) if !left().is_zero() => Step::Wait(left()),
+                    Some("not found" | "gone") => gone(json, &found["device"], &term),
+                    Some(_) if !left().is_zero() => Step::Wait(AGAIN.min(left())),
                     Some("busy") => Step::Done(WORKING.into(), None),
                     Some(_) => refuse(json, "wait", &r),
                 };
-                match step {
-                    Step::Wait(d) => d,
-                    _ => continue,
-                }
+                continue;
             }
-            Step::Wait(d) => d,
         };
-        // The list may never have it, so no change there says nothing.
         if row.is_none() && feed.conn.is_some() {
             limit = limit.min(AGAIN);
         }
-        match tokio::time::timeout(limit, feed.next()).await {
-            Ok(list) => row = list["terms"].as_array().and_then(|l| l.iter().find(|t| t["id"] == *term)).cloned(),
+        match (tokio::time::timeout(limit, feed.next()).await, &feed.down) {
+            (Ok(list), _) => row = list["terms"].as_array().and_then(|l| l.iter().find(|t| t["id"] == *term)).cloned(),
             // What was seen last may be long past.
-            Err(_) if feed.conn.is_none() => {
-                if left().is_zero() {
-                    refuse(json, "wait", &feed.down);
-                }
+            (Err(_), Some(down)) if left().is_zero() => refuse(json, "wait", down),
+            (Err(_), Some(_)) => {
                 step = Step::Wait(left());
                 continue;
             }
-            Err(_) => {}
+            (Err(_), None) => {}
         }
         step = waiter.see(row.as_ref(), start.elapsed());
     }
@@ -456,8 +507,14 @@ pub async fn run(what: What, json: bool) {
     match what {
         What::Ls { device } => {
             let r = must(json, "ls", json!({"cmd": "term_ls", "device": device}), CALL).await;
-            if r["busy"] == true && !json {
-                eprintln!("有终端没有回应，这里可能少了几个");
+            if r["busy"] == true {
+                // None that answered is not none at all.
+                if r["terms"].as_array().is_none_or(Vec::is_empty) {
+                    refuse(json, "ls", &json!({"error": "busy", "device": r["device"]}));
+                }
+                if !json {
+                    eprintln!("有终端没有回应，这里可能少了几个");
+                }
             }
             done(json, &r, &table(&r))
         }
@@ -640,6 +697,34 @@ mod tests {
         assert_eq!(failure("send", &json!({"error": "a\u{1b}[31m\nb"})), ("failed", "没有成功：a[31mb".into()));
     }
 
+    /// The texts of `src` that are constants declared with `start`.
+    fn texts(src: &'static str, start: &str) -> Vec<(&'static str, &'static str)> {
+        let texts = src.split(start).skip(1).filter_map(|d| d.split_once(": &str ="));
+        texts.filter(|(name, _)| !name.contains(char::is_whitespace)).map(|(name, d)| (name, d.split('"').nth(1).unwrap())).collect()
+    }
+
+    #[test]
+    fn the_fixed_errors_are_told_in_chinese() {
+        let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
+        let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
+        let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
+        assert_eq!(all.len(), 10, "{all:?}");
+        let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
+        all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
+        assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");
+        for (name, text) in all {
+            let r = json!({"ok": false, "error": text});
+            let (code, line) = failure("open", &r);
+            assert_eq!(code, FAILED, "{name}");
+            assert!(!line.contains("没有成功") && !line.contains(text) && !line.contains(char::is_control), "{name}: {line}");
+            assert_eq!(line.contains("系统设置 › 隐私与安全性 › 自动化"), name.ends_with("DENIED") || name.ends_with("NO_ANSWER"), "{name}: {line}");
+            assert_eq!(line.contains("Ghostty"), name.contains("GHOSTTY"), "{name}: {line}");
+        }
+        let dialog = texts(include_str!("../../term/src/pty/sysdialog.rs"), "pub const ").into_iter().find(|(name, _)| *name == "PREFIX").unwrap().1;
+        let line = failure("open", &json!({"error": format!("{dialog} (SecurityAgent): 要\n密码「好」")})).1;
+        assert!(line.contains("系统弹框") && line.ends_with("(SecurityAgent): 要密码「好」") && !line.contains(dialog), "{line}");
+    }
+
     #[test]
     fn lines_say_what_to_do_next() {
         let line = |verb: &str, r: Value| failure(verb, &r).1;
@@ -649,6 +734,7 @@ mod tests {
         assert!(line("send", json!({"error": "asking"})).contains("--answer"));
         assert!(line("send", json!({"error": "unsure"})).contains("rapp term read"));
         assert!(line("open", json!({"error": "unsure"})).contains("rapp term ls"));
+        assert!(line("open", json!({"error": "gone", "term": "term:pty:a"})).contains("新终端"));
         assert_eq!(line("read", json!({"error": "old window"})), "这个终端是旧版本开的，重开后再用");
         assert_eq!(line("ls", json!({"error": "other device"})), "这一版只能管本机的终端");
         assert_eq!(line("ls", json!({"error": "unknown cmd"})), "本机的 rApp 服务版本旧，重开 rApp 再试");
@@ -706,18 +792,30 @@ mod tests {
     fn without_after_it_gives_working_3_s() {
         // It never works: from the first look, 3 s.
         let mut w = Waiter::new(None, 100 * S);
-        assert_eq!(w.see(Some(&row("idle", 1)), 2 * S), Step::Wait(3 * S));
+        assert_eq!(w.look(&row("idle", 1), 2 * S), Step::Wait(3 * S));
         assert_eq!(w.see(Some(&row("idle", 1)), 4 * S), Step::Wait(S));
-        assert_eq!(w.see(Some(&row("idle", 1)), 5 * S), done("idle", 1));
+        assert_eq!(w.look(&row("idle", 1), 5 * S), done("idle", 1));
         // It does: until it stops.
         let mut w = Waiter::new(None, 100 * S);
-        assert_eq!(w.see(Some(&row("idle", 1)), Duration::ZERO), Step::Wait(3 * S));
+        assert_eq!(w.look(&row("idle", 1), Duration::ZERO), Step::Wait(3 * S));
         assert_eq!(w.see(Some(&row("working", 2)), S), Step::Wait(99 * S));
-        assert_eq!(w.see(Some(&row("done", 3)), 2 * S), done("done", 3));
+        assert_eq!(w.look(&row("done", 3), 2 * S), done("done", 3));
         // A shorter timeout ends the 3 s too.
         let mut w = Waiter::new(None, S);
-        assert_eq!(w.see(Some(&row("idle", 1)), Duration::ZERO), Step::Wait(S));
-        assert_eq!(w.see(Some(&row("idle", 1)), S), done("idle", 1));
+        assert_eq!(w.look(&row("idle", 1), Duration::ZERO), Step::Wait(S));
+        assert_eq!(w.look(&row("idle", 1), S), done("idle", 1));
+    }
+
+    #[test]
+    fn the_list_alone_does_not_say_stopped_without_after() {
+        let mut w = Waiter::new(None, 100 * S);
+        assert_eq!(w.look(&row("idle", 1), Duration::ZERO), Step::Wait(3 * S));
+        assert_eq!(w.see(Some(&row("idle", 1)), 3 * S), Step::Check);
+        // It began after the list was made; another such list changes nothing.
+        assert_eq!(w.look(&row("working", 2), 3 * S), Step::Wait(97 * S));
+        assert_eq!(w.see(Some(&row("idle", 1)), 4 * S), Step::Check);
+        // Nor does one from before the first state.
+        assert_eq!(w.see(Some(&json!({"id": "term:pty:a"})), 5 * S), Step::Check);
     }
 
     #[test]
@@ -730,7 +828,7 @@ mod tests {
     fn no_status_is_unknown_at_once() {
         for r in [json!({"id": "term:pty:a"}), json!({"ok": true, "term": "term:pty:a", "st": null})] {
             for after in [None, Some(3)] {
-                assert_eq!(Waiter::new(after, 100 * S).see(Some(&r), Duration::ZERO), Step::Done("unknown".into(), None));
+                assert_eq!(Waiter::new(after, 100 * S).look(&r, Duration::ZERO), Step::Done("unknown".into(), None));
             }
         }
     }
@@ -741,6 +839,6 @@ mod tests {
         assert_eq!(w.see(None, S), Step::Check);
         assert_eq!(w.see(None, 10 * S), Step::Check);
         // It was only left out of the list.
-        assert_eq!(w.see(Some(&row("working", 2)), 2 * S), Step::Wait(7 * S));
+        assert_eq!(w.look(&row("working", 2), 2 * S), Step::Wait(7 * S));
     }
 }
