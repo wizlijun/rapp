@@ -1,12 +1,17 @@
 #![cfg(unix)]
 //! Files a terminal session hands over (session-resources spec): `res_add` and `res_ls` on one device, with a live
-//! `rapp-term` session, and `rapp res` against them.
+//! `rapp-term` session, another device that lists them, and `rapp res` against both.
 
 mod common;
 
 use common::live_term::{bins_real, Win};
+use common::sharing::visitor;
 use common::*;
+use rapp_conn::Pipe;
+use rapp_net::line::{err, ok, read_json, write_json};
+use rapp_net::quic::bi;
 use rapp_net::res_addr;
+use rapp_wire::{Identity, Key};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -29,10 +34,17 @@ impl Rig {
 
     /// With the programs in `bins` (`bins()`: the fake `rapp-term`, whose one session is `term:pty:work`).
     async fn start_on(bins: tempfile::TempDir) -> Rig {
+        Rig::start_with(bins, json!({})).await
+    }
+
+    /// With `more` in its `service.json`: `key`, to trust and be trusted by the devices holding it, and `relay`.
+    async fn start_with(bins: tempfile::TempDir, more: Value) -> Rig {
         let (data, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = data.path().to_path_buf();
         let home = rapp_net::config::local(&root);
-        service_json(&home);
+        let mut cfg = json!({"id": null, "name": "test-a", "password": PASSWORD, "port": 0, "ipc_port": 0});
+        cfg.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
         std::fs::write(home.join("term.json"), r#"{"allow":true}"#).unwrap();
         let svc = rapp_service::Service::start(rapp_service::Opts {
             home: home.clone(),
@@ -44,7 +56,7 @@ impl Rig {
             runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
             update: None,
             data_root: Some(root.clone()),
-            advertise_lan: None,
+            advertise_lan: Some(vec![]),
             forward_sum_every: Duration::from_secs(600),
             forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
             channels: true,
@@ -80,6 +92,19 @@ impl Rig {
             assert!(Instant::now() < end, "no session {name}: {r}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// Knows `a` as `mini` from now on, at `lan`, and has logged in to it.
+    async fn knows(&self, a: &Rig, key: &Key, lan: &[String]) {
+        self.lists(&a.id, lan);
+        let me = Identity::load_or_create(&self.home, "device").unwrap();
+        let r = req2(&dial2(a_addr(&a.svc), &me).await, &me, &a.id, Some(key), json!({"op":"ping"})).await.unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+    }
+
+    /// Its `hosts.json` has the one device `id`, named `mini`, at `lan`.
+    fn lists(&self, id: &str, lan: &[String]) {
+        std::fs::write(self.home.join("hosts.json"), json!([{"id": id, "name": "mini", "lan": lan}]).to_string()).unwrap();
     }
 
     fn file(&self, name: &str, text: &str) -> String {
@@ -249,6 +274,174 @@ async fn without_a_data_root_it_is_not_supported() {
     for cmd in [json!({"cmd":"res_add","term":"term:pty:a","paths":["/x"]}), json!({"cmd":"res_ls","term":"term:pty:a"})] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd).await, json!({"ok":false,"error":"not supported"}));
     }
+}
+
+// ---- another device ----
+
+#[tokio::test]
+async fn another_device_sees_the_list() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let (_win, t) = a.term("res", &[]).await;
+    let f = a.file("报告 1.md", "hello");
+    a.ipc(json!({"cmd":"res_add","term":t,"paths":[f]})).await;
+    let local = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+
+    let b = visitor();
+    let conn = dial2(a_addr(&a.svc), &b.id).await;
+    let r = req2(&conn, &b.id, &a.id, Some(&key), json!({"op":"res_list","term":t})).await.unwrap();
+    assert_eq!(r["items"][0]["path"], f.as_str(), "{r}");
+    assert_eq!(r, local);
+    // The access record says who asked for a list and how it went, not which.
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_list").await;
+    assert_eq!((&l["result"], &l["name"]), (&json!("ok"), &json!("test-b")), "{l}");
+    assert!(!l.to_string().contains(&t), "{l}");
+    a.log_has_no("报告");
+    assert_eq!(a.trace().len(), 1, "looking leaves no trace line");
+
+    // Through the other device's own service and program.
+    let b = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    b.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    for device in ["mini", "MINI", a.id.as_str()] {
+        let r = b.ipc(json!({"cmd":"res_ls","device":device,"term":t})).await;
+        assert_eq!((&r["device"], &r["name"]), (&json!(a.id), &json!("mini")), "{r}");
+        assert_eq!((&r["ok"], &r["term"], &r["items"]), (&json!(true), &json!(t), &local["items"]), "{r}");
+    }
+    let r = rapp(&b, None, &["ls", &format!("mini/{t}")]).await;
+    assert_eq!((r.code, r.out.lines().count()), (0, 2), "{}{}", r.out, r.err);
+    assert!(r.out.trim_end().ends_with(local["items"][0]["addr"].as_str().unwrap()), "{}", r.out);
+    let r = rapp(&b, None, &["ls", &format!("mini/{t}"), "--json"]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!(v, json!({"ok":true,"device":a.id,"name":"mini","term":t,"items":local["items"]}));
+
+    // Its refusals come back too; a device nobody knows is not asked.
+    let r = b.ipc(json!({"cmd":"res_ls","device":"mini","term":"term:pty:none"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"no session","device":a.id,"name":"mini"}));
+    let r = b.ipc(json!({"cmd":"res_ls","device":"nobody","term":t})).await;
+    assert_eq!(r, json!({"ok":false,"error":"unknown name"}));
+    // A name that means this device is answered here.
+    let r = a.ipc(json!({"cmd":"res_ls","device":"test-a","term":t})).await;
+    assert_eq!((&r["device"], &r["name"], &r["items"]), (&json!(a.id), &json!("test-a"), &local["items"]), "{r}");
+}
+
+#[tokio::test]
+async fn list_is_refused_like_terminals() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let b = visitor();
+    let t = "term:pty:work";
+    let ops = [
+        json!({"op":"res_list","term":t}),
+        json!({"op":"res_get","term":t,"path":"/etc/hosts"}),
+        json!({"op":"res_put","term":t,"name":"a.png","size":1}),
+    ];
+    // One that has not logged in.
+    for op in &ops {
+        let conn = dial2(a_addr(&a.svc), &b.id).await;
+        let mut s = hello_and_send_guest(&conn, &b.id, &a.id, &key, op.clone()).await.unwrap();
+        assert_eq!(read_json(&mut s).await.unwrap(), err("password required"), "{op}");
+    }
+    for (config, why) in [(r#"{"allow":false}"#, "terminal sessions are off"), ("{", "term.json is invalid")] {
+        std::fs::write(a.home.join("term.json"), config).unwrap();
+        for op in [&[json!({"op":"list_terms"})][..], &ops[..]].concat() {
+            let conn = dial2(a_addr(&a.svc), &b.id).await;
+            assert_eq!(req2(&conn, &b.id, &a.id, Some(&key), op.clone()).await.unwrap(), err(why), "{op}");
+        }
+    }
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_get").await;
+    assert_eq!(l["result"], "terminal sessions are off", "{l}");
+    a.log_has_no("/etc/hosts");
+    a.log_has_no("a.png");
+}
+
+/// A device `123456789` on 127.0.0.1 that lets everyone with `key` in, answers `ping`, and everything else with `reply`.
+fn fake_device(key: &Key, reply: Value) -> (String, quinn::Endpoint) {
+    let me = std::sync::Arc::new(Identity::generate().unwrap());
+    let cfg = rapp_wire::tls::device_server_config(&me, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
+    let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let (server, key) = (ep.clone(), std::sync::Arc::new(Key { relay: key.relay, root: key.root }));
+    tokio::spawn(async move {
+        while let Some(incoming) = server.accept().await {
+            let (me, key, reply) = (me.clone(), key.clone(), reply.clone());
+            tokio::spawn(async move {
+                let Ok(conn) = incoming.await else { return };
+                let home = tempfile::tempdir().unwrap();
+                let (paired, tries) = (rapp_conn::Paired::broken(home.path()), rapp_conn::Tries::new());
+                let door = rapp_conn::Door { password: "", tries: &tries, wrong_delay: Duration::ZERO, generation: 0 };
+                let mut greeted = false;
+                while let Ok(pair) = conn.accept_bi().await {
+                    let mut s: Pipe = Box::new(bi(pair));
+                    if !greeted {
+                        let facts = rapp_conn::quic_facts(&conn, &me.fp, rapp_conn::Role::Server).unwrap();
+                        let who = rapp_conn::Me { id: "123456789", name: "fake", key: Some(&key) };
+                        if rapp_conn::hello_server(&mut s, &facts, &who, &paired, &door).await.is_err() {
+                            return;
+                        }
+                        greeted = true;
+                    }
+                    let Ok(op) = read_json(&mut s).await else { return };
+                    let _ = write_json(&mut s, &if op["op"] == "ping" { ok(json!({})) } else { reply.clone() }).await;
+                    let _ = tokio::io::AsyncWriteExt::shutdown(&mut s).await;
+                }
+            });
+        }
+    });
+    (ep.local_addr().unwrap().to_string(), ep)
+}
+
+#[tokio::test]
+async fn old_device_says_so() {
+    let key = Key::new_local();
+    let (addr, _ep) = fake_device(&key, err("unknown op"));
+    let b = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    b.lists("123456789", &[addr]);
+    let r = b.ipc(json!({"cmd":"res_ls","device":"mini","term":"term:pty:a"})).await;
+    assert_eq!(r, json!({"ok":false,"error":"unknown op","device":"123456789","name":"mini"}));
+    let r = rapp(&b, None, &["ls", "mini/term:pty:a"]).await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim()), (5, "", "mini 的版本太旧，不支持资源"));
+}
+
+#[tokio::test]
+async fn what_another_device_answers_is_not_taken_at_its_word() {
+    let key = Key::new_local();
+    let item = json!({"addr":"rapp://999999999/x/y","path":"/tmp/\u{1b}[31m a.md","how":"\u{1b}[2J","by":7,"at":"x","size":3,"exists":true,"more":1});
+    let (addr, _ep) = fake_device(&key, json!({"ok":true,"device":"999999999","name":"本机","term":"other","items":[item, {"addr":"rapp://1/2/3"}, 5]}));
+    let b = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    b.lists("123456789", &[addr]);
+    let want = res_addr::format("123456789", "term:pty:a", "/tmp/\u{1b}[31m a.md");
+    let r = b.ipc(json!({"cmd":"res_ls","device":"mini","term":"term:pty:a"})).await;
+    let items = json!([{"addr":want,"path":"/tmp/\u{1b}[31m a.md","how":"\u{1b}[2J","by":null,"at":null,"size":3,"exists":true}]);
+    assert_eq!(r, json!({"ok":true,"device":"123456789","name":"mini","term":"term:pty:a","items":items}));
+    let r = rapp(&b, None, &["ls", "mini/term:pty:a"]).await;
+    assert!(r.code == 0 && r.out.trim_end().ends_with(&want) && !r.out.contains('\u{1b}'), "{:?}", r.out);
+}
+
+/// 500 files with long names: more than a stream in a channel through the relay may have on its way at once (1 MiB), and
+/// far more than an ordinary reply may be. Over the LAN, and through the relay.
+#[tokio::test]
+async fn a_full_list_of_long_paths_reaches_another_device() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let long = "长".repeat(80);
+    std::fs::create_dir(a.files.join(&long)).unwrap();
+    let paths: Vec<String> = (0..500).map(|i| a.file(&format!("{long}/{long}{i}.md"), "x")).collect();
+    let t = "term:pty:work";
+    let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":paths})).await;
+    assert_eq!(r["added"].as_array().map(Vec::len), Some(500), "{}", r["error"]);
+    // Second, no address is known: the relay is the only way.
+    for lan in [vec![a_addr(&a.svc).to_string()], vec![]] {
+        let b = Rig::start_with(bins(), on.clone()).await;
+        b.knows(&a, &rig.key, &lan).await;
+        let r = b.ipc(json!({"cmd":"res_ls","device":"mini","term":t})).await;
+        assert!(r.to_string().len() > rapp_conn::mux::WINDOW as usize, "{lan:?}: {}", r["error"]);
+        let got: Vec<&str> = r["items"].as_array().unwrap().iter().map(|i| i["path"].as_str().unwrap()).collect();
+        assert!(got == paths, "{} of them", got.len());
+    }
+    wait_log(&a.home, "request", |v| v["op"] == "res_list" && v["path"] == "relay").await;
+    let ways: Vec<Value> = log_events(&a.home).iter().filter(|v| v["op"] == "res_list").map(|v| v["path"].clone()).collect();
+    assert_eq!(ways, ["lan", "relay"]);
 }
 
 // ---- the program ----

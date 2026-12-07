@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Result};
 use quinn::Connection;
 use rapp_net::addr::is_private;
-use rapp_net::line::{read_json, write_json};
+use rapp_net::line::{read_json, read_json_max, write_json, MAX_LINE};
 use rapp_net::msg::Op;
 use rapp_net::quic::bi;
 use rapp_wire::tls::{device_client_config, ALPN_DEVICE, SNI};
@@ -36,6 +36,9 @@ use crate::{e2e_connect, quic_facts, read_welcome, send_hello_guest, Accepted, M
 pub const DIRECT_WAIT: Duration = Duration::from_secs(1);
 /// How long the other device (or the relay) may take to answer.
 pub const REPLY_WAIT: Duration = Duration::from_secs(20);
+/// Longest reply to `res_list`: 500 items, each with a path of up to 1 KiB and its address, where every byte of the path
+/// may take three.
+const RES_LIST_LINE: usize = 4 << 20;
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -596,7 +599,7 @@ impl Outbound {
         write_json(&mut pipe, op).await?;
         let wait = async {
             let accepted = read_welcome(&mut pipe, &facts, Some(key), to.id, to.known.as_ref()).await?;
-            let reply = read_json(&mut pipe).await?;
+            let reply = read_json_max(&mut pipe, reply_limit(op)).await?;
             anyhow::Ok((accepted, reply))
         };
         let (accepted, reply) = tokio::time::timeout(REPLY_WAIT, wait).await.map_err(|_| anyhow!("no reply"))??;
@@ -732,11 +735,19 @@ fn is_older(why: Option<&str>) -> bool {
     matches!(why, Some("unknown op" | "bad request"))
 }
 
+/// The longest reply line read for `op` (the hub's `reply_limit`): a session's list is longer than an ordinary reply.
+fn reply_limit(op: &Op) -> usize {
+    match op {
+        Op::ResList { .. } => RES_LIST_LINE,
+        _ => MAX_LINE,
+    }
+}
+
 /// `op` on a new stream of the channel, and the reply; the stream stays open after it.
 async fn on_mux(mux: &Mux, op: &Op) -> Result<(MuxStream, Value)> {
     let mut s = mux.open()?;
     write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json(&mut s)).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
     Ok((s, reply))
 }
 
@@ -770,7 +781,7 @@ where
 async fn exchange(conn: &Connection, op: &Op) -> Result<(Pipe, Value)> {
     let mut s: Pipe = Box::new(bi(conn.open_bi().await?));
     write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json(&mut s)).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
     Ok((s, reply))
 }
 
@@ -843,6 +854,13 @@ mod tests {
         assert_eq!(priority_of(&Op::Forward { port: 22 }), FORWARD_PRIORITY);
         assert_eq!(priority_of(&Op::ListShares), 0);
         assert_eq!(priority_of(&Op::Ping), 0);
+    }
+
+    #[test]
+    fn only_a_session_s_list_may_be_a_long_reply() {
+        assert_eq!(reply_limit(&Op::ResList { term: "t".into() }), 4 << 20);
+        assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
+        assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
     }
 
     /// What the fake device does with a connection.

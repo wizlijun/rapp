@@ -444,14 +444,25 @@ fn device_of(state: &State, name: &str) -> Device {
     }
 }
 
-/// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device.
+/// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
+/// this device's own answer or the other one's, with its `device` and `name`.
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     let term = cmd["term"].as_str().unwrap_or("");
-    match cmd["device"].as_str().map(|d| device_of(state, d)) {
-        None | Some(Device::Local) => crate::res::local::list(state, term).await,
-        Some(Device::Unknown) => err("unknown name"),
-        Some(Device::Remote(..)) => err("not supported"),
-    }
+    let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
+    let (mut r, id, dname) = match device_of(state, name) {
+        Device::Local => {
+            let (id, dname) = {
+                let cfg = state.cfg.lock().unwrap();
+                (cfg.id.clone().unwrap_or_default(), cfg.name.clone())
+            };
+            (crate::res::local::list(state, term).await, id, dname)
+        }
+        Device::Unknown => return err("unknown name"),
+        Device::Remote(id, dname) => (crate::res::serve::list_of(state, &id, term).await, id, dname),
+    };
+    r["device"] = json!(id);
+    r["name"] = json!(dname);
+    r
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the

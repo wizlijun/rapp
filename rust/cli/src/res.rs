@@ -1,6 +1,6 @@
 //! `rapp res` (session-resources spec §4.2): a program in a rApp terminal hands files over to the devices that look at
-//! it (`add`), and what a session has handed over (`ls`), through the local service's IPC. Everything that comes back
-//! goes through `plain`.
+//! it (`add`), and what a session of this device or another has handed over (`ls`), through the local service's IPC.
+//! What comes back goes through `plain` before people see it; `--json` has it as it is.
 
 use crate::ipc::{self, Gone};
 use crate::out::{error_json, exit_code, Out};
@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
-/// Longer than the service takes to find out whether the session is running (25 s at most).
+/// Longer than the service takes to find out whether the session is running, or to get another device's list (25 s at
+/// most, each).
 const CALL: Duration = Duration::from_secs(30);
 
 /// Most files one `add` hands over: what a session's list holds. The service refuses more.
@@ -78,6 +79,14 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
         "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
         "offline" => ("offline", format!("{device} 不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
+        "no key" => ("failed", "这台设备还没有填 key".into()),
+        "password required" | "bad password" => ("refused", format!("{device} 要先登录：在 rApp 里打开它，输它的密码")),
+        "not trusted" => ("refused", format!("{device} 不认这台设备，看看两边的 key 是不是一样")),
+        "host key mismatch" => ("refused", format!("{device} 的设备密钥变了，在 rApp 里重新添加它")),
+        "not available before login" => ("refused", format!("{device} 还没有人登录")),
+        "no reply" => ("timeout", format!("{device} 没有回应，等一会再试")),
+        "bad reply" => ("failed", format!("{device} 的回答看不懂")),
+        e if e.starts_with("relay unreachable") => ("failed", "中继连不上".into()),
         e => ("failed", format!("没有成功：{}", plain(e))),
     }
 }
@@ -153,7 +162,11 @@ pub async fn run(what: What, json: bool) {
                 cmd["device"] = json!(d);
             }
             let r = call(out, cmd, at.device.as_deref().unwrap_or("本机")).await;
-            out.ok(json!({"device": r["device"], "term": r["term"], "items": r["items"]}), &table(&r, &crate::center::local_time));
+            let mut v = json!({"device": r["device"], "term": r["term"], "items": r["items"]});
+            if at.device.is_some() {
+                v["name"] = r["name"].clone();
+            }
+            out.ok(v, &table(&r, &crate::center::local_time));
         }
     }
 }
@@ -352,6 +365,14 @@ mod tests {
             ("rapp-term not found", "小屋 的终端没有启动，重开 rApp 再试"),
             ("rapp-term did not start", "小屋 的终端没有启动，重开 rApp 再试"),
             ("start rapp-term: Permission denied (os error 13)", "小屋 的终端没有启动，重开 rApp 再试"),
+            ("no key", "这台设备还没有填 key"),
+            ("password required", "小屋 要先登录：在 rApp 里打开它，输它的密码"),
+            ("not trusted", "小屋 不认这台设备，看看两边的 key 是不是一样"),
+            ("host key mismatch", "小屋 的设备密钥变了，在 rApp 里重新添加它"),
+            ("not available before login", "小屋 还没有人登录"),
+            ("no reply", "小屋 没有回应，等一会再试"),
+            ("bad reply", "小屋 的回答看不懂"),
+            ("relay unreachable: timed out", "中继连不上"),
             ("too many", "一次最多交出 500 个文件"),
             ("failed", "没有成功，再试一次"),
         ] {
