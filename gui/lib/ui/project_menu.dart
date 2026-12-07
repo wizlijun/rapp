@@ -2,8 +2,8 @@
 // project, 自由区 or 全部), raised while 全景 shows. Its menu goes to a scope's 全景, with no dividers: 全部 first,
 // ↩ the previous project (no keys: ⌃⌘← / ⌃⌘→ step through the rows instead, shown on the two rows they go to), then
 // 自由区 at the top of the projects (pinned first); the current scope's row opens 全景, or in 全景 goes back to the window. In a project or 自由区 a dot says something outside waits: by the name, and on the
-// row of where it waits. A tap on the icon itself goes straight to the scope's 全景 (or back, like the plain 全景
-// button); the name and the ▾ open the menu. With no project the bar has the plain 全景 button instead.
+// row of where it waits. The icon and the name, with all the room around them, go to the scope's 全景 (or back, like the
+// plain 全景 button); only the ▾ opens the menu. With no project the bar has the plain 全景 button instead.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -104,74 +104,67 @@ class ProjectMenu extends StatelessWidget {
     }
     final back = state.projects.where((p) => p.id == state.previousProject).firstOrNull;
     final names = '全景：$label${outside ? '，其他有等你' : ''}';
-    // The icon goes straight to the scope's 全景 (or back from it, as the plain 全景 button does); the rest of the
-    // button, the name and the ▾, opens the menu.
-    final icon = GestureDetector(
-      key: const Key('project-menu-overview'),
-      behavior: HitTestBehavior.opaque,
-      onTap: state.toggleOverview,
-      child: Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted),
-    );
-    return Tooltip(
-      message: names,
-      child: Semantics(
-        key: const Key('project-menu'),
-        button: true,
+    final icon = Icon(buttonIcon, key: const Key('project-menu-icon'), size: 18, color: t.muted);
+    return ConstrainedBox(
+      key: const Key('project-menu'),
+      constraints: BoxConstraints(maxWidth: compact ? compactWidth : width),
+      child: RappDropdown<String>(
+        current: now,
+        // Raised while 全景 shows, as the plain 全景 button is.
         selected: state.overview,
-        label: names,
-        excludeSemantics: true,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: compact ? compactWidth : width),
-          child: RappDropdown<String>(
-            current: now,
-            // Raised while 全景 shows, as the plain 全景 button is.
-            selected: state.overview,
-            padding: compact ? const EdgeInsets.only(left: 4, right: 2) : null,
-            // Room for a row's keys beside a project name.
-            menuConstraints: (w) => BoxConstraints(minWidth: math.max(w, 112), maxWidth: math.max(w, 360)),
-            label: Row(mainAxisSize: MainAxisSize.min, children: [
-              // No room by the name when compact: the dot sits on the icon's corner.
-              if (compact && outside)
-                Stack(clipBehavior: Clip.none, children: [
-                  icon,
-                  Positioned(right: -2, top: -2, child: dot('project-menu-dot')),
-                ])
-              else
-                icon,
-              if (!compact) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(label,
-                      key: const Key('project-menu-label'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
-                ),
-                if (outside) ...[const SizedBox(width: 6), dot('project-menu-dot')],
-              ],
-            ]),
-            // 全部 first, easy to hit; no dividers between the rows.
-            items: [
-              row('project-row-all', allValue, const Scope.all(), allIcon, MainState.allLabel),
-              if (back != null)
-                RappMenuItem<String>(
-                  key: const Key('project-row-back'),
-                  value: backValue,
-                  label: '↩ ${back.name}',
-                ),
-              row('project-row-free-zone', freeZoneValue, const Scope.freeZone(), freeZoneIcon, MainState.freeZoneLabel,
-                  dotKey: !state.freeZone && freeWaiting ? 'project-dot-free-zone' : null),
-              for (final p in orderedProjects(state.projects))
-                row('project-row-${p.id}', p.id, Scope.project(p.id), projectIcon, p.name,
-                    dotKey: p.id != state.currentProject && waiting.contains(p.id) ? 'project-dot-${p.id}' : null),
-            ],
-            onSelected: (pick) {
-              // The current scope: its 全景, or from 全景 back to the window.
-              if (pick == now) return state.toggleOverview();
-              if (pick == backValue) return state.backToPreviousProject();
-              if (pick == allValue) return state.leaveProject();
-              if (pick == freeZoneValue) return state.switchFreeZone();
-              state.switchProject(pick);
-            },
-          ),
+        // Compact: the icon's half and the ▾'s share the 48 evenly.
+        padding: compact ? const EdgeInsets.symmetric(horizontal: 3) : null,
+        split: DropdownSplit(
+          labelKey: const Key('project-menu-overview'),
+          labelTip: names,
+          onLabel: state.toggleOverview,
+          arrowKey: const Key('project-menu-arrow'),
+          arrowTip: '切换范围',
+          arrowWidth: compact ? compactWidth / 2 : 28,
         ),
+        // Room for a row's keys beside a project name.
+        menuConstraints: (w) => BoxConstraints(minWidth: math.max(w, 112), maxWidth: math.max(w, 360)),
+        label: Row(mainAxisSize: MainAxisSize.min, children: [
+          // No room by the name when compact: the dot sits on the icon's corner.
+          if (compact && outside)
+            Stack(clipBehavior: Clip.none, children: [
+              icon,
+              Positioned(right: -2, top: -2, child: dot('project-menu-dot')),
+            ])
+          else
+            icon,
+          if (!compact) ...[
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(label,
+                  key: const Key('project-menu-label'), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+            ),
+            if (outside) ...[const SizedBox(width: 6), dot('project-menu-dot')],
+          ],
+        ]),
+        // 全部 first, easy to hit; no dividers between the rows.
+        items: [
+          row('project-row-all', allValue, const Scope.all(), allIcon, MainState.allLabel),
+          if (back != null)
+            RappMenuItem<String>(
+              key: const Key('project-row-back'),
+              value: backValue,
+              label: '↩ ${back.name}',
+            ),
+          row('project-row-free-zone', freeZoneValue, const Scope.freeZone(), freeZoneIcon, MainState.freeZoneLabel,
+              dotKey: !state.freeZone && freeWaiting ? 'project-dot-free-zone' : null),
+          for (final p in orderedProjects(state.projects))
+            row('project-row-${p.id}', p.id, Scope.project(p.id), projectIcon, p.name,
+                dotKey: p.id != state.currentProject && waiting.contains(p.id) ? 'project-dot-${p.id}' : null),
+        ],
+        onSelected: (pick) {
+          // The current scope: its 全景, or from 全景 back to the window.
+          if (pick == now) return state.toggleOverview();
+          if (pick == backValue) return state.backToPreviousProject();
+          if (pick == allValue) return state.leaveProject();
+          if (pick == freeZoneValue) return state.switchFreeZone();
+          state.switchProject(pick);
+        },
       ),
     );
   }
