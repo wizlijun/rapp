@@ -83,6 +83,7 @@ async fn service_with_ai(home: &Path, bins: &Path, user: &Path) -> rapp_service:
             poll: Duration::from_millis(100),
             relay: Some("/opt/rapp/rapp-cli statusline".into()),
         }),
+        host: None,
         resident: None,
         prelogin: false,
     })

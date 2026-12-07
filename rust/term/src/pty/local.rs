@@ -95,6 +95,26 @@ pub struct Status {
     /// Whether the run takes a `reply` with no view; a run without the field is an old one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
+    /// Whether the terminal's own shell is in front, at a prompt with nothing typed (only a hooked shell is known to
+    /// be). A run without the field is an old one: it would send a `reply` whatever its `when`. Read it with
+    /// [`Status::prompt`]: not on Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<bool>,
+}
+
+impl Status {
+    /// Whether the shell is at an empty prompt; none when the run (an old one, or one on Windows) does not say.
+    pub fn prompt(&self) -> Option<bool> {
+        #[cfg(unix)]
+        {
+            self.prompt
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -190,25 +210,41 @@ pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
 /// [`scan`], and whether some endpoint was there but gave no status in time (busy, or not reachable just now): a
 /// session missing from the statuses may be that one.
 pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
+    let s = scan_told(term_dir, token).await;
+    (s.live, s.busy)
+}
+
+/// What a scan of `pty/` found.
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// The statuses, by name.
+    pub live: Vec<Status>,
+    /// Some endpoint gave no status in time.
+    pub busy: bool,
+    /// Some endpoint answered, but with no status (another token, a version not understood here, a closed connection).
+    pub refused: bool,
+}
+
+/// [`scan_all`], and whether some endpoint refused: whoever must not miss a session counts that one too.
+pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
     let mut probes = tokio::task::JoinSet::new();
     for path in endpoints(term_dir) {
         let token = token.to_string();
         probes.spawn(async move { (status(&path, &token).await, path) });
     }
-    let mut out = Vec::new();
-    let mut busy = false;
+    let mut scan = Scan::default();
     while let Some(Ok((probe, path))) = probes.join_next().await {
         match probe {
-            Ok(s) => out.push(s),
+            Ok(s) => scan.live.push(s),
             Err(Probe::Gone) => {
                 let _ = std::fs::remove_file(&path);
             }
-            Err(Probe::Busy) => busy = true,
-            Err(Probe::Refused(_)) => {}
+            Err(Probe::Busy) => scan.busy = true,
+            Err(Probe::Refused(_)) => scan.refused = true,
         }
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
-    (out, busy)
+    scan.live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
+    scan
 }
 
 /// A request head.
@@ -311,6 +347,18 @@ mod tests {
         let some: Status = serde_json::from_str(&format!(r#"{base},"term_program":"ghostty"}}"#)).unwrap();
         assert_eq!(some.term_program.as_deref(), Some("ghostty"));
         assert_eq!(serde_json::from_str::<Status>(&serde_json::to_string(&some).unwrap()).unwrap(), some);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_status_prompt_is_optional() {
+        let base = r#"{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7"#;
+        let old: Status = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(old.prompt(), None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("prompt"));
+        let new: Status = serde_json::from_str(&format!(r#"{base},"prompt":false}}"#)).unwrap();
+        assert_eq!(new.prompt(), Some(false));
+        assert!(serde_json::to_string(&new).unwrap().contains(r#""prompt":false"#));
     }
 
     #[cfg(unix)]
@@ -424,6 +472,8 @@ mod tests {
                     term_program: None,
                     input: 0,
                     reply: false,
+                    #[cfg(unix)]
+                    prompt: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }
@@ -454,6 +504,79 @@ mod tests {
         }
         assert!(!gone(&Error::from_raw_os_error(libc::EMFILE)));
         assert!(!gone(&Error::from_raw_os_error(libc::EACCES)));
+    }
+
+    /// A scan takes a socket that refuses for a dead holder's and removes it: one must not be there before it listens.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_socket_listens_from_the_moment_it_is_there() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        let path = socket_path(d.path(), 5).unwrap();
+        let shared = std::sync::Arc::new((AtomicBool::new(false), AtomicU32::new(0)));
+        let theirs = shared.clone();
+        let caller = std::thread::spawn(move || {
+            use std::os::unix::fs::MetadataExt;
+            let file = || std::fs::symlink_metadata(&path).map(|m| m.ino()).ok();
+            let (stop, met) = &*theirs;
+            let mut refused = 0;
+            while !stop.load(Ordering::Relaxed) {
+                match std::os::unix::net::UnixStream::connect(&path) {
+                    // Once each: nobody accepts here, and on macOS a full backlog refuses as well.
+                    Ok(_) => {
+                        met.fetch_add(1, Ordering::Relaxed);
+                        let this = file();
+                        while this.is_some() && file() == this && !stop.load(Ordering::Relaxed) {}
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => refused += 1,
+                    Err(_) => {}
+                }
+            }
+            refused
+        });
+        let (done, met) = &*shared;
+        // All go on listening after their file is gone: a refusal is only ever from before one began.
+        let mut all = Vec::new();
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        for n in 0..100 {
+            let (l, p) = listen(d.path(), 5).await.unwrap();
+            // Time for the caller to come by; the first stays until it did.
+            std::thread::sleep(Duration::from_micros(200));
+            while n == 0 && met.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::fs::remove_file(p).unwrap();
+            all.push(l);
+        }
+        done.store(true, Ordering::Relaxed);
+        let refused = caller.join().unwrap();
+        assert!(met.load(Ordering::Relaxed) > 0, "never met");
+        assert_eq!(refused, 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn listening_leaves_one_private_socket_and_nothing_else() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        ensure_dirs(d.path()).unwrap();
+        // Left by holders killed before they listened, and by one that had the same pid.
+        for f in ["5.new", "77.new", "5.sock"] {
+            drop(std::os::unix::net::UnixListener::bind(d.path().join("pty").join(f)).unwrap());
+        }
+        let (l, p) = listen(d.path(), 5).await.unwrap();
+        assert_eq!(p, socket_path(d.path(), 5).unwrap());
+        let all: Vec<_> = std::fs::read_dir(d.path().join("pty")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(all, ["5.sock"]);
+        assert_eq!(mode(&p), 0o600);
+        let (c, a) = tokio::join!(tokio::net::UnixStream::connect(&p), l.accept());
+        assert!(c.is_ok() && a.is_ok());
+        // The longest path that fits still does on the way there.
+        let long = "x".repeat(103 - d.path().as_os_str().len() - "//pty/5.sock".len());
+        let deep = d.path().join(long);
+        ensure_dirs(&deep).unwrap();
+        let (_l, p) = listen(&deep, 5).await.unwrap();
+        assert_eq!(p.as_os_str().len(), 103);
     }
 
     #[cfg(unix)]

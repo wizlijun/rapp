@@ -1,10 +1,24 @@
 # rApp shell integration for zsh, loaded by rapp's .zshenv. At each prompt it reports the directory and the virtual
-# environments (OSC 7502 state, only when they changed) and marks the prompt (OSC 133;A); before each command it
-# reports the command line (OSC 7502 run). The hooks go in at the first prompt, after the user's .zshrc.
+# environments (OSC 7502 state, only when they changed) and marks the prompt (OSC 133;A, with rapp=1 when the line
+# is a new and empty one); before each command it reports the command line (OSC 7502 run). The hooks go in at the
+# first prompt, after the user's .zshrc.
 # Written by rapp-term; changes here are overwritten.
 autoload -Uz add-zsh-hook
 
 _rapp_b64() { printf %s "$1" | base64 | tr -d '\n' }
+
+# Whether the line about to be edited is a new one with nothing in it. Not inside a widget: some run the precmd hooks
+# to draw the prompt again. Nor when zsh has text waiting for it (print -z, push-line, HIST_VERIFY): read -z takes it
+# out, print -z puts it back. Put back even when empty: that can be a line held back (push-line), with more behind it;
+# with nothing waiting it only starts the new line empty, as it would be.
+_rapp_new_line() {
+  if builtin zle; then return 1; fi
+  local REPLY
+  # It never finds its delimiter, and says so.
+  IFS= builtin read -rzd '' || :
+  builtin print -rz -- "$REPLY"
+  [[ -z "$REPLY" ]]
+}
 
 _rapp_prompt() {
   emulate -L zsh
@@ -19,7 +33,7 @@ _rapp_prompt() {
       if [[ -n "${CONDA_DEFAULT_ENV-}" ]]; then s+=";conda_name=$(_rapp_b64 "$CONDA_DEFAULT_ENV")"; fi
       printf '\033]7502;%s\007' "$s"
     fi
-    printf '\033]133;A\007'
+    if _rapp_new_line; then printf '\033]133;A;rapp=1\007'; else printf '\033]133;A\007'; fi
   } 2>/dev/null
 }
 

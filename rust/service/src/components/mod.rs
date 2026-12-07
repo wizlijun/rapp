@@ -72,6 +72,10 @@ pub trait Component<E>: Send + Sync + 'static {
             Err("this component has no settings".into())
         }
     }
+    /// Checks settings read back from the file: `check`, unless what it refuses can come right again by itself.
+    fn check_saved(&self, config: &Value) -> Result<(), String> {
+        self.check(config)
+    }
     /// Runs until `ctx.stopped()`, then returns Ok within the grace. Ending any other way, or panicking, is a crash.
     fn run(&self, env: Arc<E>, ctx: Ctx) -> Run;
     /// Once it was switched off and has ended: drops what it keeps in memory (not what it keeps on disk).
@@ -143,6 +147,17 @@ impl Ctx {
     pub async fn stopped(&self) {
         let mut stop = self.stop.clone();
         let _ = stop.wait_for(|s| *s).await;
+    }
+
+    /// Whether the component is to stop.
+    pub fn is_stopped(&self) -> bool {
+        *self.stop.borrow()
+    }
+
+    /// Whether the saved settings were bad: `config` is then Null. A component that must not run on its defaults
+    /// instead asks this first.
+    pub fn bad_config(&self) -> bool {
+        self.bad_config
     }
 
     /// It has data: `running` (`degraded` with `BAD_CONFIG` when it runs on its defaults).
@@ -275,11 +290,11 @@ impl<E: Send + Sync + 'static> Components<E> {
         }
     }
 
-    /// Starts `c` under a supervisor, with its saved settings (its defaults when they are bad).
+    /// Starts `c` under a supervisor, with its saved settings (Null, its defaults, when they are bad).
     fn spawn(&self, c: &Arc<dyn Component<E>>, env: &Arc<E>) {
         let id = c.spec().id;
         let saved = self.reg.file.lock().unwrap().entry(id).config;
-        let (config, bad_config) = match c.check(&saved) {
+        let (config, bad_config) = match c.check_saved(&saved) {
             Ok(()) => (saved, false),
             Err(why) => {
                 self.reg.log.event(Lvl::Warn, "component_bad_config", json!({"id": id, "err": why}));

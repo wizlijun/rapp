@@ -62,6 +62,7 @@ async fn service_with_load(home: &Path, bins: &Path, load: Option<rapp_service::
         own_ports: true,
         load,
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
     })

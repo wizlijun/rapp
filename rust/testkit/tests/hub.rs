@@ -706,6 +706,7 @@ impl LanA {
         own_ports: true,
         load: Some(common::fake_load()),
         ai_usage: None,
+        host: None,
         resident: None,
         prelogin: false,
             };
