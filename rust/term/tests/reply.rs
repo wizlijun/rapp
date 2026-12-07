@@ -600,6 +600,35 @@ async fn an_answer_between_two_ctrl_o_does_not_empty_the_line() {
     wait_prompt(&t, true).await;
 }
 
+/// Ctrl-O that fills no line: the terminal driver takes it (macOS, unless told not to), or the shell is zsh, whose hook
+/// sees the new line itself. The next command's prompt is empty, however often the key was pressed.
+#[tokio::test]
+async fn ctrl_o_that_fills_nothing_does_not_count() {
+    if cfg!(target_os = "macos") {
+        let d = short_dir();
+        let t = d.path().join("t");
+        let Some(mut w) = bash_window(d.path(), "stty discard '^O'") else { return };
+        bash_line(&t, &mut w, " \x0f\x0f\x0f").await;
+        w.type_in(b"echo A-$((1+1))\r");
+        w.wait_output("A-2");
+        wait_prompt(&t, true).await;
+    }
+    let d = short_dir();
+    let t = d.path().join("t");
+    let Some(mut w) = zsh_window(d.path(), "bindkey -e").await else { return };
+    w.type_in(b"echo B-$((1+2))\recho C-$((1+3))\r");
+    w.wait_output("C-4");
+    wait_prompt(&t, true).await;
+    wait_after(&w, "C-4", "\x1b[?2004h");
+    // Runs the first, and has the second in the new line.
+    w.type_in(b"\x10\x10\x0f");
+    wait_in_order(&w, &["C-4", "B-3", "echo C-$((1+3))", "\x1b[?2004h"]);
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    wait_in_order(&w, &["C-4", "B-3", "C-4"]);
+    wait_prompt(&t, true).await;
+}
+
 /// In a program the key is the program's (Claude Code has one), also when bash did not report the run: the same line
 /// again with HISTCONTROL=ignoreboth, a DEBUG trap of the user's own, a line kept out of the history.
 #[tokio::test]

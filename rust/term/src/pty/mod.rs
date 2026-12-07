@@ -109,13 +109,29 @@ impl Shared {
 
     /// [`Shared::fill_line`] for who has `shell` locked already.
     pub fn typed(&self, line: &mut shell::ShellState, bytes: &[u8]) {
-        let to_shell = bytes.contains(&shell::CTRL_O) && {
+        // Only bash: what Ctrl-O puts in the line of another shell is there before its hook looks.
+        let to_bash = bytes.contains(&shell::CTRL_O) && {
             // Now: a program may have started since the last look. What bash reports does not tell, it leaves runs out.
             #[cfg(unix)]
             holder::fresh_fg(self);
-            holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
+            let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner());
+            holder::own_shell(&fg) && fg.prog.as_deref() == Some("bash") && !self.driver_takes_ctrl_o()
         };
-        line.typed(bytes, to_shell);
+        line.typed(bytes, to_bash);
+    }
+
+    /// Whether the terminal driver keeps Ctrl-O for itself (macOS, unless `stty discard undef`).
+    fn driver_takes_ctrl_o(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some((fd, _)) = self.pty.get() {
+            use std::os::fd::AsRawFd;
+            // SAFETY: a termios is plain numbers; tcgetattr fills it in.
+            let mut t: libc::termios = unsafe { std::mem::zeroed() };
+            return unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut t) } == 0
+                && t.c_lflag & libc::IEXTEN != 0
+                && t.c_cc[libc::VDISCARD] == shell::CTRL_O;
+        }
+        false
     }
 
     /// Whether the terminal's own shell is in front, at a prompt with nothing typed; `line` is what `shell` holds.

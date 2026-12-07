@@ -232,7 +232,7 @@ pub struct ShellState {
     pub prefill: bool,
     /// It was pre-typed before the hook's first mark (at some other mark): that mark's line is not empty.
     pub early: bool,
-    /// How many Ctrl-O went to the shell whose new line is still to be marked. bash runs the line and puts the next one
+    /// How many Ctrl-O went to bash whose new line is still to be marked. bash runs the line and puts the next one
     /// of the history in the new one, after the hook's mark, where no hook can see it.
     pub ctrl_o: u32,
     /// A Ctrl-O filled the line, and no Enter or ^C has gone to it since.
@@ -275,13 +275,13 @@ impl ShellState {
         }
     }
 
-    /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next. `to_shell`: the shell is in
-    /// front, not a program (asked only about a Ctrl-O). With a Ctrl-O still at work, Enter is for what it ran.
-    pub fn typed(&mut self, bytes: &[u8], to_shell: bool) {
+    /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next. `to_bash`: a Ctrl-O
+    /// in them is for bash at its prompt, not for a program. With a Ctrl-O still at work, Enter is for what it ran.
+    pub fn typed(&mut self, bytes: &[u8], to_bash: bool) {
         self.empty = false;
         for b in bytes {
             match b {
-                &CTRL_O if to_shell => self.ctrl_o = self.ctrl_o.saturating_add(1),
+                &CTRL_O if to_bash => self.ctrl_o = self.ctrl_o.saturating_add(1),
                 b'\r' | b'\n' | 0x03 if self.ctrl_o == 0 => self.filled = false,
                 _ => {}
             }
