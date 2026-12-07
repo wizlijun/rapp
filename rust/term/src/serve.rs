@@ -69,6 +69,15 @@ const FROM_LAST: &str = "last";
 #[cfg(unix)]
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// An open whose asker closed before its turn; nobody reads it.
+/// What a new terminal is called, who opened it, and whether its window may leave the front alone.
+#[cfg(unix)]
+#[derive(Default)]
+struct NewTerm<'a> {
+    name: Option<&'a str>,
+    by: Option<&'a crate::by::By>,
+    background: bool,
+}
+
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
 /// The same for a reply.
 const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
@@ -798,7 +807,8 @@ impl Worker {
         if busy {
             return Err(TERM_BUSY.into());
         }
-        let st = self.start_named(&app, &shell, Some(cwd), None, None, Some(name)).await?;
+        let new = NewTerm { name: Some(name), ..NewTerm::default() };
+        let st = self.start_named(&app, &shell, Some(cwd), None, None, new).await?;
         // A `run` started by hand meanwhile can have taken the name: this one is then called `<name>-2`.
         if st.name != name {
             return Err(NAME_TAKEN.into());
@@ -909,7 +919,7 @@ impl Worker {
         restore: Option<&str>,
         tty: Option<&str>,
     ) -> Result<Status, String> {
-        self.start_named(app, shell, cwd, restore, tty, None).await
+        self.start_named(app, shell, cwd, restore, tty, NewTerm::default()).await
     }
 
     /// [`Worker::start`], with the terminal called `name`.
@@ -921,7 +931,7 @@ impl Worker {
         cwd: Option<&std::path::Path>,
         restore: Option<&str>,
         tty: Option<&str>,
-        name: Option<&str>,
+        new: NewTerm<'_>,
     ) -> Result<Status, String> {
         const FAILED: &str = "could not open the terminal window";
         let dir = &self.opts.pty_dir;
@@ -930,10 +940,11 @@ impl Worker {
         let token = local::token(dir).map_err(|_| FAILED)?;
         let bin = std::env::current_exe().map_err(|_| FAILED)?;
         let ticket = ticket();
-        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, name, None);
+        let body = launch::command_file(&bin, dir, &ticket, shell, cwd, restore, new.name, new.by);
         let file = dir.join("launch").join(format!("{ticket}.command"));
         write_private(&file, &body).map_err(|_| FAILED)?;
-        let res = self.wait_for(&file, app, &ticket, dir, &token, tty).await;
+        let how = if new.background { launch::How::Background } else { launch::How::Front };
+        let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
         // held up by a system dialog: answered, the window starts after all.
         if !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
@@ -1025,6 +1036,7 @@ impl Worker {
     }
 
     #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
     async fn wait_for(
         &self,
         file: &std::path::Path,
@@ -1033,6 +1045,7 @@ impl Worker {
         dir: &std::path::Path,
         token: &str,
         source_tty: Option<&str>,
+        how: launch::How,
     ) -> Result<Status, String> {
         let (app, file, with) = (app.to_string(), file.to_path_buf(), self.opts.launch_with.clone());
         let tty = source_tty.map(str::to_string);
@@ -1053,7 +1066,7 @@ impl Worker {
         }
         let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
-            move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours)
+            move || launch::open(&app, &file, with.as_deref(), tty.as_deref(), &ours, how)
         });
         let started = loop {
             tokio::select! {
@@ -1073,6 +1086,7 @@ impl Worker {
             Ok(Err(e)) if e.to_string() == launch::ASKING => return Err(launch::ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_ASKING => return Err(launch::GHOSTTY_ASKING.into()),
             Ok(Err(e)) if e.to_string() == launch::GHOSTTY_DENIED => return Err(launch::GHOSTTY_DENIED.into()),
+            Ok(Err(e)) if e.to_string() == launch::TERMINAL_DENIED => return Err(launch::TERMINAL_DENIED.into()),
             _ => return Err("could not open the terminal window".into()),
         };
         let end = tokio::time::Instant::now() + OPEN_WAIT;

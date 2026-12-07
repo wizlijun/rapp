@@ -72,7 +72,19 @@ pub fn ghostty_verdict(answer: i32) -> Open {
 pub fn ghostty_open() -> Open {
     #[cfg(target_os = "macos")]
     {
-        mac::ghostty_open()
+        mac::app_open(super::launch::GHOSTTY_BUNDLE)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Open::Go
+    }
+}
+
+/// [`ghostty_open`] for Terminal: only Terminal is asked about (the background script talks to nothing else).
+pub fn terminal_open() -> Open {
+    #[cfg(target_os = "macos")]
+    {
+        mac::app_open(TERMINAL)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -236,18 +248,17 @@ mod mac {
         }
     }
 
-    pub fn ghostty_open() -> Open {
-        use super::super::launch::GHOSTTY_BUNDLE;
+    pub fn app_open(bundle: &'static str) -> Open {
         if PROMPTING.load(Ordering::SeqCst) {
             return Open::Ask;
         }
-        let mut answer = determine(GHOSTTY_BUNDLE, false);
+        let mut answer = determine(bundle, false);
         if answer == NOT_RUNNING {
-            answer = start_and_answer(GHOSTTY_BUNDLE, false, Duration::from_secs(5));
+            answer = start_and_answer(bundle, false, Duration::from_secs(5));
         }
         match ghostty_verdict(answer) {
             // macOS refused without asking: as good as no.
-            Open::Ask if !prompt(vec![GHOSTTY_BUNDLE]) => Open::Denied,
+            Open::Ask if !prompt(vec![bundle]) => Open::Denied,
             v => v,
         }
     }
