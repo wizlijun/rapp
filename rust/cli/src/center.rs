@@ -24,8 +24,6 @@ pub async fn prefs() {
 }
 
 /// The center service this device's local service uses; None when it is not running or uses none.
-// Used by the next tasks.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn url() -> Option<String> {
     let r = crate::ipc::call(serde_json::json!({"cmd":"state"}), Duration::from_secs(3)).await.ok()?;
     r["url"].as_str().filter(|u| !u.is_empty()).map(str::to_string)
@@ -37,8 +35,6 @@ fn as_doc(v: &Value) -> Option<(u64, Value)> {
 }
 
 /// `GET /prefs/v1/<name>` → (at, data); a document that is not there is (0, Null).
-// Used by the next tasks.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn get_doc(url: &str, name: &str) -> Result<(u64, Value), String> {
     match get(url, &format!("/prefs/v1/{name}")).await {
         Ok((200, v)) => as_doc(&v).ok_or_else(|| "中心服务回的不是文档".to_string()),
@@ -50,8 +46,6 @@ pub(crate) async fn get_doc(url: &str, name: &str) -> Result<(u64, Value), Strin
 
 /// What a write came to.
 #[derive(Debug, PartialEq)]
-// Used by the next tasks.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Put {
     Done,
     /// `base` was old; the copy the service has now.
@@ -59,8 +53,6 @@ pub(crate) enum Put {
 }
 
 /// `PUT /prefs/v1/<name>` with `{"at","base","data"}`: 204 is Done, 409 is Stale.
-// Used by the next tasks.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn put_doc(url: &str, name: &str, at: u64, base: u64, data: &Value) -> Result<Put, String> {
     let body = serde_json::json!({"at": at, "base": base, "data": data});
     match request("PUT", url, &format!("/prefs/v1/{name}"), Some(&body)).await {
@@ -74,8 +66,6 @@ pub(crate) async fn put_doc(url: &str, name: &str, at: u64, base: u64, data: &Va
 
 /// Read, change, write; on Stale change the copy that came back and write once more.
 /// Two Stale in a row is an Err. The written `at` is always after the one it replaces.
-// Used by the next tasks.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn edit_doc(url: &str, name: &str, now: u64, change: &dyn Fn(Value) -> Value) -> Result<(), String> {
     let (mut base, mut data) = get_doc(url, name).await?;
     for _ in 0..2 {
@@ -226,8 +216,64 @@ fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// A canned HTTP server for tests here and in `ctx`.
+#[cfg(test)]
+pub(crate) mod testsrv {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A server answering each connection with the next canned reply, after reading the whole
+    /// request (headers plus Content-Length bytes); the requests are kept.
+    pub(crate) async fn serve(replies: Vec<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let keep = seen.clone();
+        tokio::spawn(async move {
+            for reply in replies {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    let n = s.read(&mut chunk).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let len = head.split("content-length: ").nth(1).and_then(|r| r.split("\r\n").next()).and_then(|n| n.trim().parse::<usize>().ok()).unwrap_or(0);
+                        if buf.len() >= end + 4 + len {
+                            break;
+                        }
+                    }
+                }
+                keep.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
+                s.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        (url, seen)
+    }
+    pub(crate) fn reply(status: &str, body: &str) -> String {
+        format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+    }
+    pub(crate) fn ok_json(body: &str) -> String {
+        reply("200 OK", body)
+    }
+    pub(crate) fn no_content() -> String {
+        reply("204 No Content", "")
+    }
+    pub(crate) fn conflict(body: &str) -> String {
+        reply("409 Conflict", body)
+    }
+    pub(crate) fn body_of(req: &str) -> Value {
+        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::testsrv::*;
     use super::*;
     use serde_json::json;
 
@@ -287,54 +333,6 @@ mod tests {
         assert_eq!(parse_reply(b"HTTP/1.1 404 Not Found\r\n\r\n"), Some((404, Value::Null)));
         assert_eq!(parse_reply(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n4\r\n\":1}\r\n0\r\n\r\n"), Some((200, json!({"a":1}))));
         assert_eq!(parse_reply(b"nope"), None);
-    }
-
-    /// A server answering each connection with the next canned reply, after reading the whole
-    /// request (headers plus Content-Length bytes); the requests are kept.
-    async fn serve(replies: Vec<String>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let keep = seen.clone();
-        tokio::spawn(async move {
-            for reply in replies {
-                let (mut s, _) = l.accept().await.unwrap();
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 1024];
-                loop {
-                    let n = s.read(&mut chunk).await.unwrap();
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-                        let len = head.split("content-length: ").nth(1).and_then(|r| r.split("\r\n").next()).and_then(|n| n.trim().parse::<usize>().ok()).unwrap_or(0);
-                        if buf.len() >= end + 4 + len {
-                            break;
-                        }
-                    }
-                }
-                keep.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
-                s.write_all(reply.as_bytes()).await.unwrap();
-            }
-        });
-        (url, seen)
-    }
-    fn reply(status: &str, body: &str) -> String {
-        format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
-    }
-    fn ok_json(body: &str) -> String {
-        reply("200 OK", body)
-    }
-    fn no_content() -> String {
-        reply("204 No Content", "")
-    }
-    fn conflict(body: &str) -> String {
-        reply("409 Conflict", body)
-    }
-    fn body_of(req: &str) -> Value {
-        serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap()
     }
 
     #[tokio::test]

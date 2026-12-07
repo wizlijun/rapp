@@ -11,11 +11,9 @@ mod gui;
 mod ipc;
 mod components;
 mod ctx;
-// Parsing is not called until the entries are read (later tasks).
+// Parsing is not called until `ctx ls` reads the entries (the next task).
 #[cfg_attr(not(test), allow(dead_code))]
 mod ctx_table;
-// Only `repo_root` is called so far; the rest waits for `ctx here` and `ctx ls`.
-#[cfg_attr(not(test), allow(dead_code))]
 mod ctx_store;
 mod statusline;
 mod tokens;
