@@ -1307,6 +1307,49 @@ async fn reply_reaches_the_program_with_no_view() {
     assert!(!rest.iter().any(|l| l.contains("secret-word-3")) && !err.contains("secret-word-3"), "{rest:?} {err}");
 }
 
+/// A service that gave up on a reply closes the connection; with the run still being looked for, nothing is sent.
+#[tokio::test]
+async fn a_reply_whose_asker_left_is_not_sent() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let token = rapp_term::pty::local::token(&dir).unwrap();
+    // A holder that takes 300 ms to say its status, and notes what it is asked.
+    let pid = std::process::id();
+    let l = tokio::net::UnixListener::bind(dir.join(format!("pty/{pid}.sock"))).unwrap();
+    let (asked, mut ops) = tokio::sync::mpsc::unbounded_channel();
+    let holder = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let (token, asked) = (token.clone(), asked.clone());
+            tokio::spawn(async move {
+                let (r, mut w) = s.split();
+                let Ok(head) = rapp_term::pty::local::read_head(&mut BufReader::new(r), &token).await else { return };
+                asked.send(head.op.clone()).unwrap();
+                let answer = match head.op.as_str() {
+                    "status" => {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        json!({"v": 2, "name": "slow", "command": "sh", "cols": 80, "rows": 24, "activity": 5,
+                            "viewers": 0, "pid": pid, "key": "0123456789abcdef", "reply": true})
+                    }
+                    _ => json!({"ok": true}),
+                };
+                let _ = w.write_all(format!("{answer}\n").as_bytes()).await;
+            });
+        }
+    });
+    let req = json!({"op": "reply", "term": "term:pty:0123456789abcdef", "text": "x", "enter": true});
+    // Who waits is served.
+    assert_eq!(w.ask(req.clone()).await, [json!({"ok": true})]);
+    assert_eq!((ops.recv().await.as_deref(), ops.recv().await.as_deref()), (Some("status"), Some("reply")));
+    let asker = w.connect(&req, TOKEN).await;
+    assert_eq!(timeout(WAIT, ops.recv()).await.unwrap().as_deref(), Some("status"));
+    drop(asker);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(ops.try_recv().is_err(), "sent after the asker left");
+    holder.abort();
+    w.stop().await;
+}
+
 /// Neither the words nor the session id reach any log line.
 #[tokio::test]
 async fn reply_text_not_logged() {

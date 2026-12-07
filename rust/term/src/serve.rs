@@ -70,6 +70,8 @@ const FROM_LAST: &str = "last";
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// An open whose asker closed before its turn; nobody reads it.
 const ASKER_GONE: &str = "the asker left before the terminal window was opened";
+/// The same for a reply.
+const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
 
 /// The error for the system dialogs on this Mac's screen now ([`sysdialog::message`]); None when there are none.
 #[cfg(unix)]
@@ -344,9 +346,9 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::Reply { term, seq, text, enter, keys, when } => {
-                let r = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
+                let what = json!({ "seq": seq, "text": text, "enter": enter, "keys": keys, "when": when });
                 let v = match cfg {
-                    Ok(_) => match self.reply(&term, &r, when).await {
+                    Ok(_) => match self.reply(&term, &what, when, closed(&mut r)).await {
                         Ok(()) => json!({ "ok": true }),
                         Err(e) => json!({ "error": e }),
                     },
@@ -633,12 +635,24 @@ impl Worker {
 
     /// The reply `r` to the session `term`, straight to its run. The run's own refusals (`changed`, `typed`…)
     /// come back as they are. An old run does not know `when` and would send all the same, so it never gets one.
-    async fn reply(&self, term: &str, r: &Value, when: Option<When>) -> Result<(), String> {
+    /// When `gone` completes while the run is looked for (its asker gave up waiting), nothing is sent. Closing only
+    /// the sending side looks the same here, so an asker keeps it open until it has its answer.
+    async fn reply(
+        &self,
+        term: &str,
+        r: &Value,
+        when: Option<When>,
+        gone: impl Future<Output = ()>,
+    ) -> Result<(), String> {
         let id = match TermId::parse(term) {
             Ok(id) if id.backend == PTY && id.host.is_none() => id,
             _ => return Err(BAD_ID.into()),
         };
-        let st = self.find_pty(&id.name).await?;
+        let st = tokio::select! {
+            biased;
+            _ = gone => return Err(REPLY_ASKER_GONE.into()),
+            st = self.find_pty(&id.name) => st?,
+        };
         if st.key.is_none() || !st.reply || (when.is_some() && st.prompt().is_none()) {
             return Err(OLD_RUN_REPLY.into());
         }
