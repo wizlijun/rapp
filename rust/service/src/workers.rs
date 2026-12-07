@@ -70,6 +70,14 @@ pub fn stop(state: &State, app: &str) {
     }
 }
 
+/// The worker for `app` is, from now on, whatever answers to `token` on `port`: a test's own.
+#[cfg(test)]
+pub(crate) fn stand_in(state: &State, app: &str, port: u16, token: &str) {
+    let stdin = Some(tokio::sync::mpsc::unbounded_channel().0);
+    let worker = Worker { gen: 0, port, token: token.into(), stdin, sessions: 0, idle_since: None };
+    state.workers.map.lock().unwrap().insert(app.into(), worker);
+}
+
 /// Writes one line to `app`'s worker stdin. False when there is no worker or its stdin is closed.
 pub fn tell(state: &State, app: &str, line: String) -> bool {
     let map = state.workers.map.lock().unwrap();

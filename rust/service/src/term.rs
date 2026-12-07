@@ -14,6 +14,7 @@ use rapp_net::msg::Op;
 use rapp_net::quic::{splice_metered, Meter};
 use rapp_term::config::{TermConfig, INVALID, OFF};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -89,15 +90,54 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     if let Err(e) = allowed(state) {
         return err(&e);
     }
-    match ask_for(state, req, wait).await {
-        Ok(mut v) => match v["error"].as_str().map(String::from) {
-            Some(e) => {
-                v["error"] = json!(e);
-                v["ok"] = json!(false);
-                v
-            }
-            None => ok(v),
-        },
+    whole_answer(ask_for(state, req, wait).await)
+}
+
+/// [`local`] for an asker that may leave. When `left` completes first, serve sees its request closed, so it begins nothing
+/// more for it; its answer is waited for all the same. A request it took and did not answer, for whatever reason, is the
+/// error `silent`.
+pub(crate) async fn local_watched(
+    state: &Arc<State>,
+    req: &Value,
+    wait: Duration,
+    left: impl Future<Output = ()>,
+    silent: &str,
+) -> Value {
+    if let Err(e) = allowed(state) {
+        return err(&e);
+    }
+    let (port, token, _counted) = match start(state).await {
+        Ok(w) => w,
+        Err(e) => return whole_answer(Err(e)),
+    };
+    // The error is why it was not asked; none when it was.
+    let asked = async {
+        let mut w = connect(port, &token, req).await.map_err(Some)?;
+        tokio::pin!(left);
+        tokio::select! {
+            biased;
+            v = next(&mut w) => return v.ok().flatten().ok_or(None),
+            () = &mut left => {}
+        }
+        // Only this end: the answer still comes.
+        let _ = w.get_mut().get_mut().shutdown().await;
+        next(&mut w).await.ok().flatten().ok_or(None)
+    };
+    match tokio::time::timeout(wait, asked).await {
+        Ok(Ok(v)) => whole_answer(Ok(v)),
+        Ok(Err(Some(e))) => whole_answer(Err(e)),
+        Ok(Err(None)) | Err(_) => err(silent),
+    }
+}
+
+/// A worker line as it is, with `ok`.
+fn whole_answer(r: Result<Value>) -> Value {
+    match r {
+        Ok(mut v) if v["error"].is_string() => {
+            v["ok"] = json!(false);
+            v
+        }
+        Ok(v) => ok(v),
         Err(e) => err(&format!("{e:#}")),
     }
 }

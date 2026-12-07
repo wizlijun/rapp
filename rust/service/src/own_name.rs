@@ -14,7 +14,7 @@ use rapp_net::log::{Log, Lvl};
 use rapp_net::name::clean_device_name;
 use serde_json::{json, Value};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -58,6 +58,11 @@ pub struct OwnName {
 impl OwnName {
     pub fn new(name: &str, data_root: Option<PathBuf>) -> OwnName {
         OwnName { name: Name::from(name), data_root, wake: Notify::new() }
+    }
+
+    /// The data directory's root; None: there is none (the testkit, prelogin).
+    pub fn data_root(&self) -> Option<&Path> {
+        self.data_root.as_deref()
     }
 }
 
