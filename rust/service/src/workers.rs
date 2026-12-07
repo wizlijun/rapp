@@ -78,6 +78,12 @@ pub(crate) fn stand_in(state: &State, app: &str, port: u16, token: &str) {
     state.workers.map.lock().unwrap().insert(app.into(), worker);
 }
 
+/// No worker is started, or given to a session, until this is dropped.
+#[cfg(test)]
+pub(crate) async fn hold_starts(state: &State) -> tokio::sync::MutexGuard<'_, ()> {
+    state.workers.spawn_lock.lock().await
+}
+
 /// Writes one line to `app`'s worker stdin. False when there is no worker or its stdin is closed.
 pub fn tell(state: &State, app: &str, line: String) -> bool {
     let map = state.workers.map.lock().unwrap();

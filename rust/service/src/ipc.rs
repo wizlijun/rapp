@@ -180,10 +180,8 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         watching_terms = true;
                         continue;
                     }
-                    // The `rapp term` commands. The app's own `term_open` (below) names an app and no directory.
-                    c @ ("term_ls" | "term_find" | "term_open" | "term_send" | "term_read" | "term_end")
-                        if c != "term_open" || cmd.get("cwd").is_some() =>
-                    {
+                    // The `rapp term` commands; `term_open` is the app's.
+                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;

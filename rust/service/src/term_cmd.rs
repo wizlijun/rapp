@@ -1,5 +1,5 @@
-//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open` (with `cwd`), `term_send`, `term_read`
-//! and `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. No other
+//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read` and
+//! `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. No other
 //! device is asked yet, and none can ask for these.
 //!
 //! An open, an end and an answer each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data root: who did
@@ -58,14 +58,14 @@ const KNOWN: [&str; 23] = [
     UNKNOWN_DEVICE,
 ];
 
-/// Answers one command; every answer has this device's id as `device` (null while it has none). When `left` completes (its
-/// asker is gone), serve is told by the closed request and does not do what it has not begun; its answer is
-/// still waited for, so that the trace has it.
+/// Answers one command; every answer has this device's id as `device` (null while it has none). Once `left` completes
+/// (its asker is gone), nothing more is asked of serve. One that serve has already is closed, which keeps it from an open
+/// or a send it has not begun, not from an end; its answer is still waited for, so that the trace has it.
 pub async fn handle(state: &Arc<State>, cmd: &Value, left: impl Future<Output = ()>) -> Value {
     let id = state.cfg.lock().unwrap().id.clone();
     let caller = id.as_deref().and_then(|dev| caller(cmd, dev));
     let traced = match cmd["cmd"].as_str() {
-        Some("term_open") => Some("open"),
+        Some("term_open_cmd") => Some("open"),
         Some("term_end") => Some("end"),
         Some("term_send") if !cmd["answer"].is_null() => Some("answer"),
         _ => None,
@@ -120,7 +120,7 @@ fn request(cmd: &Value, here: &str, caller: Option<&Caller>) -> Result<Value, &'
     let (op, owned, fields): (_, _, &[&str]) = match cmd["cmd"].as_str() {
         Some("term_ls") => ("told", false, &[]),
         Some("term_find") => ("find", false, &["term"]),
-        Some("term_open") => ("open_cmd", true, &["name", "cwd", "argv"]),
+        Some("term_open_cmd") => ("open_cmd", true, &["name", "cwd", "argv"]),
         Some("term_send") => ("say", true, &["term", "text", "enter", "keys", "answer"]),
         Some("term_read") => ("read", false, &["term", "lines"]),
         Some("term_end") => ("end_own", true, &["term"]),
@@ -340,10 +340,13 @@ mod tests {
             (json!({"cmd": "term_ls"}), json!({"op": "told"})),
             (json!({"cmd": "term_find", "term": "w"}), json!({"op": "find", "term": "w"})),
             (
-                json!({"cmd": "term_open", "caller": ME, "name": "w", "cwd": "/", "argv": ["ls"]}),
+                json!({"cmd": "term_open_cmd", "caller": ME, "name": "w", "cwd": "/", "argv": ["ls"]}),
                 json!({"op": "open_cmd", "here": ID, "caller": me, "name": "w", "cwd": "/", "argv": ["ls"]}),
             ),
-            (json!({"cmd": "term_open", "cwd": "/", "name": null}), json!({"op": "open_cmd", "here": ID, "caller": null, "cwd": "/"})),
+            (json!({"cmd": "term_open_cmd", "cwd": "/", "name": null}), json!({"op": "open_cmd", "here": ID, "caller": null, "cwd": "/"})),
+            // What is missing is serve's to refuse, as for the others.
+            (json!({"cmd": "term_open_cmd"}), json!({"op": "open_cmd", "here": ID, "caller": null})),
+            (json!({"cmd": "term_find"}), json!({"op": "find"})),
             (
                 json!({"cmd": "term_send", "caller": ME, "term": "w", "text": "x", "enter": true, "keys": ["Esc"], "answer": 7}),
                 json!({"op": "say", "here": ID, "caller": me, "term": "w", "text": "x", "enter": true, "keys": ["Esc"], "answer": 7}),
@@ -355,18 +358,18 @@ mod tests {
             assert_eq!(reply(&mut c).await, json!({"ok": true, "op": want["op"], "device": ID}), "{cmd}");
             assert_eq!(d.next().await, want, "{cmd}");
         }
-        // The app's own, as ever.
-        let mut c = d.client(&[json!({"cmd": "term_open", "app": "Terminal", "from": "last"})]).await;
+        // The app's own `term_open`, as ever.
+        let mut c = d.client(&[json!({"cmd": "term_open", "app": "Terminal", "from": "last", "cwd": "/"})]).await;
         assert_eq!(reply(&mut c).await, json!({"ok": true, "op": "open"}));
         assert_eq!(d.next().await, json!({"op": "open", "app": "Terminal", "from": "last"}));
-        assert_eq!(d.lines().len(), 4, "{:?}", d.lines());
+        assert_eq!(d.lines().len(), 5, "{:?}", d.lines());
     }
 
     #[tokio::test]
     async fn a_line_has_no_words() {
-        let mut d = dev(|_| Some(json!({"error": format!("a dialog: {SECRET}")}))).await;
+        let mut d = dev(|_| Some(json!({"error": format!("a dialog: {SECRET}"), "term": format!("term:pty:{SECRET}")}))).await;
         for cmd in [
-            json!({"cmd": "term_open", "caller": ME, "name": SECRET, "cwd": format!("/{SECRET}"), "argv": ["echo", SECRET]}),
+            json!({"cmd": "term_open_cmd", "caller": ME, "name": SECRET, "cwd": format!("/{SECRET}"), "argv": ["echo", SECRET]}),
             json!({"cmd": "term_send", "caller": ME, "term": SECRET, "text": SECRET, "keys": [SECRET], "answer": 1}),
             json!({"cmd": "term_send", "caller": ME, "term": SECRET, "text": SECRET}),
             json!({"cmd": "term_end", "caller": format!("term:pty:{SECRET}"), "term": SECRET}),
@@ -380,6 +383,7 @@ mod tests {
         assert_eq!(all.len(), 4);
         assert_eq!(all[0]["caller"], json!({"dev": ID, "term": ME}));
         assert_eq!(all[2]["caller"], Value::Null, "not a terminal's id");
+        assert!(all.iter().all(|l| l["term"].is_null()), "a name in place of the key: {all:?}");
         assert!(all.iter().all(|l| l.as_object().unwrap().len() == 5 && l["ts"].as_i64() > Some(1_700_000_000_000)), "{all:?}");
         assert!(!d.trace_text().contains(SECRET));
         assert!(!d.service_log().contains(SECRET));
@@ -398,7 +402,7 @@ mod tests {
             assert_eq!(d.ask(cmd).await["ok"], true);
         }
         assert!(d.files().is_empty());
-        d.ask(json!({"cmd": "term_open", "cwd": "/"})).await;
+        d.ask(json!({"cmd": "term_open_cmd", "cwd": "/"})).await;
         d.ask(json!({"cmd": "term_send", "caller": ME, "term": "w", "text": "x", "answer": 0})).await;
         d.ask(json!({"cmd": "term_end", "caller": ME, "term": "w"})).await;
         let ok = |op: &str| (op.to_string(), json!(CHILD), "ok".to_string());
@@ -433,8 +437,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = dev(done).await;
         let before = chrono::Local::now();
-        d.ask(json!({"cmd": "term_open", "cwd": "/"})).await;
-        d.ask(json!({"cmd": "term_open", "cwd": "/"})).await;
+        d.ask(json!({"cmd": "term_open_cmd", "cwd": "/"})).await;
+        d.ask(json!({"cmd": "term_open_cmd", "cwd": "/"})).await;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&d.log_dir()), 0o700);
         for f in d.files() {
@@ -449,7 +453,7 @@ mod tests {
         let d = dev(done).await;
         std::fs::create_dir_all(d.log_dir().parent().unwrap()).unwrap();
         std::fs::write(d.log_dir(), "in the way").unwrap();
-        assert_eq!(d.ask(json!({"cmd": "term_open", "cwd": "/"})).await, json!({"ok": true, "term": CHILD, "device": ID}));
+        assert_eq!(d.ask(json!({"cmd": "term_open_cmd", "cwd": "/"})).await, json!({"ok": true, "term": CHILD, "device": ID}));
         let log = d.service_log();
         let line = log.lines().find(|l| l.contains("term_log_failed")).expect("a warning");
         assert!(!line.contains("term-log") && !line.contains(ID), "{line}");
@@ -464,7 +468,7 @@ mod tests {
             (json!("nobody"), UNKNOWN_DEVICE),
             (json!(123456789), UNKNOWN_DEVICE),
         ] {
-            for cmd in ["term_ls", "term_open", "term_end"] {
+            for cmd in ["term_ls", "term_open_cmd", "term_end"] {
                 let r = d.ask(json!({"cmd": cmd, "device": device, "cwd": "/", "term": "w"})).await;
                 assert_eq!(r, json!({"ok": false, "error": want, "device": ID}));
             }
@@ -480,7 +484,7 @@ mod tests {
         let mut d = dev(done).await;
         d.svc.state.cfg.lock().unwrap().id = None;
         for cmd in [
-            json!({"cmd": "term_open", "cwd": "/"}),
+            json!({"cmd": "term_open_cmd", "cwd": "/"}),
             json!({"cmd": "term_end", "caller": ME, "term": "w"}),
             json!({"cmd": "term_send", "caller": ME, "term": "w", "text": "x", "answer": 1}),
         ] {
@@ -495,7 +499,7 @@ mod tests {
     #[tokio::test]
     async fn a_request_serve_could_not_read_is_too_long() {
         let mut d = dev(done).await;
-        let r = d.ask(json!({"cmd": "term_open", "cwd": "/", "argv": ["x".repeat(MAX_LINE)]})).await;
+        let r = d.ask(json!({"cmd": "term_open_cmd", "cwd": "/", "argv": ["x".repeat(MAX_LINE)]})).await;
         assert_eq!(r["error"], code::TOO_LONG);
         assert!(d.asked.try_recv().is_err(), "serve was asked");
         assert_eq!(d.results(), [("open".into(), Value::Null, code::TOO_LONG.into())]);
@@ -505,7 +509,7 @@ mod tests {
     #[tokio::test]
     async fn an_asker_that_leaves_takes_its_open_with_it() {
         let mut d = dev(|_| None).await;
-        let c = d.client(&[json!({"cmd": "term_open", "caller": ME, "cwd": "/"})]).await;
+        let c = d.client(&[json!({"cmd": "term_open_cmd", "caller": ME, "cwd": "/"})]).await;
         assert_eq!(d.next().await["op"], "open_cmd");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(d.asked.try_recv().is_err(), "closed with its asker there");
@@ -517,10 +521,29 @@ mod tests {
         assert!(!d.service_log().contains("ipc:"), "{}", d.service_log());
     }
 
+    /// Whatever it was: serve would still carry out an end.
+    #[tokio::test]
+    async fn an_asker_that_leaves_before_serve_is_up_has_asked_nothing() {
+        let mut d = dev(done).await;
+        let starting = crate::workers::hold_starts(&d.svc.state).await;
+        for (n, op) in [(1, "open_cmd"), (2, "end")] {
+            let c = d.client(&[json!({"cmd": format!("term_{op}"), "caller": ME, "cwd": "/", "term": "w"})]).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(d.lines().len(), n - 1, "given up with its asker there");
+            drop(c);
+            d.until_traced(n).await;
+        }
+        drop(starting);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(d.asked.try_recv().is_err(), "serve was asked");
+        let failed = |op: &str| (op.to_string(), Value::Null, "failed".to_string());
+        assert_eq!(d.results(), [failed("open"), failed("end")]);
+    }
+
     #[tokio::test]
     async fn a_command_sent_ahead_waits_its_turn() {
         let d = dev(|req| Some(json!({"ok": true, "op": req["op"]}))).await;
-        let mut c = d.client(&[json!({"cmd": "term_open", "cwd": "/"}), json!({"cmd": "term_ls"})]).await;
+        let mut c = d.client(&[json!({"cmd": "term_open_cmd", "cwd": "/"}), json!({"cmd": "term_ls"})]).await;
         assert_eq!(reply(&mut c).await["op"], "open_cmd");
         assert_eq!(reply(&mut c).await["op"], "told");
     }
@@ -545,7 +568,7 @@ mod tests {
     #[tokio::test]
     async fn with_no_answer_the_outcome_is_unknown() {
         let mut d = dev(|_| None).await;
-        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open", "cwd": "/"})).await, (json!(code::UNSURE), 9));
+        assert_eq!(unanswered(&mut d, json!({"cmd": "term_open_cmd", "cwd": "/"})).await, (json!(code::UNSURE), 9));
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_end", "caller": ME, "term": "w"})).await, (json!(code::UNSURE), 2));
         assert_eq!(unanswered(&mut d, json!({"cmd": "term_send", "term": "w", "text": "x"})).await, (json!(code::UNSURE), 2));
         // Nothing can have come of this one.

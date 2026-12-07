@@ -93,9 +93,9 @@ pub(crate) async fn local(state: &Arc<State>, req: &Value, wait: Duration) -> Va
     whole_answer(ask_for(state, req, wait).await)
 }
 
-/// [`local`] for an asker that may leave. When `left` completes first, serve sees its request closed, so it begins nothing
-/// more for it; its answer is waited for all the same. A request it took and did not answer, for whatever reason, is the
-/// error `silent`.
+/// [`local`] for an asker that may leave. When `left` completes before serve has the request, it never gets it. When it does
+/// later, serve sees the request closed, and what that stops is up to serve; its answer is waited for all the same. A
+/// request it took and did not answer, for whatever reason, is the error `silent`.
 pub(crate) async fn local_watched(
     state: &Arc<State>,
     req: &Value,
@@ -106,27 +106,36 @@ pub(crate) async fn local_watched(
     if let Err(e) = allowed(state) {
         return err(&e);
     }
-    let (port, token, _counted) = match start(state).await {
-        Ok(w) => w,
+    tokio::pin!(left);
+    // Given up halfway, serve has no whole request, and takes none that is not.
+    let asking = async {
+        let (port, token, counted) = start(state).await?;
+        let end = tokio::time::Instant::now() + wait;
+        let w = tokio::time::timeout_at(end, connect(port, &token, req)).await.context("the terminal worker did not answer")??;
+        Ok((w, end, counted))
+    };
+    let asked = tokio::select! {
+        biased;
+        () = &mut left => Err(anyhow!("the asker left before this was asked")),
+        r = asking => r,
+    };
+    let (mut w, end, _counted) = match asked {
+        Ok(a) => a,
         Err(e) => return whole_answer(Err(e)),
     };
-    // The error is why it was not asked; none when it was.
-    let asked = async {
-        let mut w = connect(port, &token, req).await.map_err(Some)?;
-        tokio::pin!(left);
+    let answer = async {
         tokio::select! {
             biased;
-            v = next(&mut w) => return v.ok().flatten().ok_or(None),
+            v = next(&mut w) => return v,
             () = &mut left => {}
         }
         // Only this end: the answer still comes.
         let _ = w.get_mut().get_mut().shutdown().await;
-        next(&mut w).await.ok().flatten().ok_or(None)
+        next(&mut w).await
     };
-    match tokio::time::timeout(wait, asked).await {
-        Ok(Ok(v)) => whole_answer(Ok(v)),
-        Ok(Err(Some(e))) => whole_answer(Err(e)),
-        Ok(Err(None)) | Err(_) => err(silent),
+    match tokio::time::timeout_at(end, answer).await {
+        Ok(Ok(Some(v))) => whole_answer(Ok(v)),
+        _ => err(silent),
     }
 }
 
