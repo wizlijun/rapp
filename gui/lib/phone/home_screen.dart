@@ -251,6 +251,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       _nav.open(PhoneView.devices);
                     },
                     onAccess: _s.relaySet || _s.hub == null ? null : () => openAccessPage(context, _s.hub!),
+                    onDemo: _s.openDemo,
                   ),
                 ),
               // One column, so the switcher keeps its place when the lines above it come and go.

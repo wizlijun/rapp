@@ -12,6 +12,7 @@ pub fn exit_code(error: &str) -> i32 {
         "offline" | "no_device" => 4,
         "timeout" | "unsupported" => 5,
         "needs_confirm" => 6,
+        "not_here" => 8,
         "needs_admin" | "not_launchd" | "needs_reinstall" | "not_owner" => 7,
         _ => 1,
     }
@@ -20,6 +21,15 @@ pub fn exit_code(error: &str) -> i32 {
 /// The JSON object a failure prints with `--json`.
 pub fn error_json(code: &str, message: &str, page: Option<&str>) -> Value {
     json!({"ok": false, "error": code, "message": message, "page": page})
+}
+
+/// Like `error_json`, with the fields of `extra` (an object) added.
+pub fn error_json_with(code: &str, message: &str, extra: Value) -> Value {
+    let mut o = error_json(code, message, None);
+    if let Value::Object(m) = extra {
+        o.as_object_mut().unwrap().extend(m);
+    }
+    o
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +58,17 @@ impl Out {
         }
         let _ = std::io::stdout().flush();
         std::process::exit(0)
+    }
+
+    /// A failure with more fields in its JSON (`ok`, `error`, `message` and `page` stay).
+    pub fn fail_with(&self, code: &str, message: &str, extra: Value) -> ! {
+        if self.json {
+            println!("{}", error_json_with(code, message, extra));
+            let _ = std::io::stdout().flush();
+        } else {
+            eprintln!("{message}");
+        }
+        std::process::exit(exit_code(code))
     }
 
     pub fn fail(&self, code: &str, message: &str, page: Option<&str>) -> ! {
@@ -86,10 +107,18 @@ mod tests {
             ("not_launchd", 7),
             ("needs_reinstall", 7),
             ("not_owner", 7),
+            ("not_here", 8),
+            ("center_unreachable", 1),
             ("whatever", 1),
         ] {
             assert_eq!(exit_code(code), n, "{code}");
         }
+    }
+
+    #[test]
+    fn extra_fields_join_the_error_object() {
+        let o = error_json_with("not_here", "m", json!({"repo": "r", "message": "m"}));
+        assert_eq!(o, json!({"ok": false, "error": "not_here", "message": "m", "page": null, "repo": "r"}));
     }
 
     #[test]

@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
     for args, binary in [([], 'rapp-gui'), (['--cm'], 'rapp-gui'), (['--help'], 'rapp-cli'), (['--version'], 'rapp-cli'),
                          (['share', '8000', '--note', "a ' $HOME ; $(false)"], 'rapp-cli'),
                          (['unshare', '8000'], 'rapp-cli'), (['hosts'], 'rapp-cli'),
+                         (['connect'], 'rapp-cli'),
                          (['pipe', 'device', '22'], 'rapp-cli'),
                          (['term', 'restore'], 'rapp-cli'),
                          (['term', 'restore', '--list'], 'rapp-cli'),
@@ -50,7 +51,11 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['statusline'], 'rapp-cli'),
                          (['statusline', '--agy'], 'rapp-cli'),
                          (['emit', 'done', 'build ok', '--key', 'k1', '--json'], 'rapp-cli'),
+                         (['emit', 'info', 'check', '--strict'], 'rapp-cli'),
                          (['emit', 'clear', '', '--key', 'k1', '--json'], 'rapp-cli'),
+                         (['ctx', 'ls', '--json'], 'rapp-cli'),
+                         (['ctx', 'here', 'rapp'], 'rapp-cli'),
+                         (['ctx', 'init', '--with', 'issues,wiki'], 'rapp-cli'),
                          (['owner'], 'rapp-cli'),
                          (['owner', 'alice'], 'rapp-cli')]:
         out = json.loads(subprocess.check_output([entry, *args], text=True))

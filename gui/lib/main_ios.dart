@@ -11,6 +11,7 @@ import 'embed/session_port.dart' show ChannelSessionPort;
 import 'hub_ffi.dart';
 import 'ios_channel.dart';
 import 'main_mobile.dart';
+import 'store_build.dart';
 import 'ui/device_os.dart';
 
 Future<void> mainIos() async {
@@ -29,9 +30,10 @@ Future<void> mainIos() async {
       final p = ChannelSessionPort();
       return (p, Duration(milliseconds: await p.init()));
     },
-    // The writing panel turns the built-in Rime to Chinese (the system keyboards cannot be switched).
-    localIme: RimeLocalIme(RappRime.instance),
+    // The writing panel turns the built-in Rime to Chinese (the system keyboards cannot be switched). The App Store
+    // build has no Rime data: nothing configures the engine, so it never loads.
+    localIme: storeBuild ? const NoLocalIme() : RimeLocalIme(RappRime.instance),
     localOs: () => localDeviceOs(iosIdiom: idiom),
-    rime: RimeGlue.new,
+    rime: storeBuild ? null : RimeGlue.new,
   );
 }

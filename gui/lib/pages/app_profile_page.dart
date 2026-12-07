@@ -7,6 +7,7 @@ import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
 import '../embed/session_port.dart';
 import '../embed/state_rules.dart';
+import '../store_build.dart';
 import '../ui/app_profile_store.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
@@ -451,8 +452,10 @@ class _AppProfilePageState extends State<AppProfilePage> {
               dim: d.phrases == null,
               onChanged: (v) => _set(() => d.phrases = v),
             ),
-          // The built-in input method exists only on iOS and Android; the field stays harmless in the file elsewhere.
-          if (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android)
+          // The built-in input method exists only on iOS and Android (not in the App Store build); the field stays
+          // harmless in the file elsewhere.
+          if (!storeBuild &&
+              (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android))
             RappSwitchRow(
               switchKey: const Key('rime-profile-switch'),
               label: '接实体键盘时用内置输入法',

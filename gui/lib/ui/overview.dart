@@ -138,6 +138,7 @@ class Overview extends StatelessWidget {
                         onAccess: state.relaySet || state.hub == null
                             ? null
                             : () => openAccessPage(context, state.hub!),
+                        onDemo: state.openDemo,
                       ),
                     ),
                   ),

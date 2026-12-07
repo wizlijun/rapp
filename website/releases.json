@@ -1,5 +1,125 @@
 [
   {
+    "tag_name": "v0.15.145",
+    "name": "rApp 0.15.145",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-07T17:53:24Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.145",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1345,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/latest.json"
+      },
+      {
+        "name": "rapp-0.15.145-android-arm64.apk",
+        "size": 53822506,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.145-macos-arm64.pkg",
+        "size": 30290585,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.145-macos-arm64.zip",
+        "size": 30308462,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.145-macos-x86_64.pkg",
+        "size": 32804177,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.145-macos-x86_64.zip",
+        "size": 32823855,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.145-omarchy-x86_64-SHA256SUMS",
+        "size": 211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.145-omarchy-x86_64.tar.gz",
+        "size": 30718219,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-0.15.145-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.15.145-1-x86_64.pkg.tar.zst",
+        "size": 29218274,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.145/rapp-omarchy-0.15.145-1-x86_64.pkg.tar.zst"
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.15.144",
+    "name": "rApp 0.15.144",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-07T15:51:30Z",
+    "html_url": "https://github.com/wizlijun/rapp/releases/tag/v0.15.144",
+    "assets": [
+      {
+        "name": "latest.json",
+        "size": 1530,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/latest.json"
+      },
+      {
+        "name": "rapp-0.15.144-android-arm64.apk",
+        "size": 53756970,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-android-arm64.apk"
+      },
+      {
+        "name": "rapp-0.15.144-macos-arm64.pkg",
+        "size": 30287092,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-macos-arm64.pkg"
+      },
+      {
+        "name": "rapp-0.15.144-macos-arm64.zip",
+        "size": 30303012,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-macos-arm64.zip"
+      },
+      {
+        "name": "rapp-0.15.144-macos-x86_64.pkg",
+        "size": 32803057,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-macos-x86_64.pkg"
+      },
+      {
+        "name": "rapp-0.15.144-macos-x86_64.zip",
+        "size": 32822407,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.144-omarchy-x86_64-SHA256SUMS",
+        "size": 211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.144-omarchy-x86_64.tar.gz",
+        "size": 30583211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-0.15.144-windows-x64-setup.exe",
+        "size": 23572471,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-windows-x64-setup.exe"
+      },
+      {
+        "name": "rapp-0.15.144-windows-x64.zip",
+        "size": 33119060,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-0.15.144-windows-x64.zip"
+      },
+      {
+        "name": "rapp-omarchy-0.15.144-1-x86_64.pkg.tar.zst",
+        "size": 29098847,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.144/rapp-omarchy-0.15.144-1-x86_64.pkg.tar.zst"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.15.143",
     "name": "rApp 0.15.143",
     "draft": false,

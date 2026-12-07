@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../store_build.dart';
 import 'system_font.dart';
 
-/// The three themes, named after the films. Default is [RappTheme.matrix].
+/// The three themes. The names here are only the code's and the prefs file's; people see [themeLabel], a colour
+/// (the films' names are not ours to use). Default is [RappTheme.matrix].
 enum RappTheme { avatar, matrix, westworld }
 
 const themeOrder = [
@@ -13,9 +15,9 @@ const themeOrder = [
 ];
 
 String themeLabel(RappTheme t) => switch (t) {
-  RappTheme.avatar => 'AVATAR',
-  RappTheme.matrix => 'MATRIX',
-  RappTheme.westworld => 'WESTWORLD',
+  RappTheme.avatar => '玻璃蓝', // ice blue on see-through panels
+  RappTheme.matrix => '萤火绿', // glowing green on black
+  RappTheme.westworld => '黑白',
 };
 
 /// Colour / shape tokens (design language section 4). Components read these
@@ -88,8 +90,8 @@ class RappTokens extends ThemeExtension<RappTokens> {
   /// Null: the theme has none.
   final String? overviewArt;
 
-  /// The asset key of [overviewArt], or null.
-  String? get overviewArtAsset => overviewArt == null ? null : '$themeAssetDir/$overviewArt';
+  /// The asset key of [overviewArt], or null (always in the App Store build, which does not ship the pictures).
+  String? get overviewArtAsset => storeBuild || overviewArt == null ? null : '$themeAssetDir/$overviewArt';
 
   static RappTokens of(BuildContext context) =>
       Theme.of(context).extension<RappTokens>()!;

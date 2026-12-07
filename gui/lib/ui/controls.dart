@@ -672,6 +672,7 @@ class RappDropdown<T> extends StatefulWidget {
     this.textStyle,
     this.semanticSelected,
     this.center = false,
+    this.split,
   }) : _boxKey = key;
 
   final Key? _boxKey;
@@ -707,8 +708,11 @@ class RappDropdown<T> extends StatefulWidget {
   /// Centre the label in a box wider than it (a count with no arrow).
   final bool center;
 
-  /// Replaces the box's own padding (left 12, right 6).
+  /// Replaces the box's own padding (left 12, right 6); with [split], the label half's (left 8, right 4).
   final EdgeInsets? padding;
+
+  /// Two buttons in one box: the label does its own thing and only the ▾ opens the menu. Null: all of it opens the menu.
+  final DropdownSplit? split;
 
   /// The menu's width bounds given the box's width. Default: at least 112 and the box, at most 280 or the box.
   final BoxConstraints Function(double box)? menuConstraints;
@@ -754,6 +758,8 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
       overflow: TextOverflow.ellipsis,
       child: widget.label,
     );
+    final split = widget.split;
+    if (split != null) return _splitBox(context, t, split, label, strong: strong);
     return Semantics(
       button: true,
       enabled: widget.enabled,
@@ -784,4 +790,97 @@ class _RappDropdownState<T> extends State<RappDropdown<T>> {
       ),
     );
   }
+
+  /// The box in two halves that fill it edge to edge, a line between them.
+  Widget _splitBox(BuildContext context, RappTokens t, DropdownSplit split, Widget label, {required bool strong}) {
+    final radius = Radius.circular(t.r);
+    final height = controlHeightOf(context);
+    Widget half({
+      required Key? key,
+      required String tip,
+      required bool selected,
+      required VoidCallback? onTap,
+      required BorderRadius borderRadius,
+      required Widget child,
+    }) =>
+        Tooltip(
+          message: tip,
+          excludeFromSemantics: true,
+          child: Semantics(
+            key: key,
+            container: true,
+            button: true,
+            enabled: widget.enabled,
+            selected: selected,
+            label: tip,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: borderRadius,
+              child: ConstrainedBox(constraints: BoxConstraints(minHeight: height), child: child),
+            ),
+          ),
+        );
+    return Material(
+      type: MaterialType.transparency,
+      child: Builder(
+        // DecoratedBox, not Container: the border takes no room, so the halves reach the edges.
+        builder: (box) => DecoratedBox(
+          key: widget._boxKey,
+          decoration: strong ? t.raiseBox(border: t.text) : BoxDecoration(borderRadius: BorderRadius.all(radius), border: Border.all(color: t.line)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+              child: half(
+                key: split.labelKey,
+                tip: split.labelTip,
+                selected: widget.selected,
+                onTap: widget.enabled ? split.onLabel : null,
+                borderRadius: BorderRadius.horizontal(left: radius),
+                child: Padding(
+                  padding: widget.padding ?? const EdgeInsets.only(left: 8, right: 4),
+                  child: Align(widthFactor: 1, heightFactor: 1, child: label),
+                ),
+              ),
+            ),
+            half(
+              key: split.arrowKey,
+              tip: split.arrowTip,
+              selected: false,
+              onTap: widget.enabled ? () => _show(box) : null,
+              borderRadius: BorderRadius.horizontal(right: radius),
+              child: Container(
+                width: split.arrowWidth,
+                // Clear of the box's border, which the line would cut.
+                margin: const EdgeInsets.symmetric(vertical: 1),
+                decoration: BoxDecoration(border: Border(left: BorderSide(color: t.line))),
+                child: Icon(Icons.arrow_drop_down, size: 18, color: t.muted),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// How a [RappDropdown] is split: what its label does, and the ▾'s own name and width.
+class DropdownSplit {
+  const DropdownSplit({
+    required this.onLabel,
+    required this.labelTip,
+    required this.arrowTip,
+    this.arrowWidth = 28,
+    this.labelKey,
+    this.arrowKey,
+  });
+
+  final VoidCallback onLabel;
+
+  /// The halves' tooltips, also what assistive tech reads.
+  final String labelTip;
+  final String arrowTip;
+  final double arrowWidth;
+  final Key? labelKey;
+  final Key? arrowKey;
 }

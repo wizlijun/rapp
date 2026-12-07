@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show rootBundle;
 
 import 'android_update.dart';
 import 'data_dir.dart';
+import 'demo/demo_mode.dart';
 import 'embed/local_ime.dart';
 import 'embed/rime_glue.dart';
 import 'embed/session_port.dart';
@@ -183,7 +184,44 @@ Future<void> mainMobile({
   final nav = PhoneNav(state, update: androidUpdate);
   Widget mainWindow() => MainWindow(formChoice: nav.form, state: state, monitor: null, control: null, fullscreen: fullscreen, rime: rimeGlue,
       debugPanel: debugPanel?.call(state), onBack: onBack, androidUpdate: androidUpdate);
-  runApp(_MobileApp(
+  // 看演示 takes the app's place with a state of its own; 退出 brings the app back as it was.
+  final demo = ValueNotifier<({Demo demo, PhoneNav nav, Widget home})?>(null);
+  void closeDemo() {
+    final d = demo.value;
+    if (d == null) return;
+    demo.value = null;
+    // Its widgets go in the next frame; what they listen to goes after.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      d.nav.replies.dispose();
+      d.nav.dispose();
+      unawaited(d.demo.stop());
+    });
+  }
+
+  state.openDemo = () {
+    if (demo.value != null) return;
+    final Demo d;
+    try {
+      d = Demo.start(theme: prefs.theme, localOs: localOs());
+    } catch (e) {
+      log('演示: $e');
+      return;
+    }
+    final demoNav = PhoneNav(d.state);
+    demo.value = (
+      demo: d,
+      nav: demoNav,
+      home: DemoFrame(
+        onExit: closeDemo,
+        child: phoneFormSwitch(
+            state: d.state, nav: demoNav, data: d.state.data, onBack: () async => closeDemo(),
+            pad: (_) => MainWindow(formChoice: demoNav.form, state: d.state, monitor: null, control: null,
+                fullscreen: fullscreen, onBack: () async => closeDemo())),
+      ),
+    );
+  };
+  final app = _MobileApp(
+    key: const ValueKey('app'),
     state: state,
     // Built once; lives as long as the app. The switch is MaterialApp.home, under the root Navigator (R25). Both
     // phones and a narrow iPad or Android window get the phone shell (Android spec §2.2, §7).
@@ -191,6 +229,10 @@ Future<void> mainMobile({
         state: state, nav: nav, data: data, onBack: onBack, onForm: (f) => unawaited(fullscreen.formShown(f)),
         onSession: (on) => unawaited(fullscreen.phoneSession(on)),
         pad: (_) => mainWindow()),
+  );
+  runApp(ValueListenableBuilder(
+    valueListenable: demo,
+    builder: (_, d, _) => d == null ? app : _MobileApp(key: ObjectKey(d.demo), state: d.demo.state, home: d.home),
   ));
 }
 
@@ -235,7 +277,7 @@ Future<void> _waitForNetwork(MobileChannel channel, void Function(String) log) a
 }
 
 class _MobileApp extends StatelessWidget {
-  const _MobileApp({required this.home, this.state});
+  const _MobileApp({super.key, required this.home, this.state});
   final Widget home;
   final MainState? state;
 
