@@ -22,13 +22,16 @@ use tokio::time::timeout;
 const LAST_WAIT: Duration = Duration::from_secs(300);
 /// The same when it takes no more bytes: why not may come right behind.
 const WHY_WAIT: Duration = Duration::from_secs(5);
+/// Every byte was sent but the connection went, or the other device kept silent, before its last word.
+const NO_ANSWER: &str = "no answer";
 
 /// Sends `file` (absolute) into session `term` of `device`: `{"ok":true,"path","addr"}` with its path there, and one line in
 /// the trace. When `asker` goes away the transfer is broken off.
 pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker: Asker) -> Value {
+    // This device's own lack, not the other one's: the program words these as "here".
     let (data, own) = match here(state) {
         Ok(h) => h,
-        Err(r) => return r,
+        Err(r) => return err(if r["error"] == "not supported" { "no data here" } else { "no id here" }),
     };
     let (ts, mut moved) = (now_ms(), 0);
     let (asked, root) = (PathBuf::from(file), data.clone());
@@ -102,6 +105,8 @@ async fn upload(s: Pipe, file: std::fs::File, range: (u64, u64), (activity, aske
     tokio::select! {
         said = timeout(wait, last) => match said {
             Ok(Ok(v)) if end == "ok" || v["ok"] != true => Ok(v),
+            // Every byte went, so the file may have landed: sending again would make a copy.
+            _ if end == "ok" => Err(NO_ANSWER),
             _ => Err(BROKEN),
         },
         _ = asker.gone() => Err(BROKEN),
@@ -146,7 +151,17 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_last_word_may_take_five_minutes() {
         assert_eq!(run(3000, |s| late(s, 299)).await, (Ok(ok(json!({}))), 3000));
-        assert_eq!(run(3000, |s| late(s, 301)).await, (Err(BROKEN), 3000));
+        assert_eq!(run(3000, |s| late(s, 301)).await, (Err(NO_ANSWER), 3000));
+    }
+
+    #[tokio::test]
+    async fn a_connection_lost_after_the_last_byte_is_no_answer() {
+        let gone = |mut s: DuplexStream| async move {
+            s.read_exact(&mut [0; 3000]).await.unwrap();
+            drop(s);
+            std::future::pending().await
+        };
+        assert_eq!(run(3000, gone).await, (Err(NO_ANSWER), 3000));
     }
 
     #[tokio::test(start_paused = true)]

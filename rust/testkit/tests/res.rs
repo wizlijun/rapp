@@ -68,6 +68,7 @@ impl Rig {
             own_ports: true,
             load: Some(fake_load()),
             ai_usage: None,
+            host: None,
             resident: None,
             prelogin: false,
         })
@@ -277,6 +278,9 @@ async fn without_a_data_root_it_is_not_supported() {
     for cmd in [json!({"cmd":"res_add","term":"term:pty:a","paths":["/x"]}), json!({"cmd":"res_ls","term":"term:pty:a"})] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd).await, json!({"ok":false,"error":"not supported"}));
     }
+    // A put names this device, not the one it was going to.
+    let put = json!({"cmd":"res_put","to":"123456789/term:pty:a","file":"/x"});
+    assert_eq!(ipc_once(&a.svc, a.home.path(), put).await, json!({"ok":false,"error":"no data here"}));
 }
 
 // ---- another device ----
@@ -468,6 +472,21 @@ async fn a_full_list_of_long_paths_reaches_another_device() {
 
 /// The session of the fake `rapp-term`.
 const WORK: &str = "term:pty:work";
+
+#[tokio::test]
+async fn a_link_into_a_denied_place_is_not_handed_over() {
+    let a = Rig::start().await;
+    let (_win, t) = a.term("res", &[]).await;
+    // `<data dir>/local/` stands for `~/.ssh`, which no test may touch.
+    std::fs::write(a.home.join("secret"), "k").unwrap();
+    let link = a.files.join("link.md");
+    std::os::unix::fs::symlink(a.home.join("secret"), &link).unwrap();
+    let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":[link]})).await;
+    assert_eq!((&r["ok"], &r["added"], &r["skipped"][0]["why"]), (&json!(true), &json!([]), &json!("denied")), "{r}");
+    assert_eq!(a.ipc(json!({"cmd":"res_ls","term":t})).await["items"], json!([]));
+    assert_eq!(a.trace()[0]["result"], "denied");
+    a.log_has_no("secret");
+}
 
 /// A, and C, which knows it as `mini` on the LAN; both with the fake `rapp-term`.
 async fn pair() -> (Rig, Rig) {
@@ -992,8 +1011,16 @@ impl Rig {
 
     /// Where it keeps what device `from` sends it today.
     fn inbox(&self, from: &str) -> PathBuf {
-        let day = std::process::Command::new("date").arg("+%Y%m%d").output().unwrap().stdout;
-        std::fs::canonicalize(&self.root).unwrap().join("files/from").join(from).join(String::from_utf8(day).unwrap().trim())
+        let from = std::fs::canonicalize(&self.root).unwrap().join("files/from").join(from);
+        let date = |args: &[&str]| std::process::Command::new("date").args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8(o.stdout).unwrap().trim().to_string());
+        let today = date(&["+%Y%m%d"]).unwrap();
+        // Not put to yet: the day it will be, when the clock does not pass midnight on the way.
+        let Ok(dirs) = std::fs::read_dir(&from) else { return from.join(today) };
+        let days: Vec<String> = dirs.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(days.len(), 1, "one day directory: {days:?}");
+        let yesterday = date(&["-v-1d", "+%Y%m%d"]).or_else(|| date(&["-d", "yesterday", "+%Y%m%d"])).unwrap();
+        assert!(days[0] == today || days[0] == yesterday, "{days:?}");
+        from.join(&days[0])
     }
 
     /// The paths on the list of `term`.
