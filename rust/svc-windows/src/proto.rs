@@ -16,6 +16,11 @@ pub enum Request {
     SpawnHost {
         args: Vec<String>,
     },
+    SpawnTerm {
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+    },
     Sas,
     Reattach,
     FetchUpdate {
@@ -118,6 +123,7 @@ impl Request {
             Request::ClaimOwner => "claim-owner",
             Request::Helper { .. } => "helper",
             Request::SpawnHost { .. } => "spawn-host",
+            Request::SpawnTerm { .. } => "spawn-term",
             Request::Sas => "sas",
             Request::Reattach => "reattach",
             Request::FetchUpdate { .. } => "fetch-update",
@@ -155,6 +161,11 @@ mod tests {
             (Request::ClaimOwner, r#"{"op":"claim-owner"}"#),
             (Request::Helper { pipe: r"\\.\pipe\h".into() }, r#"{"op":"helper","pipe":"\\\\.\\pipe\\h"}"#),
             (Request::SpawnHost { args: vec!["serve".into()] }, r#"{"op":"spawn-host","args":["serve"]}"#),
+            (Request::SpawnTerm { args: vec!["run".into()], cwd: None }, r#"{"op":"spawn-term","args":["run"]}"#),
+            (
+                Request::SpawnTerm { args: vec!["run".into()], cwd: Some(r"C:\work".into()) },
+                r#"{"op":"spawn-term","args":["run"],"cwd":"C:\\work"}"#,
+            ),
             (Request::Sas, r#"{"op":"sas"}"#),
             (Request::Reattach, r#"{"op":"reattach"}"#),
             (Request::FetchUpdate { version: "0.16.3".into() }, r#"{"op":"fetch-update","version":"0.16.3"}"#),

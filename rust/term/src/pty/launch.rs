@@ -728,6 +728,17 @@ pub fn open_win(
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    // Prefer an Administrator-elevated console window:
+    // - If already elevated, spawn a console directly (avoids `wt.exe -w 0` attaching to a non-elevated window).
+    // - Otherwise ask the SYSTEM `rapp-svc` service to spawn `rapp-term.exe run` with the owner's linked
+    //   Administrator token (silent elevation, no UAC prompt). Fall back to normal launch in per-user mode.
+    if super::launch_win::is_elevated() {
+        spawn_console(bin, run_args, cwd, title)?;
+        return Ok(false);
+    }
+    if super::launch_win::spawn_elevated_via_svc(run_args, cwd) {
+        return Ok(false);
+    }
     if app == "Windows Terminal" {
         if let super::launch_win::Host::WindowsTerminal(wt) = super::launch_win::host_here() {
             let cmd = super::launch_win::command_line(&super::launch_win::Host::WindowsTerminal(wt), bin, run_args, title);

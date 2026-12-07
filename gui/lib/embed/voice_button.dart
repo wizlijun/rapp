@@ -60,9 +60,9 @@ Future<void> openVoiceSettings(
       case VoiceSettings.none:
         return;
       case VoiceSettings.privacy:
-        await run('cmd', ['/c', 'start', '', 'ms-settings:privacy-microphone']);
+        await run('explorer.exe', ['ms-settings:privacy-microphone']);
       case VoiceSettings.language:
-        await run('cmd', ['/c', 'start', '', 'ms-settings:regionlanguage']);
+        await run('explorer.exe', ['ms-settings:regionlanguage']);
     }
     return;
   }
@@ -119,12 +119,12 @@ String? sendVoice({
 /// like a language hint, unless they are the system engine's, which keep their times.
 Duration _life(String hint, VoiceInput voice) => switch (hint) {
   voiceBlank => const Duration(milliseconds: 1500),
-  voiceDenied => const Duration(seconds: 4),
+  voiceDenied => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
   linuxVoicePreparing || linuxVoiceUnavailable || voiceNoResponse => const Duration(seconds: 4),
   voiceUnavailable => const Duration(seconds: 2),
-  _ when hint == voice.deniedText => const Duration(seconds: 4),
-  _ when hint == voice.unavailableText => const Duration(seconds: 6),
+  _ when hint == voice.deniedText => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
+  _ when hint == voice.unavailableText => _windows ? const Duration(seconds: 8) : const Duration(seconds: 6),
   _ when hint == voice.languageHint => const Duration(seconds: 6),
   _ => const Duration(seconds: 2),
 };
@@ -285,8 +285,11 @@ class VoiceHold extends ChangeNotifier {
     _setHint(null);
     final r = await voice.start();
     if (_disposed) return;
-    // Let go while the start was on its way: that release already ended it, and there is nothing to show.
+    // Let go while the start was on its way: still surface a permission denial with 「去设置」.
     if (!_pressed) {
+      if (r == VoiceStart.denied) {
+        _setHint(voice.deniedText ?? voiceDenied, settings: VoiceSettings.privacy);
+      }
       _end(null);
       return;
     }
@@ -317,7 +320,10 @@ class VoiceHold extends ChangeNotifier {
         _end(null);
       case VoiceStart.unavailable:
         _pressed = false;
-        _setHint(voice.unavailableText ?? (_linux ? linuxVoiceUnavailable : voiceUnavailable));
+        _setHint(
+          voice.unavailableText ?? (_linux ? linuxVoiceUnavailable : voiceUnavailable),
+          settings: _windows ? VoiceSettings.privacy : VoiceSettings.none,
+        );
         _end(null);
       case VoiceStart.noResponse:
         _pressed = false;

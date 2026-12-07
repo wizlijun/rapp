@@ -205,7 +205,7 @@ unsafe fn setup_sapi() -> Result<(ISpRecognizer, ISpRecoContext, ISpRecoGrammar,
 {
     let recognizer: ISpRecognizer =
         CoCreateInstance(&SpInprocRecognizer, None, CLSCTX_ALL)
-            .map_err(|e| (false, format!("SpInprocRecognizer: {e}")))?;
+            .map_err(|e| (e.code() == E_ACCESSDENIED, format!("SpInprocRecognizer: {e}")))?;
 
     // Bind default audio input (SpMMAudioIn).
     let audio: ISpAudio = CoCreateInstance(&SpMMAudioIn, None, CLSCTX_ALL).map_err(|e| {
@@ -220,7 +220,7 @@ unsafe fn setup_sapi() -> Result<(ISpRecognizer, ISpRecoContext, ISpRecoGrammar,
 
     let context: ISpRecoContext = recognizer
         .CreateRecoContext()
-        .map_err(|e| (false, format!("CreateRecoContext: {e}")))?;
+        .map_err(|e| (e.code() == E_ACCESSDENIED, format!("CreateRecoContext: {e}")))?;
 
     let interest = spfei(SPEI_HYPOTHESIS.0)
         | spfei(SPEI_RECOGNITION.0)
@@ -239,13 +239,13 @@ unsafe fn setup_sapi() -> Result<(ISpRecognizer, ISpRecoContext, ISpRecoGrammar,
 
     let grammar: ISpRecoGrammar = context
         .CreateGrammar(1)
-        .map_err(|e| (false, format!("CreateGrammar: {e}")))?;
+        .map_err(|e| (e.code() == E_ACCESSDENIED, format!("CreateGrammar: {e}")))?;
     grammar
         .LoadDictation(PCWSTR::null(), SPLO_STATIC)
-        .map_err(|e| (false, format!("LoadDictation: {e}")))?;
+        .map_err(|e| (e.code() == E_ACCESSDENIED, format!("LoadDictation: {e}")))?;
     let _ = recognizer.SetRecoState(SPRST_ACTIVE);
     grammar
         .SetDictationState(SPRS_ACTIVE)
-        .map_err(|e| (false, format!("SetDictationState(ACTIVE): {e}")))?;
+        .map_err(|e| (e.code() == E_ACCESSDENIED, format!("SetDictationState(ACTIVE): {e}")))?;
     Ok((recognizer, context, grammar, handle))
 }
