@@ -117,20 +117,47 @@ impl Shared {
             let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner());
             holder::own_shell(&fg) && fg.prog.as_deref() == Some("bash") && !self.driver_takes_ctrl_o()
         };
-        line.typed(bytes, to_bash);
+        line.typed(bytes, to_bash, self.ahead(bytes));
+    }
+
+    /// From where on `bytes` are typed ahead of a prompt. All of them while the driver collects lines, as it does
+    /// between a shell's prompts; a shell at its prompt and programs like Claude Code read key by key. At the prompt,
+    /// those behind an Enter. The window's own reports are no text, and must not keep a prompt from being empty: some
+    /// come just after the program that asked for them has ended.
+    fn ahead(&self, bytes: &[u8]) -> usize {
+        #[cfg(unix)]
+        if !reports::only_reports(bytes) {
+            if self.termios().is_some_and(|t| t.c_lflag & libc::ICANON != 0) {
+                return 0;
+            }
+            let ran = bytes.iter().position(|b| matches!(b, b'\r' | b'\n')).map_or(bytes.len(), |i| i + 1);
+            if ran < bytes.len() {
+                holder::fresh_fg(self);
+                if holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner())) {
+                    return ran;
+                }
+            }
+        }
+        bytes.len()
+    }
+
+    /// The terminal driver's settings now; none before the pty is there.
+    #[cfg(unix)]
+    fn termios(&self) -> Option<libc::termios> {
+        use std::os::fd::AsRawFd;
+        let (fd, _) = self.pty.get()?;
+        // SAFETY: a termios is plain numbers; tcgetattr fills it in.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        (unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut t) } == 0).then_some(t)
     }
 
     /// Whether the terminal driver keeps Ctrl-O for itself (macOS, unless `stty discard undef`).
     fn driver_takes_ctrl_o(&self) -> bool {
         #[cfg(target_os = "macos")]
-        if let Some((fd, _)) = self.pty.get() {
-            use std::os::fd::AsRawFd;
-            // SAFETY: a termios is plain numbers; tcgetattr fills it in.
-            let mut t: libc::termios = unsafe { std::mem::zeroed() };
-            return unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut t) } == 0
-                && t.c_lflag & libc::IEXTEN != 0
-                && t.c_cc[libc::VDISCARD] == shell::CTRL_O;
-        }
+        return self
+            .termios()
+            .is_some_and(|t| t.c_lflag & libc::IEXTEN != 0 && t.c_cc[libc::VDISCARD] == shell::CTRL_O);
+        #[cfg(not(target_os = "macos"))]
         false
     }
 

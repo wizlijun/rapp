@@ -223,8 +223,7 @@ pub struct ShellState {
     pub pending: Option<String>,
     /// The hook said it reports no runs; once said, it holds for the shell.
     pub norun: bool,
-    /// The hook marked a new command line and nothing has gone in since. What was typed before the mark came is not
-    /// seen. Never true without the hook.
+    /// The hook marked a new command line and nothing has gone in since. Never true without the hook.
     pub empty: bool,
     /// The hook has marked a line.
     pub marked: bool,
@@ -237,6 +236,9 @@ pub struct ShellState {
     pub ctrl_o: u32,
     /// A Ctrl-O filled the line, and no Enter or ^C has gone to it since.
     pub filled: bool,
+    /// The last line typed ahead of its prompt has no end yet: the prompt that comes is not empty, however many whole
+    /// lines are run before it. Any Enter ends it, also one typed at that prompt or into a program that got the text.
+    pub half: bool,
 }
 
 impl ShellState {
@@ -269,7 +271,7 @@ impl ShellState {
                     self.ctrl_o -= 1;
                     self.filled = true;
                 }
-                self.empty = !std::mem::take(&mut self.early) && !self.filled;
+                self.empty = !std::mem::take(&mut self.early) && !self.filled && !self.half;
                 self.marked = true;
             }
         }
@@ -277,12 +279,21 @@ impl ShellState {
 
     /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next. `to_bash`: a Ctrl-O
     /// in them is for bash at its prompt, not for a program. With a Ctrl-O still at work, Enter is for what it ran.
-    pub fn typed(&mut self, bytes: &[u8], to_bash: bool) {
+    /// Those from `ahead` on are typed ahead: they wait in the terminal driver for whoever reads next.
+    pub fn typed(&mut self, bytes: &[u8], to_bash: bool, ahead: usize) {
         self.empty = false;
-        for b in bytes {
+        for (i, b) in bytes.iter().enumerate() {
             match b {
                 &CTRL_O if to_bash => self.ctrl_o = self.ctrl_o.saturating_add(1),
                 b'\r' | b'\n' | 0x03 if self.ctrl_o == 0 => self.filled = false,
+                _ => {}
+            }
+            match b {
+                // The end of a line, or the driver drops it (^U), or all that waits (^C, ^\, ^Z).
+                b'\r' | b'\n' | 0x15 | 0x03 | 0x1c | 0x1a => self.half = false,
+                // ^D is no text; nor is Ctrl-O, which macOS's driver takes.
+                0x04 | &CTRL_O => {}
+                _ if i >= ahead => self.half = true,
                 _ => {}
             }
         }
@@ -471,7 +482,7 @@ mod tests {
         assert!(!s.empty, "a report is no prompt");
         s.prompt(true);
         assert!(s.empty);
-        s.typed(b"x", true);
+        s.typed(b"x", true, 99);
         assert!(!s.empty);
         s.prompt(true);
         assert!(s.empty);
@@ -491,7 +502,7 @@ mod tests {
         // The prompt's own mark, right behind the hook's.
         s.prompt(false);
         assert!(s.empty);
-        s.typed(b"x", true);
+        s.typed(b"x", true, 99);
         s.prompt(false);
         assert!(!s.empty);
     }
@@ -500,32 +511,70 @@ mod tests {
     fn a_line_after_ctrl_o_is_not_empty_until_it_is_run() {
         let at_prompt = || ShellState { hooked: true, marked: true, empty: true, ..Default::default() };
         let mut s = at_prompt();
-        s.typed(b"\x1b[A\x0f", true);
+        s.typed(b"\x1b[A\x0f", true, 99);
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"\r", true);
+        s.typed(b"\r", true, 99);
         s.prompt(true);
         assert!(s.empty);
         // Twice, and the second line asks something: that Enter is not for the line behind it.
-        s.typed(b"\x0f\x0f", true);
+        s.typed(b"\x0f\x0f", true, 99);
         s.prompt(true);
-        s.typed(b"y\r", true);
+        s.typed(b"y\r", true, 99);
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"\x03", true);
+        s.typed(b"\x03", true, 99);
         s.prompt(true);
         assert!(s.empty);
         // The same with a program in front.
-        s.typed(b"\x0f", true);
-        s.typed(b"y\r", false);
+        s.typed(b"\x0f", true, 99);
+        s.typed(b"y\r", false, 99);
+        s.prompt(true);
+        assert!(!s.empty);
+        // Held down: the next one comes while what the first ran is in front. bash gets it all the same.
+        let mut s = at_prompt();
+        s.typed(b"\x0f", true, 99);
+        s.typed(b"\x0f", false, 99);
+        s.prompt(true);
         s.prompt(true);
         assert!(!s.empty);
         // In a program the key is the program's, whether the run was reported or not.
         let mut s = at_prompt();
-        s.typed(b"claude\r", true);
-        s.typed(b"\x0f", false);
+        s.typed(b"claude\r", true, 99);
+        s.typed(b"\x0f", false, 99);
         s.prompt(true);
         assert!(s.empty);
+    }
+
+    #[test]
+    fn half_a_line_typed_ahead_fills_the_next_one() {
+        // (what is typed while a command runs, whether the next line is empty)
+        for (typed, empty) in [
+            (&["x"][..], false),
+            (&["x", "\r"], true),
+            (&["x\r"], true),
+            (&["x\ry"], false),
+            (&["x\x03"], true),
+            (&["x", "\x15"], true),
+            (&["x", "\x1a"], true),
+            (&["x", "\x04"], false),
+            (&["\x04"], true),
+            // Not told from text that is still there.
+            (&["x", "\x7f"], false),
+        ] {
+            let mut s = ShellState { hooked: true, marked: true, ..Default::default() };
+            for t in typed {
+                s.typed(t.as_bytes(), false, 0);
+            }
+            s.prompt(true);
+            assert_eq!(s.empty, empty, "{typed:?}");
+            // A whole line typed ahead is run first: the half one is in the line after it.
+            s.prompt(true);
+            assert_eq!(s.empty, empty, "{typed:?}");
+            s.typed(b"\r", false, 99);
+            s.prompt(true);
+            assert!(s.empty, "{typed:?}");
+        }
     }
 
     #[test]
@@ -535,7 +584,7 @@ mod tests {
         s.pre_typed();
         s.prompt(true);
         assert!(!s.empty);
-        s.typed(b"x", true);
+        s.typed(b"x", true, 99);
         s.prompt(true);
         assert!(s.empty);
         // After it: the next mark is the next line's.

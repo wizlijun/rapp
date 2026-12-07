@@ -510,21 +510,22 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_socket_listens_from_the_moment_it_is_there() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
         ensure_dirs(d.path()).unwrap();
         let path = socket_path(d.path(), 5).unwrap();
-        let done = std::sync::Arc::new(AtomicBool::new(false));
-        let stop = done.clone();
+        let shared = std::sync::Arc::new((AtomicBool::new(false), AtomicU32::new(0)));
+        let theirs = shared.clone();
         let caller = std::thread::spawn(move || {
             use std::os::unix::fs::MetadataExt;
             let file = || std::fs::symlink_metadata(&path).map(|m| m.ino()).ok();
-            let (mut met, mut refused) = (0, 0);
+            let (stop, met) = &*theirs;
+            let mut refused = 0;
             while !stop.load(Ordering::Relaxed) {
                 match std::os::unix::net::UnixStream::connect(&path) {
                     // Once each: nobody accepts here, and on macOS a full backlog refuses as well.
                     Ok(_) => {
-                        met += 1;
+                        met.fetch_add(1, Ordering::Relaxed);
                         let this = file();
                         while this.is_some() && file() == this && !stop.load(Ordering::Relaxed) {}
                     }
@@ -532,21 +533,26 @@ mod tests {
                     Err(_) => {}
                 }
             }
-            (met, refused)
+            refused
         });
+        let (done, met) = &*shared;
         // All go on listening after their file is gone: a refusal is only ever from before one began.
         let mut all = Vec::new();
-        for _ in 0..100 {
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        for n in 0..100 {
             let (l, p) = listen(d.path(), 5).await.unwrap();
-            // Time for the caller to come by.
+            // Time for the caller to come by; the first stays until it did.
             std::thread::sleep(Duration::from_micros(200));
+            while n == 0 && met.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             std::fs::remove_file(p).unwrap();
             all.push(l);
         }
         done.store(true, Ordering::Relaxed);
-        let (met, refused) = caller.join().unwrap();
-        assert!(met > 0, "never met");
-        assert_eq!(refused, 0, "met {met} times");
+        let refused = caller.join().unwrap();
+        assert!(met.load(Ordering::Relaxed) > 0, "never met");
+        assert_eq!(refused, 0);
     }
 
     #[cfg(unix)]

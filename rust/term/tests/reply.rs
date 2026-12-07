@@ -653,3 +653,165 @@ async fn ctrl_o_in_a_program_leaves_the_next_prompt_empty() {
         }
     }
 }
+
+// ---- Typed before the prompt was there ----
+
+/// Waits until `prog` is in front.
+async fn wait_fg(t: &std::path::Path, prog: &str) {
+    let end = Instant::now() + WAIT;
+    while wait_status(t, "t").await.fg.as_deref() != Some(prog) {
+        assert!(Instant::now() < end, "{prog} never came to the front");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// zsh and bash windows with `rc` after a plain prompt, those that are here.
+fn both_shells(rc: &str) -> Vec<(tempfile::TempDir, Window)> {
+    let shells = ["/bin/zsh", "/bin/bash"].into_iter().filter(|s| std::path::Path::new(s).is_file());
+    let window = |s| {
+        let d = short_dir();
+        local::ensure_dirs(&d.path().join("t")).unwrap();
+        let w = window_of(s, d.path(), &["--name", "t"], &format!("PS1='$ '\nHISTFILE=\n{rc}\n"));
+        (d, w)
+    };
+    shells.map(window).collect()
+}
+
+/// Half a line typed while a command runs is in the next line; that line run, the one after it is empty again.
+#[tokio::test]
+async fn half_a_line_typed_ahead_is_not_an_empty_prompt() {
+    // (typed at the prompt, typed once sleep runs, what is then left in the line)
+    for (line, ahead, left) in [
+        ("sleep 2\r", &["echo "][..], "$ echo "),
+        ("sleep 2\r", &["ec", "ho "], "$ echo "),
+        ("sleep 2\r", &["echo A-$((1+1))\recho "], "$ echo "),
+        // In one write: the shell still reads key by key when it comes.
+        ("sleep 2\recho ", &[], "$ echo "),
+    ] {
+        for (d, mut w) in both_shells("") {
+            let t = d.path().join("t");
+            wait_prompt(&t, true).await;
+            w.type_in(line.as_bytes());
+            wait_fg(&t, "sleep").await;
+            for a in ahead {
+                w.type_in(a.as_bytes());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let end = Instant::now() + WAIT;
+            while wait_status(&t, "t").await.fg.as_deref() == Some("sleep") || !plain(&w).ends_with(left) {
+                assert!(Instant::now() < end, "{line:?} {ahead:?}: {:?}", w.output());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_filled(&t, &w).await;
+            w.type_in(b"B-$((1+2))\r");
+            w.wait_output("B-3");
+            wait_prompt(&t, true).await;
+            assert!(!w.output().contains("HOST"), "{:?}", w.output());
+        }
+    }
+}
+
+/// What the window shows, without escape sequences and what a backspace went back over.
+fn plain(w: &Window) -> String {
+    let out = without_titles(&w.output());
+    let mut shown = String::new();
+    let mut rest = out.as_str();
+    while let Some((before, seq)) = rest.split_once('\x1b') {
+        shown += before;
+        let end = match seq.as_bytes().first() {
+            Some(b']') => seq.find('\x07'),
+            _ => seq.char_indices().skip(1).find(|(_, c)| c.is_ascii_alphabetic()).map(|(i, _)| i),
+        };
+        rest = end.map_or("", |i| &seq[i + 1..]);
+    }
+    let mut out = String::new();
+    for c in (shown + rest).chars() {
+        if c == '\x08' {
+            out.pop();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Before the shell's first prompt too.
+#[tokio::test]
+async fn typed_while_the_shell_starts_is_not_an_empty_prompt() {
+    for (d, mut w) in both_shells("echo UP-$((1+1)); sleep 1") {
+        let t = d.path().join("t");
+        w.wait_output("UP-2");
+        w.type_in(b"echo ");
+        let end = Instant::now() + WAIT;
+        while !plain(&w).ends_with("$ echo ") {
+            assert!(Instant::now() < end, "{:?}", w.output());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_filled(&t, &w).await;
+        w.type_in(b"B-$((1+2))\r");
+        w.wait_output("B-3");
+        wait_prompt(&t, true).await;
+    }
+}
+
+/// Whole lines, a dropped one, and the keys that stop a command leave nothing behind.
+#[tokio::test]
+async fn nothing_left_typed_ahead_is_an_empty_prompt() {
+    for (keys, shows) in [
+        (&["echo A-$((1+1))\r"][..], "A-2"),
+        (&["echo A-", "$((1+1))", "\r"], "A-2"),
+        (&["half", "\x15"], ""),
+        (&["half\x03"], ""),
+        (&["half", "\x03"], ""),
+        (&["\x1a"], ""),
+        (&["\x1c"], ""),
+    ] {
+        for (d, mut w) in both_shells("") {
+            let t = d.path().join("t");
+            wait_prompt(&t, true).await;
+            w.type_in(b"sleep 2\r");
+            wait_fg(&t, "sleep").await;
+            for k in keys {
+                w.type_in(k.as_bytes());
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            w.wait_output(shows);
+            eprintln!("{keys:?}");
+            wait_prompt(&t, true).await;
+        }
+    }
+}
+
+/// The Host can always be started again after it ran as Claude Code does, whatever was typed: while it was starting,
+/// into it, sent or not; and whatever the window answered it once it was gone.
+#[tokio::test]
+async fn a_program_that_reads_keys_leaves_an_empty_prompt() {
+    // Like Claude Code: the terminal as it was for a moment, then key by key until a `q`.
+    let prog = "echo W-$((1+1)); sleep 1; s=$(stty -g); stty raw -echo; echo UP-$((1+2)); \
+                while [ \"$(dd bs=1 count=1 2>/dev/null)\" != q ]; do :; done; stty \"$s\"; echo OUT-$((1+3)); sleep 1";
+    for end in ["q", "\x03q", "\x1b[200~two\rlines\x1b[201~q"] {
+        // The prompt takes a while to draw, after the hook's mark: its first key comes before the line editor.
+        for (d, mut w) in both_shells("setopt prompt_subst 2>/dev/null; PS1='$(sleep 0.5)$ '") {
+            let t = d.path().join("t");
+            std::fs::write(d.path().join("home/p.sh"), prog).unwrap();
+            wait_prompt(&t, true).await;
+            w.type_in(b"/");
+            wait_prompt(&t, false).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            w.type_in(b"bin/sh p.sh\r");
+            w.wait_output("W-2");
+            w.type_in(b"hel");
+            w.wait_output("UP-3");
+            w.type_in(b"lo\r");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            w.type_in(b"not sent");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            w.type_in(end.as_bytes());
+            w.wait_output("OUT-4");
+            w.type_in(b"\x1b[I");
+            w.type_in(b"\x1b[?62;22c");
+            eprintln!("{end:?}");
+            wait_prompt(&t, true).await;
+        }
+    }
+}

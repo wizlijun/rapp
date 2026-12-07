@@ -306,6 +306,21 @@ fn zsh_keeps_user_precmd_and_status() {
     assert!(runs(&ev).contains(&"false".to_string()), "{ev:?}");
 }
 
+/// Nothing in our hook fails as the user's own traps see it.
+#[test]
+fn zsh_hook_sets_off_no_error_trap() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    for rc in ["TRAPZERR() { echo ZE-$((1+1)) }", "trap 'echo ZE-$((1+1))' ZERR"] {
+        let (h, root) = (home(&[(".zshrc", &format!("PS1='$ '\n{rc}\n"))]), tempfile::tempdir().unwrap());
+        let mut sh = Sh::start(&[&zsh, "-l"], root.path(), h.path(), None, None);
+        sh.run("cd /");
+        sh.run("echo one");
+        assert!(!sh.visible().contains("ZE-2"), "{rc}: {:?}", sh.output());
+        sh.run("false");
+        sh.wait_output("ZE-2");
+    }
+}
+
 fn bash_shells() -> Vec<String> {
     ["/bin/bash", "/opt/homebrew/bin/bash", "/usr/local/bin/bash"].into_iter().filter_map(shell_path).collect()
 }

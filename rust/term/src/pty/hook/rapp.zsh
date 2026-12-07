@@ -14,7 +14,8 @@ _rapp_b64() { printf %s "$1" | base64 | tr -d '\n' }
 _rapp_new_line() {
   if builtin zle; then return 1; fi
   local REPLY
-  IFS= builtin read -rzd ''
+  # It never finds its delimiter, and says so.
+  IFS= builtin read -rzd '' || :
   builtin print -rz -- "$REPLY"
   [[ -z "$REPLY" ]]
 }
