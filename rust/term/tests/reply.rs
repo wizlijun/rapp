@@ -197,3 +197,121 @@ async fn a_second_blocked_question_takes_a_reply_after_the_first_was_answered() 
     reply(d.path(), pid, json!({"seq": seq2, "keys":["z","Enter"]})).await.unwrap();
     w.wait_output("got2[z]");
 }
+
+// ---- `when: "prompt"`: only at an empty prompt of a hooked shell ----
+
+/// `run` named `t` in `dir/t` with zsh (bash where there is none) and a home of its own; more arguments for `run` in `args`.
+fn shell_window(dir: &std::path::Path, args: &[&str]) -> Window {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    for f in [".zshrc", ".bash_profile"] {
+        std::fs::write(home.join(f), "PS1='$ '\n").unwrap();
+    }
+    let env = [
+        ("HOME", home.display().to_string()),
+        ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()),
+        ("TERM", "xterm-256color".into()),
+    ];
+    let shell = ["/bin/zsh", "/usr/bin/zsh", "/bin/bash"].into_iter().find(|p| std::path::Path::new(p).is_file()).unwrap();
+    let args = [args, &["--", shell, "-l"]].concat();
+    Window::start_env(&dir.join("t"), &args, &env, &["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN"])
+}
+
+/// Waits until the run `t` says `prompt` is `want`.
+async fn wait_prompt(dir: &std::path::Path, want: bool) {
+    let end = Instant::now() + WAIT;
+    while wait_status(dir, "t").await.prompt != Some(want) {
+        assert!(Instant::now() < end, "prompt never {want}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn not_empty() -> Result<(), Probe> {
+    Err(Probe::Refused("not at an empty prompt".into()))
+}
+
+#[tokio::test]
+async fn prompt_is_true_only_at_an_empty_prompt() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    local::ensure_dirs(&t).unwrap();
+    let mut w = shell_window(d.path(), &["--name", "t"]);
+    wait_prompt(&t, true).await;
+    w.type_in(b"e");
+    wait_prompt(&t, false).await;
+    w.type_in(b"cho D$((1+1))\r");
+    w.wait_output("D2");
+    wait_prompt(&t, true).await;
+    // While a program runs, and whatever it is sent.
+    w.type_in(b"/bin/cat\r");
+    let end = Instant::now() + WAIT;
+    while wait_status(&t, "t").await.fg.as_deref() != Some("cat") {
+        assert!(Instant::now() < end, "cat never came to the front");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(wait_status(&t, "t").await.prompt, Some(false));
+    assert_eq!(reply(&t, w.pid(), json!({"text":"x","when":"prompt"})).await, not_empty());
+    w.type_in(b"\x04");
+    wait_prompt(&t, true).await;
+}
+
+#[tokio::test]
+async fn a_prompt_reply_runs_at_an_empty_prompt_and_never_behind_half_a_line() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    local::ensure_dirs(&t).unwrap();
+    let mut w = shell_window(d.path(), &["--name", "t"]);
+    wait_prompt(&t, true).await;
+    let run = json!({"text":"echo R$((2+3))","enter":true,"when":"prompt"});
+    w.type_in(b"echo H");
+    wait_prompt(&t, false).await;
+    assert_eq!(reply(&t, w.pid(), run.clone()).await, not_empty());
+    w.type_in(b"$((3+4))\r");
+    w.wait_output("H7");
+    wait_prompt(&t, true).await;
+    assert!(!w.output().contains("R$") && !w.output().contains("R5"), "{:?}", w.output());
+    reply(&t, w.pid(), run).await.unwrap();
+    w.wait_output("R5");
+}
+
+#[tokio::test]
+async fn a_shell_without_the_hook_is_never_at_an_empty_prompt() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    local::ensure_dirs(&t).unwrap();
+    std::fs::write(d.path().join("term.json"), r#"{"shellHook":false}"#).unwrap();
+    let mut w = shell_window(d.path(), &["--name", "t"]);
+    w.type_in(b"echo D$((1+1))\r");
+    w.wait_output("D2");
+    assert_eq!(wait_status(&t, "t").await.prompt, Some(false));
+    assert_eq!(reply(&t, w.pid(), json!({"text":"x","when":"prompt"})).await, not_empty());
+}
+
+#[tokio::test]
+async fn a_restored_command_is_not_an_empty_prompt() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    local::ensure_dirs(&t).unwrap();
+    let key = "00000000000000b1";
+    let snap = rapp_term::pty::saved::Snapshot {
+        v: 1,
+        key: key.into(),
+        name: "t".into(),
+        cmd: Some("echo pre-typed".into()),
+        started: 1,
+        saved: 1,
+        ..Default::default()
+    };
+    rapp_term::pty::saved::write(&t, &snap).unwrap();
+    let mut w = shell_window(d.path(), &["--restore", key]);
+    let end = Instant::now() + WAIT;
+    while !w.output().contains("pre-typed") {
+        assert_ne!(wait_status(&t, "t").await.prompt, Some(true), "before it was typed");
+        assert!(Instant::now() < end, "never pre-typed: {:?}", w.output());
+    }
+    assert_eq!(wait_status(&t, "t").await.prompt, Some(false));
+    assert_eq!(reply(&t, w.pid(), json!({"text":"x","when":"prompt"})).await, not_empty());
+    // Run by the user: the next line is empty.
+    w.type_in(b"\r");
+    wait_prompt(&t, true).await;
+}

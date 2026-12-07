@@ -2,16 +2,25 @@
 //!
 //! The bytes go straight into `shared.input`, like the local keyboard: no `view`, no `fit`, no viewer count, so the
 //! host window keeps its size and whoever it follows. With a `seq` the reply is for one status snapshot: it is
-//! refused when the snapshot moved on, or when somebody typed into the session since that state began.
+//! refused when the snapshot moved on, or when somebody typed into the session since that state began. With
+//! `when: "prompt"` it is a command for the shell: refused unless the shell is at an empty prompt.
 
 use super::Shared;
 use crate::keys;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 /// The most text one reply carries, in UTF-8 bytes: the request head is one line of at most 4096.
 pub const MAX_TEXT: usize = 3000;
+
+/// What must hold, at the moment the bytes go, for a reply to be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// The terminal's own shell is in front, at a prompt with nothing typed.
+    Prompt,
+}
 
 /// What a reply asks for. Text goes first (bracketed when the program asked for it), then `enter`, then `keys`.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]
@@ -25,6 +34,8 @@ pub struct Reply {
     pub enter: bool,
     #[serde(default)]
     pub keys: Vec<String>,
+    #[serde(default)]
+    pub when: Option<When>,
 }
 
 /// Checks and sends `r`. The error is the answer line for the client.
@@ -57,6 +68,11 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     }
     // Held while the bytes are queued, so the output pump cannot move the snapshot between the check and the send.
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    // So is the command line, which all other input is queued under: none can come between the checks and the send.
+    let mut line = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
+    if r.when == Some(When::Prompt) && !shared.at_empty_prompt(&line) {
+        return Err(json!({ "error": "not at an empty prompt" }));
+    }
     if let Some(want) = r.seq {
         let Some(p) = ps.as_ref() else {
             return Err(json!({ "error": "changed", "seq": null }));
@@ -72,9 +88,11 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     // Noted before the bytes go, still under the lock: a program that asks again at once cannot set its new
     // question's time before this reply's.
     shared.note_input();
+    line.typed(&b);
     if shared.input.send(b).is_err() {
         return Err(json!({ "error": "ended" }));
     }
+    drop(line);
     drop(ps);
     Ok(())
 }
@@ -82,6 +100,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pty::fg::Fg;
     use crate::pty::grid::Emu;
     use crate::pty::ps::Ps;
     use crate::pty::Meta;
@@ -230,6 +249,82 @@ mod tests {
         let again = blocked(2, 100);
         sh.set_ps(Some(again));
         assert_eq!(apply(&sh, &Reply { seq: Some(2), keys: vec!["y".into()], ..Default::default() }).unwrap_err()["error"], "typed");
+    }
+
+    /// The terminal's own shell in front, its hook in place, at a new prompt.
+    fn at_prompt(sh: &Shared) {
+        *sh.fg.lock().unwrap() = Fg { prog: Some("zsh".into()), shell: true, probed: true, ..Default::default() };
+        let mut line = sh.shell.lock().unwrap();
+        line.hooked = true;
+        line.prompt();
+    }
+
+    fn empty(sh: &Shared) -> bool {
+        sh.at_empty_prompt(&sh.shell.lock().unwrap())
+    }
+
+    fn start() -> Reply {
+        serde_json::from_value(json!({ "text": "claude", "enter": true, "when": "prompt" })).unwrap()
+    }
+
+    #[test]
+    fn a_prompt_reply_goes_only_to_an_empty_prompt() {
+        let (sh, mut rx) = shared();
+        let refused = Err(json!({ "error": "not at an empty prompt" }));
+        assert_eq!(apply(&sh, &start()), refused, "no prompt seen");
+        at_prompt(&sh);
+        assert!(empty(&sh));
+        assert_eq!(apply(&sh, &start()), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"claude\r");
+        // It is input itself: a second one waits for the next prompt.
+        assert!(!empty(&sh));
+        assert_eq!(apply(&sh, &start()), refused);
+        at_prompt(&sh);
+        // Any other reply fills the line.
+        assert_eq!(apply(&sh, &Reply { text: Some("ec".into()), ..Default::default() }), Ok(()));
+        assert_eq!(rx.try_recv().unwrap(), b"ec");
+        assert_eq!(apply(&sh, &start()), refused);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_prompt_reply_needs_the_terminals_own_shell_in_front() {
+        let (sh, mut rx) = shared();
+        for (prog, shell, probed) in [("ssh", false, true), ("ssh", true, true), ("zsh", true, false)] {
+            at_prompt(&sh);
+            *sh.fg.lock().unwrap() = Fg { prog: Some(prog.into()), shell, probed, ..Default::default() };
+            assert!(!empty(&sh), "{prog} {shell} {probed}");
+            assert_eq!(apply(&sh, &start()).unwrap_err()["error"], "not at an empty prompt");
+        }
+        // A command still to be pre-typed will fill the line.
+        at_prompt(&sh);
+        sh.shell.lock().unwrap().prefill = true;
+        assert!(!empty(&sh));
+        assert_eq!(apply(&sh, &start()).unwrap_err()["error"], "not at an empty prompt");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn no_input_gets_in_front_of_a_prompt_reply_that_was_taken() {
+        let (sh, mut rx) = shared();
+        for _ in 0..2000 {
+            at_prompt(&sh);
+            let gate = std::sync::Barrier::new(2);
+            let taken = std::thread::scope(|s| {
+                s.spawn(|| {
+                    gate.wait();
+                    let _line = sh.fill_line(b"x\r");
+                    sh.input.send(b"x\r".to_vec()).unwrap();
+                });
+                gate.wait();
+                apply(&sh, &start()).is_ok()
+            });
+            let got: Vec<Vec<u8>> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+            match taken {
+                true => assert_eq!(got, [b"claude\r".to_vec(), b"x\r".to_vec()]),
+                false => assert_eq!(got, [b"x\r".to_vec()]),
+            }
+        }
     }
 
     #[test]

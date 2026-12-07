@@ -21,7 +21,7 @@ pub mod view;
 pub mod wintitle;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
 
@@ -43,7 +43,7 @@ pub struct Shared {
     pub emu: Mutex<grid::Emu>,
     /// Bumped on new output or a size change.
     pub rev: watch::Sender<u64>,
-    /// Bytes for the pty.
+    /// Bytes for the pty. Whoever sends some holds [`Shared::fill_line`]'s guard (or `shell`) while it does.
     pub input: mpsc::UnboundedSender<Vec<u8>>,
     pub meta: Meta,
     pub viewers: AtomicU32,
@@ -95,6 +95,19 @@ impl Shared {
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
     }
 
+    /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
+    /// until they are, so that `reply` cannot find the line empty with these bytes already on their way.
+    pub fn fill_line(&self, bytes: &[u8]) -> MutexGuard<'_, shell::ShellState> {
+        let mut line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
+        line.typed(bytes);
+        line
+    }
+
+    /// Whether the terminal's own shell is in front, at a prompt with nothing typed; `line` is what `shell` holds.
+    pub fn at_empty_prompt(&self, line: &shell::ShellState) -> bool {
+        line.empty && !line.prefill && holder::own_shell(&self.fg.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// Replaces the program's status; when its `seq` moved, notes the millisecond the new question began.
     pub fn set_ps(&self, new: Option<ps::Ps>) {
         let mut ps = self.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -120,6 +133,8 @@ impl Shared {
     pub fn status(&self) -> local::Status {
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
+        #[cfg(unix)]
+        let prompt = self.at_empty_prompt(&self.shell.lock().unwrap_or_else(|e| e.into_inner()));
         local::Status {
             v: local::LOCAL_V,
             name: self.meta.name(),
@@ -140,6 +155,8 @@ impl Shared {
             term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
             reply: true,
+            #[cfg(unix)]
+            prompt: Some(prompt),
         }
     }
 }

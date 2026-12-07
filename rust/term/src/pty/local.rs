@@ -95,6 +95,26 @@ pub struct Status {
     /// Whether the run takes a `reply` with no view; a run without the field is an old one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
+    /// Whether the terminal's own shell is in front, at a prompt with nothing typed (only a hooked shell is known to
+    /// be). A run without the field is an old one: it would send a `reply` whatever its `when`. Read it with
+    /// [`Status::prompt`]: not on Windows yet.
+    #[cfg(unix)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<bool>,
+}
+
+impl Status {
+    /// Whether the shell is at an empty prompt; none when the run (an old one, or one on Windows) does not say.
+    pub fn prompt(&self) -> Option<bool> {
+        #[cfg(unix)]
+        {
+            self.prompt
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -314,6 +334,18 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_status_prompt_is_optional() {
+        let base = r#"{"v":2,"name":"a","command":"sh","cols":80,"rows":24,"activity":1,"viewers":0,"pid":7"#;
+        let old: Status = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(old.prompt(), None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("prompt"));
+        let new: Status = serde_json::from_str(&format!(r#"{base},"prompt":false}}"#)).unwrap();
+        assert_eq!(new.prompt(), Some(false));
+        assert!(serde_json::to_string(&new).unwrap().contains(r#""prompt":false"#));
+    }
+
+    #[cfg(unix)]
     fn mode(p: &Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -424,6 +456,8 @@ mod tests {
                     term_program: None,
                     input: 0,
                     reply: false,
+                    #[cfg(unix)]
+                    prompt: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();
             }

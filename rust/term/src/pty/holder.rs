@@ -245,6 +245,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let prefill_text = restoring.as_ref().and_then(|r| {
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
         st.pending = r.cmd.clone().or_else(|| r.prog.clone());
+        st.prefill = st.pending.is_some();
         st.cwd = r.cwd.clone();
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
@@ -589,12 +590,13 @@ fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: boo
     if let Some(text) = prefill_text {
         let sh = shared.clone();
         tokio::spawn(async move {
-            if !prefill_due(&sh.prompted, hooked).await {
-                return;
-            }
+            let due = prefill_due(&sh.prompted, hooked).await;
             // Typed, never run: no line end, nor any other control character.
             let text: String = text.chars().filter(|c| !c.is_control()).collect();
-            if !text.is_empty() {
+            let mut line = sh.shell.lock().unwrap_or_else(|e| e.into_inner());
+            line.prefill = false;
+            if due && !text.is_empty() {
+                line.typed(text.as_bytes());
                 let _ = sh.input.send(text.into_bytes());
             }
         });
@@ -625,6 +627,12 @@ fn probe_fg(shared: &Shared, pgrp: Option<i32>, child_pid: u32) {
     }
 }
 
+/// Whether the terminal's own shell is in front. By name too: after `exec vim`, or a command run without a shell,
+/// the holder's own process is the program.
+pub(super) fn own_shell(fg: &super::fg::Fg) -> bool {
+    fg.probed && fg.shell && fg.prog.as_deref().is_some_and(|p| SHELLS.contains(&p.to_ascii_lowercase().as_str()))
+}
+
 /// Probes in a row that must see the shell in front of a full-screen program's leftovers before they are cleared:
 /// one could be the moment the program exits, its own clean-up still on the way.
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -636,12 +644,7 @@ const LEFTOVER_PROBES: u8 = 2;
 /// window, like `resize_window`. Not on Windows yet: it waits for that machine's gate.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes: &mut u8) {
-    let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    // By name too: after `exec vim`, or a command run without a shell, the holder's own process is the program.
-    let shell = fg.probed
-        && fg.shell
-        && fg.prog.as_deref().is_some_and(|p| SHELLS.contains(&p.to_ascii_lowercase().as_str()));
-    if !shell {
+    if !own_shell(&shared.fg.lock().unwrap_or_else(|e| e.into_inner())) {
         *probes = 0;
         return;
     }
@@ -875,8 +878,8 @@ fn refresh_title<W: Write>(window: &Mutex<Window<W>>, shared: &Shared) {
 
 /// The program's output: to the window first, with any resize a viewer asked for once it is between sequences, then
 /// to the emulator through `feed`. Says so on `drained` when the pty is done. `fresh_fg` probes the foreground
-/// program into `shared.fg` now: a title is credited to the program in front when it arrives, not to the one the
-/// last once-a-second probe saw.
+/// program into `shared.fg` now: a title is credited to the program in front when it arrives, and a prompt to the
+/// shell that drew it, not to the one the last once-a-second probe saw.
 fn pump_output<W: Write>(
     mut pty: impl Read,
     window: &Mutex<Window<W>>,
@@ -904,7 +907,9 @@ fn pump_output<W: Write>(
             match track(&mut tracker, |t| t.feed(&b[..n], at)) {
                 Some(fed) => {
                     if fed.probes > 0 {
-                        let _ = shared.input.send(PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES)));
+                        let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
+                        let _line = shared.fill_line(&answer);
+                        let _ = shared.input.send(answer);
                     }
                     if fed.changed {
                         shared.set_ps(tracker.as_ref().and_then(|t| t.ps().cloned()));
@@ -962,12 +967,15 @@ fn pump_output<W: Write>(
                         }
                     }
                     super::ps::Event::Prompt => {
-                        shared.prompted.notify_one();
+                        // A shell on another machine marks its prompts too, through the `ssh` in front here.
+                        fresh_fg(shared);
                         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
                         let was = st.running.clone();
                         st.prompt();
                         let changed = st.running != was;
                         drop(st);
+                        // Only now: the pre-typed command is to fill this prompt's line, not to be emptied by it.
+                        shared.prompted.notify_one();
                         if changed {
                             shared.touch();
                         }
@@ -1038,6 +1046,7 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
+                let _line = shared.fill_line(&b[..n]);
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }
@@ -1573,6 +1582,52 @@ mod tests {
         let (tx, _d) = oneshot::channel();
         pump_output(Chunks(VecDeque::from([&b"\x1b]133;A\x07"[..]])), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
         assert_eq!(sh.shell.lock().unwrap().running, None);
+    }
+
+    #[test]
+    fn the_prompt_mark_empties_the_line_and_probes_who_is_in_front() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let window = Mutex::new(Window::new(Vec::new()));
+        let pump = |b: &'static [u8], front: fn(&Shared)| {
+            let (tx, _d) = oneshot::channel();
+            pump_output(Chunks(VecDeque::from([b])), &window, &sh, tx, Emu::feed, None, front);
+            let line = sh.shell.lock().unwrap();
+            sh.at_empty_prompt(&line)
+        };
+        let zsh = |sh: &Shared| *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        assert!(!pump(b"\x1b]133;A\x07", zsh), "no hook");
+        assert!(pump(b"\x1b]7502;state;cwd=L3RtcA==\x07\x1b]133;A\x07", zsh));
+        assert!(!pump(b"\x1b]7502;run;bHM=\x07", zsh));
+        // A prompt of a shell on another machine: the last once-a-second probe still saw this one's shell.
+        assert!(!pump(b"\x1b]133;A\x07", |sh| *sh.fg.lock().unwrap() = fg_of("ssh", "/h", false, 9)));
+        assert!(pump(b"\x1b]133;A\x07", zsh));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pre_typed_command_fills_the_line() {
+        let (sh, mut rx) = shared_with_input(30, 4);
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        *sh.shell.lock().unwrap() = super::super::shell::ShellState { hooked: true, prefill: true, ..Default::default() };
+        let sh = Arc::new(sh);
+        spawn_prefill(&sh, Some("claude -c".into()), true);
+        sh.shell.lock().unwrap().prompt();
+        assert!(!sh.at_empty_prompt(&sh.shell.lock().unwrap()), "it is about to be typed");
+        sh.prompted.notify_one();
+        assert_eq!(rx.recv().await.unwrap(), b"claude -c");
+        let line = sh.shell.lock().unwrap().clone();
+        assert!(!line.prefill && !line.empty);
+        assert_eq!(sh.status().input, 0, "nobody typed it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_never_pre_typed_leaves_the_line_to_the_next_prompt() {
+        let (sh, mut rx) = shared_with_input(30, 4);
+        *sh.shell.lock().unwrap() = super::super::shell::ShellState { hooked: true, prefill: true, ..Default::default() };
+        let sh = Arc::new(sh);
+        spawn_prefill(&sh, Some("claude -c".into()), true);
+        tokio::time::sleep(PREFILL_HOOKED_WAIT + Duration::from_secs(1)).await;
+        assert!(!sh.shell.lock().unwrap().prefill);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

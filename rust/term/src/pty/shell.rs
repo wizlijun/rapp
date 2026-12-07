@@ -221,6 +221,14 @@ pub struct ShellState {
     pub pending: Option<String>,
     /// The hook said it reports no runs; once said, it holds for the shell.
     pub norun: bool,
+    /// The shell is at a prompt and nothing has gone in since it was drawn. What was typed before the prompt came is
+    /// not seen. Never true without the hook.
+    pub empty: bool,
+    /// Something went into the empty line and nothing after it ended the line: a prompt marked now is that line
+    /// drawn again (a prompt can carry a mark of its own), not a new one.
+    pub half: bool,
+    /// A restored command is still to be pre-typed.
+    pub prefill: bool,
 }
 
 impl ShellState {
@@ -230,6 +238,8 @@ impl ShellState {
             Report::Run(c) => {
                 self.running = Some(c);
                 self.pending = None;
+                self.empty = false;
+                self.half = false;
             }
             Report::State { cwd, venv, conda, conda_name, norun } => {
                 self.norun |= norun;
@@ -245,7 +255,14 @@ impl ShellState {
     pub fn prompt(&mut self) {
         if self.hooked {
             self.running = None;
+            self.empty = !self.half;
         }
+    }
+
+    /// `bytes` go to the pty: the line is not empty any more. Enter and ^C end it.
+    pub fn typed(&mut self, bytes: &[u8]) {
+        self.half = (self.half || self.empty) && !bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03));
+        self.empty = false;
     }
 }
 
@@ -414,6 +431,48 @@ mod tests {
         let mut s = ShellState { pending: Some("claude -c".into()), ..Default::default() };
         s.apply(Report::Run("ls".into()));
         assert_eq!((s.pending, s.running.as_deref()), (None, Some("ls")));
+    }
+
+    #[test]
+    fn a_prompt_is_empty_until_something_goes_in() {
+        let mut s = ShellState::default();
+        s.prompt();
+        assert!(!s.empty, "no hook: never known to be empty");
+        s.apply(parse_report(b"state;cwd=L3Q=").unwrap());
+        assert!(!s.empty, "a report is no prompt");
+        s.prompt();
+        assert!(s.empty);
+        s.typed(b"l");
+        assert!(!s.empty);
+        s.typed(b"s\r");
+        s.prompt();
+        assert!(s.empty);
+        // A run whose typing was not seen.
+        s.apply(Report::Run("ls".into()));
+        assert!(!s.empty);
+        s.prompt();
+        assert!(s.empty);
+    }
+
+    #[test]
+    fn a_redrawn_prompt_does_not_empty_a_half_typed_line() {
+        let mut s = ShellState { hooked: true, ..Default::default() };
+        s.prompt();
+        // A prompt that carries a mark of its own is drawn again under the line being typed.
+        s.prompt();
+        assert!(s.empty);
+        s.typed(b"rm -r x");
+        s.prompt();
+        assert!(!s.empty);
+        // ^C drops the line; Enter runs it.
+        s.typed(b"\x03");
+        s.prompt();
+        assert!(s.empty);
+        // Keys for the program that ran since (`q` in a pager) are not part of a line.
+        s.typed(b"less f\r");
+        s.typed(b"q");
+        s.prompt();
+        assert!(s.empty);
     }
 
     #[test]
