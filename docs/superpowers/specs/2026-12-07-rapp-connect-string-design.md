@@ -1,6 +1,6 @@
 # rApp 连接串：一次粘贴就加好一台设备（设计）
 
-日期：2026-12-07。状态：做法已由用户选定，**本文待用户确认**。
+日期：2026-12-07。状态：**用户已确认**（2026-12-07，“可以，一直做到合并”）。
 相关：`2026-12-03-rapp-multi-account-design.md`、`2026-12-04-rapp-multi-account-background-input-design.md`（多账户）；`2026-11-30-rapp-device-password-design.md`（设备密码）；`2026-11-29-rapp-lan-first-launch-design.md`（没有中继也能用）。
 
 ## 1. 为什么
