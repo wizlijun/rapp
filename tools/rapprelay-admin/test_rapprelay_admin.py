@@ -94,8 +94,24 @@ class Vectors(unittest.TestCase):
 class Inputs(unittest.TestCase):
     def test_emails(self):
         self.assertEqual(cli.check_email("  Alice@Example.COM "), "alice@example.com")
+        self.assertEqual(cli.check_email(" Bob@Corp.com "), "bob@corp.com")
+        self.assertEqual(cli.check_email("a.b+tag@mail.example.co"), "a.b+tag@mail.example.co")
         for bad in ["", "a", "a@", "@b", "a@@b", "a@b@c", "a b@c", "a@b.c\r\nBcc: x@y", "ä@b.c", "a@b\tc", "a@b\x00"]:
             with self.assertRaises(cli.Fail, msg=repr(bad)):
+                cli.check_email(bad)
+        # Punctuation around or inside an address would open a second user for the same mailbox.
+        for bad in [
+            "bob@corp.com,",
+            "<bob@corp.com>",
+            "bob@corp.com;eve@x.com",
+            "bob(x)@corp.com",
+            "bob:1@corp.com",
+            "bob@corp",
+            "bob@-corp.com",
+            "bob@corp..com",
+            "bob@" + "a." * 125 + "com",
+        ]:
+            with self.subTest(bad), self.assertRaises(cli.Fail):
                 cli.check_email(bad)
 
     def test_ssh_and_container(self):
@@ -492,6 +508,20 @@ class Flow(unittest.TestCase):
         self.assertIn("没有这个用户", out)
         self.assertEqual(self.state("nobody@example.com"), {"ok": True, "state": "none"})
         self.assertEqual(self.google.sent, [])
+
+    def test_a_malformed_email_is_refused_before_the_relay_is_asked(self):
+        self.configure()
+        asked = os.path.join(self.home, "asked")
+        cfg = cli.load_config()
+        cfg["relay"]["command"] = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()", asked]
+        cli._write("config.json", cfg)
+        for args in [("add", "bob@corp.com,"), ("reset", "bob@corp.com,"), ("hash", "<bob@corp.com>")]:
+            with self.subTest(args):
+                code, out = self.run_cli(*args)
+                self.assertEqual(code, 1)
+                self.assertIn("邮箱格式不对", out)
+                self.assertNotIn("没有这个用户", out)
+                self.assertFalse(os.path.exists(asked), "the relay was asked")
 
     def test_a_mail_that_fails_rolls_the_new_user_back(self):
         self.configure()

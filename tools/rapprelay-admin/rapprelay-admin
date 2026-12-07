@@ -106,20 +106,17 @@ def activation_link(activate_url, endpoint, relay_fp, code):
 SSH_RE = re.compile(r"^[A-Za-z0-9._@:\[\]%-]+$")
 CONTAINER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 HOST_RE = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)$")
+EMAIL_RE = re.compile(
+    r"^[a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 
 def check_email(s):
-    """The normalized email, or Fail: ASCII, exactly one @, no whitespace or control characters
-    (it goes into a mail header)."""
+    """The normalized email, or Fail: a plain name@domain only. It goes into a mail header, and
+    every other spelling of one mailbox ("bob@corp.com,") would be another user."""
     e = normalize_email(s or "")
-    ok = (
-        0 < len(e) <= 254
-        and all(33 <= ord(c) < 127 for c in e)
-        and e.count("@") == 1
-        and all(e.split("@"))
-    )
-    if not ok:
-        raise Fail("邮箱格式不对：%r（只能是 ASCII，恰好一个 @，不能有空格）" % s)
+    if len(e) > 254 or not EMAIL_RE.fullmatch(e):
+        raise Fail("邮箱格式不对：只接受「名字@域名」这种写法，比如 bob@example.com。")
     return e
 
 
