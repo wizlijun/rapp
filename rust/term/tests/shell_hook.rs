@@ -44,7 +44,8 @@ struct Sh {
 #[derive(Debug, Clone, PartialEq)]
 enum Ev {
     R(Report),
-    Prompt,
+    /// Whether the hook marked it as a new, empty line.
+    Prompt(bool),
 }
 
 impl Sh {
@@ -103,7 +104,7 @@ impl Sh {
         let mut got = Vec::new();
         sc.feed(&self.out.lock().unwrap(), |e| match e {
             Event::Shell(r) => got.push(Ev::R(r)),
-            Event::Prompt { .. } => got.push(Ev::Prompt),
+            Event::Prompt { own } => got.push(Ev::Prompt(own)),
             _ => {}
         });
         got
@@ -142,12 +143,12 @@ impl Sh {
     }
 
     fn prompts(&self) -> usize {
-        self.events().iter().filter(|e| **e == Ev::Prompt).count()
+        self.events().iter().filter(|e| matches!(e, Ev::Prompt(_))).count()
     }
 
     /// Waits for the `n`th prompt.
     fn wait_prompt(&self, n: usize) {
-        self.wait(&format!("prompt {n}"), |ev| ev.iter().filter(|e| **e == Ev::Prompt).count() >= n);
+        self.wait(&format!("prompt {n}"), |ev| ev.iter().filter(|e| matches!(e, Ev::Prompt(_))).count() >= n);
     }
 
     /// Types `line` and a return at the next prompt, then waits for the prompt after it.
@@ -248,7 +249,7 @@ fn zsh_reports_run_then_prompt() {
     sh.run("sleep 0.2");
     let ev = sh.events();
     let at = ev.iter().position(|e| *e == Ev::R(Report::Run("sleep 0.2".into()))).unwrap_or_else(|| panic!("{ev:?}"));
-    assert!(ev[at..].contains(&Ev::Prompt), "{ev:?}");
+    assert!(ev[at..].contains(&Ev::Prompt(true)), "{ev:?}");
 }
 
 #[test]
@@ -301,7 +302,7 @@ fn zsh_keeps_user_precmd_and_status() {
     // Ours is still there beside theirs, on later prompts too.
     sh.run("cd /");
     let ev = sh.wait("state for /", |ev| states(ev).iter().any(|(c, _)| c.as_deref() == Some("/")));
-    assert!(ev.iter().filter(|e| **e == Ev::Prompt).count() >= 3, "{ev:?}");
+    assert!(ev.iter().filter(|e| matches!(e, Ev::Prompt(_))).count() >= 3, "{ev:?}");
     assert!(runs(&ev).contains(&"false".to_string()), "{ev:?}");
 }
 
@@ -320,8 +321,9 @@ fn bash_reports_whole_line() {
         sh.run("");
         let ev = sh.wait("state for /tmp", |ev| states(ev).iter().any(|(c, _)| is_tmp(c)));
         assert_eq!(runs(&ev), ["echo a | cat", "cd /tmp"], "{bash}: {ev:?}");
+        assert!(!ev.contains(&Ev::Prompt(false)), "{bash}: {ev:?}");
         let at = ev.iter().position(|e| *e == Ev::R(Report::Run("echo a | cat".into()))).unwrap();
-        assert!(ev[at..].contains(&Ev::Prompt), "{bash}: {ev:?}");
+        assert!(ev[at..].contains(&Ev::Prompt(true)), "{bash}: {ev:?}");
     }
 }
 
@@ -375,6 +377,8 @@ fn fish_never_reports_a_line_starting_with_a_space() {
     sh.run("echo ok");
     let ev = sh.events();
     assert_eq!(runs(&ev), ["echo ok"], "{ev:?}");
+    // fish's own prompt can carry a mark too: the hook's are there as well, one for each new line.
+    assert!(ev.iter().filter(|e| **e == Ev::Prompt(true)).count() >= 3, "{ev:?}");
 }
 
 #[test]
@@ -536,4 +540,76 @@ fn shell_hook_off_starts_the_shell_plain() {
     w.type_in(b"echo D$((1+1))\r");
     w.wait_output("D2");
     assert!(!w.output().contains("\x1b]7502;"), "{:?}", w.output());
+}
+
+/// Every way zsh has to start a new line with text in it: the hook does not mark such a line as an empty one.
+#[test]
+fn zsh_marks_no_line_it_fills_itself() {
+    let Some(zsh) = shell_path("zsh") else { return };
+    let rc = "PS1='$ '\nbindkey -e\nsetopt HIST_VERIFY\nput() { print -z 'echo Z' }\n\
+              bindkey '^X^O' accept-line-and-down-history '^X^N' accept-and-infer-next-history '^X^P' push-input '^X^E' push-line-or-edit\n";
+    // The keys, after "echo one" and "echo two" were run, and what is then in the new line.
+    for (what, keys, filled) in [
+        ("print -z", "put\r", "echo Z"),
+        ("push-line", "echo P\x1bqtrue\r", "echo P"),
+        ("accept-and-hold", "echo H\x1ba", "echo H"),
+        ("accept-line-and-down-history", "\x1b[A\x1b[A\x18\x0f", "echo two"),
+        ("accept-and-infer-next-history", "echo one\x18\x0e", "echo two"),
+        ("HIST_VERIFY", "!!\r", "echo two"),
+        ("push-line-or-edit", "echo 'a\rb'\x18\x05", "echo 'a"),
+        // An empty line first, what was pushed in the one after it.
+        ("push-input", "echo 'a\rb'\x18\x10", ""),
+    ] {
+        let (h, root) = (home(&[(".zshrc", rc)]), tempfile::tempdir().unwrap());
+        let mut sh = Sh::start(&[&zsh, "-l"], root.path(), h.path(), None, None);
+        sh.run("echo one");
+        sh.run("echo two");
+        assert_eq!(next_line(&mut sh, keys), (filled.is_empty(), filled.to_string()), "{what}: {:?}", sh.output());
+        if filled.is_empty() {
+            assert_eq!(next_line(&mut sh, "true\r"), (false, "echo 'a".to_string()), "{what}: {:?}", sh.output());
+        }
+    }
+}
+
+/// Types `keys` once zsh's line editor runs (until then they are the terminal driver's). Of the next prompt: whether
+/// the hook marked its line as an empty one, and what is in it (its first line).
+fn next_line(sh: &mut Sh, keys: &str) -> (bool, String) {
+    let wait = |sh: &Sh, n: usize| {
+        let end = Instant::now() + WAIT;
+        while sh.prompts() < n || !sh.output().ends_with("\x1b[?2004h") {
+            assert!(Instant::now() < end, "no prompt {n} after {keys:?}: {:?}", sh.output());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let n = sh.prompts();
+    wait(sh, n);
+    sh.writer.write_all(keys.as_bytes()).unwrap();
+    sh.writer.flush().unwrap();
+    wait(sh, n + 1);
+    let own = sh.events().into_iter().rfind(|e| matches!(e, Ev::Prompt(_))) == Some(Ev::Prompt(true));
+    let out = sh.output();
+    let (_, line) = out.rsplit_once("$ ").unwrap();
+    (own, line.split('\x1b').next().unwrap().to_string())
+}
+
+/// bash draws a line it expanded for checking (histverify) or could not expand (histreedit) again, with no new mark.
+#[test]
+fn bash_marks_no_line_it_puts_back() {
+    for bash in bash_shells() {
+        let (h, root) = (home(&[(".bash_profile", "PS1='$ '\nHISTFILE=\nshopt -s histverify histreedit\n")]), tempfile::tempdir().unwrap());
+        let mut sh = Sh::start(&[&bash, "-l"], root.path(), h.path(), None, None);
+        sh.run("echo one");
+        for (keys, filled) in [("!!\r", "$ echo one"), ("\x15!nosuch\r", "$ !nosuch")] {
+            let n = sh.prompts();
+            let end = Instant::now() + WAIT;
+            let seen = sh.output().len();
+            sh.writer.write_all(keys.as_bytes()).unwrap();
+            sh.writer.flush().unwrap();
+            while !sh.output()[seen..].contains(filled) {
+                assert!(Instant::now() < end, "{bash}: {:?}", sh.output());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(sh.prompts(), n, "{bash}: {:?}", sh.output());
+        }
+    }
 }

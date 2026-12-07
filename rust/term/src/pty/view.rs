@@ -215,7 +215,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             return Ok(true);
         }
         let sent = {
-            let _line = self.shared.fill_line();
+            let _line = self.shared.fill_line(&bytes);
             let sent = self.shared.input.send(bytes).is_ok();
             if sent {
                 self.shared.note_input();
@@ -320,7 +320,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                 // Not user input: no note_input, no fit hand-over. A shell would still take it as keys.
                 let bytes = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).wheel(x, y, lines);
                 let sent = bytes.is_empty() || {
-                    let _line = self.shared.fill_line();
+                    let _line = self.shared.fill_line(&bytes);
                     self.shared.input.send(bytes).is_ok()
                 };
                 if !sent {

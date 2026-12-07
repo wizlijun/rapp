@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// The version of the hook files; bump it whenever one of them changes, so installed copies are written again.
-pub const HOOK_V: u32 = 4;
+pub const HOOK_V: u32 = 5;
 #[cfg(unix)]
 const ZSHENV: &str = include_str!("hook/zshenv");
 #[cfg(unix)]
@@ -230,6 +230,19 @@ pub struct ShellState {
     pub prefill: bool,
     /// It was pre-typed before the hook's first mark (at some other mark): that mark's line is not empty.
     pub early: bool,
+    pub ctrl_o: CtrlO,
+}
+
+/// What Ctrl-O does to the lines: bash (and zsh) runs the line and puts the next one of the history in the new line.
+/// bash does so after the hook's mark, where no hook can see it.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+pub enum CtrlO {
+    #[default]
+    No,
+    /// Pressed, not for a program: the next line marked will be filled.
+    Pressed,
+    /// That line was marked. Lines are not empty until it is run or dropped (the key may have been held down).
+    Filled,
 }
 
 impl ShellState {
@@ -258,21 +271,31 @@ impl ShellState {
         if self.hooked {
             self.running = None;
             if own {
-                self.empty = !std::mem::take(&mut self.early);
+                if self.ctrl_o == CtrlO::Pressed {
+                    self.ctrl_o = CtrlO::Filled;
+                }
+                self.empty = !std::mem::take(&mut self.early) && self.ctrl_o == CtrlO::No;
                 self.marked = true;
             }
         }
     }
 
-    /// Something goes to the pty: the line is not empty any more, until the hook marks the next.
-    pub fn typed(&mut self) {
+    /// `bytes` go to the pty: the line is not empty any more, until the hook marks the next.
+    pub fn typed(&mut self, bytes: &[u8]) {
         self.empty = false;
+        for b in bytes {
+            match b {
+                0x0f if self.running.is_none() => self.ctrl_o = CtrlO::Pressed,
+                b'\r' | b'\n' | 0x03 if self.ctrl_o == CtrlO::Filled => self.ctrl_o = CtrlO::No,
+                _ => {}
+            }
+        }
     }
 
     /// The restored command goes to the pty.
     pub fn pre_typed(&mut self) {
         self.early = !self.marked;
-        self.typed();
+        self.empty = false;
     }
 }
 
@@ -452,7 +475,7 @@ mod tests {
         assert!(!s.empty, "a report is no prompt");
         s.prompt(true);
         assert!(s.empty);
-        s.typed();
+        s.typed(b"x");
         assert!(!s.empty);
         s.prompt(true);
         assert!(s.empty);
@@ -472,9 +495,47 @@ mod tests {
         // The prompt's own mark, right behind the hook's.
         s.prompt(false);
         assert!(s.empty);
-        s.typed();
+        s.typed(b"x");
         s.prompt(false);
         assert!(!s.empty);
+    }
+
+    #[test]
+    fn a_line_after_ctrl_o_is_not_empty_until_it_is_run() {
+        let at_prompt = || ShellState { hooked: true, marked: true, empty: true, ..Default::default() };
+        let run = |s: &mut ShellState| s.apply(Report::Run("ls".into()));
+        let mut s = at_prompt();
+        s.typed(b"\x1b[A\x0f");
+        run(&mut s);
+        s.prompt(true);
+        assert!(!s.empty);
+        s.typed(b"\r");
+        s.prompt(true);
+        assert!(s.empty);
+        // Held down: the second came while the first line ran.
+        s.typed(b"\x0f");
+        run(&mut s);
+        s.typed(b"\x0f");
+        s.prompt(true);
+        run(&mut s);
+        s.prompt(true);
+        assert!(!s.empty);
+        s.typed(b"\x03");
+        s.prompt(true);
+        assert!(s.empty);
+        // Enter for the program that Ctrl-O ran does not run the line waiting behind it.
+        s.typed(b"\x0f");
+        run(&mut s);
+        s.typed(b"y\r");
+        s.prompt(true);
+        assert!(!s.empty);
+        // In a program the key is the program's.
+        let mut s = at_prompt();
+        s.typed(b"claude\r");
+        run(&mut s);
+        s.typed(b"\x0f");
+        s.prompt(true);
+        assert!(s.empty);
     }
 
     #[test]
@@ -484,7 +545,7 @@ mod tests {
         s.pre_typed();
         s.prompt(true);
         assert!(!s.empty);
-        s.typed();
+        s.typed(b"x");
         s.prompt(true);
         assert!(s.empty);
         // After it: the next mark is the next line's.

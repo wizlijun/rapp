@@ -908,7 +908,7 @@ fn pump_output<W: Write>(
                 Some(fed) => {
                     if fed.probes > 0 {
                         let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
-                        let _line = shared.fill_line();
+                        let _line = shared.fill_line(&answer);
                         let _ = shared.input.send(answer);
                     }
                     if fed.changed {
@@ -1050,7 +1050,7 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
-                let _line = shared.fill_line();
+                let _line = shared.fill_line(&b[..n]);
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }

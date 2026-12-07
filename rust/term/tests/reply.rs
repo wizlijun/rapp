@@ -207,6 +207,12 @@ fn shell_window(dir: &std::path::Path, args: &[&str]) -> Window {
 
 /// [`shell_window`] with `rc` as the shell's startup file.
 fn shell_window_rc(dir: &std::path::Path, args: &[&str], rc: &str) -> Window {
+    let shell = ["/bin/zsh", "/usr/bin/zsh", "/bin/bash"].into_iter().find(|p| std::path::Path::new(p).is_file()).unwrap();
+    window_of(shell, dir, args, rc)
+}
+
+/// [`shell_window_rc`] with the shell `shell`.
+fn window_of(shell: &str, dir: &std::path::Path, args: &[&str], rc: &str) -> Window {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     for f in [".zshrc", ".bash_profile"] {
@@ -217,7 +223,6 @@ fn shell_window_rc(dir: &std::path::Path, args: &[&str], rc: &str) -> Window {
         ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()),
         ("TERM", "xterm-256color".into()),
     ];
-    let shell = ["/bin/zsh", "/usr/bin/zsh", "/bin/bash"].into_iter().find(|p| std::path::Path::new(p).is_file()).unwrap();
     let args = [args, &["--", shell, "-l"]].concat();
     Window::start_env(&dir.join("t"), &args, &env, &["ZDOTDIR", "RAPP_ZDOTDIR", "RAPP_BASH_LOGIN"])
 }
@@ -425,4 +430,125 @@ put() { print -rz -- $' print -r -- \'<a\\n  \n中文 b>\' ' }
     w.type_in(b"> $HOME/out\r");
     wait_prompt(&t, true).await;
     assert_eq!(std::fs::read_to_string(d.path().join("home/out")).unwrap(), "<a\\n  \n中文 b>\n");
+}
+
+/// Two lines held back with push-line, the second an empty one, come back one prompt each, in their places.
+#[tokio::test]
+async fn an_empty_line_zsh_holds_back_keeps_its_place() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    let Some(mut w) = zsh_window(d.path(), "PS1='$ '\nbindkey -e\n").await else { return };
+    w.type_in(b"echo PUSHED\x1bq\x1bqtrue");
+    wait_prompt(&t, false).await;
+    w.type_in(b"\r");
+    wait_prompt(&t, true).await;
+    let run = json!({"text":"echo R$((1+1))","enter":true,"when":"prompt"});
+    reply(&t, w.pid(), run).await.unwrap();
+    w.wait_output("R2");
+    assert!(!w.output().contains("PUSHEDecho"), "{:?}", w.output());
+    wait_after(&w, "R2", "echo PUSHED");
+    assert_filled(&t, &w).await;
+    w.type_in(b"$((1+2))\r");
+    w.wait_output("PUSHED3");
+    wait_prompt(&t, true).await;
+}
+
+/// Several lines waiting, an empty one among them: each comes in its turn, as it was.
+#[tokio::test]
+async fn lines_waiting_in_zsh_come_one_by_one_as_they_were() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    let rc = r#"PS1='$ '
+put() {
+  print -rz -- $'print -r -- \'3\\\\n\\\n\n x\' >> $HOME/out'
+  print -rz -- ''
+  print -rz -- $' print -r -- \'1\\t \' >> $HOME/out '
+}
+"#;
+    let Some(mut w) = zsh_window(d.path(), rc).await else { return };
+    let out = || std::fs::read_to_string(d.path().join("home/out")).unwrap_or_default();
+    w.type_in(b"put\r");
+    wait_after(&w, "7502;run;cHV0", "/out");
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    wait_prompt(&t, true).await;
+    assert_eq!(out(), "1\\t \n");
+    w.type_in(b"echo E$((1+1))\r");
+    w.wait_output("E2");
+    wait_after(&w, "E2", "/out");
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    wait_prompt(&t, true).await;
+    assert_eq!(out(), "1\\t \n3\\\\n\\\n\n x\n");
+}
+
+/// Waits until the window shows `text` after the first `mark`.
+fn wait_after(w: &Window, mark: &str, text: &str) {
+    let end = Instant::now() + WAIT;
+    while !w.output().split_once(mark).is_some_and(|(_, after)| after.contains(text)) {
+        assert!(Instant::now() < end, "never {text:?} after {mark:?}: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `s` without the window titles the holder sets, which can come at any time.
+fn without_titles(s: &str) -> String {
+    let mut parts = s.split("\x1b]0;");
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |out, p| out + p.split_once('\x07').map_or("", |(_, rest)| rest))
+}
+
+/// bash's Ctrl-O runs the line and puts the next one of the history in the new line, after the hook marked it.
+#[tokio::test]
+async fn the_line_after_ctrl_o_in_bash_is_not_an_empty_prompt() {
+    if !std::path::Path::new("/bin/bash").is_file() {
+        eprintln!("note: no bash here; this test is skipped");
+        return;
+    }
+    let d = short_dir();
+    let t = d.path().join("t");
+    local::ensure_dirs(&t).unwrap();
+    // On macOS the terminal driver would take the key.
+    let mut w = window_of("/bin/bash", d.path(), &["--name", "t"], "PS1='$ '\nHISTFILE=\nstty discard undef\n");
+    // A line typed at an empty prompt, once readline has drawn it.
+    async fn line(t: &std::path::Path, w: &mut Window, keys: &[u8]) {
+        wait_prompt(t, true).await;
+        let end = Instant::now() + WAIT;
+        while !without_titles(&w.output()).ends_with("$ ") {
+            assert!(Instant::now() < end, "{:?}", w.output());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Seen by the holder before the rest goes, so that the next wait is not for this same prompt.
+        w.type_in(&keys[..1]);
+        wait_prompt(t, false).await;
+        w.type_in(&keys[1..]);
+    }
+    for l in ["echo A$((1+1))\r", "echo B$((1+2))\r", "echo C$((1+3))\r"] {
+        line(&t, &mut w, l.as_bytes()).await;
+    }
+    w.wait_output("C4");
+    // Once, then twice at a time.
+    line(&t, &mut w, b"\x1b[A\x1b[A\x1b[A\x0f").await;
+    wait_after(&w, "C4", "A2");
+    wait_after(&w, "C4", "$ echo B$((1+2))");
+    assert_filled(&t, &w).await;
+    w.type_in(b" D$((1+4))\r");
+    w.wait_output("B3 D5");
+    line(&t, &mut w, b"echo E$((1+5))\r").await;
+    w.wait_output("E6");
+    line(&t, &mut w, b"\x1b[A\x1b[A\x1b[A\x0f\x0f").await;
+    wait_after(&w, "E6", "B3 D5");
+    wait_after(&w, "E6", "$ echo E$((1+5))");
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    // The same key in a program is the program's.
+    line(&t, &mut w, b"/bin/cat\r").await;
+    let end = Instant::now() + WAIT;
+    while wait_status(&t, "t").await.fg.as_deref() != Some("cat") {
+        assert!(Instant::now() < end, "cat never came to the front");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    w.type_in(b"\x0f\r\x04");
+    wait_prompt(&t, true).await;
+    assert!(!w.output().contains("HOST"), "{:?}", w.output());
 }

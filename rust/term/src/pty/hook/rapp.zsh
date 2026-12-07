@@ -9,14 +9,14 @@ _rapp_b64() { printf %s "$1" | base64 | tr -d '\n' }
 
 # Whether the line about to be edited is a new one with nothing in it. Not inside a widget: some run the precmd hooks
 # to draw the prompt again. Nor when zsh has text waiting for it (print -z, push-line, HIST_VERIFY): read -z takes it
-# out, print -z puts it back.
+# out, print -z puts it back. Put back even when empty: that can be a line held back (push-line), with more behind it;
+# with nothing waiting it only starts the new line empty, as it would be.
 _rapp_new_line() {
   if builtin zle; then return 1; fi
   local REPLY
   IFS= builtin read -rzd ''
-  if [[ -z "$REPLY" ]]; then return 0; fi
   builtin print -rz -- "$REPLY"
-  return 1
+  [[ -z "$REPLY" ]]
 }
 
 _rapp_prompt() {
