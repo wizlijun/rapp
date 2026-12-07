@@ -84,7 +84,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
         Err(_) => (path.to_string(), 0, r["error"].as_str().unwrap_or("failed"), TAKE_WAIT),
         Ok(f) => {
             let mut bytes = 0;
-            let result = if told { send(&mut s, f.file, (offset, f.size), &state.activity, &mut bytes).await } else { BROKEN };
+            let result = if told { send(&mut s, f.file, (offset, f.size, f.mtime), &state.activity, &mut bytes).await } else { BROKEN };
             (f.path.to_string_lossy().into_owned(), bytes, result, TAKE_FILE_WAIT)
         }
     };
@@ -93,7 +93,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
         let line = json!({"ts": ts, "op": "get", "dir": "out", "peer": peer.id, "term": term, "path": path, "bytes": bytes, "how": how, "ui": ui, "result": result});
         super::log::noted(state, data, device, line).await;
     }
-    // A stream given up here must not end like one whose file got shorter: it is left open until the other side gives
+    // A stream given up here must not end like one whose file changed: it is left open until the other side gives
     // it up too, which it does after the same time.
     if result != BROKEN {
         let _ = timeout(IDLE, s.shutdown()).await;
@@ -101,10 +101,11 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     taken(&mut s, wait).await;
 }
 
-/// Sends the bytes of `file` from `offset` to `size`, never more, however long it is by now; `sent` counts them. `ok`,
-/// `changed` (the file ended before `size`) or `BROKEN` (so does one that cannot be read on). No update restarts the
-/// service while bytes move (`activity`).
-pub(super) async fn send(s: &mut (impl AsyncWrite + Unpin), file: File, (offset, size): (u64, u64), activity: &Activity, sent: &mut u64) -> &'static str {
+/// Sends the bytes of `file` from `offset` to `size`; `sent` counts them. `ok`, `changed` (it no longer has the `size` and
+/// `mtime` the other side was told) or `BROKEN` (so does one that cannot be read on). What was read before a file is
+/// written over does not go with what is read after, so the last bytes are only sent once all of them are known to be of
+/// one version: without those the other side has no whole file. No update restarts the service while bytes move (`activity`).
+pub(super) async fn send(s: &mut (impl AsyncWrite + Unpin), file: File, (offset, size, mtime): (u64, u64, u64), activity: &Activity, sent: &mut u64) -> &'static str {
     let (mut file, mut buf) = (tokio::fs::File::from_std(file), vec![0; CHUNK]);
     let mut left = size.saturating_sub(offset);
     if left > 0 && file.seek(std::io::SeekFrom::Start(offset)).await.is_err() {
@@ -117,6 +118,13 @@ pub(super) async fn send(s: &mut (impl AsyncWrite + Unpin), file: File, (offset,
             Ok(Ok(_)) => return "changed",
             _ => return BROKEN,
         };
+        if out.len() as u64 == left {
+            match file.metadata().await {
+                Ok(m) if (m.len(), store::mtime_ms(&m)) == (size, mtime) => {}
+                Ok(_) => return "changed",
+                Err(_) => return BROKEN,
+            }
+        }
         while !out.is_empty() {
             match timeout(IDLE, s.write(out)).await {
                 Ok(Ok(n)) if n > 0 => {
@@ -266,18 +274,28 @@ mod tests {
         (w.reopen().unwrap(), w.into_file())
     }
 
-    /// What `send` gives, and how many bytes came.
-    async fn sent(file: std::fs::File, offset: u64, size: u64) -> ((u64, &'static str), usize) {
+    /// What `send` gives for `file` as it was told with `size` and `mtime`, and how many bytes came.
+    async fn sent_as(file: std::fs::File, offset: u64, size: u64, mtime: u64) -> ((u64, &'static str), usize) {
         let (near, mut far) = tokio::io::duplex(1000);
         let mut near: Pipe = Box::new(near);
         let mut got = Vec::new();
         let give = async move {
             let mut sent = 0;
-            let end = send(&mut near, file, (offset, size), &Activity::default(), &mut sent).await;
+            let end = send(&mut near, file, (offset, size, mtime), &Activity::default(), &mut sent).await;
             (sent, end)
         };
         let (r, n) = tokio::join!(give, far.read_to_end(&mut got));
         (r, n.unwrap())
+    }
+
+    fn time(f: &std::fs::File) -> u64 {
+        store::mtime_ms(&f.metadata().unwrap())
+    }
+
+    /// The same, told with the time it has now.
+    async fn sent(file: std::fs::File, offset: u64, size: u64) -> ((u64, &'static str), usize) {
+        let mtime = time(&file);
+        sent_as(file, offset, size, mtime).await
     }
 
     #[tokio::test]
@@ -287,13 +305,30 @@ mod tests {
         for offset in [300_000, 300_001, u64::MAX] {
             assert_eq!(sent(files().0, offset, 300_000).await, ((0, "ok"), 0));
         }
+        let empty = tempfile::tempfile().unwrap();
+        assert_eq!(sent(empty, 0, 0).await, ((0, "ok"), 0));
+    }
+
+    #[tokio::test]
+    async fn the_last_bytes_of_a_file_that_changed_are_not_sent() {
+        // In whole chunks: what was sent before the last one.
+        let before = 300_000 / CHUNK as u64 * CHUNK as u64;
         // It has grown since, or got shorter.
         let (r, mut w) = files();
         w.write_all(&[8; 1000]).unwrap();
-        assert_eq!(sent(r, 0, 300_000).await, ((300_000, "ok"), 300_000));
+        assert_eq!(sent(r, 0, 300_000).await, ((before, "changed"), before as usize));
         let (r, w) = files();
         w.set_len(200_000).unwrap();
         assert_eq!(sent(r, 0, 300_000).await, ((200_000, "changed"), 200_000));
+        // Written over: the size is the same, the time is not. A time is told in ms, so less than one is no change.
+        let at = |us| std::time::UNIX_EPOCH + Duration::from_micros(us);
+        for (us, want) in [(1_700_000_000_123_000, (300_000, "ok")), (1_700_000_000_123_456, (300_000, "ok")), (1_700_000_000_124_000, (before, "changed")), (1_600_000_000_000_000, (before, "changed"))] {
+            let (r, w) = files();
+            w.set_modified(at(us)).unwrap();
+            assert_eq!(sent_as(r, 0, 300_000, 1_700_000_000_123).await, (want, want.0 as usize), "{us}");
+        }
+        let (r, _w) = files();
+        assert_eq!(sent_as(r, 299_000, 300_000, 1).await, ((0, "changed"), 0), "one chunk is the last");
     }
 
     #[tokio::test]
@@ -314,8 +349,9 @@ mod tests {
         let (near, _far) = tokio::io::duplex(1000);
         let mut near: Pipe = Box::new(near);
         let (began, used) = (tokio::time::Instant::now(), Activity::default());
-        let mut sent = 0;
-        assert_eq!(send(&mut near, files().0, (0, 300_000), &used, &mut sent).await, BROKEN);
+        let (file, mut sent) = (files().0, 0);
+        let mtime = time(&file);
+        assert_eq!(send(&mut near, file, (0, 300_000, mtime), &used, &mut sent).await, BROKEN);
         assert_eq!((sent, began.elapsed()), (1000, IDLE));
         assert!(!used.quiet_for(Duration::from_secs(600)), "an update waits for it");
     }

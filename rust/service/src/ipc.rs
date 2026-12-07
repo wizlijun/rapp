@@ -473,12 +473,20 @@ fn device_of(state: &State, name: &str) -> Device {
     }
 }
 
+/// `device_of`, where a device need not be in the list when `name` is its id, which then stands for its name.
+fn device_or_id(state: &State, name: &str) -> Device {
+    match device_of(state, name) {
+        Device::Unknown if rapp_net::crypto::is_valid_id(name) => Device::Remote(name.into(), name.into()),
+        d => d,
+    }
+}
+
 /// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
 /// this device's own answer or the other one's, with its `device` and `name`.
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     let term = cmd["term"].as_str().unwrap_or("");
     let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
-    let (mut r, id, dname) = match device_of(state, name) {
+    let (mut r, id, dname) = match device_or_id(state, name) {
         Device::Local => {
             let (id, dname) = {
                 let cfg = state.cfg.lock().unwrap();
@@ -495,15 +503,14 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
 }
 
 /// `res_put` `{"to":"<device>/<session>","file"}`: sends a file of this device into a session of another, named as for
-/// `res_ls` or by an id that need not be in the list.
+/// `res_ls`.
 async fn res_put(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
     let Some(file) = cmd["file"].as_str() else { return err("file required") };
-    let id = match device_of(state, name) {
+    let id = match device_or_id(state, name) {
         Device::Local => return err("this device"),
         Device::Remote(id, _) => id,
-        Device::Unknown if rapp_net::crypto::is_valid_id(name) => name.to_string(),
         Device::Unknown => return err("unknown name"),
     };
     crate::res::send::put(state, &id, term, file, asker).await

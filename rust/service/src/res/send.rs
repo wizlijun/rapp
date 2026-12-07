@@ -1,7 +1,7 @@
 //! Sending a file into a session of another device (spec §4.2, put).
 
 use super::fetch::{ask, refusal};
-use super::local::{fit, here, now_ms, open_file, Open};
+use super::local::{fit, here, now_ms, open_file, own_lack, Open};
 use super::serve::send;
 use super::{store, BROKEN, IDLE};
 use crate::activity::Activity;
@@ -28,10 +28,9 @@ const NO_ANSWER: &str = "no answer";
 /// Sends `file` (absolute) into session `term` of `device`: `{"ok":true,"path","addr"}` with its path there, and one line in
 /// the trace. When `asker` goes away the transfer is broken off.
 pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker: Asker) -> Value {
-    // This device's own lack, not the other one's: the program words these as "here".
     let (data, own) = match here(state) {
         Ok(h) => h,
-        Err(r) => return err(if r["error"] == "not supported" { "no data here" } else { "no id here" }),
+        Err(r) => return own_lack(r),
     };
     let (ts, mut moved) = (now_ms(), 0);
     let (asked, root) = (PathBuf::from(file), data.clone());
@@ -63,7 +62,7 @@ async fn hand(state: &State, (device, term): (&str, &str), name: String, f: Open
     let op = Op::ResPut { term: term.into(), name, size: f.size, offset: 0, mtime: f.mtime };
     let (s, head) = ask(state, device, &op, asker).await?;
     let have = head["have"].as_u64().filter(|h| *h <= f.size).ok_or("bad reply")?;
-    let last = upload(s, f.file, (have, f.size), (&state.activity, asker), moved).await?;
+    let last = upload(s, f.file, (have, f.size, f.mtime), (&state.activity, asker), moved).await?;
     if last["ok"] != true {
         return Err(refusal(&last));
     }
@@ -76,9 +75,9 @@ fn absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with(r"\\") || matches!(path.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic())
 }
 
-/// Sends the bytes of `file` from `have` to `size` (`range`), and gives the other device's last line. That one may refuse
+/// Sends the bytes of `file` from `have` to `size` as of `mtime` (`range`), and gives the other device's last line. That one may refuse
 /// at any point and then read no more, so it is listened to all the while.
-async fn upload(s: Pipe, file: std::fs::File, range: (u64, u64), (activity, asker): (&Activity, &Asker), moved: &mut u64) -> Result<Value, &'static str> {
+async fn upload(s: Pipe, file: std::fs::File, range: (u64, u64, u64), (activity, asker): (&Activity, &Asker), moved: &mut u64) -> Result<Value, &'static str> {
     let (mut r, mut w) = tokio::io::split(s);
     let mut last = std::pin::pin!(read_json(&mut r));
     let sending = async {
@@ -128,7 +127,8 @@ mod tests {
         let (near, other) = tokio::io::duplex(1000);
         let ((_program, conn), used, mut moved) = (tokio::io::duplex(1), Activity::default(), 0);
         let (mut conn, count, activity, file) = (tokio::io::BufReader::new(conn), &mut moved, &used, f.reopen().unwrap());
-        let work = attended(&mut conn, |asker| async move { upload(Box::new(near), file, (0, 3000), (activity, &asker), count).await });
+        let mtime = store::mtime_ms(&file.metadata().unwrap());
+        let work = attended(&mut conn, |asker| async move { upload(Box::new(near), file, (0, 3000, mtime), (activity, &asker), count).await });
         let other = async {
             far(other).await;
             std::future::pending::<()>().await

@@ -49,16 +49,24 @@ impl Rig {
         cfg.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         rapp_net::config::write_json(&home.join("service.json"), &cfg).unwrap();
         std::fs::write(home.join("term.json"), r#"{"allow":true}"#).unwrap();
-        let svc = rapp_service::Service::start(rapp_service::Opts {
+        let svc = Rig::serve(&root, bins.path()).await;
+        let id = ipc_once(&svc, &home, json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
+        let files = std::fs::canonicalize(scratch.path()).unwrap();
+        Rig { svc, root, home, id, files, _dirs: [data, bins, scratch] }
+    }
+
+    async fn serve(root: &Path, bins: &Path) -> rapp_service::Service {
+        let home = rapp_net::config::local(root);
+        rapp_service::Service::start(rapp_service::Opts {
             home: home.clone(),
-            bin_dir: Some(bins.path().to_path_buf()),
+            bin_dir: Some(bins.to_path_buf()),
             gui: None,
             lock_grace: Duration::from_secs(1),
             worker_idle: Duration::from_secs(60),
             log_dir: home.join("logs"),
             runner: std::sync::Arc::new(rapp_update::fake::FakeRunner::new()),
             update: None,
-            data_root: Some(root.clone()),
+            data_root: Some(root.to_path_buf()),
             advertise_lan: Some(vec![]),
             forward_sum_every: Duration::from_secs(600),
             forward_priority: rapp_conn::relay::FORWARD_PRIORITY,
@@ -73,10 +81,7 @@ impl Rig {
             prelogin: false,
         })
         .await
-        .unwrap();
-        let id = ipc_once(&svc, &home, json!({"cmd":"status"})).await["id"].as_str().unwrap().to_string();
-        let files = std::fs::canonicalize(scratch.path()).unwrap();
-        Rig { svc, root, home, id, files, _dirs: [data, bins, scratch] }
+        .unwrap()
     }
 
     async fn ipc(&self, cmd: Value) -> Value {
@@ -278,9 +283,10 @@ async fn without_a_data_root_it_is_not_supported() {
     for cmd in [json!({"cmd":"res_add","term":"term:pty:a","paths":["/x"]}), json!({"cmd":"res_ls","term":"term:pty:a"})] {
         assert_eq!(ipc_once(&a.svc, a.home.path(), cmd).await, json!({"ok":false,"error":"not supported"}));
     }
-    // A put names this device, not the one it was going to.
-    let put = json!({"cmd":"res_put","to":"123456789/term:pty:a","file":"/x"});
-    assert_eq!(ipc_once(&a.svc, a.home.path(), put).await, json!({"ok":false,"error":"no data here"}));
+    // A put or get names this device, not the other one.
+    for cmd in [json!({"cmd":"res_put","to":"123456789/term:pty:a","file":"/x"}), json!({"cmd":"res_get","addr":"rapp://123456789/term:pty:a/x"})] {
+        assert_eq!(ipc_once(&a.svc, a.home.path(), cmd).await, json!({"ok":false,"error":"no data here"}));
+    }
 }
 
 // ---- another device ----
@@ -326,6 +332,9 @@ async fn another_device_sees_the_list() {
     assert_eq!(r, json!({"ok":false,"error":"no session","device":a.id,"name":"mini"}));
     let r = b.ipc(json!({"cmd":"res_ls","device":"nobody","term":t})).await;
     assert_eq!(r, json!({"ok":false,"error":"unknown name"}));
+    // An id need not be in the list, as for a get or put.
+    let r = b.ipc(json!({"cmd":"res_ls","device":"234567891","term":t})).await;
+    assert_eq!(r, json!({"ok":false,"error":"offline","device":"234567891","name":"234567891"}));
     // A name that means this device is answered here.
     let r = a.ipc(json!({"cmd":"res_ls","device":"test-a","term":t})).await;
     assert_eq!((&r["device"], &r["name"], &r["items"]), (&json!(a.id), &json!("test-a"), &local["items"]), "{r}");
@@ -746,6 +755,53 @@ async fn get_of_this_device_is_the_file_itself() {
     let l = a.gets(2).await;
     assert_eq!((&l[0]["dir"], &l[0]["peer"], &l[0]["result"]), (&json!("local"), &Value::Null, &json!("ok")), "{l:?}");
     assert_eq!(l[1]["result"], "not handed over");
+}
+
+/// What kept the other device from being asked may be this one's: to the person it is one thing.
+#[tokio::test]
+async fn get_without_a_way_to_the_other_device() {
+    let rig = RelayRig::start().await;
+    // No packet can go to port 0, and the error has the address in it.
+    let on = json!({"relay": "127.0.0.1:0", "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), json!({"key": rig.key.to_string()})).await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[a_addr(&a.svc).to_string()]).await;
+    let (f, addr) = a.hand(WORK, "a.md", b"hello").await;
+    let (_, never) = a.hand(WORK, "b.md", b"x").await;
+    c.get(&addr).await;
+    let copy = c.copy(&a.id, &f);
+    a.svc.stop();
+    let r = c.get(&addr).await;
+    assert_eq!((&r["path"], &r["stale"], &r["why"]), (&json!(copy), &json!(true), &json!("offline")), "{r}");
+    assert_eq!(c.get(&never).await, err("offline"));
+    assert_eq!(c.put(&to_work(), Path::new(&c.file("c.md", "x"))).await, err("offline"));
+    // A key the relay does not take is another matter, and the person's to mend.
+    let wrong = Key { relay: rig.key.relay, root: Key::new_local().root };
+    c.ipc(json!({"cmd":"set_relay","relay":rig.addr,"key":wrong.to_string()})).await;
+    assert_eq!(c.get(&addr).await, err("bad key"));
+}
+
+/// Writes over the start of `p`, whose size stays.
+fn write_over(p: &Path, bytes: &[u8]) {
+    std::io::Write::write_all(&mut std::fs::File::options().write(true).open(p).unwrap(), bytes).unwrap();
+}
+
+#[tokio::test]
+async fn a_file_written_over_while_it_is_got_has_changed() {
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a.bin", &noise(32 << 20)).await;
+    let (copy, new) = (c.copy(&a.id, &f), noise(1 << 20));
+    let (r, ()) = tokio::join!(c.get(&addr), async {
+        until("some of it", || size(&part(&copy)) > 0).await;
+        write_over(&f, &new);
+    });
+    assert_eq!(r, err("changed"));
+    assert!(!copy.exists() && !part(&copy).exists());
+    for l in [a.gets(1).await, c.gets(1).await] {
+        assert!(l[0]["result"] == "changed" && l[0]["bytes"].as_u64().unwrap() < 32 << 20, "{l:?}");
+    }
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    assert!(std::fs::read(&copy).unwrap() == std::fs::read(&f).unwrap());
 }
 
 /// The address of `/d/a.bin` on the fake device, and where `c` keeps it.
@@ -1202,6 +1258,24 @@ async fn put_goes_on_only_with_what_is_surely_the_same() {
 }
 
 #[tokio::test]
+async fn a_file_written_over_while_it_is_put_has_changed() {
+    let (a, c) = pair().await;
+    let (f, dir, new, to) = (c.files.join("a.bin"), a.inbox(&c.id), noise(1 << 20), to_work());
+    std::fs::write(&f, noise(32 << 20)).unwrap();
+    let part = format!("a.bin.{}.{}.rapp-part", 32 << 20, mtime_ms(&f));
+    let (r, ()) = tokio::join!(c.put(&to, &f), async {
+        until("some of it", || size(&dir.join(&part)) > 0).await;
+        write_over(&f, &new);
+    });
+    assert_eq!(r, err("changed"));
+    assert_eq!((&c.traced("put", 1).await[0]["result"], &a.traced("put", 1).await[0]["result"]), (&json!("changed"), &json!("broken off")));
+    assert_eq!(names(&dir), [part.as_str()], "no file");
+    assert!(a.listed(WORK).await.is_empty());
+    assert_eq!(c.put(&to, &f).await["path"], json!(dir.join("a.bin")));
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == std::fs::read(&f).unwrap());
+}
+
+#[tokio::test]
 async fn put_to_an_ended_session() {
     let key = Key::new_local();
     let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
@@ -1562,11 +1636,11 @@ async fn cli_get_prints_the_path_alone() {
     a.svc.stop();
     let r = rapp(&c, None, &["get", &addr]).await;
     assert_eq!((r.code, r.out), (0, format!("{}\n", copy.display())));
-    assert!(r.err.starts_with("对方不在线，这是 20") && r.err.ends_with(" 取的\n"), "{}", r.err);
+    assert!(r.err.starts_with("连不上对方，这是 20") && r.err.ends_with(" 取的\n"), "{}", r.err);
     let r = rapp(&c, None, &["get", &addr, "--json"]).await;
     let v: Value = serde_json::from_str(&r.out).unwrap();
     assert_eq!((r.code, r.err.as_str(), &v["path"], &v["stale"], &v["why"]), (0, "", &json!(copy), &json!(true), &json!("offline")));
     assert!(v["at"].is_u64(), "{v}");
     let r = rapp(&c, None, &["get", &never]).await;
-    assert_eq!((r.code, r.out.as_str(), r.err), (4, "", format!("{} 不在线\n", a.id)));
+    assert_eq!((r.code, r.out.as_str(), r.err), (4, "", format!("连不上 {}\n", a.id)));
 }

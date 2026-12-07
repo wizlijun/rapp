@@ -1,10 +1,11 @@
 //! Getting a file that a session of another device handed over (spec §4.2, get).
 
-use super::local::{here, now_ms, open};
+use super::local::{here, now_ms, open, own_lack};
 use super::store::{self, Held};
 use super::{BROKEN, CHUNK, IDLE};
 use crate::activity::Activity;
 use crate::ipc::Asker;
+use crate::pipe::PipeErr;
 use crate::state::State;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok};
@@ -43,7 +44,7 @@ struct Head {
 pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
-        Err(r) => return r,
+        Err(r) => return own_lack(r),
     };
     let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
     let Some((device, term, path)) = addr else { return err("bad address") };
@@ -52,7 +53,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let r = if mine {
         match open(state, &term, &path, ui).await {
             Ok(f) => ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false})),
-            Err(r) => r,
+            Err(r) => own_lack(r),
         }
     } else {
         match store::local_path(&data, &device, &path) {
@@ -68,7 +69,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     r
 }
 
-/// The reply for a file of another device. Where that one is not there, or no longer has the file, the copy from before
+/// The reply for a file of another device. Where that one cannot be asked, or no longer has the file, the copy from before
 /// does (`stale`). `moved` counts the bytes that came.
 async fn fetch(state: &State, data: &Path, dest: &Path, want: &Want<'_>, moved: &mut u64) -> Value {
     let Some(_claim) = store::Claim::take(dest) else { return err("busy") };
@@ -82,10 +83,23 @@ async fn fetch(state: &State, data: &Path, dest: &Path, want: &Want<'_>, moved: 
     }
 }
 
+/// What comes as a failure on the way to a device, but is an answer: that one's to the hello, or the relay's to this
+/// device's key. Only a person can do something about it.
+const ANSWERS: [&str; 7] = ["not trusted", "host key mismatch", "password required", "bad password", "bad key", "key changed", "relay identity mismatch"];
+
+/// Why a device could not be asked, as the reply has it. Whatever else went wrong on the way is `offline`, whichever side
+/// it is on: its text is in no words of the user's, and may have addresses in it.
+fn unasked(e: PipeErr) -> String {
+    match e {
+        PipeErr::Other(why) if !ANSWERS.contains(&why.as_str()) => PipeErr::Offline.as_str().into(),
+        e => e.as_str().into(),
+    }
+}
+
 /// `op` to `device`: the stream behind its reply, and the reply, which is `ok`. Any other is the error.
 pub(super) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> Result<(Pipe, Value), String> {
     let (s, head) = tokio::select! {
-        r = crate::pipe::stream(state, device, op) => r.map_err(|e| e.as_str().to_string())?,
+        r = crate::pipe::stream(state, device, op) => r.map_err(unasked)?,
         _ = asker.gone() => return Err(BROKEN.into()),
     };
     if head["ok"] != true {
@@ -125,7 +139,7 @@ async fn bring(state: &State, data: &Path, dest: &Path, want: &Want<'_>, copy: O
 }
 
 /// The bytes from `have` to `size` out of `s`, behind those of the part, and the part in its place. A stream that ends
-/// before that is the other device's way to say that the file got shorter; a connection that is lost is an error on it.
+/// before that is the other device's way to say that the file changed; a connection that is lost is an error on it.
 async fn receive(mut s: Pipe, data: &Path, dest: &Path, Head { have, size, mtime }: Head, (activity, asker): (&Activity, &Asker), moved: &mut u64) -> Result<(), &'static str> {
     let (root, at) = (data.to_path_buf(), dest.to_path_buf());
     let opened = tokio::task::spawn_blocking(move || store::open_part(&root, &at, have)).await;
@@ -170,6 +184,19 @@ mod tests {
     use super::*;
     use crate::ipc::attended;
     use std::time::Duration;
+
+    #[test]
+    fn what_was_no_answer_is_offline() {
+        for why in ["relay unreachable: invalid remote address: 10.0.0.2:0", "no reply", "timed out", "stream closed", "limit", "connection lost", ""] {
+            assert_eq!(unasked(PipeErr::Other(why.into())), "offline", "{why}");
+        }
+        assert_eq!(unasked(PipeErr::Offline), "offline");
+        for why in ANSWERS {
+            assert_eq!(unasked(PipeErr::Other(why.into())), why);
+        }
+        assert_eq!(unasked(PipeErr::NoKey), "no key");
+        assert_eq!(unasked(PipeErr::Refused("denied".into())), "denied");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_stream_that_stands_still_is_given_up_and_the_part_kept() {

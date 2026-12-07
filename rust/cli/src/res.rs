@@ -78,18 +78,26 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     Ok((what, json))
 }
 
+/// What a line calls this device.
+const HERE: &str = "本机";
+
 /// A refusal as `(code, line)`.
 fn failure(error: &str, device: &str) -> (&'static str, String) {
+    // A name is set off from the Chinese behind it; 「本机」 is not.
+    let who = if device == HERE { device.to_string() } else { format!("{device} ") };
     match error {
-        "old version" | "unknown op" => ("unsupported", format!("{device} 的版本太旧，不支持资源")),
-        "not supported" => ("unsupported", format!("{device} 现在不支持资源")),
-        "terminal sessions are off" => ("refused", format!("{device} 没有打开终端")),
-        "term.json is invalid" => ("failed", format!("{device} 的终端设置坏了，读不出来")),
-        "the terminal worker did not answer" => ("timeout", format!("{device} 的终端没有回应，等一会再试")),
-        "the terminal worker closed" | "bad reply from the terminal worker" => ("failed", format!("{device} 的终端没有回应，等一会再试")),
-        e if e.starts_with("terminal worker unreachable") => ("failed", format!("{device} 的终端没有回应，等一会再试")),
-        e if e.starts_with("rapp-term ") || e.starts_with("start rapp-term") => ("failed", format!("{device} 的终端没有启动，重开 rApp 再试")),
-        "no id yet" => ("failed", format!("{device} 还没有编号，等 rApp 启动好再试")),
+        "old version" | "unknown op" => ("unsupported", format!("{who}的版本太旧，不支持资源")),
+        "not supported" => ("unsupported", format!("{who}现在不支持资源")),
+        "terminal sessions are off" => ("refused", format!("{who}没有打开终端")),
+        "term.json is invalid" => ("failed", format!("{who}的终端设置坏了，读不出来")),
+        "the terminal worker did not answer" => ("timeout", format!("{who}的终端没有回应，等一会再试")),
+        "the terminal worker closed" | "bad reply from the terminal worker" => ("failed", format!("{who}的终端没有回应，等一会再试")),
+        e if e.starts_with("terminal worker unreachable") => ("failed", format!("{who}的终端没有回应，等一会再试")),
+        e if e.starts_with("rapp-term ") || e.starts_with("start rapp-term") => ("failed", format!("{who}的终端没有启动，重开 rApp 再试")),
+        "no id yet" => ("failed", format!("{who}还没有编号，等 rApp 启动好再试")),
+        "no data here" => ("unsupported", failure("not supported", HERE).1),
+        // The second is the other device's word for the same.
+        "no id here" | "no device id" => ("failed", failure("no id yet", HERE).1),
         "too many" => ("usage", format!("一次最多交出 {MAX_ADD} 个文件")),
         "failed" => ("failed", "没有成功，再试一次".into()),
         "bad address" => ("usage", "地址不对，要写 rapp res ls 列出的地址".into()),
@@ -98,23 +106,24 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
         "gone" => ("gone", "这个文件已经没有了".into()),
         "needs a person" => ("refused", "要先有人在 rApp 里点开这个文件".into()),
         "busy" => ("busy", "正在取这个文件，等它取完再试".into()),
-        "changed" => ("changed", "取的时候文件变了，再取一次".into()),
+        "changed" => ("changed", "对方正在写这个文件，等它写完再取".into()),
         "broken off" => ("broken_off", "传到一半断了，再取一次会接着传".into()),
         "no space" => ("no_space", "本机的磁盘满了，腾出空间再取，会接着传".into()),
         "cannot write" => ("failed", "写不进本机的数据目录".into()),
         "bad name" => ("failed", "这个文件名在本机存不了".into()),
-        "cannot read" => ("failed", format!("{device} 读不了这个文件")),
+        "cannot read" => ("failed", format!("{who}读不了这个文件")),
         "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
-        "offline" => ("offline", format!("{device} 不在线")),
+        "offline" => ("offline", format!("连不上 {device}")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
         "no key" => ("failed", "这台设备还没有填 key".into()),
-        "password required" | "bad password" => ("refused", format!("{device} 要先登录：在 rApp 里打开它，输它的密码")),
-        "not trusted" => ("refused", format!("{device} 不认这台设备，看看两边的 key 是不是一样")),
-        "host key mismatch" => ("refused", format!("{device} 的设备密钥变了，在 rApp 里重新添加它")),
-        "not available before login" => ("refused", format!("{device} 还没有人登录")),
-        "other user" => ("refused", format!("{device} 现在是别的用户在用")),
-        "no reply" => ("timeout", format!("{device} 没有回应，等一会再试")),
-        "bad reply" => ("failed", format!("{device} 的回答看不懂")),
+        "password required" | "bad password" => ("refused", format!("{who}要先登录：在 rApp 里打开它，输它的密码")),
+        "bad key" | "key changed" | "relay identity mismatch" => ("refused", "本机的 key 和中继对不上，在 rApp 里重新输入 key".into()),
+        "not trusted" => ("refused", format!("{who}不认这台设备，看看两边的 key 是不是一样")),
+        "host key mismatch" => ("refused", format!("{who}的设备密钥变了，在 rApp 里重新添加它")),
+        "not available before login" => ("refused", format!("{who}还没有人登录")),
+        "other user" => ("refused", format!("{who}现在是别的用户在用")),
+        "no reply" => ("timeout", format!("{who}没有回应，等一会再试")),
+        "bad reply" => ("failed", format!("{who}的回答看不懂")),
         e if e.starts_with("relay unreachable") => ("failed", "中继连不上".into()),
         e => ("failed", format!("没有成功：{}", plain(e))),
     }
@@ -138,17 +147,14 @@ fn put_word(why: &str, device: &str) -> String {
         "cannot read" => "这个文件读不了".into(),
         "this device" => "这个会话就在本机，直接用文件的路径就行".into(),
         "busy" => "正在送这个文件，等它送完再试".into(),
-        "changed" => "送的时候文件变了，再送一次".into(),
+        "changed" => "这个文件正在被改写，等它写完再送".into(),
         "broken off" => "传到一半断了，再送一次会接着传".into(),
         "no answer" => "送完了，但没等到对方回话。先用 rapp res ls 看看到了没有".into(),
-        "no id here" => "本机还没有编号，等 rApp 启动好再试".into(),
-        "no data here" => "本机现在不支持资源".into(),
         "no space" => format!("{device} 的磁盘满了，腾出空间再送，会接着传"),
         "cannot write" => format!("{device} 写不进它的数据目录"),
-        "no device id" => "这台设备还没有编号，等 rApp 启动好再试".into(),
         "not running" => NOT_RUNNING.into(),
         // This device's own service, from before the command.
-        "unknown cmd" => failure("old version", "本机").1,
+        "unknown cmd" => failure("old version", HERE).1,
         e => failure(e, device).1,
     }
 }
@@ -187,7 +193,7 @@ fn old_line(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
     let why = match reply["why"].as_str() {
         Some("gone") => "对方那边已经没有这个文件",
         Some("no session") => "那个终端已经结束",
-        _ => "对方不在线",
+        _ => "连不上对方",
     };
     format!("{why}，这是 {} 取的", time(reply["at"].as_u64().unwrap_or(0)))
 }
@@ -210,7 +216,7 @@ fn checked(out: Out, reply: Result<Value, Gone>, who: &str) -> Value {
     if r["ok"] != true {
         let (code, line) = match r["error"].as_str().unwrap_or("") {
             // This device's own service, from before the command.
-            "unknown cmd" => failure("old version", "本机"),
+            "unknown cmd" => failure("old version", HERE),
             e => failure(e, who),
         };
         out.fail(code, &line, None);
@@ -230,7 +236,7 @@ pub async fn run(what: What, json: bool) {
             if let Some(d) = &at.device {
                 cmd["device"] = json!(d);
             }
-            let r = call(out, cmd, at.device.as_deref().unwrap_or("本机")).await;
+            let r = call(out, cmd, at.device.as_deref().unwrap_or(HERE)).await;
             let mut v = json!({"device": r["device"], "term": r["term"], "items": r["items"]});
             if at.device.is_some() {
                 v["name"] = r["name"].clone();
@@ -275,7 +281,7 @@ async fn put(out: Out, files: Vec<String>, to: Target) {
             sent.push(json!({"file": file, "path": r["path"], "addr": r["addr"]}));
         } else {
             let why = r["error"].as_str().unwrap_or("failed");
-            out.progress(&format!("{}：{}", plain(&f), put_word(why, to.device.as_deref().unwrap_or("本机"))));
+            out.progress(&format!("{}：{}", plain(&f), put_word(why, to.device.as_deref().unwrap_or(HERE))));
             failed.push(json!({"file": file, "why": why}));
         }
     }
@@ -301,7 +307,7 @@ async fn add(out: Out, files: Vec<String>) {
         }
     }
     if named.len() > MAX_ADD {
-        let (code, line) = failure("too many", "本机");
+        let (code, line) = failure("too many", HERE);
         out.fail(code, &line, None);
     }
     let own: HashSet<PathBuf> = named.iter().filter_map(|(_, a)| std::fs::canonicalize(a).ok()).collect();
@@ -316,7 +322,7 @@ async fn add(out: Out, files: Vec<String>) {
     paths.truncate(room);
     // Last, so they are the newest on the list: the references go before them when it is full.
     paths.extend(named.iter().map(|(_, a)| a.clone()));
-    let r = call(out, json!({"cmd":"res_add","term":term,"paths":paths}), "本机").await;
+    let r = call(out, json!({"cmd":"res_add","term":term,"paths":paths}), HERE).await;
     let typed = |s: &Value| named.iter().find(|(_, a)| s["path"] == a.as_str()).map(|(f, _)| f);
     let skipped: Vec<&Value> = r["skipped"].as_array().into_iter().flatten().filter(|s| typed(s).is_some()).collect();
     // Told the other way round: the named files first.
@@ -491,6 +497,11 @@ mod tests {
         for (e, line) in [
             ("term.json is invalid", "小屋 的终端设置坏了，读不出来"),
             ("no id yet", "小屋 还没有编号，等 rApp 启动好再试"),
+            ("no id here", "本机还没有编号，等 rApp 启动好再试"),
+            ("no data here", "本机现在不支持资源"),
+            ("not supported", "小屋 现在不支持资源"),
+            ("offline", "连不上 小屋"),
+            ("bad key", "本机的 key 和中继对不上，在 rApp 里重新输入 key"),
             ("the terminal worker did not answer", "小屋 的终端没有回应，等一会再试"),
             ("the terminal worker closed", "小屋 的终端没有回应，等一会再试"),
             ("terminal worker unreachable: Connection refused (os error 61)", "小屋 的终端没有回应，等一会再试"),
@@ -514,7 +525,7 @@ mod tests {
             ("gone", "这个文件已经没有了"),
             ("needs a person", "要先有人在 rApp 里点开这个文件"),
             ("busy", "正在取这个文件，等它取完再试"),
-            ("changed", "取的时候文件变了，再取一次"),
+            ("changed", "对方正在写这个文件，等它写完再取"),
             ("broken off", "传到一半断了，再取一次会接着传"),
             ("no space", "本机的磁盘满了，腾出空间再取，会接着传"),
             ("cannot write", "写不进本机的数据目录"),
@@ -523,6 +534,9 @@ mod tests {
             ("failed", "没有成功，再试一次"),
         ] {
             assert_eq!(failure(e, "小屋").1, line, "{e}");
+        }
+        for (e, line) in [("old version", "本机的版本太旧，不支持资源"), ("not supported", "本机现在不支持资源"), ("terminal sessions are off", "本机没有打开终端"), ("cannot read", "本机读不了这个文件")] {
+            assert_eq!(failure(e, HERE).1, line, "{e}");
         }
         assert_eq!(failure("odd\u{1b}[31m", "小屋").1, "没有成功：odd[31m");
     }
@@ -536,18 +550,18 @@ mod tests {
             ("cannot read", "这个文件读不了"),
             ("this device", "这个会话就在本机，直接用文件的路径就行"),
             ("busy", "正在送这个文件，等它送完再试"),
-            ("changed", "送的时候文件变了，再送一次"),
+            ("changed", "这个文件正在被改写，等它写完再送"),
             ("broken off", "传到一半断了，再送一次会接着传"),
             ("no answer", "送完了，但没等到对方回话。先用 rapp res ls 看看到了没有"),
             ("no id here", "本机还没有编号，等 rApp 启动好再试"),
             ("no data here", "本机现在不支持资源"),
             ("no space", "小屋 的磁盘满了，腾出空间再送，会接着传"),
             ("cannot write", "小屋 写不进它的数据目录"),
-            ("no device id", "这台设备还没有编号，等 rApp 启动好再试"),
+            ("no device id", "本机还没有编号，等 rApp 启动好再试"),
             ("unknown op", "小屋 的版本太旧，不支持资源"),
-            ("unknown cmd", "本机 的版本太旧，不支持资源"),
+            ("unknown cmd", "本机的版本太旧，不支持资源"),
             ("not running", "本机的 rApp 服务没有在运行"),
-            ("offline", "小屋 不在线"),
+            ("offline", "连不上 小屋"),
             ("no session", "没有这个会话，或者它已经结束"),
         ] {
             assert_eq!(put_word(e, "小屋"), line, "{e}");
@@ -557,7 +571,7 @@ mod tests {
     #[test]
     fn an_old_copy_is_told_with_its_reason() {
         let line = |why: &str| old_line(&json!({"why": why, "at": 5}), &|ms| format!("<{ms}>"));
-        assert_eq!(line("offline"), "对方不在线，这是 <5> 取的");
+        assert_eq!(line("offline"), "连不上对方，这是 <5> 取的");
         assert_eq!(line("gone"), "对方那边已经没有这个文件，这是 <5> 取的");
         assert_eq!(line("no session"), "那个终端已经结束，这是 <5> 取的");
     }

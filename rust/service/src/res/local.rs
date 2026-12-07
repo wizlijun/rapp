@@ -38,6 +38,15 @@ pub(super) fn here(state: &State) -> Result<(PathBuf, String), Value> {
     Ok((data.to_path_buf(), id))
 }
 
+/// `r`, where a refusal for what this device itself lacks is told from the same of the other one it is about.
+pub(super) fn own_lack(r: Value) -> Value {
+    match r["error"].as_str() {
+        Some("not supported") => err("no data here"),
+        Some("no id yet") => err("no id here"),
+        _ => r,
+    }
+}
+
 /// Whether session `term` is running, as `Ok` or the `no session` reply. A session the answer leaves out may only be too
 /// busy to report, so it is asked for once more. When the worker cannot be asked, `Err` is its own refusal.
 pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
