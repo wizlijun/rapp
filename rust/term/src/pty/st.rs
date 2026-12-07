@@ -162,6 +162,8 @@ mod tests {
         assert_eq!(pump(&sh, [&[HOOK, MARK, RUN, ERROR], &[OTHER_MARK]]), [st("error", 3), st("error", 3)]);
     }
 
+    // The fresh look at who is in front, which this needs, is only made on unix.
+    #[cfg(unix)]
     #[test]
     fn a_prompt_of_a_shell_inside_the_run_does_not_end_it() {
         let (zsh, ssh) = (|sh: &Shared| front(sh, "zsh", true), |sh: &Shared| front(sh, "ssh", false));
@@ -177,6 +179,8 @@ mod tests {
         assert_eq!(pump_with(&sh, [&[HOOK, MARK], &[RUN], &[OTHER_MARK]], zsh)[2], st("done", 2));
     }
 
+    // The fresh look at who is in front, which this needs, is only made on unix.
+    #[cfg(unix)]
     #[test]
     fn nobody_sees_a_read_half_dealt_with() {
         let (sh, _rx) = shared();
