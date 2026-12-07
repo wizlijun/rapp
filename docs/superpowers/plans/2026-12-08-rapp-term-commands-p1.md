@@ -186,7 +186,7 @@
     - `an_old_window_is_told_apart`：一个只认 `status` / `reply` 的假 holder：有 `ps` 时 `say` 走 `reply` 带 `seq`，没有时 `old window`；`read` 回 `old window`
 - [ ] **Step 2: 跑，确认失败**
 - [ ] **Step 3: 实现。** 要点：
-  - `async fn resolve(&self, term: &str) -> Result<Status, Value>`：是 `term:` 编号就用 `find_pty`；否则按名字在 `sure_statuses` 里找；0 个而有 holder 没应答 → `busy`
+  - `async fn resolve(&self, term: &str) -> Result<Status, Value>`：是 `term:` 编号就用 `find_pty`；否则按名字在 `sure_statuses` 里找；只要有 holder 没应答就是 `busy`（不然 `w` 卡住时，`send w` 会送到 `w-2`）
   - `async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value>` 是唯一的核对点，`end_own` 和 `say` 的答复都用它。顺序：没有调用方或它不在活着的终端里 → `no caller`（有 holder 没应答 → `busy`）；`by::owns`。`by.dev != here` 时上级在不在本机不知道，当它还在。要靠“上级不在”才成立、而又有 holder 没应答 → `busy`
   - `open_cmd` 在 `opening` 锁里数 8 个并开窗口，然后放锁，再等提示符送命令。`by.name` 是调用方现在的名字。`busy`（不含 `refused`）时重扫最多 3 次
   - 非 unix 的 `open_cmd` 回 `unsupported`
@@ -199,7 +199,7 @@
 
 **Interfaces**
 - Consumes: Task 4 的请求和 `rapp_term::serve::code`；`term::local`
-- Produces：IPC `term_ls`、`term_find`、`term_open`、`term_send`、`term_read`、`term_end`。字段和 Task 4 的同名字段一样，另有 `device`（可省）；调用方写成 `"caller":"term:pty:…"`，设备编号由服务补。每个回答都带 `"device":"<本机编号>"`。`wait` 用现有的 `term_watch`
+- Produces：IPC `term_ls`、`term_find`、`term_open_cmd`（不叫 `term_open`：app 已经有一个，意思不同；更新后还在跑的旧服务会按旧的意思开一个抢前台的窗口）、`term_send`、`term_read`、`term_end`。字段和 Task 4 的同名字段一样，另有 `device`（可省）；调用方写成 `"caller":"term:pty:…"`，设备编号由服务补。每个回答都带 `"device":"<本机编号>"`。`wait` 用现有的 `term_watch`
 - `term_cmd::handle(state: &Arc<State>, cmd: &Value) -> Value`；`OwnName::data_root(&self) -> Option<&Path>`（和 `feat/session-resources-p1` 里的写法一字不差，免得合并时冲突）
 - 新代号：`other device`、`unknown device`、`no id yet`
 
@@ -208,7 +208,7 @@
 
 - [ ] **Step 1: 写失败的测试**：`a_line_has_no_words`（`text`、`argv`、`cwd` 里放 `zqsecret`，留痕和服务日志里都搜不到）；`only_three_actions_leave_a_line`；`an_unknown_error_is_failed`；`files_are_this_users_only`；`another_device_is_refused`
 - [ ] **Step 2: 跑，确认失败**：`nice -n 19 ~/.cargo/bin/cargo test -p rapp-service term_cmd`
-- [ ] **Step 3: 实现。** 等待：`open` 60 秒，其余 15 秒
+- [ ] **Step 3: 实现。** 等待：`open` 90 秒，其余 20 秒
 - [ ] **Step 4: 跑，确认通过**
 - [ ] **Step 5: Commit** `feat(service): 本机的 term 命令入口，开、收、答复各留一行痕`
 
@@ -231,14 +231,14 @@ rapp term end <会话> [--json]         结束自己开的终端
 ```
 `<会话>` 是 `[<设备>/]<编号或名字>`。`send` 里 `--` 之后都当文字。`--lines` 最多 2000（`wire::MAX_HISTORY`）。
 
-退出码表（`term::exit(code: &str) -> i32`）：1 `not found`、`ambiguous`、`gone`；2 `usage`、`too long`、`unknown key`、`empty`、`invalid name`、`invalid command`、`no such directory`；4 `asking`；5 `not own`、`no caller`；其余都是 3。`rapp term` 这 6 条的用法错误只写 1 行，不跟整份用法说明。`restore` 不变。
+退出码表（`term::exit(code: &str) -> i32`）：1 `not found`、`ambiguous`、`gone`；3 里有 `unsure`（可能已经送到或开成，先看一眼再决定）、`left open`（新终端没能送进命令、也没能收回，带编号）；2 `usage`、`too long`、`unknown key`、`empty`、`invalid name`、`invalid command`、`no such directory`；4 `asking`；5 `not own`、`no caller`；其余都是 3。`rapp term` 这 6 条的用法错误只写 1 行，不跟整份用法说明。`restore` 不变。
 
 - [ ] **Step 1: 写失败的测试**
   - `session_forms`；`term_commands_parse`（每条命令的全部选项，多写、少写、`--answer x`）；`exit_codes`（上表每一项）；`text_of_3001_bytes_is_refused_before_the_service`
   - `ls_lines`：制表符分开的 7 列，没有的写 `-`，“谁开的”是 `<设备>/<编号>(<名字>)`；名字和目录里的控制字符经 `say::plain`
   - `Waiter`（纯逻辑，`fn see(&mut self, row: Option<&Value>, at: Duration) -> Step`，`Step { Wait(Duration), Done(String, Option<u64>), Check }`）：`stopped_after_seq`（`seq` 不大于 `after` 时不算）；`a_command_already_over_counts`（第一眼就是 `done` 且 `seq` 大过 `after`）；`without_after_it_gives_working_3_s`；`timeout_says_working`；`no_status_is_unknown_at_once`；`a_missing_row_is_checked_not_gone`（列表里没有这一行 → `Check`：问一次 `term_find`，`not found` 才是 `gone`，`busy` 接着等）
 - [ ] **Step 2: 跑，确认失败**：`nice -n 19 ~/.cargo/bin/cargo test -p rapp-cli`
-- [ ] **Step 3: 实现。** 调用方取自 `RAPP_TERM`（空的当没有）。`open` 的 `--cwd` 不写就用当前目录，相对路径先变成绝对的。等 `open` 70 秒，其余 20 秒。服务不认识命令（`unknown cmd`）时说“本机的 rApp 服务版本旧，重开 rApp 再试”，退出码 3。`gone`：标准输出 `gone`，退出码 1
+- [ ] **Step 3: 实现。** 调用方取自 `RAPP_TERM`（空的当没有）。`open` 的 `--cwd` 不写就用当前目录，相对路径先变成绝对的。等 `open` 110 秒，其余 40 秒。服务不认识命令（`unknown cmd`）时说“本机的 rApp 服务版本旧，重开 rApp 再试”，退出码 3。`gone`：标准输出 `gone`，退出码 1
 - [ ] **Step 4: 跑，确认通过**，`cargo clippy -p rapp-cli --all-targets -- -D warnings`
 - [ ] **Step 5: Commit** `feat(cli): rapp term ls / open / send / read / wait / end`
 
