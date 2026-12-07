@@ -22,8 +22,7 @@ mod update;
 
 use args::Cmd;
 use serde_json::{json, Value};
-use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::AsyncWriteExt;
 
 const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
 
@@ -34,7 +33,7 @@ fn fail(line: &str) -> ! {
 
 /// Sends `cmd` and reads its one reply line; the reader is returned for `pipe`, whose stream
 /// follows the reply. The service not answering exits 3.
-async fn call(cmd: Value) -> (Value, BufReader<OwnedReadHalf>, OwnedWriteHalf) {
+async fn call(cmd: Value) -> (Value, ipc::Reader, ipc::Writer) {
     match ipc::open(cmd).await {
         Ok(r) => r,
         Err(ipc::Gone) => {

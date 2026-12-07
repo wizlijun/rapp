@@ -1032,40 +1032,6 @@ async fn hosts_lists_what_each_device_offers_this_one() {
     assert_eq!(r["hosts"].as_array().unwrap().len(), 2, "{r}");
 }
 
-/// `rapp-cli`, built next to the other programs of this test run. `cargo build` is the same
-/// build the test run itself did (a no-op when the binary is current); it is bounded so a held
-/// build lock cannot make the test wait forever.
-fn cli_bin() -> std::path::PathBuf {
-    static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    BIN.get_or_init(|| {
-        let dir = Path::new(env!("CARGO_BIN_EXE_fake-rapp-host")).parent().unwrap().to_path_buf();
-        let mut build = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        build.args(["build", "-p", "rapp-cli", "--quiet"]);
-        if dir.file_name().is_some_and(|n| n == "release") {
-            build.arg("--release");
-        }
-        let mut child = build.spawn().expect("cargo starts");
-        let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        loop {
-            match child.try_wait().unwrap() {
-                Some(status) => {
-                    assert!(status.success(), "cargo build -p rapp-cli failed");
-                    break;
-                }
-                None if std::time::Instant::now() > deadline => {
-                    let _ = child.kill();
-                    panic!("cargo build -p rapp-cli took too long");
-                }
-                None => std::thread::sleep(Duration::from_millis(100)),
-            }
-        }
-        let bin = dir.join(format!("rapp-cli{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.exists(), "{} was not built", bin.display());
-        bin
-    })
-    .clone()
-}
-
 /// A `local/` directory the program can find a service by: the service's token, and the IPC port
 /// the test's service picked (its own `service.json` says 0).
 fn cli_local(svc: &TestService) -> tempfile::TempDir {
@@ -1091,6 +1057,27 @@ async fn cli(local: &Path, args: &[&str], stdin: &[u8]) -> std::process::Output 
     input.write_all(stdin).await.unwrap();
     drop(input);
     tokio::time::timeout(WAIT, child.wait_with_output()).await.expect("the program ends in time").unwrap()
+}
+
+/// `cli_local`, but the program can only reach the service by its socket: `service.json` names a port nobody listens on.
+#[cfg(unix)]
+async fn cli_local_sock(svc: &TestService) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ipc.token"), token_of(svc.home.path())).unwrap();
+    std::fs::write(dir.path().join("service.json"), json!({"ipc_port": dead_port().await}).to_string()).unwrap();
+    std::os::unix::fs::symlink(svc.home.path().join("ipc.sock"), dir.path().join("ipc.sock")).unwrap();
+    dir
+}
+
+/// `pipe` over the socket: stdin to the port, the port to stdout, and the half-close that ends it.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_cli_pipes_over_the_socket() {
+    let rig = over_relay().await;
+    let b_local = cli_local_sock(&rig.b).await;
+    let out = cli(b_local.path(), &["pipe", &format!("{}.rapp", rig.a.id), &rig.port.to_string()], b"hello").await;
+    assert_eq!(out.stdout, b"hello");
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// What `rapp share <port>` prints last: the share number is the same on every device.
