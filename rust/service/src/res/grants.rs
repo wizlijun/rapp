@@ -1,0 +1,112 @@
+//! Each session's list of files handed over. Kept in memory only; a session's list goes when the session ends.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Most items one session's list holds.
+pub const MAX_GRANTS: usize = 500;
+
+/// How a file got on the list. Wire: `"said" | "put" | "screen"`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum How { Said, Put, Screen }
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Grant {
+    /// Resolved (links followed) when it was added.
+    pub path: PathBuf,
+    pub how: How,
+    /// Who handed it over (a program or device name).
+    pub by: String,
+    /// Unix seconds.
+    pub at: u64,
+    pub seen: Option<String>,
+    /// A person tapped it (only matters for `Screen`).
+    pub ok: bool,
+}
+
+/// Session id → its list, oldest first.
+#[derive(Default)]
+pub struct Grants(Mutex<HashMap<String, Vec<Grant>>>);
+
+impl Grants {
+    /// False when `g.path` is already in `term`'s list (the entry there is kept as it is).
+    /// A full list first drops the oldest untapped `Screen` item, else the oldest item.
+    pub fn add(&self, term: &str, g: Grant) -> bool {
+        let mut m = self.0.lock().unwrap();
+        let v = m.entry(term.to_string()).or_default();
+        if v.iter().any(|x| x.path == g.path) { return false; }
+        if v.len() >= MAX_GRANTS {
+            let i = v.iter().position(|x| x.how == How::Screen && !x.ok).unwrap_or(0);
+            v.remove(i);
+        }
+        v.push(g);
+        true
+    }
+
+    /// Oldest first.
+    pub fn list(&self, term: &str) -> Vec<Grant> {
+        self.0.lock().unwrap().get(term).cloned().unwrap_or_default()
+    }
+
+    /// A person tapped this item.
+    pub fn mark_ok(&self, term: &str, path: &Path) {
+        if let Some(g) = self.0.lock().unwrap().get_mut(term).and_then(|v| v.iter_mut().find(|x| x.path == path)) { g.ok = true; }
+    }
+
+    /// Drops the lists of the terms not in `live`.
+    pub fn keep_only(&self, live: &[String]) {
+        self.0.lock().unwrap().retain(|k, _| live.contains(k));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false } }
+
+    #[test]
+    fn add_twice_keeps_the_first() {
+        let s = Grants::default();
+        assert!(s.add("t", g("/a", How::Said, 1)));
+        assert!(!s.add("t", g("/a", How::Put, 2)));
+        let l = s.list("t");
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].at, 1);
+    }
+
+    #[test]
+    fn full_list_evicts_unclicked_screen_first() {
+        let s = Grants::default();
+        for i in 0..MAX_GRANTS - 1 { s.add("t", g(&format!("/s{i}"), How::Said, i as u64)); }
+        s.add("t", g("/screen", How::Screen, 999));
+        assert_eq!(s.list("t").len(), MAX_GRANTS);
+        assert!(s.add("t", g("/new", How::Said, 1000)));
+        let l = s.list("t");
+        assert_eq!(l.len(), MAX_GRANTS);
+        assert!(!l.iter().any(|x| x.path == Path::new("/screen")));
+        assert!(l.iter().any(|x| x.path == Path::new("/s0")));
+        // Without an untapped Screen item the oldest goes.
+        assert!(s.add("t", g("/newer", How::Said, 1001)));
+        assert!(!s.list("t").iter().any(|x| x.path == Path::new("/s0")));
+    }
+
+    #[test]
+    fn mark_ok_sets_the_flag() {
+        let s = Grants::default();
+        s.add("t", g("/a", How::Screen, 1));
+        s.mark_ok("t", Path::new("/a"));
+        assert!(s.list("t")[0].ok);
+    }
+
+    #[test]
+    fn keep_only_drops_ended_terms() {
+        let s = Grants::default();
+        s.add("a", g("/x", How::Said, 1));
+        s.add("b", g("/y", How::Said, 1));
+        s.keep_only(&["b".to_string()]);
+        assert!(s.list("a").is_empty());
+        assert_eq!(s.list("b").len(), 1);
+    }
+}

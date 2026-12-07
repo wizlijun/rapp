@@ -33,6 +33,7 @@ pub mod ports;
 pub mod prelogin;
 mod probe;
 mod relay_link;
+mod res;
 mod share_cmds;
 mod sharing;
 mod shares;
@@ -464,6 +465,7 @@ impl Service {
             prelogin_mode: None,
             prelogin_spawner: None,
             system_checks: Default::default(),
+            res: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -641,6 +643,7 @@ impl Service {
             prelogin_mode: Some(pre),
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
+            res: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
