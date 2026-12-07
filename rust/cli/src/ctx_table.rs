@@ -119,6 +119,7 @@ pub fn parse(text: &str) -> Result<Table, Bad> {
     let mut entries = Vec::new();
     let mut cur: Option<Draft> = None;
     let mut seen_entries = false;
+    let mut closed = false;
     for (idx, raw) in lines.iter().enumerate().take(close).skip(1) {
         let n = idx + 1;
         let line = raw.trim_end();
@@ -148,10 +149,14 @@ pub fn parse(text: &str) -> Result<Table, Bad> {
             if !v.is_empty() && v != "[]" {
                 return bad(n, "entries 后面只能是空，或者 []");
             }
+            closed = v == "[]";
             continue;
         }
         if !seen_entries {
             return bad(n, "缩进的行要放在 entries 下面");
+        }
+        if closed {
+            return bad(n, "entries 写了 [] 就不能再有项目");
         }
         let body = if let Some(rest) = t.strip_prefix("- ") {
             if let Some(d) = cur.take() {
@@ -230,7 +235,7 @@ pub const PRESETS: &[(&str, &str, Kind, &str)] = &[
     ("vault", "讨论稿和记录", Kind::Dir, "notes/"),
 ];
 
-fn kind_word(k: Kind) -> &'static str {
+pub(crate) fn kind_word(k: Kind) -> &'static str {
     match k {
         Kind::Dir => "dir",
         Kind::Git => "git",
@@ -298,6 +303,10 @@ mod tests {
     fn empty_value_with_bare_colon() {
         let t = parse("---\nentries:\n  - use: a\n    kind: mcp\n    where:\n    note:\n---\n").unwrap();
         assert_eq!(t.entries[0].where_, "");
+    }
+    #[test]
+    fn items_after_an_empty_list_are_refused() {
+        assert_eq!(bad("---\nentries: []\n  - use: a\n    kind: git\n    where: x\n---\n"), 3);
     }
     fn bad(text: &str) -> usize {
         parse(text).unwrap_err().line

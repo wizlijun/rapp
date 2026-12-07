@@ -2,10 +2,10 @@
 //! rapp only records which repo and which local directory.
 
 use crate::ctx_store::{load_local, origin, pick, projects_from, repo_root, save_local, Here, Origin, Pick, Project};
-use crate::ctx_table::{has_password, template};
+use crate::ctx_table::{has_password, kind_word, parse as parse_table, template, Bad, Entry, Kind, Table};
 use crate::out::Out;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -259,14 +259,18 @@ pub fn change_context(doc: Value, id: &str, repo: &str, replace: bool) -> Result
 pub enum CenterErr {
     /// Another device wrote this address in between.
     Differs(String),
-    Unreachable,
+    /// The reason the center service gave.
+    Unreachable(String),
 }
 
 /// Writes this project's repo into the center service's `context` document.
 pub(crate) async fn write_center(url: &str, id: &str, repo: &str, replace: bool, now: u64) -> Result<(), CenterErr> {
     let refused = std::cell::RefCell::new(None);
     let change = |doc: Value| match change_context(doc.clone(), id, repo, replace) {
-        Ok(next) => next,
+        Ok(next) => {
+            *refused.borrow_mut() = None;
+            next
+        }
         Err(theirs) => {
             *refused.borrow_mut() = Some(theirs);
             doc
@@ -276,7 +280,341 @@ pub(crate) async fn write_center(url: &str, id: &str, repo: &str, replace: bool,
     if let Some(theirs) = refused.into_inner() {
         return Err(CenterErr::Differs(theirs));
     }
-    done.map_err(|_| CenterErr::Unreachable)
+    done.map_err(CenterErr::Unreachable)
+}
+
+/// What `ls` found for one project, or for the repo around the current directory.
+#[derive(Debug, PartialEq)]
+pub enum View {
+    /// There is a local directory and the table was read. No `project`: the repo is bound to none.
+    Table { project: Option<Project>, repo: String, dir: PathBuf, table: Table },
+    /// The repo is known, but this device has no (or no longer a) local directory.
+    NotHere { project: Project, repo: String },
+    /// The repo is there, but has no CONTEXT.md.
+    NoTable { project: Option<Project>, dir: PathBuf },
+    /// CONTEXT.md is wrong.
+    BadTable { dir: PathBuf, bad: Bad },
+    /// The project has no context repo on record.
+    Unbound { project: Project },
+}
+
+fn label(p: &Project) -> String {
+    format!("{} ({})", p.name, p.id.chars().take(8).collect::<String>())
+}
+
+/// What to type after `rapp ctx here`: the name, or the id when the name has spaces.
+fn ask_word(p: &Project) -> String {
+    let w = if p.name.chars().any(char::is_whitespace) { &p.id } else { &p.name };
+    crate::say::plain(w)
+}
+
+/// Both paths exist and are the same place once symlinks are resolved.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
+}
+
+fn read_view(project: Option<Project>, repo: String, dir: PathBuf) -> View {
+    match std::fs::read_to_string(dir.join("CONTEXT.md")) {
+        Ok(text) => match parse_table(&text) {
+            Ok(table) => View::Table { project, repo, dir, table },
+            Err(bad) => View::BadTable { dir, bad },
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => View::NoTable { project, dir },
+        Err(_) => View::BadTable { dir, bad: Bad { line: 1, why: "读不了这个文件（没有权限，或者不是 UTF-8 文字）".into() } },
+    }
+}
+
+/// One project's view. The center service's address wins over the local copy; when they differ the
+/// project moved to another repo, so the old directory is not shown under the new address.
+fn project_view(p: &Project, local: &BTreeMap<String, Here>, center: &BTreeMap<String, String>) -> View {
+    let (here, theirs) = (local.get(&p.id), center.get(&p.id));
+    let not_here = |repo: &str| View::NotHere { project: p.clone(), repo: repo.to_string() };
+    match (here, theirs) {
+        (None, None) => View::Unbound { project: p.clone() },
+        (None, Some(c)) => not_here(c),
+        (Some(h), Some(c)) if &h.repo != c => not_here(c),
+        (Some(h), c) => {
+            let repo = c.unwrap_or(&h.repo);
+            let dir = PathBuf::from(&h.dir);
+            if dir.is_dir() { read_view(Some(p.clone()), repo.clone(), dir) } else { not_here(repo) }
+        }
+    }
+}
+
+/// `word` is None: look from `cwd` upwards. `center` is the `context` document: project id to address.
+pub fn view(word: Option<&str>, cwd: &Path, all: &[Project], local: &BTreeMap<String, Here>, center: &BTreeMap<String, String>) -> Result<View, Pick> {
+    let Some(word) = word else {
+        let root = repo_root(cwd).ok_or(Pick::None)?;
+        let bound: Vec<&Project> =
+            all.iter().filter(|p| local.get(&p.id).is_some_and(|h| same_dir(&root, Path::new(&h.dir)))).collect();
+        return match bound.as_slice() {
+            [] => {
+                let repo = match origin(&root) {
+                    Origin::Url(u) => u,
+                    _ => String::new(),
+                };
+                Ok(read_view(None, repo, root))
+            }
+            [p] => Ok(project_view(p, local, center)),
+            many => Err(Pick::Many(many.iter().map(|p| label(p)).collect())),
+        };
+    };
+    Ok(project_view(pick(all, word)?, local, center))
+}
+
+/// The error code and the line for a view that is not a table.
+fn failure(v: &View) -> Option<(&'static str, String)> {
+    let plain = crate::say::plain;
+    Some(match v {
+        View::Table { .. } => return None,
+        View::NotHere { project, repo } => (
+            "not_here",
+            format!(
+                "{}\n上下文仓库  {}\n这台设备上还没有。\n拉下来以后，在仓库里运行：\n  rapp ctx here {}",
+                plain(&project.name),
+                plain(repo),
+                ask_word(project)
+            ),
+        ),
+        View::NoTable { project, dir } => {
+            let head = project.as_ref().map(|p| format!("{}\n", plain(&p.name))).unwrap_or_default();
+            ("no_table", format!("{head}这个仓库还没有入口表\n本机目录    {}\n在里面运行 rapp ctx init 写一份", plain(&dir.display().to_string())))
+        }
+        View::BadTable { dir, bad } => (
+            "bad_table",
+            format!(
+                "入口表写得不对，什么都没有打印\n文件  {}\n第 {} 行：{}",
+                plain(&dir.join("CONTEXT.md").display().to_string()),
+                bad.line,
+                plain(&bad.why)
+            ),
+        ),
+        View::Unbound { project } => (
+            "unbound",
+            format!("{} 还没有上下文仓库\n在它的仓库里运行：rapp ctx here {}", plain(&project.name), ask_word(project)),
+        ),
+    })
+}
+
+struct Row<'a> {
+    entry: &'a Entry,
+    /// A dir entry's place inside the repo; None when its `where` is empty.
+    path: Option<PathBuf>,
+    exists: bool,
+}
+
+fn rows<'a>(dir: &Path, table: &'a Table) -> Vec<Row<'a>> {
+    table
+        .entries
+        .iter()
+        .map(|entry| {
+            let path = (entry.kind == Kind::Dir && !entry.where_.is_empty()).then(|| absolute(dir, Some(&entry.where_)));
+            let exists = path.as_ref().is_some_and(|p| p.is_dir());
+            Row { entry, path, exists }
+        })
+        .collect()
+}
+
+fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table) -> String {
+    let plain = crate::say::plain;
+    let mut out = match project {
+        Some(p) => format!("{}\n", plain(&p.name)),
+        None => "这个仓库还没有绑到项目上\n".to_string(),
+    };
+    if !repo.is_empty() {
+        out.push_str(&format!("上下文仓库  {}\n", plain(repo)));
+    }
+    out.push_str(&format!("本机目录    {}\n\n", plain(&dir.display().to_string())));
+    if table.entries.is_empty() {
+        out.push_str("入口表是空的\n");
+    } else {
+        let mut grid = vec![vec!["用途".to_string(), "类型".into(), "在哪".into()]];
+        for r in rows(dir, table) {
+            let e = r.entry;
+            let place = match (&r.path, e.where_.is_empty()) {
+                (_, true) => "（还没填）".to_string(),
+                (Some(p), _) => plain(&p.display().to_string()),
+                (None, _) => plain(&e.where_),
+            };
+            let mut extra = vec![];
+            if !e.note.is_empty() {
+                extra.push(plain(&e.note));
+            }
+            if e.read_only {
+                extra.push("只读".to_string());
+            }
+            if r.path.is_some() && !r.exists {
+                extra.push("不在".to_string());
+            }
+            let mut row = vec![plain(&e.use_), kind_word(e.kind).to_string(), place];
+            if !extra.is_empty() {
+                row.push(extra.join("  "));
+            }
+            grid.push(row);
+        }
+        out.push_str(&crate::say::columns(&grid));
+    }
+    let notes: Vec<&str> = table.notes.trim_end().lines().collect();
+    if !notes.is_empty() {
+        out.push_str("\n约定\n");
+        for l in notes.iter().take(40) {
+            out.push_str(plain(&l.replace('\t', "  ")).trim_end());
+            out.push('\n');
+        }
+        if notes.len() > 40 {
+            out.push_str(&format!("还有 {} 行，见 CONTEXT.md\n", notes.len() - 40));
+        }
+    }
+    out
+}
+
+/// The text for a view. A failure's text has no final newline and is what `json` calls `message`.
+pub fn text(v: &View) -> String {
+    match v {
+        View::Table { project, repo, dir, table } => table_text(project, repo, dir, table),
+        other => failure(other).map(|f| f.1).unwrap_or_default(),
+    }
+}
+
+fn project_json(p: &Option<Project>) -> Value {
+    p.as_ref().map_or(Value::Null, |p| json!({"id": p.id, "name": p.name}))
+}
+
+/// The view as JSON: the raw strings, not the terminal-safe text. Failures have `error` and `message`.
+pub fn json(v: &View) -> Value {
+    let message = failure(v).map(|f| f.1).unwrap_or_default();
+    match v {
+        View::Table { project, repo, dir, table } => {
+            let entries: Vec<Value> = rows(dir, table)
+                .iter()
+                .map(|r| {
+                    let e = r.entry;
+                    let mut o = json!({"use": e.use_, "kind": kind_word(e.kind), "where": e.where_, "read-only": e.read_only, "note": e.note});
+                    if e.kind == Kind::Dir {
+                        o["path"] = r.path.as_ref().map_or(Value::Null, |p| json!(p.display().to_string()));
+                        o["exists"] = json!(r.exists);
+                    }
+                    o
+                })
+                .collect();
+            json!({"project": project_json(project), "repo": repo, "dir": dir.display().to_string(), "entries": entries, "notes": table.notes})
+        }
+        View::NotHere { project, repo } => json!({"error": "not_here", "message": message, "project": {"id": project.id, "name": project.name}, "repo": repo}),
+        View::NoTable { project, dir } => json!({"error": "no_table", "message": message, "project": project_json(project), "dir": dir.display().to_string()}),
+        View::BadTable { dir, bad } => json!({"error": "bad_table", "message": message, "dir": dir.display().to_string(), "line": bad.line}),
+        View::Unbound { project } => json!({"error": "unbound", "message": message, "project": {"id": project.id, "name": project.name}}),
+    }
+}
+
+/// `ls --all`: one view per project on record, and how many records belong to deleted projects.
+pub struct All {
+    pub views: Vec<View>,
+    pub gone: usize,
+}
+
+pub fn all_output(all: &[Project], local: &BTreeMap<String, Here>, center: &BTreeMap<String, String>) -> All {
+    let ids: BTreeSet<&String> = center.keys().chain(local.keys()).collect();
+    let views = all.iter().filter(|p| ids.contains(&p.id)).map(|p| project_view(p, local, center)).collect();
+    let gone = ids.iter().filter(|id| !all.iter().any(|p| &p.id == **id)).count();
+    All { views, gone }
+}
+
+/// 0 when any table was printed, otherwise 8 when any project is not here, otherwise 1.
+pub fn all_exit(a: &All) -> i32 {
+    let any = |f: fn(&View) -> bool| a.views.iter().any(f);
+    if any(|v| matches!(v, View::Table { .. })) {
+        0
+    } else if any(|v| matches!(v, View::NotHere { .. })) {
+        8
+    } else {
+        1
+    }
+}
+
+pub fn all_text(a: &All) -> String {
+    let mut parts: Vec<String> = a.views.iter().map(|v| text(v).trim_end().to_string()).collect();
+    if parts.is_empty() {
+        parts.push("还没有项目记过上下文仓库。\n在项目的仓库里运行：rapp ctx here <项目>".into());
+    }
+    if a.gone > 0 {
+        parts.push(format!("有 {} 条记录的项目已经不在了", a.gone));
+    }
+    parts.join("\n\n") + "\n"
+}
+
+pub fn all_json(a: &All) -> Value {
+    let projects: Vec<Value> = a
+        .views
+        .iter()
+        .map(|v| {
+            let mut o = json(v);
+            o["ok"] = json!(failure(v).is_none());
+            o
+        })
+        .collect();
+    let code = all_exit(a);
+    let mut o = json!({"ok": code == 0, "projects": projects, "gone": a.gone});
+    if code != 0 {
+        let (error, message) = match (code, a.views.is_empty()) {
+            (8, _) => ("not_here", "这台设备上还没有这些项目的上下文仓库"),
+            (_, true) => ("failed", "还没有项目记过上下文仓库"),
+            _ => ("failed", "没有哪个项目的入口表能读出来"),
+        };
+        o["error"] = json!(error);
+        o["message"] = json!(message);
+    }
+    o
+}
+
+/// The lines for `ls` when the project word (or the current directory) named no single project.
+pub fn ls_pick_message(word: Option<&str>, all: &[Project], why: &Pick) -> String {
+    match (word, why) {
+        (Some(w), why) => not_picked(all, w, why),
+        (None, Pick::None) => "这里不在 git 仓库里。写一个项目名，或者用 --all 看全部。".to_string(),
+        (None, Pick::Many(names)) => {
+            let list: Vec<String> = names.iter().map(|n| format!("  {}", crate::say::plain(n))).collect();
+            format!("这个仓库对上了不止一个项目，写一个项目名：\n{}", list.join("\n"))
+        }
+    }
+}
+
+/// The one extra line `here` prints when the center service was not updated; `why` is the reason
+/// it gave (None: none in use).
+pub fn unsynced_line(why: Option<&str>) -> String {
+    match why.map(crate::say::plain) {
+        None => "没有在用中心服务，别的设备暂时看不到。用上之后，再运行同一条命令就好。".into(),
+        Some(w) if w.contains("太旧") => format!("{w}，别的设备暂时看不到。先升级中心服务，再运行同一条命令。"),
+        Some(w) => format!("{w}，别的设备暂时看不到。好了之后再运行同一条命令就好。"),
+    }
+}
+
+async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
+    let root = rapp_net::config::home();
+    let url = crate::center::url().await;
+    let known = projects(&root, url.as_deref()).await;
+    let theirs = match &url {
+        Some(u) => crate::center::get_doc(u, "context").await.map(|(_, d)| context_from(&d)).unwrap_or_default(),
+        None => BTreeMap::new(),
+    };
+    let local = load_local(&root);
+    if all {
+        let a = all_output(&known, &local, &theirs);
+        if out.json {
+            println!("{}", all_json(&a));
+        } else {
+            print!("{}", all_text(&a));
+        }
+        let _ = std::io::stdout().flush();
+        std::process::exit(all_exit(&a))
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|e| out.fail("failed", &format!("看不到当前目录：{e}"), None));
+    match view(project.as_deref(), &cwd, &known, &local, &theirs) {
+        Err(why) => out.fail("failed", &ls_pick_message(project.as_deref(), &known, &why), None),
+        Ok(v) => match failure(&v) {
+            None => out.ok(json(&v), text(&v).trim_end()),
+            Some((code, line)) => out.fail_with(code, &line, json(&v)),
+        },
+    }
 }
 
 async fn here(out: Out, project: String, dir: Option<String>, repo: Option<String>, replace: bool) -> ! {
@@ -291,13 +629,17 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
     }
     let root = rapp_net::config::home();
     let mut center = crate::center::url().await;
+    let mut why: Option<String> = None;
     let all = projects(&root, center.as_deref()).await;
     let picked = pick(&all, &project).unwrap_or_else(|why| out.fail("failed", &not_picked(&all, &project, &why), None)).clone();
     let mut center_repo = None;
     if let Some(url) = &center {
         match crate::center::get_doc(url, "context").await {
             Ok((_, data)) => center_repo = context_from(&data).remove(&picked.id),
-            Err(_) => center = None,
+            Err(e) => {
+                center = None;
+                why = Some(e);
+            }
         }
     }
     let plan = here_plan(&dir, repo.as_deref(), replace, center_repo.as_deref()).unwrap_or_else(|e| {
@@ -312,7 +654,10 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
                 let (code, line) = here_message(&HereErr::Differs { center: theirs, here: plan.repo.clone() });
                 out.fail(code, &line, None)
             }
-            Err(CenterErr::Unreachable) => center = None,
+            Err(CenterErr::Unreachable(e)) => {
+                center = None;
+                why = Some(e);
+            }
         }
     }
     let dir_text = plan.dir.display().to_string();
@@ -328,7 +673,8 @@ async fn here(out: Out, project: String, dir: Option<String>, repo: Option<Strin
         crate::say::plain(&dir_text)
     );
     if center.is_none() {
-        text.push_str("\n中心服务没连上，别的设备暂时看不到。连上后再运行同一条命令就好。");
+        text.push('\n');
+        text.push_str(&unsynced_line(why.as_deref()));
     }
     out.ok(
         json!({"project": {"id": picked.id, "name": picked.name}, "repo": plan.repo, "dir": dir_text, "center": center.is_some()}),
@@ -353,7 +699,7 @@ pub async fn run(what: What, json: bool) {
             }
         }
         What::Here { project, dir, repo, replace } => here(out, project, dir, repo, replace).await,
-        What::Ls { .. } => out.fail("failed", "还没做", None),
+        What::Ls { project, all } => ls(out, project, all).await,
     }
 }
 
@@ -597,6 +943,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refusal_is_dropped_when_the_retry_on_the_newer_copy_is_accepted() {
+        let (url, seen) = serve(vec![
+            ok_json(r#"{"at":7,"data":{"v":1,"projects":{"mine":{"repo":"r-other"}}}}"#),
+            conflict(r#"{"at":9,"data":{"v":1,"projects":{}}}"#),
+            no_content(),
+        ])
+        .await;
+        assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Ok(()));
+        assert_eq!(body_of(&seen.lock().unwrap()[2])["data"], json!({"v":1,"projects":{"mine":{"repo":"r1"}}}));
+    }
+
+    #[tokio::test]
     async fn the_center_step_reports_an_address_written_in_between() {
         let (url, _) = serve(vec![
             ok_json(r#"{"at":7,"data":{"v":1,"projects":{"mine":{"repo":"r-other"}}}}"#),
@@ -604,6 +962,276 @@ mod tests {
         ])
         .await;
         assert_eq!(write_center(&url, "mine", "r1", false, 20).await, Err(CenterErr::Differs("r-other".into())));
-        assert_eq!(write_center("http://127.0.0.1:1", "mine", "r1", false, 20).await, Err(CenterErr::Unreachable));
+        assert!(matches!(write_center("http://127.0.0.1:1", "mine", "r1", false, 20).await, Err(CenterErr::Unreachable(why)) if why.contains("连不上")));
+    }
+
+    use crate::ctx_table::Table;
+
+    fn world() -> (tempfile::TempDir, Vec<Project>, BTreeMap<String, Here>, BTreeMap<String, String>) {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("hemory-vault");
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("notes")).unwrap();
+        fs::create_dir_all(dir.join("deep/er")).unwrap();
+        fs::write(dir.join("CONTEXT.md"), "---\nentries:\n  - use: 代码\n    kind: git\n    where: git@h:a/hemory.git\n  - use: 工单\n    kind: mcp\n    where: https://mcp.plain.com/mcp\n    read-only: true\n  - use: 记录\n    kind: dir\n    where: notes/\n  - use: 旧稿\n    kind: dir\n    where: old/\n  - use: 需求\n    kind: mcp\n    where:\n    note: ONES\n---\n约定一\n").unwrap();
+        let all = vec![
+            Project { id: "aaaa1111".into(), name: "hemory".into() },
+            Project { id: "bbbb2222".into(), name: "rapp".into() },
+            Project { id: "cccc3333".into(), name: "空".into() },
+        ];
+        let mut local = BTreeMap::new();
+        local.insert("aaaa1111".into(), Here { dir: dir.display().to_string(), repo: "git@h:a/v.git".into() });
+        let mut center = BTreeMap::new();
+        center.insert("aaaa1111".into(), "git@h:a/v.git".into());
+        center.insert("bbbb2222".into(), "git@h:a/rapp.git".into());
+        (t, all, local, center)
+    }
+
+    #[test]
+    fn by_name_and_from_a_subdir_are_the_same() {
+        let (t, all, local, center) = world();
+        let a = view(Some("hemory"), Path::new("/"), &all, &local, &center).unwrap();
+        let b = view(None, &t.path().join("hemory-vault/deep/er"), &all, &local, &center).unwrap();
+        assert_eq!(a, b);
+        assert!(matches!(&a, View::Table { project: Some(p), table, .. } if p.name == "hemory" && table.entries.len() == 5));
+    }
+
+    #[test]
+    fn known_repo_but_not_on_this_host() {
+        let (_t, all, local, center) = world();
+        assert_eq!(view(Some("rapp"), Path::new("/"), &all, &local, &center), Ok(View::NotHere { project: all[1].clone(), repo: "git@h:a/rapp.git".into() }));
+        assert_eq!(view(Some("空"), Path::new("/"), &all, &local, &center), Ok(View::Unbound { project: all[2].clone() }));
+        assert_eq!(view(Some("nope"), Path::new("/"), &all, &local, &center), Err(Pick::None));
+    }
+
+    #[test]
+    fn a_project_moved_to_another_repo_is_not_here_under_the_new_address() {
+        let (t, all, local, mut center) = world();
+        center.insert("aaaa1111".into(), "git@h:a/new.git".into());
+        let want = Ok(View::NotHere { project: all[0].clone(), repo: "git@h:a/new.git".into() });
+        assert_eq!(view(Some("hemory"), Path::new("/"), &all, &local, &center), want);
+        assert_eq!(view(None, &t.path().join("hemory-vault/deep"), &all, &local, &center), want);
+    }
+
+    #[test]
+    fn center_off_still_works_from_the_local_copy() {
+        let (_t, all, local, _) = world();
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &BTreeMap::new()), Ok(View::Table { repo, .. }) if repo == "git@h:a/v.git"));
+    }
+
+    #[test]
+    fn local_dir_gone_is_not_here() {
+        let (t, all, local, center) = world();
+        fs::remove_dir_all(t.path().join("hemory-vault")).unwrap();
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &center), Ok(View::NotHere { repo, .. }) if repo == "git@h:a/v.git"));
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &BTreeMap::new()), Ok(View::NotHere { repo, .. }) if repo == "git@h:a/v.git"));
+    }
+
+    #[test]
+    fn unbound_repo_with_a_table_still_prints() {
+        let (t, all, _, center) = world();
+        let dir = t.path().join("hemory-vault");
+        assert!(matches!(view(None, &dir, &all, &BTreeMap::new(), &center), Ok(View::Table { project: None, repo, .. }) if repo.is_empty()));
+        fs::write(dir.join(".git/config"), "[remote \"origin\"]\n\turl = git@h:a/o.git\n").unwrap();
+        assert!(matches!(view(None, &dir, &all, &BTreeMap::new(), &center), Ok(View::Table { project: None, repo, .. }) if repo == "git@h:a/o.git"));
+        fs::write(dir.join(".git/config"), "[remote \"origin\"]\n\turl = https://u:secret@h/o.git\n").unwrap();
+        let v = view(None, &dir, &all, &BTreeMap::new(), &center).unwrap();
+        assert!(matches!(&v, View::Table { repo, .. } if repo.is_empty()));
+        assert!(!text(&v).contains("上下文仓库") && !text(&v).contains("secret"));
+        assert_eq!(json(&v)["repo"], "");
+        assert!(json(&v)["project"].is_null());
+    }
+
+    #[test]
+    fn from_a_place_that_is_no_repo_or_two_projects() {
+        let (t, mut all, mut local, center) = world();
+        assert_eq!(view(None, t.path(), &all, &local, &center), Err(Pick::None));
+        let dir = t.path().join("hemory-vault");
+        local.insert("bbbb2222".into(), Here { dir: dir.display().to_string(), repo: "git@h:a/rapp.git".into() });
+        // An id that is not in the project table does not count as bound.
+        local.insert("zzzz9999".into(), Here { dir: dir.display().to_string(), repo: "r".into() });
+        assert_eq!(view(None, &dir, &all, &local, &center), Err(Pick::Many(vec!["hemory (aaaa1111)".into(), "rapp (bbbb2222)".into()])));
+        all.truncate(1);
+        assert!(matches!(view(None, &dir, &all, &local, &center), Ok(View::Table { project: Some(_), .. })));
+    }
+
+    #[test]
+    fn no_table_and_bad_table() {
+        let (t, all, local, center) = world();
+        let f = t.path().join("hemory-vault/CONTEXT.md");
+        fs::write(&f, "---\nentries:\n  - use: a\n    kind: git\n    where: x\n    token: abc\n---\n").unwrap();
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &center), Ok(View::BadTable { bad, .. }) if bad.line == 6));
+        fs::write(&f, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &center), Ok(View::BadTable { bad, .. }) if bad.line == 1 && bad.why.contains("读不了")));
+        fs::remove_file(&f).unwrap();
+        assert!(matches!(view(Some("hemory"), Path::new("/"), &all, &local, &center), Ok(View::NoTable { project: Some(_), .. })));
+        assert!(matches!(view(None, &t.path().join("hemory-vault"), &all, &BTreeMap::new(), &center), Ok(View::NoTable { project: None, .. })));
+    }
+
+    #[test]
+    fn text_shape() {
+        let (t, all, local, center) = world();
+        let out = text(&view(Some("hemory"), Path::new("/"), &all, &local, &center).unwrap());
+        let dir = t.path().join("hemory-vault");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "hemory");
+        assert_eq!(lines[1], "上下文仓库  git@h:a/v.git");
+        assert_eq!(lines[2], format!("本机目录    {}", dir.display()));
+        assert_eq!(lines[3], "");
+        assert!(lines[4].starts_with("用途") && lines[4].contains("类型") && lines[4].ends_with("在哪"));
+        assert!(out.contains(&format!("{}", dir.join("notes").display())));
+        assert!(!out.contains("notes/"));
+        assert!(out.lines().any(|l| l.starts_with("旧稿") && l.ends_with("不在")));
+        assert!(!out.lines().any(|l| l.starts_with("记录") && l.ends_with("不在")));
+        assert!(out.lines().any(|l| l.starts_with("工单") && l.ends_with("只读")));
+        assert!(out.lines().any(|l| l.starts_with("需求") && l.contains("（还没填）") && l.ends_with("ONES")));
+        assert!(out.lines().all(|l| l == l.trim_end()), "{out}");
+        assert!(out.ends_with("约定\n约定一\n"));
+    }
+
+    #[test]
+    fn text_puts_note_then_read_only_then_missing() {
+        let (t, ..) = world();
+        let dir = t.path().to_path_buf();
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: "gone/".into(), read_only: true, note: "n".into() };
+        let out = text(&View::Table { project: None, repo: String::new(), dir, table: Table { entries: vec![e], notes: String::new() } });
+        assert!(out.lines().any(|l| l.ends_with("n  只读  不在")), "{out}");
+        assert!(!out.contains("约定"));
+    }
+
+    #[test]
+    fn an_empty_table_says_so_in_one_line() {
+        let v = View::Table { project: None, repo: String::new(), dir: "/d".into(), table: Table { entries: vec![], notes: String::new() } };
+        let out = text(&v);
+        assert!(out.contains("入口表是空的") && !out.contains("用途"), "{out}");
+    }
+
+    #[test]
+    fn text_cuts_long_notes_at_40_lines() {
+        let v = View::Table { project: None, repo: "r".into(), dir: "/d".into(), table: Table { entries: vec![], notes: (1..=45).map(|i| format!("第 {i} 行\n")).collect() } };
+        let out = text(&v);
+        assert!(out.contains("第 40 行\n") && !out.contains("第 41 行"));
+        assert!(out.ends_with("还有 5 行，见 CONTEXT.md\n"));
+        assert!(out.starts_with("这个仓库还没有绑到项目上\n"));
+    }
+
+    #[test]
+    fn text_never_passes_terminal_escapes() {
+        let e = Entry { use_: "a\x1b[31m".into(), kind: Kind::Mcp, where_: "x\x07".into(), read_only: false, note: "n\x1b]0;t\x07".into() };
+        let v = View::Table { project: None, repo: "r".into(), dir: "/d".into(), table: Table { entries: vec![e], notes: "ok\x1b[2J\nline\u{9b}2\n".into() } };
+        let out = text(&v);
+        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+        assert!(out.contains("ok[2J\nline2\n"), "{out:?}");
+        assert_eq!(json(&v)["entries"][0]["use"], "a\x1b[31m");
+    }
+
+    #[test]
+    fn not_here_says_the_next_step() {
+        let out = text(&View::NotHere { project: Project { id: "bbbb2222".into(), name: "rapp".into() }, repo: "git@h:a/rapp.git".into() });
+        assert!(out.contains("git@h:a/rapp.git"));
+        assert!(out.contains("rapp ctx here rapp"));
+    }
+
+    #[test]
+    fn the_other_failures_say_the_next_step() {
+        let p = Project { id: "bbbb2222".into(), name: "rapp".into() };
+        let out = text(&View::NoTable { project: None, dir: "/d".into() });
+        assert!(out.contains("这个仓库还没有入口表") && out.contains("rapp ctx init"), "{out}");
+        let out = text(&View::Unbound { project: p });
+        assert!(out.contains("rapp") && out.contains("rapp ctx here rapp"), "{out}");
+        let out = text(&View::BadTable { dir: "/d".into(), bad: crate::ctx_table::Bad { line: 6, why: "不认识的键".into() } });
+        assert!(out.contains("/d") && out.contains("CONTEXT.md") && out.contains("6") && out.contains("不认识的键"), "{out}");
+    }
+
+    #[test]
+    fn json_shape() {
+        let (t, all, local, center) = world();
+        let j = json(&view(Some("hemory"), Path::new("/"), &all, &local, &center).unwrap());
+        assert_eq!(j["project"], json!({"id":"aaaa1111","name":"hemory"}));
+        assert_eq!(j["repo"], "git@h:a/v.git");
+        assert_eq!(j["entries"][1], json!({"use":"工单","kind":"mcp","where":"https://mcp.plain.com/mcp","read-only":true,"note":""}));
+        assert_eq!(j["entries"][2]["path"], t.path().join("hemory-vault/notes").display().to_string());
+        assert_eq!(j["entries"][2]["exists"], true);
+        assert_eq!(j["entries"][3]["exists"], false);
+        assert_eq!(j["notes"], "约定一\n");
+        let n = json(&View::NotHere { project: all[1].clone(), repo: "git@h:a/rapp.git".into() });
+        assert_eq!((n["error"].as_str(), n["repo"].as_str()), (Some("not_here"), Some("git@h:a/rapp.git")));
+        assert_eq!(n["project"], json!({"id":"bbbb2222","name":"rapp"}));
+        assert_eq!(n["message"], text(&View::NotHere { project: all[1].clone(), repo: "git@h:a/rapp.git".into() }));
+    }
+
+    #[test]
+    fn json_of_a_dir_entry_without_a_where_and_of_the_failures() {
+        let e = Entry { use_: "a".into(), kind: Kind::Dir, where_: String::new(), read_only: false, note: String::new() };
+        let v = View::Table { project: None, repo: String::new(), dir: "/d".into(), table: Table { entries: vec![e], notes: String::new() } };
+        let j = json(&v);
+        assert!(j["entries"][0]["path"].is_null());
+        assert_eq!(j["entries"][0]["exists"], false);
+        assert!(text(&v).contains("（还没填）") && !text(&v).contains("不在"));
+        let j = json(&View::NoTable { project: None, dir: "/d".into() });
+        assert_eq!((j["error"].as_str(), j["dir"].as_str()), (Some("no_table"), Some("/d")));
+        assert!(j["project"].is_null());
+        let j = json(&View::BadTable { dir: "/d".into(), bad: crate::ctx_table::Bad { line: 6, why: "x".into() } });
+        assert_eq!((j["error"].as_str(), j["line"].as_u64(), j["dir"].as_str()), (Some("bad_table"), Some(6), Some("/d")));
+        let j = json(&View::Unbound { project: Project { id: "i".into(), name: "n".into() } });
+        assert_eq!((j["error"].as_str(), j["project"]["name"].as_str()), (Some("unbound"), Some("n")));
+    }
+
+    #[test]
+    fn all_lists_bound_projects_and_counts_the_deleted_ones() {
+        let (_t, all, mut local, center) = world();
+        local.insert("zzzz9999".into(), Here { dir: "/x".into(), repo: "r".into() });
+        let a = all_output(&all, &local, &center);
+        assert_eq!(a.views.len(), 2);
+        assert_eq!(a.gone, 1);
+        assert_eq!(all_exit(&a), 0);
+        let out = all_text(&a);
+        assert!(out.starts_with("hemory\n") && out.contains("\n\nrapp\n"), "{out}");
+        assert!(!out.contains("zzzz9999"));
+        assert!(out.ends_with("\n\n有 1 条记录的项目已经不在了\n"), "{out}");
+        let j = all_json(&a);
+        assert_eq!((j["ok"].clone(), j["gone"].clone()), (json!(true), json!(1)));
+        assert_eq!((j["projects"][0]["ok"].clone(), j["projects"][1]["ok"].clone()), (json!(true), json!(false)));
+        assert_eq!(j["projects"][1]["error"], "not_here");
+    }
+
+    #[test]
+    fn all_exit_codes() {
+        let (_t, all, local, center) = world();
+        let only_here = all_output(&all, &BTreeMap::new(), &center);
+        assert_eq!(all_exit(&only_here), 8);
+        let j = all_json(&only_here);
+        assert_eq!((j["ok"].clone(), j["error"].clone()), (json!(false), json!("not_here")));
+        let nothing = all_output(&all, &local, &BTreeMap::new());
+        assert_eq!(all_exit(&nothing), 0);
+        let none = all_output(&all, &BTreeMap::new(), &BTreeMap::new());
+        assert_eq!(all_exit(&none), 1);
+        assert!(all_text(&none).contains("还没有项目记过上下文仓库"), "{}", all_text(&none));
+        assert_eq!(all_json(&none)["projects"], json!([]));
+        let mut broken = BTreeMap::new();
+        broken.insert("cccc3333".to_string(), Here { dir: "/nowhere".into(), repo: "r".into() });
+        let one = all_output(&all, &broken, &BTreeMap::new());
+        assert_eq!(all_exit(&one), 8);
+    }
+
+    #[test]
+    fn the_ls_pick_lines() {
+        let all = two();
+        assert!(ls_pick_message(None, &all, &Pick::None).contains("这里不在 git 仓库里"));
+        assert!(ls_pick_message(None, &all, &Pick::None).contains("--all"));
+        let m = ls_pick_message(None, &all, &Pick::Many(vec!["a (11111111)".into(), "b (22222222)".into()]));
+        assert!(m.contains("a (11111111)") && m.contains("b (22222222)"), "{m}");
+        assert!(ls_pick_message(Some("nope"), &all, &Pick::None).contains("现有的项目"));
+    }
+
+    #[test]
+    fn the_unsynced_line_keeps_the_cause() {
+        let none = unsynced_line(None);
+        assert!(none.contains("没有在用中心服务") && !none.contains('\n'), "{none}");
+        let old = unsynced_line(Some("这个中心服务太旧，没有设置同步"));
+        assert!(old.contains("升级") && !old.contains('\n'), "{old}");
+        let off = unsynced_line(Some("连不上中心服务（http://h:1）：connection refused"));
+        assert!(off.contains("连不上") && off.contains("connection refused") && !off.contains("升级"), "{off}");
+        assert!(!unsynced_line(Some("a\nb\x1b")).contains(['\n', '\x1b']));
     }
 }

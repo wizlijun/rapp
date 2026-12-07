@@ -70,7 +70,7 @@ pub(crate) async fn edit_doc(url: &str, name: &str, now: u64, change: &dyn Fn(Va
     let (mut base, mut data) = get_doc(url, name).await?;
     for _ in 0..2 {
         let next = change(data);
-        match put_doc(url, name, now.max(base + 1), base, &next).await? {
+        match put_doc(url, name, now.max(base.saturating_add(1)), base, &next).await? {
             Put::Done => return Ok(()),
             Put::Stale { at, data: theirs } => (base, data) = (at, theirs),
         }
@@ -276,6 +276,12 @@ mod tests {
     use super::testsrv::*;
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn edit_doc_survives_a_document_at_the_largest_time() {
+        let (url, _) = serve(vec![ok_json(r#"{"at":18446744073709551615,"data":null}"#), no_content()]).await;
+        assert_eq!(edit_doc(&url, "x", 5, &|d| d).await, Ok(()));
+    }
 
     #[test]
     fn the_table_has_names_times_and_sizes_never_contents() {

@@ -23,6 +23,15 @@ pub fn error_json(code: &str, message: &str, page: Option<&str>) -> Value {
     json!({"ok": false, "error": code, "message": message, "page": page})
 }
 
+/// Like `error_json`, with the fields of `extra` (an object) added.
+pub fn error_json_with(code: &str, message: &str, extra: Value) -> Value {
+    let mut o = error_json(code, message, None);
+    if let Value::Object(m) = extra {
+        o.as_object_mut().unwrap().extend(m);
+    }
+    o
+}
+
 #[derive(Clone, Copy)]
 pub struct Out {
     pub json: bool,
@@ -49,6 +58,17 @@ impl Out {
         }
         let _ = std::io::stdout().flush();
         std::process::exit(0)
+    }
+
+    /// A failure with more fields in its JSON (`ok`, `error`, `message` and `page` stay).
+    pub fn fail_with(&self, code: &str, message: &str, extra: Value) -> ! {
+        if self.json {
+            println!("{}", error_json_with(code, message, extra));
+            let _ = std::io::stdout().flush();
+        } else {
+            eprintln!("{message}");
+        }
+        std::process::exit(exit_code(code))
     }
 
     pub fn fail(&self, code: &str, message: &str, page: Option<&str>) -> ! {
@@ -92,6 +112,12 @@ mod tests {
         ] {
             assert_eq!(exit_code(code), n, "{code}");
         }
+    }
+
+    #[test]
+    fn extra_fields_join_the_error_object() {
+        let o = error_json_with("not_here", "m", json!({"repo": "r", "message": "m"}));
+        assert_eq!(o, json!({"ok": false, "error": "not_here", "message": "m", "page": null, "repo": "r"}));
     }
 
     #[test]
