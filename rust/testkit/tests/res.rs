@@ -1,6 +1,6 @@
 #![cfg(unix)]
 //! Files a terminal session hands over (session-resources spec): `res_add` and `res_ls` on one device, with a live
-//! `rapp-term` session, another device that lists them, and `rapp res` against both.
+//! `rapp-term` session, another device that lists and gets them, and `rapp res` against both.
 
 mod common;
 
@@ -14,7 +14,9 @@ use rapp_net::res_addr;
 use rapp_wire::{Identity, Key};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A service with a data root and the real `rapp-term`, terminals allowed, and a scratch dir for the test's files.
 struct Rig {
@@ -354,15 +356,28 @@ async fn list_is_refused_like_terminals() {
     a.log_has_no("a.png");
 }
 
+type Served = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
 /// A device `123456789` on 127.0.0.1 that lets everyone with `key` in, answers `ping`, and everything else with `reply`.
 fn fake_device(key: &Key, reply: Value) -> (String, quinn::Endpoint) {
-    let me = std::sync::Arc::new(Identity::generate().unwrap());
+    fake_device_with(key, move |_, mut s, _| {
+        let reply = reply.clone();
+        Box::pin(async move {
+            let _ = write_json(&mut s, &reply).await;
+            let _ = s.shutdown().await;
+        })
+    })
+}
+
+/// The same, where `serve` gets each request but `ping`, the stream at its reply, and the connection.
+fn fake_device_with(key: &Key, serve: impl Fn(Value, Pipe, quinn::Connection) -> Served + Send + Sync + 'static) -> (String, quinn::Endpoint) {
+    let me = Arc::new(Identity::generate().unwrap());
     let cfg = rapp_wire::tls::device_server_config(&me, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
     let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let (server, key) = (ep.clone(), std::sync::Arc::new(Key { relay: key.relay, root: key.root }));
+    let (server, key, serve) = (ep.clone(), Arc::new(Key { relay: key.relay, root: key.root }), Arc::new(serve));
     tokio::spawn(async move {
         while let Some(incoming) = server.accept().await {
-            let (me, key, reply) = (me.clone(), key.clone(), reply.clone());
+            let (me, key, serve) = (me.clone(), key.clone(), serve.clone());
             tokio::spawn(async move {
                 let Ok(conn) = incoming.await else { return };
                 let home = tempfile::tempdir().unwrap();
@@ -380,8 +395,12 @@ fn fake_device(key: &Key, reply: Value) -> (String, quinn::Endpoint) {
                         greeted = true;
                     }
                     let Ok(op) = read_json(&mut s).await else { return };
-                    let _ = write_json(&mut s, &if op["op"] == "ping" { ok(json!({})) } else { reply.clone() }).await;
-                    let _ = tokio::io::AsyncWriteExt::shutdown(&mut s).await;
+                    if op["op"] == "ping" {
+                        let _ = write_json(&mut s, &ok(json!({}))).await;
+                        let _ = s.shutdown().await;
+                    } else {
+                        tokio::spawn(serve(op, s, conn.clone()));
+                    }
                 }
             });
         }
@@ -442,6 +461,443 @@ async fn a_full_list_of_long_paths_reaches_another_device() {
     wait_log(&a.home, "request", |v| v["op"] == "res_list" && v["path"] == "relay").await;
     let ways: Vec<Value> = log_events(&a.home).iter().filter(|v| v["op"] == "res_list").map(|v| v["path"].clone()).collect();
     assert_eq!(ways, ["lan", "relay"]);
+}
+
+// ---- get ----
+
+/// The session of the fake `rapp-term`.
+const WORK: &str = "term:pty:work";
+
+/// A, and C, which knows it as `mini` on the LAN; both with the fake `rapp-term`.
+async fn pair() -> (Rig, Rig) {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    (a, c)
+}
+
+fn noise(n: usize) -> Vec<u8> {
+    let mut b = vec![0; n];
+    rand::RngCore::fill_bytes(&mut rand::rng(), &mut b);
+    b
+}
+
+fn mtime(p: &Path) -> SystemTime {
+    std::fs::metadata(p).unwrap().modified().unwrap()
+}
+
+fn mtime_ms(p: &Path) -> u128 {
+    mtime(p).duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis()
+}
+
+fn set_mtime(p: &Path, t: SystemTime) {
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+}
+
+/// `<p>.rapp-part`.
+fn part(p: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.rapp-part", p.display()))
+}
+
+fn size(p: &Path) -> u64 {
+    std::fs::metadata(p).map_or(0, |m| m.len())
+}
+
+/// Until `done`, within `WAIT`.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done() {
+        assert!(Instant::now() < end, "{what}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+impl Rig {
+    /// A file of its scratch dir with `bytes`, handed over by `term`: its path and address.
+    async fn hand(&self, term: &str, name: &str, bytes: &[u8]) -> (PathBuf, String) {
+        let p = self.files.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        let r = self.ipc(json!({"cmd":"res_add","term":term,"paths":[p]})).await;
+        (p, r["added"][0]["addr"].as_str().unwrap_or_else(|| panic!("{r}")).to_string())
+    }
+
+    async fn get(&self, addr: &str) -> Value {
+        self.ipc(json!({"cmd":"res_get","addr":addr})).await
+    }
+
+    /// Where it keeps what it got from `path` of device `id`.
+    fn copy(&self, id: &str, path: &Path) -> PathBuf {
+        self.root.join("files/from").join(id).join(path.strip_prefix("/").unwrap())
+    }
+
+    /// The `get` lines of its trace, once there are `n` of them.
+    async fn gets(&self, n: usize) -> Vec<Value> {
+        let lines = || self.trace().into_iter().filter(|l| l["op"] == "get").collect::<Vec<Value>>();
+        until(&format!("{n} lines: {:?}", lines()), || lines().len() >= n).await;
+        // One more would be on its way by now.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let l = lines();
+        assert_eq!(l.len(), n, "{l:?}");
+        l
+    }
+}
+
+#[tokio::test]
+async fn get_copies_the_bytes() {
+    let (a, c) = pair().await;
+    let bytes = noise(1 << 20);
+    let (f, addr) = a.hand(WORK, "报告 1.bin", &bytes).await;
+    set_mtime(&f, SystemTime::now() - Duration::from_secs(5000));
+    let copy = c.copy(&a.id, &f);
+    let r = c.get(&addr).await;
+    assert_eq!(r, json!({"ok":true,"path":copy,"bytes":1 << 20,"fresh":true}));
+    assert!(std::fs::read(&copy).unwrap() == bytes);
+    assert_eq!(mtime_ms(&copy), mtime_ms(&f));
+    assert!(!part(&copy).exists());
+    assert_eq!(mode(&c.root.join("files/from")), 0o700);
+
+    let mut line = json!({"op":"get","dir":"out","peer":c.id,"term":WORK,"path":f,"bytes":1 << 20,"how":"said","ui":false,"result":"ok"});
+    let mut got = a.gets(1).await.remove(0);
+    assert!(got["ts"].take().as_u64().unwrap() > 1_700_000_000_000);
+    line["ts"] = Value::Null;
+    assert_eq!(got, line);
+    (line["dir"], line["peer"], line["how"]) = (json!("in"), json!(a.id), Value::Null);
+    got = c.gets(1).await.remove(0);
+    got["ts"] = Value::Null;
+    assert_eq!(got, line);
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_get").await;
+    assert!(l["result"] == "ok" && !l.to_string().contains(WORK), "{l}");
+    for x in [&a, &c] {
+        x.log_has_no("报告");
+    }
+}
+
+#[tokio::test]
+async fn get_twice_moves_nothing() {
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a.bin", &noise(300_000)).await;
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    let r = c.get(&addr).await;
+    assert_eq!(r, json!({"ok":true,"path":c.copy(&a.id, &f),"bytes":300_000,"fresh":false}));
+    assert_eq!(a.gets(1).await[0]["dir"], "out");
+    let mine: Vec<Value> = c.gets(2).await.iter().map(|l| l["bytes"].clone()).collect();
+    assert_eq!(mine, [300_000, 0]);
+}
+
+#[tokio::test]
+async fn get_takes_the_newer_file() {
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a.bin", &noise(300_000)).await;
+    let copy = c.copy(&a.id, &f);
+    c.get(&addr).await;
+    // Longer, shorter, empty, and of the same size.
+    for (i, n) in [400_000, 1000, 0, 2000, 2000].into_iter().enumerate() {
+        let bytes = noise(n);
+        std::fs::write(&f, &bytes).unwrap();
+        set_mtime(&f, SystemTime::now() + Duration::from_secs(60 * (i as u64 + 1)));
+        let r = c.get(&addr).await;
+        assert_eq!((&r["fresh"], &r["bytes"]), (&json!(true), &json!(n)), "{r}");
+        assert!(std::fs::read(&copy).unwrap() == bytes, "{n}");
+        assert_eq!(std::fs::read_dir(copy.parent().unwrap()).unwrap().count(), 1, "only the file");
+    }
+}
+
+#[tokio::test]
+async fn get_what_was_not_handed_over() {
+    let (a, c) = pair().await;
+    let f = a.file("secret.md", "x");
+    let addr = res_addr::format(&a.id, WORK, &f);
+    assert_eq!(c.get(&addr).await, err("not handed over"));
+    assert!(!c.root.join("files/from").exists());
+    for (l, dir) in [(a.gets(1).await, "out"), (c.gets(1).await, "in")] {
+        assert_eq!((&l[0]["dir"], &l[0]["result"], &l[0]["bytes"]), (&json!(dir), &json!("not handed over"), &json!(0)), "{l:?}");
+    }
+    a.log_has_no("secret");
+    c.log_has_no("secret");
+    // A refusal that says nothing about the file is no reason to give out an old copy.
+    let (f, addr) = a.hand(WORK, "b.md", b"old").await;
+    c.get(&addr).await;
+    std::fs::write(a.home.join("term.json"), r#"{"allow":false}"#).unwrap();
+    assert_eq!(c.get(&addr).await, err("terminal sessions are off"));
+    assert_eq!(std::fs::read(c.copy(&a.id, &f)).unwrap(), b"old");
+}
+
+#[tokio::test]
+async fn get_resumes_from_the_part() {
+    let (a, c) = pair().await;
+    let bytes = noise(1 << 20);
+    let (f, addr) = a.hand(WORK, "a.bin", &bytes).await;
+    let copy = c.copy(&a.id, &f);
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(part(&copy), &bytes[..4096]).unwrap();
+    set_mtime(&part(&copy), mtime(&f));
+    let r = c.get(&addr).await;
+    assert_eq!((&r["fresh"], &r["bytes"]), (&json!(true), &json!(1 << 20)), "{r}");
+    assert!(std::fs::read(&copy).unwrap() == bytes);
+    assert!(!part(&copy).exists());
+    assert_eq!(a.gets(1).await[0]["bytes"], (1 << 20) - 4096);
+    assert_eq!(c.gets(1).await[0]["bytes"], (1 << 20) - 4096);
+}
+
+#[tokio::test]
+async fn get_does_not_resume_another_version() {
+    let (a, c) = pair().await;
+    for n in [300_000, 200_000, 4000] {
+        // The part is the first 5000 bytes of an older file of 200 000. The new one: larger, the same size, shorter than the part.
+        let old = noise(200_000);
+        let (f, addr) = a.hand(WORK, &format!("{n}.bin"), &old).await;
+        let copy = c.copy(&a.id, &f);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(part(&copy), &old[..5000]).unwrap();
+        set_mtime(&part(&copy), mtime(&f));
+        let new = noise(n);
+        std::fs::write(&f, &new).unwrap();
+        set_mtime(&f, SystemTime::now() + Duration::from_secs(60));
+        let r = c.get(&addr).await;
+        assert_eq!((&r["ok"], &r["bytes"]), (&json!(true), &json!(n)), "{r}");
+        assert!(std::fs::read(&copy).unwrap() == new, "{n}");
+        assert!(!part(&copy).exists());
+    }
+}
+
+#[tokio::test]
+async fn get_after_the_session_ended() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (win, t) = a.term("res", &[]).await;
+    let (f, addr) = a.hand(&t, "a.md", b"hello").await;
+    let (_, never) = a.hand(&t, "b.md", b"x").await;
+    let began = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    drop(win);
+    let end = Instant::now() + WAIT;
+    let mut r = loop {
+        let r = c.get(&addr).await;
+        if r["stale"] == true || Instant::now() > end {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let copy = c.copy(&a.id, &f);
+    let at = r["at"].take().as_u64().unwrap();
+    assert!(at + 2000 > began && at < began + 60_000, "{at} {began}");
+    assert_eq!(r, json!({"ok":true,"path":copy,"stale":true,"why":"no session","at":null}));
+    assert_eq!(std::fs::read(&copy).unwrap(), b"hello");
+    assert_eq!(c.get(&never).await, err("no session"));
+}
+
+#[tokio::test]
+async fn get_gives_the_old_copy_when_there_is_no_other() {
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a.md", b"hello").await;
+    let (g, never) = a.hand(WORK, "b.md", b"x").await;
+    set_mtime(&f, SystemTime::now() - Duration::from_secs(5000));
+    c.get(&addr).await;
+    let copy = c.copy(&a.id, &f);
+    std::fs::remove_file(&f).unwrap();
+    std::fs::remove_file(&g).unwrap();
+    let r = c.get(&addr).await;
+    assert_eq!((&r["path"], &r["stale"], &r["why"]), (&json!(copy), &json!(true), &json!("gone")), "{r}");
+    assert!(r["at"].as_u64().unwrap() as u128 > mtime_ms(&copy) + 4_000_000, "when it was fetched, not the file's time: {r}");
+    assert_eq!(c.get(&never).await, err("gone"));
+    assert_eq!(c.gets(3).await[1]["result"], "gone");
+    a.svc.stop();
+    let r = c.get(&addr).await;
+    assert_eq!((&r["path"], &r["stale"], &r["why"]), (&json!(copy), &json!(true), &json!("offline")), "{r}");
+    assert_eq!(c.get(&never).await, err("offline"));
+    assert_eq!(std::fs::read(&copy).unwrap(), b"hello");
+}
+
+#[tokio::test]
+async fn get_of_this_device_is_the_file_itself() {
+    let a = Rig::start_on(bins()).await;
+    let (f, addr) = a.hand(WORK, "a.md", b"hello").await;
+    assert_eq!(a.get(&addr).await, json!({"ok":true,"path":f,"bytes":5,"fresh":false}));
+    assert_eq!(a.get(&res_addr::format(&a.id, WORK, &a.file("b.md", "x"))).await, err("not handed over"));
+    assert!(!a.root.join("files/from").exists());
+    let l = a.gets(2).await;
+    assert_eq!((&l[0]["dir"], &l[0]["peer"], &l[0]["result"]), (&json!("local"), &Value::Null, &json!("ok")), "{l:?}");
+    assert_eq!(l[1]["result"], "not handed over");
+}
+
+/// The address of `/d/a.bin` on the fake device, and where `c` keeps it.
+fn fake_file(c: &Rig) -> (String, PathBuf) {
+    (res_addr::format("123456789", WORK, "/d/a.bin"), c.copy("123456789", Path::new("/d/a.bin")))
+}
+
+#[tokio::test]
+async fn get_while_the_file_shrinks() {
+    let key = Key::new_local();
+    let (at, _ep) = fake_device_with(&key, |_, mut s, _| {
+        Box::pin(async move {
+            let _ = write_json(&mut s, &ok(json!({"size":500_000,"mtime":1_700_000_000_000u64}))).await;
+            let _ = s.write_all(&[7; 300_000]).await;
+            let _ = s.shutdown().await;
+        })
+    });
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    let (addr, copy) = fake_file(&c);
+    assert_eq!(c.get(&addr).await, err("changed"));
+    assert!(!copy.exists() && !part(&copy).exists());
+    let l = c.gets(1).await;
+    assert_eq!((&l[0]["bytes"], &l[0]["result"]), (&json!(300_000), &json!("changed")), "{l:?}");
+}
+
+#[tokio::test]
+async fn two_gets_of_one_file() {
+    let (a, c) = pair().await;
+    let bytes = noise(32 << 20);
+    let (f, addr) = a.hand(WORK, "a.bin", &bytes).await;
+    let (x, y) = tokio::join!(c.get(&addr), c.get(&addr));
+    let (won, lost) = if x["ok"] == true { (x, y) } else { (y, x) };
+    assert_eq!((&won["fresh"], lost), (&json!(true), err("busy")), "{won}");
+    assert!(std::fs::read(c.copy(&a.id, &f)).unwrap() == bytes);
+    assert_eq!(c.get(&addr).await["fresh"], false, "free again");
+}
+
+#[tokio::test]
+async fn a_connection_that_breaks_keeps_the_part() {
+    let key = Key::new_local();
+    let (bytes, half) = (Arc::new(noise(500_000)), 300_000);
+    let (asked, cut) = (Arc::new(Mutex::new(Vec::new())), Arc::new(tokio::sync::Notify::new()));
+    let (at, _ep) = fake_device_with(&key, {
+        let (bytes, asked, cut) = (bytes.clone(), asked.clone(), cut.clone());
+        move |op, mut s, conn| {
+            let (bytes, asked, cut) = (bytes.clone(), asked.clone(), cut.clone());
+            Box::pin(async move {
+                let from = op["offset"].as_u64().unwrap_or(0) as usize;
+                asked.lock().unwrap().push(from);
+                let _ = write_json(&mut s, &ok(json!({"size":bytes.len(),"mtime":1_700_000_000_123u64}))).await;
+                if from == 0 {
+                    let _ = s.write_all(&bytes[..half]).await;
+                    cut.notified().await;
+                    return conn.close(0u32.into(), b"gone");
+                }
+                let _ = s.write_all(&bytes[from..]).await;
+                let _ = s.shutdown().await;
+            })
+        }
+    });
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    let (addr, copy) = fake_file(&c);
+    let (r, ()) = tokio::join!(c.get(&addr), async {
+        until("half of it", || size(&part(&copy)) == half as u64).await;
+        cut.notify_one();
+    });
+    assert_eq!(r, err("broken off"));
+    assert!(!copy.exists());
+    assert_eq!((size(&part(&copy)), mtime_ms(&part(&copy))), (half as u64, 1_700_000_000_123));
+    assert_eq!(c.get(&addr).await["fresh"], true);
+    assert!(std::fs::read(&copy).unwrap() == *bytes && !part(&copy).exists());
+    // First for a whole file, then, the header being the part's, for the rest only.
+    assert_eq!(*asked.lock().unwrap(), [0, half]);
+}
+
+#[tokio::test]
+async fn get_through_the_relay_goes_on_after_a_break() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    let connected = |s: &Value| s["relay"] == "connected";
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, connected).await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[]).await;
+    let bytes = noise(32 << 20);
+    let (f, addr) = a.hand(WORK, "a.bin", &bytes).await;
+    let copy = c.copy(&a.id, &f);
+    // In the middle the giver loses its connection to the relay, and makes a new one.
+    let (r, ()) = tokio::join!(c.get(&addr), async {
+        until("some of it", || size(&part(&copy)) > 2 << 20).await;
+        a.ipc(json!({"cmd":"set_relay","relay":rig.addr,"key":rig.key.to_string()})).await;
+    });
+    assert_eq!(r, err("broken off"));
+    let had = size(&part(&copy));
+    assert!(!copy.exists() && had > 2 << 20 && had < 32 << 20, "{had}");
+    assert_eq!(mtime_ms(&part(&copy)), mtime_ms(&f));
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, connected).await;
+    let r = c.get(&addr).await;
+    assert_eq!(r["fresh"], true, "{r}");
+    assert!(std::fs::read(&copy).unwrap() == bytes && !part(&copy).exists());
+    let l = c.gets(2).await;
+    assert_eq!((&l[0]["result"], &l[1]["bytes"]), (&json!("broken off"), &json!((32 << 20) - had)), "{l:?}");
+    let l = a.gets(2).await;
+    assert_eq!((&l[0]["result"], &l[1]["bytes"]), (&json!("broken off"), &json!((32 << 20) - had)), "{l:?}");
+
+    // The giver itself goes away.
+    let (f, addr) = a.hand(WORK, "b.bin", &bytes).await;
+    let copy = c.copy(&a.id, &f);
+    let (r, ()) = tokio::join!(c.get(&addr), async {
+        until("some of it", || size(&part(&copy)) > 0).await;
+        a.svc.stop();
+    });
+    assert_eq!(r, err("broken off"));
+    assert!(!copy.exists() && part(&copy).exists());
+}
+
+/// In a channel the giver can be done while the last bytes still wait for the window: they must not go with its stream.
+#[tokio::test]
+async fn the_end_of_a_file_waits_for_a_slow_reader() {
+    use rapp_conn::dial::{Outbound, Target, Via};
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let c = Rig::start_with(bins(), on).await;
+    c.knows(&a, &rig.key, &[]).await;
+    let bytes = noise(rapp_conn::mux::WINDOW as usize + 30_000);
+    let (f, _) = a.hand(WORK, "a.bin", &bytes).await;
+    let out = Outbound::new(b_endpoint(), Arc::new(Identity::load_or_create(&c.home, "device").unwrap()), "c".into());
+    let op = rapp_net::msg::Op::ResGet { term: WORK.into(), path: f.to_str().unwrap().into(), offset: 0, ui: true };
+    let mut sent = out.request(&Via { relay: Some(&rig.addr), key: &rig.key }, &Target { id: &a.id, lan: &[], known: None }, &op).await.unwrap();
+    assert_eq!((sent.path, &sent.reply["size"]), ("relay", &json!(bytes.len())), "{}", sent.reply);
+    let l = a.gets(1).await;
+    assert_eq!((&l[0]["bytes"], &l[0]["result"], &l[0]["ui"]), (&json!(bytes.len()), &json!("ok"), &json!(true)), "the giver is done: {l:?}");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, sent.pipe.read_to_end(&mut got)).await.unwrap().unwrap();
+    assert!(got == bytes, "{}", got.len());
+}
+
+#[tokio::test]
+async fn get_takes_nothing_at_its_word() {
+    let key = Key::new_local();
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let (addr, copy) = fake_file(&c);
+    let heads = [
+        json!({"ok":true}),
+        json!({"ok":true,"size":1}),
+        json!({"ok":true,"mtime":1}),
+        json!({"ok":true,"size":"1","mtime":1}),
+        json!({"ok":true,"size":-1,"mtime":1}),
+        json!({"ok":true,"size":0,"mtime":1.5}),
+        json!({"ok":true,"size":0,"mtime":u64::MAX}),
+        json!({"ok":false}),
+        json!([1]),
+    ];
+    let next = Arc::new(Mutex::new(heads.clone().into_iter()));
+    let (at, _ep) = fake_device_with(&key, move |_, mut s, _| {
+        let next = next.clone();
+        Box::pin(async move {
+            let head = next.lock().unwrap().next().expect("each is asked for once");
+            let _ = write_json(&mut s, &head).await;
+            let _ = s.shutdown().await;
+        })
+    });
+    c.lists("123456789", &[at]);
+    for head in heads {
+        assert_eq!(c.get(&addr).await, err("bad reply"), "{head}");
+        assert!(!copy.parent().unwrap().exists(), "{head}");
+    }
+    let n = c.trace().len();
+    for bad in ["", "x", "rapp://mini/t/a", "rapp://../t/a", "rapp://023456789/t/a", "rapp://123456789/t/a/../../../../x", "rapp://123456789/t/a/./b", "rapp://123456789/t/a%00b", "rapp://123456789/t//"] {
+        assert_eq!(c.get(bad).await, err("bad address"), "{bad}");
+    }
+    assert_eq!(c.ipc(json!({"cmd":"res_get"})).await, err("bad address"));
+    assert_eq!(c.trace().len(), n, "nothing was asked for");
 }
 
 // ---- the program ----
@@ -550,4 +1006,29 @@ async fn cli_ls_lists_this_session_or_the_one_named() {
     assert_eq!((r.code, r.out.as_str(), r.err.trim()), (1, "", "没有这个会话，或者它已经结束"));
     let r = rapp(&a, None, &["ls"]).await;
     assert_eq!((r.code, r.out.as_str()), (2, ""), "{}", r.err);
+}
+
+#[tokio::test]
+async fn cli_get_prints_the_path_alone() {
+    let (a, c) = pair().await;
+    let (f, addr) = a.hand(WORK, "a b.md", b"hello").await;
+    let (_, never) = a.hand(WORK, "b.md", b"x").await;
+    let copy = c.copy(&a.id, &f);
+    let r = rapp(&c, None, &["get", &addr]).await;
+    assert_eq!((r.code, r.out, r.err.as_str()), (0, format!("{}\n", copy.display()), ""));
+    let r = rapp(&c, None, &["get", &addr, "--json"]).await;
+    assert_eq!(serde_json::from_str::<Value>(&r.out).unwrap(), json!({"ok":true,"path":copy,"bytes":5,"fresh":false}));
+    let r = rapp(&c, None, &["get", &res_addr::format(&a.id, WORK, "/etc/hosts")]).await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim()), (1, "", "这个文件没有交出来"));
+
+    a.svc.stop();
+    let r = rapp(&c, None, &["get", &addr]).await;
+    assert_eq!((r.code, r.out), (0, format!("{}\n", copy.display())));
+    assert!(r.err.starts_with("对方不在线，这是 20") && r.err.ends_with(" 取的\n"), "{}", r.err);
+    let r = rapp(&c, None, &["get", &addr, "--json"]).await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    assert_eq!((r.code, r.err.as_str(), &v["path"], &v["stale"], &v["why"]), (0, "", &json!(copy), &json!(true), &json!("offline")));
+    assert!(v["at"].is_u64(), "{v}");
+    let r = rapp(&c, None, &["get", &never]).await;
+    assert_eq!((r.code, r.out.as_str(), r.err), (4, "", format!("{} 不在线\n", a.id)));
 }

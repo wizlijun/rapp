@@ -205,6 +205,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
+                    "res_get" => crate::res::fetch::get(state, &cmd).await,
                     "pipe" => match pipe(state, &cmd).await {
                         Ok((p, path)) => {
                             piped = Some(p);

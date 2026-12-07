@@ -417,7 +417,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
             return;
         }
     };
-    // A session counts while its request is served; forwards (and channels) go through the pacer.
+    // A session counts while its request is served; forwards, files and channels go through the pacer.
     let mut _session = None;
     let mut pipe = pipe;
     match Op::deserialize(&v) {
@@ -427,7 +427,7 @@ async fn serve_relayed(state: Arc<State>, stream: Pipe, from: String, prio: Prio
             let pipe = state.pacer.wrap(pipe);
             return crate::channel::serve(state, pipe, prio, peer).await;
         }
-        Ok(Op::Forward { .. }) => {
+        Ok(Op::Forward { .. } | Op::ResGet { .. }) => {
             prio.set(state.forward_priority);
             pipe = state.pacer.wrap(pipe);
         }

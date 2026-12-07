@@ -1,10 +1,12 @@
-//! What this device answers about its own sessions: `res_add` (a program hands files over) and the list of a session.
+//! What this device answers about its own sessions: `res_add` (a program hands files over), the list of a session, and
+//! opening a file on it.
 
-use super::check::{denied, lexical, nearest, Refuse};
+use super::check::{denied, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
 use rapp_net::line::{err, ok};
 use serde_json::{json, Value};
+use std::fs::{File, Metadata};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -24,12 +26,12 @@ static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Milliseconds since the Unix epoch.
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The data root and this device's id; `Err` is the reply without them (pre-login has no data root).
-fn here(state: &State) -> Result<(PathBuf, String), Value> {
+pub(super) fn here(state: &State) -> Result<(PathBuf, String), Value> {
     let data = state.own_name.data_root().ok_or_else(|| err("not supported"))?;
     let id = crate::sink::own_id(state).ok_or_else(|| err("no id yet"))?;
     Ok((data.to_path_buf(), id))
@@ -158,6 +160,48 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
 }
 
+/// A handed-over file, open for reading; size and time (ms) are those of the open file.
+pub struct Open {
+    pub file: File,
+    /// Links followed.
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime: u64,
+}
+
+/// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
+/// in an address; `ui`: a person tapped it, which is kept on the list. `Err` is the refusal as a reply.
+pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Result<Open, Value> {
+    let (data, _) = here(state)?;
+    alive(state, term).await?;
+    // In an address a `/` stands before the drive.
+    let path = PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path });
+    let (state, term) = (state.clone(), term.to_string());
+    let work = move || {
+        let (home, grants) = (rapp_net::config::user_home(), state.res.list(&term));
+        let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data })?;
+        let (file, m) = open_file(&path).ok_or(Refuse::Gone)?;
+        if ui {
+            state.res.mark_ok(&term, &path);
+        }
+        Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
+    };
+    let opened: Result<Open, Refuse> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
+    opened.map_err(|r| err(r.as_str()))
+}
+
+/// The regular file at `path`. What may have taken its place since it was checked is not opened: a link is not
+/// followed, and a pipe not waited for.
+fn open_file(path: &Path) -> Option<(File, Metadata)> {
+    let mut opts = File::options();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = opts.open(path).ok()?;
+    let m = file.metadata().ok().filter(Metadata::is_file)?;
+    Some((file, m))
+}
+
 /// The size of the regular file still at `path` (canonical when it was listed). One that a link has taken the place of
 /// is gone: nothing is told about where the link leads.
 fn size_of(path: &Path) -> Option<u64> {
@@ -204,6 +248,22 @@ mod tests {
         assert_eq!(r, Err(err("the terminal worker did not answer")));
         assert_eq!(began.elapsed(), Duration::from_secs(25));
         assert_eq!(in_time(ALIVE_WAIT, async { Ok(1) }).await, Ok(1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_regular_file_is_opened() {
+        let t = tempfile::tempdir().unwrap();
+        let p = |n: &str| t.path().join(n);
+        fs::write(p("a"), "abc").unwrap();
+        std::os::unix::fs::symlink(p("a"), p("link")).unwrap();
+        let fifo = std::ffi::CString::new(p("pipe").to_str().unwrap()).unwrap();
+        // SAFETY: a valid C string.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert_eq!(open_file(&p("a")).map(|(_, m)| m.len()), Some(3));
+        for n in ["link", "pipe", "none", ""] {
+            assert!(open_file(&p(n)).is_none(), "{n}");
+        }
     }
 
     #[cfg(unix)]

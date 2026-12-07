@@ -1,9 +1,16 @@
-//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what goes between devices (`serve`) and the trace (`log`).
+//! Files that programs in a terminal session hand over (session-resources spec): each session's list, the one check every read passes, what this device's own programs ask (`local`), what goes between devices (`serve`, `fetch`), where files from other devices are kept (`store`) and the trace (`log`).
 
 pub mod check;
+pub mod fetch;
 pub mod grants;
 pub mod local;
 pub mod log;
 pub mod serve;
+pub mod store;
 
 pub use grants::Grants;
+
+/// How long a transfer may stand still. There is no limit on the whole of it.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+/// Most bytes of a file held in memory at a time.
+const CHUNK: usize = 128 * 1024;

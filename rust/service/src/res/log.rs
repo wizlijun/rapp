@@ -5,7 +5,8 @@ use crate::state::State;
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
 use std::io::{Result, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `put` | `ok`),
 /// `dir` (`local` | `in` | `out`), `peer`, `term`, `path`, `bytes`, `how`, `ui`, `result`. Directory and file are this
@@ -30,6 +31,12 @@ pub fn note(state: &State, data: &Path, device: &str, line: &Value) {
     if let Err(e) = write(data, device, line) {
         state.log.event(Lvl::Warn, "res_log_failed", json!({"err": e.kind().to_string()}));
     }
+}
+
+/// `note`, off the async threads.
+pub async fn noted(state: &Arc<State>, data: PathBuf, device: String, line: Value) {
+    let state = state.clone();
+    let _ = tokio::task::spawn_blocking(move || note(&state, &data, &device, &line)).await;
 }
 
 #[cfg(test)]

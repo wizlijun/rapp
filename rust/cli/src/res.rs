@@ -1,5 +1,6 @@
 //! `rapp res` (session-resources spec §4.2): a program in a rApp terminal hands files over to the devices that look at
-//! it (`add`), and what a session of this device or another has handed over (`ls`), through the local service's IPC.
+//! it (`add`), what a session of this device or another has handed over (`ls`), and a copy of such a file (`get`), through
+//! the local service's IPC.
 //! What comes back goes through `plain` before people see it; `--json` has it as it is.
 
 use crate::ipc::{self, Gone};
@@ -23,6 +24,7 @@ pub enum What {
     Add { files: Vec<String> },
     /// None: the session this runs in.
     Ls { at: Option<Target> },
+    Get { addr: String },
 }
 
 /// A session, of this device without `device`.
@@ -43,20 +45,22 @@ fn target(s: &str) -> Result<Target, String> {
     }
 }
 
-/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, each with `--json`.
+/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, `rapp res get <地址>`, each with `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     let json = args.iter().any(|a| a == "--json");
     let words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
     if let Some(flag) = words.iter().find(|a| a.starts_with("--")) {
         return Err(format!("不认识的选项：{flag}"));
     }
-    let Some((verb, rest)) = words.split_first() else { return Err("要写 add 或 ls".into()) };
+    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、ls 或 get".into()) };
     let what = match (verb.as_str(), rest) {
         ("add", []) => return Err("要写文件".into()),
         ("add", files) => What::Add { files: files.iter().map(|f| f.to_string()).collect() },
         ("ls", []) => What::Ls { at: None },
         ("ls", [t]) => What::Ls { at: Some(target(t)?) },
-        ("ls", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
+        ("get", []) => return Err("要写地址".into()),
+        ("get", [a]) => What::Get { addr: a.to_string() },
+        ("ls" | "get", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
         (other, _) => return Err(format!("不认识的命令：res {other}")),
     };
     Ok((what, json))
@@ -76,6 +80,16 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
         "no id yet" => ("failed", format!("{device} 还没有编号，等 rApp 启动好再试")),
         "too many" => ("usage", format!("一次最多交出 {MAX_ADD} 个文件")),
         "failed" => ("failed", "没有成功，再试一次".into()),
+        "bad address" => ("usage", "地址不对，要写 rapp res ls 列出的地址".into()),
+        "not handed over" => ("refused", "这个文件没有交出来".into()),
+        "denied" => ("refused", "这个位置的文件不能取".into()),
+        "gone" => ("gone", "这个文件已经没有了".into()),
+        "needs a person" => ("refused", "要先有人在 rApp 里点开这个文件".into()),
+        "busy" => ("busy", "正在取这个文件，等它取完再试".into()),
+        "changed" => ("changed", "取的时候文件变了，再取一次".into()),
+        "broken off" => ("broken_off", "传到一半断了，再取一次会接着传".into()),
+        "no space" => ("no_space", "本机的磁盘满了，腾出空间再取，会接着传".into()),
+        "cannot write" => ("failed", "写不进本机的数据目录".into()),
         "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
         "offline" => ("offline", format!("{device} 不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
@@ -131,20 +145,37 @@ fn table(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
     columns(&rows).trim_end().to_string()
 }
 
+/// Why the path printed is that of an older copy; `time` as in `table`.
+fn old_line(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
+    let why = match reply["why"].as_str() {
+        Some("gone") => "对方那边已经没有这个文件",
+        Some("no session") => "那个终端已经结束",
+        _ => "对方不在线",
+    };
+    format!("{why}，这是 {} 取的", time(reply["at"].as_u64().unwrap_or(0)))
+}
+
 /// The session this runs in.
 fn own_term() -> Option<String> {
     std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty())
 }
 
 async fn call(out: Out, cmd: Value, who: &str) -> Value {
-    let r = match ipc::call(cmd, CALL).await {
+    checked(out, ipc::call(cmd, CALL).await, who)
+}
+
+/// A reply that is `ok`; anything else is told and ends the program.
+fn checked(out: Out, reply: Result<Value, Gone>, who: &str) -> Value {
+    let r = match reply {
         Ok(r) => r,
         Err(Gone) => out.fail("not_running", NOT_RUNNING, None),
     };
     if r["ok"] != true {
-        // A service from before `rapp res` does not know the command.
-        let e = r["error"].as_str().unwrap_or("");
-        let (code, line) = failure(if e == "unknown cmd" { "old version" } else { e }, who);
+        let (code, line) = match r["error"].as_str().unwrap_or("") {
+            // This device's own service, from before the command.
+            "unknown cmd" => failure("old version", "本机"),
+            e => failure(e, who),
+        };
         out.fail(code, &line, None);
     }
     r
@@ -168,6 +199,17 @@ pub async fn run(what: What, json: bool) {
                 v["name"] = r["name"].clone();
             }
             out.ok(v, &table(&r, &crate::center::local_time));
+        }
+        What::Get { addr } => {
+            let device = rapp_net::res_addr::parse(&addr).map(|(d, ..)| plain(&d)).unwrap_or_default();
+            // However long the file takes: a service that is gone closes the connection.
+            let r = ipc::open(json!({"cmd":"res_get","addr":addr})).await.map(|(r, ..)| r);
+            let r = checked(out, r, &device);
+            if r["stale"] == true {
+                out.progress(&old_line(&r, &crate::center::local_time));
+            }
+            let path = plain(r["path"].as_str().unwrap_or(""));
+            out.ok(r, &path);
         }
     }
 }
@@ -327,7 +369,10 @@ mod tests {
             assert_eq!(p(&format!("ls {bad}")), Err(format!("要写成 <设备>/<会话>：{bad}")));
         }
         assert_eq!(p("ls term:pty:a x"), Err("多写了：x".into()));
-        assert_eq!(p(""), Err("要写 add 或 ls".into()));
+        assert_eq!(p("get rapp://1/t/a --json"), Ok((What::Get { addr: "rapp://1/t/a".into() }, true)));
+        assert_eq!(p("get"), Err("要写地址".into()));
+        assert_eq!(p("get a b"), Err("多写了：b".into()));
+        assert_eq!(p(""), Err("要写 add、ls 或 get".into()));
         assert_eq!(p("rm x"), Err("不认识的命令：res rm".into()));
         assert_eq!(p("add --bad"), Err("不认识的选项：--bad".into()));
     }
@@ -376,11 +421,29 @@ mod tests {
             ("bad reply", "小屋 的回答看不懂"),
             ("relay unreachable: timed out", "中继连不上"),
             ("too many", "一次最多交出 500 个文件"),
+            ("bad address", "地址不对，要写 rapp res ls 列出的地址"),
+            ("not handed over", "这个文件没有交出来"),
+            ("denied", "这个位置的文件不能取"),
+            ("gone", "这个文件已经没有了"),
+            ("needs a person", "要先有人在 rApp 里点开这个文件"),
+            ("busy", "正在取这个文件，等它取完再试"),
+            ("changed", "取的时候文件变了，再取一次"),
+            ("broken off", "传到一半断了，再取一次会接着传"),
+            ("no space", "本机的磁盘满了，腾出空间再取，会接着传"),
+            ("cannot write", "写不进本机的数据目录"),
             ("failed", "没有成功，再试一次"),
         ] {
             assert_eq!(failure(e, "小屋").1, line, "{e}");
         }
         assert_eq!(failure("odd\u{1b}[31m", "小屋").1, "没有成功：odd[31m");
+    }
+
+    #[test]
+    fn an_old_copy_is_told_with_its_reason() {
+        let line = |why: &str| old_line(&json!({"why": why, "at": 5}), &|ms| format!("<{ms}>"));
+        assert_eq!(line("offline"), "对方不在线，这是 <5> 取的");
+        assert_eq!(line("gone"), "对方那边已经没有这个文件，这是 <5> 取的");
+        assert_eq!(line("no session"), "那个终端已经结束，这是 <5> 取的");
     }
 
     #[test]

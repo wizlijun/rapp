@@ -4,7 +4,6 @@ use super::grants::{Grant, How};
 use std::path::{Component, Path, PathBuf};
 
 /// Why a read is refused. The strings are the wire errors.
-#[allow(dead_code)] // The reads of other devices (the next tasks) give the rest.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Refuse { NoSession, NotHandedOver, Denied, Gone, NeedsAPerson }
 
@@ -20,7 +19,6 @@ impl Refuse {
     }
 }
 
-#[allow(dead_code)] // Until other devices can read.
 pub struct Ask<'a> {
     /// The session is still running.
     pub alive: bool,
@@ -54,7 +52,6 @@ pub(super) fn nearest(p: &Path) -> PathBuf {
 }
 
 /// The canonical path to open, or why not. Checks in the order of spec §4.4, rows 2 to 6.
-#[allow(dead_code)] // Until other devices can read.
 pub fn may_read(a: &Ask) -> Result<PathBuf, Refuse> {
     if !a.alive { return Err(Refuse::NoSession); }
     let canon = match std::fs::canonicalize(a.path) {
