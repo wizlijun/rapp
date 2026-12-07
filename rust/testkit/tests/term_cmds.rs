@@ -413,7 +413,10 @@ async fn ctrl_c_during_open() {
     let hold = r.root.join("no-prompt");
     r.shells_first(&format!("while [ -e '{}' ]; do sleep 0.1; done", hold.display()));
     let run = ["open", "--name", "w", "--", "touch", "ran"];
-    let interrupt = |c: &tokio::process::Child| assert!(kill("-INT", &c.id().expect("it still waits").to_string()));
+    let interrupt = |c: &mut tokio::process::Child| {
+        assert!(c.try_wait().unwrap().is_none(), "it ended by itself: too late to test anything");
+        assert!(kill("-INT", &c.id().unwrap().to_string()));
+    };
     let failed = |l: &Value| assert_eq!((&l["op"], &l["result"]), (&json!("open"), &json!("failed")), "{l}");
 
     std::fs::write(&hold, "").unwrap();
@@ -421,7 +424,7 @@ async fn ctrl_c_during_open() {
         let mut open = r.command(Some(&a), args).spawn().unwrap();
         r.until_names(&["a", "w"]).await;
         let n = r.trace().len();
-        interrupt(&open);
+        interrupt(&mut open);
         assert!(!open.wait().await.unwrap().success());
         r.until_names(&["a"]).await;
         failed(&r.until_traced(n + 1).await[n]);
@@ -435,7 +438,7 @@ async fn ctrl_c_during_open() {
     r.until_lines("launches", windows + 1).await;
     let mut second = r.command(Some(&a), &run).spawn().unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    interrupt(&second);
+    interrupt(&mut second);
     assert!(!second.wait().await.unwrap().success());
     failed(&r.until_traced(n + 1).await[n]);
     assert!(first.try_wait().unwrap().is_none(), "too late to test anything");
