@@ -22,6 +22,7 @@ any name of the right shape is a document; a service without it takes only `phra
 | `panes` | the screen layouts (layout spec §6.11) |
 | `workspace` | projects and favourites (sync spec §7.3) |
 | `apps` | my app settings |
+| `context` | `{"v":1,"projects":{<project id>:{"repo":…}}}`, written by `rapp ctx` |
 | `titles` | frequent titles (later) |
 
 The service takes any other valid name the same way; it does not look inside `data`.
