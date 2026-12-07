@@ -1,12 +1,16 @@
-//! The service's local IPC: JSON lines over TCP 127.0.0.1, the token line first. The token and
-//! the port are read again on every connect: the service changes the token each time it starts.
+//! The service's local IPC: JSON lines, the token line first, over the Unix socket `<local>/ipc.sock`
+//! when it is there and answers (a program in a sandbox may reach nothing else), else over TCP 127.0.0.1.
+//! The token and the port are read again on every connect: the service changes the token each time it starts.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+
+/// The two halves of a connection, whichever way it is made.
+pub type Reader = BufReader<Box<dyn AsyncRead + Send + Unpin>>;
+pub type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
 const DEFAULT_IPC_PORT: u16 = 22029;
 
@@ -37,21 +41,28 @@ fn ipc_port_in(path: &Path) -> Option<u16> {
         .filter(|&p| p != 0)
 }
 
-/// A connection with the token line already sent.
-async fn connect() -> Option<TcpStream> {
+/// A connection with the token line already sent: the socket if it answers, else TCP.
+async fn connect() -> Option<(Reader, Writer)> {
     let local = local_dir();
     let token = std::fs::read_to_string(local.join("ipc.token")).ok()?;
-    let mut tcp = TcpStream::connect(("127.0.0.1", ipc_port(&local))).await.ok()?;
-    tcp.write_all(format!("{}\n", json!({"token": token.trim()})).as_bytes()).await.ok()?;
-    Some(tcp)
+    let first = format!("{}\n", json!({"token": token.trim()}));
+    #[cfg(unix)]
+    if let Ok(sock) = tokio::net::UnixStream::connect(local.join("ipc.sock")).await {
+        let (r, mut w) = sock.into_split();
+        if w.write_all(first.as_bytes()).await.is_ok() {
+            return Some((BufReader::new(Box::new(r)), Box::new(w)));
+        }
+    }
+    let tcp = TcpStream::connect(("127.0.0.1", ipc_port(&local))).await.ok()?;
+    let (r, mut w) = tcp.into_split();
+    w.write_all(first.as_bytes()).await.ok()?;
+    Some((BufReader::new(Box::new(r)), Box::new(w)))
 }
 
 /// Sends `cmd` and reads its one reply line; the stream stays open for what follows (`pipe`).
-pub async fn open(cmd: Value) -> Result<(Value, BufReader<OwnedReadHalf>, OwnedWriteHalf), Gone> {
-    let tcp = connect().await.ok_or(Gone)?;
-    let (r, mut w) = tcp.into_split();
+pub async fn open(cmd: Value) -> Result<(Value, Reader, Writer), Gone> {
+    let (mut r, mut w) = connect().await.ok_or(Gone)?;
     w.write_all(format!("{cmd}\n").as_bytes()).await.map_err(|_| Gone)?;
-    let mut r = BufReader::new(r);
     let mut line = String::new();
     match r.read_line(&mut line).await {
         Ok(n) if n > 0 => {}
