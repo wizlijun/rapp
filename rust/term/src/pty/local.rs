@@ -210,25 +210,41 @@ pub async fn scan(term_dir: &Path, token: &str) -> Vec<Status> {
 /// [`scan`], and whether some endpoint was there but gave no status in time (busy, or not reachable just now): a
 /// session missing from the statuses may be that one.
 pub async fn scan_all(term_dir: &Path, token: &str) -> (Vec<Status>, bool) {
+    let s = scan_told(term_dir, token).await;
+    (s.live, s.busy)
+}
+
+/// What a scan of `pty/` found.
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// The statuses, by name.
+    pub live: Vec<Status>,
+    /// Some endpoint gave no status in time.
+    pub busy: bool,
+    /// Some endpoint answered, but with no status (another token, a version not understood here, a closed connection).
+    pub refused: bool,
+}
+
+/// [`scan_all`], and whether some endpoint refused: whoever must not miss a session counts that one too.
+pub async fn scan_told(term_dir: &Path, token: &str) -> Scan {
     let mut probes = tokio::task::JoinSet::new();
     for path in endpoints(term_dir) {
         let token = token.to_string();
         probes.spawn(async move { (status(&path, &token).await, path) });
     }
-    let mut out = Vec::new();
-    let mut busy = false;
+    let mut scan = Scan::default();
     while let Some(Ok((probe, path))) = probes.join_next().await {
         match probe {
-            Ok(s) => out.push(s),
+            Ok(s) => scan.live.push(s),
             Err(Probe::Gone) => {
                 let _ = std::fs::remove_file(&path);
             }
-            Err(Probe::Busy) => busy = true,
-            Err(Probe::Refused(_)) => {}
+            Err(Probe::Busy) => scan.busy = true,
+            Err(Probe::Refused(_)) => scan.refused = true,
         }
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
-    (out, busy)
+    scan.live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.key.cmp(&b.key)).then(a.pid.cmp(&b.pid)));
+    scan
 }
 
 /// A request head.

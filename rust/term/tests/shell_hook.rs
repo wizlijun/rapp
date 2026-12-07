@@ -103,7 +103,7 @@ impl Sh {
         let mut got = Vec::new();
         sc.feed(&self.out.lock().unwrap(), |e| match e {
             Event::Shell(r) => got.push(Ev::R(r)),
-            Event::Prompt => got.push(Ev::Prompt),
+            Event::Prompt { .. } => got.push(Ev::Prompt),
             _ => {}
         });
         got

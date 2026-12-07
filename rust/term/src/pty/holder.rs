@@ -596,7 +596,7 @@ fn spawn_prefill(shared: &Arc<Shared>, prefill_text: Option<String>, hooked: boo
             let mut line = sh.shell.lock().unwrap_or_else(|e| e.into_inner());
             line.prefill = false;
             if due && !text.is_empty() {
-                line.typed(text.as_bytes());
+                line.pre_typed();
                 let _ = sh.input.send(text.into_bytes());
             }
         });
@@ -908,7 +908,7 @@ fn pump_output<W: Write>(
                 Some(fed) => {
                     if fed.probes > 0 {
                         let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
-                        let _line = shared.fill_line(&answer);
+                        let _line = shared.fill_line();
                         let _ = shared.input.send(answer);
                     }
                     if fed.changed {
@@ -966,12 +966,16 @@ fn pump_output<W: Write>(
                             }
                         }
                     }
-                    super::ps::Event::Prompt => {
-                        // A shell on another machine marks its prompts too, through the `ssh` in front here.
-                        fresh_fg(shared);
+                    super::ps::Event::Prompt { own } => {
+                        // A shell on another machine marks its prompts too, through the `ssh` in front here. Only
+                        // where `prompt` is reported.
+                        #[cfg(unix)]
+                        if own {
+                            fresh_fg(shared);
+                        }
                         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
                         let was = st.running.clone();
-                        st.prompt();
+                        st.prompt(own);
                         let changed = st.running != was;
                         drop(st);
                         // Only now: the pre-typed command is to fill this prompt's line, not to be emptied by it.
@@ -1046,7 +1050,7 @@ fn pump_keyboard(input: mpsc::UnboundedSender<Vec<u8>>, shared: &Shared) {
         match stdin.read(&mut b) {
             Ok(0) => return,
             Ok(n) => {
-                let _line = shared.fill_line(&b[..n]);
+                let _line = shared.fill_line();
                 if input.send(b[..n].to_vec()).is_err() {
                     return;
                 }
@@ -1309,14 +1313,14 @@ mod tests {
         assert_eq!((s.cmd.as_deref(), s.prog.as_deref()), (Some("claude --continue"), Some("claude")));
         // The hook comes up and draws a prompt: still waiting for the user.
         sh.shell.lock().unwrap().apply(state("/w", None));
-        sh.shell.lock().unwrap().prompt();
+        sh.shell.lock().unwrap().prompt(true);
         let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
         assert_eq!(s.cmd.as_deref(), Some("claude --continue"));
         // The user runs something: that is the command now; once it is done, none.
         sh.shell.lock().unwrap().apply(super::super::shell::Report::Run("ls -l".into()));
         let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
         assert_eq!((s.cmd.as_deref(), s.prog.as_deref()), (Some("ls -l"), Some("ls")));
-        sh.shell.lock().unwrap().prompt();
+        sh.shell.lock().unwrap().prompt(true);
         let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
         assert_eq!((s.cmd, s.prog), (None, None));
     }
@@ -1381,7 +1385,7 @@ mod tests {
         assert_eq!((s.cmd, s.prog, s.venv, s.conda, s.cwd.as_deref()), (None, None, None, None, Some("/fg/dir")));
         // Hooked, at a prompt.
         sh.shell.lock().unwrap().apply(state("/hook/dir", None));
-        sh.shell.lock().unwrap().prompt();
+        sh.shell.lock().unwrap().prompt(true);
         let s = snapshot_with(&sh, "/bin/zsh", 10, 20, no_info);
         assert_eq!((s.cmd, s.prog, s.venv, s.cwd.as_deref()), (None, None, None, Some("/hook/dir")));
     }
@@ -1584,8 +1588,9 @@ mod tests {
         assert_eq!(sh.shell.lock().unwrap().running, None);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn the_prompt_mark_empties_the_line_and_probes_who_is_in_front() {
+    fn the_hooks_mark_empties_the_line_and_probes_who_is_in_front() {
         let (sh, _rx) = shared_with_input(30, 4);
         let window = Mutex::new(Window::new(Vec::new()));
         let pump = |b: &'static [u8], front: fn(&Shared)| {
@@ -1595,12 +1600,13 @@ mod tests {
             sh.at_empty_prompt(&line)
         };
         let zsh = |sh: &Shared| *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
-        assert!(!pump(b"\x1b]133;A\x07", zsh), "no hook");
-        assert!(pump(b"\x1b]7502;state;cwd=L3RtcA==\x07\x1b]133;A\x07", zsh));
+        assert!(!pump(b"\x1b]133;A;rapp=1\x07", zsh), "no hook");
+        assert!(pump(b"\x1b]7502;state;cwd=L3RtcA==\x07\x1b]133;A;rapp=1\x07", zsh));
         assert!(!pump(b"\x1b]7502;run;bHM=\x07", zsh));
+        assert!(!pump(b"\x1b]133;A\x07", zsh), "any other mark");
         // A prompt of a shell on another machine: the last once-a-second probe still saw this one's shell.
-        assert!(!pump(b"\x1b]133;A\x07", |sh| *sh.fg.lock().unwrap() = fg_of("ssh", "/h", false, 9)));
-        assert!(pump(b"\x1b]133;A\x07", zsh));
+        assert!(!pump(b"\x1b]133;A;rapp=1\x07", |sh| *sh.fg.lock().unwrap() = fg_of("ssh", "/h", false, 9)));
+        assert!(pump(b"\x1b]133;A;rapp=1\x07", zsh));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1610,7 +1616,7 @@ mod tests {
         *sh.shell.lock().unwrap() = super::super::shell::ShellState { hooked: true, prefill: true, ..Default::default() };
         let sh = Arc::new(sh);
         spawn_prefill(&sh, Some("claude -c".into()), true);
-        sh.shell.lock().unwrap().prompt();
+        sh.shell.lock().unwrap().prompt(true);
         assert!(!sh.at_empty_prompt(&sh.shell.lock().unwrap()), "it is about to be typed");
         sh.prompted.notify_one();
         assert_eq!(rx.recv().await.unwrap(), b"claude -c");

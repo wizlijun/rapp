@@ -202,10 +202,15 @@ async fn a_second_blocked_question_takes_a_reply_after_the_first_was_answered() 
 
 /// `run` named `t` in `dir/t` with zsh (bash where there is none) and a home of its own; more arguments for `run` in `args`.
 fn shell_window(dir: &std::path::Path, args: &[&str]) -> Window {
+    shell_window_rc(dir, args, "PS1='$ '\n")
+}
+
+/// [`shell_window`] with `rc` as the shell's startup file.
+fn shell_window_rc(dir: &std::path::Path, args: &[&str], rc: &str) -> Window {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     for f in [".zshrc", ".bash_profile"] {
-        std::fs::write(home.join(f), "PS1='$ '\n").unwrap();
+        std::fs::write(home.join(f), rc).unwrap();
     }
     let env = [
         ("HOME", home.display().to_string()),
@@ -314,4 +319,110 @@ async fn a_restored_command_is_not_an_empty_prompt() {
     // Run by the user: the next line is empty.
     w.type_in(b"\r");
     wait_prompt(&t, true).await;
+}
+
+// ---- A prompt drawn again is not a new line ----
+
+/// A zsh prompt that carries a mark of its own, as some terminal apps' integrations add, and a key that draws it again.
+const MARKED: &str = r#"
+PS1=$'%{\e]133;A\a%}$ '
+redraw() { zle reset-prompt }
+zle -N redraw
+bindkey '^X^R' redraw
+"#;
+
+/// [`shell_window`] with zsh and `rc` as its .zshrc, at its first prompt; none where there is no zsh.
+async fn zsh_window(d: &std::path::Path, rc: &str) -> Option<Window> {
+    if !["/bin/zsh", "/usr/bin/zsh"].iter().any(|p| std::path::Path::new(p).is_file()) {
+        eprintln!("note: no zsh here; this test is skipped");
+        return None;
+    }
+    let t = d.join("t");
+    local::ensure_dirs(&t).unwrap();
+    let w = shell_window_rc(d, &["--name", "t"], rc);
+    wait_prompt(&t, true).await;
+    // The mark comes a little before the line editor, and until that runs the keys are the terminal driver's.
+    w.wait_output("\x1b[?2004h");
+    Some(w)
+}
+
+/// Neither says nor acts as if the line were empty.
+async fn assert_filled(t: &std::path::Path, w: &Window) {
+    let host = json!({"text":"echo HOST","enter":true,"when":"prompt"});
+    assert_eq!(wait_status(t, "t").await.prompt, Some(false), "{:?}", w.output());
+    assert_eq!(reply(t, w.pid(), host).await, not_empty());
+}
+
+/// Waits until the window has the prompt's own mark more than `n` times.
+fn wait_marks(w: &Window, n: usize) {
+    let end = Instant::now() + WAIT;
+    while marks(w) <= n {
+        assert!(Instant::now() < end, "never drawn again: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn marks(w: &Window) -> usize {
+    w.output().matches("\x1b]133;A\x07").count()
+}
+
+/// fzf's Ctrl-R: a widget in which Enter only confirms a choice, which then fills the line. An older one also runs
+/// the prompt hooks, ours among them, before it draws the prompt again.
+#[tokio::test]
+async fn a_picked_line_is_not_an_empty_prompt() {
+    for hooks in ["", "local f; for f in $precmd_functions; do $f; done"] {
+        let d = short_dir();
+        let t = d.path().join("t");
+        let rc = format!(
+            "{MARKED}pick() {{ print -n 'PICK?'; local k; read -sk 1 k; BUFFER='echo PICKED '; CURSOR=$#BUFFER; {hooks}\nzle reset-prompt }}\n\
+             zle -N pick\nbindkey '^X^T' pick\n"
+        );
+        let Some(mut w) = zsh_window(d.path(), &rc).await else { return };
+        w.type_in(b"\x18\x14");
+        w.wait_output("PICK?");
+        w.type_in(b"\r");
+        w.wait_output("echo PICKED");
+        assert_filled(&t, &w).await;
+        w.type_in(b"$((1+1))\r");
+        w.wait_output("PICKED 2");
+        wait_prompt(&t, true).await;
+        assert!(!w.output().contains("HOST"), "{:?}", w.output());
+    }
+}
+
+/// The line ends in a pasted text do not end the line.
+#[tokio::test]
+async fn a_pasted_text_of_two_lines_is_not_an_empty_prompt() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    let Some(mut w) = zsh_window(d.path(), MARKED).await else { return };
+    w.type_in(b"\x1b[200~echo A$((1+1))\recho B$((1+2))\x1b[201~");
+    w.wait_output("echo B$((1+2))");
+    let n = marks(&w);
+    w.type_in(b"\x18\x12");
+    wait_marks(&w, n);
+    assert_filled(&t, &w).await;
+    w.type_in(b"\r");
+    w.wait_output("B3");
+    wait_prompt(&t, true).await;
+    assert!(w.output().contains("A2") && !w.output().contains("HOST"), "{:?}", w.output());
+}
+
+/// What zsh itself puts in a new line (`print -z`, push-line, HIST_VERIFY) is there before anyone types, and the
+/// hook, which has to take it out to see it, puts it back as it was.
+#[tokio::test]
+async fn a_line_zsh_fills_itself_is_not_an_empty_prompt() {
+    let d = short_dir();
+    let t = d.path().join("t");
+    // A leading and a trailing space, a backslash, a line end and characters of several bytes.
+    let rc = r#"PS1='$ '
+put() { print -rz -- $' print -r -- \'<a\\n  \n中文 b>\' ' }
+"#;
+    let Some(mut w) = zsh_window(d.path(), rc).await else { return };
+    w.type_in(b"put\r");
+    w.wait_output("b>");
+    assert_filled(&t, &w).await;
+    w.type_in(b"> $HOME/out\r");
+    wait_prompt(&t, true).await;
+    assert_eq!(std::fs::read_to_string(d.path().join("home/out")).unwrap(), "<a\\n  \n中文 b>\n");
 }

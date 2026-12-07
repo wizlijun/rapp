@@ -125,7 +125,13 @@ impl Worker {
         if let Some(p) = bin_path {
             c.env("PATH", p);
         }
-        let mut child = c.spawn().unwrap();
+        // One at a time: on macOS a pipe is made first and kept from other children after, so a worker started in
+        // between would hold this one's output open.
+        static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let mut child = {
+            let _one = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+            c.spawn().unwrap()
+        };
         let stdin = child.stdin.take();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let (tx, out) = mpsc::unbounded_channel();
@@ -1454,6 +1460,64 @@ async fn open_named_opens_nothing_while_a_holder_is_silent() {
     let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
     assert_eq!(r, [json!({"error": "text terminal busy"})]);
     assert_eq!(launches(&log), 0);
+    w.stop().await;
+}
+
+/// A holder that answers, but not with a status (it has another token, or is of a version not understood here), may
+/// have the name too. A socket nobody listens on has not.
+#[tokio::test]
+async fn open_named_opens_nothing_while_a_holder_gives_no_status() {
+    let (w, log) = logging_worker(true, None).await;
+    let sock = w.pty_dir().join(format!("pty/{}.sock", std::process::id()));
+    for answer in ["{\"error\":\"bad token\"}\n", "{\"v\":99}\n", "what?\n", ""] {
+        let l = tokio::net::UnixListener::bind(&sock).unwrap();
+        let holder = tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                let mut s = BufReader::new(s);
+                let mut line = String::new();
+                for _ in 0..2 {
+                    let _ = s.read_line(&mut line).await;
+                }
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        });
+        let v = w.ask(json!({"op": "named", "name": "host"})).await;
+        assert_eq!(v, [json!({"ok": true, "busy": true, "terms": []})], "{answer:?}");
+        let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
+        assert_eq!(r, [json!({"error": "text terminal busy"})], "{answer:?}");
+        assert_eq!(launches(&log), 0);
+        // For everyone else it is still no terminal, not one that is busy.
+        let v = w.ask(json!({"op": "view", "term": "term:pty:fedcba9876543210"})).await;
+        assert_eq!(v, [json!({"t": "error", "error": "no such text terminal"})], "{answer:?}");
+        holder.abort();
+        let _ = holder.await;
+        std::fs::remove_file(&sock).unwrap();
+    }
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    assert!(sock.exists());
+    let r = w.ask(json!({"op": "open_named", "name": "host", "cwd": "/tmp"})).await;
+    assert!(r[0]["id"].is_string(), "{r:?}");
+    end_all(&w.pty_dir()).await;
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn two_open_named_at_once_open_one_terminal() {
+    let (w, log) = logging_worker(true, None).await;
+    let req = json!({"op": "open_named", "name": "host", "cwd": "/tmp"});
+    let (mut a, mut b) = (w.connect(&req, TOKEN).await, w.connect(&req, TOKEN).await);
+    let wait = Duration::from_secs(15);
+    let (ra, rb) = tokio::join!(a.line(wait), b.line(wait));
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    let (opened, refused) = if ra.get("id").is_some() { (ra, rb) } else { (rb, ra) };
+    assert!(opened["id"].is_string(), "{opened} {refused}");
+    assert_eq!(refused, json!({"error": "name taken"}));
+    assert_eq!(launches(&log), 1);
+    // Nor was a second one opened and found to be called `host-2`.
+    let v = w.ask(json!({"op": "list"})).await;
+    assert_eq!(terms_of(&v), [opened["id"].as_str().unwrap()], "{v:?}");
+    end_all(&w.pty_dir()).await;
     w.stop().await;
 }
 

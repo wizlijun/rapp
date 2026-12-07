@@ -88,7 +88,7 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     // Noted before the bytes go, still under the lock: a program that asks again at once cannot set its new
     // question's time before this reply's.
     shared.note_input();
-    line.typed(&b);
+    line.typed();
     if shared.input.send(b).is_err() {
         return Err(json!({ "error": "ended" }));
     }
@@ -256,7 +256,7 @@ mod tests {
         *sh.fg.lock().unwrap() = Fg { prog: Some("zsh".into()), shell: true, probed: true, ..Default::default() };
         let mut line = sh.shell.lock().unwrap();
         line.hooked = true;
-        line.prompt();
+        line.prompt(true);
     }
 
     fn empty(sh: &Shared) -> bool {
@@ -313,7 +313,7 @@ mod tests {
             let taken = std::thread::scope(|s| {
                 s.spawn(|| {
                     gate.wait();
-                    let _line = sh.fill_line(b"x\r");
+                    let _line = sh.fill_line();
                     sh.input.send(b"x\r".to_vec()).unwrap();
                 });
                 gate.wait();

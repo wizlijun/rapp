@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// The version of the hook files; bump it whenever one of them changes, so installed copies are written again.
-pub const HOOK_V: u32 = 3;
+pub const HOOK_V: u32 = 4;
 #[cfg(unix)]
 const ZSHENV: &str = include_str!("hook/zshenv");
 #[cfg(unix)]
@@ -221,14 +221,15 @@ pub struct ShellState {
     pub pending: Option<String>,
     /// The hook said it reports no runs; once said, it holds for the shell.
     pub norun: bool,
-    /// The shell is at a prompt and nothing has gone in since it was drawn. What was typed before the prompt came is
-    /// not seen. Never true without the hook.
+    /// The hook marked a new command line and nothing has gone in since. What was typed before the mark came is not
+    /// seen. Never true without the hook.
     pub empty: bool,
-    /// Something went into the empty line and nothing after it ended the line: a prompt marked now is that line
-    /// drawn again (a prompt can carry a mark of its own), not a new one.
-    pub half: bool,
+    /// The hook has marked a line.
+    pub marked: bool,
     /// A restored command is still to be pre-typed.
     pub prefill: bool,
+    /// It was pre-typed before the hook's first mark (at some other mark): that mark's line is not empty.
+    pub early: bool,
 }
 
 impl ShellState {
@@ -239,7 +240,6 @@ impl ShellState {
                 self.running = Some(c);
                 self.pending = None;
                 self.empty = false;
-                self.half = false;
             }
             Report::State { cwd, venv, conda, conda_name, norun } => {
                 self.norun |= norun;
@@ -251,18 +251,28 @@ impl ShellState {
         }
     }
 
-    /// A prompt was drawn: whatever ran is done. Only meaningful once the hook reports.
-    pub fn prompt(&mut self) {
+    /// A prompt was drawn: whatever ran is done. Only meaningful once the hook reports. Only the hook's `own` mark
+    /// says that the line is a new one: a prompt can carry a mark too, and is drawn again under a line being edited
+    /// (what was typed does not tell: Enter can pick a line from a list, or be part of a pasted text).
+    pub fn prompt(&mut self, own: bool) {
         if self.hooked {
             self.running = None;
-            self.empty = !self.half;
+            if own {
+                self.empty = !std::mem::take(&mut self.early);
+                self.marked = true;
+            }
         }
     }
 
-    /// `bytes` go to the pty: the line is not empty any more. Enter and ^C end it.
-    pub fn typed(&mut self, bytes: &[u8]) {
-        self.half = (self.half || self.empty) && !bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03));
+    /// Something goes to the pty: the line is not empty any more, until the hook marks the next.
+    pub fn typed(&mut self) {
         self.empty = false;
+    }
+
+    /// The restored command goes to the pty.
+    pub fn pre_typed(&mut self) {
+        self.early = !self.marked;
+        self.typed();
     }
 }
 
@@ -311,11 +321,11 @@ mod tests {
     #[test]
     fn prompt_clears_running_only_when_hooked() {
         let mut s = ShellState { running: Some("x".into()), ..Default::default() };
-        s.prompt();
+        s.prompt(false);
         assert_eq!(s.running.as_deref(), Some("x"));
         s.apply(Report::State { cwd: None, venv: None, conda: None, conda_name: None, norun: false });
         assert!(s.hooked);
-        s.prompt();
+        s.prompt(false);
         assert_eq!(s.running, None);
     }
 
@@ -434,44 +444,55 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_is_empty_until_something_goes_in() {
+    fn a_marked_line_is_empty_until_something_goes_in() {
         let mut s = ShellState::default();
-        s.prompt();
+        s.prompt(true);
         assert!(!s.empty, "no hook: never known to be empty");
         s.apply(parse_report(b"state;cwd=L3Q=").unwrap());
         assert!(!s.empty, "a report is no prompt");
-        s.prompt();
+        s.prompt(true);
         assert!(s.empty);
-        s.typed(b"l");
+        s.typed();
         assert!(!s.empty);
-        s.typed(b"s\r");
-        s.prompt();
+        s.prompt(true);
         assert!(s.empty);
         // A run whose typing was not seen.
         s.apply(Report::Run("ls".into()));
         assert!(!s.empty);
-        s.prompt();
+        s.prompt(true);
         assert!(s.empty);
     }
 
     #[test]
-    fn a_redrawn_prompt_does_not_empty_a_half_typed_line() {
-        let mut s = ShellState { hooked: true, ..Default::default() };
-        s.prompt();
-        // A prompt that carries a mark of its own is drawn again under the line being typed.
-        s.prompt();
+    fn only_the_hooks_own_mark_empties_the_line() {
+        let mut s = ShellState { hooked: true, running: Some("ls".into()), ..Default::default() };
+        s.prompt(false);
+        assert_eq!((s.empty, s.running.take()), (false, None), "it still ends the run");
+        s.prompt(true);
+        // The prompt's own mark, right behind the hook's.
+        s.prompt(false);
         assert!(s.empty);
-        s.typed(b"rm -r x");
-        s.prompt();
+        s.typed();
+        s.prompt(false);
         assert!(!s.empty);
-        // ^C drops the line; Enter runs it.
-        s.typed(b"\x03");
-        s.prompt();
+    }
+
+    #[test]
+    fn a_command_pre_typed_before_the_hooks_mark_fills_that_line() {
+        let mut s = ShellState { hooked: true, ..Default::default() };
+        s.prompt(false);
+        s.pre_typed();
+        s.prompt(true);
+        assert!(!s.empty);
+        s.typed();
+        s.prompt(true);
         assert!(s.empty);
-        // Keys for the program that ran since (`q` in a pager) are not part of a line.
-        s.typed(b"less f\r");
-        s.typed(b"q");
-        s.prompt();
+        // After it: the next mark is the next line's.
+        let mut s = ShellState { hooked: true, ..Default::default() };
+        s.prompt(true);
+        s.pre_typed();
+        assert!(!s.empty);
+        s.prompt(true);
         assert!(s.empty);
     }
 

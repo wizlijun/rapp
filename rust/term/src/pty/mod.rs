@@ -95,11 +95,11 @@ impl Shared {
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
     }
 
-    /// Notes that `bytes` are about to be sent to `input`: the command line is not empty any more. Hold the guard
+    /// Notes that bytes are about to be sent to `input`: the command line is not empty any more. Hold the guard
     /// until they are, so that `reply` cannot find the line empty with these bytes already on their way.
-    pub fn fill_line(&self, bytes: &[u8]) -> MutexGuard<'_, shell::ShellState> {
+    pub fn fill_line(&self) -> MutexGuard<'_, shell::ShellState> {
         let mut line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
-        line.typed(bytes);
+        line.typed();
         line
     }
 

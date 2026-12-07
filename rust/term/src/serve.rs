@@ -518,10 +518,16 @@ impl Worker {
             .collect()
     }
 
-    /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder did not
-    /// answer, so that one more may be. An old holder's `prompt` is null.
+    /// The live terminals, and whether one more may be: some holder did not answer, or not with a status.
+    async fn sure_statuses(&self) -> (Vec<Status>, bool) {
+        let s = scan_told(&self.opts.pty_dir, &self.seen).await;
+        (s.live, s.busy || s.refused)
+    }
+
+    /// The live terminals called exactly `name` (not its `-2`), as `named` answers; `busy` when some holder gave no
+    /// status, so that one more may be. An old holder's `prompt` is null.
     async fn named(&self, name: &str) -> Value {
-        let (statuses, busy) = scan_pty(&self.opts.pty_dir, &self.seen).await;
+        let (statuses, busy) = self.sure_statuses().await;
         let terms: Vec<Value> = statuses
             .iter()
             .filter(|s| s.name == name)
@@ -747,7 +753,7 @@ impl Worker {
     }
 
     /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
-    /// with the default shell. Refused when the name is taken, or when a holder that does not answer may have it;
+    /// with the default shell. Refused when the name is taken, or when a holder that gives no status may have it;
     /// looked at with `opening` held, so that two of these never both open.
     #[cfg(unix)]
     async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
@@ -767,7 +773,7 @@ impl Worker {
             _ = &mut gone => return Err(ASKER_GONE.into()),
             one = self.opening.lock() => one,
         };
-        let (live, busy) = scan_pty(&self.opts.pty_dir, &self.seen).await;
+        let (live, busy) = self.sure_statuses().await;
         if live.iter().any(|s| s.name == name) {
             return Err(NAME_TAKEN.into());
         }
@@ -1203,16 +1209,19 @@ impl Drop for Ended<'_> {
 /// time (with no token, whether there is any socket). Each one's holder pid goes in `seen`, which keeps only the
 /// pids whose socket file is still there.
 async fn scan_pty(dir: &std::path::Path, seen: &Seen) -> (Vec<Status>, bool) {
+    let s = scan_told(dir, seen).await;
+    (s.live, s.busy)
+}
+
+/// [`scan_pty`], and whether a holder answered with no status.
+async fn scan_told(dir: &std::path::Path, seen: &Seen) -> local::Scan {
     let got = match local::token(dir) {
-        Ok(t) => local::scan_all(dir, &t).await,
-        Err(_) => {
-            let any = !local::endpoints(dir).is_empty();
-            (Vec::new(), any)
-        }
+        Ok(t) => local::scan_told(dir, &t).await,
+        Err(_) => local::Scan { busy: !local::endpoints(dir).is_empty(), ..Default::default() },
     };
     let mut seen = lock(seen);
     seen.retain(|_, pid| local::endpoint_path(dir, *pid).is_ok_and(|p| p.exists()));
-    for s in &got.0 {
+    for s in &got.live {
         seen.insert(s.key.clone().unwrap_or_else(|| s.name.clone()), s.pid);
     }
     got
