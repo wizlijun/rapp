@@ -1,16 +1,20 @@
 //! What this device answers about its own sessions: `res_add` (a program hands files over) and the list of a session.
 
 use super::check::{denied, lexical, nearest, Refuse};
-use super::grants::{Grant, How};
+use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
 use rapp_net::line::{err, ok};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// How long the terminal worker has to list its sessions; `alive` may ask twice, and `rapp res` waits 30 s.
+/// How long the terminal worker, once it runs, has for one list of its sessions.
 const LIST_WAIT: Duration = Duration::from_secs(10);
+/// How long `alive` takes at most: waiting for its turn, starting the worker (up to 15 s) and asking twice would
+/// together pass the 30 s that `rapp res` waits.
+const ALIVE_WAIT: Duration = Duration::from_secs(25);
 
 /// What `keep_only` counts from: the wall clock can be set, and on a Mac this one stands still during sleep.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -34,13 +38,21 @@ fn here(state: &State) -> Result<(PathBuf, String), Value> {
 /// Whether session `term` is running, as `Ok` or the `no session` reply. A session the answer leaves out may only be too
 /// busy to report, so it is asked for once more. When the worker cannot be asked, `Err` is its own refusal.
 pub async fn alive(state: &Arc<State>, term: &str) -> Result<(), Value> {
-    let _one = ASKING.lock().await;
-    for _ in 0..2 {
-        if running(state).await?.iter().any(|t| t == term) {
-            return Ok(());
+    in_time(async {
+        let _one = ASKING.lock().await;
+        for _ in 0..2 {
+            if running(state).await?.iter().any(|t| t == term) {
+                return Ok(());
+            }
         }
-    }
-    Err(err(Refuse::NoSession.as_str()))
+        Err(err(Refuse::NoSession.as_str()))
+    })
+    .await
+}
+
+/// `asked`, or the worker's silence as a refusal after `ALIVE_WAIT`.
+async fn in_time<T>(asked: impl Future<Output = Result<T, Value>>) -> Result<T, Value> {
+    tokio::time::timeout(ALIVE_WAIT, asked).await.unwrap_or_else(|_| Err(err("the terminal worker did not answer")))
 }
 
 /// The sessions the terminal worker says are running; the lists of the ended ones go (`Grants::keep_only`). `Err` is
@@ -75,7 +87,8 @@ fn fit(path: &Path, home: &Path, data: &Path) -> Result<(PathBuf, u64), &'static
     }
 }
 
-/// IPC `res_add` `{"term","paths"}`: puts the files on the session's list. Each path tried is one line in the trace.
+/// IPC `res_add` `{"term","paths"}`: puts the files on the session's list, the last one as the newest. Each path tried
+/// is one line in the trace. More paths than a list holds are refused: the first would be gone before the reply.
 pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     let (data, device) = match here(state) {
         Ok(h) => h,
@@ -84,6 +97,9 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     let term = cmd["term"].as_str().unwrap_or("").to_string();
     let paths: Option<Vec<String>> = cmd["paths"].as_array().and_then(|a| a.iter().map(|p| p.as_str().map(String::from)).collect());
     let Some(paths) = paths else { return err("paths required") };
+    if paths.len() > MAX_GRANTS {
+        return err("too many");
+    }
     if let Err(r) = alive(state, &term).await {
         return r;
     }
@@ -124,7 +140,7 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
         return r;
     }
     let (mut grants, term) = (state.res.list(term), term.to_string());
-    // One that was seen on the screen first has its place from then but the time it was handed over.
+    // One handed over again has a new place but its old time.
     grants.sort_by_key(|g| g.at);
     let work = move || {
         let items: Vec<Value> = grants
@@ -178,6 +194,15 @@ mod tests {
             std::os::unix::fs::symlink(root.join("a.md"), root.join("b.md")).unwrap();
             assert_eq!(f(root.join("b.md")), Ok((root.join("a.md"), 3)));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asking_for_the_sessions_ends_before_the_program_gives_up() {
+        let began = tokio::time::Instant::now();
+        let r = in_time(std::future::pending::<Result<(), Value>>()).await;
+        assert_eq!(r, Err(err("the terminal worker did not answer")));
+        assert_eq!(began.elapsed(), Duration::from_secs(25));
+        assert_eq!(in_time(async { Ok(1) }).await, Ok(1));
     }
 
     #[cfg(unix)]

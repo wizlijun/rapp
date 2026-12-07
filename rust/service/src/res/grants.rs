@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 /// Most items one session's list holds.
 pub const MAX_GRANTS: usize = 500;
-/// How long a pty session must be missing from every answer before its list goes.
+/// How long a session with a random key must be missing from every answer before its list goes.
 const MISSING_MS: u64 = 60_000;
 
 /// How a file got on the list. Wire: `"said" | "put" | "screen"`.
@@ -39,7 +39,7 @@ pub struct Grant {
 
 #[derive(Default)]
 struct List {
-    /// Oldest first.
+    /// The one handed over longest ago first: it is the next to go.
     items: Vec<Grant>,
     /// When an answer first left the session out, if every answer since has.
     missed: Option<u64>,
@@ -52,15 +52,19 @@ pub struct Grants(Mutex<HashMap<String, List>>);
 impl Grants {
     /// False when `g.path` is already in `term`'s list and the entry there is kept as it is.
     /// The one exception: a listed `Screen` item that a program now hands over (`Said` or `Put`) is
-    /// upgraded in place (how, by, at; `seen` kept) and gives true.
-    /// A full list first drops the oldest untapped `Screen` item, else the oldest item.
+    /// upgraded (how, by, at; `seen` kept) and gives true.
+    /// A full list first drops the oldest untapped `Screen` item, else the one handed over longest ago; handing a
+    /// listed file over again counts, so nothing that one `res_add` reports is dropped by the rest of it.
     pub fn add(&self, term: &str, g: Grant) -> bool {
         let mut m = self.0.lock().unwrap();
         let v = &mut m.entry(term.to_string()).or_default().items;
-        if let Some(x) = v.iter_mut().find(|x| x.path == g.path) {
-            if x.how != How::Screen || g.how == How::Screen { return false; }
-            (x.how, x.by, x.at) = (g.how, g.by, g.at);
-            return true;
+        if let Some(i) = v.iter().position(|x| x.path == g.path) {
+            if g.how == How::Screen { return false; }
+            let mut x = v.remove(i);
+            let upgrade = x.how == How::Screen;
+            if upgrade { (x.how, x.by, x.at) = (g.how, g.by, g.at); }
+            v.push(x);
+            return upgrade;
         }
         if v.len() >= MAX_GRANTS {
             let i = v.iter().position(|x| x.how == How::Screen && !x.ok).unwrap_or(0);
@@ -70,7 +74,7 @@ impl Grants {
         true
     }
 
-    /// Oldest first.
+    /// In the order they would go.
     pub fn list(&self, term: &str) -> Vec<Grant> {
         self.0.lock().unwrap().get(term).map(|l| l.items.clone()).unwrap_or_default()
     }
@@ -81,17 +85,22 @@ impl Grants {
     }
 
     /// Takes in one answer about which sessions run (`live`), the only thing that drops lists. A session too busy to
-    /// report is left out of an answer, so a pty's list goes only once every answer for `MISSING_MS` left it out; any
-    /// other id can be used again by another session, so its list goes at once. `now`: ms on a clock that never goes back.
+    /// report is left out of an answer, so the list of one with a random key goes only once every answer for `MISSING_MS`
+    /// left it out; any other id can be used again by another session, so its list goes at once. `now`: ms on a clock that never goes back.
     pub fn keep_only(&self, live: &[String], now: u64) {
         self.0.lock().unwrap().retain(|id, l| {
             if live.contains(id) {
                 l.missed = None;
                 return true;
             }
-            id.starts_with("term:pty:") && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS
+            random(id) && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS
         });
     }
+}
+
+/// Whether `id` is a pty's with a random key (16 lowercase hex), never given twice. An old holder's has the session's name there.
+fn random(id: &str) -> bool {
+    id.strip_prefix("term:pty:").is_some_and(|k| k.len() == 16 && k.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 #[cfg(test)]
@@ -127,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn said_or_put_upgrades_a_listed_screen_item_in_place() {
+    fn said_or_put_upgrades_a_listed_screen_item() {
         let s = Grants::default();
         s.add("t", Grant { seen: Some("s".into()), ..g("/a", How::Screen, 1) });
         assert!(s.add("t", Grant { by: "u".into(), ..g("/a", How::Put, 5) }));
@@ -151,9 +160,25 @@ mod tests {
     #[test]
     fn keep_only_drops_a_reusable_id_at_once() {
         let s = Grants::default();
-        for t in ["term:tmux:a", "term:tmux:b", "term:pty@h:a"] { s.add(t, g("/x", How::Said, 1)); }
+        // The last four: ptys of an old holder, whose id is the name they were given.
+        let ids = ["term:tmux:b", "term:tmux:a", "term:pty@h:a", "term:pty:work", "term:pty:00000000000000a", "term:pty:00000000000000AA", "term:pty:0000000000000000a"];
+        for t in ids { s.add(t, g("/x", How::Said, 1)); }
         s.keep_only(&["term:tmux:b".to_string()], 0);
-        assert_eq!(["term:tmux:a", "term:tmux:b", "term:pty@h:a"].map(|t| s.list(t).len()), [0, 1, 0]);
+        assert_eq!(ids.map(|t| s.list(t).len()), [1, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn handed_over_again_is_the_last_to_go() {
+        let s = Grants::default();
+        s.add("t", g("/screen", How::Screen, 0));
+        for i in 1..MAX_GRANTS { s.add("t", g(&format!("/s{i}"), How::Said, i as u64)); }
+        // Both stood first in line; each is said again, then a new file comes.
+        assert!(!s.add("t", g("/s1", How::Said, 900)));
+        assert!(s.add("t", g("/screen", How::Said, 901)));
+        assert!(s.add("t", g("/new", How::Said, 902)));
+        let l = s.list("t");
+        let has = |p: &str| l.iter().any(|x| x.path == Path::new(p));
+        assert!(l.len() == MAX_GRANTS && has("/s1") && has("/screen") && has("/new") && !has("/s2"));
     }
 
     #[test]

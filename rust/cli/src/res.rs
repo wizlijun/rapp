@@ -3,7 +3,7 @@
 //! goes through `plain`.
 
 use crate::ipc::{self, Gone};
-use crate::out::{exit_code, Out};
+use crate::out::{error_json, exit_code, Out};
 use crate::say::{columns, plain};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -11,8 +11,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
-/// Longer than the service's own wait for the terminals.
+/// Longer than the service takes to find out whether the session is running (25 s at most).
 const CALL: Duration = Duration::from_secs(30);
+
+/// Most files one `add` hands over: what a session's list holds. The service refuses more.
+const MAX_ADD: usize = 500;
 
 #[derive(Debug, PartialEq)]
 pub enum What {
@@ -64,6 +67,14 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
         "old version" | "unknown op" => ("unsupported", format!("{device} 的版本太旧，不支持资源")),
         "not supported" => ("unsupported", format!("{device} 现在不支持资源")),
         "terminal sessions are off" => ("refused", format!("{device} 没有打开终端")),
+        "term.json is invalid" => ("failed", format!("{device} 的终端设置坏了，读不出来")),
+        "the terminal worker did not answer" => ("timeout", format!("{device} 的终端没有回应，等一会再试")),
+        "the terminal worker closed" | "bad reply from the terminal worker" => ("failed", format!("{device} 的终端没有回应，等一会再试")),
+        e if e.starts_with("terminal worker unreachable") => ("failed", format!("{device} 的终端没有回应，等一会再试")),
+        e if e.starts_with("rapp-term ") || e.starts_with("start rapp-term") => ("failed", format!("{device} 的终端没有启动，重开 rApp 再试")),
+        "no id yet" => ("failed", format!("{device} 还没有编号，等 rApp 启动好再试")),
+        "too many" => ("usage", format!("一次最多交出 {MAX_ADD} 个文件")),
+        "failed" => ("failed", "没有成功，再试一次".into()),
         "no session" => ("no_session", "没有这个会话，或者它已经结束".into()),
         "offline" => ("offline", format!("{device} 不在线")),
         "unknown name" => ("no_device", "没有这样的设备".into()),
@@ -147,8 +158,8 @@ pub async fn run(what: What, json: bool) {
     }
 }
 
-/// Hands over `files` and what they refer to. A named file that was skipped is told and makes the exit code 1; a skipped
-/// reference is nobody's mistake.
+/// Hands over `files` and, as far as there is room, what they refer to. A named file that was skipped is told and makes
+/// the exit code 1; a skipped reference is nobody's mistake.
 async fn add(out: Out, files: Vec<String>) {
     let Some(term) = own_term() else { out.fail("usage", "只能在 rApp 的终端里用", None) };
     // (as typed, absolute), each file once.
@@ -159,26 +170,41 @@ async fn add(out: Out, files: Vec<String>) {
             named.push((f, abs));
         }
     }
-    let mut seen: HashSet<PathBuf> = named.iter().filter_map(|(_, a)| std::fs::canonicalize(a).ok()).collect();
-    let mut paths: Vec<String> = named.iter().map(|(_, a)| a.clone()).collect();
+    if named.len() > MAX_ADD {
+        let (code, line) = failure("too many", "本机");
+        out.fail(code, &line, None);
+    }
+    let own: HashSet<PathBuf> = named.iter().filter_map(|(_, a)| std::fs::canonicalize(a).ok()).collect();
+    let (mut seen, mut paths, room) = (own.clone(), Vec::new(), MAX_ADD - named.len());
     for (_, abs) in &named {
+        if paths.len() >= room {
+            break;
+        }
         // An address is text: a name that is not UTF-8 cannot have one.
         paths.extend(refs(Path::new(abs)).into_iter().filter(|r| seen.insert(r.clone())).filter_map(|r| r.into_os_string().into_string().ok()));
     }
+    paths.truncate(room);
+    // Last, so they are the newest on the list: the references go before them when it is full.
+    paths.extend(named.iter().map(|(_, a)| a.clone()));
     let r = call(out, json!({"cmd":"res_add","term":term,"paths":paths}), "本机").await;
     let typed = |s: &Value| named.iter().find(|(_, a)| s["path"] == a.as_str()).map(|(f, _)| f);
     let skipped: Vec<&Value> = r["skipped"].as_array().into_iter().flatten().filter(|s| typed(s).is_some()).collect();
+    // Told the other way round: the named files first.
+    let mut added: Vec<&Value> = r["added"].as_array().into_iter().flatten().collect();
+    added.sort_by_key(|a| !a["path"].as_str().is_some_and(|p| own.contains(Path::new(p))));
     if out.json {
-        println!("{}", json!({"ok": skipped.is_empty(), "added": r["added"], "skipped": skipped}));
+        let mut v = if skipped.is_empty() { json!({"ok": true}) } else { error_json("skipped", &format!("有 {} 个文件没有交出去", skipped.len()), None) };
+        (v["added"], v["skipped"]) = (json!(added), json!(skipped));
+        println!("{v}");
     } else {
-        for a in r["added"].as_array().into_iter().flatten() {
+        for a in added {
             println!("{}", plain(a["addr"].as_str().unwrap_or("")));
         }
         for s in &skipped {
             eprintln!("{}：{}", typed(s).map(|f| plain(f)).unwrap_or_default(), why_word(s["why"].as_str().unwrap_or("")));
         }
     }
-    std::process::exit(if skipped.is_empty() { 0 } else { exit_code("failed") });
+    std::process::exit(if skipped.is_empty() { 0 } else { exit_code("skipped") });
 }
 
 /// Most files `refs` gives.
@@ -312,6 +338,26 @@ mod tests {
         for (e, code) in [("old version", 5), ("not supported", 5), ("offline", 4), ("unknown name", 4), ("no session", 1), ("x", 1)] {
             assert_eq!(exit_code(failure(e, "mini").0), code, "{e}");
         }
+    }
+
+    #[test]
+    fn known_refusals_are_told_in_the_users_words() {
+        for (e, line) in [
+            ("term.json is invalid", "小屋 的终端设置坏了，读不出来"),
+            ("no id yet", "小屋 还没有编号，等 rApp 启动好再试"),
+            ("the terminal worker did not answer", "小屋 的终端没有回应，等一会再试"),
+            ("the terminal worker closed", "小屋 的终端没有回应，等一会再试"),
+            ("terminal worker unreachable: Connection refused (os error 61)", "小屋 的终端没有回应，等一会再试"),
+            ("bad reply from the terminal worker", "小屋 的终端没有回应，等一会再试"),
+            ("rapp-term not found", "小屋 的终端没有启动，重开 rApp 再试"),
+            ("rapp-term did not start", "小屋 的终端没有启动，重开 rApp 再试"),
+            ("start rapp-term: Permission denied (os error 13)", "小屋 的终端没有启动，重开 rApp 再试"),
+            ("too many", "一次最多交出 500 个文件"),
+            ("failed", "没有成功，再试一次"),
+        ] {
+            assert_eq!(failure(e, "小屋").1, line, "{e}");
+        }
+        assert_eq!(failure("odd\u{1b}[31m", "小屋").1, "没有成功：odd[31m");
     }
 
     #[test]

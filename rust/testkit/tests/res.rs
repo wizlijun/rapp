@@ -203,7 +203,9 @@ async fn a_session_left_out_of_an_answer_is_asked_for_again_and_keeps_its_list()
     let bins = bins();
     let miss = bins.path().join("miss-lists");
     let a = Rig::start_on(bins).await;
-    let (t, f) = ("term:pty:work", a.file("a.md", "x"));
+    // The grace is for random keys only, and the fake's own session has a name there.
+    std::fs::write(a.home.join("term.json"), r#"{"allow":true,"fake_rows":["00000000000000aa"]}"#).unwrap();
+    let (t, f) = ("term:pty:00000000000000aa", a.file("a.md", "x"));
     let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":[f]})).await;
     assert_eq!(r["added"].as_array().map(Vec::len), Some(1), "{r}");
     // Left out once: asked again, and there it is.
@@ -216,6 +218,17 @@ async fn a_session_left_out_of_an_answer_is_asked_for_again_and_keeps_its_list()
     assert_eq!(std::fs::read_to_string(&miss).unwrap(), "0", "asked twice, no more");
     let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
     assert_eq!(l["items"].as_array().map(Vec::len), Some(1), "{l}");
+}
+
+#[tokio::test]
+async fn more_files_than_a_list_holds_are_refused() {
+    let a = Rig::start_on(bins()).await;
+    let paths = vec![a.file("a.md", "x"); 501];
+    let r = a.ipc(json!({"cmd":"res_add","term":"term:pty:work","paths":paths})).await;
+    assert_eq!(r, json!({"ok":false,"error":"too many"}));
+    assert!(a.trace().is_empty());
+    let r = a.ipc(json!({"cmd":"res_add","term":"term:pty:work","paths":paths[1..]})).await;
+    assert_eq!(r["added"].as_array().map(Vec::len), Some(500));
 }
 
 #[tokio::test]
@@ -288,6 +301,37 @@ async fn cli_add_takes_the_references_and_tells_what_it_skipped() {
     let v: Value = serde_json::from_str(&r.out).unwrap();
     assert_eq!((r.code, r.err.as_str()), (1, ""));
     assert_eq!((&v["added"], &v["skipped"]), (&json!([]), &json!([{"path": a.files, "why": "not a file"}])), "{v}");
+    assert_eq!((&v["ok"], &v["error"], &v["message"]), (&json!(false), &json!("skipped"), &json!("有 1 个文件没有交出去")), "{v}");
+}
+
+#[tokio::test]
+async fn cli_add_keeps_the_named_files_when_the_references_do_not_fit() {
+    let a = Rig::start_on(bins()).await;
+    let t = "term:pty:work";
+    let docs = ["a.md", "b.md", "c.md"];
+    for d in docs {
+        let mut text = String::new();
+        for i in 0..200 {
+            a.file(&format!("{d}.{i}.png"), "x");
+            text += &format!("![]({d}.{i}.png)\n");
+        }
+        a.file(d, &text);
+    }
+    let r = rapp(&a, Some(t), &[&["add"][..], &docs[..]].concat()).await;
+    assert_eq!((r.code, r.err.as_str()), (0, ""));
+    let printed: Vec<&str> = r.out.lines().collect();
+    assert!(printed.len() == 500 && printed.iter().zip(docs).all(|(p, d)| p.ends_with(&format!("/{d}"))), "{:?}", &printed[..3]);
+    // Every address printed is on the list, and the named files are the newest there.
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    let listed: Vec<&str> = l["items"].as_array().unwrap().iter().map(|i| i["addr"].as_str().unwrap()).collect();
+    assert_eq!(listed.len(), 500);
+    assert!(printed.iter().all(|p| listed.contains(p)));
+    assert_eq!(listed[497..], printed[..3]);
+
+    let many: Vec<String> = (0..501).map(|i| format!("f{i}")).collect();
+    let args: Vec<&str> = ["add"].into_iter().chain(many.iter().map(String::as_str)).collect();
+    let r = rapp(&a, Some(t), &args).await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim()), (2, "", "一次最多交出 500 个文件"));
 }
 
 #[tokio::test]
