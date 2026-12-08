@@ -11,9 +11,11 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +26,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -31,7 +37,8 @@ import java.util.zip.ZipOutputStream
 /**
  * share / openFile / showDownloads / clipboardRead / clipboardWrite of the `rapp/android` channel. Files go out through [FileProvider]
  * (res/xml/file_paths.xml lists what it may hand out); a folder is zipped into cacheDir/share first.
- * Zipping runs on one background thread, the result and the Activity start on the main thread.
+ * Zipping runs on one background thread, the result and the Activity start on the main thread. The pickers (pickFiles for app
+ * sessions, pickAttachments for text terminals) answer through MainActivity.onActivityResult.
  */
 object Files {
     private const val AUTHORITY = "com.rapphub.rapp.files"
@@ -114,11 +121,7 @@ object Files {
         picking = null
         // Throwable all the way: whatever goes wrong, the caller gets exactly one answer.
         try {
-            val uris = mutableListOf<Uri>()
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                data.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let(uris::add) }
-                if (uris.isEmpty()) data.data?.let(uris::add)
-            }
+            val uris = chosen(resultCode, data)
             if (uris.isEmpty()) return result.success(emptyList<String>())
             io.execute {
                 val reply = try {
@@ -139,6 +142,169 @@ object Files {
         } catch (e: Throwable) {
             Log.w("rapp", "pick result failed", e)
             result.error("failed", "pick failed", null)
+        }
+    }
+
+    /** What a picker's answer holds, in its order; nothing when it was cancelled. */
+    private fun chosen(resultCode: Int, data: Intent?): List<Uri> {
+        val uris = mutableListOf<Uri>()
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            data.clipData?.let { c -> for (i in 0 until c.itemCount) c.getItemAt(i).uri?.let(uris::add) }
+            if (uris.isEmpty()) data.data?.let(uris::add)
+        }
+        return uris
+    }
+
+    const val PICK_ATTACHMENTS = 7102
+
+    /** The most one attachment may be (`maxAttach` in attach_store.dart). */
+    private const val MAX_ATTACH = 256L * 1024 * 1024
+
+    /** [kind]: an AttachKind's name. [photo]: where the camera writes, for that kind. */
+    private class Attaching(val kind: String, val photo: File?, val result: MethodChannel.Result)
+
+    private var attaching: Attaching? = null
+
+    /**
+     * Attachments for a text terminal (session-resources spec §15) from [kind]; the answer comes back through
+     * [onAttachments]. One at a time: the second gets `busy`. The camera is another app's, so no permission is needed
+     * (CAMERA must stay out of the manifest: declared, it would be).
+     */
+    fun pickAttachments(activity: Activity?, kind: String, result: MethodChannel.Result) {
+        if (attaching != null) return result.error("busy", "a picker is already open", null)
+        if (activity == null) return result.error("no_activity", "no window", null)
+        fun open(intent: Intent) = activity.startActivityForResult(intent, PICK_ATTACHMENTS)
+        fun documents(type: String) = open(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
+        )
+        var photo: File? = null
+        try {
+            if (kind == "camera") {
+                val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                photo = File(newPickedDir(activity), "photo-$time.jpg")
+            }
+            attaching = Attaching(kind, photo, result)
+            when (kind) {
+                "photos" -> try {
+                    val pick = Intent(MediaStore.ACTION_PICK_IMAGES)
+                        .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+                    if (Build.VERSION.SDK_INT >= 35) pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_IN_ORDER, true)
+                    open(pick)
+                } catch (e: ActivityNotFoundException) {
+                    documents("image/*")
+                }
+                "camera" -> open(
+                    Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                        .putExtra(MediaStore.EXTRA_OUTPUT, uriFor(activity, photo!!.path))
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                )
+                "files" -> documents("*/*")
+                else -> throw IllegalArgumentException(kind)
+            }
+        } catch (e: Exception) {
+            Log.w("rapp", "attachment picker failed to start: ${e.javaClass.simpleName}")
+            attaching = null
+            photo?.parentFile?.deleteRecursively()
+            result.error("failed", null, null)
+        }
+    }
+
+    /**
+     * From MainActivity.onActivityResult via AndroidHost. Each file is copied to cacheDir/picked/<uuid>/<name>, which Dart
+     * deletes once it was added; one that fails does not keep the others. Nothing of them is logged.
+     */
+    fun onAttachments(ctx: Context, resultCode: Int, data: Intent?) {
+        val a = attaching ?: return
+        attaching = null
+        val uris = try {
+            if (a.photo == null) chosen(resultCode, data) else emptyList()
+        } catch (e: Throwable) {
+            return a.result.error("failed", null, null)
+        }
+        io.execute {
+            val paths = mutableListOf<String>()
+            var failed = 0
+            var tooBig = 0
+            // [make] gives the copy, or null for one that is too big.
+            fun take(make: () -> File?) = try {
+                val file = make()
+                if (file == null) tooBig++ else paths.add(file.absolutePath)
+            } catch (e: Throwable) { // an OutOfMemoryError too: a photo being converted
+                Log.w("rapp", "an attachment could not be copied: ${e.javaClass.simpleName}")
+                failed++
+            }
+            if (a.photo != null) {
+                if (resultCode == Activity.RESULT_OK) {
+                    take { alone(a.photo) { if (a.photo.length() == 0L) throw java.io.IOException("no photo") else heicToJpeg(a.photo) } }
+                } else {
+                    a.photo.parentFile?.deleteRecursively()
+                }
+            }
+            for (uri in uris) take { copyAttachment(ctx, uri, a.kind == "photos") }
+            main.post { a.result.success(mapOf("paths" to paths, "failed" to failed, "tooBig" to tooBig)) }
+        }
+    }
+
+    private fun newPickedDir(ctx: Context): File {
+        val dir = File(ctx.cacheDir, "picked/${UUID.randomUUID()}")
+        if (!dir.mkdirs()) throw java.io.IOException("cannot make a directory")
+        return dir
+    }
+
+    /** What [make] gives; nothing, or a failure: the directory of [file], which is alone in it, goes. */
+    private fun alone(file: File, make: () -> File?): File? {
+        var made: File? = null
+        try {
+            made = make()
+            return made
+        } finally {
+            if (made == null) file.parentFile?.deleteRecursively()
+        }
+    }
+
+    /** A copy of [uri], a photo's HEIC as a JPEG; null when it is too big, which ends the copying. */
+    private fun copyAttachment(ctx: Context, uri: Uri, photo: Boolean): File? {
+        val file = File(newPickedDir(ctx), displayName(ctx, uri))
+        return alone(file) {
+            // A file:// from another app's picker could name one of this app's own (the identity key).
+            if (uri.scheme != "content") throw java.io.IOException("not a content address")
+            val input = ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open it")
+            if (!input.use { copyUpTo(it, file, MAX_ATTACH) }) null else if (photo) heicToJpeg(file) else file
+        }
+    }
+
+    /** Copies [input] to [file]; false, and not to its end, when there is more than [max] of it. */
+    private fun copyUpTo(input: java.io.InputStream, file: File, max: Long): Boolean {
+        file.outputStream().use { out ->
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) return true
+                total += n
+                if (total > max) return false
+                out.write(buffer, 0, n)
+            }
+        }
+    }
+
+    /** [file] as an upright .jpg in its place when it holds a HEIC, whatever its name; else [file] itself. */
+    private fun heicToJpeg(file: File): File {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outMimeType != "image/heif" && bounds.outMimeType != "image/heic") return file
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, _, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        try {
+            val jpeg = File(file.parentFile, "${file.nameWithoutExtension}.jpg")
+            val ok = jpeg.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            if (!ok) throw java.io.IOException("not converted")
+            if (jpeg != file) file.delete()
+            return jpeg
+        } finally {
+            bitmap.recycle()
         }
     }
 

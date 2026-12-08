@@ -22,6 +22,8 @@ class MacAttachSource implements AttachSource {
   @override
   Future<List<String>> pick(AttachKind kind) async => await _channel.invokeListMethod<String>('pick') ?? const [];
   @override
+  bool get givesCopies => false;
+  @override
   List<AttachKind> get kinds => const [AttachKind.files];
 }
 

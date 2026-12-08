@@ -11,11 +11,22 @@ abstract class AttachSource {
   /// What the clipboard holds: text, an image (PNG) or files; null for nothing that can be pasted.
   Future<SessionCopy?> clipboard();
 
-  /// The files picked, by their paths here; empty when it was cancelled.
+  /// The files picked, by their paths here; empty when it was cancelled. [PickedPartly] when some could not be had.
   Future<List<String>> pick(AttachKind kind);
+
+  /// The files it gives (picked, or from the clipboard) are copies made for this, each alone in a directory of its own.
+  /// Whoever adds them deletes those directories.
+  bool get givesCopies;
 
   /// What can be picked from; a computer has [AttachKind.files] only.
   List<AttachKind> get kinds;
+}
+
+/// Not all that was picked could be had: [paths] could; [why] says what about the rest, for a person.
+class PickedPartly implements Exception {
+  const PickedPartly(this.paths, this.why);
+  final List<String> paths;
+  final String why;
 }
 
 /// One URL and nothing else.
@@ -62,6 +73,8 @@ class HostAttachSource implements AttachSource {
   Future<SessionCopy?> clipboard() => readForTerminal(host.readClipboard, clipboardText);
   @override
   Future<List<String>> pick(AttachKind kind) => host.chooseFiles();
+  @override
+  bool get givesCopies => false;
   @override
   List<AttachKind> get kinds => const [AttachKind.files];
 }

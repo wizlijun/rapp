@@ -4,12 +4,13 @@ import Network
 import QuickLook
 import UIKit
 
-/// The `rapp/ios` channel: paths, device facts, network state, background time and the share sheet.
+/// The `rapp/ios` channel: paths, device facts, network state, background time, the share sheet and attachments.
 final class IosPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var background: UIBackgroundTaskIdentifier = .invalid
   private let pathMonitor = NWPathMonitor()
   private var lastPath: NWPath?
+  private let attach = AttachPicker()
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -24,6 +25,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.async { self?.pathUpdated(path) }
     }
     pathMonitor.start(queue: DispatchQueue(label: "rapp.ios.path"))
+    AttachPicker.sweep()
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -103,8 +105,36 @@ final class IosPlugin: NSObject, FlutterPlugin {
       }
       UIApplication.shared.open(url)
       result(true)
+    case "hasCamera":
+      result(UIImagePickerController.isSourceTypeAvailable(.camera))
+    case "pickAttachments":
+      guard let top = Self.root else {
+        return result(FlutterError(code: "failed", message: "no view controller to present from", details: nil))
+      }
+      attach.pick(args["kind"] as? String ?? "", over: top) {
+        switch $0 {
+        case .success(let p): result(["paths": p.paths, "failed": p.failed, "tooBig": p.tooBig])
+        case .failure(let e): result(FlutterError(code: e.rawValue, message: nil, details: nil))
+        }
+      }
+    case "clipboard":
+      AttachPicker.clipboard(.general) { result(Self.map($0)) }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// A SessionCopy map; an image has the text beside it as `text`.
+  private static func map(_ clip: AttachPicker.Clip) -> [String: Any]? {
+    switch clip {
+    case .files(let paths): return ["kind": "files", "files": paths]
+    case .image(let png, let text):
+      var copy: [String: Any] = ["kind": "image"]
+      copy["bytes"] = png.map { FlutterStandardTypedData(bytes: $0) }
+      copy["text"] = text
+      return copy
+    case .text(let text): return ["kind": "text", "text": text]
+    case .nothing: return nil
     }
   }
 

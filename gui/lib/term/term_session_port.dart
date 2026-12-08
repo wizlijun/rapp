@@ -26,6 +26,7 @@ const pasteFailed = '没有贴进去';
 const linkGone = '连接断了';
 const nothingToPaste = '剪贴板里没有能贴的东西';
 const attachFailed = '附件没能加上';
+const pickFailed = '没有加上，再试一次';
 const termOver = '那个终端已经结束';
 const sendCancelled = '已取消';
 
@@ -451,7 +452,7 @@ class TermSessionPort extends SessionPort {
           if (bytes.length > maxAttach) return const PasteResult(status: attachTooBig);
           return _chips(h, [await h.files.addImage(bytes)]);
         case SessionCopy(kind: 'files', files: final paths) when paths.isNotEmpty:
-          return await _add(h, paths);
+          return await _addGiven(h, paths);
         default:
           // Flutter alone reads text only: a clipboard without any is an image or files (or nothing), which the terminal
           // cannot take then. Said, so the paste does not look ignored.
@@ -489,9 +490,11 @@ class TermSessionPort extends SessionPort {
     final h = _held[sid];
     if (h == null || !_takes(h)) return const PasteResult(status: termNoAttach);
     try {
-      return await _add(h, await _source!.pick(kind));
+      return await _addGiven(h, await _source!.pick(kind));
+    } on PickedPartly catch (e) {
+      return _addGiven(h, e.paths, e.why);
     } catch (_) {
-      return const PasteResult(status: attachFailed);
+      return const PasteResult(status: pickFailed);
     }
   }
 
@@ -504,6 +507,25 @@ class TermSessionPort extends SessionPort {
   Future<PasteResult> _add(_Held h, List<String> paths) async {
     final (:added, :refusal) = await h.files.addFiles(paths);
     return _chips(h, added, refusal);
+  }
+
+  /// Adds what the source gave; [why]: what it said about the rest.
+  Future<PasteResult> _addGiven(_Held h, List<String> paths, [String? why]) async {
+    final PasteResult r;
+    try {
+      r = await _add(h, paths);
+    } finally {
+      if (_source!.givesCopies) {
+        for (final p in paths) {
+          try {
+            File(p).parent.deleteSync(recursive: true);
+          } on FileSystemException {
+            // gone already
+          }
+        }
+      }
+    }
+    return why == null ? r : PasteResult(blocks: r.blocks, status: [?r.status, why].join('；'));
   }
 
   /// Those of [added] still held (the terminal may have gone meanwhile) as chips.

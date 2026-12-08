@@ -2,7 +2,9 @@
 // of `rapp/ios` or `rapp/android` is behind it. Which one is used is decided by the entry point, never here.
 import 'dart:async';
 
+import 'embed/session_copy.dart';
 import 'ios_channel.dart';
+import 'term/attach_source.dart';
 
 /// A system screen rApp itself opens (file picker, share sheet, open-with, Downloads, a browser) hides the
 /// Activity without the user leaving the app: [BackgroundWatch] keeps the sessions while this is active
@@ -73,6 +75,17 @@ abstract class MobileChannel {
   /// Open [path] with an app that can. None: PlatformException(code: 'no_app'). On iOS this is the system's preview, and
   /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
+
+  /// Lets the user pick attachments for a text terminal from [kind]: the copies made of them, each alone in a directory of
+  /// its own. Cancelled, or another picker is open: []. Some could not be had: [PickedPartly]. A failure:
+  /// PlatformException.
+  Future<List<String>> pickAttachments(AttachKind kind);
+
+  /// Whether there is a camera to take an attachment with.
+  Future<bool> hasCamera();
+
+  /// What a text terminal gets of the system clipboard, read now (only when the user pastes); nothing to paste: null.
+  Future<SessionCopy?> readClipboardCopy();
 
   /// Android: moveTaskToBack. iOS: nothing.
   Future<void> moveToBack();

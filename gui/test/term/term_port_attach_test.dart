@@ -64,6 +64,11 @@ class FakeSource implements AttachSource {
   final asked = <AttachKind>[];
   Completer<void>? gate;
 
+  /// What a pick fails with.
+  Object? pickFails;
+  @override
+  bool givesCopies = false;
+
   @override
   Future<SessionCopy?> clipboard() async {
     reads++;
@@ -74,6 +79,7 @@ class FakeSource implements AttachSource {
   Future<List<String>> pick(AttachKind kind) async {
     asked.add(kind);
     await gate?.future;
+    if (pickFails case final e?) throw e;
     return picked;
   }
 
@@ -571,6 +577,50 @@ void main() {
       Directory('${tmp.path}/d').createSync();
       final r = await port.addDropped(1, ['${tmp.path}/d', at('b.md')]);
       expect((r.blocks.single.label, r.status), ('[b.md]', '不支持文件夹：d'));
+    });
+
+    test('a pick that fails says so; one that fails in part adds the rest', () async {
+      await start(1);
+      source.pickFails = StateError('no');
+      var r = await port.composerAttach(1);
+      expect((r.blocks.length, r.status), (0, '没有加上，再试一次'));
+      source.pickFails = PickedPartly([at('a.jpg'), '${tmp.path}/none'], '有 2 个没能加上');
+      r = await port.composerAttach(1);
+      expect((r.blocks.single.name, r.status), ('a.jpg', '文件已经不在了：none；有 2 个没能加上'));
+    });
+
+    test('copies the source made are gone once they were added, refused ones too; a file of the user stays', () async {
+      await start(1);
+      final own = at('a.md');
+      source.picked = [own];
+      await port.composerAttach(1);
+      expect(File(own).existsSync(), isTrue);
+
+      source.givesCopies = true;
+      bool left() => Directory('${tmp.path}/picked').listSync().isNotEmpty;
+      Directory('${tmp.path}/picked/2/d').createSync(recursive: true);
+      source.picked = [at('picked/1/a.md'), '${tmp.path}/picked/2/d'];
+      final r = await port.composerAttach(1);
+      expect((r.blocks.single.name, r.status, left()), ('a.md', '不支持文件夹：d', false));
+      expect(File(r.blocks.single.path!).existsSync(), isTrue);
+
+      source.pickFails = PickedPartly([at('picked/3/b.md')], 'x');
+      expect((await port.composerAttach(1)).blocks, hasLength(1));
+      expect(left(), isFalse);
+
+      source.copy = SessionCopy('files', files: [at('picked/4/c.md')]);
+      expect((await port.composerPaste(1)).blocks, hasLength(1));
+      expect(left(), isFalse);
+
+      source
+        ..pickFails = null
+        ..gate = Completer()
+        ..picked = [at('picked/5/e.md')];
+      final late = port.composerAttach(1);
+      port.release(key);
+      source.gate!.complete();
+      expect((await late).blocks, isEmpty);
+      expect(left(), isFalse);
     });
 
     test('to any text terminal, a tmux one too', () async {

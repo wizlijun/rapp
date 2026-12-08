@@ -45,6 +45,8 @@ class _Source implements AttachSource {
   @override
   List<AttachKind> kinds = const [AttachKind.files];
   @override
+  bool get givesCopies => false;
+  @override
   Future<SessionCopy?> clipboard() async => null;
   @override
   Future<List<String>> pick(AttachKind kind) async {
