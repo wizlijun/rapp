@@ -204,7 +204,7 @@ void main() {
       first.complete([tf('docs/a.md')]);
       a.elapse(const Duration(milliseconds: 400));
       expect(asks, 2);
-      expect(files.files, [tf('docs/b.md')]);
+      expect(files.files, unorderedEquals([tf('docs/a.md'), tf('docs/b.md')]));
     });
   });
 
@@ -223,6 +223,175 @@ void main() {
       expect(asks, 2);
       expect(got, [tf('docs/a.md'), off]);
       expect(files.files, [tf('docs/a.md')]);
+    });
+  });
+
+  test('a_writing_that_scrolled_off_keeps_its_file', () {
+    answer = () async => [tf('docs/a.md')];
+    on(['docs/a.md'], (a) {
+      answer = () async => [const TermFile(addr: 'rapp://111/t/docs/a.md', path: '/w/docs/a.md', size: 9), tf('docs/b.md')];
+      show(['docs/b.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 2);
+      // What is newly known of it counts.
+      expect(files.files.firstWhere((f) => f.path == '/w/docs/a.md').size, 9);
+      expect(files.files, hasLength(2));
+      // The same writing, another file: the newest answer wins.
+      answer = () async => [tf('docs/a.md', addr: 'other'), tf('docs/c.md')];
+      show(['docs/a.md docs/c.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 3);
+      expect([for (final f in files.files) if (f.seen.contains('docs/a.md')) f.addr], ['other']);
+    });
+  });
+
+  test('a_writing_that_is_still_there_and_no_file_any_more_loses_its_link', () {
+    answer = () async => [tf('docs/a.md'), tf('docs/b.md')];
+    on(['docs/a.md docs/b.md'], (a) {
+      answer = () async => [tf('docs/b.md'), tf('docs/c.md')];
+      show(['docs/a.md docs/b.md docs/c.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(files.files, unorderedEquals([tf('docs/b.md'), tf('docs/c.md')]));
+    });
+  });
+
+  test('at_most_500_writings_the_oldest_go_first', () {
+    on(['hello'], (a) {
+      for (var i = 0; i < 11; i++) {
+        final now = [for (var k = 0; k < 50; k++) 'd$i/f$k.md'];
+        answer = () async => [for (final w in now) tf(w)];
+        show(now);
+        a.elapse(const Duration(milliseconds: 400));
+      }
+      final seen = {for (final f in files.files) ...f.seen};
+      expect(seen, hasLength(500));
+      expect((seen.contains('d0/f0.md'), seen.contains('d1/f0.md'), seen.contains('d10/f49.md')), (false, true, true));
+    });
+  });
+
+  test('after_failures_the_waits_grow', () {
+    answer = () => Future.error('offline');
+    on(['docs/a.md'], (a) {
+      for (final s in [10, 20, 40, 80, 160, 300, 300]) {
+        final was = asks;
+        a.elapse(Duration(seconds: s - 1));
+        expect(asks, was, reason: '$s');
+        a.elapse(const Duration(seconds: 1));
+        expect(asks, was + 1, reason: '$s');
+      }
+      // Something else that changes is no reason to hurry.
+      var was = asks;
+      show(['docs/a.md', 'x']);
+      a.elapse(const Duration(seconds: 100));
+      expect(asks, was);
+      // A new path is, and the waits start over.
+      show(['docs/a.md', 'docs/b.md']);
+      a.flushMicrotasks();
+      expect(asks, ++was);
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, ++was);
+      // One that comes right after a try waits for its 10 seconds.
+      show(['docs/c.md']);
+      a.elapse(const Duration(milliseconds: 9999));
+      expect(asks, was);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, ++was);
+      // So do they after an answer.
+      answer = () async => const [];
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, ++was);
+      answer = () => Future.error('offline');
+      show(['docs/d.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, ++was);
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, ++was);
+    });
+  });
+
+  test('a_screen_without_paths_is_not_asked_again_after_a_failure', () {
+    answer = () => Future.error('offline');
+    on(['hello'], (a) {
+      a.elapse(const Duration(hours: 1));
+      expect(asks, 1);
+    });
+  });
+
+  group('a tap', () {
+    /// What [written] means, once that is known, and when.
+    (TermFile?, int)? meant;
+    void tap(FakeAsync a, String written) {
+      meant = null;
+      final from = a.elapsed;
+      files.meant(written).then((f) => meant = (f, (a.elapsed - from).inMilliseconds));
+      a.flushMicrotasks();
+    }
+
+    Future<List<TermFile>?> after(int ms, List<TermFile>? l) => Future.delayed(Duration(milliseconds: ms), () => l);
+
+    test('a_tap_takes_the_file_the_writing_means_now', () {
+      answer = () async => [tf('docs/a.md')];
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(seconds: 2));
+        tap(a, 'docs/a.md');
+        expect((asks, meant!.$1!.addr), (1, 'rapp://111/t/docs/a.md'), reason: 'the answer is fresh');
+        a.elapse(const Duration(milliseconds: 1));
+        answer = () => after(1000, [tf('docs/a.md', addr: 'other')]);
+        tap(a, 'docs/a.md');
+        expect((asks, meant), (2, null));
+        a.elapse(const Duration(seconds: 1));
+        expect((meant!.$1!.addr, meant!.$2), ('other', 1000));
+      });
+    });
+
+    test('without an answer in time nothing new is known', () {
+      answer = () async => [tf('docs/a.md')];
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(seconds: 5));
+        answer = () => Future.error('offline');
+        tap(a, 'docs/a.md');
+        expect(meant, (null, 0));
+        answer = () => after(1600, [tf('docs/a.md', addr: 'other')]);
+        tap(a, 'docs/a.md');
+        a.elapse(const Duration(milliseconds: 1499));
+        expect(meant, isNull);
+        a.elapse(const Duration(milliseconds: 1));
+        expect(meant, (null, 1500));
+        a.elapse(const Duration(seconds: 1));
+      });
+    });
+
+    test('one on its way counts when it began in the last 2 seconds', () {
+      answer = () => after(3000, [tf('docs/a.md')]);
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(seconds: 2));
+        tap(a, 'docs/a.md');
+        a.elapse(const Duration(seconds: 1));
+        expect((asks, meant!.$2), (1, 1000));
+      });
+    });
+
+    test('an older one is followed by another, in the same time', () {
+      answer = () => after(3000, [tf('docs/a.md')]);
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(milliseconds: 2500));
+        answer = () => after(900, [tf('docs/a.md', addr: 'other')]);
+        tap(a, 'docs/a.md');
+        a.elapse(const Duration(milliseconds: 500));
+        expect((asks, meant), (2, null));
+        a.elapse(const Duration(milliseconds: 900));
+        expect((meant!.$1!.addr, meant!.$2), ('other', 1400));
+      });
+    });
+
+    test('once the time is over no other follows', () {
+      answer = () => after(6000, [tf('docs/a.md')]);
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(seconds: 3));
+        tap(a, 'docs/a.md');
+        a.elapse(const Duration(seconds: 10));
+        expect((asks, meant), (1, (null, 1500)));
+      });
     });
   });
 

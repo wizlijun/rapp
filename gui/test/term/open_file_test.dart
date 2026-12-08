@@ -10,6 +10,7 @@ import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
+import 'package:rapp/term/term_select.dart';
 
 import '../ui/helpers.dart';
 
@@ -23,7 +24,7 @@ class FakeGet implements FileGet {
   @override
   void stop() {
     stopped = true;
-    fail('broken off');
+    if (!_done.isCompleted) fail('broken off');
   }
 
   void got(GotFile f) => _done.complete(f);
@@ -54,7 +55,12 @@ void main() {
   late List<String> opened, shown;
   late List<TermFile> confirms;
   late bool yes, opens, listFails;
+
+  /// What a writing means now, when a tap asks.
+  late Future<TermFile?> Function(String written) meant;
   late List<TermFile>? listed;
+  Completer<List<TermFile>?>? listHeld;
+  Completer<bool>? openHeld;
   late int lists;
   late FileOpener o;
   final savedCaps = caps, savedChannel = mobileChannel;
@@ -62,15 +68,16 @@ void main() {
   FileOpener make({String os = 'macos', Future<bool> Function(String)? executable}) => FileOpener(
         api: api,
         device: '111',
+        meant: (w) => meant(w),
         list: () async {
           lists++;
           if (listFails) throw StateError('offline');
-          return listed;
+          return listHeld?.future ?? listed;
         },
         os: os,
         openLocal: (p) async {
           opened.add(p);
-          return opens;
+          return openHeld?.future ?? opens;
         },
         reveal: (p) async {
           shown.add(p);
@@ -87,6 +94,9 @@ void main() {
     confirms = [];
     yes = opens = true;
     listFails = false;
+    listHeld = null;
+    openHeld = null;
+    meant = (_) async => null;
     listed = const [];
     lists = 0;
     o = make(executable: (_) async => false);
@@ -96,7 +106,7 @@ void main() {
     mobileChannel = savedChannel;
   });
 
-  Future<void> tap(TermFile f) => o.open(f, confirm: (f) async {
+  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), confirm: (f) async {
         confirms.add(f);
         return yes;
       });
@@ -139,7 +149,7 @@ void main() {
       context = c;
       return const SizedBox();
     })));
-    final f = file('a.mov', size: 12 * 1024 * 1024);
+    final f = FileTarget(file('a.mov', size: 12 * 1024 * 1024), 'a.mov');
     unawaited(openTermFile(context, o, f));
     await t.pumpAndSettle();
     expect(find.text('a.mov 有 12 MB'), findsOneWidget);
@@ -155,6 +165,80 @@ void main() {
     await t.pumpAndSettle();
     expect(opened, ['/c/a.mov']);
   });
+
+  test('a_tap_takes_the_file_the_writing_means_now', () => fakeAsync((a) {
+        final asked = <String>[];
+        meant = (w) async {
+          asked.add(w);
+          return const TermFile(addr: 'other', path: '/v/a.md', size: 3);
+        };
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        expect(asked, ['a.md']);
+        expect(api.asked, [('111', 'other')]);
+      }));
+
+  test('a_grown_file_is_asked_about', () => fakeAsync((a) {
+        meant = (_) => Future.delayed(const Duration(seconds: 1), () => file('a.mov', size: askOver + 1));
+        yes = false;
+        tap(file('a.mov'));
+        a.elapse(const Duration(milliseconds: 500));
+        expect(o.note.value, '正在取 a.mov…（点这里取消）');
+        a.elapse(const Duration(milliseconds: 500));
+        expect(confirms.single.size, askOver + 1);
+        expect(api.gets, isEmpty);
+        a.elapse(const Duration(seconds: 1));
+        expect((o.note.value, o.fetching), (null, false));
+      }));
+
+  test('a_tap_without_an_answer_uses_what_is_known', () => fakeAsync((a) {
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        expect(api.asked, [('111', 'rapp://111/t/w/a.md')]);
+      }));
+
+  test('stopped while it is asked what the writing means, or for the list: free at once', () => fakeAsync((a) {
+        meant = (_) => Completer<TermFile?>().future;
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        o.stop();
+        a.flushMicrotasks();
+        expect((o.fetching, api.gets.length), (false, 0));
+        meant = (_) async => null;
+        listHeld = Completer();
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.elapse(const Duration(seconds: 1));
+        expect((lists, o.fetching), (1, true));
+        o.stop();
+        a.flushMicrotasks();
+        expect((o.fetching, o.note.value), (false, null));
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        // The late list is nobody's.
+        listHeld!.complete([file('a.md')]);
+        a.flushMicrotasks();
+        expect(api.gets, hasLength(2));
+        expect(api.asked.last.$2, endsWith('b.md'));
+      }));
+
+  test('a late word of an earlier open does not cover a newer note', () => fakeAsync((a) {
+        openHeld = Completer();
+        tap(file('a.xyz'));
+        a.flushMicrotasks();
+        api.gets.last.got(const GotFile('/c/a.xyz'));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.xyz']);
+        tap(file('b.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('gone');
+        a.flushMicrotasks();
+        openHeld!.complete(false);
+        a.flushMicrotasks();
+        expect(o.note.value, '文件已经不在了');
+      }));
 
   test('a_second_tap_while_fetching_is_ignored', () => fakeAsync((a) {
         tap(file('a.md'));

@@ -13,6 +13,7 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/resources_state.dart' show hhmm;
 import 'files_api.dart';
+import 'term_select.dart' show FileTarget;
 
 /// A file over this is asked about before it is got.
 const int askOver = 5 * 1024 * 1024;
@@ -75,6 +76,7 @@ class FileOpener {
   FileOpener({
     required this.api,
     required this.device,
+    required this.meant,
     required this.list,
     String? os,
     Future<bool> Function(String path)? openLocal,
@@ -90,6 +92,9 @@ class FileOpener {
   /// The id of the device the session is on.
   final String device;
 
+  /// The file a writing on the terminal means now; null: nothing newer is known.
+  final Future<TermFile?> Function(String written) meant;
+
   /// Asks for the session's list again; null: no answer.
   final Future<List<TermFile>?> Function() list;
   final String _os;
@@ -101,28 +106,43 @@ class FileOpener {
   /// What to show the person: that a file is on its way (a tap on it is [stop]), or for a while what came of it.
   ValueListenable<String?> get note => _note;
 
-  var _busy = false, _stopped = false, _disposed = false;
+  var _busy = false, _disposed = false;
+
+  /// Completed by [stop]: what the open under way waits for is no longer waited for.
+  var _stop = Completer<void>();
+  bool get _stopped => _stop.isCompleted;
   FileGet? _get;
 
-  /// A file is being got.
-  bool get fetching => _get != null;
+  /// Counts the opens: an earlier one that still shows its file has no say any more.
+  var _opens = 0;
 
-  /// Gets [f] and opens it, for a person who tapped it. While one is on its way, another tap does nothing. [confirm] is
-  /// asked first for a file over [askOver].
-  Future<void> open(TermFile f, {required Future<bool> Function(TermFile f) confirm}) async {
+  /// A tap is being worked on.
+  bool get fetching => _busy;
+
+  /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
+  /// [confirm] is asked first for a file over [askOver].
+  Future<void> open(FileTarget t, {required Future<bool> Function(TermFile f) confirm}) async {
     if (_busy || _disposed) return;
+    final n = ++_opens;
     _busy = true;
-    _stopped = false;
+    _stop = Completer();
     _say(null);
     Timer? slow;
+    void sayIfSlow() => slow = Timer(_quietFor, () {
+          if (!_stopped) _say('正在取 ${_nameOf(t.file.path)}…（点这里取消）', stays: true);
+        });
     final GotFile got;
     try {
-      // A size that is not known is not asked about.
-      if ((f.size ?? 0) > askOver && !await confirm(f)) return;
+      sayIfSlow();
+      final f = await _unlessStopped(meant(t.written)) ?? t.file;
       if (_stopped) return;
-      slow = Timer(_quietFor, () {
-        if (!_stopped) _say('正在取 ${_nameOf(f.path)}…（点这里取消）', stays: true);
-      });
+      // A size that is not known is not asked about.
+      if ((f.size ?? 0) > askOver) {
+        slow?.cancel();
+        _say(null);
+        if (!await confirm(f) || _stopped) return;
+        sayIfSlow();
+      }
       got = await _fetch(f);
     } catch (e) {
       if (!_stopped) _say(_words(e is FileError ? e.why : null));
@@ -137,12 +157,12 @@ class FileOpener {
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
     final more = await _show(got.path);
-    if (more != null) _say(stale == null ? more : '$stale；$more');
+    if (more != null && n == _opens) _say(stale == null ? more : '$stale；$more');
   }
 
   /// Breaks off the get; nothing is said then. What [note] says goes.
   void stop() {
-    if (_busy) _stopped = true;
+    if (_busy && !_stopped) _stop.complete();
     _get?.stop();
     _say(null);
   }
@@ -153,15 +173,19 @@ class FileOpener {
     _note.dispose();
   }
 
+  /// What [f] gives, or null as soon as it is stopped.
+  Future<T?> _unlessStopped<T>(Future<T?> f) => Future.any([f, _stop.future.then((_) => null)]);
+
   Future<GotFile> _fetch(TermFile f) async {
     try {
       return await (_get = api.get(device, f.addr)).done;
     } on FileError catch (e) {
+      _get = null;
       if (_stopped || e.why != _notHanded) rethrow;
       // The other device's service was started anew, maybe: it finds what is on the screen again when it is asked.
       List<TermFile>? now;
       try {
-        now = await list();
+        now = await _unlessStopped(list());
       } catch (_) {}
       if (_stopped || now == null || !now.any((x) => x.addr == f.addr)) rethrow;
     }
@@ -203,8 +227,8 @@ class FileOpener {
   }
 }
 
-/// A tap on [f]: [opener] gets and opens it, after a question when it is big.
-Future<void> openTermFile(BuildContext context, FileOpener opener, TermFile f) => opener.open(f, confirm: (f) async {
+/// A tap on [t]: [opener] gets and opens it, after a question when it is big.
+Future<void> openTermFile(BuildContext context, FileOpener opener, FileTarget t) => opener.open(t, confirm: (f) async {
       if (!context.mounted) return false;
       return await showDialog<bool>(
             context: context,

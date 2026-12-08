@@ -16,7 +16,7 @@ class TermFile {
   /// Null when the device could not tell (in time).
   final int? size;
 
-  /// How it is written on the terminal's screen now, in every way it is; empty when it is not there.
+  /// How it is written on the terminal's screen, in every way it is; empty when it is not there.
   final List<String> seen;
 
   static TermFile? fromJson(Object? v) {

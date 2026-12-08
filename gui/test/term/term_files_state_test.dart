@@ -10,6 +10,7 @@ import 'package:rapp/service_client.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_model.dart';
+import 'package:rapp/term/term_select.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 
@@ -138,7 +139,7 @@ void main() {
   test('a get goes on over a reconnect, and ends with the session', () async {
     await open(app);
     final o = s.fileOpenerOf(1)!, f = s.termFilesOf(1)!;
-    unawaited(o.open(f.files.single, confirm: (_) async => true));
+    unawaited(o.open(FileTarget(f.files.single, 'docs/a.md'), confirm: (_) async => true));
     await flush();
     term.play(const DisconnectedEvent(1, 'connection closed'));
     await flush();

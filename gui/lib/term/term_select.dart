@@ -157,8 +157,11 @@ class UrlTarget extends TermTarget {
 }
 
 class FileTarget extends TermTarget {
-  const FileTarget(this.file);
+  const FileTarget(this.file, this.written);
   final TermFile file;
+
+  /// The way it is written there, one of the file's `seen`.
+  final String written;
 }
 
 class LinkSpan {
@@ -183,8 +186,27 @@ bool hasSeparator(String s) => s.contains('/') || s.contains(r'\');
 final _joinsBefore = RegExp(r'[A-Za-z0-9_.~/\\-]');
 final _joinsAfter = RegExp(r'[A-Za-z0-9_/\\-]|\.[A-Za-z0-9]');
 
+final _afterSeparator = RegExp(r'[/\\]([A-Za-z0-9_]*)');
+
+// The writings of a list of files, by the word after their last separator: a
+// writing that stands alone in a text has the same word there. So a line is
+// not searched for each of hundreds of them.
+final _byWord = Expando<Map<String, List<(String, TermFile)>>>();
+
+Map<String, List<(String, TermFile)>> _index(List<TermFile> files) {
+  final out = <String, List<(String, TermFile)>>{};
+  for (final f in files) {
+    for (final s in f.seen) {
+      final word = _afterSeparator.allMatches(s).lastOrNull?[1];
+      if (word != null) (out[word] ??= []).add((s, f));
+    }
+  }
+  return out;
+}
+
 /// What can be opened in [text] (one whole line), from left to right: its urls,
-/// and [files] where they are written the way their device saw them.
+/// and [files] where they are written the way their device saw them. The list
+/// must not change afterwards.
 List<({int start, int end, TermTarget target})> targetsIn(
   String text, {
   List<TermFile> files = const [],
@@ -206,10 +228,10 @@ List<({int start, int end, TermTarget target})> targetsIn(
     out.add((start: m.start, end: end, target: target));
   }
   if (files.isEmpty || !hasSeparator(text)) return out;
+  final index = _byWord[files] ??= _index(files);
   final found = [
-    for (final f in files)
-      for (final s in f.seen)
-        if (s.isNotEmpty && text.contains(s)) (s, f),
+    for (final w in {for (final m in _afterSeparator.allMatches(text)) m[1]!})
+      ...?index[w],
   ]..sort((a, b) => b.$1.length - a.$1.length);
   for (final (s, f) in found) {
     for (var i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) {
@@ -217,7 +239,7 @@ List<({int start, int end, TermTarget target})> targetsIn(
       if (i > 0 && _joinsBefore.hasMatch(text[i - 1])) continue;
       if (_joinsAfter.matchAsPrefix(text, end) != null) continue;
       if (out.any((t) => t.start < end && t.end > i)) continue;
-      out.add((start: i, end: end, target: FileTarget(f)));
+      out.add((start: i, end: end, target: FileTarget(f, s)));
     }
   }
   return out..sort((a, b) => a.start - b.start);

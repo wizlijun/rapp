@@ -684,8 +684,12 @@ class MainState extends ChangeNotifier {
     final api = _filesApi, r = _recordOfSid(sid) ?? _recordOfLastSid(sid);
     if (api == null || r == null || !isPtyTerm(r.app)) return null;
     final (id, app, key) = (r.id, r.app, r.key);
+    TermFiles? files() => _termFiles[_records[key]?.sid];
     return _fileOpeners[key] ??= FileOpener(
-        api: api, device: id, list: () => _termFiles[_records[key]?.sid]?.askNow() ?? api.list(id, app));
+        api: api,
+        device: id,
+        meant: (written) async => files()?.meant(written),
+        list: () => files()?.askNow() ?? api.list(id, app));
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.

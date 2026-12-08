@@ -129,6 +129,36 @@ void main() {
       ('docs/b.md', '/w/b.md'),
     ]);
   });
+  test('every kind of writing is found', () {
+    for (final s in [
+      '/x',
+      '~/.zshrc',
+      './run',
+      'docs/说明.md',
+      '文档/a说明.md',
+      'a/-x.md',
+      r'C:\a b\c.md',
+      r'src\a.rs',
+      'my docs/a b.md',
+    ]) {
+      final f = [
+        file('/w', [s]),
+      ];
+      expect(found('看 $s:3 and/or', f), [(s, '/w')], reason: s);
+    }
+  });
+  test('a file says how it was written there', () {
+    final f = [
+      file('/w/a/b.md', ['a/b.md', './a/b.md']),
+    ];
+    expect(
+      [
+        for (final t in targetsIn('./a/b.md a/b.md', files: f))
+          (t.target as FileTarget).written,
+      ],
+      ['./a/b.md', 'a/b.md'],
+    );
+  });
   test('a url comes before a file in it', () {
     final f = [
       file('/a/b.md', ['/a/b.md']),
