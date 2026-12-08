@@ -160,6 +160,19 @@ class FakeCenter extends StateLink {
   }
 }
 
+/// Runs [during] once, after the next write is taken and before its answer arrives.
+class SlowCenter extends FakeCenter {
+  void Function()? during;
+  @override
+  Future<(int, Object?)> call(String method, String path, {Map<String, String>? query, Object? body}) async {
+    final r = await super.call(method, path, query: query, body: body);
+    final f = during;
+    during = null;
+    f?.call();
+    return r;
+  }
+}
+
 /// A plain keyed doc for DocSync.
 class MemDoc extends SyncedDoc {
   MemDoc(this.name);
@@ -202,6 +215,13 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   group('keyed doc', () {
+    test('at the same time, both sides pick the same one whatever the order of the fields', () {
+      final a = KeyedDoc(items: {'x': const KeyedItem(5, {'b': 1, 'a': 2})}), b = KeyedDoc(items: {'x': const KeyedItem(5, {'a': 3, 'b': 1})});
+      final a2 = KeyedDoc(items: {'x': const KeyedItem(5, {'a': 2, 'b': 1})});
+      expect((mergeKeyed(a, b).items['x']!.v as Map)['a'], 3);
+      expect((mergeKeyed(a2, b).items['x']!.v as Map)['a'], 3);
+    });
+
     test('merge keeps both sides, is the same either way round, and a later delete wins', () {
       final a = KeyedDoc(), b = KeyedDoc();
       a.stamp([const MapEntry('x', 1), const MapEntry('y', 2)], 10);
@@ -432,6 +452,147 @@ void main() {
         expect(names(d3).toSet(), {'A', 'B', 'C'});
       });
     }
+
+    // What the review of 2026-12-08 found: an upgrade is not a first join, and nothing taken out comes back.
+    void met(String l) {
+      Directory(l).createSync(recursive: true);
+      File('$l/center-sync.json').writeAsStringSync('{"store":"s1","synced":{"workspace":50}}');
+    }
+
+    FakeCenter holding(KeyedDoc b, int at) =>
+        FakeCenter()..prefsProjects = true..docs['projects'] = (at: at, data: b.toJson());
+    Member m(String b) => Member(AppRef('1', b, b));
+    List<String> at(FakeCenter c) => [
+          for (final p in workspaceOf(KeyedDoc.fromJson(c.docs['projects']!.data)!).projects)
+            '${p.id}:${p.name}[${p.members.map((m) => m.app.bundle).join(',')}]',
+        ];
+
+    test('upgrade after the project was deleted elsewhere and a new one took its name: the old one stays out', () async {
+      for (final known in [true, false]) {
+        final l = '${tmp.path}/l-$known', dv = '${tmp.path}/d-$known';
+        if (known) met(l);
+        final old = Workspace(projects: [Project('k', 'rapp', [m('old')])]);
+        saveDeviceWorkspace(dv, 50, old);
+        final b = KeyedDoc()..stamp(workspaceItems(old), 50);
+        b.stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('new')])])), 60);
+        final c = holding(b, 60);
+        final d = WorkspaceDoc(deviceDir: () => dv, sharedDir: () => '${tmp.path}/s-$known', device: () => '111');
+        await DocSync(localDir: l, docs: [d], debounce: Duration.zero).attach(c);
+        expect(at(c), ['t:rapp[new]'], reason: 'met before: $known');
+        expect(names(d), ['rapp']);
+      }
+    });
+
+    test('upgrade with two same-named projects and an unsent change: neither is folded, the change goes up', () async {
+      met(local);
+      final b = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('a')])])), 50);
+      final mine = b.copy()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('a'), m('b')]), Project('u', 'rapp')])), 70);
+      Directory(dev).createSync();
+      File('$dev/workspace.json').writeAsStringSync(jsonEncode({'at': 70, 'doc': mine.toJson()}));
+      final c = holding(b, 50);
+      await sync(open()).attach(c);
+      expect(at(c), ['t:rapp[a,b]', 'u:rapp[]']);
+    });
+
+    test('a real first join starts from the later copy of the project it folds into', () {
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('a')])])), 50);
+      final mine = theirs.copy()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('a'), m('b')]), Project('u', 'rapp', [m('c')])])), 70);
+      final d = KeyedDoc.fromJson(open().merge(mine.toJson(), theirs.toJson(), first: true))!;
+      expect(workspaceOf(d).projects.single.members.map((m) => m.app.bundle), ['a', 'b', 'c']);
+      expect(d.order, ['p:t']);
+    });
+
+    test('folded in the version before after going back: up again shows it once', () async {
+      saveDeviceWorkspace(dev, 50, Workspace(projects: [Project('k', 'rapp', [m('a')])]));
+      final d = open()..stamp = () => 100;
+      d.saved(Workspace(projects: [...d.workspace.projects, Project('m', 'M')]));
+      // back: the old version joins a service that has a project of the same name, and folds k into t
+      final b = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp', [m('z')])])), 120);
+      final joined = mergeKeyed(foldSameNames(KeyedDoc.fromJson((jsonDecode(File('$dev/workspace.json').readAsStringSync()) as Map)['doc'])!, b), b);
+      File('$dev/workspace.json').writeAsStringSync(jsonEncode({'at': 130, 'doc': joined.toJson()}));
+      final c = holding(joined, 130);
+      File('$local/center-sync.json')..createSync(recursive: true)..writeAsStringSync('{"store":"s1","synced":{"workspace":130}}');
+      final up = open();
+      await sync(up).attach(c);
+      expect(at(c).toSet(), {'t:rapp[z,a]', 'm:M[]'});
+      final order = KeyedDoc.fromJson(c.docs['projects']!.data)!.order;
+      expect(order.toSet().length, order.length);
+    });
+
+    test('a first join does not fold into a project deleted here', () {
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp')])), 50);
+      final mine = theirs.copy()..stamp(workspaceItems(Workspace(projects: [Project('u', 'rapp')])), 70);
+      final d = KeyedDoc.fromJson(open().merge(mine.toJson(), theirs.toJson(), first: true))!;
+      expect(workspaceOf(d).projects.map((p) => p.id), ['u']);
+    });
+
+    test('folded twice in a row, or into one since deleted: an older copy does not bring it back', () {
+      final late = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('k', 'K')])), 10);
+      List<String> ids(KeyedDoc theirs) =>
+          [for (final p in workspaceOf(KeyedDoc.fromJson(open().merge(late.toJson(), theirs.toJson(), first: false))!).projects) p.id];
+      expect(ids(KeyedDoc(alias: {'k': 't', 't': 'u'})..stamp(workspaceItems(Workspace(projects: [Project('u', 'U')])), 20)), ['u']);
+      expect(ids(KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 20})), isEmpty);
+      expect(ids(KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 5})), ['k'], reason: 'changed after that delete');
+    });
+
+    test('an alias going round in a circle takes nothing out', () {
+      final a = KeyedDoc(alias: {'k': 't', 't': 'k'})..stamp(workspaceItems(Workspace(projects: [Project('k', 'K')])), 10);
+      final d = KeyedDoc.fromJson(open().merge(a.toJson(), KeyedDoc().toJson(), first: false))!;
+      expect(workspaceOf(d).projects.single.id, 'k');
+    });
+
+    test('a copy that could not be saved is not taken for the synced one after a restart', () async {
+      final c = FakeCenter()..prefsProjects = true;
+      final d = open();
+      final s = sync(d);
+      d.saved(ws(['A']));
+      await s.attach(c);
+      Directory('$shared/projects.json.tmp').createSync(); // writes fail from here
+      final b = KeyedDoc.fromJson(c.docs['projects']!.data)!;
+      b.stamp(workspaceItems(Workspace(projects: [...d.workspace.projects, Project('y', 'Y')])), d.at + 10);
+      c.docs['projects'] = (at: d.at + 10, data: b.toJson());
+      await s.attach(c);
+      expect(d.saveError, isNotNull);
+      s.dispose();
+      Directory('$shared/projects.json.tmp').deleteSync();
+      final d2 = open();
+      expect(names(d2), ['A']);
+      final s2 = sync(d2);
+      d2.saved(Workspace(projects: [...d2.workspace.projects, Project('z', 'Z')]));
+      await s2.attach(c);
+      expect(atCenter(c).toSet(), {'A', 'Y', 'Z'});
+    });
+
+    test('another data folder: merged with the service, also when it changes while a write is out', () async {
+      for (final midway in [false, true]) {
+        final c = SlowCenter()..prefsProjects = true;
+        var root = '${tmp.path}/one-$midway';
+        final d = WorkspaceDoc(deviceDir: () => null, sharedDir: () => root, device: () => '111');
+        final s = DocSync(localDir: '${tmp.path}/l-$midway', docs: [d], debounce: Duration.zero);
+        d.saved(Workspace(projects: [Project('x', 'X')]));
+        await s.attach(c);
+        final later = d.at + 100000;
+        final other = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('q', 'Q')])), later);
+        final two = '${tmp.path}/two-$midway';
+        Directory(two).createSync();
+        File('$two/projects.json').writeAsStringSync(jsonEncode({'at': later, 'by': '111', 'doc': other.toJson()}));
+        void move() {
+          root = two;
+          d.reload();
+        }
+
+        if (midway) {
+          d.saved(Workspace(projects: [...d.workspace.projects, Project('y', 'Y')]));
+          c.during = move;
+        } else {
+          move();
+          d.saved(Workspace(projects: [...d.workspace.projects, Project('y', 'Y')]));
+        }
+        await s.attach(c);
+        expect(atCenter(c).toSet(), {'X', 'Y', 'Q'}, reason: 'midway: $midway');
+        s.dispose();
+      }
+    });
 
     test('the sample the service documents reads as projects', () {
       final line = File('../services/center/api/samples/prefs.ndjson').readAsLinesSync().first;

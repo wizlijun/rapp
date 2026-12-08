@@ -200,10 +200,13 @@ void main() {
     Directory('${root.path}/shared').createSync();
     File('${root.path}/shared/workspace.json').writeAsStringSync(
         '{"version":1,"favorites":[{"device":"1","bundle":"b","name":"n"}],"projects":[]}');
+    Directory('${root.path}/local').createSync();
+    File('${root.path}/local/service.json').writeAsStringSync('{"id":"123456789"}');
     final s2 = MainState(hub: hub, data: DataDir(root.path), prefs: UiPrefs());
     expect(s2.workspace.favorites.single.bundle, 'b');
     s2.toggleFavorite('2', 'c', 'C');
     final saved = File('${root.path}/shared/projects.json').readAsStringSync();
+    expect((jsonDecode(saved) as Map)['by'], '123456789');
     expect('"bundle"'.allMatches(saved).length, 2);
     expect(File('${root.path}/shared/workspace.json').readAsStringSync(), isNot(contains('"C"')));
     expect(File('${root.path}/workspace.json').existsSync(), false);

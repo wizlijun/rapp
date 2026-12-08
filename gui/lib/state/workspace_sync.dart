@@ -63,7 +63,10 @@ KeyedDoc foldSameNames(KeyedDoc mine, KeyedDoc theirs) {
     if (!k.startsWith('p:') || theirs.items.containsKey(k) || v is! Map) continue;
     final twin = byName[v['name']];
     if (twin == null) continue;
-    final t = theirs.items[twin]!;
+    final there = theirs.items[twin]!, here = mine.items[twin];
+    // One of the two is deleted on the other side: nothing to fold.
+    if ((theirs.gone[k] ?? -1) >= mine.items[k]!.at || (mine.gone[twin] ?? -1) >= there.at) continue;
+    final t = here != null && here.at > there.at ? here : there;
     final tv = <String, Object?>{...v.cast<String, Object?>(), ...(t.v as Map).cast<String, Object?>()};
     final members = [...(tv['members'] as List? ?? const [])];
     String keyOf(Object? m) => m is Map ? '${m['device']}/${m['bundle']}' : '';
@@ -76,11 +79,31 @@ KeyedDoc foldSameNames(KeyedDoc mine, KeyedDoc theirs) {
     final devices = <Object?>{...(tv['devices'] as List? ?? const []), ...(v['devices'] as List? ?? const [])};
     if (devices.isNotEmpty) tv['devices'] = devices.toList();
     mine.items.remove(k);
-    mine.items[twin] = KeyedItem(max(t.at, mine.items[twin]?.at ?? 0) + 1, tv);
-    mine.order = [for (final o in mine.order) o == k ? twin : o];
+    mine.items[twin] = KeyedItem(max(there.at, here?.at ?? 0) + 1, tv);
+    mine.order = {for (final o in mine.order) o == k ? twin : o}.toList();
     mine.alias[k.substring(2)] = twin.substring(2);
   }
   return mine;
+}
+
+/// Takes out of [d] each project that was folded into another one ([KeyedDoc.alias]) and came back with an older copy:
+/// folding leaves no tombstone. Returns [d].
+KeyedDoc dropFolded(KeyedDoc d) {
+  for (final id in d.alias.keys) {
+    final k = d.items['p:$id'];
+    if (k == null) continue;
+    var to = d.alias[id]!;
+    final seen = {id};
+    while (seen.add(to) && d.alias.containsKey(to) && !d.items.containsKey('p:$to')) {
+      to = d.alias[to]!;
+    }
+    if (to == id) continue; // a circle: each was folded into the other by different devices
+    if (d.items.containsKey('p:$to') ? !d.alias.containsKey(to) : (d.gone['p:$to'] ?? -1) >= k.at) {
+      d.items.remove('p:$id');
+      d.order.remove('p:$id');
+    }
+  }
+  return d;
 }
 
 class WorkspaceDoc extends SyncedDoc {
@@ -108,6 +131,8 @@ class WorkspaceDoc extends SyncedDoc {
 
   @override
   String get name => 'projects';
+  @override
+  String get before => 'workspace';
   @override
   String wire(StateLink link) => link.prefsProjects ? name : 'workspace';
   @override
@@ -159,7 +184,7 @@ class WorkspaceDoc extends SyncedDoc {
       rejoin = now.by is String && me != null && now.by != me;
       // Only a later one: an older one may still have a project since merged into another, which has no tombstone.
       if (before != null && before.at > now.at) {
-        book = mergeKeyed(book, before.doc);
+        book = dropFolded(mergeKeyed(book, before.doc));
         _at = max(DateTime.now().millisecondsSinceEpoch, before.at + 1);
         rejoin = true;
         _write();
@@ -238,7 +263,7 @@ class WorkspaceDoc extends SyncedDoc {
   @override
   Object? merge(Object? mine, Object? theirs, {required bool first}) {
     final a = KeyedDoc.fromJson(mine) ?? KeyedDoc(), b = KeyedDoc.fromJson(theirs) ?? KeyedDoc();
-    return mergeKeyed(first ? foldSameNames(a, b) : a, b).toJson();
+    return dropFolded(mergeKeyed(first ? foldSameNames(a, b) : a, b)).toJson();
   }
 
   @override

@@ -21,8 +21,11 @@ abstract class SyncedDoc {
   /// The name [link]'s service knows it by.
   String wire(StateLink link) => name;
 
-  /// What is held here may be older than what was last synced (another copy was read): `synced` does not hold for it,
-  /// so the next meeting merges like a first one. [DocSync] sets it back once it has dropped `synced`.
+  /// Its key in the bookkeeping of versions before, when it had another name.
+  String? get before => null;
+
+  /// What is held here may be older than what was last synced (another copy was read): the next meeting merges the
+  /// two. [DocSync] sets it back once it has noted that.
   bool rejoin = false;
 
   /// What the user calls it.
@@ -58,7 +61,7 @@ class DocSync extends CenterPart {
       d.onChange = () => _changed(d.name);
       d.stamp = () => _stampFor(d);
     }
-    _dropSynced();
+    _doubt(start: true);
   }
 
   final String localDir;
@@ -86,14 +89,23 @@ class DocSync extends CenterPart {
 
   SyncedDoc? _doc(String name) => docs.where((d) => d.name == name).firstOrNull;
 
-  void _dropSynced() {
-    var dropped = false;
+  /// `synced` of a document this service has met, held here in a copy that may be older: below every `at`, so both
+  /// sides count as changed and are merged. Not 0: that is a first join, which also folds same-named projects.
+  static const _met = -1;
+
+  /// Notes [_met] for each [SyncedDoc.rejoin], and at [start] for a file older than the last sync (it could not be
+  /// saved then).
+  void _doubt({bool start = false}) {
+    var noted = false;
     for (final d in docs) {
-      if (!d.rejoin) continue;
+      final synced = _synced[d.name] ?? _synced[d.before] ?? 0;
+      if (!d.rejoin && !(start && d.at > 0 && d.at < synced)) continue;
       d.rejoin = false;
-      if (_synced.remove(d.name) != null) dropped = true;
+      if (synced == 0 || _synced[d.name] == _met) continue;
+      _synced[d.name] = _met;
+      noted = true;
     }
-    if (dropped) _save();
+    if (noted) _save();
   }
 
   int _stampFor(SyncedDoc d) {
@@ -195,7 +207,7 @@ class DocSync extends CenterPart {
   }
 
   void _changed(String name) {
-    _dropSynced();
+    _doubt();
     _pendingSince.putIfAbsent(name, clock);
     _notify();
     if (_link == null) return; // goes with the next attach
@@ -222,9 +234,9 @@ class DocSync extends CenterPart {
 
   Future<void> _pass(String name, int gen) async {
     final d = _doc(name)!;
-    _dropSynced();
     for (var round = 0; round < 4; round++) {
       if (gen != _gen || _link == null) return;
+      _doubt();
       final synced = _synced[name] ?? 0;
       final server = _server[name];
       final serverOk = server != null && d.readable(server.data);
@@ -272,7 +284,7 @@ class DocSync extends CenterPart {
         if (d.at == at) _pendingSince.remove(name);
         _save();
         _notify();
-        if (d.at > at) continue; // changed again while out
+        if (d.rejoin || d.at > at) continue; // changed again, or another copy was read, while out
         return;
       }
       if (status == 409) {

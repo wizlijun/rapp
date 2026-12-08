@@ -49,7 +49,7 @@ class KeyedDoc {
 
   /// Items in [order], then any not in it by key.
   List<String> get keys => [
-        for (final k in order)
+        for (final k in order.toSet())
           if (items.containsKey(k)) k,
         for (final k in (items.keys.toList()..sort()))
           if (!order.contains(k)) k,
@@ -143,7 +143,7 @@ KeyedDoc mergeKeyed(KeyedDoc a, KeyedDoc b) {
   final useA = _later(a.orderAt, a.order, b.orderAt, b.order);
   out.orderAt = max(a.orderAt, b.orderAt);
   out.order = [
-    for (final k in (useA ? a.order : b.order))
+    for (final k in (useA ? a.order : b.order).toSet())
       if (out.items.containsKey(k)) k,
   ];
   for (final k in (out.items.keys.toList()..sort())) {
