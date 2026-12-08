@@ -90,26 +90,23 @@ fn data_root() -> Option<PathBuf> {
 }
 
 /// Puts `text` at `at` (`place`), whole or not at all.
-fn write(root: &Path, at: &Path, text: &str) -> std::io::Result<()> {
+fn write(root: &Path, at: &Path, text: &str) -> anyhow::Result<()> {
     store::private_dir(&cards(root))?;
     if let Some(dir) = at.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Short: the name of the document may be as long as one can be. One program writes one companion.
-    let part = at.with_file_name(format!(".{}.tmp", std::process::id()));
-    let done = std::fs::write(&part, text).and_then(|()| rapp_net::config::rename_retrying(&part, at));
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done
+    rapp_net::config::write_private(at, text.as_bytes()).inspect_err(|_| {
+        // The temporary file it writes first, which it may leave behind.
+        let _ = std::fs::remove_file(at.with_extension("tmp"));
+    })
 }
 
 /// Why `write` failed, as people are told.
-fn unwritten(e: &std::io::Error) -> String {
-    match e.kind() {
-        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "本机的磁盘满了，腾出空间再试".into(),
+fn unwritten(e: &anyhow::Error) -> String {
+    match e.downcast_ref().map(std::io::Error::kind) {
+        Some(ErrorKind::StorageFull | ErrorKind::QuotaExceeded) => "本机的磁盘满了，腾出空间再试".into(),
         // That of the document fits, but not with the end.
-        ErrorKind::InvalidFilename => failure("bad name", HERE).1,
+        Some(ErrorKind::InvalidFilename) => failure("bad name", HERE).1,
         _ => failure("cannot write", HERE).1,
     }
 }
@@ -198,8 +195,10 @@ mod tests {
 
     #[test]
     fn why_it_was_not_written_is_told() {
-        assert_eq!(unwritten(&ErrorKind::StorageFull.into()), "本机的磁盘满了，腾出空间再试");
-        assert_eq!(unwritten(&ErrorKind::PermissionDenied.into()), "写不进本机的数据目录");
+        // As `write_private` gives it.
+        let told = |kind: ErrorKind| unwritten(&anyhow::Error::from(std::io::Error::from(kind)).context("write x"));
+        assert_eq!(told(ErrorKind::StorageFull), "本机的磁盘满了，腾出空间再试");
+        assert_eq!(told(ErrorKind::PermissionDenied), "写不进本机的数据目录");
         // The document has a name that just fits; with the end it does not.
         #[cfg(unix)]
         {
