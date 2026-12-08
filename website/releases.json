@@ -36,6 +36,21 @@
         "name": "rapp-0.15.160-macos-x86_64.zip",
         "size": 34379707,
         "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.160/rapp-0.15.160-macos-x86_64.zip"
+      },
+      {
+        "name": "rapp-0.15.160-omarchy-x86_64-SHA256SUMS",
+        "size": 211,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.160/rapp-0.15.160-omarchy-x86_64-SHA256SUMS"
+      },
+      {
+        "name": "rapp-0.15.160-omarchy-x86_64.tar.gz",
+        "size": 32571602,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.160/rapp-0.15.160-omarchy-x86_64.tar.gz"
+      },
+      {
+        "name": "rapp-omarchy-0.15.160-1-x86_64.pkg.tar.zst",
+        "size": 30860435,
+        "browser_download_url": "https://github.com/wizlijun/rapp/releases/download/v0.15.160/rapp-omarchy-0.15.160-1-x86_64.pkg.tar.zst"
       }
     ]
   },
