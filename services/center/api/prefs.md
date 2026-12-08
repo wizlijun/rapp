@@ -20,7 +20,7 @@ any name of the right shape is a document; a service without it takes only `phra
 | `layout` | the keyboard layout, `{"rows": …}` |
 | `stars` | starred item ids, in starring order |
 | `panes` | the screen layouts (layout spec §6.11) |
-| `workspace` | projects and favourites (sync spec §7.3) |
+| `workspace` | projects and favourites (sync spec §7.3): `{"v":1,"items":{"p:<project id>":{"at","v":{"id","name",…}},…},"order":[key…],"order_at","gone","alias"}` |
 | `apps` | my app settings |
 | `context` | `{"v":1,"projects":{<project id>:{"repo":…}}}`, written by `rapp ctx` |
 | `titles` | frequent titles (later) |

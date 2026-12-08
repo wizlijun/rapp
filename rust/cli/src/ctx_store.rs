@@ -136,14 +136,19 @@ pub struct Project {
     pub name: String,
 }
 
-/// `workspace` is `{"projects":[{"id","name",..}]}`; any other shape gives an empty list.
-pub fn projects_from(workspace: &Value) -> Vec<Project> {
-    let Some(list) = workspace.get("projects").and_then(Value::as_array) else { return vec![] };
-    list.iter()
-        .filter_map(|p| {
-            Some(Project { id: p.get("id")?.as_str()?.into(), name: p.get("name")?.as_str()?.into() })
-        })
-        .collect()
+/// The projects in either shape the app writes; None for any other shape.
+/// - The center service's document (gui/lib/state/keyed_doc.dart): `{"items":{"p:<id>":{"at","v":{"id","name",..}}},"order":[key..]}`,
+///   in `order`, then any not in it by key.
+/// - `shared/workspace.json`: `{"projects":[{"id","name",..}]}`.
+pub fn projects_from(workspace: &Value) -> Option<Vec<Project>> {
+    let read = |p: &Value| Some(Project { id: p.get("id")?.as_str()?.into(), name: p.get("name")?.as_str()?.into() });
+    if let Some(items) = workspace.get("items").and_then(Value::as_object) {
+        let order: Vec<&str> = workspace.get("order").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let mut keys: Vec<&String> = items.keys().filter(|k| k.starts_with("p:")).collect();
+        keys.sort_by_key(|k| (order.iter().position(|o| o == k).unwrap_or(usize::MAX), *k));
+        return Some(keys.into_iter().filter_map(|k| read(items[k].get("v")?)).collect());
+    }
+    Some(workspace.get("projects")?.as_array()?.iter().filter_map(read).collect())
 }
 
 #[derive(Debug, PartialEq)]
@@ -287,13 +292,13 @@ mod tests {
     }
     #[test]
     fn picks_by_name_then_id_prefix() {
-        let all = projects_from(&json!({"projects":[{"id":"aaaa1111bbbb","name":"hemory"},{"id":"aaaa2222cccc","name":"rapp"},{"id":"dddd","name":"rapp"}]}));
+        let all = projects_from(&json!({"projects":[{"id":"aaaa1111bbbb","name":"hemory"},{"id":"aaaa2222cccc","name":"rapp"},{"id":"dddd","name":"rapp"}]})).unwrap();
         assert_eq!(pick(&all, "hemory").unwrap().id, "aaaa1111bbbb");
         assert_eq!(pick(&all, "aaaa2").unwrap().name, "rapp");
         assert_eq!(pick(&all, "nope"), Err(Pick::None));
         assert_eq!(pick(&all, "aaa"), Err(Pick::None)); // prefix shorter than 4
         assert!(matches!(pick(&all, "rapp"), Err(Pick::Many(v)) if v.len() == 2));
         assert!(matches!(pick(&all, "aaaa"), Err(Pick::Many(v)) if v.len() == 2));
-        assert!(projects_from(&json!({"x":1})).is_empty());
+        assert_eq!(projects_from(&json!({"x":1})), None);
     }
 }
