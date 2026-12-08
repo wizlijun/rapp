@@ -3429,7 +3429,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 脚本超时但授权都在：说「太忙，等一会再新建」，不再叫用户去授权
 - [x] 实测：账户在后台、屏幕停在登录窗口时，`open -a Terminal x.command` 2 秒开出来
 - [x] clippy（workspace）、`flutter analyze`、rapp-term 单测 577 条、相关的 6 个界面测试文件
-- [ ] **合并前还要跑**：`cargo test --workspace --no-fail-fast` 跑到 rapp-term 的 `tests/reply.rs` 时停下（用户要求先停编译和测试，机器负载太高），之前的没有失败，要从头重跑；`flutter test` 全量还没开始
+- [x] `cargo test --workspace`：只有 `bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 失败（这台 Mac 的代理造成，`main` 上也失败）；`flutter test` 6212 条全过
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
