@@ -148,9 +148,10 @@ abstract class FilesApi {
   /// asked, or refused.
   Future<FileList?> list(String device, String term);
 
-  /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4). When more than [askOver] bytes must
-  /// come, it fails with [FileTooBig] instead; null: however many. [refs]: what a document refers to comes too, as far as
-  /// it does in about 15 s, before it is done.
+  /// Gets a file for a person who tapped it. The card and the outline of a document (`view/beside.dart`) are got with it too: a
+  /// person opened the document, so these are asked for as by one. Nothing else may call this (spec §4.4). When more than
+  /// [askOver] bytes must come, it fails with [FileTooBig] instead; null: however many. [refs]: what a document refers to
+  /// comes too, as far as it does in about 15 s, before it is done.
   FileGet get(String device, String addr, {int? askOver, bool refs = false});
 
   /// Opens a file with the default app of its own device, for a person who asked for that; nothing comes here. That app,

@@ -1,5 +1,5 @@
 // The app's own page for a file that came from another device, on a phone or tablet: Markdown, a picture, or text
-// (session-resources spec §6.2, §16). It knows the copy only, no session. Tokens only.
+// (session-resources spec §6.2, §16), with its card and outline (§17). Of the session it knows only [Beside]. Tokens only.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -11,7 +11,10 @@ import '../files/came.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../system_open.dart' show openUrl;
+import '../term/files_api.dart';
+import '../ui/controls.dart';
 import '../ui/tokens.dart';
+import 'beside.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
 import 'show_copy.dart';
@@ -20,11 +23,19 @@ import 'show_copy.dart';
 Future<void> openViewer(BuildContext context, ViewFile f) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ViewerPage(f)));
 
-Future<List<MdBlock>> _read(ViewFile f, ViewKind kind) async {
+/// How often a card that was asked for is looked for, and how long.
+const _lookEvery = Duration(seconds: 5), _lookFor = Duration(minutes: 3);
+
+/// The copy [path]. [card]: it is one, and keeps its lines.
+Future<List<MdBlock>> _read(String path, ViewKind kind, {required bool card}) async {
   // A byte order mark is dropped.
-  final text = const Utf8Decoder(allowMalformed: true).convert(await File(f.path).readAsBytes()).replaceAll(RegExp(r'\r\n?'), '\n');
-  return kind == ViewKind.markdown ? parseApart(text) : parsePlain(text);
+  final text = const Utf8Decoder(allowMalformed: true).convert(await File(path).readAsBytes()).replaceAll(RegExp(r'\r\n?'), '\n');
+  if (kind != ViewKind.markdown) return parsePlain(text);
+  return parseApart(text, parse: card ? parseCard : parseMarkdown);
 }
+
+/// A card or an outline that is here. [old]: the document was changed after it was written.
+typedef _Companion = ({List<MdBlock> blocks, bool old});
 
 class ViewerPage extends StatefulWidget {
   const ViewerPage(this.file, {super.key});
@@ -49,6 +60,24 @@ class _ViewerPageState extends State<ViewerPage> {
 
   static const _gone = '文件已经不在了';
 
+  _Companion? _card, _toc;
+
+  /// The outline that did not come, as it was listed: too big, or gone.
+  TermFile? _noToc;
+
+  /// The session has said that there is no card.
+  var _noCard = false;
+
+  /// The session is being asked for one.
+  var _asking = false;
+
+  /// What came of asking it; null: it was not asked.
+  String? _asked;
+
+  /// Run while a card that was asked for is looked for.
+  Timer? _again, _end;
+  var _looking = false;
+
   ViewFile get _file => widget.file;
   String get _dir => File(_file.path).parent.path;
 
@@ -59,13 +88,19 @@ class _ViewerPageState extends State<ViewerPage> {
     _kind = viewKindOf(_file.path, 0);
     if (!FileSystemEntity.isFileSync(_file.path)) {
       _failure = _gone;
-    } else if (_kind != ViewKind.image) {
-      unawaited(_load());
+    } else {
+      unawaited(_open());
     }
+  }
+
+  Future<void> _open() async {
+    if (_kind != ViewKind.image) await _load();
+    if (_failure == null) await _look();
   }
 
   @override
   void dispose() {
+    _stopLooking();
     _at.dispose();
     super.dispose();
   }
@@ -73,7 +108,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _load() async {
     List<MdBlock>? blocks;
     try {
-      blocks = await _read(_file, _kind);
+      blocks = await _read(_file.path, _kind, card: isCard(_file.source));
     } catch (_) {}
     if (!mounted) return;
     setState(() {
@@ -83,6 +118,83 @@ class _ViewerPageState extends State<ViewerPage> {
         for (final (i, b) in (blocks ?? const <MdBlock>[]).indexed)
           if (b is MdHeading && b.title.isNotEmpty) (i, b),
       ];
+    });
+  }
+
+  /// Asks what there is beside the document, and gets what is not here yet. When that fails nothing is said, and all stays as
+  /// it is; but when the session has ended, no card is waited for any more.
+  Future<void> _look() async {
+    final beside = _file.beside;
+    if (beside == null || _looking || !mounted) return;
+    _looking = true;
+    try {
+      final (:card, :toc) = await beside.look();
+      if (!mounted) return;
+      await Future.wait([
+        if (_card == null)
+          _bring(beside, card, (c) {
+            _card = c;
+            _noCard = c == null;
+            if (c != null) _stopLooking();
+          }),
+        if (_toc == null && toc != _noToc)
+          _bring(beside, toc, (c) {
+            _toc = c;
+            _noToc = c == null ? toc : null;
+          }),
+      ]);
+    } on FileError catch (e) {
+      if (e.why != 'no session' || !mounted || !(_again?.isActive ?? false)) return;
+      _stopLooking();
+      setState(() => _asked = '那个会话已经结束');
+    } catch (_) {
+      // The document is here: that is what was asked for.
+    } finally {
+      _looking = false;
+    }
+  }
+
+  /// Gives [keep] what [f] is, or null when there is none: one that is too big, or has gone since, counts as none.
+  Future<void> _bring(Beside beside, TermFile? f, void Function(_Companion? c) keep) async {
+    _Companion? c;
+    try {
+      if (f != null) {
+        final path = await beside.fetch(f);
+        // A copy has the time of its source.
+        DateTime changed(String path) => FileStat.statSync(path).modified;
+        c = (blocks: await _read(path, ViewKind.markdown, card: isCard(f.path)), old: changed(path).isBefore(changed(_file.path)));
+      }
+    } on FileError catch (e) {
+      if (e is! FileTooBig && e.why != 'gone') rethrow;
+    }
+    if (mounted) setState(() => keep(c));
+  }
+
+  void _stopLooking() {
+    _again?.cancel();
+    _end?.cancel();
+  }
+
+  Future<void> _askForCard(Beside beside) async {
+    final why = beside.whyNotAsk();
+    if (why != null) return _tell(why);
+    setState(() => _asking = true);
+    String? refused;
+    try {
+      await beside.askForCard();
+    } on NotAsked catch (e) {
+      refused = e.words;
+    }
+    if (!mounted) return;
+    setState(() {
+      _asking = false;
+      if (refused == null) _asked = '已经请它写了，写好会出现在这里';
+    });
+    if (refused != null) return _tell(refused);
+    _again = Timer.periodic(_lookEvery, (_) => _look());
+    _end = Timer(_lookFor, () {
+      _stopLooking();
+      setState(() => _asked = '还没有写好，可以去那个会话看看');
     });
   }
 
@@ -129,15 +241,39 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
+  Future<T?> _sheet<T>(Widget child) => showModalBottomSheet<T>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: RappTokens.of(context).float.first,
+        elevation: 0,
+        builder: (_) => KeepKeys(child: child),
+      );
+
   Future<void> _showOutline() async {
-    final block = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: RappTokens.of(context).float.first,
-      elevation: 0,
-      builder: (_) => KeepKeys(child: _Outline(_outline)),
-    );
+    final block = await _sheet<int>(_Outline(_outline));
     if (block != null && mounted) _at.jumpTo(block);
+  }
+
+  Future<void> _showCompanion(_Companion c) async {
+    final ref = await _sheet<String>(_CompanionSheet(c, dir: _dir));
+    if (ref != null && mounted) await _follow(ref);
+  }
+
+  /// 「卡片」, or how to get one; null: nothing is known of any.
+  Widget? _cardRow(TextStyle? style) {
+    final card = _card, beside = _file.beside, asked = _asked;
+    final Widget button;
+    if (card != null) {
+      button = RappButton.secondary(key: const Key('viewer-card'), label: '卡片', onPressed: () => _showCompanion(card));
+    } else if (asked != null) {
+      return Text(asked, style: style);
+    } else if (beside != null && _noCard && _kind == ViewKind.markdown) {
+      button = RappButton.secondary(
+          key: const Key('viewer-ask-card'), label: '生成卡片', onPressed: _asking ? null : () => _askForCard(beside));
+    } else {
+      return null;
+    }
+    return ControlMetrics(minHeight: phoneTap, child: Align(alignment: Alignment.centerLeft, child: button));
   }
 
   Widget _button(String name, String label, VoidCallback onTap, TextStyle? style) => InkWell(
@@ -155,7 +291,8 @@ class _ViewerPageState extends State<ViewerPage> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
-    final blocks = _blocks, stale = _file.staleLine, failure = _failure;
+    final blocks = _blocks, stale = _file.staleLine, failure = _failure, toc = _toc;
+    final cardRow = _cardRow(style?.copyWith(color: t.muted));
     return Scaffold(
       backgroundColor: t.bg,
       body: KeepKeys(
@@ -170,7 +307,8 @@ class _ViewerPageState extends State<ViewerPage> {
                   child: Text(nameOf(_file.source),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: style?.copyWith(fontWeight: FontWeight.w600)),
                 ),
-                if (_outline.length > 1) _button('outline', '大纲', _showOutline, style),
+                if (toc != null || _outline.length > 1)
+                  _button('outline', '大纲', toc == null ? _showOutline : () => _showCompanion(toc), style),
                 _button('share', '分享', _share, style),
               ]),
             ),
@@ -179,6 +317,7 @@ class _ViewerPageState extends State<ViewerPage> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(stale, style: style?.copyWith(color: t.warn)),
               ),
+            if (cardRow != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: cardRow),
             Divider(height: 1, color: t.line),
             Expanded(
               child: failure != null
@@ -251,6 +390,29 @@ class _Outline extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// A card or an outline; gives the link that is tapped in it, which means what it would in the document, in [dir].
+class _CompanionSheet extends StatelessWidget {
+  const _CompanionSheet(this.companion, {required this.dir});
+  final _Companion companion;
+  final String dir;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: RappTokens.of(context).warn);
+    return SafeArea(
+      child: ConstrainedBox(
+        key: const Key('viewer-companion'),
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const SizedBox(height: 16),
+          if (companion.old) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('文档后来改过', style: style)),
+          Flexible(child: MdView(blocks: companion.blocks, dir: dir, onLink: (ref) => Navigator.pop(context, ref))),
+        ]),
       ),
     );
   }

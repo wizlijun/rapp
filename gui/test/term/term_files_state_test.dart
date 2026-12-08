@@ -17,6 +17,8 @@ import 'package:rapp/term/term_model.dart';
 import 'package:rapp/term/term_select.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
+import 'package:rapp/view/beside.dart';
+import 'package:rapp/view/show_copy.dart';
 
 import '../fakes.dart';
 import 'term_main_test.dart' show tp, windowsOf;
@@ -314,6 +316,38 @@ void main() {
     final asked = files.lists.length;
     expect(await tapBig(o), isTrue);
     expect((files.lists.length, s.currentKey), (asked, '111/com.x'));
+  });
+
+  test('the page of a file can look for its card in the session, where it can have one', () async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    await open(app);
+    for (final o in [s.fileOpenerOf(1)!, s.fileOpenerFor('111', app)!]) {
+      Future<Beside?> besideOf(String path) async {
+        final shown = <ViewFile>[];
+        // Nothing newer is known of this writing.
+        final done = o.open(FileTarget(TermFile(addr: 'x', path: path), 'nowhere'),
+            view: (f) async {
+              shown.add(f);
+              return true;
+            },
+            confirm: (_, {required there}) async => BigFile.cancel);
+        await flush();
+        files.gets.last.got('/c/a.md');
+        await done;
+        return shown.single.beside;
+      }
+
+      final b = await besideOf('/w/docs/a.md') as SessionBeside;
+      expect((b.device, b.term, b.source, b.askOver()), ('111', app, '/w/docs/a.md', 5 * 1024 * 1024));
+      final before = s.copies.value;
+      final got = b.fetch(const TermFile(addr: 'card', path: '/d/files/cards/w/docs/a.md.card.md'));
+      files.gets.last.got('/c/card');
+      expect((await got, s.copies.value), ('/c/card', before + 1));
+      expect(await besideOf('/d/files/cards/w/docs/a.md.card.md'), isNull);
+      expect(await besideOf(r'\\?\UNC\server\share\a.md'), isNull);
+    }
   });
 
   test('a session on this very computer never offers it', () async {

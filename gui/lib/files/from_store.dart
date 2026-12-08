@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import '../view/beside.dart' show isCompanion;
 import 'came.dart';
 
 /// One of them.
@@ -82,7 +83,10 @@ List<FromFile> _list(String from) {
     final at = e.path.substring(from.length + 1).split(_sep);
     final s = FileStat.statSync(e.path);
     if (at.length < 2 || s.type != FileSystemEntityType.file) continue;
-    out.add(FromFile(device: at.first, path: e.path, source: _sourceOf(at.sublist(1)), at: cameAt(e.path, s), size: s.size));
+    final source = _sourceOf(at.sublist(1));
+    // It came with its document, and is shown with that.
+    if (source != null && isCompanion(source)) continue;
+    out.add(FromFile(device: at.first, path: e.path, source: source, at: cameAt(e.path, s), size: s.size));
   }
   return out..sort((a, b) => b.at.compareTo(a.at));
 }
@@ -175,13 +179,13 @@ class FromStore {
 
   String get _from => '$dataRoot${_sep}files${_sep}from';
 
-  /// Newest first. Copies that are not complete are left out.
+  /// Newest first. Copies that are not complete are left out, and so are the cards and outlines of documents.
   Future<List<FromFile>> list() {
     final from = _from;
     return Isolate.run(() => _list(from));
   }
 
-  /// What they take up, those that are not complete too.
+  /// What they take up, those that [list] leaves out too.
   Future<int> bytes() {
     final from = _from;
     return Isolate.run(() => _bytes(from));

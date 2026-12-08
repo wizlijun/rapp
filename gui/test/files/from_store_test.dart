@@ -89,6 +89,25 @@ void main() {
     expect(await store.bytes(), 7, reason: 'what is on the disk, parts too');
   });
 
+  test('companions of documents are not listed, but count and are cleared', () async {
+    put('123456789/t/a.md');
+    for (final rel in [
+      'd/rapp/files/cards/t/a.md.card.md',
+      'd/rapp/files/cards/t/a.md.toc.md',
+      'C/u/rapp/files/cards/C/t/a.md.card.md',
+    ]) {
+      put('123456789/$rel');
+    }
+    // Someone's own files.
+    final own = ['t/a.md.card.md', 'd/files/cards/t/a.md', 'd/myfiles/cards/a.toc.md', '20261209/a.card.md'];
+    for (final rel in own) {
+      put('123456789/$rel');
+    }
+    expect((await sources()).keys, unorderedEquals([at('123456789/t/a.md'), for (final rel in own) at('123456789/$rel')]));
+    expect(await store.bytes(), 8);
+    expect(await store.clear(), (freed: 8, left: false));
+  });
+
   test('links are neither listed nor followed, and nothing is deleted through one', () async {
     final out = Directory('${tmp.path}/out')..createSync();
     final mine = File('${out.path}/mine.txt')..writeAsStringSync('mine');

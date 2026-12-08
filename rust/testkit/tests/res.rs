@@ -1963,9 +1963,17 @@ struct Run {
 
 /// `rapp res <args>` in the scratch dir, inside session `term` (None: in no rapp terminal).
 async fn rapp(a: &Rig, term: Option<&str>, args: &[&str]) -> Run {
+    rapp_at(a, &a.home, term, args, b"").await
+}
+
+/// The same with `input` on its stdin, and the service looked for in `local`.
+async fn rapp_at(a: &Rig, local: &Path, term: Option<&str>, args: &[&str], input: &[u8]) -> Run {
     let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
+    let mut stdin = tempfile::tempfile().unwrap();
+    std::io::Write::write_all(&mut stdin, input).unwrap();
+    std::io::Seek::rewind(&mut stdin).unwrap();
     let mut c = tokio::process::Command::new(bin);
-    c.arg("res").args(args).current_dir(&a.files).env("RAPP_LOCAL", &a.home).env_remove("RAPP_TERM").stdin(std::process::Stdio::null());
+    c.arg("res").args(args).current_dir(&a.files).env("RAPP_LOCAL", local).env_remove("RAPP_TERM").stdin(stdin);
     if let Some(t) = term {
         c.env("RAPP_TERM", t);
     }
@@ -2145,6 +2153,146 @@ impl Rig {
     /// A person opens `addr`, to look at it with what it refers to.
     async fn view(&self, addr: &Value) -> Value {
         self.ipc(json!({"cmd":"res_get","addr":addr,"ui":true,"refs":true})).await
+    }
+}
+
+/// Where the companion of `doc` with the end `end` is.
+fn beside(a: &Rig, doc: &Path, end: &str) -> PathBuf {
+    a.root.join("files/cards").join(format!("{}{end}", doc.strip_prefix("/").unwrap().display()))
+}
+
+#[tokio::test]
+async fn cli_card_and_toc_lie_in_the_data_root() {
+    let a = Rig::start().await;
+    let (_win, t) = a.term("res", &[]).await;
+    // In a directory of its own: the session's program makes a file in the other, when it gets to it.
+    let doc = PathBuf::from(a.doc("a b.md"));
+    let root = std::fs::canonicalize(&a.root).unwrap();
+    for (verb, end) in [("card", ".card.md"), ("toc", ".toc.md")] {
+        let at = beside(&a, &doc, end);
+        let listed = root.join(at.strip_prefix(&a.root).unwrap());
+        // The second one takes the place of the first.
+        for text in ["结论", "新的结论\n"] {
+            let r = rapp_at(&a, &a.home, Some(&t), &[verb, "docs/a b.md"], text.as_bytes()).await;
+            assert_eq!((r.code, r.err.as_str()), (0, ""), "{}", r.out);
+            assert_eq!(res_addr::parse(r.out.trim_end()), Some((a.id.clone(), t.clone(), listed.to_str().unwrap().into())), "{}", r.out);
+            assert_eq!(std::fs::read_to_string(&at).unwrap(), text);
+        }
+        let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+        let item = |p: &Path| l["items"].as_array().unwrap().iter().find(|i| i["path"] == json!(p)).unwrap_or_else(|| panic!("{l}"));
+        assert_eq!((&item(&listed)["own"], &item(&listed)["how"]), (&json!(true), &json!("said")), "{l}");
+        assert!(item(&doc).get("own").is_none(), "{l}");
+    }
+    // Through a link it is that of the file itself.
+    std::os::unix::fs::symlink(&doc, a.files.join("docs/link.md")).unwrap();
+    let r = rapp_at(&a, &a.home, Some(&t), &["card", "docs/link.md", "--json"], b"x").await;
+    let v: Value = serde_json::from_str(&r.out).unwrap();
+    let at = root.join(beside(&a, &doc, ".card.md").strip_prefix(&a.root).unwrap());
+    assert_eq!(v, json!({"ok": true, "path": at, "addr": res_addr::format(&a.id, &t, at.to_str().unwrap()), "file": doc}));
+
+    // Nothing beside the document, and nothing half-written beside the companions.
+    assert_eq!(names(doc.parent().unwrap()), ["a b.md", "link.md"]);
+    assert_eq!(names(at.parent().unwrap()), ["a b.md.card.md", "a b.md.toc.md"]);
+    assert_eq!(mode(&a.root.join("files/cards")), 0o700);
+    // Only the document is told about.
+    let mut ipc = common::Ipc::open(&a.svc, &a.home).await;
+    ipc.send(json!({"cmd":"term_watch"})).await;
+    assert_eq!(watched(&mut ipc, &t, Some(1)).await["files"], 1);
+    a.log_has_no("a b.md");
+}
+
+#[tokio::test]
+async fn cli_card_that_is_refused_writes_nothing() {
+    let a = Rig::start().await;
+    let (_win, t) = a.term("res", &[]).await;
+    a.file("a.md", "x");
+    // `<data dir>/local/` stands for `~/.ssh`, which no test may touch.
+    std::fs::write(a.home.join("secret.md"), "k").unwrap();
+    std::os::unix::fs::symlink(a.home.join("secret.md"), a.files.join("link.md")).unwrap();
+    let (card, toc) = (vec![b'x'; (64 << 10) + 1], vec![b'x'; (1 << 20) + 1]);
+    let rows: [(&str, &str, &[u8], i32, &str); 10] = [
+        ("card", "a.md", b"", 2, "没有内容，卡片要从标准输入传进来"),
+        ("card", "a.md", b" \n", 2, "没有内容，卡片要从标准输入传进来"),
+        ("toc", "a.md", b"", 2, "没有内容，大纲要从标准输入传进来"),
+        ("card", "a.md", &card, 2, "卡片太大，最多 64 KB"),
+        ("toc", "a.md", &toc, 2, "大纲太大，最多 1 MB"),
+        ("card", "a.md", b"\xff\xfe", 2, "内容不是 UTF-8 的文字"),
+        ("card", ".", b"x", 1, ".：不是文件"),
+        ("card", "none.md", b"x", 1, "none.md：没有这个文件"),
+        ("card", "link.md", b"x", 1, "link.md：这个位置的文件不能交出去"),
+        ("toc", "link.md", b"x", 1, "link.md：这个位置的文件不能交出去"),
+    ];
+    for (verb, name, input, code, line) in rows {
+        let r = rapp_at(&a, &a.home, Some(&t), &[verb, name], input).await;
+        assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (code, "", line));
+    }
+    let r = rapp_at(&a, &a.home, None, &["card", "a.md"], b"x").await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (2, "", "只能在 rApp 的终端里用"));
+    let r = rapp_at(&a, &a.home, Some("term:pty:none"), &["card", "a.md"], b"x").await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (1, "", "没有这个会话，或者它已经结束"));
+    assert!(!a.root.join("files/cards").exists());
+    assert!(a.listed(&t).await.is_empty());
+}
+
+#[tokio::test]
+async fn cli_card_does_not_wait_for_a_person_to_type() {
+    let a = Rig::start_on(bins()).await;
+    a.file("a.md", "x");
+    let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
+    // In a terminal where nobody types; what the program says there, until it ends.
+    let py = "import os,pty,sys
+pid,tty=pty.fork()
+if pid==0: os.execv(sys.argv[1],sys.argv[1:])
+try:
+  while True:
+    said=os.read(tty,4096)
+    if not said: break
+    os.write(1,said)
+except OSError: pass";
+    let mut c = tokio::process::Command::new("/usr/bin/python3");
+    c.args(["-c", py]).arg(bin).args(["res", "card", "a.md"]).current_dir(&a.files);
+    c.env("RAPP_LOCAL", &a.home).env("RAPP_TERM", WORK).kill_on_drop(true);
+    let o = tokio::time::timeout(WAIT, c.output()).await.expect("it does not wait").unwrap();
+    assert_eq!(String::from_utf8(o.stdout).unwrap().trim_end(), "没有内容，卡片要从标准输入传进来");
+}
+
+#[tokio::test]
+async fn cli_card_of_many_words_is_written_and_told() {
+    let a = Rig::start_on(bins()).await;
+    let doc = PathBuf::from(a.file("a.md", "x"));
+    let most = "字 ".repeat(100) + "\n";
+    for (verb, text, told) in [("card", most.clone(), ""), ("card", most.clone() + "多", "卡片有 101 字，最好不超过 100 字\n"), ("toc", most + "多", "")] {
+        let r = rapp_at(&a, &a.home, Some(WORK), &[verb, "a.md"], text.as_bytes()).await;
+        assert_eq!((r.code, r.err.as_str(), r.out.lines().count()), (0, told, 1), "{}", r.out);
+        assert_eq!(std::fs::read_to_string(beside(&a, &doc, &format!(".{verb}.md"))).unwrap(), text);
+    }
+}
+
+/// After the data directory was copied to another place, and before the service is started there.
+#[tokio::test]
+async fn cli_card_says_so_when_the_service_has_another_data_root() {
+    let a = Rig::start_on(bins()).await;
+    a.file("a.md", "x");
+    let other = tempfile::tempdir().unwrap();
+    let local = rapp_net::config::local(other.path());
+    std::fs::create_dir(&local).unwrap();
+    std::fs::copy(a.home.join("ipc.token"), local.join("ipc.token")).unwrap();
+    std::os::unix::fs::symlink(a.home.join("ipc.sock"), local.join("ipc.sock")).unwrap();
+    let r = rapp_at(&a, &local, Some(WORK), &["card", "a.md"], b"x").await;
+    assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (1, "", "本机的 rApp 服务还在用原来的数据目录，重开 rApp 再试"));
+}
+
+#[tokio::test]
+async fn cli_card_says_so_when_it_lies_outside_the_data_root() {
+    let a = Rig::start_on(bins()).await;
+    a.file("a.md", "x");
+    let out = tempfile::tempdir().unwrap();
+    let _ = std::fs::remove_dir_all(a.root.join("files"));
+    std::os::unix::fs::symlink(out.path(), a.root.join("files")).unwrap();
+    for (verb, word) in [("card", "卡片"), ("toc", "大纲")] {
+        let r = rapp_at(&a, &a.home, Some(WORK), &[verb, "a.md"], b"x").await;
+        let line = format!("数据目录里的 files 链接到了别处，rApp 里不会显示{word}");
+        assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (1, "", line.as_str()));
     }
 }
 

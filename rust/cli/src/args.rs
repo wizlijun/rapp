@@ -38,6 +38,8 @@ rapp statusline [--agy]                            Claude / agy 的状态栏中�
 rapp emit <done|ask|info|clear> \"<文字>\" [--key 键] [--json] [--strict]   把一句话告诉中心服务
                                      （sink 为 true 是已进发送队列；带 --strict 时没进队列退出码是 3）
 rapp res add <文件…> [--json]          把文件交给看这个终端的设备（只能在 rApp 的终端里用）
+rapp res card <文件> [--json]          给长文档配一张卡片，内容从标准输入读，最好不超过 100 字；连同文档一起交出
+rapp res toc <文件> [--json]           同上，配的是大纲
 rapp res ls [<设备>/]<会话> [--json]    这个会话交出了什么；在终端里不写会话就是本会话
 rapp res get <地址> [--json]           把这个文件取到本机，打印它在本机的路径
 rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的设备上的会话，打印它在那台设备上的路径
@@ -377,7 +379,7 @@ mod tests {
     #[test]
     fn res_commands() {
         assert_eq!(p("res ls --json"), Ok(Cmd::Res { what: crate::res::What::Ls { at: None }, json: true }));
-        assert!(["add", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
+        assert!(["add", "card", "toc", "ls", "get", "put"].iter().all(|v| USAGE.contains(&format!("\nrapp res {v} "))));
     }
 
     #[test]

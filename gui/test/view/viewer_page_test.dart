@@ -1,4 +1,5 @@
 // The app's own page for what came from another device (session-resources spec §16).
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -9,7 +10,9 @@ import 'package:rapp/ios_channel.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/beside.dart';
 import 'package:rapp/view/md_view.dart';
 import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
@@ -20,6 +23,50 @@ class _Net extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     clients++;
     return super.createHttpClient(context);
+  }
+}
+
+/// The path of a file on the list is the path of its copy here.
+class _Beside implements Beside {
+  _Beside({this.card, this.toc});
+  String? card, toc;
+  var looks = 0, asks = 0;
+  final fetched = <String>[];
+
+  /// Of each file, as the list has it.
+  int? size;
+
+  /// What goes wrong.
+  Object? lookFails, fetchFails, askFails;
+  String? why;
+
+  /// Held back until it is completed.
+  Completer<void>? lookHeld, askHeld;
+
+  @override
+  Future<({TermFile? card, TermFile? toc})> look() async {
+    looks++;
+    await lookHeld?.future;
+    if (lookFails case final e?) throw e;
+    TermFile? file(String? path) => path == null ? null : TermFile(addr: path, path: path, size: size, own: true);
+    return (card: file(card), toc: file(toc));
+  }
+
+  @override
+  Future<String> fetch(TermFile f) async {
+    fetched.add(f.path);
+    if (fetchFails case final e?) throw e;
+    return f.path;
+  }
+
+  @override
+  String? whyNotAsk() => why;
+
+  @override
+  Future<void> askForCard() async {
+    asks++;
+    await askHeld?.future;
+    if (askFails case final e?) throw e;
   }
 }
 
@@ -88,7 +135,7 @@ void main() {
   }
 
   Future<void> open(WidgetTester t, String name,
-      {String? stale, Size size = const Size(390, 844), double scale = 1, RappTheme theme = RappTheme.matrix}) async {
+      {String? stale, Beside? beside, Size size = const Size(390, 844), double scale = 1, RappTheme theme = RappTheme.matrix}) async {
     t.view.physicalSize = size;
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -99,7 +146,7 @@ void main() {
       builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
       home: Builder(
         builder: (c) => TextButton(
-          onPressed: () => openViewer(c, ViewFile(path: '$dir/$name', source: '/w/docs/$name', device: '111', staleLine: stale)),
+          onPressed: () => openViewer(c, ViewFile(path: '$dir/$name', source: '/w/docs/$name', device: '111', staleLine: stale, beside: beside)),
           child: const Text('go'),
         ),
       ),
@@ -109,9 +156,9 @@ void main() {
   }
 
   Future<void> show(WidgetTester t, String markdown,
-      {String? stale, Size size = const Size(390, 844), double scale = 1, RappTheme theme = RappTheme.matrix}) {
+      {String? stale, Beside? beside, Size size = const Size(390, 844), double scale = 1, RappTheme theme = RappTheme.matrix}) {
     File('$dir/a.md').writeAsStringSync(markdown);
-    return open(t, 'a.md', stale: stale, size: size, scale: scale, theme: theme);
+    return open(t, 'a.md', stale: stale, beside: beside, size: size, scale: scale, theme: theme);
   }
 
   Future<void> png(WidgetTester t, String path, {int width = 40, int height = 20}) => t.runAsync(() async {
@@ -426,6 +473,315 @@ void main() {
       await t.drag(page, const Offset(0, 3000));
       await t.pumpAndSettle();
       expect(heading(0).hitTestable(), findsWidgets);
+    });
+  });
+
+  group('卡片', () {
+    final card = find.byKey(const Key('viewer-card')), ask = find.byKey(const Key('viewer-ask-card'));
+    final sheet = find.byKey(const Key('viewer-companion'));
+    Finder inSheet(String words) => find.descendant(of: sheet, matching: find.textContaining(words, findRichText: true));
+    const changed = '文档后来改过';
+    const waiting = '已经请它写了，写好会出现在这里', late = '还没有写好，可以去那个会话看看';
+
+    /// A companion's copy, written [after] the document.
+    String companion(String end, String text, {Duration after = const Duration(minutes: 1)}) {
+      final f = File('${tmp.path}/files/cards/w/docs/a.md.$end')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+      f.setLastModifiedSync(DateTime.now().add(after));
+      return f.path;
+    }
+
+    testWidgets('the text shows before anybody answers, and then the button', (t) async {
+      final b = _Beside(card: companion('card.md', '结论'))..lookHeld = Completer();
+      await show(t, 'words', beside: b);
+      expect(has('words'), findsWidgets);
+      expect([card, ask].expand((f) => f.evaluate()), isEmpty);
+      b.lookHeld!.complete();
+      await settle(t);
+      expect(card, findsOneWidget);
+      expect(ask, findsNothing);
+      expect(t.getSize(card).height, greaterThanOrEqualTo(phoneTap));
+      expect(t.getTopLeft(card).dy, greaterThanOrEqualTo(t.getBottomLeft(find.byKey(const Key('viewer-share'))).dy));
+    });
+
+    testWidgets('a tap shows it as Markdown, each line on its own', (t) async {
+      final b = _Beside(card: companion('card.md', '先换**缓存**\n· 两步分开上\n⚠ 没有试过\n→ 要你：定哪天停机'));
+      await show(t, 'words', beside: b);
+      await t.tap(card);
+      await t.pumpAndSettle();
+      expect(inSheet('先换缓存\n· 两步分开上\n⚠ 没有试过\n→ 要你：定哪天停机'), findsWidgets);
+      expect(t.getSize(sheet).height, lessThan(300), reason: 'no higher than it needs');
+      expect(find.text(changed), findsNothing);
+      await t.tapAt(const Offset(195, 20));
+      await t.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect((b.looks, b.fetched.length), (1, 1));
+    });
+
+    testWidgets('opened by itself it keeps its lines too; a project\'s own file of such a name is Markdown', (t) async {
+      Directory('$dir/files/cards/t').createSync(recursive: true);
+      for (final (name, words) in [
+        ('files/cards/t/a.md.card.md', 'one\ntwo'),
+        ('files/cards/t/a.md.toc.md', 'one two'),
+        ('x.card.md', 'one two'),
+      ]) {
+        File('$dir/$name').writeAsStringSync('one\ntwo');
+        await open(t, name);
+        expect(has(words), findsWidgets, reason: name);
+      }
+    });
+
+    testWidgets('one that is older than the document says so', (t) async {
+      for (final (after, says) in [(const Duration(minutes: -1), true), (const Duration(minutes: 1), false)]) {
+        await show(t, '# One\n\n## Two',
+            beside: _Beside(card: companion('card.md', '结论', after: after), toc: companion('toc.md', '- 一', after: after)));
+        for (final button in ['卡片', '大纲']) {
+          await t.tap(find.text(button));
+          await t.pumpAndSettle();
+          expect(sheet, findsOneWidget);
+          expect(find.text(changed), says ? findsOneWidget : findsNothing);
+          await t.tapAt(const Offset(195, 20));
+          await t.pumpAndSettle();
+        }
+      }
+    });
+
+    testWidgets('when nobody can be asked, or it does not come, nothing is said', (t) async {
+      for (final b in [
+        null,
+        _Beside()..lookFails = const FileError('offline'),
+        _Beside(card: companion('card.md', 'x'))..fetchFails = const FileError('offline'),
+      ]) {
+        await show(t, 'words', beside: b);
+        expect([card, ask, find.byType(SnackBar)].expand((f) => f.evaluate()), isEmpty);
+        expect(has('words'), findsWidgets);
+        expect(t.takeException(), isNull);
+      }
+    });
+
+    testWidgets('one that is gone or too big is as none', (t) async {
+      for (final e in const [FileError('gone'), FileTooBig(6 << 20)]) {
+        await show(t, '# One\n\n## Two', beside: _Beside(card: companion('card.md', 'x'), toc: companion('toc.md', 'x'))..fetchFails = e);
+        expect(card, findsNothing);
+        expect(ask, findsOneWidget);
+        await t.tap(find.text('大纲'));
+        await t.pumpAndSettle();
+        expect(find.byKey(const Key('viewer-outline-list')), findsOneWidget);
+      }
+    });
+
+    testWidgets('only Markdown can be given one', (t) async {
+      File('$dir/a.txt').writeAsStringSync('words');
+      await open(t, 'a.txt', beside: _Beside());
+      expect(ask, findsNothing);
+      await open(t, 'a.txt', beside: _Beside(card: companion('card.md', 'x')));
+      expect(card, findsOneWidget);
+    });
+
+    testWidgets('a file that is not there is not asked about', (t) async {
+      final b = _Beside();
+      await open(t, 'gone.md', beside: b);
+      expect(b.looks, 0);
+      expect(ask, findsNothing);
+    });
+
+    testWidgets('「大纲」 shows the one that was written; a heading in it jumps in the document', (t) async {
+      final toc = companion('toc.md', '- [第二节](#第-2-节) 说的是二\n- [没有](#没有)');
+      await show(t, '# 第 1 节\n\n${'word\n\n' * 200}# 第 2 节\n\n${'word\n\n' * 200}', beside: _Beside(toc: toc));
+      await t.tap(find.text('大纲'));
+      await t.pumpAndSettle();
+      expect(inSheet('说的是二'), findsWidgets);
+      expect(find.byKey(const Key('viewer-outline-list')), findsNothing);
+      await t.tapOnText(find.textRange.ofSubstring('第二节'));
+      await t.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(t.getTopLeft(has('第 2 节').first).dy - t.getTopLeft(find.byType(MdView)).dy, inInclusiveRange(0, 30));
+      // It is there without any heading in the document, too.
+      await show(t, 'words', beside: _Beside(toc: toc));
+      await t.tap(find.text('大纲'));
+      await t.pumpAndSettle();
+      await t.tapOnText(find.textRange.ofSubstring('没有'));
+      await t.pumpAndSettle();
+      expect(find.text('这里打不开这个链接'), findsOneWidget);
+    });
+
+    testWidgets('「生成卡片」 asks once; the card appears by itself, and that is the end of looking', (t) async {
+      final b = _Beside()..askHeld = Completer();
+      await show(t, 'words', beside: b);
+      expect(t.getSize(ask).height, greaterThanOrEqualTo(phoneTap));
+      await t.tap(ask);
+      await t.pump();
+      await t.tap(ask);
+      await t.pump();
+      expect(b.asks, 1);
+      expect(find.text(waiting), findsNothing);
+      b.askHeld!.complete();
+      await t.pump();
+      expect(find.text(waiting), findsOneWidget);
+      expect(ask, findsNothing);
+      expect(b.looks, 1);
+      await t.pump(const Duration(seconds: 5));
+      expect(b.looks, 2);
+      b.lookFails = const FileError('offline');
+      await t.pump(const Duration(seconds: 5));
+      expect((b.looks, find.text(waiting).evaluate().length), (3, 1));
+      b
+        ..lookFails = null
+        ..card = companion('card.md', '结论');
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
+      expect(card, findsOneWidget);
+      expect(find.text(waiting), findsNothing);
+      final looks = b.looks;
+      await t.pump(const Duration(minutes: 4));
+      expect(b.looks, looks);
+      expect(find.text(late), findsNothing);
+    });
+
+    testWidgets('what does not come in 3 minutes is not waited for', (t) async {
+      final b = _Beside();
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pump();
+      for (var i = 0; i < 35; i++) {
+        await t.pump(const Duration(seconds: 5));
+      }
+      expect(find.text(waiting), findsOneWidget);
+      expect(b.looks, 36);
+      await t.pump(const Duration(seconds: 5));
+      expect(find.text(late), findsOneWidget);
+      final looks = b.looks;
+      await t.pump(const Duration(minutes: 1));
+      expect(b.looks, looks);
+    });
+
+    testWidgets('the session ended: no card is waited for', (t) async {
+      const over = '那个会话已经结束';
+      final b = _Beside();
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pump();
+      b.lookFails = const FileError('no session');
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(find.text(over), findsOneWidget);
+      expect(find.text(waiting), findsNothing);
+      await t.pump(const Duration(minutes: 4));
+      expect((b.looks, find.text(over).evaluate().length), (2, 1));
+      // Nobody waits: nothing is said.
+      await show(t, 'words', beside: _Beside()..lookFails = const FileError('no session'));
+      expect(find.text(over), findsNothing);
+      expect(ask, findsNothing);
+    });
+
+    testWidgets('while it waits, an outline that did not come is got again only when it is another', (t) async {
+      for (final e in const [FileError('gone'), FileTooBig(6 << 20)]) {
+        final toc = companion('toc.md', '- 一');
+        final b = _Beside(toc: toc)..fetchFails = e;
+        await show(t, 'words', beside: b);
+        await t.tap(ask);
+        await t.pump();
+        for (var i = 0; i < 3; i++) {
+          await t.pump(const Duration(seconds: 5));
+        }
+        expect(b.looks, 4);
+        expect(b.fetched, [toc]);
+        b
+          ..fetchFails = null
+          ..size = 7;
+        await t.pump(const Duration(seconds: 5));
+        await settle(t);
+        expect(b.fetched, [toc, toc]);
+        expect(find.text('大纲'), findsOneWidget);
+      }
+    });
+
+    testWidgets('while one look takes long, no other begins', (t) async {
+      final b = _Beside();
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pump();
+      b.lookHeld = Completer();
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(seconds: 5));
+      }
+      expect(b.looks, 2);
+      b.lookHeld!.complete();
+      await t.pump();
+      await t.pump(const Duration(seconds: 5));
+      expect(b.looks, 3);
+    });
+
+    testWidgets('closing the page ends it', (t) async {
+      final b = _Beside();
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pump();
+      b.lookHeld = Completer();
+      await t.pump(const Duration(seconds: 5));
+      b.card = companion('card.md', 'x');
+      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.pumpAndSettle();
+      b.lookHeld!.complete();
+      await t.pump(const Duration(minutes: 1));
+      expect((b.looks, b.fetched.length), (2, 0));
+      // Closed before the session answered.
+      final c = _Beside()..askHeld = Completer();
+      await show(t, 'words', beside: c);
+      await t.tap(ask);
+      await t.pump();
+      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.pumpAndSettle();
+      c.askHeld!.complete();
+      await t.pump(const Duration(minutes: 1));
+      expect(c.looks, 1);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('why it cannot be asked is said, and it can be tried again', (t) async {
+      final b = _Beside()..why = '它在等你回答，先去回答';
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pumpAndSettle();
+      expect(find.text(b.why!), findsOneWidget);
+      expect(b.asks, 0);
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      b
+        ..why = null
+        ..askFails = const NotAsked('那个会话正忙，等一下再试');
+      await t.tap(ask);
+      await t.pumpAndSettle();
+      expect(find.text('那个会话正忙，等一下再试'), findsOneWidget);
+      expect(find.text(waiting), findsNothing);
+      b.askFails = null;
+      await t.tap(ask);
+      await t.pump();
+      expect(b.asks, 2);
+      expect(find.text(waiting), findsOneWidget);
+    });
+
+    testWidgets('all of it fits on a small screen with big letters, in every theme', (t) async {
+      for (final theme in RappTheme.values) {
+        for (final b in [
+          _Beside(),
+          _Beside(card: companion('card.md', '结论' * 50, after: const Duration(minutes: -1)), toc: companion('toc.md', '- 一\n' * 300)),
+        ]) {
+          await show(t, 'words', beside: b, size: const Size(320, 480), scale: 3, theme: theme);
+          expect(t.takeException(), isNull);
+          await t.tap(b.card == null ? ask : card);
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          if (b.card == null) continue;
+          await t.tapAt(const Offset(160, 10));
+          await t.pumpAndSettle();
+          await t.tap(find.text('大纲'));
+          await t.pumpAndSettle();
+          expect(t.getSize(sheet).height, lessThan(480));
+          expect(t.takeException(), isNull);
+        }
+      }
     });
   });
 
