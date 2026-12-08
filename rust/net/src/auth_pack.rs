@@ -122,7 +122,7 @@ impl Env {
     }
 }
 
-/// The first of `dir` and the files in it that others may open, with the mode it should have. None when there is none, when
+/// The first of `dir` and the pack's files in it that others may open, with the mode it should have. None when there is none, when
 /// `dir` is not there, and off unix.
 pub fn too_open(dir: &Path) -> Option<(PathBuf, u32)> {
     #[cfg(unix)]
@@ -132,9 +132,7 @@ pub fn too_open(dir: &Path) -> Option<(PathBuf, u32)> {
         if open(dir) {
             return Some((dir.to_path_buf(), 0o700));
         }
-        let mut files: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-        files.sort();
-        files.into_iter().find(|p| open(p)).map(|p| (p, 0o600))
+        ["env", "ca.pem", "keys", "roots-plus.pem", "pack.json"].iter().map(|f| dir.join(f)).find(|p| open(p)).map(|p| (p, 0o600))
     }
     #[cfg(not(unix))]
     {
@@ -246,6 +244,10 @@ mod tests {
         mode(&env, 0o610);
         assert_eq!(too_open(t.path()), Some((env.clone(), 0o600)));
         mode(&env, 0o400);
+        assert_eq!(too_open(t.path()), None);
+        // Not a file of the pack (Finder leaves one like it).
+        std::fs::write(t.path().join(".DS_Store"), "").unwrap();
+        mode(&t.path().join(".DS_Store"), 0o644);
         assert_eq!(too_open(t.path()), None);
         assert_eq!(too_open(&t.path().join("nope")), None);
     }

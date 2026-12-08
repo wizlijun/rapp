@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod ai_usage;
+mod auth;
 pub mod autolock;
 mod channel;
 mod cm;
@@ -479,6 +480,7 @@ impl Service {
             prelogin_spawner: None,
             system_checks: Default::default(),
             res,
+            auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
@@ -518,6 +520,7 @@ impl Service {
             outbox::spawn(state.clone()),
             own_name::spawn(state.clone()),
             companion::spawn(state.clone()),
+            auth::spawn(state.clone()),
         ];
         #[cfg(unix)]
         if let Some(sock) = ipc_sock {
@@ -657,6 +660,7 @@ impl Service {
             prelogin_spawner: effective_spawner,
             system_checks: Default::default(),
             res: Default::default(),
+            auth: Default::default(),
         };
         let id = state.cfg.lock().unwrap().id.clone();
         let version = env!("CARGO_PKG_VERSION");
