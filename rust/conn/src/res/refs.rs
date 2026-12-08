@@ -26,11 +26,19 @@ pub(super) fn text(file: &Path) -> Option<String> {
 /// The regular files a `.md` or `.html` refers to that are, links followed, in its directory or below: canonical,
 /// in the order they are named, at most `MAX_REFS`.
 pub fn refs(file: &Path) -> Vec<PathBuf> {
+    refs_by(file, |p| std::fs::canonicalize(p))
+}
+
+/// `resolve` follows the links of a reference: the first that touches the disk for it.
+fn refs_by(file: &Path, mut resolve: impl FnMut(&Path) -> std::io::Result<PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let Some(file) = std::fs::canonicalize(file).ok().filter(|_| known(file)) else { return out };
     let (Some(dir), Some(text)) = (file.parent(), text(&file)) else { return out };
+    let top: Vec<String> = dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     for path in written(&text) {
-        let Ok(path) = std::fs::canonicalize(dir.join(path)) else { continue };
+        // By the text first: merely asking for a path outside can make the system look for a server that the document names.
+        let Some(below) = below(&top, &path, cfg!(windows)) else { continue };
+        let Ok(path) = resolve(&dir.join(below.iter().collect::<PathBuf>())) else { continue };
         if path.starts_with(dir) && path != file && path.is_file() && !out.contains(&path) {
             out.push(path);
             if out.len() == MAX_REFS {
@@ -47,22 +55,12 @@ pub fn refs(file: &Path) -> Vec<PathBuf> {
 pub fn named(text: &str, dir: &str) -> Vec<String> {
     let bare = dir.strip_prefix(r"\\?\").or(dir.strip_prefix('/')).unwrap_or(dir);
     let windows = matches!(bare.as_bytes(), [d, b':', rest @ ..] if d.is_ascii_alphabetic() && matches!(rest, [] | [b'\\' | b'/', ..]));
-    // Elsewhere a `\` is a letter of a name.
-    let parts = |s: &str| s.split(|c| c == '/' || (windows && c == '\\')).map(String::from).collect::<Vec<_>>();
     let sep = if windows && dir.contains('\\') { "\\" } else { "/" };
     let dir = dir.trim_end_matches(sep);
-    let top = parts(dir);
+    let top: Vec<String> = parts(dir, windows).map(String::from).collect();
     let mut out: Vec<String> = Vec::new();
     for path in written(text) {
-        let mut at = top.clone();
-        for p in parts(&path) {
-            match p.as_str() {
-                "" | "." => {}
-                ".." => drop(at.pop()),
-                _ => at.push(p),
-            }
-        }
-        let Some(below) = at.strip_prefix(&top[..]).filter(|b| !b.is_empty()) else { continue };
+        let Some(below) = below(&top, &path, windows) else { continue };
         let path = format!("{dir}{sep}{}", below.join(sep));
         if !out.contains(&path) {
             out.push(path);
@@ -72,6 +70,27 @@ pub fn named(text: &str, dir: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The names in the path `s`. Only Windows takes a `\` for more than a letter of one.
+fn parts(s: &str, windows: bool) -> impl Iterator<Item = &str> {
+    s.split(move |c| c == '/' || (windows && c == '\\'))
+}
+
+/// The way from the directory `top` (its names from the root on) down to what the relative `path` means there, by the text
+/// alone, without `.` and `..`; None when that is not below it.
+fn below(top: &[String], path: &str, windows: bool) -> Option<Vec<String>> {
+    let mut at = top.to_vec();
+    for p in parts(path, windows) {
+        match p {
+            "" | "." => {}
+            ".." => drop(at.pop()),
+            // Another drive to Windows, or a stream of a file.
+            _ if windows && p.contains(':') => return None,
+            _ => at.push(p.to_string()),
+        }
+    }
+    at.strip_prefix(top).filter(|b| !b.is_empty()).map(<[String]>::to_vec)
 }
 
 /// The relative paths written in `text` as references, in their order, each way to write one once.
@@ -177,7 +196,7 @@ mod tests {
         for (written, want) in [(r"img\a.png", "/C:/t/img/a.png"), (r"img\..\a.png", "/C:/t/a.png")] {
             assert_eq!(named(&format!("[]({written})"), "/C:/t"), [want], "{written}");
         }
-        assert!(named(r"[](..\a.png) [](C:\t\a.png)", "/C:/t").is_empty());
+        assert!(named(r"[](..\a.png) [](C:\t\a.png) [](D%3A\a.png) [](img/D%3Aa.png)", "/C:/t").is_empty());
     }
 
     #[test]
@@ -193,6 +212,26 @@ mod tests {
         let text = "![](img/1.png) ![](../up.png) ![](https://x/y.png)\n[h](/etc/hosts) ![](missing.png) ![](img/1.png) [d](img) [me](a.md)";
         assert_eq!(refs_in(&d, "a.md", text), [d.join("img/1.png")]);
         assert_eq!(refs_in(&d, "a.txt", text), Vec::<PathBuf>::new());
+    }
+
+    /// Merely asking for `/net/<name>` makes a Mac look for a server of that name.
+    #[test]
+    fn nothing_outside_is_touched_for_a_reference() {
+        let (_t, d) = dirs();
+        let up = "../".repeat(d.components().count() + 2);
+        // Out, out on the way and back in, and out by what is encoded.
+        let text = format!("![]({up}net/h/a.png) ![](img/../../up.png) ![](../d/../up.png) ![](%2E%2E/up.png) ![](..) ![](../d/img/1.png) ![](none/../../d/img/./1.png) ![](in.png)");
+        fs::write(d.join("a.md"), text).unwrap();
+        fs::write(d.join("in.png"), "x").unwrap();
+        let mut touched = Vec::new();
+        let got = refs_by(&d.join("a.md"), |p| {
+            touched.push(p.to_path_buf());
+            fs::canonicalize(p)
+        });
+        // As text: two paths with and without a `.` in them are equal.
+        let text = |paths: &[PathBuf]| paths.iter().map(|p| p.to_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(text(&touched), text(&["img/1.png", "img/1.png", "in.png"].map(|n| d.join(n))));
+        assert_eq!(got, [d.join("img/1.png"), d.join("in.png")]);
     }
 
     #[test]
