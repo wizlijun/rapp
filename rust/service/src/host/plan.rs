@@ -89,10 +89,19 @@ impl HostCfg {
 
     /// The command line that starts the Host, in its directory wherever the shell is by now.
     pub fn line(&self) -> String {
-        // As rapp-term's `launch::quote`, which is there on unix only.
-        let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-        let start: Vec<String> = self.start.iter().map(|w| quote(w)).collect();
-        format!("cd {} && {}", quote(&self.dir.to_string_lossy()), start.join(" "))
+        #[cfg(windows)]
+        {
+            let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+            let start: Vec<String> = self.start.iter().map(|w| quote(w)).collect();
+            format!("Set-Location -LiteralPath {}; if ($?) {{ & {} }}", quote(&self.dir.to_string_lossy()), start.join(" "))
+        }
+        #[cfg(not(windows))]
+        {
+            // As rapp-term's `launch::quote`, which is there on unix only.
+            let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+            let start: Vec<String> = self.start.iter().map(|w| quote(w)).collect();
+            format!("cd {} && {}", quote(&self.dir.to_string_lossy()), start.join(" "))
+        }
     }
 }
 
@@ -1461,6 +1470,9 @@ mod tests {
     #[test]
     fn the_start_line_is_quoted() {
         let c = HostCfg { dir: "/a b/it's".into(), start: vec!["claude".into(), "$(x) 'y'".into(), String::new()], ..cfg() };
+        #[cfg(windows)]
+        assert_eq!(c.line(), r"Set-Location -LiteralPath '/a b/it''s'; if ($?) { & 'claude' '$(x) ''y''' '' }");
+        #[cfg(not(windows))]
         assert_eq!(c.line(), r"cd '/a b/it'\''s' && 'claude' '$(x) '\''y'\''' ''");
     }
 }

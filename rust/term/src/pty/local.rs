@@ -106,59 +106,37 @@ pub struct Status {
     pub reply: bool,
     /// Whether the terminal's own shell is in front, at a prompt with nothing typed (only a hooked shell is known to
     /// be). A run without the field is an old one: it would send a `reply` whatever its `when`. Read it with
-    /// [`Status::prompt`]: not on Windows yet.
-    #[cfg(unix)]
+    /// [`Status::prompt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<bool>,
-    /// The terminal that opened this one with a command; none when a person did. Read it with [`Status::by`]: not on
-    /// Windows yet.
-    #[cfg(unix)]
+    /// The terminal that opened this one with a command; none when a person did. Read it with [`Status::by`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<crate::by::By>,
     /// The state the commands see; none when neither the program nor the shell says. Read it with [`Status::st`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub st: Option<super::st::St>,
     /// Whether the run keeps `by` and `st`; one without the field is an old one. Read it with [`Status::new_holder`].
-    #[cfg(unix)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub say: bool,
     /// The name it was to have, when another had it and it got a number behind it; none after a rename. Read it with
-    /// [`Status::base`]: not on Windows yet.
-    #[cfg(unix)]
+    /// [`Status::base`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
 }
 
 impl Status {
-    /// Whether the shell is at an empty prompt; none when the run (an old one, or one on Windows) does not say.
+    /// Whether the shell is at an empty prompt; none when an old run does not say.
     pub fn prompt(&self) -> Option<bool> {
-        #[cfg(unix)]
-        {
-            self.prompt
-        }
-        #[cfg(not(unix))]
-        {
-            None
-        }
+        self.prompt
     }
 
-    /// The terminal that opened this one with a command; none when a person did, or the run (an old one, or one on
-    /// Windows) does not say.
+    /// The terminal that opened this one with a command; none when a person did or an old run does not say.
     pub fn by(&self) -> Option<&crate::by::By> {
-        #[cfg(unix)]
-        {
-            self.by.as_ref()
-        }
-        #[cfg(not(unix))]
-        {
-            None
-        }
+        self.by.as_ref()
     }
 
-    /// The state the commands see. A run that does not say (an old one, or one on Windows) has its program's.
+    /// The state the commands see. An old run that does not say has its program's.
     pub fn st(&self) -> Option<super::st::St> {
-        #[cfg(unix)]
         if self.st.is_some() {
             return self.st.clone();
         }
@@ -166,28 +144,14 @@ impl Status {
     }
 
     /// The name it was to have, when it got a number behind it because another had that; none when it has the name it was
-    /// given, or the run (an old one, or one on Windows) does not say.
+    /// given, or an old run does not say.
     pub fn base(&self) -> Option<&str> {
-        #[cfg(unix)]
-        {
-            self.base.as_deref()
-        }
-        #[cfg(not(unix))]
-        {
-            None
-        }
+        self.base.as_deref()
     }
 
-    /// Whether the run keeps `by` and `st`: on unix, not one started by an older version.
+    /// Whether the run keeps `by` and `st` (not one started by an older version).
     pub fn new_holder(&self) -> bool {
-        #[cfg(unix)]
-        {
-            self.say
-        }
-        #[cfg(not(unix))]
-        {
-            true
-        }
+        self.say
     }
 }
 
@@ -628,15 +592,10 @@ mod tests {
                     term_program: None,
                     input: 0,
                     reply: false,
-                    #[cfg(unix)]
                     prompt: None,
-                    #[cfg(unix)]
                     by: None,
-                    #[cfg(unix)]
                     st: None,
-                    #[cfg(unix)]
                     say: false,
-                    #[cfg(unix)]
                     base: None,
                 };
                 w.write_all(format!("{}\n", serde_json::to_string(&st).unwrap()).as_bytes()).await.unwrap();

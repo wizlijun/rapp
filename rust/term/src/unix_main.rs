@@ -156,6 +156,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         program_status: cfg.program_status,
         shell_hook: cfg.shell_hook,
         restore: a.restore.clone(),
+        by: None,
     })
 }
 

@@ -62,9 +62,7 @@ const NOT_STARTED: &str = "the terminal window did not start in 10 s";
 const NO_LAUNCHER: &str = "terminal app unavailable: a graphical desktop and installed terminal are required";
 const NO_SHELL: &str = "this shell is not found any more";
 /// `open_named`: a live terminal has that name.
-#[cfg(unix)]
 const NAME_TAKEN: &str = "name taken";
-#[cfg(unix)]
 const NO_DIR: &str = "no such directory";
 /// `open`'s `from` for 新建: beside the terminal used last, else where the newest saved one was.
 const FROM_LAST: &str = "last";
@@ -73,13 +71,39 @@ const FROM_LAST: &str = "last";
 const DIALOG_EVERY: Duration = Duration::from_millis(500);
 /// What a new terminal is called, who opened it, whether its window may leave the front alone, and whether one that comes
 /// after its open failed finds nothing to run.
-#[cfg(unix)]
 #[derive(Default)]
 struct NewTerm<'a> {
     name: Option<&'a str>,
     by: Option<&'a crate::by::By>,
+    #[cfg_attr(windows, allow(dead_code))]
     background: bool,
+    #[cfg_attr(windows, allow(dead_code))]
     never_late: bool,
+}
+
+/// Picks a shell that carries rApp's prompt hook (`pwsh` / `powershell` / Git `bash` on Windows; default elsewhere).
+pub(super) fn preferred_hooked_shell(shells: &[Shell]) -> Option<&Shell> {
+    #[cfg(windows)]
+    {
+        fn base(s: &Shell) -> &str {
+            s.path.rsplit(['/', '\\']).next().unwrap_or(&s.path)
+        }
+        if let Some(s) = shells.iter().find(|s| base(s).eq_ignore_ascii_case("pwsh.exe")) {
+            return Some(s);
+        }
+        if let Some(s) = shells.iter().find(|s| base(s).eq_ignore_ascii_case("powershell.exe")) {
+            return Some(s);
+        }
+        if let Some(s) = shells.iter().find(|s| {
+            base(s).eq_ignore_ascii_case("bash.exe") && {
+                let l = s.path.to_ascii_lowercase();
+                l.contains("\\git\\") || l.contains("/git/")
+            }
+        }) {
+            return Some(s);
+        }
+    }
+    shells.iter().find(|s| s.default)
 }
 
 /// An open whose asker closed before its turn; nobody reads it.
@@ -876,12 +900,11 @@ impl Worker {
     }
 
     /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
-    /// with the default shell. Refused when the name is taken, or when a holder that gives no status may have it;
-    /// looked at with `opening` held, so that two of these never both open.
-    #[cfg(unix)]
+    /// with a hooked shell (PowerShell/pwsh on Windows, default shell on Unix). Refused when the name is taken, or
+    /// when a holder that gives no status may have it; looked at with `opening` held, so that two of these never both open.
     async fn open_named(&self, name: &str, cwd: &str, gone: impl Future<Output = ()>) -> Result<String, String> {
         // A name `run` would change is no good: the terminal would not be found by it.
-        if session_name(name).as_deref() != Some(name) {
+        if crate::id::session_name(name).as_deref() != Some(name) {
             return Err(INVALID_NAME.into());
         }
         let cwd = std::path::Path::new(cwd);
@@ -889,7 +912,8 @@ impl Worker {
             return Err(NO_DIR.into());
         }
         let app = self.first_app(&self.available_launchers().await).ok_or(NO_LAUNCHER)?;
-        let shell = self.shells().into_iter().find(|s| s.default).ok_or(NO_SHELL)?.path;
+        let shells = self.shells();
+        let shell = preferred_hooked_shell(&shells).ok_or(NO_SHELL)?.path.clone();
         tokio::pin!(gone);
         let _one = tokio::select! {
             biased;
@@ -910,11 +934,6 @@ impl Worker {
             return Err(NAME_TAKEN.into());
         }
         Ok(pty_id(&st))
-    }
-
-    #[cfg(not(unix))]
-    async fn open_named(&self, _name: &str, _cwd: &str, _gone: impl Future<Output = ()>) -> Result<String, String> {
-        Err("unsupported".into())
     }
 
     /// The terminal app used when none is asked for: the first this machine has.
@@ -1058,7 +1077,21 @@ impl Worker {
         shell: &str,
         cwd: Option<&std::path::Path>,
         restore: Option<&str>,
+        tty: Option<&str>,
+    ) -> Result<Status, String> {
+        self.start_named(app, shell, cwd, restore, tty, NewTerm::default()).await
+    }
+
+    /// [`Worker::start`] on Windows, with optional `--name` and `--by`.
+    #[cfg(windows)]
+    async fn start_named(
+        &self,
+        app: &str,
+        shell: &str,
+        cwd: Option<&std::path::Path>,
+        restore: Option<&str>,
         _tty: Option<&str>,
+        new: NewTerm<'_>,
     ) -> Result<Status, String> {
         const FAILED: &str = "could not open the terminal window";
         const WT_FALLBACK_WAIT: Duration = Duration::from_millis(2500);
@@ -1075,6 +1108,14 @@ impl Worker {
             "--ticket".into(),
             ticket.clone(),
         ];
+        if let Some(n) = new.name {
+            run_args.push("--name".into());
+            run_args.push(n.into());
+        }
+        if let Some(b) = new.by.and_then(|b| serde_json::to_string(b).ok()) {
+            run_args.push("--by".into());
+            run_args.push(b);
+        }
         if let Some(k) = restore {
             run_args.push("--restore".into());
             run_args.push(k.into());
@@ -1089,7 +1130,7 @@ impl Worker {
         if base.eq_ignore_ascii_case("bash.exe") || base.eq_ignore_ascii_case("sh.exe") {
             run_args.push("-l".into());
         }
-        let title = crate::id::default_name(shell).to_string();
+        let title = new.name.unwrap_or_else(|| crate::id::default_name(shell)).to_string();
         let (app_s, bin_c, args_c, cwd_c, title_c, with) = (
             app.to_string(),
             bin.clone(),
@@ -1716,20 +1757,14 @@ mod tests {
             term_program: None,
             input: 0,
             reply: false,
-            #[cfg(unix)]
             prompt: None,
-            #[cfg(unix)]
             by: None,
-            #[cfg(unix)]
             st: None,
-            #[cfg(unix)]
             say: false,
-            #[cfg(unix)]
             base: None,
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn rows_carry_by_and_st() {
         let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };

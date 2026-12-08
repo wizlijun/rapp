@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(j["project"], json!({"id":"aaaa1111","name":"hemory"}));
         assert_eq!(j["repo"], "git@h:a/v.git");
         assert_eq!(j["entries"][1], json!({"use":"工单","kind":"mcp","where":"https://mcp.plain.com/mcp","read-only":true,"note":""}));
-        assert_eq!(j["entries"][2]["path"], t.path().join("hemory-vault/notes").display().to_string());
+        assert_eq!(j["entries"][2]["path"], t.path().join("hemory-vault").join("notes").display().to_string());
         assert_eq!(j["entries"][2]["exists"], true);
         assert_eq!(j["entries"][3]["exists"], false);
         assert_eq!(j["notes"], "约定一\n");

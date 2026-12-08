@@ -28,6 +28,11 @@ fn sample_status(name: &str, pid: u32) -> Status {
         term_program: None,
         input: 0,
         reply: true,
+        prompt: None,
+        by: None,
+        st: None,
+        say: true,
+        base: None,
     }
 }
 

@@ -34,6 +34,8 @@ bool FlutterWindow::OnCreate() {
   unlock_channel_ = std::make_unique<rapp::UnlockChannel>(messenger);
   desktop_channel_ =
       std::make_unique<rapp::DesktopChannel>(messenger, GetHandle(), is_cm_);
+  dictation_channel_ =
+      std::make_unique<rapp::DictationChannel>(messenger, GetHandle());
   local_ime_channel_ =
       std::make_unique<rapp::LocalImeChannel>(messenger, GetHandle());
   sumi_candidates_channel_ =
@@ -59,6 +61,7 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   sumi_candidates_channel_.reset();
   local_ime_channel_.reset();
+  dictation_channel_.reset();
   desktop_channel_.reset();
   unlock_channel_.reset();
   system_channel_.reset();
@@ -100,6 +103,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     sumi_candidates_channel_->SyncEligibility();
     return 0;
   }
+  if (message == WM_TIMER && wparam == rapp::kDictationTimerId &&
+      dictation_channel_) {
+    dictation_channel_->OnTimer();
+    return 0;
+  }
 
   switch (message) {
     case WM_CLOSE:
@@ -110,6 +118,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         }
         if (sumi_candidates_channel_) {
           sumi_candidates_channel_->SyncEligibility();
+        }
+        if (dictation_channel_) {
+          dictation_channel_->RefreshFocus();
         }
         return 0;
       }
@@ -122,6 +133,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       if (sumi_candidates_channel_) {
         sumi_candidates_channel_->SyncEligibility();
+      }
+      if (dictation_channel_) {
+        dictation_channel_->RefreshFocus();
       }
       break;
     case WM_FONTCHANGE:
