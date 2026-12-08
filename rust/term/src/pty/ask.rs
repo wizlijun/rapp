@@ -31,8 +31,16 @@ pub struct Seen {
 impl Ask {
     /// Whether `o` is the same question, if perhaps wrapped for another width.
     pub fn same(&self, o: &Ask) -> bool {
-        let flat = |a: &Ask| a.text.split_whitespace().collect::<String>();
-        self.kind == o.kind && self.options == o.options && flat(self) == flat(o)
+        self.kind == o.kind && self.options == o.options && self.flat() == o.flat()
+    }
+
+    /// Whether this may be the beginning of `o`, cut short by the box.
+    pub fn begins(&self, o: &Ask) -> bool {
+        !self.whole && self.kind == o.kind && self.options == o.options && o.flat().starts_with(&self.flat())
+    }
+
+    fn flat(&self) -> String {
+        self.text.split_whitespace().collect()
     }
 }
 

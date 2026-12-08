@@ -21,6 +21,10 @@ pub const MAX_KEYS: usize = 100;
 /// The refusal of what was only for an empty prompt.
 pub const NOT_AT_PROMPT: &str = "not at an empty prompt";
 
+/// The one key of a reply that allows, once, what OpenCode asks (`ps.ask`). No key of any keyboard, so a `rapp-term`
+/// that does not know it refuses it.
+pub const ALLOW_ONCE: &str = "Opencode-Allow-Once";
+
 /// What must hold, at the moment the bytes go, for a reply to be sent.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,7 +52,11 @@ pub struct Reply {
 /// Checks and sends `r`. The error is the answer line for the client.
 pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
     let modes = shared.emu.lock().unwrap_or_else(|e| e.into_inner()).modes();
-    let b = bytes(r.text.as_deref(), r.enter, &r.keys, modes)?;
+    let allow = r.seq.is_some() && r.text.is_none() && !r.enter && r.keys == [ALLOW_ONCE];
+    let b = match allow {
+        true => bytes(None, true, &[], modes)?,
+        false => bytes(r.text.as_deref(), r.enter, &r.keys, modes)?,
+    };
     // Held while the bytes are queued, so the output pump cannot move the snapshot between the check and the send.
     let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     // So is the command line, which all other input is queued under: none can come between the checks and the send.
@@ -66,8 +74,18 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
         if typed_since(shared) {
             return Err(json!({ "error": "typed", "seq": p.seq }));
         }
+        if allow && !enter_allows(shared, p) {
+            return Err(json!({ "error": "changed", "seq": p.seq, "state": p.state }));
+        }
     }
     send(shared, &mut line, b)
+}
+
+/// Whether Enter would now allow, once, the very thing `ps` shows. The mouse moves OpenCode's focus to "Always allow"
+/// with no typing and no report, so only the screen can tell.
+fn enter_allows(shared: &Shared, ps: &super::ps::Ps) -> bool {
+    let Some(shown) = ps.ask.as_ref().filter(|a| ps.reads_screen() && a.whole && a.kind != "question") else { return false };
+    shared.asks().is_some_and(|now| now.allow_focused && now.ask.whole && now.ask.same(shown))
 }
 
 /// The bytes of one reply, in their order. The error is the answer line for the client.
@@ -230,6 +248,7 @@ pub(super) mod tests {
             since,
             stopped: 0,
             seq,
+            ask: None,
         }
     }
 
@@ -402,6 +421,82 @@ pub(super) mod tests {
                 false => assert_eq!(got, [b"x\r".to_vec()]),
             }
         }
+    }
+
+    /// A session showing the recorded screen `name`, its status as the output pump would have it.
+    fn opencode(name: &str) -> (Shared, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let (sh, rx) = shared();
+        show(&sh, name, |l| l);
+        let (cols, lines) = crate::pty::ask::tests::sample(name);
+        let ask = crate::pty::ask::opencode(&lines, cols).map(|s| s.ask);
+        sh.set_ps(Some(Ps { app: Some("opencode".into()), ask, ..blocked(4, 100) }));
+        tick();
+        (sh, rx)
+    }
+
+    fn show(sh: &Shared, name: &str, row: impl Fn(String) -> String) {
+        let (cols, lines) = crate::pty::ask::tests::sample(name);
+        let mut emu = Emu::new(cols, lines.len() as u16);
+        for (i, l) in lines.into_iter().enumerate() {
+            emu.feed(format!("\x1b[{};1H{}", i + 1, row(l)).as_bytes());
+        }
+        *sh.emu.lock().unwrap() = emu;
+    }
+
+    fn allow(seq: Option<u64>) -> Reply {
+        Reply { seq, keys: vec![ALLOW_ONCE.into()], ..Default::default() }
+    }
+
+    #[test]
+    fn allow_once_presses_enter_on_the_box_that_was_shown() {
+        for name in ["permission-120", "permission-40", "edit-120"] {
+            let (sh, mut rx) = opencode(name);
+            assert_eq!(apply(&sh, &allow(Some(4))), Ok(()), "{name}");
+            assert_eq!(rx.try_recv().unwrap(), b"\r", "{name}");
+            // Once.
+            assert_eq!(apply(&sh, &allow(Some(4))).unwrap_err()["error"], "typed", "{name}");
+        }
+    }
+
+    #[test]
+    fn allow_once_presses_nothing_on_any_other_screen() {
+        let refused = |sh: &Shared, rx: &mut mpsc::UnboundedReceiver<Vec<u8>>, why: &str| {
+            assert_eq!(apply(sh, &allow(Some(4))), Err(json!({ "error": "changed", "seq": 4, "state": "blocked" })), "{why}");
+            assert!(rx.try_recv().is_err(), "{why}");
+        };
+        let (sh, mut rx) = opencode("permission-120");
+        let always = crate::pty::ask::tests::sample("permission-always-120").1[37].clone();
+        show(&sh, "permission-120", |l| if l.contains("Always allow") { always.clone() } else { l });
+        refused(&sh, &mut rx, "the mouse went over another button");
+        show(&sh, "permission-120", |l| l.replace("touch", "rm -f"));
+        refused(&sh, &mut rx, "another command");
+        show(&sh, "answer-120", |l| l);
+        refused(&sh, &mut rx, "no box");
+        show(&sh, "permission-120", |l| l);
+        sh.emu.lock().unwrap().feed(b"\x1b[?2026h");
+        refused(&sh, &mut rx, "a redraw is under way");
+        let (sh, mut rx) = opencode("permission-long-120");
+        refused(&sh, &mut rx, "a command that may go on");
+        let (sh, mut rx) = opencode("question-120");
+        refused(&sh, &mut rx, "a question");
+        let (sh, mut rx) = opencode("permission-120");
+        sh.set_ps(Some(Ps { app: Some("opencode".into()), ..blocked(4, 100) }));
+        refused(&sh, &mut rx, "nothing was shown");
+    }
+
+    #[test]
+    fn allow_once_goes_alone_and_for_one_question() {
+        let (sh, mut rx) = opencode("permission-120");
+        for r in [
+            allow(None),
+            Reply { enter: true, ..allow(Some(4)) },
+            Reply { text: Some("x".into()), ..allow(Some(4)) },
+            Reply { keys: vec![ALLOW_ONCE.into(), "Enter".into()], ..allow(Some(4)) },
+        ] {
+            assert_eq!(apply(&sh, &r), Err(json!({ "error": "unknown key" })), "{r:?}");
+        }
+        assert_eq!(apply(&sh, &allow(Some(3))).unwrap_err()["error"], "changed");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

@@ -229,6 +229,19 @@ impl Shared {
         *ps = new;
     }
 
+    /// What OpenCode's box on the screen asks; none while a redraw is under way. `emu` is locked after `ps` and `shell`.
+    pub fn asks(&self) -> Option<ask::Seen> {
+        let s = {
+            let emu = self.emu.lock().unwrap_or_else(|e| e.into_inner());
+            if emu.sync_pending() {
+                return None;
+            }
+            emu.screen()
+        };
+        // Nothing the program draws may end the output pump.
+        std::panic::catch_unwind(|| ask::opencode(&s.lines, s.cols)).ok().flatten()
+    }
+
     /// Tells snapshot writers something changed.
     pub fn touch(&self) {
         self.dirty.send_modify(|v| *v += 1);

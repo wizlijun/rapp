@@ -553,6 +553,16 @@ pub struct Ps {
     /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
     #[serde(default)]
     pub seq: u64,
+    /// What a program that only reports that it asks (OpenCode) has on its screen; none until that was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<super::ask::Ask>,
+}
+
+impl Ps {
+    /// Whether what is asked is only on the screen.
+    pub fn reads_screen(&self) -> bool {
+        self.state == State::Blocked.as_str() && self.app.as_deref() == Some("opencode")
+    }
 }
 
 /// For `Status.ps`: a snapshot this build cannot read (a newer `run`) is no status, not a failed `Status`.
@@ -634,6 +644,7 @@ impl Tracker {
             since: now,
             stopped: self.stopped,
             seq: self.seq,
+            ask: None,
         });
         let mut changed = false;
         let next = match (next, self.ps.take()) {
@@ -664,12 +675,33 @@ impl Tracker {
                     self.seq += 1;
                     changed = true;
                 }
+                if same && !new_question {
+                    n.ask = old.ask;
+                }
                 n.seq = self.seq;
                 Some(n)
             }
         };
         self.ps = next;
         Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// What the program has on its screen while it waits; whether the snapshot changed.
+    ///
+    /// The first box after a report is the one it was about. Another box is another question, with a `seq` of its own:
+    /// OpenCode shows the next of several without a report. A box the window's new width wrapped or cut is the same.
+    pub fn saw(&mut self, ask: super::ask::Ask) -> bool {
+        let Some(ps) = self.ps.as_mut().filter(|p| p.reads_screen()) else { return false };
+        match &ps.ask {
+            Some(old) if ask.begins(old) || (old.same(&ask) && old.whole >= ask.whole) => return false,
+            Some(old) if !old.begins(&ask) => {
+                self.seq += 1;
+                ps.seq = self.seq;
+            }
+            _ => {}
+        }
+        ps.ask = Some(ask);
+        true
     }
 
     /// Whether the shell's hook spoke last (a run, or its own mark of a new line), not the program with a report.
@@ -714,6 +746,68 @@ mod tests {
     }
     fn rep(body: &str) -> Vec<u8> {
         format!("\x1b]7501;{body}\x07").into_bytes()
+    }
+
+    fn cmd(text: &str) -> crate::pty::ask::Ask {
+        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true }
+    }
+
+    const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
+
+    #[test]
+    fn what_the_screen_asks_joins_the_question_and_another_is_a_new_one() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        assert!(t.saw(cmd("git commit -m 'a b'")));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("git commit -m 'a b'"))));
+        // Wrapped for another width, or seen again: nothing new.
+        assert!(!t.saw(cmd("git commit -m\n'a b'")));
+        assert_eq!(t.ps().unwrap().seq, seq);
+        // The next box comes without a report.
+        assert!(t.saw(cmd("rm -rf x")));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq + 1, Some(cmd("rm -rf x"))));
+        // The same report again keeps it.
+        assert!(!t.feed(&rep(OC_ASKS), 11).changed);
+        assert_eq!(t.ps().unwrap().ask, Some(cmd("rm -rf x")));
+        t.feed(&rep("state=working:app=opencode"), 12);
+        assert_eq!(t.ps().unwrap().ask, None);
+        t.feed(&rep(OC_ASKS), 13);
+        assert_eq!(t.ps().unwrap().ask, None);
+    }
+
+    #[test]
+    fn a_question_seen_whole_later_becomes_whole() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        t.saw(crate::pty::ask::Ask { whole: false, ..cmd("ls") });
+        assert!(t.saw(cmd("ls")));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.as_ref().unwrap().whole), (seq, true));
+    }
+
+    #[test]
+    fn a_narrower_window_that_cuts_the_command_asks_nothing_new() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        let seq = t.ps().unwrap().seq;
+        t.saw(cmd("one two three four"));
+        assert!(!t.saw(crate::pty::ask::Ask { whole: false, ..cmd("one\ntwo\nthr") }));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("one two three four"))));
+        // A whole command that begins the same is another.
+        assert!(t.saw(cmd("one two")));
+        assert_eq!(t.ps().unwrap().seq, seq + 1);
+    }
+
+    #[test]
+    fn the_screen_says_nothing_about_other_programs_or_states() {
+        for r in ["state=blocked:kind=permission:app=claude-code", "state=working:app=opencode"] {
+            let mut t = Tracker::default();
+            t.feed(&rep(r), 10);
+            assert!(!t.saw(cmd("ls")), "{r}");
+            assert_eq!(t.ps().unwrap().ask, None, "{r}");
+        }
+        assert!(!Tracker::default().saw(cmd("ls")));
     }
 
     #[test]
