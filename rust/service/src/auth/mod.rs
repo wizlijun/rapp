@@ -82,7 +82,17 @@ fn failed(e: anyhow::Error) -> String {
 
 /// IPC `auth_give` `{"to","env","ca"?,"keys"?,"secs"}`. Everything is checked before anything is shared or written.
 pub async fn give(state: &Arc<State>, cmd: &Value) -> Value {
-    give_to(state, cmd).await.map_or_else(|e| err(&e), ok)
+    give_to(state, cmd).await.map_or_else(
+        |e| {
+            let mut v = err(&e);
+            if e.starts_with("unknown device: ") {
+                let names: Vec<String> = state.paired.list().iter().map(|(fp, name)| shown(name, fp)).collect();
+                v["known"] = json!(names);
+            }
+            v
+        },
+        ok,
+    )
 }
 
 async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
@@ -110,7 +120,7 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
     let mut pack = Pack { dir: String::new(), fp: None, name: own_name, given: now(), until: now() + secs, ports, fetched: None, expired: false };
     let mut numbers = Vec::new();
     match &who {
-        None => pack.dir = own_id,
+        None => pack.dir = old.map_or(own_id, |p| p.dir.clone()),
         Some((fp, name)) => {
             pack.dir = old.map_or_else(|| store::dir_for(&packs, &own_id, fp, state.paired.id_of(fp).as_deref()), |p| p.dir.clone());
             (pack.fp, pack.name) = (Some(*fp), shown(name, fp));
@@ -120,12 +130,17 @@ async fn give_to(state: &Arc<State>, cmd: &Value) -> Result<Value, String> {
             })?;
         }
     }
-    let had: &[u16] = old.filter(|p| !p.expired).map_or(&[], |p| &p.ports);
-    let only = |these: &[u16], not: &[u16]| these.iter().copied().filter(|p| !not.contains(p)).collect::<Vec<u16>>();
+    let mut closed: Vec<u16> = old.filter(|p| !p.expired).map_or(Vec::new(), |p| p.ports.clone());
     let put = store::put(&auth, &pack, &files);
+    match &put {
+        Ok(()) => closed.retain(|p| !pack.ports.contains(p)),
+        // Half of it is written: then the device has none, the old one neither.
+        Err(_) => {
+            closed.extend(&pack.ports);
+            let _ = store::remove(&store::path(&auth, &pack));
+        }
+    }
     if let Some(fp) = &pack.fp {
-        // What only the old pack needed is closed; if the new one could not be written, what only it needed.
-        let closed = if put.is_ok() { only(had, &pack.ports) } else { only(&pack.ports, had) };
         let_out(state, &closed, fp)?;
     }
     put.map_err(failed)?;
@@ -190,7 +205,7 @@ fn take_from(state: &State, to: &str) -> Result<Value, String> {
     let packs = store::list(&auth);
     let start = (to.len() >= 8 && to.bytes().all(|b| b.is_ascii_hexdigit())).then(|| to.to_ascii_lowercase());
     let named = |p: &&Pack| match &p.fp {
-        None => is_own(state, to),
+        None => p.dir == to || is_own(state, to),
         Some(fp) => {
             !to.is_empty()
                 && (p.name == to || p.dir == to || state.paired.name_of(fp).as_deref() == Some(to) || start.as_ref().is_some_and(|s| fp.to_string().starts_with(s)))

@@ -15,7 +15,8 @@ use std::time::Duration;
 
 #[derive(Debug, PartialEq)]
 pub enum What {
-    Give { to: String, dir: String, secs: u64 },
+    /// `moving`: the vault was on another device until now.
+    Give { to: String, dir: String, secs: u64, moving: bool },
     Take { to: String },
     Ls { log: bool },
     Run { from: Option<String>, cmd: Vec<String> },
@@ -27,8 +28,10 @@ const WEEK: u64 = 7 * 86_400;
 const DOC: &str = "auth";
 /// How long the service has for one command: it waits 10 s for the other device itself.
 const WAIT: Duration = Duration::from_secs(25);
-/// How long the center service has when the last vault is known anyway: it may be on the very computer that sleeps.
-const CENTER_WAIT: Duration = Duration::from_secs(3);
+/// How long `run` waits for the center service: it may be on the very computer that sleeps.
+const CENTER_WAIT: Duration = Duration::from_secs(8);
+/// The exit code of `run` when the command did not run: one that commands themselves hardly use.
+const NOT_RUN: i32 = 125;
 
 /// The command after `auth`, and whether `--json` was there.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
@@ -39,12 +42,13 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     if !["give", "take", "ls"].contains(&name.as_str()) {
         return Err(format!("不认识的命令：auth {name}"));
     }
-    let (mut json, mut log, mut secs, mut words) = (false, false, WEEK, Vec::new());
+    let (mut json, mut log, mut moving, mut secs, mut words) = (false, false, false, WEEK, Vec::new());
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
             "--log" if name == "ls" => log = true,
+            "--move" if name == "give" => moving = true,
             "--for" if name == "give" => secs = it.next().and_then(|v| seconds(v)).ok_or(FOR_ERROR)?,
             flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
             _ => words.push(a.clone()),
@@ -65,7 +69,7 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     let mut word = || w.next().unwrap_or_default();
     Ok((
         match name.as_str() {
-            "give" => What::Give { to: word(), dir: word(), secs },
+            "give" => What::Give { to: word(), dir: word(), secs, moving },
             "take" => What::Take { to: word() },
             _ => What::Ls { log },
         },
@@ -106,7 +110,7 @@ fn seconds(s: &str) -> Option<u64> {
 pub async fn run(what: What, json: bool) {
     let out = Out { json };
     match what {
-        What::Give { to, dir, secs } => give(out, &to, Path::new(&dir), secs).await,
+        What::Give { to, dir, secs, moving } => give(out, &to, Path::new(&dir), secs, moving).await,
         What::Take { to } => take(out, &to).await,
         What::Ls { log: false } => {
             let r = ask(out, json!({"cmd":"auth_ls"})).await;
@@ -116,7 +120,7 @@ pub async fn run(what: What, json: bool) {
             let r = ask(out, json!({"cmd":"auth_log"})).await;
             out.ok(json!({"log": r["log"]}), log_text(&r, &second).trim_end())
         }
-        What::Run { from, cmd } => run_with(out, from, cmd).await,
+        What::Run { from, cmd } => run_with(from, cmd).await,
     }
 }
 
@@ -124,7 +128,11 @@ pub async fn run(what: What, json: bool) {
 async fn ask(out: Out, cmd: Value) -> Value {
     let Ok(r) = ipc::call(cmd, WAIT).await else { out.fail("not_running", crate::NOT_RUNNING, None) };
     if r["ok"] != true {
-        let (code, line) = said(crate::error_of(&r));
+        let (code, mut line) = said(crate::error_of(&r));
+        let known: Vec<String> = r["known"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(plain)).collect();
+        if !known.is_empty() {
+            line.push_str(&format!("\n登录过的有：{}", known.join("、")));
+        }
         out.fail(code, &line, None);
     }
     r
@@ -141,9 +149,9 @@ async fn vault() -> Result<Option<String>, Why> {
     Ok(vault_in(&center::get_doc(&url, DOC).await?.1))
 }
 
-/// Writes down that `me` has the vault, unless it says so already or names another device.
-async fn record(url: &str, me: &str) -> Result<(), Why> {
-    edit(url, &|now| now.is_none(), &json!({"v": 1, "vault": me})).await
+/// Writes down that `me` has the vault, unless it says so already or names another device (`moving`: over that too).
+async fn record(url: &str, me: &str, moving: bool) -> Result<(), Why> {
+    edit(url, &|now| now.is_none() || (moving && now != Some(me)), &json!({"v": 1, "vault": me})).await
 }
 
 /// Takes the note away, if it is about `me`.
@@ -163,12 +171,14 @@ async fn edit(url: &str, when: &dyn Fn(Option<&str>) -> bool, next: &Value) -> R
 
 // ---- give, take ----
 
-async fn give(out: Out, to: &str, dir: &Path, secs: u64) {
+async fn give(out: Out, to: &str, dir: &Path, secs: u64, moving: bool) {
     let shown = |p: &Path| plain(&p.display().to_string());
     if !dir.is_dir() {
         out.fail("failed", &format!("没有这个目录：{}", shown(dir)), None);
     }
-    private_or_fail(out, dir, "没有给出去");
+    if let Some(line) = too_open(dir) {
+        out.fail("too_open", &line, None);
+    }
     let read = |name: &str| match std::fs::read(dir.join(name)) {
         Ok(b) => match String::from_utf8(b) {
             Ok(t) => Some(t),
@@ -183,14 +193,14 @@ async fn give(out: Out, to: &str, dir: &Path, secs: u64) {
     // Asked before anything is done: there is one vault.
     let known = vault().await;
     if let Ok(Some(other)) = &known {
-        if *other != me {
-            out.fail("other_vault", &format!("金库记在另一台设备上（{other}）。先在那台运行 rapp auth ls，逐台 rapp auth take，再到这台来给"), None);
+        if *other != me && !moving {
+            out.fail("other_vault", &format!("金库记在另一台设备上（{other}）。金库换到这台了，就加上 --move；那台还在的话，先在那台逐台 rapp auth take"), None);
         }
     }
     let r = ask(out, json!({"cmd":"auth_give","to":to,"env":env,"ca":read("ca.pem"),"keys":read("keys"),"secs":secs})).await;
     let noted = match known {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => note_vault(&me).await,
+        Ok(Some(v)) if v == me => Ok(()),
+        Ok(_) => note_vault(&me, moving).await,
         Err(why) => Err(why),
     };
     let mut text = match r["self"] == true {
@@ -200,8 +210,8 @@ async fn give(out: Out, to: &str, dir: &Path, secs: u64) {
     for p in r["ports"].as_array().into_iter().flatten() {
         match (r["self"] == true, p["local"].as_u64()) {
             (true, _) => {}
-            (_, Some(n)) => text.push_str(&format!("\n端口 {} 只分享给它，分享号 {n}", p["port"])),
-            (_, None) => text.push_str(&format!("\n端口 {} 只分享给它（没有空的分享号）", p["port"])),
+            (_, Some(n)) => text.push_str(&format!("\n端口 {} 分享给它了，分享号 {n}", p["port"])),
+            (_, None) => text.push_str(&format!("\n端口 {} 分享给它了（没有空的分享号）", p["port"])),
         }
     }
     let from = noted.is_err().then(|| format!("rapp auth run --from {me} -- <命令>"));
@@ -212,8 +222,8 @@ async fn give(out: Out, to: &str, dir: &Path, secs: u64) {
     out.ok(more, &text)
 }
 
-async fn note_vault(me: &str) -> Result<(), Why> {
-    record(&center::url().await?, me).await
+async fn note_vault(me: &str, moving: bool) -> Result<(), Why> {
+    record(&center::url().await?, me, moving).await
 }
 
 async fn take(out: Out, to: &str) {
@@ -235,42 +245,70 @@ async fn take(out: Out, to: &str) {
     out.ok(json!({"id": r["id"], "name": r["name"], "left": r["left"], "open": r["open"]}), &text)
 }
 
-/// Ends here when others may open `dir` or a file of the pack in it.
-fn private_or_fail(out: Out, dir: &Path, so: &str) {
-    if let Some((path, mode)) = auth_pack::too_open(dir) {
-        let path = path.display().to_string();
-        out.fail("too_open", &format!("别的用户也打得开这里，{so}：{}\n先运行：chmod {mode:o} '{}'", plain(&path), plain(&path)), None);
-    }
+/// What to say when others may open `dir` or a file of the pack in it.
+fn too_open(dir: &Path) -> Option<String> {
+    let (path, mode) = auth_pack::too_open(dir)?;
+    let path = plain(&path.display().to_string());
+    Some(format!("别的用户也打得开这里：{path}\n先运行：chmod {mode:o} '{path}'"))
 }
 
 // ---- run ----
 
-async fn run_with(out: Out, from: Option<String>, cmd: Vec<String>) {
-    const NOT_RUN: &str = "命令没有运行";
+async fn run_with(from: Option<String>, cmd: Vec<String>) {
     if cfg!(windows) {
-        out.fail("unsupported", "Windows 上暂不支持 rapp auth run", None);
+        not_run("Windows 上暂不支持 rapp auth run");
     }
     let auth = ipc::local_dir().join("auth");
     // Before asking: what comes is written with the right mode, and would hide that the file was open until now.
-    private_or_fail(out, &auth.join("in"), NOT_RUN);
-    let from = match from {
-        Some(f) => Some(f),
-        None if auth.join("from").exists() => tokio::time::timeout(CENTER_WAIT, vault()).await.ok().and_then(Result::ok).flatten(),
-        None => vault().await.ok().flatten(),
+    if let Some(line) = too_open(&auth.join("in")) {
+        not_run(&line);
+    }
+    let get = |more: Value| async move {
+        let mut cmd = json!({"cmd":"auth_get"});
+        cmd.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        ipc::call(cmd, WAIT).await.unwrap_or_else(|_| not_run(crate::NOT_RUNNING))
     };
-    let r = ask(out, json!({"cmd":"auth_get","from":from})).await;
+    // Asked at the same time: a word about it is only needed when the vault has no answer, and that takes as long.
+    let center = from.is_none().then(|| tokio::spawn(tokio::time::timeout(CENTER_WAIT, vault())));
+    let mut r = get(from.map_or(json!({}), |f| json!({"from": f}))).await;
+    if let (Some(center), false) = (center, r["ok"] == true) {
+        let first = crate::error_of(&r) == "no vault";
+        let named = match center.await {
+            Ok(Ok(named)) => named,
+            _ => Err(Why::Offline("中心服务没有回答".into())),
+        };
+        match named {
+            Ok(Some(id)) if first => r = get(json!({"center": id})).await,
+            Ok(None) if first => not_run(&format!("{}\n中心服务也没有记", said("no vault").1)),
+            Err(why) if first => not_run(&format!("{}\n{}", said("no vault").1, plain(&why.to_string()))),
+            Ok(Some(id)) if !std::fs::read_to_string(auth.join("from")).unwrap_or_default().starts_with(&id) => {
+                not_run(&format!("{}\n中心服务记的金库是另一台（{id}）。金库换过的话，这样运行一次：rapp auth run --from {id} -- <命令>", said(crate::error_of(&r)).1))
+            }
+            _ => {}
+        }
+    }
+    if r["ok"] != true {
+        not_run(&said(crate::error_of(&r)).1);
+    }
     let dir = PathBuf::from(r["dir"].as_str().unwrap_or(""));
-    private_or_fail(out, &dir, NOT_RUN);
+    if let Some(line) = too_open(&dir) {
+        not_run(&line);
+    }
     let addr = |port: u16| r["ports"].as_array()?.iter().find(|p| p["port"] == port)?["addr"].as_str().map(str::to_string);
     let vars = std::fs::read_to_string(dir.join("env")).ok().and_then(|t| auth_pack::parse(&t).ok()?.fill(dir.to_str()?, &addr).ok());
     // Taken back or given anew in this very moment.
-    let Some(vars) = vars else { out.fail("failed", "通行包刚刚变了，再运行一次", None) };
-    become_cmd(out, &cmd, vars)
+    let Some(vars) = vars else { not_run("通行包刚刚变了，再运行一次") };
+    become_cmd(&cmd, vars)
+}
+
+fn not_run(line: &str) -> ! {
+    eprintln!("{line}\n命令没有运行");
+    std::process::exit(NOT_RUN)
 }
 
 /// Puts the command in this process's place, so its exit code, its signals and its terminal are its own.
 #[cfg(unix)]
-fn become_cmd(_out: Out, cmd: &[String], vars: Vec<(String, String)>) -> ! {
+fn become_cmd(cmd: &[String], vars: Vec<(String, String)>) -> ! {
     use std::os::unix::process::CommandExt;
     let e = std::process::Command::new(&cmd[0]).args(&cmd[1..]).envs(vars).exec();
     let found = e.kind() != std::io::ErrorKind::NotFound;
@@ -280,8 +318,8 @@ fn become_cmd(_out: Out, cmd: &[String], vars: Vec<(String, String)>) -> ! {
 }
 
 #[cfg(not(unix))]
-fn become_cmd(out: Out, _cmd: &[String], _vars: Vec<(String, String)>) -> ! {
-    out.fail("unsupported", "这个系统上暂不支持 rapp auth run", None)
+fn become_cmd(_cmd: &[String], _vars: Vec<(String, String)>) -> ! {
+    not_run("这个系统上暂不支持 rapp auth run")
 }
 
 // ---- what is printed ----
@@ -358,9 +396,15 @@ fn said(error: &str) -> (&'static str, String) {
     match what {
         "no pass" => ("no_pass", "这台没有通行包：没给过、收回了，或者到期了。让金库那台运行 rapp auth give".into()),
         "no vault" => ("no_vault", "不知道金库在哪台。写明是哪台：rapp auth run --from <设备> -- <命令>".into()),
-        "offline" => ("offline", "金库那台连不上，可能睡了。命令没有运行".into()),
-        "old version" => ("unsupported", "金库那台的 rapp 太旧，先升级它。命令没有运行".into()),
+        "offline" => ("offline", "金库那台连不上，可能睡了".into()),
+        "old version" => ("unsupported", "金库那台的 rapp 太旧，先升级它".into()),
         "password required" => ("needs_login", format!("要先用密码登录金库那台：{LOGIN}")),
+        "unconfirmed" => (
+            "no_vault",
+            format!("中心服务说金库在 {arg}，可这台的设备列表里没有它。确定是它，就这样运行一次：rapp auth run --from {arg} -- <命令>"),
+        ),
+        "other device" | "host key mismatch" => ("no_vault", "回答的不是上次那台金库（那台重装过也会这样）。确定没错，就这样运行一次：rapp auth run --from <设备> -- <命令>".into()),
+        "no key" => failed("本机还没有填中继的 key，连不到别的设备".into()),
         "unknown name" => ("no_device", "不认识设备。rapp hosts 列出认识的；也可以写 9 位 ID".into()),
         "unknown device" => ("no_device", format!("不认识设备：{arg}。要写用密码登录过本机的设备的名字，或指纹的前 8 位\n还没登录过：{LOGIN}，再运行 give")),
         "ambiguous device" => failed(format!("有不止一台设备叫 {arg}，请写指纹的前 8 位")),
@@ -378,8 +422,8 @@ fn said(error: &str) -> (&'static str, String) {
         "bad ca" => failed("ca.pem 不对：要金库的证书，而且只要公开的那一半".into()),
         "too big" => failed("通行包太大，三个文件加起来最多 32 KiB".into()),
         "limit" => failed("最多分享 64 个端口".into()),
-        "no roots" => failed("找不到这台系统的根证书，命令没有运行。Linux 上装 ca-certificates".into()),
-        "no local port" => failed("本机没有空的端口接到金库，命令没有运行".into()),
+        "no roots" => failed("找不到这台系统的根证书。Linux 上装 ca-certificates".into()),
+        "no local port" => failed("本机没有空的端口接到金库".into()),
         "unknown cmd" => failed("先升级本机的 rApp 服务".into()),
         _ => failed(format!("没有成功：{}", plain(error))),
     }
@@ -395,7 +439,8 @@ mod tests {
 
     #[test]
     fn give_and_take() {
-        let give = |secs| Ok((What::Give { to: "yi".into(), dir: "d".into(), secs }, false));
+        let give = |secs| Ok((What::Give { to: "yi".into(), dir: "d".into(), secs, moving: false }, false));
+        assert_eq!(p("give yi d --move"), Ok((What::Give { to: "yi".into(), dir: "d".into(), secs: WEEK, moving: true }, false)));
         assert_eq!(p("give yi d"), give(7 * 86_400));
         assert_eq!(p("give yi d --for 8h"), give(8 * 3600));
         assert_eq!(p("give --for 90d yi d"), give(90 * 86_400));
@@ -440,14 +485,17 @@ mod tests {
     async fn the_document_is_written_and_cleared_by_its_vault_alone() {
         use crate::center::testsrv::*;
         let doc = |vault: &str| ok_json(&json!({"at":5,"data":{"v":1,"vault":vault}}).to_string());
-        let (url, seen) = serve(vec![doc("222222222"), ok_json(r#"{"at":0,"data":null}"#), ok_json(r#"{"at":0,"data":null}"#), no_content(), doc("111111111"), doc("111111111"), no_content()]).await;
+        let (url, seen) = serve(vec![doc("222222222"), ok_json(r#"{"at":0,"data":null}"#), ok_json(r#"{"at":0,"data":null}"#), no_content(), doc("111111111"), doc("111111111"), no_content(), doc("222222222"), doc("222222222"), doc("222222222"), no_content()]).await;
         // Another device's: neither call writes.
         clear(&url, "111111111").await.unwrap();
-        record(&url, "111111111").await.unwrap();
+        record(&url, "111111111", false).await.unwrap();
         clear(&url, "111111111").await.unwrap();
+        record(&url, "111111111", false).await.unwrap();
+        record(&url, "111111111", true).await.unwrap();
         let seen = seen.lock().unwrap();
         let puts: Vec<Value> = seen.iter().filter(|r| r.starts_with("PUT /prefs/v1/auth ")).map(|r| body_of(r)["data"].clone()).collect();
-        assert_eq!(puts, [json!({"v":1,"vault":"111111111"}), json!({"v":1})]);
+        let mine = json!({"v":1,"vault":"111111111"});
+        assert_eq!(puts, [mine.clone(), json!({"v":1}), mine], "over another device's only when moving");
     }
 
     fn at(secs: u64) -> String {
@@ -493,6 +541,9 @@ jia（本机）  T13       T100                    10255           还没来取
             ("offline", "offline", "金库那台连不上，可能睡了"),
             ("old version", "unsupported", "金库那台的 rapp 太旧"),
             ("password required", "needs_login", "要先用密码登录金库那台"),
+            ("unconfirmed: 123456789", "no_vault", "--from 123456789"),
+            ("other device", "no_vault", "--from"),
+            ("no key", "failed", "key"),
             ("unknown name", "no_device", "不认识设备"),
             ("unknown device: yi", "no_device", "rapp connect"),
             ("ambiguous device: yi", "failed", "指纹的前 8 位"),

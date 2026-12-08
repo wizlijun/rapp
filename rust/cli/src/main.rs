@@ -96,7 +96,8 @@ async fn main() {
                 term::bad_usage(json, &line);
             }
             // An agent asking for JSON gets its usage error as JSON too.
-            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth")) && argv.iter().any(|a| a == "--json") {
+            let own = argv.iter().take_while(|a| *a != "--").any(|a| a == "--json");
+            if matches!(argv.first().map(String::as_str), Some("update" | "load" | "emit" | "components" | "tokens" | "ctx" | "auth")) && own {
                 out::Out { json: true }.fail("usage", &line, None);
             }
             eprintln!("{line}\n{}", args::USAGE);

@@ -55,6 +55,8 @@ onecli vaults items add --vault mini --name plain --host mcp.plain.com    # 钥�
 
 ## 3. 发一张通行证，做成通行包
 
+下面的 `~/rapp` 是默认的数据目录，改过位置就换成你的。
+
 先出一次性令牌，5 分钟内换成通行证。`--no-profile` 不能省，不写它会改 shell 的启动文件。
 
 ```
@@ -69,14 +71,14 @@ ONECLI_HOME="$P" onecli connect - --no-profile --kind claude     # connect_token
 再改成 rapp 的写法：
 
 ```
-sed -nE "s/^export ([A-Za-z_]+)='(.*)'\$/\1=\2/p" "$P/agent.env" | grep -v '^ONECLI_' \
+sed -nE "s/^export ([A-Za-z0-9_]+)='(.*)'\$/\1=\2/p" "$P/agent.env" | grep -v '^ONECLI_' \
   | sed -e 's#127\.0\.0\.1:10255#{vault:10255}#' -e 's#=.*/gateway-ca\.pem$#={dir}/ca.pem#' -e 's#=.*/ca-bundle\.pem$#={dir}/roots-plus.pem#' \
   | sed -E '/^(NO_PROXY|no_proxy)=/s#$#,api.anthropic.com,http-intake.logs.us5.datadoghq.com#' > "$G/env"
 cat "$P/gateway-ca.pem" > "$G/ca.pem"
 echo mcp.plain.com > "$G/keys"
 ```
 
-- `NO_PROXY` 里是不走金库的域名。放 3 类：模型的域名（金库睡了 AI 还能说话）、只认 OAuth 的 MCP、AI 工具的遥测。上面写的是 Claude Code 的，别家的自己加。
+- `NO_PROXY` 里是不走金库的域名。放 3 类：模型的域名（金库中途睡了，正在跑的 AI 还能说话）、只认 OAuth 的 MCP、AI 工具的遥测。上面写的是 Claude Code 的，别家的自己加。
 - `keys` 写这一组有哪几家的钥匙，一行一个域名。那台的 `rapp ctx ls` 会在 MCP 那行写「金库有钥匙」。可以不写。
 
 ## 4. 给出去
@@ -87,7 +89,7 @@ echo mcp.plain.com > "$G/keys"
 rapp auth give mini ~/rapp/local/auth-src/mini --for 7d
 ```
 
-- 名字是那台的设备名，也可以写它指纹的前 8 位。
+- 名字要和那台的设备名一模一样，也可以写它指纹的前 8 位。不认 9 位 ID。写错了会列出登录过的设备。
 - 不写 `--for` 就是 7 天，最长 90 天。
 - 这台自己的 AI 也要用：`rapp auth give <本机名字> <目录>`。
 - 给完把 `auth-src` 里这两个目录删掉，下次要给再发一张新的。
@@ -98,7 +100,9 @@ rapp auth give mini ~/rapp/local/auth-src/mini --for 7d
 rapp auth run -- claude
 ```
 
-命令前面加上 `rapp auth run --` 就行。它每次先问一下金库那台，收回了或到期了就不运行。
+命令前面加上 `rapp auth run --` 就行。它每次先问一下金库那台：收回了、到期了、那台睡了，命令都不会运行，退出码是 125。
+
+第一次它按中心服务的记录找金库，那台要在本机的设备列表里。找不到就写明：`rapp auth run --from <设备> -- claude`。之后它只认这一台。
 
 MCP 的地址和占位值写在项目自己的配置里，比如 Claude Code 的 `.mcp.json`：
 
@@ -118,6 +122,12 @@ onecli agents disconnect <id> --yes       # 金库这一头：通行证作废
 **金库这一头才是真的撤掉。** 通行证自己不会过期。`rapp auth ls` 写着「已到期，记得在金库里撤」的，都要去撤。
 
 怀疑通行证漏了：先在金库里撤，再 `take`。
+
+## 换一台电脑当金库
+
+1. 旧的那台还在：逐台 `rapp auth take`，再在金库里撤掉通行证。
+2. 新的那台装好金库，`rapp auth give <设备> <目录>`。旧的那台已经不在了，就加上 `--move`。
+3. 每台用的主机运行一次 `rapp auth run --from <新的那台> -- <命令>`。它们不会自己换过去，这是有意的：免得别人改一条记录，就把它们引走。
 
 ## 看记录
 
