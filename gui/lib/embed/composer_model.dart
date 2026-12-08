@@ -196,8 +196,15 @@ class ComposerModel extends ChangeNotifier {
   final Map<int, int> _marks = {};
   bool _inlineDetachedDraft = false;
 
-  /// The blocks that came since the last copy of the text: [_draft] need not have their marks yet.
+  /// The blocks that came since the last copy of the text was asked for: [_draft] need not have their marks yet.
   final Set<int> _came = {};
+
+  /// [text], a copy of the editor's, into [draft]. [asked]: [_came] when it was asked for; what came after that is not in it.
+  void _copied(String text, Set<int> asked) {
+    final later = _came.difference(asked);
+    draft = text;
+    _came.addAll(later);
+  }
 
   /// The attachments of a text terminal in the text now, in its order: what the row above the box shows. One that just came
   /// is last until the next copy of the text ([_look]); one just deleted or brought back counts with that. Those of a failed
@@ -285,11 +292,12 @@ class ComposerModel extends ChangeNotifier {
     _marks.clear();
   }
 
-  /// Lets go of the held blocks whose mark [text] no longer has (no undo can bring them back now).
+  /// Lets go of the held blocks whose mark [text] no longer has (no undo can bring them back now); not of those that came
+  /// after it was read.
   void _dropMissing(String text) {
     // The text ↑ stepped away from (and records edited on the way) comes back with its marks.
     final units = {...text.codeUnits, for (final t in _kept.values) ...t.codeUnits};
-    final gone = [for (final b in blocks) if (!units.contains(_marks[b.n])) b];
+    final gone = [for (final b in blocks) if (!units.contains(_marks[b.n]) && !_came.contains(b.n)) b];
     for (final b in gone) {
       blocks.remove(b);
       _marks.remove(b.n);
@@ -358,12 +366,12 @@ class ComposerModel extends ChangeNotifier {
   /// [e]'s text into [draft], once [e] is attached, unless the draft was written since. True when it was.
   Future<bool> _readInto(ComposerEditor e) {
     final ready = _attached;
-    final epoch = _draftEpoch;
+    final epoch = _draftEpoch, asked = {..._came};
     Future<bool> copy() async {
       final text = await e.read();
       // Assigning draft bumps the epoch, so decide before the write whether this read is still ours.
       final mine = _draftEpoch == epoch;
-      if (mine) draft = text;
+      if (mine) _copied(text, asked);
       return mine;
     }
     return ready == null ? copy() : ready.then((_) => copy());
@@ -555,14 +563,20 @@ class ComposerModel extends ChangeNotifier {
 
   Future<void>? _inserting;
 
+  /// A paste, a pick or a drop has not come in yet.
+  bool get bringing => _inserting != null;
+
   /// Clipboard/file-picker results belong to the draft even across a window handoff.
   /// Preserve request order and let the handoff wait until they are reflected in the editor.
   Future<void> applyPending(Future<PasteResult> result) {
     final previous = _inserting;
-    final work = () async {
+    return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
       apply(await result);
-    }();
+    }());
+  }
+
+  Future<void> _bring(Future<void> work) {
     late final Future<void> pending;
     pending = work.whenComplete(() {
       if (identical(_inserting, pending)) _inserting = null;
@@ -579,8 +593,9 @@ class ComposerModel extends ChangeNotifier {
     final e = _editor;
     final epoch = _draftEpoch;
     if (e != null) {
+      final asked = {..._came};
       final text = await e.read();
-      if (identical(_editor, e) && _draftEpoch == epoch && !_disposed) draft = text;
+      if (identical(_editor, e) && _draftEpoch == epoch && !_disposed) _copied(text, asked);
     }
     return inline ? draft : draftText;
   }
@@ -609,6 +624,7 @@ class ComposerModel extends ChangeNotifier {
   /// dropped.
   void setDraft(String s) {
     _inlineDetachedDraft = false;
+    _came.clear();
     _dropMissing(s);
     draft = s;
     _editor?.setText(s);
@@ -657,10 +673,12 @@ class ComposerModel extends ChangeNotifier {
     _idleTimer = Timer(const Duration(seconds: 1), () async {
       final e = _editor;
       if (e == null || _disposed) return;
+      final epoch = _draftEpoch, asked = {..._came};
       final t = await e.read();
-      if (!identical(_editor, e) || _disposed) return;
+      // Written since (✕, a send): the editor tells of that change too, and the next copy has it.
+      if (!identical(_editor, e) || _disposed || _draftEpoch != epoch) return;
       final before = attachments;
-      draft = t;
+      _copied(t, asked);
       _rowAfter(before);
     });
     if (blocks.any((b) => b.path != null)) _look();
@@ -683,7 +701,7 @@ class ComposerModel extends ChangeNotifier {
     _lookTimer = Timer(const Duration(milliseconds: 200), () async {
       _lookAgain = false;
       final e = _editor;
-      final epoch = _draftEpoch;
+      final epoch = _draftEpoch, asked = {..._came};
       String? t;
       try {
         t = await e?.read();
@@ -692,7 +710,7 @@ class ComposerModel extends ChangeNotifier {
       _looking = false;
       final before = attachments;
       if (t != null && _draftEpoch == epoch && !listEquals(before, _attachmentsIn(t))) {
-        draft = t;
+        _copied(t, asked);
         _rowAfter(before);
       }
       if (_lookAgain) _look();
@@ -845,10 +863,12 @@ class ComposerModel extends ChangeNotifier {
     _idleTimer?.cancel();
     _setTaking(true);
     final ai = pendingAi, heard = pendingHeard; // before the take: an editor emptied by it clears them
+    final Set<int> asked;
     final String text;
     try {
       if (_steps > 0) await _stepping; // a ↑ still putting its record in: that is what is sent
       final e = _editor;
+      asked = {..._came};
       if (e != null) {
         text = await e.take();
       } else {
@@ -868,10 +888,11 @@ class ComposerModel extends ChangeNotifier {
     final parts = _parts(text);
     final live = _endRound();
     final liveMarks = live == null ? const <int>{} : live.codeUnits.toSet();
-    final liveBlocks = {for (final b in blocks) if (liveMarks.contains(_marks[b.n])) b.n};
+    final later = _came.difference(asked); // behind the take in the editor's line: for the next send
+    final liveBlocks = {...later, for (final b in blocks) if (liveMarks.contains(_marks[b.n])) b.n};
     if (parts.isEmpty) {
       _releaseBut(const {}, liveBlocks);
-      draft = '';
+      _copied('', asked);
       _restoreLive(live);
       final last = _lastSend;
       if (last != null && now.difference(last) < const Duration(seconds: 1)) return SubmitNothing();
@@ -892,7 +913,7 @@ class ComposerModel extends ChangeNotifier {
     } else if (heard != null) {
       onHeardSent?.call(heard, o.text);
     }
-    draft = '';
+    _copied('', asked);
     // The row holds them now; the ones deleted from the text leave the runner.
     final liveBack = live == null ? null : _withoutMarksOf(live, o.blocks);
     _releaseBut({for (final b in o.blocks) b.n}, liveBlocks);
@@ -975,6 +996,19 @@ class ComposerModel extends ChangeNotifier {
       final before = draft;
       keepNow(t);
       if (u != null && u.isNotEmpty) _undoTo = join(before, u);
+      return;
+    }
+    if (e is RewriteEditor) {
+      _showChips(e);
+      final r = e as RewriteEditor;
+      if (u != null && u.isNotEmpty) {
+        r
+          ..rewrite((s) => join(s, u))
+          ..rewrite((s) => s.substring(0, s.length - u.length) + t, undo: true);
+      } else {
+        r.rewrite((s) => join(s, t));
+      }
+      editorChanged();
       return;
     }
     final live = await e.read();
@@ -1129,6 +1163,10 @@ class ComposerModel extends ChangeNotifier {
       _kept.addAll(old._kept.map((i, t) => MapEntry(i, here(t))));
     }
     draft = behind(old.draft);
+    _came.addAll(old._came); // in the old editor's text, not in the copy yet
+    if (old._inserting case final coming?) {
+      unawaited(_bring(Future.wait([coming.catchError((Object _) {}), ?_inserting?.catchError((Object _) {})])));
+    }
     _takeLate(old, behind);
   }
 
@@ -1137,13 +1175,13 @@ class ComposerModel extends ChangeNotifier {
   void _takeLate(ComposerModel old, String Function(String text) behind) {
     final coming = old._editor?.read().timeout(const Duration(seconds: 1)) ?? old._detaching?.then((_) => old._draft);
     if (coming == null) return _dropMissing(draft);
-    final epoch = _draftEpoch;
+    final epoch = _draftEpoch, asked = {..._came};
     Future<void> take() async {
       try {
         final text = behind(await coming);
         if (_disposed || _draftEpoch != epoch) return;
         final before = attachments;
-        draft = text;
+        _copied(text, asked);
         _dropMissing(text);
         _rowAfter(before);
       } catch (_) {} // the draft stays the copy

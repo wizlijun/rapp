@@ -681,6 +681,108 @@ void main() {
       });
     });
 
+    test('the copy 1 s after the last change, asked for before ✕ or before one came: the row stays right', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        void asked() {
+          t.elapse(const Duration(seconds: 2));
+          m.editorChanged();
+          t.elapse(const Duration(milliseconds: 500));
+          gated.gate = Completer<void>();
+          t.elapse(const Duration(milliseconds: 600));
+        }
+
+        void answered() {
+          gated.gate!.complete();
+          gated.gate = null;
+          t.flushMicrotasks();
+        }
+
+        gated.value = 'x';
+        asked();
+        m.apply(const PasteResult(blocks: [a]));
+        answered();
+        expect(row(), ['a']);
+        expect(m.draft, 'x');
+        m.apply(const PasteResult(blocks: [b]));
+        asked();
+        m.removeBlock(1);
+        answered();
+        expect(row(), ['b']);
+        t.elapse(const Duration(seconds: 2));
+        expect(row(), ['b']);
+      });
+    });
+
+    test('one that comes while a look waits for its answer stays in the row', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [a]));
+        gated.gate = Completer<void>();
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 250));
+        m.apply(const PasteResult(blocks: [b]));
+        gated.gate!.complete();
+        t.flushMicrotasks();
+        expect(row(), ['a', 'b']);
+      });
+    });
+
+    test('one that comes to the next panel while the last one is still read is not dropped', () async {
+      final gated = _GatedReadEditor()..gate = Completer<void>();
+      await m.attach(gated);
+      gated.value = 'x';
+      final gone = m.detach(gated);
+      final next = FakeEditor();
+      final ready = m.attach(next);
+      m.apply(const PasteResult(blocks: [a]));
+      gated.gate!.complete();
+      await gone;
+      await ready;
+      expect(dropped, isEmpty);
+      expect(row(), ['a']);
+      expect(next.shown, 'x[[a]]');
+    });
+
+    test('one that comes while a send waits for its text stays for the next', () async {
+      final slow = _SlowTakeEditor();
+      await m.attach(slow);
+      slow.value = 'x';
+      final sent = m.submit();
+      await pumpEventQueue();
+      final gate = slow.gate!;
+      // The take is ahead of it in the editor's line.
+      m.applyPending(Future.value(const PasteResult(blocks: [a]))).ignore();
+      await pumpEventQueue();
+      final mark = slow.value.substring(1);
+      slow.value = 'x';
+      gate.complete();
+      expect((await sent as SubmitPieces).pieces, [
+        {'text': 'x'},
+      ]);
+      slow.value = mark;
+      expect(dropped, isEmpty);
+      expect(row(), ['a']);
+    });
+
+    test('adopted on a reconnect they are held at once, before the old text is read', () async {
+      final slow = _SlowReadEditor();
+      await m.attach(slow);
+      m.apply(const PasteResult(blocks: [a]));
+      final fresh = ComposerModel(onDrop: dropped.add);
+      addTearDown(fresh.dispose);
+      fresh.adoptFrom(m, keepBlocks: true);
+      expect(fresh.holdsAttachments, isTrue);
+      slow.gate.complete(slow.value);
+      await pumpEventQueue();
+      expect(fresh.attachments.map((x) => x.name), ['a']);
+      expect(dropped, isEmpty);
+    });
+
     test('removeBlock without an editor: dropped at once', () async {
       m.apply(const PasteResult(text: 'x', blocks: [a]));
       await m.detach(ed);

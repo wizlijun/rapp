@@ -16,7 +16,9 @@ import '../ui/controls.dart';
 import 'composer_editor.dart';
 import 'linux_candidates.dart';
 
-class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, LetterEditor {
+typedef _Change = TextEditingValue Function(TextEditingValue v);
+
+class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, LetterEditor, RewriteEditor {
   /// [rime] defaults to the built-in input method on iOS and Android and to none elsewhere. [takeComposing]
   /// (default: on Android) makes a send take a system input method's composition as typed instead of waiting
   /// for it to end.
@@ -50,12 +52,13 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   /// See the constructor: a send takes a system composition as typed (Android).
   final bool _takeComposing;
 
-  /// What one undo after [replaceAll] or [removeMark] gives back, while the text is still the one it put in ([_undoAfter]).
-  TextEditingValue? _undoBefore;
-  String? _undoAfter;
+  /// What each undo gives back after [replaceAll] and [removeMark], the last one first, while the text is still the one the
+  /// last one put in (`after`).
+  final _undo = <({TextEditingValue before, String after})>[];
 
-  /// setText / insert calls that arrived while the input method was composing.
-  final _pending = <void Function()>[];
+  /// What waits for the end of the input method's composition, in the order it was asked for: changes of the text (with
+  /// `change`), and the reads and takes between them.
+  final _pending = <({void Function() run, _Change? change})>[];
 
   /// The system input method's composing range, or Rime's composition (never part of the text).
   bool get _composing {
@@ -64,8 +67,8 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   }
 
   /// Holds [f] back until the composition is over. Rime's never ends on its own: it is committed as typed.
-  void _queue(void Function() f) {
-    _pending.add(f);
+  void _queue(void Function() f, [_Change? change]) {
+    _pending.add((run: f, change: change));
     if (_controller.rimePreedit.isNotEmpty) _flushRime();
   }
 
@@ -209,11 +212,11 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     if (!_composing && _pending.isNotEmpty) {
       final todo = List.of(_pending);
       _pending.clear();
-      for (final f in todo) {
-        f();
+      for (final p in todo) {
+        p.run();
       }
     }
-    if (_undoAfter != null && _controller.text != _undoAfter) _undoBefore = _undoAfter = null;
+    if (_undo.isNotEmpty && _controller.text != _undo.last.after) _undo.clear();
     if (_controller.text != _seen) {
       _seen = _controller.text;
       handlers?.onChanged();
@@ -457,42 +460,68 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     if (active) _focus.unfocus();
   }
 
-  void _setNow(String text) {
-    _undoBefore = _undoAfter = null;
-    _controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  /// [change] on the text, now; with [undo] as one step that an undo takes back.
+  void _write(_Change change, {bool undo = false}) {
+    final before = _controller.value, now = change(before);
+    if (identical(now, before)) return;
+    if (undo) {
+      _undo.add((before: before.copyWith(composing: TextRange.empty), after: now.text));
+    } else {
+      _undo.clear();
+    }
+    _controller.value = now;
   }
 
-  void _replaceAllNow(String text) {
-    final before = _controller.value;
-    _setNow(text);
-    _undoBefore = before.copyWith(composing: TextRange.empty);
-    _undoAfter = text;
+  /// [_write], after the commit while composing.
+  void _edit(_Change change, {bool undo = false}) {
+    if (_composing) {
+      _queue(() => _write(change, undo: undo), change);
+    } else {
+      _write(change, undo: undo);
+    }
   }
 
-  void _removeMarkNow(int mark) {
-    final before = _controller.value, s = before.selection;
-    final at = before.text.indexOf(String.fromCharCode(mark));
-    if (at < 0) return;
+  /// The text with the changes that wait for the end of the composition, as if that ended now as typed.
+  String get _coming {
+    final changes = [for (final p in _pending) ?p.change];
+    var v = _controller.value;
+    if (changes.isEmpty) return v.text;
+    final c = v.composing;
+    if (c.isValid && !c.isCollapsed) v = TextEditingValue(text: v.text, selection: TextSelection.collapsed(offset: c.end));
+    for (final change in changes) {
+      v = change(v);
+    }
+    return v.text;
+  }
+
+  static _Change _inserted(String text) => (v) {
+    final s = v.selection;
+    final start = s.isValid ? s.start : v.text.length;
+    final end = s.isValid ? s.end : v.text.length;
+    return TextEditingValue(
+      text: v.text.replaceRange(start, end, text),
+      selection: TextSelection.collapsed(offset: start + text.length),
+    );
+  };
+
+  static _Change _without(int mark) => (v) {
+    final s = v.selection, at = v.text.indexOf(String.fromCharCode(mark));
+    if (at < 0) return v;
     int moved(int offset) => offset > at ? offset - 1 : offset;
-    final text = before.text.replaceRange(at, at + 1, '');
-    _controller.value = TextEditingValue(
-      text: text,
+    return TextEditingValue(
+      text: v.text.replaceRange(at, at + 1, ''),
       selection: s.copyWith(baseOffset: moved(s.baseOffset), extentOffset: moved(s.extentOffset)),
     );
-    _undoBefore = before.copyWith(composing: TextRange.empty);
-    _undoAfter = text;
-  }
+  };
 
   /// The undo after [replaceAll] or [removeMark], if it is still due: false leaves the key to the field's own history.
   bool _undoAll() {
-    final b = _undoBefore;
-    if (b == null || _composing || _controller.text != _undoAfter) return false;
-    _undoBefore = _undoAfter = null;
-    _controller.value = b;
+    if (!_canUndoAll) return false;
+    _controller.value = _undo.removeLast().before;
     return true;
   }
 
-  bool get _canUndoAll => _undoBefore != null && !_composing && _controller.text == _undoAfter;
+  bool get _canUndoAll => _undo.isNotEmpty && !_composing && _controller.text == _undo.last.after;
 
   /// One ⌫ at the caret: a selection goes as a whole, else the grapheme before the caret; nothing at the start.
   void _backspaceNow() {
@@ -509,16 +538,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     );
   }
 
-  void _insertNow(String text) {
-    final v = _controller.value;
-    final s = v.selection;
-    final start = s.isValid ? s.start : v.text.length;
-    final end = s.isValid ? s.end : v.text.length;
-    _controller.value = TextEditingValue(
-      text: v.text.replaceRange(start, end, text),
-      selection: TextSelection.collapsed(offset: start + text.length),
-    );
-  }
+  void _insertNow(String text) => _write(_inserted(text));
 
   @override
   String get text => _controller.text;
@@ -537,40 +557,22 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   }
 
   @override
-  void setText(String text) {
-    if (_composing) {
-      _queue(() => _setNow(text));
-    } else {
-      _setNow(text);
-    }
-  }
+  void rewrite(String Function(String text) change, {bool undo = false}) => _edit((v) {
+    final text = change(v.text);
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }, undo: undo);
 
   @override
-  void replaceAll(String text) {
-    if (_composing) {
-      _queue(() => _replaceAllNow(text));
-    } else {
-      _replaceAllNow(text);
-    }
-  }
+  void setText(String text) => rewrite((_) => text);
 
   @override
-  void insert(String text) {
-    if (_composing) {
-      _queue(() => _insertNow(text));
-    } else {
-      _insertNow(text);
-    }
-  }
+  void replaceAll(String text) => rewrite((_) => text, undo: true);
 
   @override
-  void removeMark(int mark) {
-    if (_composing) {
-      _queue(() => _removeMarkNow(mark));
-    } else {
-      _removeMarkNow(mark);
-    }
-  }
+  void insert(String text) => _edit(_inserted(text));
+
+  @override
+  void removeMark(int mark) => _edit(_without(mark), undo: true);
 
   @override
   Future<String> read() {
@@ -580,7 +582,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     // Letters never handed to the engine (the field never had the caret) are text by then.
     if (_typed.isNotEmpty && (_handoff || _fieldKey.currentContext == null)) _typedAsText();
     final rime = _controller.rimePreedit.isNotEmpty && (_handoff || _fieldKey.currentContext == null);
-    if (!rime && (!_handoff || !_composing)) return SynchronousFuture(_controller.text);
+    if (!rime && (!_handoff || !_composing)) return SynchronousFuture(_coming);
     // Unfocus commits the local preedit. Read after that commit and any queued
     // insertions, before the native window becomes the draft's editor.
     final done = Completer<String>();
@@ -611,7 +613,10 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     if (_takeComposing && _controller.rimePreedit.isEmpty) {
       final v = _controller.value, c = v.composing;
       final typed = c.textInside(v.text).replaceAll('‸', '');
-      _controller.value = TextEditingValue(text: c.textBefore(v.text) + typed + c.textAfter(v.text));
+      _controller.value = TextEditingValue(
+        text: c.textBefore(v.text) + typed + c.textAfter(v.text),
+        selection: TextSelection.collapsed(offset: c.start + typed.length),
+      );
       return SynchronousFuture(_takeNow());
     }
     // Dart writes only after the commit: the take waits in line behind earlier edits.
@@ -636,13 +641,14 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    final text = _coming;
     _pending.clear();
     for (final c in _takers) {
-      c.complete(_controller.text);
+      c.complete(text);
     }
     _takers.clear();
     for (final c in _readers) {
-      c.complete(_controller.text);
+      c.complete(text);
     }
     _readers.clear();
     _controller.removeListener(_controllerChanged);

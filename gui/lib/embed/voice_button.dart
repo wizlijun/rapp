@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../mobile_channel.dart';
+import '../term/term_session_port.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
@@ -81,7 +82,8 @@ bool get _touch => touchPlatform(defaultTargetPlatform);
 
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
 /// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is. A terminal whose
-/// panel holds attachments keeps it there too, and the panel opens: they go together (session-resources spec §15).
+/// panel holds attachments, or is still getting one, keeps it there too, and the panel opens: they go together
+/// (session-resources spec §15).
 String? sendVoice({
   required MainState state,
   required RemoteSession session,
@@ -105,7 +107,7 @@ String? sendVoice({
 
   if (state.isDetaching(session.sid) || state.sendBlocked(session.sid)) return keep(voiceBlocked);
   if (c.busy) return keep(voiceBusy);
-  if (c.holdsAttachments) {
+  if (c.holdsAttachments || (port is TermSessionPort && c.bringing)) {
     c.open = true;
     return keep(voiceWithAttachments);
   }

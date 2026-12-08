@@ -1,4 +1,5 @@
 // The row of attachments over a text terminal's writing panel, the ＋ menu's rows for them, and what is said while some are held.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -466,6 +467,190 @@ void main() {
       expect(port.calls.where((c) => c.$1 == 'composer_send').length, 1);
     });
   });
+
+  group('while the input method is composing', () {
+    const others = {TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.linux, TargetPlatform.windows};
+
+    /// The field's text as the input method has it now: [text], its last [composing] characters not committed.
+    Future<void> type(WidgetTester tester, String text, [int composing = 0]) async {
+      tester.testTextInput.updateEditingValue(TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+          composing: composing == 0 ? TextRange.empty : TextRange(start: text.length - composing, end: text.length)));
+      await tester.pump();
+    }
+
+    Future<String> holding(WidgetTester tester) async {
+      m().apply(PasteResult(blocks: [doc(1, 'a.txt')]));
+      await tester.pump(const Duration(seconds: 2));
+      return field(tester).text;
+    }
+
+    testWidgets('one that comes stays in the row and holds what is said back; after the commit all of it is in the text',
+        (tester) async {
+      await open(tester);
+      await type(tester, '看ni', 2);
+      m().apply(PasteResult(blocks: [doc(1, 'a.txt')]));
+      await tester.pump(const Duration(seconds: 2));
+      await type(tester, '看nih', 3);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(off('a.txt'), findsOneWidget);
+      }
+      expect(m().draft.length, 5);
+      term.calls.clear();
+      expect(sendVoice(state: s, session: rs(), port: term, text: '话'), voiceWithAttachments);
+      await settle(tester);
+      expect(pasted(), isEmpty);
+      await type(tester, '看nihao', 5); // what is typed on after it stays too
+      await tester.pump(const Duration(seconds: 2));
+      expect(off('a.txt'), findsOneWidget);
+      await type(tester, '看你好');
+      await tester.pump(const Duration(seconds: 2));
+      final mark = field(tester).text[3];
+      expect(field(tester).text, '看你好$mark\n话');
+      expect(m().draftText, '看你好\n话');
+      expect(m().holdsAttachments, isTrue);
+    }, variant: const TargetPlatformVariant(others));
+
+    testWidgets('✕ right after a key: it does not come back, and what is said is sent', (tester) async {
+      await open(tester);
+      final mark = await holding(tester);
+      await type(tester, '$mark看ni', 2);
+      await tester.tap(off('a.txt'));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AttachStrip), findsNothing);
+      }
+      expect(m().draft, '看ni');
+      term.calls.clear();
+      expect(sendVoice(state: s, session: rs(), port: term, text: '话'), isNull);
+      await settle(tester);
+      expect(pasted(), ['话']);
+      await tester.pump(const Duration(seconds: 2));
+    }, variant: const TargetPlatformVariant(others));
+
+    testWidgets('✕, then typing on in the same composition: it does not come back', (tester) async {
+      await open(tester);
+      final mark = await holding(tester);
+      await type(tester, '$mark看ni', 2);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(off('a.txt'));
+      await tester.pump();
+      for (final pinyin in ['nih', 'niha', 'nihao']) {
+        await type(tester, '$mark看$pinyin', pinyin.length);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(AttachStrip), findsNothing);
+      }
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(AttachStrip), findsNothing);
+      await type(tester, '$mark看你好');
+      expect(field(tester).text, '看你好');
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(AttachStrip), findsNothing);
+    }, variant: const TargetPlatformVariant(others));
+
+    testWidgets('the panel goes away or the session is swapped: the one that came is kept, the one taken off is not',
+        (tester) async {
+      await open(tester);
+      await holding(tester);
+      await type(tester, '${field(tester).text}看ni', 2);
+      m().apply(PasteResult(blocks: [doc(2, 'b.txt')]));
+      m().removeBlock(1);
+      final next = ComposerModel()..adoptFrom(m(), keepBlocks: true);
+      addTearDown(next.dispose);
+      expect(next.attachments.map((b) => b.name), ['b.txt']);
+      await tester.pump();
+      expect(next.attachments.map((b) => b.name), ['b.txt']);
+      expect(next.draftText, '看ni');
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(m().attachments.map((b) => b.name), ['b.txt']);
+      expect(m().blocks.map((b) => b.name), ['b.txt']);
+      expect(m().draftText, '看ni');
+    }, variant: const TargetPlatformVariant(others));
+  });
+
+  group('said while one is still being copied in', () {
+    testWidgets('the words wait in the panel, also after a reconnect; nothing came of it: the next are sent', (tester) async {
+      await open(tester);
+      final picked = Completer<PasteResult>();
+      final copied = m().applyPending(picked.future);
+      expect(m().holdsAttachments, isFalse);
+      expect(sendVoice(state: s, session: rs(), port: term, text: '看这个'), voiceWithAttachments);
+      final next = ComposerModel()..adoptFrom(m(), keepBlocks: true);
+      addTearDown(next.dispose);
+      expect(next.bringing, isTrue);
+      picked.complete(PasteResult(blocks: [doc(1, 'a.txt')]));
+      await copied;
+      await tester.pump();
+      expect((m().bringing, next.bringing), (false, false));
+      expect(pasted(), isEmpty);
+      expect(off('a.txt'), findsOneWidget);
+      expect(field(tester).text, startsWith('看这个'));
+      await tester.pump(const Duration(seconds: 2));
+
+      await tester.tap(off('a.txt'));
+      final none = Completer<PasteResult>();
+      final ended = m().applyPending(none.future);
+      expect(m().bringing, isTrue);
+      none.complete(const PasteResult());
+      await ended;
+      expect(sendVoice(state: s, session: rs(), port: term, text: '二'), isNull);
+      await settle(tester);
+      expect(pasted(), ['二']);
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('an app session sends them', (tester) async {
+      final safari = RemoteSession(9, 'Safari');
+      addTearDown(safari.dispose);
+      final picked = Completer<PasteResult>();
+      final copied = safari.composer.applyPending(picked.future);
+      expect(sendVoice(state: s, session: safari, port: port, text: '话'), isNull);
+      picked.complete(const PasteResult());
+      await copied;
+    });
+  });
+
+  testWidgets('Backspace and the undo key: the row follows the text', (tester) async {
+    await open(tester);
+    m().insert('看');
+    m().apply(PasteResult(blocks: [doc(1, 'a.txt'), doc(2, 'b.txt')]));
+    await tester.pump(const Duration(seconds: 2));
+    final full = field(tester).text;
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(field(tester).text, full.substring(0, 2));
+    expect((off('a.txt').evaluate().length, off('b.txt').evaluate().length), (1, 0));
+    await tester.pump(const Duration(seconds: 2));
+    await undo(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(field(tester).text, full);
+    expect((off('a.txt').evaluate().length, off('b.txt').evaluate().length), (1, 1));
+    await tester.pump(const Duration(seconds: 2));
+  }, variant: const TargetPlatformVariant(desktops));
+
+  testWidgets('two ✕, two undos: the last one off is back first', (tester) async {
+    await open(tester);
+    m().apply(PasteResult(text: '看', blocks: [doc(1, 'a.txt'), doc(2, 'b.txt')]));
+    await tester.pump(const Duration(seconds: 2));
+    final full = field(tester).text;
+    for (final name in ['a.txt', 'b.txt']) {
+      await tester.tap(off(name));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(field(tester).text, '看');
+    await undo(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(m().attachments.map((b) => b.name), ['b.txt']);
+    await undo(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(m().attachments.map((b) => b.name), ['a.txt', 'b.txt']);
+    expect(field(tester).text, full);
+    await tester.pump(const Duration(seconds: 2));
+  }, variant: const TargetPlatformVariant(desktops));
 
   group('little room', () {
     for (final phone in [true, false]) {
