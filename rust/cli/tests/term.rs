@@ -432,6 +432,50 @@ async fn a_device_still_cut_off_at_the_timeout_is_offline() {
     }
 }
 
+/// The network is gone and nobody has noticed: the list stays open, or is still to come, and says nothing.
+#[tokio::test]
+async fn a_silent_cut_is_not_working() {
+    let cases = [("working", "-", true), ("working", "-", false), ("idle", "5", true)];
+    let runs = cases.map(|(state, after, listed)| {
+        tokio::spawn(async move {
+            let f = fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
+                (0, _) => vec![far(found(state, 5))],
+                (_, false) if listed => vec![list(json!([row(state, 5)])), Value::Null],
+                _ => vec![Value::Null],
+            })
+            .await;
+            let start = std::time::Instant::now();
+            let r = f.rapp(&["wait", "mac-b/w", "--after", after, "--timeout", "1"]).await;
+            assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (3, "", "Mac-B：连不上，什么都没做\n"), "{state} {listed}");
+            assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+            let asked = f.asked();
+            assert_eq!((asked.len(), &asked[2]), (3, &json!({"cmd": "term_find", "device": OTHER, "term": W})), "{asked:?}");
+        })
+    });
+    for run in runs {
+        run.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_slow_device_is_asked_once_more_after_the_timeout() {
+    for (state, seq) in [("working", 5), ("done", 6)] {
+        let f = fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
+            (0, _) => vec![far(found("working", 5))],
+            (_, false) => vec![list(json!([row("working", 5)])), Value::Null],
+            _ => {
+                // Longer than a terminal here would have.
+                std::thread::sleep(Duration::from_secs(1));
+                vec![far(found(state, seq))]
+            }
+        })
+        .await;
+        let r = f.rapp(&["wait", "mac-b/w", "--timeout", "1"]).await;
+        assert_eq!((r.code, r.stdout, r.stderr), (0, format!("{state}\n"), String::new()));
+        assert_eq!(f.asked().len(), 3, "{:?}", f.asked());
+    }
+}
+
 #[tokio::test]
 async fn an_id_that_is_no_more_is_gone() {
     let f = fake(|_, _| vec![json!({"ok": false, "error": "not found", "device": ID})]).await;

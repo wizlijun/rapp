@@ -25,6 +25,8 @@ const TIMEOUT: u64 = 100;
 const BEGIN: Duration = Duration::from_secs(3);
 /// Before the list is asked for again, and a terminal that is not on it.
 const AGAIN: Duration = Duration::from_millis(500);
+/// The least time another device has for a lookup once its terminal was found, past the timeout too: the way there can be slow.
+const FAR_LOOK: Duration = Duration::from_secs(5);
 
 /// The codes made here; the others are the service's and rapp-term's.
 const NO_SERVICE: &str = "not_running";
@@ -167,7 +169,8 @@ fn exit(code: &str) -> i32 {
 /// The code and the line for the answer `r` to the command `verb`, which is a refusal.
 fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
     let (code, line) = reason(verb, r, r["device_name"].is_string());
-    (code, named(r, &line))
+    // That one is about this device.
+    (code, if code == "no key" { line } else { named(r, &line) })
 }
 
 /// `line` about the device the answer `r` is from, with its name in front when that is another one.
@@ -389,17 +392,22 @@ struct Waiter {
     first: Option<Duration>,
     /// It was seen working.
     worked: bool,
+    /// It is on another device, whose list stays as it was while the network is gone and nobody has noticed.
+    far: bool,
 }
 
 impl Waiter {
     fn new(after: Option<u64>, timeout: Duration) -> Waiter {
-        Waiter { after, timeout, first: None, worked: false }
+        Waiter { after, timeout, first: None, worked: false, far: false }
     }
 
     /// `row` is the terminal on the list, `at` after the start; none when it is not there. The list can be 2 s behind. That
-    /// the terminal stopped after the number stays true all the same; that it is not working has to be so now.
+    /// the terminal stopped after the number stays true all the same; that it is not working has to be so now, and so has
+    /// that it still is, on another device.
     fn see(&mut self, row: Option<&Value>, at: Duration) -> Step {
         match row.map(|r| self.look(r, at)) {
+            // Only once the time is up.
+            Some(Step::Done(state, _)) if state == WORKING && self.far => Step::Check,
             Some(Step::Done(state, _)) if state == UNKNOWN || (self.after.is_none() && state != WORKING) => Step::Check,
             step => step.unwrap_or(Step::Check),
         }
@@ -491,10 +499,10 @@ fn from_there(found: &Value, mut r: Value) -> Value {
 async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) -> ! {
     let start = Instant::now();
     let left = || timeout.saturating_sub(start.elapsed());
-    let find = |device: &Value, term: &str| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(AGAIN));
+    let find = |device: &Value, term: &str, least: Duration| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(least));
     let device = json!(at.device);
     let found = loop {
-        let r = find(&device, &at.term).await;
+        let r = find(&device, &at.term, AGAIN).await;
         match r["error"].as_str() {
             None => break r,
             Some("busy") if !left().is_zero() => tokio::time::sleep(AGAIN.min(left())).await,
@@ -505,7 +513,9 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
     };
     // From here on the one with this id on the device with this id, whatever they are called.
     let term = found["term"].as_str().unwrap_or_default().to_string();
-    let (mut waiter, mut feed) = (Waiter::new(after, timeout), Feed { device: found["device"].clone(), conn: None, down: None });
+    let far = !found["device_name"].is_null();
+    let mut waiter = Waiter { far, ..Waiter::new(after, timeout) };
+    let mut feed = Feed { device: found["device"].clone(), conn: None, down: None };
     let mut step = waiter.look(&found, start.elapsed());
     // The terminal on the list; none when it is not there or the list is behind, so that no change there says nothing.
     let mut row = Some(found.clone());
@@ -514,13 +524,14 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
             Step::Wait(d) => d,
             Step::Done(state, seq) => {
                 let mut v = json!({"ok": true, "device": found["device"], "term": term, "state": state, "seq": seq});
-                if !found["device_name"].is_null() {
+                if far {
                     v["device_name"] = found["device_name"].clone();
                 }
                 done(json, &v, &format!("{state}\n"))
             }
             Step::Check => {
-                let r = from_there(&found, find(&found["device"], &term).await);
+                let least = if far { FAR_LOOK } else { AGAIN };
+                let r = from_there(&found, find(&found["device"], &term, least).await);
                 step = match r["error"].as_str() {
                     None => {
                         row = row.filter(|l| l["st"] == r["st"]);
@@ -812,13 +823,17 @@ mod tests {
         for (error, line) in [
             ("old device", "版本旧，不支持 rapp term，什么都没做；先在那台设备上更新 rApp"),
             ("offline", "连不上，什么都没做"),
-            ("no key", "本机还没有接入，连不上别的设备"),
         ] {
             for verb in VERBS {
                 assert_eq!(failure(verb, &far(error)), (error, format!("Mac-B：{line}")));
             }
             assert_eq!(exit(error), 3);
         }
+        // This device is the one without: no other's name in front.
+        for verb in VERBS {
+            assert_eq!(failure(verb, &far("no key")), ("no key", "本机还没有接入，连不上别的设备".into()));
+        }
+        assert_eq!(exit("no key"), 3);
         // The name is another's text, like any.
         let mut r = far("offline");
         r["device_name"] = json!("Mac\u{1b}[31m-B\n");
@@ -838,8 +853,9 @@ mod tests {
         for error in all {
             for verb in VERBS {
                 let line = failure(verb, &far(error)).1;
-                assert!(line.starts_with("Mac-B："), "{error}: {line}");
-                assert!(error == "no key" || !line.contains("本机"), "{error}: {line}");
+                // The one that is about this device.
+                let here = error == "no key";
+                assert_eq!((line.starts_with("Mac-B："), line.contains("本机")), (!here, here), "{error}: {line}");
                 assert!(!line.contains("这台 Mac"), "{error}: {line}");
                 // Where to look, and what to change, is there too.
                 assert_eq!(line.matches("rapp term ls").count(), line.matches("rapp term ls 987654321").count(), "{error}: {line}");
@@ -947,6 +963,23 @@ mod tests {
     fn timeout_says_working() {
         assert_eq!(Waiter::new(None, 9 * S).see(Some(&row("working", 2)), 9 * S), done("working", 2));
         assert_eq!(Waiter::new(Some(5), 9 * S).see(Some(&row("idle", 5)), 10 * S), done("working", 5));
+    }
+
+    #[test]
+    fn the_list_of_another_device_alone_does_not_say_working() {
+        let far = |after| Waiter { far: true, ..Waiter::new(after, 9 * S) };
+        let mut w = far(None);
+        assert_eq!(w.see(Some(&row("working", 2)), S), Step::Wait(8 * S));
+        assert_eq!(w.see(Some(&row("working", 2)), 9 * S), Step::Check);
+        // The lookup says, however late: still, or no longer.
+        assert_eq!(w.look(&row("working", 2), 13 * S), done("working", 2));
+        assert_eq!(w.look(&row("done", 3), 13 * S), done("done", 3));
+        // Not begun, as far as the list knows.
+        let mut w = far(Some(5));
+        assert_eq!(w.see(Some(&row("idle", 5)), 9 * S), Step::Check);
+        assert_eq!(w.look(&row("idle", 5), 13 * S), done("working", 5));
+        // That it stopped after the number stays true.
+        assert_eq!(far(Some(5)).see(Some(&row("done", 7)), S), done("done", 7));
     }
 
     #[test]
