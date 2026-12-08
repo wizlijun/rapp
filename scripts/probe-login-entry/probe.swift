@@ -1,0 +1,379 @@
+// One-off probe for 「登录窗口」 (docs/superpowers/specs/2026-12-08-rapp-login-window-design.md §7). Not part of the app.
+//   probe agent            run by launchd in every session; what it does depends on whose session it is
+//   probe ctl <json>       one command to the main account's agent, e.g. '{"cmd":"status"}'
+//   probe set-password     asks for the second account's password and hands it to that agent (memory only)
+import CoreGraphics
+import Foundation
+import ImageIO
+import OpenDirectory
+import ScreenCaptureKit
+import SystemConfiguration
+import UniformTypeIdentifiers
+
+let logRoot = "/Library/Logs/rapp-login-entry"
+
+/// Written by start.sh, root-owned. `--config` is for trying the main agent out without installing anything.
+struct Config: Codable {
+    var main_uid: UInt32
+    var target_uid: UInt32
+    var target_name: String
+    var until: Double
+    var socket: String
+}
+
+func argValue(_ flag: String) -> String? {
+    let a = CommandLine.arguments
+    guard let i = a.firstIndex(of: flag), i + 1 < a.count else { return nil }
+    return a[i + 1]
+}
+
+let testing = getuid() != 0 && argValue("--config") != nil
+let config: Config = {
+    let path = testing ? argValue("--config")! : "/Library/Application Support/rapp-login-entry/config.json"
+    guard let d = FileManager.default.contents(atPath: path), let c = try? JSONDecoder().decode(Config.self, from: d) else {
+        FileHandle.standardError.write("no config: run start.sh\n".data(using: .utf8)!)
+        exit(0)
+    }
+    return c
+}()
+
+// MARK: log
+
+let clock: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss.SSS"
+    return f
+}()
+
+final class Log {
+    private let path: String
+    private let q = DispatchQueue(label: "log")
+    init(_ path: String) { self.path = path }
+    func write(_ kind: String, _ fields: [String: Any] = [:]) {
+        var row = fields
+        row["k"] = kind
+        row["ts"] = clock.string(from: Date())
+        guard var line = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
+        line.append(0x0A)
+        q.sync {
+            let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o640)
+            guard fd >= 0 else { return }
+            _ = line.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+            close(fd)
+        }
+    }
+}
+
+// MARK: the screen
+
+func consoleUser() -> String {
+    var uid: uid_t = 0, gid: gid_t = 0
+    return SCDynamicStoreCopyConsoleUser(nil, &uid, &gid) as String? ?? ""
+}
+
+func onConsole() -> Bool {
+    (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionOnConsoleKey"] as? Bool ?? false
+}
+
+/// The only time anything is posted: the global entry reaches whoever is on the screen.
+func atLoginWindow() -> Bool { !onConsole() && consoleUser() == "loginwindow" }
+
+func handOver() -> Int {
+    typealias Fn = @convention(c) (UnsafeMutablePointer<Int32>?) -> Int32
+    guard let h = dlopen(nil, RTLD_NOW), let s = dlsym(h, "CGSCreateLoginSession") else { return -1 }
+    var sid: Int32 = 0
+    return Int(unsafeBitCast(s, to: Fn.self)(&sid))
+}
+
+// MARK: the login window's agent (root): pictures
+
+func brightness(_ img: CGImage) -> Int {
+    guard let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                              space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -1 }
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+    guard let p = ctx.data?.bindMemory(to: UInt8.self, capacity: 1024) else { return -1 }
+    var sum = 0
+    for i in stride(from: 0, to: 1024, by: 4) { sum += Int(p[i]) + Int(p[i + 1]) + Int(p[i + 2]) }
+    return sum / 768
+}
+
+func savePNG(_ img: CGImage, _ path: String) {
+    let tmp = path + ".new"
+    guard let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: tmp) as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { return }
+    CGImageDestinationAddImage(d, img, nil)
+    if CGImageDestinationFinalize(d) {
+        chmod(tmp, 0o640)
+        rename(tmp, path)
+    }
+}
+
+func shoot() {
+    let dir = logRoot + "/shots"
+    let log = Log("\(dir)/shots.jsonl")
+    log.write("start", ["pid": Int(getpid()), "screen": CGPreflightScreenCaptureAccess()])
+    Task {
+        var n = 0
+        while Date().timeIntervalSince1970 < config.until {
+            n += 1
+            let t0 = Date()
+            do {
+                let content = try await SCShareableContent.current
+                guard let display = content.displays.first else { throw CocoaError(.featureUnsupported) }
+                let cfg = SCStreamConfiguration()
+                cfg.width = 1280
+                cfg.height = 1280 * display.height / max(display.width, 1)
+                let img = try await SCScreenshotManager.captureImage(
+                    contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg)
+                savePNG(img, "\(dir)/latest.png")
+                if n % 4 == 1 && n < 800 { savePNG(img, "\(dir)/\(getpid())-\(n).png") }
+                log.write("shot", ["pid": Int(getpid()), "n": n, "lum": brightness(img), "w": display.width, "h": display.height,
+                                   "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+            } catch {
+                log.write("shot", ["pid": Int(getpid()), "n": n, "error": "\(error)"])
+            }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        exit(0)
+    }
+}
+
+// MARK: the second account's agent: does anything land here, and back to the login window
+
+/// Harmless, and on no keyboard here: sent on after Return to see whether it reaches the account that logs in.
+let markerKey: CGKeyCode = 80 // F19
+
+func detect() {
+    let log = Log("\(logRoot)/target/target.jsonl")
+    let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                eventsOfInterest: 1 << CGEventType.keyDown.rawValue, callback: { _, type, event, ref in
+        // Only the marker is looked at; no other key is recorded.
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == Int64(markerKey), let ref {
+            Unmanaged<Log>.fromOpaque(ref).takeUnretainedValue().write("LEAK", ["on_console": onConsole()])
+        }
+        return Unmanaged.passUnretained(event)
+    }, userInfo: Unmanaged.passRetained(log).toOpaque())
+    if let tap {
+        CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+    log.write("start", ["pid": Int(getpid()), "tap": tap != nil, "on_console": onConsole()])
+    var was: Bool?
+    var since = Date()
+    Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+        if Date().timeIntervalSince1970 >= config.until { exit(0) }
+        let on = onConsole()
+        if on != was {
+            was = on
+            since = Date()
+            log.write("console", ["on": on])
+        } else if on && Date().timeIntervalSince(since) > 25 {
+            since = Date()
+            log.write("hand_over", ["result": handOver()])
+        }
+    }
+}
+
+// MARK: the main account's agent: keys and clicks for the login window
+
+final class Driver {
+    private let log: Log
+    private let mainName = NSUserName()
+    private var password: String?
+
+    init(dir: String) { log = Log(dir + "/main.jsonl") }
+
+    private func post(_ e: CGEvent?) -> Bool {
+        guard let e, atLoginWindow() else { return false }
+        e.flags = []
+        e.post(tap: .cghidEventTap)
+        return true
+    }
+
+    private func key(_ code: CGKeyCode) -> Bool {
+        let down = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+        usleep(15_000)
+        _ = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false))
+        usleep(25_000)
+        return down
+    }
+
+    private func text(_ s: String) -> Bool {
+        for c in s {
+            let units = Array(String(c).utf16)
+            for down in [true, false] {
+                let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+                e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                if !post(e) { return false }
+                usleep(20_000)
+            }
+        }
+        return true
+    }
+
+    private func mouse(_ type: CGEventType, _ p: CGPoint) -> Bool {
+        post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
+    }
+
+    /// Password, Return, then the marker for as long as the screen still says login window (6 s at most).
+    private func login() -> [String: Any] {
+        guard let password else { return ["ok": false, "error": "no password"] }
+        guard text(password), key(36) else { return ["ok": false, "error": "the screen left the login window"] }
+        log.write("return")
+        var markers = 0
+        let end = Date().addingTimeInterval(6)
+        while Date() < end, post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: true)) {
+            _ = post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: false))
+            markers += 1
+            usleep(10_000)
+        }
+        return ["ok": true, "markers": markers, "console": consoleUser()]
+    }
+
+    private func verified(_ pw: String) -> Bool {
+        guard let node = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
+              let user = try? node.record(withRecordType: kODRecordTypeUsers, name: config.target_name, attributes: nil)
+        else { return false }
+        return (try? user.verifyPassword(pw)) != nil
+    }
+
+    private func run(_ m: [String: Any]) -> [String: Any] {
+        func point() -> CGPoint? {
+            guard let x = m["x"] as? Double, let y = m["y"] as? Double else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        func sent(_ ok: Bool) -> [String: Any] { ok ? ["ok": true] : ["ok": false, "error": "not at the login window"] }
+        switch m["cmd"] as? String {
+        case "status":
+            let b = CGDisplayBounds(CGMainDisplayID())
+            return ["ok": true, "console": consoleUser(), "on_console": onConsole(), "password": password != nil,
+                    "post": CGPreflightPostEventAccess(), "screen": CGPreflightScreenCaptureAccess(),
+                    "size": [Double(b.width), Double(b.height)], "left": Int(config.until - Date().timeIntervalSince1970)]
+        case "set_password":
+            guard let pw = m["text"] as? String, !pw.isEmpty, verified(pw) else { return ["ok": false, "error": "wrong password"] }
+            password = pw
+            return ["ok": true]
+        case "hand_over":
+            guard !testing, onConsole(), consoleUser() == mainName, password != nil, CGPreflightPostEventAccess() else {
+                return ["ok": false, "error": "not ready"]
+            }
+            return ["ok": true, "result": handOver()]
+        case "move":
+            guard let p = point() else { return ["ok": false, "error": "x, y"] }
+            return sent(mouse(.mouseMoved, p))
+        case "click":
+            guard let p = point() else { return ["ok": false, "error": "x, y"] }
+            guard mouse(.mouseMoved, p) else { return sent(false) }
+            usleep(150_000)
+            guard mouse(.leftMouseDown, p) else { return sent(false) }
+            usleep(60_000)
+            return sent(mouse(.leftMouseUp, p))
+        case "key":
+            guard let code = m["code"] as? Int, (0..<128).contains(code) else { return ["ok": false, "error": "code"] }
+            for _ in 0..<min(m["times"] as? Int ?? 1, 64) where !key(CGKeyCode(code)) { return sent(false) }
+            return sent(true)
+        case "test_text":
+            return sent(text("bbbb"))
+        case "login":
+            return login()
+        default:
+            return ["ok": false, "error": "unknown cmd"]
+        }
+    }
+
+    func answer(_ line: Data) -> Data {
+        guard let m = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return Data("{\"ok\":false}\n".utf8) }
+        let r = run(m)
+        var shown = m
+        shown["text"] = nil // the password
+        log.write("cmd", ["in": shown, "out": r])
+        return ((try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys])) ?? Data()) + Data("\n".utf8)
+    }
+}
+
+func unixAddress(_ path: String) -> sockaddr_un {
+    var a = sockaddr_un()
+    a.sun_family = sa_family_t(AF_UNIX)
+    withUnsafeMutableBytes(of: &a.sun_path) { $0.copyBytes(from: Array(path.utf8.prefix(103))) }
+    return a
+}
+
+func withAddress(_ path: String, _ f: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
+    var a = unixAddress(path)
+    return withUnsafePointer(to: &a) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { f($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+}
+
+func readLine(_ fd: Int32) -> Data {
+    var out = Data()
+    var c: UInt8 = 0
+    while out.count < 4096, read(fd, &c, 1) == 1, c != 0x0A { out.append(c) }
+    return out
+}
+
+func drive() {
+    let dir = (config.socket as NSString).deletingLastPathComponent
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    unlink(config.socket)
+    let s = socket(AF_UNIX, SOCK_STREAM, 0)
+    umask(0o077)
+    guard withAddress(config.socket, { bind(s, $0, $1) }) == 0, listen(s, 4) == 0 else { exit(1) }
+    if !testing {
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+        if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+    }
+    let driver = Driver(dir: dir)
+    Thread.detachNewThread {
+        while true {
+            let c = accept(s, nil, nil)
+            guard c >= 0 else { continue }
+            let reply = driver.answer(readLine(c))
+            _ = reply.withUnsafeBytes { write(c, $0.baseAddress, $0.count) }
+            close(c)
+        }
+    }
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+        if Date().timeIntervalSince1970 >= config.until {
+            unlink(config.socket)
+            exit(0)
+        }
+    }
+}
+
+// MARK: main
+
+func send(_ m: Data) -> String {
+    let s = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard withAddress(config.socket, { connect(s, $0, $1) }) == 0 else { return "{\"ok\":false,\"error\":\"agent not running\"}" }
+    let line = m + Data("\n".utf8)
+    _ = line.withUnsafeBytes { write(s, $0.baseAddress, $0.count) }
+    return String(decoding: readLine(s), as: UTF8.self)
+}
+
+signal(SIGPIPE, SIG_IGN)
+switch CommandLine.arguments.dropFirst().first {
+case "agent":
+    if Date().timeIntervalSince1970 >= config.until { exit(0) }
+    switch getuid() {
+    case 0: shoot()
+    case config.main_uid: drive()
+    case config.target_uid: detect()
+    default: exit(0)
+    }
+    RunLoop.main.run()
+case "ctl":
+    print(send(Data((CommandLine.arguments.dropFirst(2).first ?? "").utf8)))
+case "set-password":
+    var buf = [CChar](repeating: 0, count: 512)
+    guard readpassphrase("\(config.target_name) 的 macOS 登录密码（不显示）: ", &buf, buf.count, RPP_REQUIRE_TTY) != nil,
+          let m = try? JSONSerialization.data(withJSONObject: ["cmd": "set_password", "text": String(cString: buf)])
+    else { exit(1) }
+    let r = send(m)
+    print(r.contains("\"ok\":true") ? "密码对，只留在内存里。" : "没有成功：\(r)")
+    exit(r.contains("\"ok\":true") ? 0 : 1)
+default:
+    FileHandle.standardError.write("usage: probe agent | ctl <json> | set-password\n".data(using: .utf8)!)
+    exit(2)
+}
