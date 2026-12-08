@@ -82,6 +82,11 @@ void main() {
       await expectLater(hub.addHost('123456789', 'x'), throwsA(isA<HubException>()));
     });
 
+    test('its terminals hand over no files', () async {
+      final id = (await hub.terms(mac)).terms.first.id;
+      expect(await HubFiles(hub).list(mac, id), isNull);
+    });
+
     test('终端 opens a new one, which can be ended', () async {
       await hub.refreshHosts();
       final id = await hub.openTerm(linux, app: 'Terminal');

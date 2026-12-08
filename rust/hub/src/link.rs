@@ -14,6 +14,7 @@ use crate::pause::is_background;
 use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
+use rapp_conn::dial::RES_LIST_LINE;
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
@@ -142,10 +143,11 @@ fn reply_wait(op: &Op) -> Duration {
     }
 }
 
-/// The longest reply line read for `op`: the load history is longer than an ordinary reply.
+/// The longest reply line read for `op`: the load history and a session's list are longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::WatchLoad | Op::Load { history: true, .. } => HISTORY_LINE,
+        Op::ResList { .. } => RES_LIST_LINE,
         _ => MAX_LINE,
     }
 }
@@ -161,6 +163,34 @@ fn repeatable(op: &Op) -> bool {
     !matches!(op, Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::EndTerm { .. } | Op::ReplyTerm { .. })
 }
 
+/// Whether the app sends `op` by itself while the user works in a session on the same link: no failure of it may end a
+/// link that is still up.
+fn aside(op: &Op) -> bool {
+    matches!(op, Op::ResList { .. } | Op::ResGet { .. })
+}
+
+/// The host has the request, and its reply did not come in time.
+#[derive(Debug)]
+struct NoReply;
+
+impl std::fmt::Display for NoReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no reply")
+    }
+}
+
+impl std::error::Error for NoReply {}
+
+/// Whether `op`, which failed with `e`, leaves `link` as it is and is not sent again: one `aside` on a connection still up,
+/// or through the relay, where each request has a stream of its own, when only the reply is late.
+fn spares(op: &Op, link: &Link, e: &anyhow::Error) -> bool {
+    aside(op)
+        && match link {
+            Link::Quic { .. } => !link.closed(),
+            Link::Relay => e.is::<NoReply>(),
+        }
+}
+
 /// One request/reply on a new stream; the stream stays open for `open`.
 async fn exchange(conn: &Connection, lines: &[&Op]) -> Result<(Pipe, Value)> {
     let mut s: Pipe = Box::new(bi(conn.open_bi().await?));
@@ -168,7 +198,7 @@ async fn exchange(conn: &Connection, lines: &[&Op]) -> Result<(Pipe, Value)> {
         write_json(&mut s, l).await?;
     }
     let wait = lines.last().map_or(REPLY_WAIT, |op| reply_wait(op));
-    let reply = tokio::time::timeout(wait, read_json_max(&mut s, lines.last().map_or(MAX_LINE, |op| reply_limit(op)))).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = tokio::time::timeout(wait, read_json_max(&mut s, lines.last().map_or(MAX_LINE, |op| reply_limit(op)))).await.map_err(|_| NoReply)??;
     Ok((s, reply))
 }
 
@@ -849,7 +879,7 @@ impl Hub {
             let r = read_json_max(&mut pipe, reply_limit(op)).await?;
             anyhow::Ok((r, accepted))
         };
-        let welcomed = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply")).and_then(|r| r);
+        let welcomed = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| NoReply.into()).and_then(|r| r);
         if let Err(e) = &welcomed {
             self.heard(&host.id, since, Some(e));
         }
@@ -1131,6 +1161,19 @@ impl Hub {
         }
     }
 
+    /// `forget` after `op` failed on `link`. By then another link may be cached, with sessions on it: one `aside` leaves
+    /// that alone.
+    fn forget_after(&self, id: &str, link: &Link, op: &Op) {
+        if !aside(op) {
+            return self.forget(id);
+        }
+        let mut links = self.links.lock().unwrap();
+        if links.get(id).is_some_and(|l| l.same(link)) {
+            links.remove(id);
+            self.schedule.lock().unwrap().forget(id);
+        }
+    }
+
     /// Whether `host` is there, for presence. A host reached through the relay is looked up with the
     /// relay's `connect` (ok means online); no stream is opened through the relay. A host whose A
     /// asked for its password is not asked again: the answer stands until a hello gets in
@@ -1185,11 +1228,12 @@ impl Hub {
         // repeatable may go out on a new one.
         if let Some(link) = cached.filter(|l| !l.closed()) {
             match self.send_on(host, &link, op).await {
-                // A reply too long is that one reply's fault; the link is fine, so keep it and do not retry.
-                Err(e) if link_kept(&e) => return Err(e),
+                // A reply too long is that one reply's fault; the link is fine, so keep it and do not retry. The same for
+                // what the app asks by itself.
+                Err(e) if link_kept(&e) || spares(op, &link, &e) => return Err(e),
                 // The relay was just dialed and did not answer: a forced host has no other way to go.
                 Err(e) if host.forced_relay() && is_relay_unreachable(&e) => {
-                    self.forget(&host.id);
+                    self.forget_after(&host.id, &link, op);
                     return Err(e);
                 }
                 // It may have reached the host: it is not sent again, and a connection still up keeps its sessions.
@@ -1201,7 +1245,7 @@ impl Hub {
                 Err(e) => self.log.msg(Lvl::Warn, format_args!("{} via {}: {e:#}; reconnecting", host.id, link.path())),
                 Ok(x) => return finish(x, link.path()),
             }
-            self.forget(&host.id);
+            self.forget_after(&host.id, &link, op);
         }
         let link = self.establish(host).await?;
         // A host removed while this was in flight does not come back through the cache.
@@ -1213,7 +1257,7 @@ impl Hub {
         match self.send_on(host, &link, op).await {
             Ok(x) => finish(x, link.path()),
             Err(e) => {
-                if !link_kept(&e) {
+                if !link_kept(&e) && !spares(op, &link, &e) {
                     self.forget_if_dead(&host.id, &link, op);
                 }
                 Err(e)
@@ -1225,7 +1269,7 @@ impl Hub {
     /// slow answer is no sign of a dead link, and dropping it would end every session on it).
     fn forget_if_dead(&self, id: &str, link: &Link, op: &Op) {
         if must_forget(repeatable(op), link.closed()) {
-            self.forget(id);
+            self.forget_after(id, link, op);
         }
     }
 }
@@ -1284,7 +1328,7 @@ mod tests {
     use super::{reply_wait, unreached};
     use super::{OPEN_TERM_WAIT, REPLY_WAIT};
     use rapp_net::msg::Op;
-    use super::{link_kept, reply_limit};
+    use super::{link_kept, reply_limit, spares, Link};
     use rapp_net::line::{LineTooLong, HISTORY_LINE, MAX_LINE};
 
     /// One tap on 新建 opened two windows: the hub sent `open_term` again on a new link after a slow answer.
@@ -1302,6 +1346,18 @@ mod tests {
         assert!(repeatable(&Op::ForgetTerms { keys: vec!["k".into()] }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
+    }
+
+    /// Each relayed request has a stream of its own: only a late reply is no reason to look for another way.
+    #[test]
+    fn a_late_list_is_not_asked_for_again_through_the_relay() {
+        let (late, lost) = (super::NoReply.into(), anyhow::anyhow!("offline"));
+        assert_eq!(anyhow::Error::to_string(&late), "no reply");
+        let get = Op::ResGet { term: "t".into(), path: "/a".into(), offset: 0, ui: true };
+        for op in [Op::ResList { term: "t".into() }, get] {
+            assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
+        }
+        assert!(!spares(&Op::ListApps, &Link::Relay, &late));
     }
 
     /// A slow `open_term` keeps the link and the sessions on it; a closed link is dropped either way.

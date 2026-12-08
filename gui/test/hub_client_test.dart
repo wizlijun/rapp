@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/log_view.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/lifecycle.dart' show disconnectWord;
 
 import 'fakes.dart';
@@ -51,6 +52,82 @@ void main() {
       final f = hub.setName(' ');
       t.emit({'event': 'error', 'error': 'bad name', 'req': t.sent.last['req']});
       await expectLater(f, throwsA(isA<HubException>().having((e) => e.message, 'message', 'bad name')));
+    });
+
+    group('files of a session', () {
+      late HubFiles files;
+      setUp(() => files = HubFiles(hub));
+      void answer(Map<String, dynamic> m) => t.emit({...m, 'req': t.sent.last['req']});
+
+      test('lists them; an item without seen is one that is not on the screen', () async {
+        final f = files.list('111', 'term:pty:a');
+        expect(t.sent.last, {'cmd': 'res_ls', 'id': '111', 'term': 'term:pty:a', 'req': anything});
+        answer({
+          'event': 'res_ls',
+          'id': '111',
+          'term': 'term:pty:a',
+          'items': [
+            {'addr': 'rapp://1', 'path': '/w/a.md', 'how': 'screen', 'size': 5, 'exists': true, 'seen': ['a.md', './a.md']},
+            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'size': null, 'exists': false},
+            {'path': '/w/no-address.md'},
+            7,
+          ],
+          'looked': true,
+        });
+        final l = (await f)!;
+        expect(l.looked, isTrue);
+        expect(l.items, const [
+          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md']),
+          TermFile(addr: 'rapp://2', path: '/w/b.md'),
+        ]);
+      });
+
+      test('the screen was not looked at; a device that does not say is an older one', () async {
+        var f = files.list('111', 't');
+        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': [], 'looked': false});
+        expect((await f)!.looked, isFalse);
+        f = files.list('111', 't');
+        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': []});
+        expect(await f, isNull);
+      });
+
+      test('an older device has no list, an error is thrown', () async {
+        var f = files.list('111', 't');
+        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'unsupported': true});
+        expect(await f, isNull);
+        f = files.list('111', 't');
+        answer({'event': 'error', 'error': 'offline'});
+        await expectLater(f, throwsA(isA<HubException>()));
+        expect(hub.lastError, isNull);
+      });
+
+      test('gets one, and says why not', () async {
+        var g = files.get('111', 'rapp://1');
+        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'req': anything});
+        answer({'event': 'res_get', 'id': '111', 'path': '/c/a.md', 'stale': true, 'why': 'offline', 'at': 7});
+        final got = await g.done;
+        expect((got.path, got.stale, got.why, got.at), ('/c/a.md', true, 'offline', 7));
+        g = files.get('111', 'rapp://1');
+        answer({'event': 'error', 'error': 'gone'});
+        await expectLater(g.done, throwsA(isA<FileError>().having((e) => e.why, 'why', 'gone')));
+      });
+
+      test('a big one is told with its size', () async {
+        final g = files.get('111', 'rapp://1', askOver: 5);
+        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'ask_over': 5, 'req': anything});
+        answer({'event': 'res_get', 'id': '111', 'big': true, 'size': 6});
+        await expectLater(g.done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+      });
+
+      test('stop names the address', () async {
+        final g = files.get('111', 'rapp://1');
+        final req = t.sent.last['req'];
+        g.stop();
+        expect(t.sent.last, {'cmd': 'res_stop', 'addr': 'rapp://1'});
+        t.emit({'event': 'res_stop'});
+        t.emit({'event': 'error', 'error': 'broken off', 'req': req});
+        await expectLater(g.done, throwsA(isA<FileError>()));
+      });
     });
 
     test('restart moves to a new transport and drops the old one', () async {

@@ -349,23 +349,34 @@ impl Worker {
 
     /// The screen of the terminal `term` as text, with `lines` rows of history before it.
     pub(super) async fn read(&self, term: &str, lines: u32) -> Value {
-        let st = match self.resolve(term).await {
-            Ok(st) => st,
+        self.page(term, lines).await.map(|(_, v)| v).unwrap_or_else(|e| e)
+    }
+
+    /// What is written like a path on the screen of `term` (see [`crate::paths::written`]), and the foreground
+    /// program's directory. Errors are those of [`Self::read`].
+    pub(super) async fn paths(&self, term: &str) -> Value {
+        let (st, v) = match self.page(term, 0).await {
+            Ok(r) => r,
             Err(e) => return e,
         };
-        let (path, token) = match self.reach(&st) {
-            Ok(r) => r,
-            Err(e) => return refused(e, &st),
-        };
+        let cols = v["cols"].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
+        let paths = crate::paths::written(v["text"].as_str().unwrap_or(""), cols, cfg!(windows));
+        json!({ "ok": true, "term": pty_id(&st), "cwd": st.cwd, "paths": paths })
+    }
+
+    /// The screen of `term` as the holder answers it, with the terminal's status; the error is the answer.
+    async fn page(&self, term: &str, lines: u32) -> Result<(Status, Value), Value> {
+        let st = self.resolve(term).await?;
+        let (path, token) = self.reach(&st).map_err(|e| refused(e, &st))?;
         match local::read(&path, &token, lines).await {
             Ok(mut v) => {
                 v["term"] = json!(pty_id(&st));
-                v
+                Ok((st, v))
             }
-            Err(Probe::Busy | Probe::Unsent) => refused(code::BUSY, &st),
-            Err(Probe::Gone) => refused(code::GONE, &st),
-            Err(Probe::Refused(e)) if e == "unsupported" => refused(code::OLD_WINDOW, &st),
-            Err(Probe::Refused(e)) => refused(&e, &st),
+            Err(Probe::Busy | Probe::Unsent) => Err(refused(code::BUSY, &st)),
+            Err(Probe::Gone) => Err(refused(code::GONE, &st)),
+            Err(Probe::Refused(e)) if e == "unsupported" => Err(refused(code::OLD_WINDOW, &st)),
+            Err(Probe::Refused(e)) => Err(refused(&e, &st)),
         }
     }
 

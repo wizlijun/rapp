@@ -5,7 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../term/term_stage.dart' show openUrl;
+import '../system_open.dart' show openUrl;
 import 'controls.dart';
 import 'device_os.dart';
 import 'main_state.dart';

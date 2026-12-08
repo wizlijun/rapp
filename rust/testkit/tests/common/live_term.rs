@@ -39,17 +39,23 @@ pub struct Win {
 impl Win {
     /// In the sessions of `pty_dir`, named `name`; its files go to `scratch`.
     pub fn start(pty_dir: &Path, scratch: &Path, name: &str) -> Win {
-        let (out, got) = (scratch.join("window.out"), scratch.join("got.log"));
         let prog = format!(
             "import sys\nf=open({:?},'a')\nfor l in iter(sys.stdin.readline,''):\n  f.write(l.strip()+'\\n'); f.flush()\n",
-            got.to_str().unwrap()
+            scratch.join("got.log").to_str().unwrap()
         );
+        Win::run(pty_dir, scratch, name, &["/usr/bin/python3", "-u", "-c", &prog])
+    }
+
+    /// The same with the program `cmd`, which logs nothing.
+    pub fn run(pty_dir: &Path, scratch: &Path, name: &str, cmd: &[&str]) -> Win {
+        let (out, got) = (scratch.join("window.out"), scratch.join("got.log"));
         let child = Command::new("/usr/bin/python3")
             .args(["-c", "import pty,sys; pty.spawn(sys.argv[1:])"])
             .arg(real_term())
             .args(["run", "--dir"])
             .arg(pty_dir)
-            .args(["--name", name, "--", "/usr/bin/python3", "-u", "-c", &prog])
+            .args(["--name", name, "--"])
+            .args(cmd)
             .stdin(Stdio::piped())
             .stdout(std::fs::File::create(&out).unwrap())
             .stderr(Stdio::null())

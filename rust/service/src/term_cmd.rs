@@ -175,29 +175,29 @@ fn append(dir: &Path, name: &str, line: &str) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Opts, Service};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
-    const ID: &str = "123456789";
+    pub(crate) const ID: &str = "123456789";
     const ME: &str = "term:pty:00000000000000aa";
     const CHILD: &str = "term:pty:00000000000000bb";
     const SECRET: &str = "zqsecret";
     const SOON: Duration = Duration::from_secs(10);
 
     /// A service on a directory of its own, whose rapp-term is this test.
-    struct Dev {
-        svc: Service,
-        dir: tempfile::TempDir,
+    pub(crate) struct Dev {
+        pub(crate) svc: Service,
+        pub(crate) dir: tempfile::TempDir,
         /// What serve is asked, and "left" when the asker of a request without an answer is gone.
         asked: UnboundedReceiver<Value>,
     }
 
     /// `answer` is serve's; none: it gives none until its asker is gone.
-    async fn dev(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
+    pub(crate) async fn dev(answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) -> Dev {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("local");
         std::fs::create_dir(&home).unwrap();

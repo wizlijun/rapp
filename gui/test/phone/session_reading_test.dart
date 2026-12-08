@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/geometry.dart';
 import 'package:rapp/embed/session_port.dart';
@@ -10,7 +11,9 @@ import 'package:rapp/embed/voice_tidy_card.dart';
 import 'package:rapp/embed/voice_ring.dart' show VoicePick;
 import 'package:rapp/phone/phone_voice.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/ios_channel.dart';
 import 'package:rapp/llm_api.dart';
+import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
@@ -18,7 +21,9 @@ import 'package:rapp/phone/reading_view.dart';
 import 'package:rapp/phone/reply_bar.dart';
 import 'package:rapp/phone/reply_card.dart';
 import 'package:rapp/phone/session_view.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/term/term_painter.dart';
 import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/term/term_wire.dart';
@@ -30,8 +35,15 @@ import 'package:rapp/ui/unlock.dart';
 
 import '../embed/voice_button_test.dart' show FakeVoice;
 import '../fakes.dart';
+import '../term/open_file_test.dart' show FakeFiles;
 
 const _long = '这是一段比较长的中性测试文字';
+
+class _Files extends FakeFiles {
+  List<TermFile> listed = const [];
+  @override
+  Future<FileList?> list(String device, String term) async => FileList(listed);
+}
 
 class _Sync extends FakeStateSync {
   _Sync(super.localDir);
@@ -47,6 +59,7 @@ void main() {
   late FakeVoice voice;
   late _Sync sync;
   late List<Map<String, Object?>> sent;
+  late _Files files;
   var failSend = false;
   // Set: a send waits on it, so a test can land a push before the answer.
   Completer<void>? hang;
@@ -95,6 +108,7 @@ void main() {
     voice = FakeVoice();
     sync = _Sync(tmp.path)..status = StateStatus.connected;
     sent = [];
+    files = _Files();
     failSend = false;
     hang = null;
     s = MainState(
@@ -103,6 +117,7 @@ void main() {
         prefs: UiPrefs()..termFit = true,
         port: port,
         termPort: term,
+        files: files,
         voice: withVoice ? voice : null,
         stateSync: sync,
         unlockStore: UnlockStore(supported: false, memory: false));
@@ -511,6 +526,109 @@ void main() {
     expect(find.text('同意'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
     expect(find.text('同意'), findsOneWidget);
+  });
+
+  group('a tap on words of the reading view', () {
+    late List<(String, Object?)> calls;
+    final savedCaps = caps, savedChannel = mobileChannel;
+    const docs = TermFile(addr: 'rapp://m1/t/w/docs/a.md', path: '/w/docs/a.md', size: 10, seen: ['docs/a.md']);
+    const big = TermFile(addr: 'rapp://m1/t/w/docs/b.pdf', path: '/w/docs/b.pdf', seen: ['docs/b.pdf']);
+    final note = find.byKey(const Key('term-file-note'));
+
+    setUp(() {
+      const channel = MethodChannel('rapp/ios');
+      final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      calls = [];
+      m.setMockMethodCallHandler(channel, (c) async {
+        calls.add((c.method, (c.arguments as Map?)?.values.first));
+        return true;
+      });
+      addTearDown(() => m.setMockMethodCallHandler(channel, null));
+      caps = PlatformCaps.forOs('ios');
+      mobileChannel = IosChannel();
+    });
+    tearDown(() {
+      caps = savedCaps;
+      mobileChannel = savedChannel;
+    });
+
+    Future<void> start(WidgetTester tester) async {
+      await boot(tester);
+      files.listed = const [docs, big];
+      const rows = ['⏺ 写好了 docs/a.md，', '', '  还有 docs/b.pdf，', '', '  和 https://example.com/x 。'];
+      term.model(s.currentRemote!.sid)!
+        ..expect('%3')
+        ..apply(TermScreen(
+          pane: '%3', rev: 1, cols: 80, rows: rows.length, cx: 0, cy: 0, cursor: false, alt: false, full: true, more: false,
+          lines: [for (final (i, r) in rows.indexed) (i, r)], hist: null, limit: null, wrapped: const {},
+        ));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(PhoneReadingView), findsOneWidget);
+    }
+
+    Future<void> tap(WidgetTester tester, String words) async {
+      await tester.tapOnText(find.textRange.ofSubstring(words));
+      await tester.runAsync(flush);
+      await tester.pump();
+    }
+
+    testWidgets('opens the url', (tester) async {
+      await start(tester);
+      await tap(tester, 'https://example.com/x');
+      expect(calls, [('openUrl', 'https://example.com/x')]);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('gets the file and shows it', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/a.md');
+      expect(files.asked, [('m1', docs.addr)]);
+      expect(note, findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(note, findsOneWidget);
+      expect(find.textContaining('正在取 a.md'), findsOneWidget);
+      final bar = tester.getRect(find.byKey(const Key('phone-voice')));
+      expect(tester.getRect(note).bottom, lessThanOrEqualTo(bar.top), reason: 'above what covers the bottom');
+      files.gets.single.got(const GotFile('/here/a.md'));
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(calls, [('openFile', '/here/a.md')]);
+      expect(note, findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('a tap on the note cancels', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/a.md');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(note);
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(files.gets.single.stopped, isTrue);
+      expect(note, findsNothing);
+      expect(calls, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('asks before a big one', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/b.pdf');
+      files.gets.single.big(6 * 1024 * 1024);
+      await tester.runAsync(flush);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('b.pdf 有 6.0 MB'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('open-file-ok')));
+      await tester.runAsync(flush);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(files.asked, [('m1', big.addr), ('m1', big.addr)]);
+      files.gets.last.got(const GotFile('/here/b.pdf'));
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(calls, [('openFile', '/here/b.pdf')]);
+      await tester.pump(const Duration(seconds: 1));
+    });
   });
 
   // ---- Phone fit-and-voice 8c, 8d (2026-12-04): the newest line stays above what covers the bottom ----
