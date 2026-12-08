@@ -68,7 +68,8 @@ Future<bool> confirmModelDownload(BuildContext context, int size) async =>
       builder: (context) => AlertDialog(
         title: const Text('下载离线语音模型？'),
         content: Text('X-ASR 中英文语音模型，约 ${_mb(size)} MB。下好后在这台设备上识别，录音不上传。\n\n'
-            '模型由 X-ASR 项目制作，从 sherpa-onnx 项目的 GitHub 发布页下载，按 Apache-2.0 许可使用。rApp 的安装包里不带它。'),
+            '模型由 X-ASR 项目制作、sherpa-onnx 项目转换，按 Apache-2.0 许可使用。rApp 的安装包里不带它。\n\n'
+            'rapphub.com 会按你的地区转到 GitHub 或 ModelScope 下载，下完核对是不是原文件。'),
         actions: [
           RappButton.quiet(
               key: const Key('voice-model-cancel'), label: '取消', onPressed: () => Navigator.pop(context, false)),

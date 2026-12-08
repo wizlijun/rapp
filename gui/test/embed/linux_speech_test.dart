@@ -151,6 +151,35 @@ void main() {
     });
   }
 
+  test('follows the site\'s redirect, and each failed try asks for another source', () async {
+    final asked = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((r) {
+      asked.add('${r.uri}');
+      if (r.uri.path == '/good') {
+        r.response.add(data);
+      } else if (r.uri.queryParameters['n'] == '1') {
+        r.response.redirect(Uri.parse('http://127.0.0.1:${server.port}/good'));
+        return;
+      } else {
+        r.response.statusCode = 404;
+      }
+      r.response.close();
+    });
+    try {
+      final m = model(source: Uri.parse('http://127.0.0.1:${server.port}/dl/m'));
+      await m.download();
+      await m.pending;
+      expect((await m.status())['model'], 'failed');
+      await m.download();
+      await m.pending;
+      expect((await m.status())['model'], 'ready');
+      expect(asked, ['/dl/m', '/dl/m?n=1', '/good']);
+    } finally {
+      await server.close(force: true);
+    }
+  });
+
   test('disposing during download leaves no model or partial files', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final started = Completer<void>();

@@ -35,6 +35,8 @@ final class SpeechEngineAuto: SpeechEngine {
   private var diskShort = false
   /// What the last broken download got: 重试 goes on from there.
   private var resume: Data?
+  /// Failed downloads that cannot go on: the next one asks for another source.
+  private var attempt = 0
 
   var name: String { current.name }
   var finalGrace: TimeInterval { current.finalGrace }
@@ -124,7 +126,7 @@ final class SpeechEngineAuto: SpeechEngine {
   private func startDownload(_ pack: XasrPack, _ paths: XasrPaths) {
     log("voice xasr: downloading the speech pack (\(pack.size / 1_000_000) MB); the system's recogniser until it is in")
     let t0 = ProcessInfo.processInfo.systemUptime
-    let job = XasrDownload(pack: pack, paths: paths, resume: resume) { [weak self] why in
+    let job = XasrDownload(pack: pack, paths: paths, resume: resume, attempt: attempt) { [weak self] why in
       guard let self else { return }
       self.download = nil
       self.received = nil
@@ -133,6 +135,7 @@ final class SpeechEngineAuto: SpeechEngine {
       if let why {
         self.failure = why.code
         self.resume = why.resume
+        if why.resume == nil, why.code != "wifi" { self.attempt += 1 }
         self.changed()
         return self.log("voice xasr: download failed after \(s)s: \(why.detail)\(why.resume == nil ? "" : "; 重试 goes on from there")")
       }

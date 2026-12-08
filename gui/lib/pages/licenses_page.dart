@@ -21,7 +21,7 @@ const _touch = {TargetPlatform.iOS, TargetPlatform.android};
 
 /// The speech projects first. The same list, with the design references, is the READMEs' 致谢.
 const _projects = [
-  OpenProject('X-ASR', '离线语音识别的中英文模型。模型不在安装包里，你点「下载」后才从 GitHub 下载', 'Apache-2.0',
+  OpenProject('X-ASR', '离线语音识别的中英文模型。模型不在安装包里，你点「下载」后才从 GitHub 或 ModelScope 下载', 'Apache-2.0',
       'https://github.com/Gilgamesh-J/X-ASR',
       on: _xasrOn),
   OpenProject('sherpa-onnx（k2-fsa）', '提供转换好的 X-ASR 模型下载；识别的解码方法参考了它', 'Apache-2.0',

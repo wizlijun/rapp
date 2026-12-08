@@ -10,7 +10,7 @@ export default defineConfig({
 		previewUrls: false,
 		assets: {
 			notFoundHandling: "404-page",
-			runWorkerFirst: ["/api/*", "/activate", "/activate/", "/activate.html"],
+			runWorkerFirst: ["/api/*", "/dl/*", "/activate", "/activate/", "/activate.html"],
 		},
 		env: {
 			ASSETS: bindings.assets(),

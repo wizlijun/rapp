@@ -34,6 +34,10 @@ npx cf deploy --prebuilt
 
 `npx cf deploy --prebuilt --dry-run` checks without uploading. `npx cf workers deployments list --worker rapphub-site` lists deployments; to roll back, point a new deployment at an earlier version with `npx cf workers deployments create`.
 
+## App downloads (/dl/)
+
+`https://rapphub.com/dl/<name>` redirects the app's model downloads to a source that is fast for the visitor (`resources.mjs`; spec `docs/superpowers/specs/2026-12-08-rapp-resource-links-design.md`). To change a source, edit the table, run `node --test website/` and deploy; no app release is needed. Every source must have the SHA-256 in the table. Keep old names: installed apps still ask for them. Models are never stored on the site.
+
 ## Activation page
 
 `activate.html` / `activate.js` turn an emailed activation link into a user's relay key; `worker.mjs` + `activate-api.mjs` answer `POST /api/activate` by sealing the key's hash to the relay's TCP activation entry with `connect()` (spec `docs/superpowers/specs/2026-12-03-rapp-relay-multi-user-design.md` §11). All of it is tested locally (`node --test website/`), including against a real relay.
