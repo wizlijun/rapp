@@ -44,6 +44,23 @@ class TermFile {
   int get hashCode => Object.hash(addr, path, size, Object.hashAll(seen));
 }
 
+/// The files of a session, as one answer told them.
+@immutable
+class FileList {
+  const FileList(this.items, {this.looked = true});
+
+  final List<TermFile> items;
+
+  /// The device read its screen for this. Else it could not just now, and nothing is known of what is written there.
+  final bool looked;
+
+  /// Of a reply; null when that does not say whether the screen was looked at: the device is from before it did.
+  static FileList? from(Map<String, dynamic> m) => switch (m['looked']) {
+        final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked),
+        _ => null,
+      };
+}
+
 /// A file that is on this device now.
 class GotFile {
   const GotFile(this.path, {this.stale = false, this.why, this.at});
@@ -70,6 +87,14 @@ class FileError implements Exception {
   String toString() => why;
 }
 
+/// More must come than the get was to take without a question ([FilesApi.get]): nothing came.
+class FileTooBig extends FileError {
+  const FileTooBig(this.size) : super('big');
+
+  /// Of the whole file.
+  final int size;
+}
+
 /// The transfer was cut: what came is kept, and the next get goes on from there.
 const brokenOff = 'broken off';
 
@@ -83,10 +108,11 @@ abstract class FileGet {
 }
 
 abstract class FilesApi {
-  /// The files of session [term] of [device]; null when that device is too old to have any. Throws when it could not be
+  /// The files of session [term] of [device]; null when that device is too old to find any on its screen. Throws when it could not be
   /// asked, or refused.
-  Future<List<TermFile>?> list(String device, String term);
+  Future<FileList?> list(String device, String term);
 
-  /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4).
-  FileGet get(String device, String addr);
+  /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4). When more than [askOver] bytes must
+  /// come, it fails with [FileTooBig] instead; null: however many.
+  FileGet get(String device, String addr, {int? askOver});
 }

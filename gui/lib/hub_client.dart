@@ -1095,18 +1095,18 @@ class HubFiles implements FilesApi {
   final HubClient hub;
 
   @override
-  Future<List<TermFile>?> list(String device, String term) async {
+  Future<FileList?> list(String device, String term) async {
     final m = await hub._request({'cmd': 'res_ls', 'id': device, 'term': term}, 'res_ls');
-    return m['unsupported'] == true ? null : TermFile.listFrom(m['items']);
+    return m['unsupported'] == true ? null : FileList.from(m);
   }
 
   @override
-  FileGet get(String device, String addr) => _HubGet(hub, device, addr);
+  FileGet get(String device, String addr, {int? askOver}) => _HubGet(hub, device, addr, askOver);
 }
 
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr) {
-    done = _run(device);
+  _HubGet(this._hub, String device, this._addr, int? askOver) {
+    done = _run(device, askOver);
   }
 
   final HubClient _hub;
@@ -1115,9 +1115,11 @@ class _HubGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(String device) async {
+  Future<GotFile> _run(String device, int? askOver) async {
     try {
-      return GotFile.fromJson(await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr}, 'res_get'));
+      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver}, 'res_get');
+      if (m['big'] == true) throw FileTooBig(m['size'] as int);
+      return GotFile.fromJson(m);
     } on HubException catch (e) {
       throw FileError(e.message);
     }

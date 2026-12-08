@@ -15,18 +15,20 @@ void main() {
   late TermFiles files;
   late int asks;
 
-  /// What each ask answers.
+  /// What each ask answers, and whether the screen was looked at for it.
   late Future<List<TermFile>?> Function() answer;
+  late bool looked;
+  Future<FileList?> ask() {
+    asks++;
+    return answer().then((l) => l == null ? null : FileList(l, looked: looked));
+  }
 
   void show(List<String> rows, {Set<int> wrapped = const {}}) => model.apply(scr(rows, wrapped: wrapped));
 
   /// Runs [body] over a terminal that shows [rows] and was just come to, with [asks] counting from there.
   void on(List<String> rows, void Function(FakeAsync a) body, {bool active = true}) => fakeAsync((a) {
         show(rows);
-        files = TermFiles(model: model, ask: () {
-          asks++;
-          return answer();
-        });
+        files = TermFiles(model: model, ask: ask);
         files.active = active;
         a.flushMicrotasks();
         body(a);
@@ -37,6 +39,7 @@ void main() {
   setUp(() {
     model = TermModel()..expect('%1');
     asks = 0;
+    looked = true;
     answer = () async => const [];
   });
 
@@ -53,11 +56,7 @@ void main() {
   });
 
   test('a_terminal_with_no_screen_yet_waits_for_it', () => fakeAsync((a) {
-        files = TermFiles(model: model, ask: () {
-          asks++;
-          return answer();
-        })
-          ..active = true;
+        files = TermFiles(model: model, ask: ask)..active = true;
         a.elapse(const Duration(seconds: 20));
         expect(asks, 0);
         show(['see docs/a.md']);
@@ -114,6 +113,118 @@ void main() {
         a.elapse(const Duration(milliseconds: 100));
       }
       expect(asks, 2);
+    });
+  });
+
+  test('a_busy_log_is_asked_for_after_gaps_that_grow', () {
+    on(['hello'], (a) {
+      final at = <int>[];
+      answer = () async {
+        at.add(a.elapsed.inMilliseconds);
+        return const [];
+      };
+      for (var i = 0; i < 600; i++) {
+        show(['log/$i.txt']);
+        a.elapse(const Duration(milliseconds: 100));
+      }
+      expect(at, [400, 2400, 7400, 17400, 27400, 37400, 47400, 57400]);
+    });
+  });
+
+  test('a_path_that_came_during_the_gap_is_found_after_it', () {
+    on(['hello'], (a) {
+      show(['docs/a.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 2);
+      a.elapse(const Duration(milliseconds: 100));
+      answer = () async => [tf('docs/b.md')];
+      show(['docs/a.md docs/b.md']);
+      // The screen stands still from here.
+      a.elapse(const Duration(milliseconds: 1899));
+      expect(asks, 2);
+      a.elapse(const Duration(milliseconds: 1));
+      expect((asks, files.files.single.path), (3, '/w/docs/b.md'));
+      a.elapse(const Duration(minutes: 1));
+      expect(asks, 3);
+    });
+  });
+
+  /// Paths that keep coming until the next ask is 10 seconds away, with one that waits for it.
+  void busy(FakeAsync a) {
+    for (final (i, ms) in [400, 2000, 5000, 100].indexed) {
+      show(['log/$i.txt']);
+      a.elapse(Duration(milliseconds: ms));
+    }
+    expect(asks, 4);
+  }
+
+  test('ten_quiet_seconds_start_the_gaps_over', () {
+    on(['hello'], (a) {
+      busy(a);
+      a.elapse(const Duration(milliseconds: 9899));
+      expect(asks, 4);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 5);
+      // One that comes a little sooner still waits.
+      a.elapse(const Duration(milliseconds: 9500));
+      show(['docs/a.md']);
+      a.elapse(const Duration(milliseconds: 499));
+      expect(asks, 5);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 6);
+      a.elapse(const Duration(seconds: 10));
+      show(['docs/b.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 7);
+      show(['docs/c.md']);
+      a.elapse(const Duration(milliseconds: 1999));
+      expect(asks, 7);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 8);
+    });
+  });
+
+  test('a_tap_or_coming_into_view_starts_the_gaps_over', () {
+    on(['hello'], (a) {
+      busy(a);
+      files.active = false;
+      files.active = true;
+      a.flushMicrotasks();
+      expect(asks, 5);
+      show(['docs/a.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 6);
+    });
+    for (final fresh in [false, true]) {
+      asks = 0;
+      model = TermModel()..expect('%1');
+      on(['hello'], (a) {
+        busy(a);
+        if (!fresh) a.elapse(const Duration(seconds: 3));
+        files.meant('x');
+        a.flushMicrotasks();
+        // A tap after a fresh answer asks for nothing itself; what waits for the gap no longer does.
+        expect(asks, fresh ? 4 : 5);
+        a.elapse(const Duration(milliseconds: 300));
+        expect(asks, 5);
+        show(['docs/a.md']);
+        a.elapse(Duration(milliseconds: fresh ? 2000 : 400));
+        expect(asks, 6);
+      });
+    }
+  });
+
+  test('after_an_ask_for_the_same_paths_a_new_one_waits_2_seconds', () {
+    on(['will write docs/a.md'], (a) {
+      a.elapse(const Duration(seconds: 10));
+      show(['will write docs/a.md', 'x']);
+      a.flushMicrotasks();
+      expect(asks, 2);
+      show(['will write docs/a.md', 'docs/b.md']);
+      a.elapse(const Duration(milliseconds: 1999));
+      expect(asks, 2);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 3);
     });
   });
 
@@ -213,7 +324,7 @@ void main() {
     answer = () => (first = Completer()).future;
     on(['docs/a.md'], (a) {
       List<TermFile>? got;
-      files.askNow().then((l) => got = l);
+      files.askNow().then((l) => got = l?.items);
       a.flushMicrotasks();
       expect(asks, 1);
       const off = TermFile(addr: 'x', path: '/w/off-screen.md');
@@ -239,7 +350,7 @@ void main() {
       // The same writing, another file: the newest answer wins.
       answer = () async => [tf('docs/a.md', addr: 'other'), tf('docs/c.md')];
       show(['docs/a.md docs/c.md']);
-      a.elapse(const Duration(milliseconds: 400));
+      a.elapse(const Duration(seconds: 2));
       expect(asks, 3);
       expect([for (final f in files.files) if (f.seen.contains('docs/a.md')) f.addr], ['other']);
     });
@@ -261,7 +372,7 @@ void main() {
         final now = [for (var k = 0; k < 50; k++) 'd$i/f$k.md'];
         answer = () async => [for (final w in now) tf(w)];
         show(now);
-        a.elapse(const Duration(milliseconds: 400));
+        a.elapse(const Duration(seconds: 10));
       }
       final seen = {for (final f in files.files) ...f.seen};
       expect(seen, hasLength(500));
@@ -302,7 +413,7 @@ void main() {
       expect(asks, ++was);
       answer = () => Future.error('offline');
       show(['docs/d.md']);
-      a.elapse(const Duration(milliseconds: 400));
+      a.elapse(const Duration(seconds: 2));
       expect(asks, ++was);
       a.elapse(const Duration(seconds: 10));
       expect(asks, ++was);
@@ -348,6 +459,47 @@ void main() {
       expect(asks, 6);
       a.elapse(const Duration(seconds: 10));
       expect(asks, 7);
+    });
+  });
+
+  test('a_screen_that_was_not_looked_at_keeps_its_links_and_is_asked_for_again', () {
+    answer = () async => [tf('docs/a.md')];
+    on(['docs/a.md docs/b.md'], (a) {
+      expect(files.files, [tf('docs/a.md')]);
+      looked = false;
+      answer = () async => const [];
+      show(['docs/a.md docs/b.md docs/c.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect((asks, files.files.length), (2, 1));
+      // The screen stands still, and the waits are those after failures.
+      for (final s in [10, 20, 40]) {
+        final was = asks;
+        a.elapse(Duration(milliseconds: s * 1000 - 1));
+        expect(asks, was, reason: '$s');
+        a.elapse(const Duration(milliseconds: 1));
+        expect((asks, files.files.length), (was + 1, 1), reason: '$s');
+      }
+      looked = true;
+      answer = () async => [tf('docs/a.md'), tf('docs/c.md')];
+      a.elapse(const Duration(seconds: 80));
+      expect((asks, files.files.length), (6, 2));
+      a.elapse(const Duration(minutes: 10));
+      expect(asks, 6);
+    });
+  });
+
+  test('nor does one that was not looked at when it came into view lose them', () {
+    answer = () async => [tf('docs/a.md')];
+    on(['docs/a.md'], (a) {
+      looked = false;
+      answer = () async => const [];
+      files.active = false;
+      files.active = true;
+      a.flushMicrotasks();
+      expect((asks, files.files.length), (2, 1));
+      looked = true;
+      a.elapse(const Duration(seconds: 10));
+      expect((asks, files.files.length), (3, 0), reason: 'now it is known that it is gone');
     });
   });
 
@@ -403,6 +555,16 @@ void main() {
       });
     });
 
+    test('nor when the screen was not looked at', () {
+      answer = () async => [tf('docs/a.md')];
+      on(['docs/a.md'], (a) {
+        a.elapse(const Duration(seconds: 5));
+        looked = false;
+        tap(a, 'docs/a.md');
+        expect((asks, meant), (2, (null, 0)));
+      });
+    });
+
     test('one on its way counts when it began in the last 2 seconds', () {
       answer = () => after(3000, [tf('docs/a.md')]);
       on(['docs/a.md'], (a) {
@@ -438,11 +600,11 @@ void main() {
   });
 
   test('an_answer_after_dispose_is_dropped', () => fakeAsync((a) {
-        final late = Completer<List<TermFile>?>();
+        final late = Completer<FileList?>();
         show(['docs/a.md']);
         files = TermFiles(model: model, ask: () => late.future)..active = true;
         files.dispose();
-        late.complete([tf('docs/a.md')]);
+        late.complete(FileList([tf('docs/a.md')]));
         a.flushMicrotasks();
         show(['docs/b.md']);
         expect(a.pendingTimers, isEmpty);

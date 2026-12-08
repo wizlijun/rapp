@@ -13,9 +13,9 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/resources_state.dart' show hhmm;
 import 'files_api.dart';
-import 'term_select.dart' show FileTarget;
+import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
-/// A file over this is asked about before it is got.
+/// When more than this must come for a file, the person is asked first.
 const int askOver = 5 * 1024 * 1024;
 
 /// A get this short says nothing.
@@ -28,11 +28,14 @@ const _runs = {
   'command', 'tool', 'sh', 'bash', 'zsh', 'fish', 'csh', 'ksh', 'app', 'pkg', 'mpkg', 'dmg', 'jar', 'apk', 'exe', 'msi',
   'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'url', 'reg', 'cpl', 'pif', 'desktop',
   'appimage', 'run', 'deb', 'rpm', 'scpt', 'scptd', 'applescript', 'workflow', 'terminal', 'webloc', 'inetloc',
-  'fileloc', 'action', 'prefpane', 'mobileconfig', //
+  'fileloc', 'action', 'prefpane', 'mobileconfig', 'pl', 'iso', 'sparseimage', 'sparsebundle', 'afploc', 'ftploc',
+  'vncloc', 'jnlp', 'webarchive', 'application', 'appref-ms', 'msix', 'msixbundle', 'appx', 'appxbundle', 'appinstaller',
+  'msp', 'sct', 'wsc', 'scf', 'settingcontent-ms', 'library-ms', 'search-ms', 'diagcab', 'rdp', 'xll', 'pyc',
+  'osascript', 'ipa', 'xpi', 'crx', 'vsix', //
 };
 
 /// Windows runs these on a double click; elsewhere they open in an editor.
-const _runsOnWindows = {'js', 'jse', 'py', 'pyw', 'pyz', 'rb', 'pl', 'msc', 'chm'};
+const _runsOnWindows = {'js', 'jse', 'py', 'pyw', 'pyz', 'rb', 'php', 'lua', 'msc', 'chm'};
 
 String _nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
 
@@ -96,7 +99,7 @@ class FileOpener {
   final Future<TermFile?> Function(String written) meant;
 
   /// Asks for the session's list again; null: no answer.
-  final Future<List<TermFile>?> Function() list;
+  final Future<FileList?> Function() list;
   final String _os;
   final Future<bool> Function(String path) _openLocal, _reveal, _executable;
 
@@ -120,7 +123,7 @@ class FileOpener {
   bool get fetching => _busy;
 
   /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
-  /// [confirm] is asked first for a file over [askOver].
+  /// When more than [askOver] must come, [confirm] is asked first, with the size the device tells now.
   Future<void> open(FileTarget t, {required Future<bool> Function(TermFile f) confirm}) async {
     if (_busy || _disposed) return;
     final n = ++_opens;
@@ -131,19 +134,22 @@ class FileOpener {
     void sayIfSlow() => slow = Timer(_quietFor, () {
           if (!_stopped) _say('正在取 ${_nameOf(t.file.path)}…（点这里取消）', stays: true);
         });
-    final GotFile got;
+    GotFile got;
     try {
       sayIfSlow();
       final f = await _unlessStopped(meant(t.written)) ?? t.file;
       if (_stopped) return;
-      // A size that is not known is not asked about.
-      if ((f.size ?? 0) > askOver) {
+      try {
+        got = await _fetch(f, askOver);
+      } on FileTooBig catch (e) {
+        _get = null;
+        if (_stopped) return;
         slow?.cancel();
         _say(null);
-        if (!await confirm(f) || _stopped) return;
+        if (!await confirm(TermFile(addr: f.addr, path: f.path, size: e.size)) || _stopped) return;
         sayIfSlow();
+        got = await _fetch(f, null);
       }
-      got = await _fetch(f);
     } catch (e) {
       if (!_stopped) _say(_words(e is FileError ? e.why : null));
       return;
@@ -176,20 +182,20 @@ class FileOpener {
   /// What [f] gives, or null as soon as it is stopped.
   Future<T?> _unlessStopped<T>(Future<T?> f) => Future.any([f, _stop.future.then((_) => null)]);
 
-  Future<GotFile> _fetch(TermFile f) async {
+  Future<GotFile> _fetch(TermFile f, int? askOver) async {
     try {
-      return await (_get = api.get(device, f.addr)).done;
+      return await (_get = api.get(device, f.addr, askOver: askOver)).done;
     } on FileError catch (e) {
       _get = null;
       if (_stopped || e.why != _notHanded) rethrow;
       // The other device's service was started anew, maybe: it finds what is on the screen again when it is asked.
-      List<TermFile>? now;
+      FileList? now;
       try {
         now = await _unlessStopped(list());
       } catch (_) {}
-      if (_stopped || now == null || !now.any((x) => x.addr == f.addr)) rethrow;
+      if (_stopped || now == null || !now.items.any((x) => x.addr == f.addr)) rethrow;
     }
-    return (_get = api.get(device, f.addr)).done;
+    return (_get = api.get(device, f.addr, askOver: askOver)).done;
   }
 
   /// Opens what is at [path] on this device, or only shows it; what to tell about that.
@@ -227,8 +233,18 @@ class FileOpener {
   }
 }
 
-/// A tap on [t]: [opener] gets and opens it, after a question when it is big.
-Future<void> openTermFile(BuildContext context, FileOpener opener, FileTarget t) => opener.open(t, confirm: (f) async {
+/// Opens what a person tapped in a terminal: a url, or a file that [opener] gets (null: nobody can), after a question when
+/// it is big.
+void openTarget(BuildContext context, TermTarget target, FileOpener? opener) {
+  switch (target) {
+    case UrlTarget(:final url):
+      unawaited(openUrl(url));
+    case FileTarget():
+      if (opener != null) unawaited(_openFile(context, opener, target));
+  }
+}
+
+Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t) => opener.open(t, confirm: (f) async {
       if (!context.mounted) return false;
       return await showDialog<bool>(
             context: context,

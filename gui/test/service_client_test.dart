@@ -1058,8 +1058,11 @@ void main() {
           'items': [
             {'addr': 'rapp://1', 'path': '/w/a.md', 'size': 5, 'exists': true, 'seen': ['a.md']},
           ],
+          'looked': false,
         };
-        expect(await files.list('111', 'term:pty:a'), const [TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md'])]);
+        final l = (await files.list('111', 'term:pty:a'))!;
+        expect(l.looked, isFalse);
+        expect(l.items, const [TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md'])]);
         expect(svc.received, [
           {'cmd': 'res_ls', 'device': '111', 'term': 'term:pty:a'},
         ]);
@@ -1070,6 +1073,9 @@ void main() {
           svc.replies['res_ls'] = {'ok': false, 'error': e};
           expect(await files.list('111', 't'), isNull, reason: e);
         }
+        // It has a list, but is from before it looked at the screen.
+        svc.replies['res_ls'] = {'ok': true, 'items': []};
+        expect(await files.list('111', 't'), isNull);
         svc.replies['res_ls'] = {'ok': false, 'error': 'offline'};
         await expectLater(files.list('111', 't'), throwsA(isA<ServiceException>()));
       });
@@ -1083,6 +1089,15 @@ void main() {
         ]);
         svc.replies['res_get'] = {'ok': false, 'error': 'gone'};
         await expectLater(files.get('111', 'rapp://1').done, throwsA(isA<FileError>().having((e) => e.why, 'why', 'gone')));
+      });
+
+      test('a big one is told with its size', () async {
+        svc.replies['res_get'] = {'ok': false, 'error': 'big', 'size': 6};
+        await expectLater(
+            files.get('111', 'rapp://1', askOver: 5).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+        expect(svc.received, [
+          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5},
+        ]);
       });
 
       test('neither holds up the other requests, and stop closes the connection of the get', () async {

@@ -91,7 +91,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
         result(FlutterError(code: "share", message: "no view controller to present from", details: nil))
       }
     case "openFile":
-      guard let path = args["path"] as? String, let file = Self.fetched(path) else {
+      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from) else {
         return result(FlutterError(code: "openFile", message: "not a file from another device", details: nil))
       }
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
@@ -164,17 +164,17 @@ final class IosPlugin: NSObject, FlutterPlugin {
     background = .invalid
   }
 
-  /// [path] with its links resolved, when it is a file in the data root's `files/from/` (where the hub puts what it gets
-  /// from other devices, rust/conn/src/res/store.rs): nothing else of the data root is opened.
-  private static func fetched(_ path: String) -> URL? {
-    let fm = FileManager.default
-    guard
-      let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false),
-      let from = resolved(support.appendingPathComponent("rapp/files/from").path),
-      let file = resolved(path), file.hasPrefix(from + "/")
-    else { return nil }
+  /// The data root's `files/from/`: where the hub puts what it gets from other devices (rust/conn/src/res/store.rs).
+  private static var fromOthers: URL? {
+    try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+      .appendingPathComponent("rapp/files/from")
+  }
+
+  /// [path] with its links resolved, when it is a file in the directory [from]: nothing else is opened.
+  static func fetched(_ path: String, in from: URL) -> URL? {
+    guard let from = resolved(from.path), let file = resolved(path), file.hasPrefix(from + "/") else { return nil }
     var folder: ObjCBool = false
-    guard fm.fileExists(atPath: file, isDirectory: &folder), !folder.boolValue else { return nil }
+    guard FileManager.default.fileExists(atPath: file, isDirectory: &folder), !folder.boolValue else { return nil }
     return URL(fileURLWithPath: file, isDirectory: false)
   }
 
@@ -233,14 +233,15 @@ final class IosPlugin: NSObject, FlutterPlugin {
 }
 
 /// The system's preview of one file.
-private final class FilePreview: QLPreviewController, QLPreviewControllerDataSource {
+final class FilePreview: QLPreviewController, QLPreviewControllerDataSource {
   private var file: URL?
 
   convenience init(_ file: URL) {
     self.init(nibName: nil, bundle: nil)
     self.file = file
     dataSource = self
-    // Not .fullScreen: that takes Flutter's view off the screen, which counts as the background and closes the sessions.
+    // Not .fullScreen: that takes Flutter's view off the screen, which is expected (not tried) to count as the background
+    // and to close the sessions.
     modalPresentationStyle = .overFullScreen
   }
 

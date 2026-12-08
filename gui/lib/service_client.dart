@@ -1071,10 +1071,10 @@ class ServiceFiles implements FilesApi {
   static const _old = {'unknown op', 'old version', 'unknown cmd'};
 
   @override
-  Future<List<TermFile>?> list(String device, String term) async {
+  Future<FileList?> list(String device, String term) async {
     final c = await monitor.ownConnection();
     try {
-      return TermFile.listFrom((await c.request({'cmd': 'res_ls', 'device': device, 'term': term}))['items']);
+      return FileList.from(await c.request({'cmd': 'res_ls', 'device': device, 'term': term}));
     } on ServiceException catch (e) {
       if (_old.contains(e.message)) return null;
       rethrow;
@@ -1085,12 +1085,12 @@ class ServiceFiles implements FilesApi {
 
   /// The address names the device.
   @override
-  FileGet get(String device, String addr) => _ServiceGet(monitor, addr);
+  FileGet get(String device, String addr, {int? askOver}) => _ServiceGet(monitor, addr, askOver);
 }
 
 class _ServiceGet implements FileGet {
-  _ServiceGet(ServiceMonitor monitor, String addr) {
-    done = _run(monitor, addr);
+  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver) {
+    done = _run(monitor, addr, askOver);
   }
 
   ServiceConnection? _c;
@@ -1099,12 +1099,13 @@ class _ServiceGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(ServiceMonitor monitor, String addr) async {
+  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver) async {
     ServiceConnection? c;
     try {
       c = _c = await monitor.ownConnection();
       if (_stopped) throw const FileError(brokenOff);
-      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true});
+      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver});
+      if (r case {'error': 'big', 'size': final int size}) throw FileTooBig(size);
       if (r['ok'] != true) throw FileError('${r['error']}');
       return GotFile.fromJson(r);
     } on ServiceException catch (e) {

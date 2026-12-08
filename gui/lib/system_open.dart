@@ -45,6 +45,9 @@ Future<bool> openWithSystem(
   return _run(systemOpenCommand(target, kind, effectiveOs), effectiveOs, runProcess, startProcess);
 }
 
+/// Opens [url] in this device's browser; without one nothing happens.
+Future<void> openUrl(String url) => openWithSystem(url, OpenKind.url);
+
 /// Shows the file [path] in the file manager, without opening it: selected in its folder, on Linux just its folder.
 /// False when that could not start, and on iOS / Android, which have none.
 Future<bool> revealInFolder(String path, {String? os, RunProcess? runProcess, StartProcess? startProcess}) {
@@ -52,8 +55,9 @@ Future<bool> revealInFolder(String path, {String? os, RunProcess? runProcess, St
   final cmd = switch (effectiveOs) {
     'ios' || 'android' => null,
     'macos' => ShellCommand('open', ['-R', path]),
-    // Two arguments: the path alone gets the quotes it needs.
-    'windows' => ShellCommand('explorer.exe', ['/select,', path], check: false),
+    // The path is always in quotes, else a comma in it ends it. Process quotes an argument as it sees fit, but leaves a
+    // program with quotes in it as it is: this is the whole command line. No name on Windows has a quote in it.
+    'windows' => ShellCommand('explorer.exe /select,"$path"', const [], check: false),
     _ => systemOpenCommand(File(path).parent.path, OpenKind.folder, effectiveOs),
   };
   return _run(cmd, effectiveOs, runProcess, startProcess);

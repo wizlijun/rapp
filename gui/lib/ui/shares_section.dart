@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../shares.dart';
-import '../term/term_stage.dart' as term;
+import '../system_open.dart' show openUrl;
 import 'allow_dialog.dart';
 import 'controls.dart';
 import 'inline_edit.dart';
@@ -22,7 +22,7 @@ class SharesSection extends StatefulWidget {
     required this.api,
     this.to,
     this.pickAllow = _dialogPick,
-    this.open = term.openUrl,
+    this.open = openUrl,
     this.online = true,
   });
   final SharesApi api;

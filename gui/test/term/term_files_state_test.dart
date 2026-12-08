@@ -38,14 +38,14 @@ class _Files implements FilesApi {
   final gets = <_Get>[];
   bool fails = false;
   @override
-  Future<List<TermFile>?> list(String device, String term) async {
+  Future<FileList?> list(String device, String term) async {
     lists.add((device, term));
     if (fails) throw const FileError('offline');
-    return const [TermFile(addr: 'a', path: '/w/docs/a.md', seen: ['docs/a.md'])];
+    return const FileList([TermFile(addr: 'a', path: '/w/docs/a.md', seen: ['docs/a.md'])]);
   }
 
   @override
-  FileGet get(String device, String addr) {
+  FileGet get(String device, String addr, {int? askOver}) {
     gets.add(_Get());
     return gets.last;
   }

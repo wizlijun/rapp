@@ -69,14 +69,26 @@ void main() {
     expect(await reveal('/c/a b/x.command', 'macos'), isTrue);
     expect(await reveal('/c/a b/x.run', 'linux'), isTrue);
     expect(await reveal(r'C:\c\a b\x.exe', 'windows'), isFalse);
+    expect(await reveal(r'C:\c\a,b\x, y.exe', 'windows'), isFalse);
+    expect(await reveal(r'C:\c\a,b.exe', 'windows'), isFalse);
     code = 1;
     expect(await reveal('/c/x.command', 'macos'), isFalse);
     expect(await reveal('/c/x.apk', 'android'), isFalse);
-    expect(runs.map((r) => r.$1), ['open', 'xdg-open', 'explorer.exe', 'open']);
+    expect(runs.map((r) => r.$1), [
+      'open',
+      'xdg-open',
+      // The whole command line: a path is in quotes whatever is in it, else a comma ends it.
+      r'explorer.exe /select,"C:\c\a b\x.exe"',
+      r'explorer.exe /select,"C:\c\a,b\x, y.exe"',
+      r'explorer.exe /select,"C:\c\a,b.exe"',
+      'open',
+    ]);
     expect(runs.map((r) => r.$2), [
       ['-R', '/c/a b/x.command'],
       ['/c/a b'],
-      ['/select,', r'C:\c\a b\x.exe'],
+      <String>[],
+      <String>[],
+      <String>[],
       ['-R', '/c/x.command'],
     ]);
   });

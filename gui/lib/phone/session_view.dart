@@ -26,7 +26,6 @@ import '../embed/panel_place.dart' show panelPlaceOf;
 import '../embed/stage_buttons.dart' show stageButtonSize;
 import '../embed/voice_button.dart';
 import '../term/open_file.dart';
-import '../term/term_select.dart';
 import '../term/term_stage.dart';
 import '../ui/disconnected_stage.dart';
 import '../ui/lifecycle.dart';
@@ -347,7 +346,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
             top: phoneTap,
             bottom: cover,
             files: files?.files ?? const [],
-            onOpen: (target) => _open(target, opener),
+            onOpen: (target) => openTarget(context, target, opener),
           ),
         ),
       ),
@@ -360,15 +359,6 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: FileNote(opener)),
         ),
     ]);
-  }
-
-  void _open(TermTarget target, FileOpener? opener) {
-    switch (target) {
-      case UrlTarget(:final url):
-        unawaited(openUrl(url));
-      case FileTarget():
-        if (opener != null) unawaited(openTermFile(context, opener, target));
-    }
   }
 
   /// The ReplyTarget of the session on show, when it can take replies without a view (T14-1).

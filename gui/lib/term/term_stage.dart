@@ -23,9 +23,7 @@ import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
 import '../layout/layout_keys.dart';
-import '../mobile_channel.dart';
 import '../platform_caps.dart';
-import '../system_open.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/scope_keys.dart';
@@ -50,19 +48,6 @@ TextStyle termTextStyle(RappTokens t) => TextStyle(
       color: t.text,
       fontFeatures: const [FontFeature.disable('liga'), FontFeature.disable('calt')],
     );
-
-/// Opens [url] in this computer's browser.
-Future<void> openUrl(String url) async {
-  try {
-    if (caps.systemLinks) {
-      await mobileChannel.openUrl(url);
-    } else {
-      await openWithSystem(url, OpenKind.url);
-    }
-  } catch (_) {
-    // No opener: nothing to do.
-  }
-}
 
 /// Test probe: every key event the terminal's own key handling is given, in order (the gate's flush included).
 @visibleForTesting
@@ -829,15 +814,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
-  void _open(TermTarget target) {
-    switch (target) {
-      case UrlTarget(:final url):
-        unawaited(openUrl(url));
-      case FileTarget():
-        final o = _opener;
-        if (o != null) unawaited(openTermFile(context, o, target));
-    }
-  }
+  void _open(TermTarget target) => openTarget(context, target, _opener);
 
   /// The click, down or just lifted, opens nothing any more.
   void _dropOpen() {

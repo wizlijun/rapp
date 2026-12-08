@@ -42,7 +42,7 @@ const _long = '这是一段比较长的中性测试文字';
 class _Files extends FakeFiles {
   List<TermFile> listed = const [];
   @override
-  Future<List<TermFile>?> list(String device, String term) async => listed;
+  Future<FileList?> list(String device, String term) async => FileList(listed);
 }
 
 class _Sync extends FakeStateSync {
@@ -531,9 +531,8 @@ void main() {
   group('a tap on words of the reading view', () {
     late List<(String, Object?)> calls;
     final savedCaps = caps, savedChannel = mobileChannel;
-    const size = 6 * 1024 * 1024;
     const docs = TermFile(addr: 'rapp://m1/t/w/docs/a.md', path: '/w/docs/a.md', size: 10, seen: ['docs/a.md']);
-    const big = TermFile(addr: 'rapp://m1/t/w/docs/b.pdf', path: '/w/docs/b.pdf', size: size, seen: ['docs/b.pdf']);
+    const big = TermFile(addr: 'rapp://m1/t/w/docs/b.pdf', path: '/w/docs/b.pdf', seen: ['docs/b.pdf']);
     final note = find.byKey(const Key('term-file-note'));
 
     setUp(() {
@@ -616,13 +615,15 @@ void main() {
     testWidgets('asks before a big one', (tester) async {
       await start(tester);
       await tap(tester, 'docs/b.pdf');
+      files.gets.single.big(6 * 1024 * 1024);
+      await tester.runAsync(flush);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(files.asked, isEmpty);
+      expect(find.text('b.pdf 有 6.0 MB'), findsOneWidget);
       await tester.tap(find.byKey(const Key('open-file-ok')));
       await tester.runAsync(flush);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(files.asked, [('m1', big.addr)]);
-      files.gets.single.got(const GotFile('/here/b.pdf'));
+      expect(files.asked, [('m1', big.addr), ('m1', big.addr)]);
+      files.gets.last.got(const GotFile('/here/b.pdf'));
       await tester.runAsync(flush);
       await tester.pump();
       expect(calls, [('openFile', '/here/b.pdf')]);

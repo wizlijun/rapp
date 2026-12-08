@@ -15,9 +15,16 @@ export 'files_api.dart';
 /// From the first sight of a new path to the ask: what comes with it is asked for together.
 const _newPathWait = Duration(milliseconds: 400);
 
+/// The least time from one ask by itself to the next for new paths, while those keep coming: after the first, the second,
+/// and any later one.
+const _gaps = [Duration(seconds: 2), Duration(seconds: 5), Duration(seconds: 10)];
+
 /// Between two asks for the same paths, and after one that failed; each further failure doubles it, up to [_maxWait].
 const _againWait = Duration(seconds: 10);
 const _maxWait = Duration(minutes: 5);
+
+/// This long without a new path, and the gaps start over.
+const _quiet = Duration(seconds: 10);
 
 /// What an ask that began this long ago said still counts for a tap.
 const _freshFor = Duration(seconds: 2);
@@ -41,9 +48,14 @@ final _letter = RegExp(r'[A-Za-z0-9]|[^\x00-\x7f]');
 /// 「3/50」, 「1.2k/200k」, 「5MB/s」: a count that runs is no new path every time.
 final _count = RegExp(r'^[\d.,:%]+[kKmMgGtT]?i?[bB]?(?:/(?:[\d.,:%]+[kKmMgGtT]?i?[bB]?|s|sec|min|h))+$');
 
+/// An answer without a look at the screen says as little about it as none.
+class _NotLooked implements Exception {
+  const _NotLooked();
+}
+
 /// The files of one terminal that are, or were, written on its screen.
 class TermFiles extends ChangeNotifier {
-  TermFiles({required this.model, required Future<List<TermFile>?> Function() ask})
+  TermFiles({required this.model, required Future<FileList?> Function() ask})
       // ignore: prefer_initializing_formals
       : _ask = ask {
     model.addListener(_onModel);
@@ -52,7 +64,7 @@ class TermFiles extends ChangeNotifier {
   final TermModel model;
 
   /// Asks the device; null: it is too old.
-  final Future<List<TermFile>?> Function() _ask;
+  final Future<FileList?> Function() _ask;
 
   /// What each writing means, as the newest answer that had it said; the one longest not in an answer first.
   Map<String, TermFile> _known = {};
@@ -71,6 +83,7 @@ class TermFiles extends ChangeNotifier {
     _active = v;
     if (v) {
       _entered = _changed = true;
+      _startOver();
       _wait = Duration.zero;
       _tried.clear();
       _screen = model.screen;
@@ -100,6 +113,14 @@ class TermFiles extends ChangeNotifier {
 
   /// When a path that was not asked for yet was first seen.
   DateTime? _newSince;
+
+  /// How many asks for new paths were answered without [_quiet] between them, and when the last of those paths was asked
+  /// for or left the screen.
+  var _streak = 0;
+  DateTime? _newUntil;
+
+  /// When the last ask by itself began, which the next one keeps its gap from; null: it keeps none.
+  DateTime? _gapFrom;
   DateTime? _lastAsk;
 
   /// When the last ask that was answered began.
@@ -113,7 +134,7 @@ class TermFiles extends ChangeNotifier {
   Timer? _timer;
 
   /// The ask on its way; it never fails.
-  Future<List<TermFile>?>? _out;
+  Future<FileList?>? _out;
 
   @override
   void dispose() {
@@ -125,7 +146,8 @@ class TermFiles extends ChangeNotifier {
 
   /// Asks at once, after the one on its way: it follows a person's tap, so it looks neither at [active] nor at the waits.
   /// All files of the session, also those that are not on the screen; null when there is no answer.
-  Future<List<TermFile>?> askNow() async {
+  Future<FileList?> askNow() async {
+    _startOver();
     while (_out != null) {
       await _out;
     }
@@ -137,7 +159,12 @@ class TermFiles extends ChangeNotifier {
   Future<TermFile?> meant(String written) async {
     final since = clock.now().subtract(_freshFor);
     bool fresh() => _answered != null && !_answered!.isBefore(since);
-    if (!fresh()) await _askSince(since).timeout(_tapWait, onTimeout: () {});
+    _startOver();
+    if (fresh()) {
+      _plan(); // what waited for its gap
+    } else {
+      await _askSince(since).timeout(_tapWait, onTimeout: () {});
+    }
     return fresh() ? _known[written] : null;
   }
 
@@ -153,6 +180,12 @@ class TermFiles extends ChangeNotifier {
     await _send();
   }
 
+  /// The gaps begin anew: a person came to the terminal or tapped on it.
+  void _startOver() {
+    _streak = 0;
+    _gapFrom = null;
+  }
+
   void _onModel() {
     if (!_active || _old) return;
     final now = model.screen;
@@ -162,7 +195,7 @@ class TermFiles extends ChangeNotifier {
     _screen = now;
     if (same) return;
     _changed = true;
-    // The short wait looks at the screen when it is over.
+    // The wait for new paths looks at the screen when it is over.
     if (_newSince != null && _timer != null && _failed == null) return;
     _plan();
   }
@@ -176,7 +209,7 @@ class TermFiles extends ChangeNotifier {
     if (at == null) return;
     final wait = at.difference(clock.now());
     if (wait <= Duration.zero) {
-      unawaited(_send());
+      unawaited(_send(tapped: false));
     } else {
       _timer = Timer(wait, _plan);
     }
@@ -184,14 +217,21 @@ class TermFiles extends ChangeNotifier {
 
   DateTime? _due() {
     if (model.screen.isEmpty) return null;
-    final DateTime at;
+    DateTime at;
     final last = _lastAsk, failed = _failed, paths = _paths();
     if (failed != null && paths.isEmpty) return null;
     if (_entered) {
       at = clock.now();
     } else if (paths.any((p) => !_asked.contains(p.path))) {
-      at = (_newSince ??= clock.now()).add(_newPathWait);
+      if (_newSince == null) {
+        _newSince = clock.now();
+        if (_newUntil == null || !_newSince!.isBefore(_newUntil!.add(_quiet))) _streak = 0;
+      }
+      at = _newSince!.add(_newPathWait);
+      final gap = _gapFrom?.add(_gaps[(_streak - 1).clamp(0, _gaps.length - 1)]);
+      if (gap != null && gap.isAfter(at)) at = gap;
     } else {
+      if (_newSince != null) _newUntil = clock.now();
       _newSince = null;
       // A file may have been made since.
       if (!_changed || last == null || paths.every((p) => p.known)) return null;
@@ -206,9 +246,9 @@ class TermFiles extends ChangeNotifier {
   /// One of [paths] was in no ask yet, not even in one that failed.
   bool _untried(Iterable<String> paths) => paths.any((p) => !_asked.contains(p) && !_tried.contains(p));
 
-  Future<List<TermFile>?> _send() => _out = _answer();
+  Future<FileList?> _send({bool tapped = true}) => _out = _answer(tapped);
 
-  Future<List<TermFile>?> _answer() async {
+  Future<FileList?> _answer(bool tapped) async {
     final paths = {for (final p in _paths()) p.path};
     final written = _written(), entered = _entered, began = clock.now();
     _timer?.cancel();
@@ -216,17 +256,29 @@ class TermFiles extends ChangeNotifier {
     _entered = _changed = false;
     _newSince = null;
     _lastAsk = began;
-    List<TermFile>? got;
+    final news = paths.any((p) => !_asked.contains(p));
+    if (tapped || entered) {
+      _startOver();
+    } else {
+      _gapFrom = began;
+    }
+    FileList? got;
     try {
       got = await Future.sync(_ask);
-      _answered = began;
       _old = got == null;
+      if (got?.looked == false) throw const _NotLooked();
+      _answered = began;
       _failed = null;
       _tried.clear();
       if (_asked.length > _maxAsked) _asked.clear();
       _asked.addAll(paths);
+      // Unless a tap started over meanwhile.
+      if (news && _gapFrom == began) {
+        _streak++;
+        _newUntil = clock.now();
+      }
     } catch (_) {
-      // Nothing was answered: the same reasons hold once the wait is over.
+      // Nothing was learnt of the screen: the same reasons hold once the wait is over.
       final twice = _wait * 2;
       final over = _failed == null || twice < _againWait || _untried(paths);
       _wait = over ? _againWait : (twice < _maxWait ? twice : _maxWait);
@@ -238,7 +290,7 @@ class TermFiles extends ChangeNotifier {
     }
     _out = null;
     if (_disposed) return got;
-    if (got != null) _merge(got, written);
+    if (got != null && got.looked) _merge(got.items, written);
     _plan();
     return got;
   }

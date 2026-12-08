@@ -29,18 +29,21 @@ class FakeGet implements FileGet {
 
   void got(GotFile f) => _done.complete(f);
   void fail(String why) => _done.completeError(FileError(why));
+  void big(int size) => _done.completeError(FileTooBig(size));
 }
 
 class FakeFiles implements FilesApi {
   final gets = <FakeGet>[];
   final asked = <(String, String)>[];
+  final overs = <int?>[];
 
   @override
-  Future<List<TermFile>?> list(String device, String term) async => const [];
+  Future<FileList?> list(String device, String term) async => const FileList([]);
 
   @override
-  FileGet get(String device, String addr) {
+  FileGet get(String device, String addr, {int? askOver}) {
     asked.add((device, addr));
+    overs.add(askOver);
     gets.add(FakeGet());
     return gets.last;
   }
@@ -59,7 +62,7 @@ void main() {
   /// What a writing means now, when a tap asks.
   late Future<TermFile?> Function(String written) meant;
   late List<TermFile>? listed;
-  Completer<List<TermFile>?>? listHeld;
+  Completer<FileList?>? listHeld;
   Completer<bool>? openHeld;
   late int lists;
   late FileOpener o;
@@ -72,7 +75,8 @@ void main() {
         list: () async {
           lists++;
           if (listFails) throw StateError('offline');
-          return listHeld?.future ?? listed;
+          final l = listed;
+          return listHeld?.future ?? (l == null ? null : FileList(l));
         },
         os: os,
         openLocal: (p) async {
@@ -124,23 +128,48 @@ void main() {
 
   test('a big file is asked about first', () => fakeAsync((a) {
         yes = false;
-        tap(file('a.mov', size: askOver + 1));
-        a.flushMicrotasks();
-        expect((confirms.length, api.gets.length), (1, 0));
+        // Whatever the list said: the size is what the device tells when the get begins.
+        for (final size in [null, 10, askOver + 1]) {
+          tap(file('a.mov', size: size));
+          a.flushMicrotasks();
+          api.gets.last.big(askOver + 7);
+          a.flushMicrotasks();
+          expect((confirms.last.path, confirms.last.size), ('/w/a.mov', askOver + 7));
+          expect((o.fetching, o.note.value), (false, null));
+        }
+        expect(confirms, hasLength(3));
+        expect(api.overs, [askOver, askOver, askOver]);
         yes = true;
-        tap(file('a.mov', size: askOver + 1));
+        tap(file('a.mov'));
         a.flushMicrotasks();
-        expect((confirms.length, api.gets.length), (2, 1));
-        api.gets.single.got(const GotFile('/c/a.mov'));
+        api.gets.last.big(askOver + 7);
         a.flushMicrotasks();
-        // At the limit, or with a size that is not known, it is just got.
-        tap(file('b.mov', size: askOver));
+        expect((confirms.length, api.overs.length, api.overs.last), (4, 5, null));
+        api.gets.last.got(const GotFile('/c/a.mov'));
+        a.flushMicrotasks();
+        expect(opened, ['/c/a.mov']);
+        // One whose bytes are here, or few, just comes.
+        tap(file('b.mov', size: askOver + 1));
         a.flushMicrotasks();
         api.gets.last.got(const GotFile('/c/b.mov'));
         a.flushMicrotasks();
-        tap(file('c.mov', size: null));
+        expect((confirms.length, opened.length), (4, 2));
+      }));
+
+  test('while the question is open nothing is said, and after it the get can be slow again', () => fakeAsync((a) {
+        final answer = Completer<bool>();
+        o.open(FileTarget(file('a.mov'), 'a.mov'), confirm: (_) => answer.future);
+        a.elapse(const Duration(seconds: 1));
+        expect(o.note.value, '正在取 a.mov…（点这里取消）');
+        api.gets.last.big(askOver + 1);
+        a.elapse(const Duration(seconds: 1));
+        expect((o.note.value, o.fetching), (null, true));
+        answer.complete(true);
+        a.elapse(const Duration(seconds: 1));
+        expect((api.gets.length, o.note.value), (2, '正在取 a.mov…（点这里取消）'));
+        o.stop();
         a.flushMicrotasks();
-        expect((confirms.length, api.gets.length), (2, 3));
+        expect((api.gets.last.stopped, o.fetching, o.note.value), (true, false, null));
       }));
 
   testWidgets('the question names the file and its size', (t) async {
@@ -149,21 +178,29 @@ void main() {
       context = c;
       return const SizedBox();
     })));
-    final f = FileTarget(file('a.mov', size: 12 * 1024 * 1024), 'a.mov');
-    unawaited(openTermFile(context, o, f));
+    final f = FileTarget(file('a.mov'), 'a.mov');
+    openTarget(context, f, o);
+    await t.pump();
+    api.gets.last.big(12 * 1024 * 1024);
     await t.pumpAndSettle();
     expect(find.text('a.mov 有 12 MB'), findsOneWidget);
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
-    expect(api.gets, isEmpty);
-    unawaited(openTermFile(context, o, f));
+    expect((api.gets.length, o.fetching), (1, false));
+    openTarget(context, f, o);
+    await t.pump();
+    api.gets.last.big(12 * 1024 * 1024);
     await t.pumpAndSettle();
     await t.tap(find.text('下载并打开'));
     await t.pumpAndSettle();
-    expect(api.gets, hasLength(1));
-    api.gets.single.got(const GotFile('/c/a.mov'));
+    expect(api.gets, hasLength(3));
+    api.gets.last.got(const GotFile('/c/a.mov'));
     await t.pumpAndSettle();
     expect(opened, ['/c/a.mov']);
+    // Nobody to get it.
+    openTarget(context, f, null);
+    await t.pumpAndSettle();
+    expect(api.gets, hasLength(3));
   });
 
   test('a_tap_takes_the_file_the_writing_means_now', () => fakeAsync((a) {
@@ -176,19 +213,6 @@ void main() {
         a.flushMicrotasks();
         expect(asked, ['a.md']);
         expect(api.asked, [('111', 'other')]);
-      }));
-
-  test('a_grown_file_is_asked_about', () => fakeAsync((a) {
-        meant = (_) => Future.delayed(const Duration(seconds: 1), () => file('a.mov', size: askOver + 1));
-        yes = false;
-        tap(file('a.mov'));
-        a.elapse(const Duration(milliseconds: 500));
-        expect(o.note.value, '正在取 a.mov…（点这里取消）');
-        a.elapse(const Duration(milliseconds: 500));
-        expect(confirms.single.size, askOver + 1);
-        expect(api.gets, isEmpty);
-        a.elapse(const Duration(seconds: 1));
-        expect((o.note.value, o.fetching), (null, false));
       }));
 
   test('a_tap_without_an_answer_uses_what_is_known', () => fakeAsync((a) {
@@ -218,7 +242,7 @@ void main() {
         a.flushMicrotasks();
         expect(api.gets, hasLength(2));
         // The late list is nobody's.
-        listHeld!.complete([file('a.md')]);
+        listHeld!.complete(FileList([file('a.md')]));
         a.flushMicrotasks();
         expect(api.gets, hasLength(2));
         expect(api.asked.last.$2, endsWith('b.md'));
@@ -349,16 +373,21 @@ void main() {
   test('runnable', () {
     const all = 'command tool sh bash zsh fish csh ksh app pkg mpkg dmg jar apk exe msi bat cmd com scr ps1 vbs vbe wsf '
         'wsh hta lnk url reg cpl pif desktop appimage run deb rpm scpt scptd applescript workflow terminal webloc '
-        'inetloc fileloc action prefpane mobileconfig';
+        'inetloc fileloc action prefpane mobileconfig '
+        'pl iso sparseimage sparsebundle afploc ftploc vncloc jnlp webarchive application appref-ms msix msixbundle appx '
+        'appxbundle appinstaller msp sct wsc scf settingcontent-ms library-ms search-ms diagcab rdp xll pyc osascript ipa '
+        'xpi crx vsix';
     for (final e in all.split(' ')) {
       for (final os in ['macos', 'linux', 'windows', 'ios', 'android']) {
         expect(runnable('/w/a.$e', os), isTrue, reason: '$e on $os');
       }
       expect(runnable('/w/A.${e.toUpperCase()}', 'macos'), isTrue);
     }
-    for (final e in 'js jse py pyw pyz rb pl msc chm'.split(' ')) {
-      expect(runnable('C:\\w\\a.$e', 'windows'), isTrue, reason: e);
-      expect(runnable('/w/a.$e', 'macos'), isFalse, reason: e);
+    // An editor opens these elsewhere.
+    for (final e in 'js jse py pyw pyz rb php lua msc chm'.split(' ')) {
+      for (final (os, runs) in [('windows', true), ('macos', false), ('linux', false), ('ios', false), ('android', false)]) {
+        expect(runnable('/w/a.$e', os), runs, reason: '$e on $os');
+      }
     }
     for (final p in ['/w/a.md', '/w/a', '/w/x.sh/a.md', '/w/x.app/a', '/w/a.sh.txt']) {
       expect(runnable(p, 'macos'), isFalse, reason: p);

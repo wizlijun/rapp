@@ -11,6 +11,7 @@ import 'package:rapp/embed/direct_keys.dart';
 import 'package:rapp/embed/panel_place.dart';
 import 'package:rapp/mobile_channel.dart';
 import 'package:rapp/platform_caps.dart';
+import 'package:rapp/system_open.dart' show openUrl;
 import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
@@ -803,7 +804,7 @@ void main() {
     /// The stage over [screen], its files asked for and answered.
     Future<void> start(WidgetTester t, {List<String> screen = rows, int? hist}) async {
       model.apply(scr(screen, hist: hist, limit: hist == null ? null : 2000));
-      fs.files = TermFiles(model: model, ask: () async => listed)..active = true;
+      fs.files = TermFiles(model: model, ask: () async => FileList(listed))..active = true;
       fs.opener = FileOpener(api: api, device: 'd', meant: (_) async => null, list: () async => null);
       await show(t);
       await t.pump();
@@ -843,13 +844,13 @@ void main() {
     List<(int, int, int)> spans(WidgetTester t) => [for (final l in painter(t).links) (l.y, l.x0, l.x1)];
 
     testWidgets('files are underlined when the answer comes, and in the history too', (t) async {
-      final answer = Completer<List<TermFile>?>();
+      final answer = Completer<FileList?>();
       model.apply(scr(rows, hist: 2, limit: 2000));
       model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['old docs/a.md', 'x'], hist: 2));
       fs.files = TermFiles(model: model, ask: () => answer.future)..active = true;
       await show(t);
       expect(spans(t), [(1, 3, 24)]);
-      answer.complete(listed);
+      answer.complete(FileList(listed));
       await t.pump();
       await t.pump();
       expect(spans(t), [(0, 4, 13), (1, 3, 24)]);
@@ -861,7 +862,7 @@ void main() {
       model.apply(scr(rows));
       await show(t);
       expect(spans(t), [(1, 3, 24)]);
-      fs.files = TermFiles(model: model, ask: () async => listed)..active = true;
+      fs.files = TermFiles(model: model, ask: () async => FileList(listed))..active = true;
       fs.changed();
       await t.pump();
       await t.pump();
