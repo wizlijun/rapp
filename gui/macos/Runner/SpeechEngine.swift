@@ -26,7 +26,7 @@ protocol SpeechEngine: AnyObject {
   /// Asks for this engine's undecided permissions, then calls `then` on the main thread.
   func askAccess(then: @escaping () -> Void)
   /// Starts a recording for the start numbered `gen` (`plugin.generation` moves on when it is overtaken).
-  /// It starts the microphone with `plugin.startAudio`, makes `plugin.run` its `SpeechRun`, and reports through
+  /// It makes `plugin.run` its `SpeechRun`, asks for the microphone with `plugin.startAudio`, and reports through
   /// `plugin.partial` / `final` / `failed`. `reply` gets `start`'s answer, once. After `run.finish` it reports
   /// exactly one `final` or `failed` (the plugin sends what it has `finalGrace` later); after `run.abort`, nothing.
   func start(_ gen: Int, hotwords: [String], pressedAt: TimeInterval, reply: @escaping (String) -> Void)
