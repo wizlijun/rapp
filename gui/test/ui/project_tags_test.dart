@@ -14,6 +14,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/project_tags.dart';
 import 'package:rapp/ui/scope.dart';
+import 'package:rapp/ui/session_block.dart' show accessoryRowHeight;
 import 'package:rapp/ui/sessions_tab.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/workspace_store.dart';
@@ -97,7 +98,8 @@ void main() {
       expect(tester.widget<Text>(hash).style?.color, tk.line);
       expect(tester.widget<Text>(find.descendant(of: mark('session', 't1'), matching: find.text('#'))).style?.color,
           isNot(tk.line));
-      expect(tester.getSize(mark('session', 't3')), const Size(44, 44));
+      // On the second line's row, so the title keeps the card's width (card-lines spec).
+      expect(tester.getSize(mark('session', 't3')), const Size(44, accessoryRowHeight));
       s.deleteProject(a.id);
       s.deleteProject(b.id);
       await tester.pump();

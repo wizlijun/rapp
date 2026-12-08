@@ -32,7 +32,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(90);
 const WAIT: Duration = Duration::from_secs(20);
 
 /// The errors a trace line has as they are. Any other may hold words of a system dialog: that one is `failed`.
-const KNOWN: [&str; 23] = [
+const KNOWN: [&str; 24] = [
     code::NOT_FOUND,
     code::AMBIGUOUS,
     code::BUSY,
@@ -42,6 +42,7 @@ const KNOWN: [&str; 23] = [
     code::TYPED,
     code::TOO_LONG,
     code::UNKNOWN_KEY,
+    code::NOT_A_KEY,
     code::EMPTY,
     code::NO_CALLER,
     code::NOT_OWN,

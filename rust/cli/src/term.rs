@@ -156,7 +156,7 @@ pub fn parse(verb: &str, args: &[String]) -> Result<(What, bool), String> {
 fn exit(code: &str) -> i32 {
     match code {
         "not found" | "ambiguous" | "gone" => 1,
-        USAGE | "too long" | "unknown key" | "empty" | "invalid name" | "invalid command" | "no such directory" => 2,
+        USAGE | "too long" | "unknown key" | "not a key" | "empty" | "invalid name" | "invalid command" | "no such directory" => 2,
         "asking" => 4,
         "not own" | "no caller" => 5,
         _ => 3,
@@ -186,6 +186,9 @@ fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
         "too long" => return (code, format!("太长，没有送；文字最多 {MAX_TEXT} 字节，键最多 100 个")),
         "unknown key" => {
             "有不认识的键名，没有送。能写 Esc、Enter、Tab、Space、Backspace、Delete、Up、Down、Left、Right、Home、End、PageUp、PageDown、F1 到 F12 和单个字符，前面可以加 Ctrl-、Alt-、Shift-"
+        }
+        "not a key" => {
+            "这个确认框只收按键，没有送。先用 rapp term read 看有哪些选项，再把文字写成选项前面的那个字符，比如 1；要按别的键就写 '' --no-enter --keys 键"
         }
         "empty" => "没有东西可送；写文字或 --keys，或者去掉 --no-enter",
         "no caller" => "不知道是哪个终端在运行这条命令；结束和答复，要在开它的那个 rApp 终端里运行",
@@ -649,7 +652,7 @@ mod tests {
     fn exit_codes() {
         for (n, codes) in [
             (1, &["not found", "ambiguous", "gone"][..]),
-            (2, &["usage", "too long", "unknown key", "empty", "invalid name", "invalid command", "no such directory"]),
+            (2, &["usage", "too long", "unknown key", "not a key", "empty", "invalid name", "invalid command", "no such directory"]),
             (4, &["asking"]),
             (5, &["not own", "no caller"]),
             (
@@ -732,6 +735,7 @@ mod tests {
         assert!(two.contains("term:pty:a、term:pty:b"), "{two}");
         assert!(line("open", json!({"error": "left open", "device": "1", "term": "term:pty:a"})).contains("1/term:pty:a"));
         assert!(line("send", json!({"error": "asking"})).contains("--answer"));
+        assert!(line("send", json!({"error": "not a key"})).contains("--no-enter --keys"));
         assert!(line("send", json!({"error": "unsure"})).contains("rapp term read"));
         assert!(line("open", json!({"error": "unsure"})).contains("rapp term ls"));
         let end = line("end", json!({"error": "unsure", "term": "term:pty:a"}));

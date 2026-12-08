@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/ui/card_detail.dart';
 import 'package:rapp/ui/card_lines.dart';
 import 'package:rapp/ui/lamp.dart';
+import 'package:rapp/ui/session_block.dart' show SessionCard;
 
 import 'helpers.dart';
 
@@ -110,5 +112,100 @@ void main() {
     expect(find.bySemanticsLabel('>_'), findsNothing);
     expect(find.text('claude · 等确认 · 1.0 KB/s'), findsOneWidget);
     expect(find.byTooltip('要执行 rm'), findsOneWidget);
+  });
+
+  group('the detail', () {
+    test('names each part, keeps what the line drops for repeating the title', () {
+      final l = cardLines(
+        title: 'claude',
+        kind: CardKind.cli,
+        program: 'claude',
+        status: const CardPart('等确认', CardTone.attention),
+        extraStatus: const [CardPart('推断')],
+        where: 'rapp-3',
+        others: ['MacBook'],
+      );
+      expect(l.second, '等确认 · 推断 · rapp-3 · MacBook');
+      expect(l.facts, const [
+        CardFact('程序', 'claude'),
+        CardFact('状态', '等确认 · 推断', CardTone.attention),
+        CardFact('终端', 'rapp-3'),
+        CardFact(null, 'MacBook'),
+      ]);
+    });
+
+    testWidgets('shows the title whole, the rows, the message, the note', (tester) async {
+      final long = '修复解析器在遇到连续空行时把下一段吞掉的问题，并补上回归测试';
+      final l = cardLines(
+        title: long,
+        kind: CardKind.cli,
+        program: 'claude',
+        status: const CardPart('等确认', CardTone.attention),
+        where: 'rapp-3',
+        message: '要执行 rm -rf build，允许吗？',
+      );
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 380,
+        child: CardDetailView(CardDetail(lines: l, facts: const [CardFact('设备', 'MacBook')], note: '周五前')),
+      )));
+      expect(find.text(long), findsOneWidget);
+      expect(find.text('命令行'), findsOneWidget);
+      for (final w in ['程序', 'claude', '状态', '等确认', '终端', 'rapp-3', '设备', 'MacBook', '备注', '周五前']) {
+        expect(find.text(w), findsOneWidget, reason: w);
+      }
+      expect(find.descendant(of: find.byKey(const Key('card-detail-message')), matching: find.text('要执行 rm -rf build，允许吗？')),
+          findsOneWidget);
+      // The title wraps: it is not cut to one line.
+      expect(tester.widget<Text>(find.byKey(const Key('card-detail-title'))).maxLines, isNull);
+    });
+
+    testWidgets('a long-press opens it; a button closes it, then does its work', (tester) async {
+      var picked = 0;
+      final l = cardLines(title: 't', kind: CardKind.gui, program: 'Safari');
+      await tester.pumpWidget(wrap(SizedBox(
+        width: 400,
+        child: SessionCard(
+          frameKey: const Key('f'),
+          lamp: Lamp.active,
+          title: 't',
+          second: const Text('Safari'),
+          spoken: 't',
+          detail: CardDetail(lines: l),
+          detailActions: [
+            CardDetailAction(key: const Key('act'), label: '做', onPick: (_, _) async => picked++),
+          ],
+        ),
+      )));
+      await tester.longPress(find.byKey(const Key('f')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-detail')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('act')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('card-detail')), findsNothing);
+      expect(picked, 1);
+    });
+  });
+
+  testWidgets('the title has the whole width: the controls sit on the second line', (tester) async {
+    final long = '一个很长很长的标题，' * 6;
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 320,
+      child: SessionCard(
+        frameKey: const Key('f'),
+        lamp: Lamp.notOpened,
+        title: long,
+        second: const Text('claude · 没有打开'),
+        spoken: 't',
+        dashed: true,
+        trailing: const Text('打开', key: Key('verb')),
+        mark: const SizedBox(key: Key('mark'), width: 44, height: 44),
+      ),
+    )));
+    final title = tester.getRect(find.text(long));
+    final verb = tester.getRect(find.byKey(const Key('verb')));
+    final mark = tester.getRect(find.byKey(const Key('mark')));
+    expect(title.right, greaterThan(mark.left), reason: 'the title runs over the controls\' column');
+    expect(verb.top, greaterThanOrEqualTo(title.bottom), reason: 'the verb is under the title, on the second line');
+    expect(mark.top, greaterThanOrEqualTo(title.bottom));
   });
 }
