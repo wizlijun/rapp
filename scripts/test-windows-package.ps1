@@ -154,7 +154,8 @@ try {
         $required = @(
             'rapp-gui.exe', 'rapp-svc.exe', 'rapp-service.exe', 'rapp-hub.exe',
             'rapp-host.exe', 'rapp-session.exe', 'rapp-term.exe', 'rapp-center.exe',
-            'rapp-speech.exe', 'rapp-cli.exe', 'conpty.dll', 'OpenConsole.exe', 'VERSION'
+            'rapp-speech.exe', 'rapp-cli.exe', 'conpty.dll', 'OpenConsole.exe',
+            'onnxruntime.dll', 'VERSION'
         )
         foreach ($name in $required) {
             if (-not (Test-Path -LiteralPath (Join-Path $unpackDir $name))) {
@@ -210,11 +211,14 @@ try {
         $true
     }
 
-    Check 'LICENSE.ConPTY.txt present with MIT notice' {
-        $lic = Join-Path $unpackDir 'LICENSE.ConPTY.txt'
-        if (-not (Test-Path -LiteralPath $lic)) { return $false }
-        $txt = Get-Content -LiteralPath $lic -Raw
-        ($txt -match 'MIT License')
+    Check 'LICENSE.ConPTY.txt and LICENSE.ONNXRuntime.txt present with MIT notice' {
+        foreach ($name in @('LICENSE.ConPTY.txt', 'LICENSE.ONNXRuntime.txt')) {
+            $lic = Join-Path $unpackDir $name
+            if (-not (Test-Path -LiteralPath $lic)) { return $false }
+            $txt = Get-Content -LiteralPath $lic -Raw
+            if (-not ($txt -match 'MIT License')) { return $false }
+        }
+        $true
     }
 
     Check 'executables report matching version and protocol' {

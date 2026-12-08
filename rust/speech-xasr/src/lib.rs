@@ -1,15 +1,15 @@
 //! Offline Chinese + English speech recognition with X-ASR-zh-en (Gilgamesh-J/X-ASR, Apache-2.0) on ONNX Runtime
 //! (design: docs/superpowers/specs/2026-12-08-rapp-xasr-design.md). The decoding follows sherpa-onnx's streaming
 //! Zipformer2 transducer (Apache-2.0). The C functions are for the Apple apps (gui/macos/Runner/SpeechXasr.h).
-//! Apple and Android only so far: empty elsewhere.
-#![cfg(any(target_vendor = "apple", target_os = "android"))]
+//! Apple, Android, and Windows only: empty on Linux.
+#![cfg(any(target_vendor = "apple", target_os = "android", windows))]
 
 mod fbank;
 mod model;
 pub mod pack;
 mod stream;
 
-pub use model::Model;
+pub use model::{runtime_available, Model};
 pub use stream::Stream;
 
 use std::ffi::{c_char, CStr, CString};

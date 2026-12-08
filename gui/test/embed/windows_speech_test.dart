@@ -56,15 +56,16 @@ class _FakeProcess implements Process {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('engine, status, download, start/partial/timing/final follow macOS contract', () async {
+  test('engine, status, download, delete, start/partial/timing/final follow macOS X-ASR contract', () async {
     final proc = _FakeProcess();
+    var ready = false;
     proc.onCommand = (cmd) {
       final id = cmd['id'];
       switch (cmd['cmd']) {
         case 'engine':
           proc.emit({
             'event': 'status',
-            'status': {'engine': 'system', 'model': 'missing', 'size': 102920639},
+            'status': {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
           });
           proc.emit({
             'event': 'engine',
@@ -74,11 +75,22 @@ void main() {
             'denied': '需要麦克风权限',
             'unavailable': '暂不可用',
           });
+        case 'download':
+          ready = true;
+        case 'delete':
+          ready = false;
+          proc.emit({
+            'event': 'status',
+            'status': {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
+          });
+          proc.emit({'event': 'delete_reply', 'id': id, 'ok': true});
         case 'status':
           proc.emit({
             'event': 'status_reply',
             'id': id,
-            'status': {'engine': 'wx', 'model': 'ready', 'size': 102920639},
+            'status': ready
+                ? {'engine': 'xasr', 'kind': 'xasr', 'model': 'ready', 'size': 133895136}
+                : {'engine': 'system', 'kind': 'xasr', 'model': 'missing', 'size': 133895136},
           });
         case 'start':
           proc.emit({'event': 'start_reply', 'id': id, 'result': 'ok'});
@@ -106,13 +118,16 @@ void main() {
     expect(voice.engineName, 'system');
     expect(voice.finalWait, const Duration(milliseconds: 5100));
     expect(voice.engineStatus.value?.engine, 'system');
+    expect(voice.engineStatus.value?.kind, 'xasr');
     expect(voice.engineStatus.value?.model, 'missing');
+    expect(voice.engineStatus.value?.canDownload, isTrue);
 
     await voice.downloadModel();
     expect(proc.sent.any((m) => m['cmd'] == 'download'), isTrue);
     await Future<void>.delayed(Duration.zero);
-    expect(voice.engineStatus.value?.engine, 'wx');
+    expect(voice.engineStatus.value?.engine, 'xasr');
     expect(voice.engineStatus.value?.model, 'ready');
+    expect(voice.engineStatus.value?.canDelete, isTrue);
 
     expect(await voice.start(), VoiceStart.ok);
     proc.emit({'event': 'level', 'value': 0.45});
@@ -125,6 +140,12 @@ void main() {
     expect(out, '你好世界');
     expect(voice.lastTiming?.firstPartialMs, 120);
     expect(voice.lastTiming?.finalMs, 80);
+
+    await voice.deleteModel();
+    expect(proc.sent.any((m) => m['cmd'] == 'delete'), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(voice.engineStatus.value?.engine, 'system');
+    expect(voice.engineStatus.value?.model, 'missing');
     // Persistent worker stays alive across calls without re-spawning.
     expect(spawns, 1);
   });

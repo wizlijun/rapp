@@ -1,6 +1,6 @@
 // Windows speech transport: a persistent `rapp-speech.exe` worker speaking newline-delimited JSON
 // on stdin/stdout, aligned with macOS `SpeechPlugin` + `SpeechEngineAuto`:
-// WeChat offline ASR (`rapp-speech-wx`) once downloaded & loaded, falling back to Windows system
+// X-ASR offline ASR (`rapp-speech-xasr`) once downloaded & loaded, falling back to Windows system
 // speech recognition (SAPI 5) until ready.
 import 'dart:async';
 import 'dart:convert';
@@ -213,6 +213,11 @@ class WindowsSpeechChannel extends MethodChannel
         if (c != null && !c.isCompleted) {
           c.complete(raw['status']);
         }
+      case 'delete_reply':
+        final c = _pending.remove(id);
+        if (c != null && !c.isCompleted) {
+          c.complete(raw['ok'] == true);
+        }
       case 'start_reply':
         final c = _pending.remove(id);
         final res = raw['result'] is String ? raw['result'] as String : 'unavailable';
@@ -333,6 +338,9 @@ class WindowsSpeechChannel extends MethodChannel
       case 'download':
         final p = await _ensureProcess();
         if (p != null) _send({'cmd': 'download'});
+        return null;
+      case 'delete':
+        await _request({'cmd': 'delete'}, replyWait);
         return null;
       case 'start':
         return await _start(arguments) as T;

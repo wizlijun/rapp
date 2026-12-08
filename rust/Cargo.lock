@@ -312,7 +312,7 @@ checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
 dependencies = [
  "glob",
  "libc",
- "libloading",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -1336,6 +1336,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libloading"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "libz-sys"
 version = "1.1.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1572,6 +1582,7 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
+ "libloading 0.9.1",
  "ndarray",
  "ort-sys",
  "smallvec",
@@ -1944,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-android-ffi"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "flate2",
  "libc",
@@ -1954,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-android-speech-xasr"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "jni",
@@ -1963,7 +1974,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-center"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "http-body-util",
@@ -1977,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-cli"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "libc",
@@ -1990,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-core"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2001,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-client-gtk"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "gtk4",
@@ -2012,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-conn"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2032,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-core"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -2048,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-linux"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -2072,7 +2083,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-host-windows"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "png",
  "rapp-host-core",
@@ -2086,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-hub"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "quinn",
@@ -2105,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-hub-ffi"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "rapp-hub",
  "rapp-net",
@@ -2117,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-net"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "if-addrs",
@@ -2138,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-ports"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "rapp-conn",
  "rapp-net",
@@ -2151,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-relay"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2173,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-service"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2202,11 +2213,11 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-linux"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "libc",
- "rapp-speech-wx",
+ "rapp-speech-xasr",
  "serde_json",
  "tempfile",
  "whisper-rs",
@@ -2215,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-wx"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "hound",
@@ -2227,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-speech-xasr"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -2240,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-macos"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "libc",
@@ -2254,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-svc-windows"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "rapp-net",
  "rapp-update",
@@ -2267,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-term"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2287,7 +2298,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-testkit"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "quinn",
@@ -2312,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-update"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "rapp-net",
@@ -2325,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "rapp-wire"
-version = "0.15.155"
+version = "0.15.156"
 dependencies = [
  "anyhow",
  "data-encoding",
