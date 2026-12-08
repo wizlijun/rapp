@@ -574,7 +574,8 @@ pub struct Ps {
     /// The Unix second the program last stopped (working or blocked to done, error or idle); 0 if never.
     #[serde(default)]
     pub stopped: u64,
-    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
+    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last. Not when only
+    /// `children` or `children_more` do.
     #[serde(default)]
     pub seq: u64,
     /// What a program that only reports that it asks (OpenCode) has on its screen; none until that was read.
@@ -747,18 +748,14 @@ impl Tracker {
                     && n.app == old.app
                     && n.msg == old.msg
                     && n.progress == old.progress;
-                let kids = n.children != old.children || n.children_more != old.children_more;
                 if !same || stopped_changed || new_question {
                     self.seq += 1;
                     changed = true;
-                } else if kids {
-                    changed = true;
-                    // The GUI takes `seq` of a blocked state as the identity of the question: it notifies once for each
-                    // and refuses a reply that carries an old one as "changed". A child that only moves under the same
-                    // question must not make it another one. Otherwise the number goes up as for any change.
-                    if n.state != State::Blocked.as_str() {
-                        self.seq += 1;
-                    }
+                } else {
+                    // `seq` says that the program's own state moved, which a child's change alone does not. The GUI takes
+                    // it for the question asked. A reply, and the Host component's patrol, take what was typed before it
+                    // moved for gone, and would type onto half a line. `rapp term wait --after` waits for it.
+                    changed = n.children != old.children || n.children_more != old.children_more;
                 }
                 if same && !new_question {
                     n.ask = old.ask;
@@ -1361,21 +1358,29 @@ mod tests {
     }
 
     #[test]
-    fn a_child_that_changes_moves_the_number() {
-        let mut t = Tracker::default();
-        put(&mut t, "state=working");
-        let (seq, since) = (t.ps().unwrap().seq, t.ps().unwrap().since);
-        assert!(t.feed(&rep("state=working:id=a"), 150).changed);
-        assert_eq!((t.ps().unwrap().seq, ids(t.ps().unwrap())), (seq + 1, vec!["a"]));
-        assert!(t.feed(&rep("state=done:id=a"), 160).changed);
-        let ps = t.ps().unwrap();
-        assert_eq!((ps.seq, ps.children[0].state.as_str()), (seq + 2, "done"));
-        assert!(t.feed(&rep("state=clear:id=a"), 170).changed);
-        let ps = t.ps().unwrap();
-        assert_eq!((ps.seq, ps.children.is_empty(), ps.since), (seq + 3, true, since));
-        // The same report again changes nothing.
-        assert!(!t.feed(&rep("state=clear:id=a"), 180).changed);
-        assert_eq!(t.ps().unwrap().seq, seq + 3);
+    fn a_child_that_changes_leaves_the_number() {
+        for state in ["idle", "working", "done", "blocked", "error"] {
+            let mut t = Tracker::default();
+            // Stopped once, to see that this stays too.
+            t.feed(&rep("state=working"), 80);
+            t.feed(&rep("state=done"), 90);
+            put(&mut t, &format!("state={state}"));
+            let root = t.ps().unwrap().clone();
+            assert_eq!(root.stopped, 90);
+            assert!(t.feed(&rep("state=working:id=a"), 150).changed, "{state}");
+            assert_eq!(ids(t.ps().unwrap()), ["a"]);
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=done:id=a"), 160).changed, "{state}");
+            assert_eq!(t.ps().unwrap().children[0].state, "done");
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=clear:id=a"), 170).changed, "{state}");
+            assert_eq!(*t.ps().unwrap(), root);
+            // The same report again changes nothing.
+            assert!(!t.feed(&rep("state=clear:id=a"), 180).changed, "{state}");
+            // The program's own next state gets the next number.
+            t.feed(&rep("state=working:app=x"), 190);
+            assert_eq!(t.ps().unwrap().seq, root.seq + 1, "{state}");
+        }
     }
 
     #[test]

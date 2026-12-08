@@ -269,17 +269,16 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
     let fill = restoring.as_ref().and_then(|r| {
         let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
-        let fill = super::resume::fill(r, &shell_of(&opts.command), &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
-        let resume = r.resume.clone().filter(saved::Resume::ok);
-        let prog = resume.as_ref().and_then(|r| r.argv.first()).map(|p| super::fg::prog_name(p));
+        let shell = shell_of(&opts.command);
+        let fill = super::resume::fill(r, &shell, &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
         // Over the one given: a session is often found only from the directory it was in.
         let dir = fill.as_ref().and_then(|f| f.cwd.clone());
         if let Some(d) = &dir {
             opts.cwd = Some(d.into());
         }
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending = r.cmd.clone().or_else(|| r.prog.clone()).or(prog);
-        st.pending_resume = resume;
+        st.pending = super::resume::waiting(r, &shell);
+        st.pending_resume = r.resume.clone().filter(saved::Resume::ok);
         st.prefill = fill.is_some();
         st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
@@ -1919,6 +1918,28 @@ mod tests {
         let ps = sh.status().ps.unwrap();
         assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), ("working", 0, seq + 1));
         assert_eq!(sh.st().unwrap().seq, seq + 1);
+    }
+
+    #[test]
+    fn a_child_that_changes_does_not_hide_what_was_typed() {
+        use super::super::reply::{apply, Reply};
+        let (sh, mut rx) = super::super::reply::tests::shared();
+        print(&sh, b"\x1b]7501;state=idle\x07");
+        let st = sh.st();
+        // Half a line, with no Enter yet.
+        sh.note_input();
+        let reports = [(&b"\x1b]7501;state=working:id=a\x07"[..], 1), (b"\x1b]7501;state=done:id=a\x07", 1), (b"\x1b]7501;state=clear:id=a\x07", 0)];
+        for (report, children) in reports {
+            print(&sh, report);
+            // As the Host component does: for the status it just saw.
+            let ps = sh.status().ps.unwrap();
+            assert_eq!(ps.children.len(), children);
+            let r = Reply { seq: Some(ps.seq), text: Some("x".into()), enter: true, ..Default::default() };
+            assert_eq!(apply(&sh, &r), Err(serde_json::json!({ "error": "typed", "seq": ps.seq })));
+            // Nor is it what `rapp term wait --after` waits for.
+            assert_eq!(sh.st(), st);
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

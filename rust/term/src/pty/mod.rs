@@ -86,7 +86,7 @@ pub struct Shared {
     pub seq_ms: AtomicU64,
     /// The `input_ms` of a [`reply::REJECT`] that may need its second step; 0 for none.
     pub refusing: AtomicU64,
-    /// How often `ps` changed, its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
+    /// How often `ps` changed (`ps.seq`), its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
     pub ps_seq: AtomicU64,
     /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.
     pub shell_last: AtomicBool,

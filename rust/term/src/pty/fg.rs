@@ -22,7 +22,8 @@ pub struct Fg {
 pub fn prog_name(argv0: &str) -> String {
     let base = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
     let base = base.trim_start_matches('-');
-    let base = if base.len() > 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe") {
+    // Bytes: four from the end may be inside a character.
+    let base = if base.len() > 4 && base.as_bytes()[base.len() - 4..].eq_ignore_ascii_case(b".exe") {
         &base[..base.len() - 4]
     } else {
         base
@@ -462,6 +463,8 @@ mod tests {
     fn prog_name_strips_exe() {
         assert_eq!(prog_name(r"C:\x\Claude.EXE"), "Claude");
         assert_eq!(prog_name(r"C:\Windows\System32\cmd.exe"), "cmd");
+        assert_eq!(prog_name("/x/中文"), "中文");
+        assert_eq!(prog_name("/x/中文.exe"), "中文");
         assert_eq!(prog_name("-zsh"), "zsh");
         assert_eq!(prog_name("/usr/local/bin/claude"), "claude");
     }

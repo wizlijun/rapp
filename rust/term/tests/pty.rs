@@ -628,6 +628,37 @@ async fn a_resume_that_cannot_be_filled_now_is_kept() {
     wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
 }
 
+/// The name of the program is no command to save: the next restore would type it as it is.
+#[tokio::test]
+async fn a_resume_with_no_command_beside_it_is_kept_alone() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000ac";
+    let mut snap = save_reported(&term, k, &["/x/a;echo RAN", "y"], home.path());
+    (snap.cmd, snap.prog) = (None, None);
+    saved::write(&term, &snap).unwrap();
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("'/x/a;echo RAN' y");
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.cwd.is_some());
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&None, &None, &snap.resume));
+    drop(w);
+    // Its directory is gone by the next time: there is nothing else to type, and it still waits.
+    let gone = saved::Resume { cwd: Some(home.path().join("later").display().to_string()), ..snap.resume.unwrap() };
+    let snap = Snapshot { resume: Some(gone), saved: 1300, pid: None, ..s };
+    saved::write(&term, &snap).unwrap();
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    let end = Instant::now() + WAIT;
+    while wait_status(&term, "work").await.prompt != Some(true) {
+        assert!(Instant::now() < end, "never at an empty prompt: {:?}", w.output());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&None, &None, &snap.resume));
+    assert!(!w.output().contains("RAN"), "{:?}", w.output());
+    // The user goes on with something else.
+    w.type_in(b"true\r");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
 /// A bash with `locale`, its line in vi mode and its prompt `ps1`, that restores `k`.
 fn bash_restoring(term: &Path, home: &Path, k: &str, locale: &str, ps1: &str) -> Window {
     std::fs::write(home.join(".bash_profile"), format!("PS1='{ps1}'\nset -o vi\n")).unwrap();

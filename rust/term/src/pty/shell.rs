@@ -222,7 +222,7 @@ pub struct ShellState {
     /// The restored command still waiting for the user.
     pub pending: Option<String>,
     /// What its program had reported to be taken up again with (OSC 7577), if it did, also when that could not be typed
-    /// this time. Goes with `pending`, or when a program reports.
+    /// this time. Goes at the next run like `pending`, which may be none beside it, or when a program reports.
     pub pending_resume: Option<super::saved::Resume>,
     /// The hook said it reports no runs; once said, it holds for the shell.
     pub norun: bool,

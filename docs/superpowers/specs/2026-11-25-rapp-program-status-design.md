@@ -181,7 +181,7 @@ pub struct Ps {
     pub progress: Option<u8>,
     pub since: u64,               // 进入这个状态的 Unix 秒
     pub stopped: u64,             // 最近一次从 working 或 blocked 变成 done、error、idle 的 Unix 秒；没有过是 0
-    pub seq: u64,                 // 说了算的那条每变一次加一；子记录变了也加一，blocked 期间除外
+    pub seq: u64,                 // 说了算的那条每变一次加一；只有子记录变了不加
     pub children: Vec<Child>,     // 子记录（子 agent），按 id 排，最多 8 条；没有就不写
     pub children_more: u32,       // 还有几条没列出来；0 就不写
 }
@@ -193,7 +193,7 @@ pub struct Child {
 }
 ```
 
-- `children`、`children_more` 是 2026-12-08 加的（`2026-12-08-rapp-osc-7501-7577-design.md` §5 A1）。主控台还没有显示它们。`blocked` 期间只有子记录变了时 `seq` 不动，因为主控台拿它认“哪一次提问”。
+- `children`、`children_more` 是 2026-12-08 加的（`2026-12-08-rapp-osc-7501-7577-design.md` §5 A1）。主控台还没有显示它们。只有子记录变了时 `seq` 不动：主控台拿它认“哪一次提问”，Host 组件拿它认“之前打的字还在不在”（同一份规格 §14 D10）。
 - 旧版的 `rapp-term run` 不发 `ps`，新版的服务读到没有就按现在的规则走。两边谁先升级都不坏。`LOCAL_V` **不加一**（review 定）：`Status` 没有 `deny_unknown_fields`，`ps` 是带 `#[serde(default)]` 的可选字段，旧服务读新 `Status` 会忽略它，新服务读旧的得到 `None`。
 - 服务和 hub 原样转这个字段：hub 把 `r["terms"]` 整个当 JSON 转（`rust/hub/src/terms.rs:92`、`:185`），不用改。主控台要改解析（§5.6）。
 - testkit 里有断言整行会话列表的测试，加字段后跑 `cargo test --workspace`，不要只跑 `rapp-term` 一个 crate。

@@ -116,6 +116,18 @@ pub fn fill(s: &Snapshot, shell: &str, utf8: &dyn Fn() -> bool, is_dir: impl Fn(
     })
 }
 
+/// The command that waits for the user in a terminal restored from `s`, which runs `shell`: the one it had, or else the
+/// name of the program that reported. That is saved as the terminal's command, which the next restore types as it is, so
+/// only a plain word will do. With none, `s.resume` waits alone.
+pub fn waiting(s: &Snapshot, shell: &str) -> Option<String> {
+    s.cmd.clone().or_else(|| s.prog.clone()).or_else(|| {
+        let name = super::fg::prog_name(s.resume.as_ref().filter(|r| r.ok())?.argv.first()?);
+        // What is not ASCII gets quotes, whatever the locale.
+        let typed = line(std::slice::from_ref(&name), shell, &|| false)?;
+        (typed == name).then_some(name)
+    })
+}
+
 /// The locale of a program with the variables `var`, for the characters it reads; empty when none says.
 pub fn locale(var: impl Fn(&str) -> Option<String>) -> String {
     ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().filter_map(var).find(|v| !v.is_empty()).unwrap_or_default()
@@ -391,6 +403,29 @@ mod tests {
         assert_eq!(line(&words(&["a=b", "x"]), "/bin/zsh"), None);
         assert_eq!(line(&words(&["", "x"]), "/bin/zsh"), None);
         assert_eq!(line(&[], "/bin/zsh"), None);
+    }
+
+    #[test]
+    fn only_a_plain_name_waits_as_a_command() {
+        let of = |argv0: &str| Snapshot { resume: Some(saved::Resume { argv: words(&[argv0, "x"]), cwd: None, at: 1 }), ..Default::default() };
+        for shell in ["/bin/zsh", "/bin/bash", "/opt/bin/fish"] {
+            for (argv0, name) in [("pi", "pi"), ("/opt/my tools/pi-2.0", "pi-2.0")] {
+                assert_eq!(waiting(&of(argv0), shell).as_deref(), Some(name), "{shell}");
+            }
+            for argv0 in ["/x/a;b", "/x/a b", "/x/$(id)", "/x/it's", "/x/a\nb", "/x/a=b", "/x/=b", "/x/~", "/x/中文", "/x/", "/x/-"] {
+                assert_eq!(waiting(&of(argv0), shell), None, "{shell} {argv0:?}");
+            }
+        }
+        // Its quotes are not known.
+        assert_eq!(waiting(&of("pi"), "/bin/sh"), None);
+        // One that may not be stored, and none at all.
+        let secret = saved::Resume { argv: words(&["pi", "--token=x"]), cwd: None, at: 1 };
+        assert_eq!(waiting(&Snapshot { resume: Some(secret), ..Default::default() }, "/bin/zsh"), None);
+        assert_eq!(waiting(&Snapshot::default(), "/bin/zsh"), None);
+        // The command it had goes before it, then that one's program.
+        let s = Snapshot { prog: Some("claude".into()), ..of("pi") };
+        assert_eq!(waiting(&s, "/bin/zsh").as_deref(), Some("claude"));
+        assert_eq!(waiting(&Snapshot { cmd: Some("claude -c".into()), ..s }, "/bin/zsh").as_deref(), Some("claude -c"));
     }
 
     #[test]

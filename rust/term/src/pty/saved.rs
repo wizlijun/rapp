@@ -226,12 +226,22 @@ pub fn clean_cmd(raw: &str) -> (Option<String>, Option<String>) {
     (Some(line.to_string()), prog)
 }
 
-/// [`secret_name`] for a reported command: of a URL the name in its query, a path is none, and the word `bypass` is no
-/// `pass` (`codex --dangerously-bypass-approvals-and-sandbox`).
+/// [`secret_name`] for a reported command: of a URL the name in its query, of a path the last part (npm's
+/// `--//registry.npmjs.org/:_authToken`), and the word `bypass` is no `pass`
+/// (`codex --dangerously-bypass-approvals-and-sandbox`).
 fn secret_option(name: &str) -> bool {
-    let name = name.rsplit(['?', '&']).next().unwrap_or_default();
+    let name = name.rsplit(['?', '&', '/']).next().unwrap_or_default();
     let part = |p: &str| !p.eq_ignore_ascii_case("bypass") && secret_name(p);
-    !name.contains('/') && name.split(|c: char| !c.is_ascii_alphanumeric()).any(part)
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(part)
+}
+
+/// Whether `w`, the word behind `prev`, has the name of a secret before a colon: a header's (`X-Api-Key: x`,
+/// `-H X-Api-Key:x`) or a JSON member's (`{"apiKey":"x"}`). Any other colon may be a host's or a path's.
+fn secret_field(prev: &str, w: &str) -> bool {
+    let header = ["-H", "--header"].contains(&prev) || w.starts_with("-H") || w.starts_with("--header=");
+    let name = w.strip_suffix(':').or_else(|| w.split_once(':').map(|(name, _)| name).filter(|_| header));
+    let member = |(i, _)| secret_option(w[..i].rsplit('"').next().unwrap_or_default());
+    name.is_some_and(secret_option) || w.match_indices("\":").any(member)
 }
 
 /// Whether a reported command may be stored: not too long, and without a known kind of secret. Narrower than
@@ -243,9 +253,12 @@ pub fn resume_ok(argv: &[String]) -> bool {
         let names = w.rsplit_once('=').map(|(names, _)| names).or(w.starts_with('-').then_some(w));
         names.is_some_and(|n| n.split('=').any(secret_option)) || w.split('=').any(known_token)
     };
+    let words = || argv.iter().flat_map(|a| a.split_whitespace());
     lens().all(|n| n <= MAX_ARG)
         && lens().sum::<usize>() <= MAX_ARGV
-        && !argv.iter().any(|a| has_url_password(a) || a.split_whitespace().any(secret))
+        && !argv.iter().any(|a| has_url_password(a))
+        && !words().any(secret)
+        && !std::iter::once("").chain(words()).zip(words()).any(|(prev, w)| secret_field(prev, w))
 }
 
 fn dir(term_dir: &Path) -> PathBuf {
@@ -610,8 +623,15 @@ mod tests {
             "tool --BYPASS=1 --no_bypass",
             "pi --session=/x/monkey/a=b",
             "cc -I/x/monkey/include",
+            "npm --//registry.npmjs.org/:registry=https://h/",
+            "scp keys.h:f monkey:x",
+            "docker run -v /x/keys:/y keycloak:latest",
+            "curl -H Accept:text/plain https://h/keys:x",
         ] {
             assert!(resume_ok(&words(line)), "{line}");
+        }
+        for word in [r#"{"model":"key","env":{"A":"token"}}"#, "Accept: text/plain", "fix: the key"] {
+            assert!(resume_ok(&["x".into(), word.into()]), "{word}");
         }
     }
 
@@ -632,13 +652,34 @@ mod tests {
             "curl https://h/r?a=1&api_key=y",
             "curl --url=https://h/r?token=y",
             "git clone https://u:p@h/",
+            "npm --//registry.npmjs.org/:_authToken=VALUE",
+            "npm --//registry.npmjs.org/:_authToken VALUE",
+            "x --api-key:y",
+            "curl -H X-Api-Key:a/b",
+            "curl -HX-Api-Key:a/b",
+            "curl --header X-Api-Key:a/b",
+            "curl --header=X-Api-Key:a/b",
         ] {
             assert!(!resume_ok(&words(line)), "{line}");
         }
         // A command line inside a word.
-        for word in ["tool --token x", "curl -H 'Bearer abc'", "A='sk-abc' tool"] {
+        for word in ["tool --token x", "curl -H 'Bearer abc'", "A='sk-abc' tool", "curl -H 'X-Api-Key: x' u", "curl -H 'X-Api-Key:x' u"] {
             assert!(!resume_ok(&["sh".into(), "-c".into(), word.into()]), "{word}");
         }
+        // A header, and a member of a JSON object.
+        for (option, word) in [
+            ("-H", "X-Api-Key: x"),
+            ("-H", "Authorization: Basic x"),
+            ("--header", "authorization: Basic x"),
+            ("--settings", r#"{"apiKey":"x"}"#),
+            ("--settings", r#"{"apiKey": "x"}"#),
+            ("--settings", r#"{"model":"o3","env":{"API_KEY":"x"}}"#),
+            ("--config", r#"{\"apiKey\":\"x\"}"#),
+        ] {
+            assert!(!resume_ok(&["x".into(), option.into(), word.into()]), "{word}");
+        }
+        assert!(!resume_ok(&words(r#"x --settings={"apiKey":"x"}"#)));
+        assert!(!resume_ok(&["curl".into(), "--header=X-Api-Key: x".into()]));
     }
 
     #[test]
