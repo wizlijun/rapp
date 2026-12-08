@@ -363,14 +363,20 @@ public func appsText(_ apps: [SharedApp]) -> String {
 
 // MARK: open-file
 
-/// The apps that run, install or unpack what they open.
+/// The apps that run, install or unpack what they open, in lower case.
 private let runners: Set<String> = [
     "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.apple.installer",
-    "com.apple.scripteditor2", "com.apple.diskimagemounter", "com.apple.archiveutility",
+    "com.apple.scripteditor2", "com.apple.diskimagemounter", "com.apple.archiveutility", "net.kovidgoyal.kitty",
+    "com.github.wez.wezterm", "dev.warp.warp-stable", "org.alacritty", "co.zeit.hyper", "com.apple.automator",
+    "com.apple.jarlauncher",
 ]
 
 /// Whether `open-file` leaves a file alone whose default app this is. Bundle ids are case-blind.
-public func runsWhatItOpens(_ bundleID: String) -> Bool { runners.contains(bundleID.lowercased()) }
+public func runsWhatItOpens(_ bundleID: String) -> Bool {
+    let id = bundleID.lowercased()
+    // Python Launcher, and whatever else comes with Python.
+    return runners.contains(id) || id.hasPrefix("org.python.")
+}
 
 // MARK: Output
 
