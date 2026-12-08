@@ -34,18 +34,21 @@ impl Giver for Other<'_> {
     }
 }
 
-/// IPC `res_get` `{"addr","ui","ask_over"?}`: the file of that address as a path on this device, with one line in the trace.
+/// IPC `res_get` `{"addr","ui","ask_over"?,"refs"?}`: the file of that address as a path on this device, with one line in the trace.
 /// An address of this very device gives the file itself. When `asker` goes away the transfer is broken off. When more than
 /// `ask_over` bytes must come, none does and there is no line: the error is `big`, with the `size` of the file.
+/// `refs`, only with `ui`: what a document of another device refers to comes too, as far as it does (`fetch_refs`), before the
+/// reply, which is about the document alone.
 pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return own_lack(r),
     };
-    let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
-    let Some((device, term, path)) = addr else { return err("bad address") };
+    let Some((device, term, path)) = addressed(cmd) else { return err("bad address") };
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
+    let other = Other { state, device: &device, asker };
+    let mut copy = None;
     let r = if mine {
         match open(state, &term, &path, ui, ("local", None)).await {
             Ok(f) => ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false})),
@@ -53,7 +56,11 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         }
     } else {
         match store::local_path(&data, &device, &path) {
-            Ok(dest) => fetch::fetch(&data, &dest, &Other { state, device: &device, asker }, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await,
+            Ok(dest) => {
+                let r = fetch::fetch(&data, &dest, &other, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await;
+                copy = (r["ok"] == true && r["stale"] != true).then_some(dest);
+                r
+            }
             Err("bad address") => return err("bad address"),
             Err(e) => err(e),
         }
@@ -62,12 +69,22 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         return r;
     }
     let line = rapp_conn::res::log::got(ts, (!mine).then_some(device.as_str()), (&term, &path), ui, moved, &r);
-    super::log::noted(state, data, own, line).await;
+    super::log::noted(state, data.clone(), own.clone(), line).await;
+    if let Some(copy) = copy.filter(|_| ui && cmd["refs"] == true) {
+        for line in fetch::fetch_refs(&data, &device, &other, &term, &path, &copy).await {
+            super::log::noted(state, data.clone(), own.clone(), line).await;
+        }
+    }
     r
 }
 
+/// Device, session and path of the `addr` in `cmd`; None when that is none of a device.
+pub(super) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
+    cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(device, ..)| rapp_net::crypto::is_valid_id(device))
+}
+
 /// Why a device could not be asked, as the reply has it.
-fn unasked(e: PipeErr) -> String {
+pub(super) fn unasked(e: PipeErr) -> String {
     match e {
         PipeErr::Other(why) => fetch::unasked(&why).into(),
         e => e.as_str().into(),
@@ -81,14 +98,9 @@ pub(super) async fn ask(state: &State, device: &str, op: &Op, asker: &Asker) -> 
         _ = asker.gone() => return Err(BROKEN.into()),
     };
     if head["ok"] != true {
-        return Err(refusal(&head));
+        return Err(fetch::refusal(&head));
     }
     Ok((s, head))
-}
-
-/// The error of a reply that is not `ok`.
-pub(super) fn refusal(reply: &Value) -> String {
-    reply["error"].as_str().unwrap_or("bad reply").into()
 }
 
 #[cfg(test)]

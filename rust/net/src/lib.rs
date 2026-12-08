@@ -1,6 +1,9 @@
 //! Shared pieces of rapp-service and rapp-hub (spec §1).
 
+#[cfg(target_vendor = "apple")]
+pub mod added;
 pub mod addr;
+pub mod auth_pack;
 pub mod bins;
 pub mod config;
 pub mod crypto;

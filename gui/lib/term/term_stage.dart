@@ -23,11 +23,13 @@ import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
 import '../layout/layout_keys.dart';
+import '../phone/widgets.dart' show phoneTap;
 import '../platform_caps.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
 import '../ui/scope_keys.dart';
 import '../ui/tokens.dart';
+import 'attach_source.dart' show FileDropTarget;
 import 'end_term_dialog.dart';
 import 'open_file.dart';
 import 'sgr.dart' show TermLine;
@@ -79,6 +81,7 @@ class TermStage extends StatefulWidget {
     this.onWake,
     this.widthFit = false,
     this.cover = 0,
+    this.phoneEnter,
   });
 
   final MainState state;
@@ -108,13 +111,16 @@ class TermStage extends StatefulWidget {
   /// cursor row is kept above it as it is kept above the soft keyboard.
   final double cover;
 
+  /// The phone: see [openTarget].
+  final void Function(String key)? phoneEnter;
+
   @override
   State<TermStage> createState() => _TermStageState();
 }
 
 typedef _View = ({int window, int cols, int rows, bool fit});
 
-class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink {
+class _TermStageState extends State<TermStage> with SingleTickerProviderStateMixin implements TouchSink, FileDropTarget {
   final _focus = FocusNode(debugLabel: 'term-stage');
   final _cache = TermRowCache();
   TermModel? _model;
@@ -221,6 +227,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   String? _note;
   Timer? _noteTimer;
 
+  // Files are held over the stage or its writing panel.
+  bool _dropOver = false;
+
   // Focus asked for by MainState (`termFocusTick`).
   int _focusSeen = 0;
 
@@ -268,6 +277,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     widget.session.termPage = _page;
     widget.session.termSent = _sentInput;
     widget.session.termDirect = _direct;
+    widget.session.termDrop = this;
     _focus.addListener(_onFocus);
     _focusSeen = widget.state.termFocusTick;
     widget.state.addListener(_onState);
@@ -307,6 +317,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       widget.session.termSent = _sentInput;
       if (old.session.termDirect == _direct) old.session.termDirect = null;
       widget.session.termDirect = _direct;
+      if (old.session.termDrop == this) old.session.termDrop = null;
+      widget.session.termDrop = this;
       _focusIfWanted();
       // The element is reused for the new session: a hold of the hotkey was on the old one, and ends there.
       _gateTimer?.cancel();
@@ -338,6 +350,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     if (widget.session.termPage == _page) widget.session.termPage = null;
     if (widget.session.termSent == _sentInput) widget.session.termSent = null;
     if (widget.session.termDirect == _direct) widget.session.termDirect = null;
+    if (widget.session.termDrop == this) widget.session.termDrop = null;
     widget.state.removeListener(_onState);
     _voiceEnds?.cancel();
     _gateTimer?.cancel();
@@ -814,7 +827,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
-  void _open(TermTarget target) => openTarget(context, target, _opener);
+  void _open(TermTarget target) => openTarget(context, target, _opener, phoneEnter: widget.phoneEnter);
 
   /// The click, down or just lifted, opens nothing any more.
   void _dropOpen() {
@@ -1224,6 +1237,30 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     }
   }
 
+  // ---- files dropped (session-resources spec §15) ----
+
+  @override
+  bool get takesDrop =>
+      !widget.frozen &&
+      widget.session.composerAllowed &&
+      !widget.state.sendBlocked(widget.session.sid) &&
+      widget.port.attachKinds(widget.session.sid).isNotEmpty;
+
+  @override
+  void dropOver(bool on) {
+    if (mounted) setState(() => _dropOver = on);
+  }
+
+  /// Into the writing panel, which opens with the caret. A layout shows only the focus cell's: the focus comes here first.
+  @override
+  void dropped(List<String> paths) {
+    final s = widget.session, c = s.composer;
+    if (widget.asleep) widget.onWake?.call();
+    c.open = true;
+    c.wantFocus();
+    unawaited(c.applyPending(widget.port.addDropped(s.sid, paths)));
+  }
+
   // ---- build ----
 
   void _look(BuildContext context) {
@@ -1365,7 +1402,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       );
 
       final note = _note, opener = _opener;
-      return KeepFocus(child: Focus(
+      return MetaData(metaData: widget.session, child: KeepFocus(child: Focus(
         focusNode: _focus,
         canRequestFocus: !widget.asleep,
         onKeyEvent: _onKey,
@@ -1394,7 +1431,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 6,
                 children: [
-                  if (opener != null) FileNote(opener),
+                  if (opener != null) FileNote(opener, phone: widget.phoneEnter != null),
                   if (note != null) _Pill(key: const Key('term-note'), tokens: t, text: note),
                   if (m != null && m.offset > 0)
                     Center(
@@ -1412,24 +1449,52 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 ],
               ),
             ),
+            if (_dropOver && takesDrop)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(border: Border.all(color: t.accent, width: 2)),
+                    // Above the middle: the writing panel mostly has the lower half.
+                    child: Align(
+                      alignment: const Alignment(0, -.5),
+                      child: _Pill(key: const Key('term-drop'), tokens: t, text: '松手加为附件'),
+                    ),
+                  ),
+                ),
+              ),
           ]),
         ),
-      ));
+      )));
     });
   }
 }
 
-/// What [opener] tells the person; a tap breaks off the get. Over the grid, and over the phone's reading view.
+/// What [opener] tells the person; a tap is its [FileOpener.stop]. Over the grid, and over the phone's reading view.
 class FileNote extends StatelessWidget {
-  const FileNote(this.opener, {super.key});
+  const FileNote(this.opener, {super.key, this.phone = false});
   final FileOpener opener;
+
+  /// A tap just above it counts too, as far as a finger needs on the phone.
+  final bool phone;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
         valueListenable: opener.note,
-        builder: (context, text, _) => text == null
-            ? const SizedBox.shrink()
-            : _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop),
+        builder: (context, text, _) {
+          if (text == null) return const SizedBox.shrink();
+          final pill = _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop);
+          if (!phone) return pill;
+          return GestureDetector(
+            key: const Key('term-file-note-tap'),
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: opener.stop,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: phoneTap),
+              child: Align(alignment: Alignment.bottomLeft, widthFactor: 1, heightFactor: 1, child: pill),
+            ),
+          );
+        },
       );
 }
 

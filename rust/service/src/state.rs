@@ -73,6 +73,8 @@ pub struct State {
     pub bin_dir: Option<PathBuf>,
     pub gui: Option<PathBuf>,
     pub endpoint: quinn::Endpoint,
+    /// What the connection to the relay runs on; a new one for each dial (`relay_link`).
+    pub relay_endpoint: Mutex<Option<quinn::Endpoint>>,
     pub port: u16,
     pub cfg: Mutex<Config>,
     pub sessions: Mutex<(u64, BTreeMap<u64, Session>)>,
@@ -158,6 +160,8 @@ pub struct State {
     pub system_checks: Mutex<Option<Value>>,
     /// The files programs in each terminal session handed over (`res-lists.json`).
     pub res: crate::res::Grants,
+    /// The passes to the key vault given to other devices, and the one this device has (`auth/`).
+    pub auth: crate::auth::Auth,
 }
 
 impl State {

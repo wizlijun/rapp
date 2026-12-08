@@ -35,4 +35,7 @@ pub struct TermRow {
     /// The state the `rapp term` commands see; none when neither the program nor the shell says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub st: Option<crate::pty::st::St>,
+    /// Whether the terminal can be taken up again with a command a program reported; the command is never listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
 }

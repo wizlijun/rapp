@@ -54,9 +54,16 @@ final class SpeechEngineAuto: SpeechEngine {
     let paths = XasrPaths(localDir: localDir)
     self.paths = paths
     // What a download killed with the app (or a failed unpack) left behind, and WeChat's model from older versions.
-    if download == nil { XasrDownload.clean(paths) }
+    if download == nil { XasrDownload.clean(paths, pack) }
     for url in paths.old { try? FileManager.default.removeItem(at: url) }
     loadIfThere()
+    // A download the user started before the app ended: finished since, or still going on (iOS).
+    guard let pack, !busy, !xasr.isLoaded, !present(paths) else { return }
+    if pack.isWhole(paths.part) {
+      startDownload(pack, paths, .unpack)
+    } else if XasrDownload.isPending(paths) {
+      startDownload(pack, paths, .adopt)
+    }
   }
 
   func pressed() {
@@ -80,7 +87,7 @@ final class SpeechEngineAuto: SpeechEngine {
       log("voice xasr: too little free space for the \(pack.size / 1_000_000) MB speech pack; no download")
       return noRoom()
     }
-    startDownload(pack, paths)
+    startDownload(pack, paths, .fresh)
   }
 
   /// 删除: the system's recogniser from the next press on.
@@ -123,8 +130,8 @@ final class SpeechEngineAuto: SpeechEngine {
     changed()
   }
 
-  private func startDownload(_ pack: XasrPack, _ paths: XasrPaths) {
-    log("voice xasr: downloading the speech pack (\(pack.size / 1_000_000) MB); the system's recogniser until it is in")
+  private func startDownload(_ pack: XasrPack, _ paths: XasrPaths, _ how: XasrDownload.Start) {
+    log("voice xasr: downloading the speech pack (\(how), \(pack.size / 1_000_000) MB); the system's recogniser until it is in")
     let t0 = ProcessInfo.processInfo.systemUptime
     let job = XasrDownload(pack: pack, paths: paths, resume: resume, attempt: attempt) { [weak self] why in
       guard let self else { return }
@@ -135,7 +142,7 @@ final class SpeechEngineAuto: SpeechEngine {
       if let why {
         self.failure = why.code
         self.resume = why.resume
-        if why.resume == nil, why.code != "wifi" { self.attempt += 1 }
+        if why.resume == nil, why.code != "wifi", why.code != "stopped" { self.attempt += 1 }
         self.changed()
         return self.log("voice xasr: download failed after \(s)s: \(why.detail)\(why.resume == nil ? "" : "; 重试 goes on from there")")
       }
@@ -163,7 +170,7 @@ final class SpeechEngineAuto: SpeechEngine {
     failure = nil
     diskShort = false
     changed()
-    job.start()
+    job.start(how)
   }
 
   private func changed() { plugin?.statusChanged() }

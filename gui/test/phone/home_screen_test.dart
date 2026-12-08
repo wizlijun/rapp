@@ -9,11 +9,19 @@ import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/phone/home_screen.dart';
 import 'package:rapp/phone/phone_nav.dart';
 import 'package:rapp/phone/widgets.dart';
+import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
+import '../term/open_file_test.dart' show FakeFiles;
+
+class _Files extends FakeFiles {
+  @override
+  Future<FileList?> list(String device, String term) async =>
+      const FileList([TermFile(addr: 'rapp://m1/t/w/a.mov', path: '/w/a.mov', how: 'said')], opens: true);
+}
 
 class _Sync extends FakeStateSync {
   _Sync(super.localDir);
@@ -44,10 +52,16 @@ void main() {
   late FakeSessionPort port;
   var sid = 0;
 
+  /// An open is not answered, but kept in [held].
+  var holdOpen = false;
+  Map<String, dynamic>? held;
+
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
   setUp(() {
     sid = 0;
+    holdOpen = false;
+    held = null;
     tmp = Directory.systemTemp.createTempSync('home_screen_test');
   });
   tearDown(() {
@@ -77,7 +91,7 @@ void main() {
 
   List<Map<String, Object?>> blocked(int n) => [for (var i = 0; i < n; i++) term('w$i', 'blocked', kind: 'permission', msg: 'ok$i?')];
 
-  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync}) async {
+  Future<void> boot(WidgetTester tester, {bool disableAnimations = false, bool noHosts = false, bool termPort = false, FakeStateSync? sync, FilesApi? files}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -93,10 +107,12 @@ void main() {
     }
     await tester.runAsync(flush);
     port = FakeSessionPort();
-    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync);
+    s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: termPort ? FakeTermSessionPort() : null, stateSync: sync, files: files);
     nav = PhoneNav(s);
     t.onSend = (m) {
-      if (m['cmd'] == 'open') {
+      if (m['cmd'] == 'open' && holdOpen) {
+        held = m;
+      } else if (m['cmd'] == 'open') {
         t.emit({'event': 'opened', 'sid': ++sid, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req'], if (m['embed'] == true) ...{'port': 5000 + sid, 'token': 'tk'}});
       } else if (m['req'] is int) {
         t.emit({'event': 'error', 'req': m['req'], 'error': 'test'});
@@ -129,6 +145,20 @@ void main() {
     }
     return n;
   }
+
+  testWidgets('a tap on the files line of a card opens the sheet of its files', (tester) async {
+    await boot(tester, files: _Files());
+    await terms(tester, [
+      {...term('w', 'blocked', kind: 'permission', msg: 'ok?'), 'files': 2},
+    ]);
+    expect(find.text('这个会话交出了 2 个文件'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.tap(find.byKey(const Key('card-files')));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
 
   testWidgets('count line', (tester) async {
     await boot(tester);
@@ -512,6 +542,37 @@ void main() {
     await tester.pump();
     expect(find.textContaining('刚才在'), findsNothing);
     expect(find.textContaining('term:pty:gone'), findsNothing);
+  });
+
+  testWidgets('a file of a card opened on its device: into the app once it is open, not before', (tester) async {
+    // Something on the page never stops moving.
+    Future<void> settle() async {
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+    }
+
+    final files = _Files();
+    await boot(tester, files: files);
+    await terms(tester, [
+      {...blocked(1).single, 'files': 1},
+    ]);
+    await tester.tap(find.text('这个会话交出了 1 个文件'));
+    await settle();
+    await tester.tap(find.text('a.mov'));
+    await tester.pump();
+    files.gets.single.big(6 * 1024 * 1024);
+    await settle();
+    await tester.tap(find.text('在远端打开'));
+    await settle();
+    holdOpen = true;
+    files.theres.single.$2.complete((app: 'com.x', name: 'X'));
+    await settle();
+    expect((held?['app'], nav.now), ('com.x', PhoneView.home));
+    await emit(tester, {
+      'event': 'opened', 'sid': ++sid, 'id': 'm1', 'app': 'com.x', 'path': 'lan', 'req': held!['req'], 'port': 5000 + sid, 'token': 'tk', //
+    });
+    expect((nav.now, nav.entered), (PhoneView.session, 'm1/com.x'));
   });
 
   testWidgets('home without service has no empty slots', (tester) async {

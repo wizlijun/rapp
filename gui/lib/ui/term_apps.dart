@@ -1,10 +1,11 @@
 // 终端 app (term-app-order spec 2026-12-08): a device's terminal apps in the order its new text terminals try them,
 // dragged by the handle and kept on that device; below, the ones worth installing, each with its maker's link. The
-// same list under 设备 › 终端 and on 本机's own page.
+// same list under 设备 › 终端, on 本机's own page and among 本机's settings.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../pages/section_card.dart';
 import '../system_open.dart' show openUrl;
 import 'controls.dart';
 import 'device_os.dart';
@@ -268,6 +269,36 @@ class _TermAppsState extends State<TermApps> {
       );
 }
 
+/// This machine's list, with when an app just installed shows; what 「终端 app…」 and 本机's settings both hold.
+List<Widget> _localApps(BuildContext context, MainState state) {
+  final own = state.monitor?.localTerms?.own;
+  final apps = own?.launchers ?? const <String>[];
+  return [
+    termAppsOf(state, null, title: own?.ordered == null),
+    if (own?.ordered != null && apps.isNotEmpty && termSuggestions(state.localOs, apps).isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text('装好后约 30 秒出现在列表最后，拖到最前就用它。', style: TextStyle(color: RappTokens.of(context).muted)),
+      ),
+  ];
+}
+
+/// 「终端 app」 among 本机's settings: the same list and the same order as 「终端 app…」 in the overview; nothing when there
+/// is nothing to choose.
+class LocalTermAppsSection extends StatelessWidget {
+  const LocalTermAppsSection({super.key, required this.state});
+  final MainState state;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([state, ?state.monitor]),
+        builder: (context, _) =>
+            showsTermApps(state.localOs, state.monitor?.localTerms?.own?.launchers ?? const [])
+                ? SectionCard(title: '终端 app', children: _localApps(context, state))
+                : const SizedBox.shrink(),
+      );
+}
+
 /// 本机's 「⋯」 → 「终端 app…」.
 class TermAppsPage extends StatelessWidget {
   const TermAppsPage({super.key, required this.state});
@@ -284,16 +315,10 @@ class TermAppsPage extends StatelessWidget {
       body: ListenableBuilder(
         listenable: Listenable.merge([state, ?state.monitor]),
         builder: (context, _) {
-          final own = state.monitor?.localTerms?.own;
-          final apps = own?.launchers ?? const <String>[];
+          final apps = state.monitor?.localTerms?.own?.launchers ?? const <String>[];
           return ListView(padding: const EdgeInsets.all(16), children: [
             if (apps.isEmpty) Text('本机现在没有可用的文本终端', style: muted),
-            termAppsOf(state, null, title: own?.ordered == null),
-            if (own?.ordered != null && apps.isNotEmpty && termSuggestions(state.localOs, apps).isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text('装好后约 30 秒出现在列表最后，拖到最前就用它。', style: muted),
-              ),
+            ..._localApps(context, state),
           ]);
         },
       ),

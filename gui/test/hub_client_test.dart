@@ -68,24 +68,25 @@ void main() {
           'term': 'term:pty:a',
           'items': [
             {'addr': 'rapp://1', 'path': '/w/a.md', 'how': 'screen', 'size': 5, 'exists': true, 'seen': ['a.md', './a.md']},
-            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'size': null, 'exists': false},
+            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'at': 1700000000000, 'size': null, 'exists': false},
             {'path': '/w/no-address.md'},
             7,
           ],
           'looked': true,
         });
         final l = (await f)!;
-        expect(l.looked, isTrue);
+        expect((l.looked, l.opens), (true, false));
         expect(l.items, const [
-          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md']),
-          TermFile(addr: 'rapp://2', path: '/w/b.md'),
+          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md'], how: 'screen'),
+          TermFile(addr: 'rapp://2', path: '/w/b.md', how: 'said', at: 1700000000000),
         ]);
       });
 
       test('the screen was not looked at; a device that does not say is an older one', () async {
         var f = files.list('111', 't');
-        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': [], 'looked': false});
-        expect((await f)!.looked, isFalse);
+        answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': [], 'looked': false, 'opens': true});
+        final l = (await f)!;
+        expect((l.looked, l.opens), (false, true));
         f = files.list('111', 't');
         answer({'event': 'res_ls', 'id': '111', 'term': 't', 'items': []});
         expect(await f, isNull);
@@ -113,10 +114,20 @@ void main() {
       });
 
       test('a big one is told with its size', () async {
-        final g = files.get('111', 'rapp://1', askOver: 5);
-        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'ask_over': 5, 'req': anything});
+        final g = files.get('111', 'rapp://1', askOver: 5, refs: true);
+        expect(t.sent.last, {'cmd': 'res_get', 'id': '111', 'addr': 'rapp://1', 'ask_over': 5, 'refs': true, 'req': anything});
         answer({'event': 'res_get', 'id': '111', 'big': true, 'size': 6});
         await expectLater(g.done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+      });
+
+      test('has one opened on its device, and says why not', () async {
+        var f = files.openThere('111', 'rapp://1');
+        expect(t.sent.last, {'cmd': 'res_open', 'id': '111', 'addr': 'rapp://1', 'req': anything});
+        answer({'event': 'res_open', 'id': '111', 'app': 'com.x', 'name': 'X'});
+        expect(await f, (app: 'com.x', name: 'X'));
+        f = files.openThere('111', 'rapp://1');
+        answer({'event': 'error', 'error': 'no app'});
+        await expectLater(f, throwsA(isA<FileError>().having((e) => e.why, 'why', 'no app')));
       });
 
       test('stop names the address', () async {
@@ -127,6 +138,65 @@ void main() {
         t.emit({'event': 'res_stop'});
         t.emit({'event': 'error', 'error': 'broken off', 'req': req});
         await expectLater(g.done, throwsA(isA<FileError>()));
+      });
+
+      Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('puts one into a session, telling how far it is', () async {
+        final far = <(int, int)>[];
+        var heard = 0;
+        final p = files.put('111', 'term:pty:a', '/tmp/a.png', onProgress: (sent, size) => far.add((sent, size)));
+        final q = files.put('111', 'term:pty:a', '/tmp/a.png', again: true);
+        final [first, second] = t.sent.sublist(t.sent.length - 2);
+        expect(first, {'cmd': 'res_put', 'id': '111', 'term': 'term:pty:a', 'file': '/tmp/a.png', 'tag': isA<String>(), 'req': anything});
+        expect(second, {...first, 'again': true, 'tag': isA<String>(), 'req': anything});
+        expect(second['tag'], isNot(first['tag']));
+        await pumpEventQueue();
+        hub.addListener(() => heard++);
+        t.emit({'event': 'res_put_progress', 'tag': first['tag'], 'sent': 5, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': second['tag'], 'sent': 7, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': 'another', 'sent': 8, 'size': 10});
+        await pumpEventQueue();
+        expect(far, [(5, 10)]);
+        expect(heard, 0, reason: 'nothing the app shows of the hub changed');
+        t.emit({'event': 'res_put', 'id': '111', 'tag': second['tag'], 'path': '/far/b.png', 'addr': 'x', 'req': second['req']});
+        t.emit({'event': 'res_put', 'id': '111', 'tag': first['tag'], 'path': '/far/a.png', 'addr': 'x', 'req': first['req']});
+        expect([await p.done, await q.done], ['/far/a.png', '/far/b.png']);
+      });
+
+      test('a put that fails says why; stop names its tag', () async {
+        var p = files.put('111', 't', '/a');
+        answer({'event': 'error', 'error': 'no space'});
+        await expectLater(p.done, failsWith('no space'));
+        p = files.put('111', 't', '/a');
+        final sent = t.sent.last;
+        p.stop();
+        expect(t.sent.last, {'cmd': 'res_stop', 'tag': sent['tag']});
+        t.emit({'event': 'error', 'error': 'broken off', 'req': sent['req']});
+        await expectLater(p.done, failsWith('broken off'));
+        final n = t.sent.length;
+        p.stop();
+        expect(t.sent.length, n, reason: 'it is over');
+        expect(hub.lastError, isNull);
+      });
+
+      test('the hub is gone: a put may have landed unless bytes were missing', () async {
+        final none = files.put('111', 't', '/a');
+        final all = files.put('111', 't', '/b');
+        final allTag = t.sent.last['tag'];
+        final part = files.put('111', 't', '/c');
+        final partTag = t.sent.last['tag'];
+        t.emit({'event': 'res_put_progress', 'tag': allTag, 'sent': 10, 'size': 10});
+        t.emit({'event': 'res_put_progress', 'tag': partTag, 'sent': 9, 'size': 10});
+        final ends = [
+          expectLater(none.done, failsWith('no answer')),
+          expectLater(all.done, failsWith('no answer')),
+          expectLater(part.done, failsWith('broken off')),
+        ];
+        await pumpEventQueue();
+        await t.die();
+        await Future.wait(ends);
+        await expectLater(files.put('111', 't', '/a').done, failsWith('rapp-hub is not running'));
       });
     });
 
@@ -847,6 +917,8 @@ void main() {
           row('d', {'msg': 'Input needs response', 'ask': 'x'}),
           row('e', {'ask': {'kind': 'command', 'text': ''}}),
           row('f', {'app': 'other'}),
+          row('g', {'seq': 7, 'asked': 5, 'ask': {'kind': 'scope', 'text': 'touch *\nrm *', 'of': 'touch a;\nrm b', 'whole': true, 'buttons': ['Allow once', 'Always allow', 'Reject']}}),
+          row('h', {'ask': {'kind': 'scope', 'text': '', 'whole': false}}),
         ],
         'hosts': [],
       });
@@ -858,6 +930,12 @@ void main() {
         expect((r[i].msg, r[i].ask), (null, null), reason: '$i');
       }
       expect(r[5].msg, 'Permission needs input');
+      // What 「总是允许」 would allow is not what it asks.
+      expect((r[6].msg, r[6].ask!.of, r[6].seq, r[6].question), ('touch a; rm b', 'touch a;\nrm b', 7, 5));
+      expect(r[0].question, r[0].seq);
+      expect(r[6].ask!.buttons, ['Allow once', 'Always allow', 'Reject']);
+      expect((r[7].msg, r[7].ask!.kind, r[7].ask!.whole), (null, 'scope', false));
+      expect(r[0].ask!.buttons, isEmpty);
     });
 
     test('a term row is shown by its title, else its name', () async {

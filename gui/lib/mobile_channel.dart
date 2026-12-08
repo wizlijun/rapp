@@ -2,7 +2,9 @@
 // of `rapp/ios` or `rapp/android` is behind it. Which one is used is decided by the entry point, never here.
 import 'dart:async';
 
+import 'embed/session_copy.dart';
 import 'ios_channel.dart';
+import 'term/attach_source.dart';
 
 /// A system screen rApp itself opens (file picker, share sheet, open-with, Downloads, a browser) hides the
 /// Activity without the user leaving the app: [BackgroundWatch] keeps the sessions while this is active
@@ -74,6 +76,22 @@ abstract class MobileChannel {
   /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
 
+  /// The web page [path], a file got from another device, over the whole screen, with what it uses from its own directory.
+  /// [note] stands above it. Returns once it is up. Not shown: PlatformException.
+  Future<void> openHtml(String path, {String? note});
+
+  /// Lets the user pick attachments for a text terminal from [kind]: the copies made of them, each alone in a directory of
+  /// its own. Cancelled, or another picker is open: []. Some could not be had: [PickedPartly]. A failure:
+  /// PlatformException.
+  Future<List<String>> pickAttachments(AttachKind kind);
+
+  /// Whether there is a camera to take an attachment with.
+  Future<bool> hasCamera();
+
+  /// What a text terminal gets of the system clipboard, read now (only when the user pastes); nothing to paste: null. Some of
+  /// its files could not be had: as with [pickAttachments].
+  Future<SessionCopy?> readClipboardCopy();
+
   /// Android: moveTaskToBack. iOS: nothing.
   Future<void> moveToBack();
 
@@ -85,7 +103,7 @@ abstract class MobileChannel {
   Future<bool> hardwareKeyboardAttached();
 
   /// `pathChanged` (all platforms), `memoryWarning` (iOS, and Android on TRIM_MEMORY_BACKGROUND and worse),
-  /// `keyboardChanged` (a hardware keyboard attached or detached).
+  /// `keyboardChanged` (a hardware keyboard attached or detached), `attachmentsComing` (attach_channel.dart).
   Stream<String> get events;
 }
 

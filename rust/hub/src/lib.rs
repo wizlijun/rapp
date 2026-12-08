@@ -155,8 +155,8 @@ pub(crate) struct Hub {
     ports: std::sync::OnceLock<Arc<ports::HubPorts>>,
     /// Ids the relay said another device holds, in this run: not registered again (`register`).
     taken: register::Taken,
-    /// The files being got from other devices (`res`).
-    gets: res::Gets,
+    /// The files being got from other devices and sent to them (`res`).
+    runs: res::Runs,
 }
 
 pub async fn run<R, W>(opts: Opts, input: R, output: W) -> Result<()>
@@ -189,7 +189,7 @@ where
                 hub.set_paused(paused);
                 continue;
             }
-            let (hub, stop) = (hub.clone(), hub.gets.read(&line));
+            let (hub, stop) = (hub.clone(), hub.runs.read(&line));
             tokio::spawn(async move { hub.command(&line, stop).await });
         }
         anyhow::Ok(())
@@ -281,7 +281,7 @@ where
         watches: Default::default(),
         ports: Default::default(),
         taken: Default::default(),
-        gets: Default::default(),
+        runs: Default::default(),
     }))
 }
 
@@ -357,7 +357,7 @@ impl Hub {
         json!({"event":"hosts","hosts":self.hosts.summary(),"me":me,"name":self.name(),"version":env!("CARGO_PKG_VERSION")})
     }
 
-    /// `stop`: what `Gets::read` gave for the line.
+    /// `stop`: what `Runs::read` gave for the line.
     async fn command(self: &Arc<Self>, line: &str, stop: Option<res::Stop>) {
         let (v, req) = match serde_json::from_str::<Value>(line) {
             Ok(v) => {
@@ -456,7 +456,18 @@ impl Hub {
             }
             Some("apps") => {
                 let id = s("id")?;
-                let (_, r, path) = self.request(&self.host(id)?, &Op::ListApps).await?;
+                let host = self.host(id)?;
+                // 「重连」: not over the link there is.
+                let fresh = v.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                if fresh {
+                    self.start_over(id).await;
+                }
+                let answer = self.request(&host, &Op::ListApps).await;
+                if fresh {
+                    // Its watches start again now, not at the next round.
+                    self.presence_now(id);
+                }
+                let (_, r, path) = answer?;
                 // Kept for the host's mark while it is offline; failing to save it never fails the list.
                 if let Some(os) = valid_os(&r["os"]) {
                     if let Err(e) = self.hosts.set_os(id, os) {
@@ -577,6 +588,8 @@ impl Hub {
             Some("peek") => peek::command(self, v).await?,
             Some("res_ls") => res::list(self, v).await?,
             Some("res_get") => res::get(self, v, stop.unwrap_or_default()).await?,
+            Some("res_open") => res::open(self, v).await?,
+            Some("res_put") => res::put(self, v, stop.unwrap_or_default()).await?,
             Some("res_stop") => res::stop(self, v)?,
             Some("set_service") => services::command(self, v).await?,
             Some("no_lock") => services::no_lock(self, v).await?,

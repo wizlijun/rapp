@@ -188,11 +188,11 @@ String phoneWhen(int at, DateTime now) {
 String? _sent(HomeItem i) => i.kind == HomeKind.message && i.since > 0 ? phoneWhen(i.since, DateTime.now()) : null;
 
 String _source(HomeItem i) =>
-    [i.what, if (i.program.isNotEmpty) i.program, if (i.device.isNotEmpty) i.device, ?_sent(i)].join(' · ');
+    [i.what, i.program, i.term, i.device, ?_sent(i)].where((s) => s.isNotEmpty).join(' · ');
 
 String _spoken(HomeItem i) => i.kind == HomeKind.message
     ? [i.what, if (i.device.isNotEmpty) i.device, ?_sent(i), i.line].join('，')
-    : '${i.what}，${i.program} 在 ${i.device}，${i.line}';
+    : '${i.what}，${i.program}${i.term.isEmpty ? '' : '，${i.term}'} 在 ${i.device}，${i.line}';
 
 String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.goLook => '进去看',
@@ -201,7 +201,7 @@ String buttonLabel(HomeButton b) => switch (b) {
       HomeButton.enterPassword => '输入密码',
     };
 
-/// A compact list row: lamp, `what · program · device`, then the line.
+/// A compact list row: lamp, `what · program · terminal · device`, then the line.
 class PhoneRow extends StatelessWidget {
   const PhoneRow({super.key, required this.item, required this.onTap});
   final HomeItem item;
@@ -250,10 +250,13 @@ class PhoneRow extends StatelessWidget {
 
 /// One thing that needs a look: source line (C1), the line, at most one button (C3).
 class PhoneCard extends StatelessWidget {
-  const PhoneCard({super.key, required this.item, required this.onOpen, required this.onButton, this.actions});
+  const PhoneCard({super.key, required this.item, required this.onOpen, required this.onButton, this.actions, this.onFiles});
   final HomeItem item;
   final VoidCallback? onOpen;
   final VoidCallback? onButton;
+
+  /// A tap on the line that says how many files the session handed over; null: the line is only text.
+  final VoidCallback? onFiles;
 
   /// Replaces the single button (the reply area); null keeps it.
   final Widget? actions;
@@ -312,6 +315,16 @@ class PhoneCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (item.files > 0 && onFiles != null)
+                InkWell(
+                  key: const Key('card-files'),
+                  onTap: onFiles,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap),
+                    alignment: Alignment.centerLeft,
+                    child: Text('这个会话交出了 ${item.files} 个文件', style: style?.copyWith(color: t.muted)),
+                  ),
+                ),
               const SizedBox(height: 12),
               actions ?? PhoneButton(label: buttonLabel(item.button), onPressed: onButton, tall: true),
             ],

@@ -27,6 +27,7 @@ class PhoneVoice extends StatefulWidget {
     required this.edit,
     required this.builder,
     this.ownTidyCard = true,
+    this.ownHint = true,
     this.tidy = true,
   });
   final MainState state;
@@ -39,6 +40,9 @@ class PhoneVoice extends StatefulWidget {
 
   /// Draws the tidy card in its own overlay. False where another layer already draws that key's card.
   final bool ownTidyCard;
+
+  /// Draws the hold's hint in its own overlay. False where [builder] has a place for it.
+  final bool ownHint;
 
   /// False: the key's words never go to the AI tidy.
   final bool tidy;
@@ -121,12 +125,13 @@ class _PhoneVoiceState extends State<PhoneVoice> {
         final tidy = _s.tidyOf(widget.key2);
         return Stack(children: [
           Positioned.fill(child: VoiceOverlay(hold: hold, voice: voice)),
-          ListenableBuilder(
-            listenable: hold,
-            builder: (context, _) => hold.hint == null || hold.active
-                ? const SizedBox.shrink()
-                : Positioned(left: 12, right: 12, bottom: 96, child: Center(child: voiceHint(hold))),
-          ),
+          if (widget.ownHint)
+            ListenableBuilder(
+              listenable: hold,
+              builder: (context, _) => hold.hint == null || hold.active
+                  ? const SizedBox.shrink()
+                  : Positioned(left: 12, right: 12, bottom: 96, child: Center(child: voiceHint(hold))),
+            ),
           if (widget.ownTidyCard)
             ListenableBuilder(
               listenable: tidy,
@@ -150,9 +155,10 @@ class _PhoneVoiceState extends State<PhoneVoice> {
   }
 }
 
-/// The wide hold-to-talk button of a card: 64 high, the microphone on the left, the label.
-Widget phoneVoiceButton(VoiceHold hold, String label, {Key? key}) => voiceHoldArea(
+/// The wide hold-to-talk button of a card: 64 high, the microphone on the left, the label. [around] as in [voiceHoldArea].
+Widget phoneVoiceButton(VoiceHold hold, String label, {Key? key, BuildContext? around}) => voiceHoldArea(
       hold,
+      around: around,
       child: ValueListenableBuilder<double>(
         valueListenable: hold.buttonOpacity,
         builder: (context, o, child) => Opacity(opacity: o, child: child),

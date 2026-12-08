@@ -10,6 +10,7 @@ HomeItem item({
   String line = goLookLine,
   String? key = 'k',
   HomeButton button = HomeButton.goLook,
+  String term = '',
 }) =>
     HomeItem(
       kind: kind,
@@ -17,6 +18,7 @@ HomeItem item({
       lamp: kind == HomeKind.waiting ? Lamp.waiting : Lamp.idle,
       what: kind == HomeKind.waiting ? '在等确认' : '做完了',
       program: 'Claude',
+      term: term,
       device: 'mac2',
       line: line,
       since: 1,
@@ -46,6 +48,23 @@ HomeItem message(DateTime at) => HomeItem(
     );
 
 void main() {
+  testWidgets('a card says how many files its session handed over, and a tap on that line asks for them', (tester) async {
+    var asked = 0;
+    HomeItem withFiles(int n) => HomeItem(
+        kind: HomeKind.done, id: 'term\nm1\nterm:pty:a', lamp: Lamp.idle, what: '做完了', program: 'Claude', device: 'mac2', line: 'ok',
+        since: 1, button: HomeButton.gotIt, sessionKey: 'k', files: n);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {}, onFiles: () => asked++)));
+    expect(find.text('这个会话交出了 3 个文件'), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('card-files'))).height, greaterThanOrEqualTo(phoneTap));
+    await tester.tap(find.text('这个会话交出了 3 个文件'));
+    expect(asked, 1);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(0), onOpen: null, onButton: () {}, onFiles: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
+    // Nothing to tap: no line.
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
+  });
+
   test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {
     final now = DateTime(2026, 3, 1, 0, 5);
     String when(DateTime d) => phoneWhen(d.millisecondsSinceEpoch ~/ 1000, now);
@@ -67,6 +86,18 @@ void main() {
     expect(find.text('在等确认 · Claude · mac2'), findsOneWidget);
     // Nothing to open: the button's own label joins the card's.
     expect(tester.getSemantics(find.byType(PhoneCard)).label, startsWith('消息，mac2，2020年12月4日 23:17，都好'));
+    h.dispose();
+  });
+
+  testWidgets('a terminal with a name says it, on the card and in the row', (tester) async {
+    final h = tester.ensureSemantics();
+    await tester.pumpWidget(wrap(RappTheme.values.first, Column(children: [
+      PhoneCard(item: item(term: 'taichi-mori'), onOpen: () {}, onButton: () {}),
+      PhoneRow(item: item(term: 'taichi-mori'), onTap: () {}),
+    ])));
+    expect(find.text('在等确认 · Claude · taichi-mori · mac2'), findsNWidgets(2));
+    expect(find.bySemanticsLabel(RegExp('^在等确认，Claude，taichi-mori 在 mac2，$goLookLine')), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
     h.dispose();
   });
 

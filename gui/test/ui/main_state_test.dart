@@ -627,6 +627,54 @@ void main() {
       await pump();
       expect(s.probes['111']!.error, isNull);
     });
+
+    test('a device whose first probe failed is asked what it can do once it is online, until it says', () async {
+      var answer = false;
+      t.onSend = (m) {
+        if (m['cmd'] != 'apps') return;
+        t.emit(answer
+            ? {'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'relay', 'apps': [], 'capabilities': {'reply': true}}
+            : {'event': 'error', 'req': m['req'], 'error': 'relay unreachable: timed out'});
+      };
+      int asked() => t.sent.where((m) => m['cmd'] == 'apps' && m['id'] == '111').length;
+      Future<void> online(bool on) async {
+        t.emit({'event': 'presence', 'id': '111', 'online': on});
+        await pump();
+        await pump();
+      }
+
+      await s.probe('111');
+      expect(s.probes['111']!.lamp, Lamp.offline);
+      final n = asked();
+      await online(false);
+      expect(asked(), n);
+      // Presence got through, the question did not: the device stays online, and the next round asks again.
+      await online(true);
+      expect((asked(), s.probes['111']!.lamp, s.probes['111']!.apps), (n + 1, Lamp.active, null));
+      answer = true;
+      await online(true);
+      expect((asked(), s.probes['111']!.lamp, s.probes['111']!.apps?.capabilities?['reply']), (n + 2, Lamp.active, true));
+      await online(true);
+      expect(asked(), n + 2);
+    });
+
+    test('one question at a time, and an answer after the device dropped does not bring it back', () async {
+      await s.probe('111').timeout(Duration.zero, onTimeout: () {});
+      t.emit({'event': 'error', 'req': t.sent.last['req'], 'error': 'offline'});
+      await pump();
+      final n = t.sent.where((m) => m['cmd'] == 'apps').length;
+      for (var i = 0; i < 3; i++) {
+        t.emit({'event': 'presence', 'id': '111', 'online': true});
+        await pump();
+      }
+      final asks = t.sent.where((m) => m['cmd'] == 'apps').toList();
+      expect(asks.length, n + 1);
+      t.emit({'event': 'presence', 'id': '111', 'online': false});
+      await pump();
+      t.emit({'event': 'apps', 'req': asks.last['req'], 'id': '111', 'path': 'relay', 'apps': [], 'capabilities': {'reply': true}});
+      await pump();
+      expect((s.probes['111']!.lamp, s.probes['111']!.apps?.capabilities?['reply']), (Lamp.offline, true));
+    });
   });
 
   group('project batch, S1 path', () {
@@ -6863,8 +6911,11 @@ void main() {
       expect(s.quietNeeds.single.target, 'term:pty:a');
       put([row('term:pty:a', const TermPs('blocked', seq: 3))]);
       expect(s.needs, isEmpty);
-      put([row('term:pty:a', const TermPs('blocked', seq: 4))]);
-      expect(s.needs.single.sit, 'term\n111\nterm:pty:a\n4');
+      // Only what it shows of the same question changed.
+      put([row('term:pty:a', const TermPs('blocked', seq: 4, asked: 3))]);
+      expect(s.needs, isEmpty);
+      put([row('term:pty:a', const TermPs('blocked', seq: 5))]);
+      expect(s.needs.single.sit, 'term\n111\nterm:pty:a\n5');
     });
   });
 
@@ -6897,7 +6948,7 @@ void main() {
       expect((s.panel, s.deviceTab), (PanelTab.devices, '111'));
     });
 
-    test('ignore_until_something_new: a rise shows, time does not, a real end does', () async {
+    test('ignored_load_stays_ignored: not worse, not later, not after it was fine; 恢复 brings it back', () async {
       var now = DateTime(2026, 11, 26, 10);
       final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
       addTearDown(st.dispose);
@@ -6910,39 +6961,32 @@ void main() {
       st.ignoreNeed(n);
       expect(rows(), isEmpty);
       expect(st.quietNeeds.single.target, '111\ndisk:/');
-      expect(st.needCount, 0);
-      // Worse than when it was ignored: back.
+      expect((st.needCount, st.needMuted(n)), (0, true));
+      // Worse than when it was ignored: still away, and no hint.
+      st.hint = '';
       await emitLoad('111', [('disk:/', 'danger', '磁盘只剩 0.8 GB（/，剩 1%）')]);
-      expect(rows().single.text, 'mini 磁盘只剩 0.8 GB（/，剩 1%）');
-      // Back down to what was ignored: away again.
-      await emitLoad('111', [('disk:/', 'warn', diskText)]);
       expect(rows(), isEmpty);
-      // No hour: still away much later (the device keeps sending: a load quiet for 20 s is not shown at all).
-      now = now.add(const Duration(hours: 3));
-      await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(rows(), isEmpty);
-      // Fine for under a minute: the same situation.
-      for (var i = 0; i < 3; i++) {
+      expect(st.hint, '');
+      // Fine for over a minute, then back: still away, and no hint.
+      for (var i = 0; i < 6; i++) {
         now = now.add(const Duration(seconds: 15));
         await emitLoad('111', []);
         expect(st.needs, isEmpty);
       }
       await emitLoad('111', [('disk:/', 'warn', diskText)]);
       expect(rows(), isEmpty);
-      // Fine for a minute: over. The next warning is a new one.
-      for (var i = 0; i < 5; i++) {
-        now = now.add(const Duration(seconds: 15));
-        await emitLoad('111', []);
-        expect(st.needs, isEmpty);
-      }
-      await pump();
-      expect(st.needsQuiet.ignoredSits, isEmpty);
-      await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      expect(rows().single.text, 'mini $diskText');
-      final evs = [for (final r in log) r['ev']];
-      expect(evs, containsAllInOrder(['shown', 'ignore', 'escalated', 'gone', 'shown']));
+      expect(st.hint, '');
+      // Only this item of this device.
+      await emitLoad('111', [('disk:/', 'warn', diskText), ('mem', 'warn', '内存只剩 8%')]);
+      expect(rows().single.title, 'mem');
+      await emitLoad('222', [('disk:/', 'warn', diskText)]);
+      expect(rows().map((n) => n.target).toSet(), {'111\nmem', '222\ndisk:/'});
+      st.restoreNeed(st.quietNeeds.single);
+      expect(rows().map((n) => n.target), contains('111\ndisk:/'));
+      expect(st.quietNeeds, isEmpty);
       final ig = log.firstWhere((r) => r['ev'] == 'ignore');
-      expect(ig, containsPair('scope', 'once'));
+      expect(ig, containsPair('scope', 'kind'));
+      expect(ig, containsPair('via', 'x'));
       expect(ig, containsPair('kind', 'resource'));
       expect(ig, containsPair('level', 'warn'));
       expect(ig, containsPair('text', 'mini $diskText'));
@@ -6950,21 +6994,6 @@ void main() {
       expect(ig['ts'], isA<String>());
       final gone = log.firstWhere((r) => r['ev'] == 'gone');
       expect(gone, containsPair('acted', true));
-    });
-
-    test('mute_kind: 这类以后不提醒 puts every later one in 已忽略; 恢复 brings it back', () async {
-      await emitLoad('111', [('disk:/', 'warn', diskText)]);
-      final n = s.needs.single;
-      s.ignoreNeed(n);
-      s.muteNeed(s.quietNeeds.single);
-      expect(s.needMuted(n), isTrue);
-      // Even worse, and even after it ended: still in 已忽略.
-      await emitLoad('111', [('disk:/', 'danger', '磁盘只剩 0.8 GB（/，剩 1%）')]);
-      expect(s.needs, isEmpty);
-      expect(s.quietNeeds.single.level, LoadLevel.danger);
-      s.restoreNeed(s.quietNeeds.single);
-      expect(s.needs.single.level, LoadLevel.danger);
-      expect(s.quietNeeds, isEmpty);
     });
 
     test('needs_log_off_writes_nothing', () async {
@@ -6990,11 +7019,11 @@ void main() {
       await emitLoad('111', [('cpu', 'danger', '过热，系统正在降频')]);
       expect(s.hint, 'mini 过热，系统正在降频');
       s.hint = '';
-      // normal → danger rises too; a snoozed item does not hint at the level it was snoozed at.
+      // normal → danger rises too.
       await emitLoad('111', [('cpu', 'danger', '过热，系统正在降频'), ('mem', 'danger', '内存只剩 3%')]);
       expect(s.hint, 'mini 内存只剩 3%');
       s.hint = '';
-      // An ignored item does not hint at the level it was ignored at, even when it comes back within the minute.
+      // An ignored item does not hint.
       await emitLoad('111', [('gpu', 'warn', 'GPU 持续 90% 以上')]);
       expect(s.hint, 'mini GPU 持续 90% 以上');
       s.hint = '';
@@ -7028,18 +7057,15 @@ void main() {
       var now = DateTime(2026, 11, 26, 10);
       final st = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
       addTearDown(st.dispose);
-      // Two devices, so 到 X 上新建终端 has somewhere to go.
       await emitLoad('222', [], headroom: 90);
       await emitLoad('111', [('cpu', 'warn', 'CPU 持续 90% 以上')]);
       expect(st.needs.where((n) => n.kind == NeedKind.resource), hasLength(1));
-      expect(st.newTermElsewhere('111'), '222');
       now = now.add(const Duration(seconds: 20));
       expect(st.deviceLoads.keys.toSet(), {'111', '222'}, reason: '20 s is not more than 20 s');
       now = now.add(const Duration(seconds: 1));
       // The snapshot's own `at` is the device's clock; it is not looked at.
       expect(st.deviceLoads, isEmpty);
       expect(st.needs.where((n) => n.kind == NeedKind.resource), isEmpty);
-      expect(st.newTermElsewhere('111'), isNull);
       expect(st.columnLoad('111'), isNull);
       // A new line brings it back.
       await emitLoad('111', [('cpu', 'warn', 'CPU 持续 90% 以上')]);

@@ -37,11 +37,19 @@ Native support depends on the compositor and application: Hyprland's toplevel ex
 
 For direct connections, allow inbound **UDP 22028** (or the service's configured UDP port) from the intended peers. Do not open an entire `2202x` range: TCP 22029 is localhost-only IPC; TCP 28000–28999 are localhost-only port mappings carried over the existing rApp connection. Neither needs a LAN firewall exception. UDP 22026 belongs to a separately deployed relay, not a normal rApp device. The Linux Local page shows the actual UDP listener, offers a read-only check of recent UFW block logs, and provides a command restricted to one peer IP. A timeout or an empty log alone does not establish whether a firewall blocked the connection.
 
-Program status: in a text terminal started with `rapp-term run`, CLIs that report their state over OSC 7501 show it in the session list (working, waiting for approval, asking, error), and sessions waiting for you appear in 需要你. rApp only reads the reports and answers the CLI's probe; it types into the CLI only what you send or tap. This needs Claude Code ≥ 2.1.295, Codex ≥ 0.163.0, agy ≥ 1.4.0 or OpenCode ≥ 2.4.5 on the host. OpenCode does not report what it asks, so rApp reads the command off its screen; from the phone you can allow it once, refuse it, or pick an answer. Open the session to allow file edits and commands that cannot be shown in full. Set `"programStatus": false` in `local/term.json` to turn it off for new sessions.
+Program status: in a text terminal started with `rapp-term run`, CLIs that report their state over OSC 7501 show it in the session list (working, waiting for approval, asking, error), and sessions waiting for you appear in 需要你. rApp only reads the reports and answers the CLI's probe; it types into the CLI only what you send or tap. This needs Claude Code ≥ 2.1.295, Codex ≥ 0.163.0, agy ≥ 1.4.0 or OpenCode ≥ 2.4.5 on the host. OpenCode does not report what it asks, so rApp reads the command off its screen; the phone shows the same buttons as its screen. "Always allow" first shows which commands it will stop asking about, then you confirm. Open the session to allow file edits and commands that cannot be shown in full. Set `"programStatus": false` in `local/term.json` to turn it off for new sessions.
 
 Multiple text terminals: press ⌘T (Ctrl+Shift+T on non-macOS) in a text terminal to open a new one in the same directory and shell; on the host Mac it is a new Terminal tab titled `<dir> · <prog>`. ⌘W or 结束终端 in the session menu ends the terminal (with a confirm if a program is running) and its tab closes by itself; 关闭 only stops viewing and leaves the terminal running on the host.
 
 Upgrades preserve the data directory and saved hosts. The legacy relay configuration from 0.5.x is retired by the mainline migration; enter a current relay key to use the new relay. This is separate from preserving local data.
+
+### Pick up your text terminals after a restart
+
+- After the host restarts, reopen your text terminals in the same directories. Where possible, the command that was running is already filled in. Click 「恢复…」 (Restore) in the device's terminal list, or run `rapp term restore` on the host
+- Return to the exact session you left, even with two open in one directory, when the program tells rApp how to resume it (macOS and Linux hosts). Otherwise, for Claude Code, Codex and OpenCode, rApp fills in the command that continues the latest conversation
+- The command never runs by itself: read it, then press Enter
+- Run only programs you trust: rApp trusts every program under your user account, and any of them can change the command that is filled in
+- Set `"programResume": false` in `local/term.json` on the host to stop using commands that programs report; this applies to terminals opened afterwards
 
 ### One Mac, several people at once
 
@@ -123,7 +131,7 @@ Linux 0.15.4 includes the macOS 0.15.3 single-row input history, with actions in
 
 ## License
 
-[GNU GPL v3](LICENSE).
+[GNU GPL v3](LICENSE), with an [additional permission](LICENSE-APP-STORE.md) for the App Store and TestFlight.
 
 ## Acknowledgments
 
@@ -141,5 +149,6 @@ Thanks to the open-source projects that informed or support rApp:
 - [voicekey](https://github.com/J3n5en/voicekey) (Apache-2.0, Copyright 2026 J3n5en) — Android's recording and recognition interface and Windows' offline recognition are adapted from it.
 - [OpenASR](https://github.com/QuintinShaw/openasr) — a reference when choosing the speech model.
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.
+- [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown) (BSD-3-Clause, the Dart project authors) — parses the Markdown documents shown on phones and tablets.
 - [Flutter](https://github.com/flutter/flutter) and [GTK](https://www.gtk.org/) — user interfaces.
 - [Tokio](https://github.com/tokio-rs/tokio), [Quinn](https://github.com/quinn-rs/quinn), and [rustls](https://github.com/rustls/rustls) — networking foundations.

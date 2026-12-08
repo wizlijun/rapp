@@ -44,6 +44,9 @@ pub enum HostCommand {
     /// The apps installed, running or not: macOS only (plan 2026-12-04-rapp-installed-apps); other platforms answer
     /// not supported.
     ListInstalled { json: bool },
+    /// Opens a file with the default app for it: macOS only (session-resources spec §16); other platforms answer not
+    /// supported.
+    OpenFile { path: String, json: bool },
     /// Swift's `prompt` flag is parsed and dropped: Windows has nothing to ask for.
     Check { json: bool },
     Lock { json: bool },
@@ -143,6 +146,14 @@ pub fn parse_host_arguments(
                 "stay-awake" => HostCommand::StayAwake { json: parsed.json },
                 _ => HostCommand::Version { json: parsed.json },
             })
+        }
+        "open-file" => {
+            let parsed = Arguments::new(tail, &[], &[])?;
+            match parsed.positional.as_slice() {
+                [path] if !path.is_empty() => Ok(HostCommand::OpenFile { path: path.clone(), json: parsed.json }),
+                [path, extra, ..] if !path.is_empty() => fail(format!("unexpected argument {extra}")),
+                _ => fail("open-file needs a path"),
+            }
         }
         "serve" => {
             let parsed = Arguments::new(tail, &["--app", "--token", "--token-env", "--port", "--bind"], &[])?;

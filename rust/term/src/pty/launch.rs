@@ -30,7 +30,7 @@ pub const GHOSTTY_ASKING: &str =
     "macOS is asking on that Mac whether rApp may control Ghostty: answer it there, then open again";
 /// [`NO_ANSWER`] for Ghostty: its script was cut off and no window came.
 pub const GHOSTTY_NO_ANSWER: &str = "Ghostty did not answer: on that Mac, allow rApp to control Ghostty";
-/// The user refused rApp control of Ghostty: nothing opens until it is allowed again.
+/// rApp may not control Ghostty, and Terminal could not be used instead ([`open`]): nothing opened.
 pub const GHOSTTY_DENIED: &str =
     "rApp may not control Ghostty on that Mac: allow it in System Settings › Privacy & Security › Automation";
 
@@ -38,9 +38,31 @@ pub const GHOSTTY_DENIED: &str =
 pub const TERMINAL_DENIED: &str =
     "rApp may not control Terminal on that Mac: allow it in System Settings › Privacy & Security › Automation";
 
-/// What a cut-off open of `app` says: which app did not answer.
-pub fn no_answer(app: &str) -> &'static str {
-    if app == GHOSTTY { GHOSTTY_NO_ANSWER } else { NO_ANSWER }
+/// The Terminal script was cut off though rApp may control all it talks to: no permission is missing, the Mac is slow.
+pub const TERMINAL_SLOW: &str = "Terminal did not answer in time: that Mac is busy, try again";
+/// [`TERMINAL_SLOW`] for Ghostty.
+pub const GHOSTTY_SLOW: &str = "Ghostty did not answer in time: that Mac is busy, try again";
+
+/// What a cut-off open of `app` says: which app did not answer, and whether a permission may be why (`allowed`: rApp
+/// has them all, so it is not).
+pub fn no_answer(app: &str, allowed: bool) -> &'static str {
+    match (app == GHOSTTY, allowed) {
+        (true, false) => GHOSTTY_NO_ANSWER,
+        (true, true) => GHOSTTY_SLOW,
+        (false, false) => NO_ANSWER,
+        (false, true) => TERMINAL_SLOW,
+    }
+}
+
+/// Whether the error `e` is a cut-off open's ([`no_answer`]): its window may still come.
+pub fn is_no_answer(e: &str) -> bool {
+    [NO_ANSWER, GHOSTTY_NO_ANSWER, TERMINAL_SLOW, GHOSTTY_SLOW].contains(&e)
+}
+
+/// Whether a terminal asked for in `app` came up in Terminal instead ([`open`] does that when macOS refuses rApp control
+/// of Ghostty), by the `TERM_PROGRAM` its window has.
+pub fn in_terminal_instead(app: &str, term_program: Option<&str>) -> bool {
+    app == GHOSTTY && term_program == Some("Apple_Terminal")
 }
 
 /// Whether a new window may bring its app to the front.
@@ -715,10 +737,10 @@ fn ghostty_outcome(r: Result<Vec<u8>, CommandFailure>) -> Result<Launched, ()> {
 #[cfg(unix)]
 fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how: How) -> anyhow::Result<Launched> {
     // Asked first (Ghostty started if it is not running, so macOS can ask): the script would only hang on the
-    // prompt, and after a refusal it could only fail.
+    // prompt, and after a refusal it could only fail, so then Terminal is used.
     match super::consent::ghostty_open() {
         super::consent::Open::Ask => bail!(GHOSTTY_ASKING),
-        super::consent::Open::Denied => bail!(GHOSTTY_DENIED),
+        super::consent::Open::Denied => return terminal_instead(file, how),
         super::consent::Open::Go => {}
     }
     let script = if how == How::Background { GHOSTTY_OPEN_BACKGROUND } else { GHOSTTY_OPEN };
@@ -727,6 +749,29 @@ fn ghostty_open(file: &Path, source_tty: Option<&str>, rapp_ttys: &[String], how
     match ghostty_outcome(bounded_command(&mut c, Duration::from_secs(10))) {
         Ok(l) => Ok(l),
         Err(()) => bail!("the program that opens the window failed"),
+    }
+}
+
+/// `open`'s arguments for a Terminal window that runs `file`. Launch Services opens it, so no permission is needed.
+#[cfg(unix)]
+fn terminal_window_args(file: &Path) -> [OsString; 3] {
+    ["-a".into(), "Terminal".into(), file.as_os_str().to_owned()]
+}
+
+/// macOS refuses rApp control of Ghostty: `file` runs in a Terminal window instead, so there is a terminal all the same.
+/// In the background only when rApp may already control Terminal (`open` would bring it forward), else [`GHOSTTY_DENIED`].
+#[cfg(unix)]
+fn terminal_instead(file: &Path, how: How) -> anyhow::Result<Launched> {
+    if how == How::Background {
+        if !super::consent::terminal_allowed() { bail!(GHOSTTY_DENIED); }
+        return terminal_background(file);
+    }
+    let mut c = Command::new("open");
+    c.args(terminal_window_args(file));
+    match bounded_command(&mut c, Duration::from_secs(10)) {
+        Ok(_) => Ok(Launched::Yes),
+        Err(CommandFailure::TimedOut) => Ok(Launched::CutOff),
+        Err(CommandFailure::Failed) => bail!(GHOSTTY_DENIED),
     }
 }
 
@@ -761,7 +806,7 @@ pub fn open(
 ) -> anyhow::Result<Launched> {
     // A new terminal goes in a tab beside the ones rapp already opened; the first one gets a window.
     // Unsure leaves the holder's own start-up wait to tell whether it started.
-    // Ghostty opens its own window when there is no tab to open beside: never `open -a`.
+    // Ghostty opens its own window when there is no tab to open beside: never `open -a Ghostty`.
     if cfg!(target_os = "macos") && launch_with.is_none() && app == GHOSTTY {
         return ghostty_open(file, source_tty, rapp_ttys, how);
     }
@@ -1092,8 +1137,27 @@ mod tests {
 
     #[test]
     fn no_answer_names_the_app() {
-        assert_eq!(no_answer("Ghostty"), GHOSTTY_NO_ANSWER);
-        assert_eq!(no_answer("Terminal"), NO_ANSWER);
+        assert_eq!(no_answer("Ghostty", false), GHOSTTY_NO_ANSWER);
+        assert_eq!(no_answer("Terminal", false), NO_ANSWER);
+    }
+
+    /// 2026-12-08: a Mac so busy that osascript took 10 s to start was told to allow what it had allowed.
+    #[test]
+    fn a_slow_mac_is_not_told_to_allow_what_it_allows() {
+        for app in ["Ghostty", "Terminal"] {
+            let e = no_answer(app, true);
+            assert!(e.starts_with(app) && !e.contains("allow"), "{e}");
+            assert!(is_no_answer(e) && is_no_answer(no_answer(app, false)));
+        }
+        assert!(!is_no_answer(GHOSTTY_DENIED) && !is_no_answer(ASKING));
+    }
+
+    #[test]
+    fn a_refused_ghostty_goes_to_a_terminal_window() {
+        assert_eq!(terminal_window_args(Path::new("/d/t.command")), ["-a", "Terminal", "/d/t.command"]);
+        assert!(in_terminal_instead("Ghostty", Some("Apple_Terminal")));
+        assert!(!in_terminal_instead("Ghostty", Some("ghostty")) && !in_terminal_instead("Ghostty", None));
+        assert!(!in_terminal_instead("Terminal", Some("Apple_Terminal")));
     }
 
     /// Compiling a script that talks to Ghostty needs its dictionary, so this checks nothing without Ghostty.

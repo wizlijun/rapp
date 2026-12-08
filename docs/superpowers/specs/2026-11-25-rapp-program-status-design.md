@@ -163,9 +163,10 @@ pump_output（holder.rs:267）
 |---|---|---|
 | 收到 `state=clear` | 照 `id` 清 | 规范；Claude Code 和 Codex 退出时都发 |
 | 出现新的 shell 提示符（OSC 133;A） | 丢掉 `working`、`blocked`、`idle` | 规范；`zellij tracker.rs:761-764`；kitty 的 `TRANSIENT_STATES` |
+| 终端自己的 shell 回到前台，连续 2 次探测都是（每秒一次） | 丢掉 `working`、`blocked`、`idle`；`done`、`error` 留着 | 2026-12-08 加的，`2026-12-08-rapp-osc-7501-7577-design.md` §5 A2 |
 | `rapp-term run` 里的程序结束 | 会话本身就结束了，不用另做 | |
 
-已知的缺口：CLI 被强杀、没来得及发 `clear`，而 shell 又没有开 133 提示符标记时，旧状态会留着。规范没有心跳。第一版接受它；主控台上能看到屏幕已经回到 shell。
+原来的缺口：CLI 被强杀、没来得及发 `clear`，而 shell 又没有开 133 提示符标记时，旧状态会留着。**2026-12-08 已补**，就是上表第 3 行，macOS 和 Linux 上有；Windows 的等那台机器过门禁。它只在探测看到过别的程序在前台的终端里算数，所以还剩一个小口子：第一个程序起来不到 1 秒就被强杀（同一份规格 §14 D6）。
 
 ### 5.5 送出去的数据
 
@@ -180,10 +181,19 @@ pub struct Ps {
     pub progress: Option<u8>,
     pub since: u64,               // 进入这个状态的 Unix 秒
     pub stopped: u64,             // 最近一次从 working 或 blocked 变成 done、error、idle 的 Unix 秒；没有过是 0
-    pub seq: u64,                 // 说了算的那条每变一次加一
+    pub seq: u64,                 // 说了算的那条每变一次加一；只有子记录变了不加
+    pub children: Vec<Child>,     // 子记录（子 agent），按 id 排，最多 8 条；没有就不写
+    pub children_more: u32,       // 还有几条没列出来；0 就不写
+}
+
+pub struct Child {
+    pub id: String,
+    pub title: Option<String>,    // 已清洗；最多 60 个字符，超出截断加 …
+    pub state: String,            // 和 Ps.state 同一组值
 }
 ```
 
+- `children`、`children_more` 是 2026-12-08 加的（`2026-12-08-rapp-osc-7501-7577-design.md` §5 A1）。主控台还没有显示它们。只有子记录变了时 `seq` 不动：主控台拿它认“哪一次提问”，Host 组件拿它认“之前打的字还在不在”（同一份规格 §14 D10）。
 - 旧版的 `rapp-term run` 不发 `ps`，新版的服务读到没有就按现在的规则走。两边谁先升级都不坏。`LOCAL_V` **不加一**（review 定）：`Status` 没有 `deny_unknown_fields`，`ps` 是带 `#[serde(default)]` 的可选字段，旧服务读新 `Status` 会忽略它，新服务读旧的得到 `None`。
 - 服务和 hub 原样转这个字段：hub 把 `r["terms"]` 整个当 JSON 转（`rust/hub/src/terms.rs:92`、`:185`），不用改。主控台要改解析（§5.6）。
 - testkit 里有断言整行会话列表的测试，加字段后跑 `cargo test --workspace`，不要只跑 `rapp-term` 一个 crate。
@@ -424,7 +434,7 @@ pub struct Ps {
 
 1. **agy**：答了探测以后它实际报什么，结尾用什么，`msg` 里是什么。它没有任何公开的录制。
 2. **只答 `?`、不附列表，agy 认不认。** Claude Code 认（gascity 的测试）。
-3. **外层是 iTerm2 3.7.5 以上或 kitty 0.50.0 时**，程序收到两次探测回答有没有副作用（比如输入框里多出字符）。
+3. **外层是 iTerm2 3.7.5 以上或 kitty 0.50.0 时**，程序收到两次探测回答有没有副作用（比如输入框里多出字符）。（2026-12-08 用脚本连答两次：claude、agy、opencode 没有，codex 不探测；没有在真的 iTerm2、kitty 里试。见 `docs/superpowers/measurements/2026-12-08-rapp-osc-7577-p0.md` §2。）
 4. **Codex 当前版本**在等确认、提问时屏幕上是什么样，`tail` 里够不够取出内容。
 5. **Claude Code 的 `done` 和 `idle`** 各在什么时候出现（录制里两种都有），确认 §5.6 的未读算法对它成立。
 6. 三家在等确认时，“允许”“拒绝”各是哪个键，默认高亮的是哪一项（给 S3 的 `reply`）。

@@ -1,11 +1,13 @@
 // The `rapp/android` channel (RappApplication.kt). Native-to-Dart events arrive as method calls (`pathChanged`,
-// `memoryWarning`, `installResult`).
+// `memoryWarning`, `installResult`, `systemUi`).
 import 'dart:async';
 
 import 'package:flutter/services.dart';
 
 import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
+import 'term/attach_source.dart';
 
 /// `files` is the app's private files folder, `cache` its cache folder.
 class AndroidPaths implements MobilePaths {
@@ -93,6 +95,11 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   Future<void> openFile(String path) =>
       withSystemUi(() => _channel.invokeMethod<void>('openFile', {'path': path}), hold: _held);
 
+  /// In the app's own window: not a system screen.
+  @override
+  Future<void> openHtml(String path, {String? note}) =>
+      _channel.invokeMethod<void>('openHtml', {'path': path, 'note': ?note});
+
   /// The system Downloads list.
   Future<void> showDownloads() => withSystemUi(() => _channel.invokeMethod<void>('showDownloads'), hold: _held);
 
@@ -117,6 +124,15 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
   Future<List<String>> pickFiles() => withSystemUi(
     () async => List<String>.from(await _channel.invokeMethod<List<Object?>>('pickFiles') ?? const []),
   );
+
+  @override
+  Future<List<String>> pickAttachments(AttachKind kind) => withSystemUi(() => askAttachments(_channel, kind));
+
+  @override
+  Future<bool> hasCamera() async => await _channel.invokeMethod<bool>('hasCamera') ?? false;
+
+  @override
+  Future<SessionCopy?> readClipboardCopy() => readForTerminal(clipboardRead, clipboardText);
 
   /// Whether a hardware keyboard is attached now.
   @override
@@ -172,6 +188,9 @@ class AndroidChannel with SystemUiScope implements MobileChannel {
       if (call.method == 'installResult') {
         final args = call.arguments;
         installs.add(InstallResult.fromMap(args is Map ? Map<Object?, Object?>.from(args) : const {}));
+      } else if (call.method == 'systemUi') {
+        // The web page of [openHtml] opens the share sheet or a browser.
+        await withSystemUi(() async {}, hold: _held);
       } else {
         events.add(call.method);
       }

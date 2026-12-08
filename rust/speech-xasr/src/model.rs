@@ -17,13 +17,43 @@ pub const TOKENS: &str = "tokens.txt";
 
 const BLANK: i64 = 0;
 
+/// Locates `onnxruntime.dll` on Windows: `ORT_DYLIB_PATH` when set, else beside the current executable.
+#[cfg(windows)]
+fn onnxruntime_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("ORT_DYLIB_PATH").filter(|v| !v.is_empty()) {
+        return Some(std::path::PathBuf::from(p));
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("onnxruntime.dll")))
+}
+
+/// Whether the ONNX Runtime shared library (on Windows) or statically linked engine (elsewhere) is available.
+pub fn runtime_available() -> bool {
+    #[cfg(windows)]
+    {
+        onnxruntime_path().is_some_and(|p| p.is_file())
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 /// One per process. Telemetry off: nothing about the audio or the app leaves the device.
 fn env() -> Result<Environment> {
     static E: OnceLock<Environment> = OnceLock::new();
     if let Some(e) = E.get() {
         return Ok(e.clone());
     }
-    let e = ort::environment::init()
+    #[cfg(windows)]
+    let builder = {
+        let dll = onnxruntime_path().context("cannot locate onnxruntime.dll")?;
+        ort::init_from(&dll).with_context(|| format!("loading {}", dll.display()))?
+    };
+    #[cfg(not(windows))]
+    let builder = ort::environment::init();
+    let e = builder
         .with_name("rapp")
         .with_telemetry(false)
         .build()?;
@@ -39,6 +69,8 @@ pub fn install(graphs: [&Path; 3], dir: &Path) -> Result<()> {
                 .with_optimization_level(GraphOptimizationLevel::Level2)?
                 .with_config_entry("session.save_model_format", "ORT")?
                 .with_optimized_model_path(dir.join(to))?
+                // This session never runs, so no second copy of the weights: 680 MB at the peak instead of 840 (Mac).
+                .with_prepacking(false)?
                 .commit_from_file(from)?;
             Ok(())
         };

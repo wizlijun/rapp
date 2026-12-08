@@ -10,6 +10,7 @@ import 'package:rapp/ui/ai_usage_detail.dart';
 import 'package:rapp/ui/ai_usage_settings.dart';
 import 'package:rapp/ui/ai_usage_source.dart';
 import 'package:rapp/ui/components_page.dart';
+import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/needs_you.dart';
 import 'package:rapp/ui/overview.dart';
@@ -401,6 +402,7 @@ void main() {
     late FakeTransport t;
     late HubClient hub;
     late MainState s;
+    var later = Duration.zero;
     Future<void> flush() => Future<void>.delayed(Duration.zero);
 
     Future<void> emit(WidgetTester tester, Map<String, dynamic> m) async {
@@ -434,7 +436,8 @@ void main() {
       };
       t.emit({'event': 'hosts', 'hosts': hosts});
       await tester.runAsync(flush);
-      s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now);
+      later = Duration.zero;
+      s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), clock: () => now.add(later));
       addTearDown(s.dispose);
       await tester.runAsync(() async {
         for (var i = 0; i < 8; i++) {
@@ -468,7 +471,7 @@ void main() {
       expect(find.text('box · AI 用量'), findsOneWidget);
     });
 
-    testWidgets('需要你: one row per account and window across devices, an agent elsewhere, ignored until it changes', (tester) async {
+    testWidgets('需要你: one row per account and window across devices, no button, ignored', (tester) async {
       await boot(tester);
       Map<String, dynamic> dev(List<Map<String, dynamic>> subs) => {...aiSnapshot(), 'subscriptions': subs};
       await emit(tester, {'event': 'ai_usage', 'id': 'm1', ...dev([aiSub('claude', 90, level: 'warn', account: 'acct', readAt: 1796113000)])});
@@ -476,7 +479,6 @@ void main() {
       await emit(tester, {'event': 'ai_usage', 'id': 'm3', ...dev([aiSub('codex', 20, plan: 'chatgpt-plus')])});
       final rows = s.needs.where((n) => n.kind == NeedKind.aiUsage).toList();
       expect(rows.single.text, 'Claude 5 小时额度用了 96%，2 小时 14 分后恢复（mini、box 共用）');
-      expect((rows.single.device, rows.single.open), ('m3', 'codex'));
       await tester.pumpWidget(wrap(SizedBox(
         width: 1000,
         height: 1400,
@@ -485,19 +487,9 @@ void main() {
       s.toggleCorner(Corner.needs);
       await tester.pump();
       final target = rows.single.target;
-      expect(find.byKey(Key('need-ai-open-$target')), findsOneWidget);
-      expect(find.text('开 Codex'), findsOneWidget);
-      expect(find.bySemanticsLabel('到 pi 上开 Codex'), findsOneWidget);
-      await tester.tap(find.byKey(Key('need-ai-open-$target')));
-      await tester.runAsync(() async {
-        for (var i = 0; i < 8; i++) {
-          await flush();
-        }
-      });
-      await tester.pump();
-      expect(t.sent.any((m) => m['cmd'] == 'terms' && m['id'] == 'm3'), isTrue);
-      s.toggleCorner(Corner.needs);
-      await tester.pump();
+      // Codex has room on pi: the row does not send the person there.
+      expect(find.descendant(of: find.byKey(Key('need-row-$target')), matching: find.byType(RappButton)), findsNothing);
+      expect(find.textContaining('Codex'), findsNothing);
       await tester.tap(find.byKey(Key('need-ignore-$target')));
       await tester.pump();
       expect(s.needs.where((n) => n.kind == NeedKind.aiUsage), isEmpty);
@@ -506,8 +498,38 @@ void main() {
       // An offline device's quota is out of date: not counted.
       await emit(tester, {'event': 'ai_usage', 'id': 'm3', 'gone': true});
       expect(s.aiDeviceUsages.map((d) => d.id), ['m1', 'm2']);
-      // The wait card's timer.
-      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('an ignored quota: a rise shows, time does not, a real end does', (tester) async {
+      await boot(tester);
+      Future<void> put(String level, double used) => emit(tester, {
+            'event': 'ai_usage', 'id': 'm1', ...aiSnapshot(),
+            'subscriptions': [aiSub('claude', used, level: level, account: 'acct')],
+          });
+      List<NeedItem> rows() => s.needs.where((n) => n.kind == NeedKind.aiUsage).toList();
+      await put('warn', 90);
+      s.ignoreNeed(rows().single);
+      expect(rows(), isEmpty);
+      await put('danger', 96);
+      expect(rows(), hasLength(1));
+      await put('warn', 90);
+      later += const Duration(hours: 3);
+      expect(rows(), isEmpty);
+      // Fine for under a minute: the same situation.
+      await put('ok', 10);
+      expect(rows(), isEmpty);
+      later += const Duration(seconds: 30);
+      expect(rows(), isEmpty);
+      await put('warn', 90);
+      expect(rows(), isEmpty);
+      // Fine for a minute: over. The next one is new.
+      await put('ok', 10);
+      expect(rows(), isEmpty);
+      later += needSitEndAfter;
+      expect(rows(), isEmpty);
+      await tester.runAsync(flush);
+      await put('warn', 90);
+      expect(rows(), hasLength(1));
     });
   });
 }

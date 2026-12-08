@@ -191,3 +191,29 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 - [x] 用分支编出的 `rapp-term` 重跑探查：允许 1 次成、鼠标移过后被拒、接连两个请求各批各的、长命令被拒
 - [ ] `git merge main`，`nice -n 19` 跑 `cargo test --workspace --no-fail-fast`、clippy `-D warnings`、`flutter analyze`、`flutter test`
 - [ ] 新开一个评审看整条分支，改完再合并到本机 `main`
+
+## P5 按钮照屏幕来（规格 §6 P2「按钮照屏幕来」，用户 2026-12-08 确认）
+
+### Task 12: 读按钮和范围（`rust/term/src/pty/ask.rs`）
+
+- `Ask.buttons: Vec<String>`（空的不写），`Seen.focus: Option<usize>` 取代 `allow_focused`；新的 `kind: "scope"`，`text` 一行一条范围
+- [x] 测试：两个、三个按钮；焦点在三处；范围 1、3 条完整，4、9 条不完整；40 列和 141 列
+
+### Task 13: 按下去（`rust/term/src/pty/reply.rs`）
+
+- 范围带着它的命令 `Ask.of`，同一问的起点 `Ps.asked`（评审后加，`ps.rs` 的 `Tracker::saw`、`unread`）
+- 键名 `Opencode-Press:<按钮原文>`、`Opencode-Back`；`Opencode-Allow-Once` 等于按 `Allow once`；`Shared.next` 取代 `refusing`
+- [x] 测试：焦点在别处先移再按；内容变了、有人打字、超时不按；「总是允许」在范围出来之前怎么都不按回车；范围不完整不按
+
+### Task 14: 不重复提醒（`rust/service/src/outbox/diff.rs`、`main_state.dart` 按 `asked` 算）
+
+- [x] 测试：命令 → 范围 → 同一条命令，没有新事件；范围之后换了命令，有
+
+### Task 15: 手机卡片（`hub_client.dart`、`reply_model.dart`、`reply_card.dart`、`reflow.dart`）
+
+- [x] 测试：按钮数量和顺序、不认识的按钮显示原文、范围卡、范围不全、旧电脑还是两个按钮；320 宽不溢出
+
+### Task 16: 收尾
+
+- [x] 真 OpenCode 重跑；README、实机检查项
+- [x] 评审；门禁；合并到本机 `main`

@@ -9,7 +9,8 @@ import 'package:flutter/services.dart';
 import 'composer_editor.dart';
 
 class NativeEditor implements ComposerEditor {
-  NativeEditor({required this.onToggleFocus, this.onShortcut}) {
+  /// [passFiles]: files dropped on it are not its own but go to whatever is under them (a terminal's attachments).
+  NativeEditor({required this.onToggleFocus, this.onShortcut, this.passFiles = false}) {
     _channel.setMethodCallHandler(_event);
   }
 
@@ -19,6 +20,7 @@ class NativeEditor implements ComposerEditor {
 
   final VoidCallback onToggleFocus;
   final ValueChanged<String>? onShortcut;
+  final bool passFiles;
 
   @override
   EditorHandlers? handlers;
@@ -81,6 +83,7 @@ class NativeEditor implements ComposerEditor {
 
   Map<String, Object?> _style(EditorStyle style, String hint, double maxHeight) => {
     'editorId': _id,
+    if (passFiles) 'passFiles': true,
     'font': style.text.fontFamily,
     'fallback': style.text.fontFamilyFallback ?? <String>[],
     'size': style.text.fontSize ?? 15,
@@ -127,6 +130,9 @@ class NativeEditor implements ComposerEditor {
     if (text.isNotEmpty) _empty = false;
     unawaited(_text<void>('insert', text));
   }
+
+  @override
+  void removeMark(int mark) => unawaited(_text<void>('removeMark', String.fromCharCode(mark)));
 
   @override
   bool get isEmpty => _empty;

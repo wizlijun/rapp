@@ -3,6 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'linux_transfer.dart';
 
+/// More than [linuxMemoryLimit] of it.
+class CopyTooBig extends StateError {
+  CopyTooBig() : super('这一项超过 256 MB');
+}
+
 class SessionCopy {
   const SessionCopy(
     this.kind, {
@@ -41,7 +46,7 @@ class SessionCopy {
     }
     if ((kind == 'image' || kind == 'data') && value['bytes'] is Uint8List) {
       final bytes = value['bytes'] as Uint8List;
-      if (bytes.length > linuxMemoryLimit) throw StateError('这一项超过 256 MB');
+      if (bytes.length > linuxMemoryLimit) throw CopyTooBig();
       return SessionCopy(
         kind as String,
         bytes: bytes,

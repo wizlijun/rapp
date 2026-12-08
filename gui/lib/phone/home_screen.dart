@@ -11,6 +11,7 @@ import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
 import 'enter_when_open.dart';
+import 'files_sheet.dart';
 import 'form_button.dart';
 import 'home_model.dart';
 import 'phone_nav.dart';
@@ -364,9 +365,12 @@ class _HomeScreenState extends State<HomeScreen> {
   /// The focus card: with reply buttons when it has any, else today's single button.
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
-    if (reply.kind == ReplyKind.none) return PhoneCard(item: card, onOpen: null, onButton: _buttonOf(card));
+    if (reply.kind == ReplyKind.none) {
+      return PhoneCard(item: card, onOpen: null, onButton: _buttonOf(card), onFiles: _filesOf(card));
+    }
     return PhoneCard(
       item: card,
+      onFiles: _filesOf(card),
       // The review points are cut short: the text opens the session for the full plan.
       onOpen: reply.kind == ReplyKind.review ? () => _goLook(card) : null,
       onButton: _buttonOf(card),
@@ -383,6 +387,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// What a tap on the files line does; null for a card of no terminal.
+  VoidCallback? _filesOf(HomeItem card) {
+    final at = card.termAt;
+    if (at == null) return null;
+    return () => showFilesSheet(context, state: _s, device: at.device, term: at.term, enter: _enterApp);
+  }
+
+  /// Into the app a file was opened with on its device, unless the person left this page meanwhile.
+  void _enterApp(String key) {
+    if (!mounted) return;
+    setState(() => _nav.cameFrom = null);
+    _enter.follow(key);
+  }
+
   void _editIn(HomeItem item, String text) {
     final key = item.sessionKey;
     if (key == null) return;
@@ -395,7 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Text(s, style: style.copyWith(color: t.muted)),
       );
 
-  Widget _small(String name, String device, String? key, TextStyle style, RappTokens t, {String? line, Widget? tail}) {
+  Widget _small(String program, String term, String device, String? key, TextStyle style, RappTokens t, {String? line, Widget? tail}) {
     return InkWell(
       onTap: key == null ? null : () => _nav.enter(key),
       child: Container(
@@ -404,7 +422,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text([name, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
+            Text([program, term, device].where((x) => x.isNotEmpty).join(' · '), style: style.copyWith(color: t.text)),
             if (line != null && line.isNotEmpty) Text(line, style: style.copyWith(color: t.muted)),
             ?tail,
           ],
@@ -424,6 +442,7 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final w in list)
           _small(
             w.program,
+            w.term,
             w.device,
             w.sessionKey,
             style,
@@ -458,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _heading('做完没看的', style, t),
-          for (final d in done) _small(d.program, d.device, d.sessionKey, style, t, line: d.line),
+          for (final d in done) _small(d.program, d.term, d.device, d.sessionKey, style, t, line: d.line),
         ],
       );
 }

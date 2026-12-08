@@ -3,7 +3,8 @@
 
 use rapp_term::id::session_name;
 use rapp_term::pty::fg::prog_name;
-use rapp_term::pty::{launch, sysdialog};
+use rapp_term::pty::{input_box, launch, sysdialog};
+use rapp_term::serve::commands::code;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -132,6 +133,16 @@ pub struct PsRow {
     pub since: u64,
 }
 
+/// What the user is told about. The Host is at one of them at most: a question is another status, and what was typed
+/// before it no longer counts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum About {
+    /// The question that began at `since`.
+    Question { since: u64 },
+    /// No patrols, for what seems to be in the input box.
+    Unsent,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// Open the terminal.
@@ -140,8 +151,8 @@ pub enum Action {
     Type { term: String },
     /// Send the patrol, if the status is still `seq`.
     Push { term: String, seq: u64 },
-    /// Tell the user about the question that began at `since`.
-    Remind { term: String, since: u64 },
+    /// Tell the user.
+    Remind { term: String, about: About },
     /// Take the reminder back.
     Clear,
     /// Show why the Host is not (fully) looked after; with none of these, all is well.
@@ -218,7 +229,7 @@ const TERM_BUSY: &str = "text terminal busy";
 /// Not opened: the name is taken.
 const NAME_TAKEN: &str = "name taken";
 /// Not sent: somebody typed since the status began.
-const TYPED: &str = "typed";
+pub const TYPED: &str = "typed";
 /// The others that surely sent nothing: another status by now, no empty prompt any more, the terminal gone (two
 /// ways), an old holder.
 const NOT_SENT: [&str; 5] = [
@@ -321,8 +332,8 @@ pub struct Mem {
     question: Option<(u64, u64)>,
     /// The same of its work.
     working: Option<(u64, u64)>,
-    /// The `since` of the question there is a reminder of.
-    reminded: Option<u64>,
+    /// What there is a reminder of.
+    reminded: Option<About>,
     /// An earlier run of the component may have left a reminder.
     may_stand: bool,
     /// When the last `clear` was sent, as far as is known: an earlier run may have sent one just before the first look.
@@ -553,9 +564,14 @@ impl Mem {
         }
     }
 
-    /// The reminder of the question that began at `since` was sent.
-    pub fn reminded(&mut self, since: u64) {
-        (self.reminded, self.may_stand) = (Some(since), false);
+    /// The reminder was sent.
+    pub fn reminded(&mut self, about: About) {
+        (self.reminded, self.may_stand) = (Some(about), false);
+    }
+
+    /// Whether the Host has had no patrol for long, for what was typed.
+    fn held_up(&self, now: u64) -> bool {
+        self.run.is_some() && past(self.unsent, self.waits.unsent, now)
     }
 
     /// The reminder was taken back.
@@ -584,6 +600,23 @@ fn is_asking(e: &str) -> bool {
     [launch::ASKING, launch::GHOSTTY_ASKING, launch::NO_ANSWER, launch::GHOSTTY_NO_ANSWER].contains(&e)
 }
 
+/// The status `page` (rapp-term's answer to `read`) was read at, if it shows an input box with nothing in it: what was
+/// typed at that status is gone, and a patrol sent to it goes alone.
+pub fn empty_box(page: &Value) -> Option<u64> {
+    let at = |k: &str| page[k].as_u64().and_then(|n| u16::try_from(n).ok());
+    input_box::is_empty(page["text"].as_str()?, at("cx")?, at("cy")?).then(|| page["st"]["seq"].as_u64())?
+}
+
+/// What `Mem::pushed` is told for the error `e` of a patrol sent as a `say`.
+pub fn say_error(e: String) -> String {
+    match e.as_str() {
+        code::ASKING | code::GONE | code::NOT_FOUND => code::CHANGED.into(),
+        // It was not sent, and what was typed is all that is known.
+        code::BUSY | code::OLD_WINDOW => TYPED.into(),
+        _ => e,
+    }
+}
+
 /// Whether rapp-term's error `e` says that the reply was surely not sent.
 fn refused(e: &str) -> bool {
     e == TYPED || NOT_SENT.contains(&e)
@@ -603,8 +636,9 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
     let rows = named(cfg, terms);
     let mut out = Vec::new();
     let over = match mem.reminded {
-        Some(since) => !rows.iter().any(|r| question(cfg, r) == Some(since)),
-        None => mem.may_stand && cfg.blocked > 0 && !rows.iter().any(|r| question(cfg, r).is_some()),
+        Some(About::Question { since }) => !rows.iter().any(|r| question(cfg, r) == Some(since)),
+        Some(About::Unsent) => !mem.held_up(now),
+        None => mem.may_stand && (cfg.blocked > 0 || cfg.patrol > 0) && !rows.iter().any(|r| question(cfg, r).is_some()),
     };
     if over && !(rows.is_empty() && mem.busy) {
         out.push(Action::Clear);
@@ -616,10 +650,13 @@ pub fn next(cfg: &HostCfg, terms: &[TermRow], mem: &Mem, now: u64) -> Vec<Action
             ((!mem.busy && mem.dir_ok && !wait).then_some(Action::Open), unclear.or(mem.open_why.as_deref()))
         }
         [row] => {
-            if let Some((since, at)) = mem.question.filter(|_| !over && past(mem.cleared, AFTER_CLEAR, now)) {
-                if cfg.blocked > 0 && mem.reminded != Some(since) && past(Some(at), cfg.blocked, now) {
-                    out.push(Action::Remind { term: row.id.clone(), since });
-                }
+            let about = match mem.question {
+                Some((since, at)) => (cfg.blocked > 0 && past(Some(at), cfg.blocked, now)).then_some(About::Question { since }),
+                // Not while somebody is at it.
+                None => (mem.held_up(now) && !within(mem.others, mem.waits.others, now)).then_some(About::Unsent),
+            };
+            if let Some(about) = about.filter(|a| !over && mem.reminded != Some(*a) && past(mem.cleared, AFTER_CLEAR, now)) {
+                out.push(Action::Remind { term: row.id.clone(), about });
             }
             match front(cfg, row) {
                 Front::Host => at_host(cfg, row, mem, now),
@@ -653,7 +690,7 @@ fn at_host(cfg: &HostCfg, row: &TermRow, mem: &Mem, now: u64) -> (Option<Action>
     // Without a status there is no telling a question from an input box.
     let ps = row.ps.as_ref().filter(|ps| due && ps.state != "blocked");
     let push = ps.map(|ps| Action::Push { term: row.id.clone(), seq: ps.seq });
-    let why = if past(mem.unsent, mem.waits.unsent, now) {
+    let why = if mem.held_up(now) {
         Some(UNSENT_INPUT)
     } else {
         past(run.no_status, mem.waits.no_status, now).then_some(NO_STATUS)
@@ -734,7 +771,11 @@ mod tests {
     }
 
     fn remind(since: u64) -> Action {
-        Action::Remind { term: "term:pty:1".into(), since }
+        Action::Remind { term: "term:pty:1".into(), about: About::Question { since } }
+    }
+
+    fn remind_unsent() -> Action {
+        Action::Remind { term: "term:pty:1".into(), about: About::Unsent }
     }
 
     fn degraded(why: &str) -> Action {
@@ -869,6 +910,9 @@ mod tests {
             (launch::GHOSTTY_NO_ANSWER, asking),
             (&dialog, "这台电脑上弹出了系统的询问，请去看一下"),
             (launch::GHOSTTY_DENIED, "系统不让 rApp 控制终端，请在“系统设置 › 隐私与安全性 › 自动化”里允许"),
+            // Allowed, only slow: nothing for the user to click.
+            (launch::TERMINAL_SLOW, "终端窗口没有开出来，1 分钟后再试"),
+            (launch::GHOSTTY_SLOW, "终端窗口没有开出来，1 分钟后再试"),
             (rapp_term::config::OFF, "文字终端没有打开"),
             ("/h: anything else", "终端窗口没有开出来，1 分钟后再试"),
         ] {
@@ -1098,13 +1142,86 @@ mod tests {
             s.mem.pushed(Err("typed".into()), T0 + t, T0 + t);
         }
         let why = degraded("Host 的输入框里有没发出去的字，巡检先停了");
-        assert_eq!(s.at(1500, &idle(3)), [push(3), why]);
+        assert_eq!(s.at(1500, &idle(3)), [remind_unsent(), push(3), why.clone()]);
+        // It could not be sent: tried again. Then once.
+        assert_eq!(s.at(1510, &idle(3)), [remind_unsent(), push(3), why.clone()]);
+        s.mem.reminded(About::Unsent);
+        assert_eq!(s.at(1520, &idle(3)), [push(3), why]);
         // Sent, so the status moved on: what was typed is gone.
-        assert_eq!(s.at(1530, &idle(4)), [push(4)]);
+        assert_eq!(s.at(1530, &idle(4)), [Action::Clear, push(4)]);
+        s.mem.cleared(T0 + 1530);
         s.mem.pushed(Err("typed".into()), T0 + 1530, T0 + 1530);
         assert_eq!(s.at(1560, &idle(4)), [push(4)]);
         s.mem.pushed(Ok(()), T0 + 1560, T0 + 1560);
         assert_eq!(s.at(2200, &idle(4)), []);
+    }
+
+    /// One that is held up since 900, and whose reminder was sent at 1500.
+    fn held_up() -> Sim {
+        let mut s = Sim::new(cfg());
+        s.at(0, &[host("idle", 3, T0)]);
+        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        assert_eq!(s.at(1500, &[host("idle", 3, T0)]), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
+        s.mem.reminded(About::Unsent);
+        s
+    }
+
+    #[test]
+    fn the_reminder_of_unsent_input_goes_with_its_reason() {
+        // The box was emptied, and the patrol sent at the same status.
+        let mut s = held_up();
+        s.mem.pushed(Ok(()), T0 + 1530, T0 + 1530);
+        assert_eq!(s.at(1560, &[host("idle", 3, T0)]), [Action::Clear]);
+        // The Host ended, or its terminal.
+        assert_eq!(held_up().at(1530, &[prompt()])[0], Action::Clear);
+        assert_eq!(held_up().at(1530, &[])[0], Action::Clear);
+        let mut s = held_up();
+        s.busy = true;
+        assert!(!s.at(1530, &[]).contains(&Action::Clear), "not seen, but it may be there");
+        // It asks something: that has its own reminder, after the other was taken back.
+        let mut s = held_up();
+        let q = [host("blocked", 4, T0 + 1510)];
+        assert_eq!(s.at(1640, &q), [Action::Clear]);
+        s.mem.cleared(T0 + 1640);
+        assert_eq!(s.at(1642, &q), [remind(T0 + 1510)]);
+    }
+
+    #[test]
+    fn nobody_is_reminded_while_typing() {
+        let mut s = Sim::new(cfg());
+        let typed = |t: u64| [TermRow { input: Some(T0 + t), ..host("idle", 3, T0) }];
+        s.at(0, &typed(0));
+        s.mem.pushed(Err("typed".into()), T0 + 900, T0 + 900);
+        assert_eq!(s.at(1500, &typed(1490)), [degraded(UNSENT_INPUT)]);
+        assert_eq!(s.at(1790, &typed(1490)), [remind_unsent(), push(3), degraded(UNSENT_INPUT)]);
+    }
+
+    #[test]
+    fn a_page_with_an_empty_box_tells_its_status() {
+        let page = |row: &str, cx: u16| json!({"text": format!("───\n{row}\n───"), "cx": cx, "cy": 1, "st": {"state": "idle", "seq": 7}});
+        assert_eq!(empty_box(&page("❯", 2)), Some(7));
+        assert_eq!(empty_box(&page("❯ x", 3)), None);
+        let mut p = page("❯", 2);
+        p["st"] = Value::Null;
+        assert_eq!(empty_box(&p), None);
+        assert_eq!(empty_box(&json!({})), None);
+    }
+
+    #[test]
+    fn a_patrol_sent_as_a_say_is_surely_refused_or_not() {
+        for (e, want) in [
+            ("asking", "changed"),
+            ("changed", "changed"),
+            ("gone", "changed"),
+            ("not found", "changed"),
+            ("busy", "typed"),
+            ("old window", "typed"),
+            ("unsure", "unsure"),
+            ("the terminal worker did not answer", "the terminal worker did not answer"),
+        ] {
+            assert_eq!(say_error(e.into()), want);
+            assert_eq!(refused(want), !["unsure", "the terminal worker did not answer"].contains(&want), "{e}");
+        }
     }
 
     #[test]
@@ -1147,7 +1264,7 @@ mod tests {
             // At another status it was somebody else.
             assert_eq!(s.at(9030, &[host("idle", 4, T0)]), [push(4)]);
             s.mem.pushed(Err("typed".into()), T0 + 9030, T0 + 9030);
-            assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [push(4), degraded(UNSENT_INPUT)]);
+            assert_eq!(s.at(9630, &[host("idle", 4, T0)]), [remind_unsent(), push(4), degraded(UNSENT_INPUT)]);
         }
     }
 
@@ -1258,7 +1375,7 @@ mod tests {
         // It could not be sent: tried again.
         assert_eq!(s.at(160, &q(10)), [remind(T0 + 10)]);
         assert!(!s.mem.reminder_stands());
-        s.mem.reminded(T0 + 10);
+        s.mem.reminded(About::Question { since: T0 + 10 });
         assert!(s.mem.reminder_stands());
         assert_eq!(s.at(190, &q(10)), []);
         assert_eq!(s.at(9000, &q(10)), []);
@@ -1267,7 +1384,7 @@ mod tests {
         s.mem.cleared(T0 + 9030);
         assert_eq!(s.at(9139, &q(9020)), []);
         assert_eq!(s.at(9140, &q(9020)), [remind(T0 + 9020)]);
-        s.mem.reminded(T0 + 9020);
+        s.mem.reminded(About::Question { since: T0 + 9020 });
         // Asleep meanwhile: the next question is already old.
         assert_eq!(s.at(20_000, &q(9500)), [Action::Clear]);
         // It could not be sent: still before the new reminder.
@@ -1302,7 +1419,7 @@ mod tests {
         let asked = |terms: &[TermRow], busy: bool| {
             let mut s = Sim::new(cfg());
             s.at(0, &[host("blocked", 3, T0)]);
-            s.mem.reminded(T0);
+            s.mem.reminded(About::Question { since: T0 });
             s.busy = busy;
             s.at(150, terms).contains(&Action::Clear)
         };
@@ -1325,8 +1442,11 @@ mod tests {
 
         let mut s = Sim::started(cfg());
         assert_eq!(s.at(0, &[]), [Action::Clear, Action::Open]);
-        let mut s = Sim::started(cfg_of(json!({"blocked_minutes": 0})));
-        assert_eq!(s.at(0, &[]), [Action::Open]);
+        // With no reminders of questions there are those of what holds the patrols up.
+        for (patrol, want) in [(15, vec![Action::Clear, Action::Open]), (0, vec![Action::Open])] {
+            let mut s = Sim::started(cfg_of(json!({"blocked_minutes": 0, "patrol_minutes": patrol})));
+            assert_eq!(s.at(0, &[]), want, "{patrol}");
+        }
     }
 
     #[test]

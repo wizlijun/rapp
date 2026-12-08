@@ -11,7 +11,7 @@ pub fn day(t: i64) -> String {
     Local.timestamp_opt(t, 0).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
-/// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `put` | `ok`),
+/// Appends `line` to the file of its local day (of its `ts`, ms). Its fields: `ts`, `op` (`add` | `get` | `put` | `open` | `ok`),
 /// `dir` (`local` | `in` | `out`), `peer`, `term`, `path`, `bytes`, `how`, `ui`, `result`. Directory and file are this
 /// user's only.
 pub fn write(data: &Path, device: &str, line: &Value) -> Result<()> {
@@ -32,6 +32,13 @@ pub fn got(ts: u64, peer: Option<&str>, (term, path): (&str, &str), ui: bool, by
     let result = reply["error"].as_str().or(reply["why"].as_str()).unwrap_or("ok");
     let dir = if peer.is_some() { "in" } else { "local" };
     json!({"ts": ts, "op": "get", "dir": dir, "peer": peer, "term": term, "path": path, "bytes": bytes, "how": null, "ui": ui, "result": result})
+}
+
+/// The line of a put from this device into session `term` of `peer`, begun at `ts` (ms), that ended with `reply`; `path` is the
+/// file here. `bytes` went for it.
+pub fn sent(ts: u64, peer: &str, (term, path): (&str, &str), ui: bool, bytes: u64, reply: &Value) -> Value {
+    let result = reply["error"].as_str().unwrap_or("ok");
+    json!({"ts": ts, "op": "put", "dir": "out", "peer": peer, "term": term, "path": path, "bytes": bytes, "how": null, "ui": ui, "result": result})
 }
 
 #[cfg(test)]

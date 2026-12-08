@@ -12,6 +12,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
@@ -80,7 +81,11 @@ object XasrDownload {
         var ok = false
         var keep = false
         try {
-            val c = URL(if (attempt > 0) "$url?n=${attempt % 1000}" else url).openConnection() as HttpURLConnection
+            // Our site picks the source (website/resources.mjs). On mainland China's time the copies there come first,
+            // even when a proxy makes us look abroad; after a failure it starts from another one.
+            val query = listOfNotNull("cn=1".takeIf { onChinaTime() }, "n=${attempt % 1000}".takeIf { attempt > 0 })
+            val address = if (query.isEmpty()) url else "$url?${query.joinToString("&")}"
+            val c = URL(address).openConnection() as HttpURLConnection
             c.connectTimeout = 15_000
             c.readTimeout = 30_000
             try {
@@ -126,6 +131,11 @@ object XasrDownload {
             if (!ok) File(app.filesDir, SpeechHostXasr.TMP).deleteRecursively()
         }
     }
+
+    /** As RappSession's `onChinaTime`. */
+    private fun onChinaTime() = TimeZone.getDefault().id in setOf(
+        "Asia/Shanghai", "Asia/Urumqi", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Kashgar", "PRC",
+    )
 
     private fun hash(f: File): String {
         val md = MessageDigest.getInstance("SHA-256")

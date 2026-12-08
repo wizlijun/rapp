@@ -8,7 +8,7 @@
 
 use rapp_net::log::{forward_lib_warnings, Log};
 use rapp_net::quic::{client_endpoint, connect, server_endpoint, ALPN_PEER};
-use std::os::fd::{FromRawFd, IntoRawFd};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
 use std::time::Duration;
 
 /// A listening TCP socket with a connection waiting: readable, and every `recvmsg` on it fails
@@ -20,6 +20,35 @@ fn always_failing_socket() -> (std::net::UdpSocket, std::net::TcpStream) {
     // SAFETY: the fd comes straight from into_raw_fd and is owned by the new socket alone.
     let sock = unsafe { std::net::UdpSocket::from_raw_fd(listener.into_raw_fd()) };
     (sock, waiting)
+}
+
+/// A UDP socket shut down for reading: every receive gives 0 bytes from nobody.
+fn ended_socket() -> std::net::UdpSocket {
+    let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sock.connect("127.0.0.1:9").unwrap();
+    // SAFETY: the fd is open, `sock` owns it.
+    assert_eq!(unsafe { libc::shutdown(sock.as_raw_fd(), libc::SHUT_RD) }, 0);
+    sock
+}
+
+/// quinn-udp panics on a receive without a sender's address, inside the endpoint's lock; dropping the driver then
+/// panicked again on the poisoned lock, which aborts the process (iPhone, 0.15.140, right after a rebind).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_socket_shut_down_for_reading_does_not_end_the_process() {
+    let server = server_endpoint("127.0.0.1:0".parse().unwrap(), ALPN_PEER).unwrap();
+    let addr = server.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Some(inc) = server.accept().await {
+            if let Ok(conn) = inc.await {
+                conn.closed().await;
+            }
+        }
+    });
+    let ep = client_endpoint("127.0.0.1:0".parse().unwrap()).unwrap();
+    ep.rebind(ended_socket()).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ep.rebind(std::net::UdpSocket::bind("127.0.0.1:0").unwrap()).unwrap();
+    connect(&ep, addr, ALPN_PEER, Duration::from_secs(3)).await.unwrap();
 }
 
 #[test]

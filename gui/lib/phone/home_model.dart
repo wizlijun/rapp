@@ -24,6 +24,7 @@
 library;
 
 import '../hub_client.dart';
+import '../term/term_id.dart';
 import '../ui/lamp.dart';
 import '../ui/main_state.dart';
 
@@ -65,6 +66,7 @@ class HomeItem {
     required this.line,
     required this.since,
     required this.button,
+    this.term = '',
     this.sessionKey,
     this.need,
     this.eid,
@@ -72,6 +74,7 @@ class HomeItem {
     this.points,
     this.pointsBy,
     this.pointsEid,
+    this.files = 0,
   });
 
   final HomeKind kind;
@@ -83,6 +86,9 @@ class HomeItem {
   /// Which kind of thing: 在等确认 / 在问你 / 出错了 / 做完了 / 断开了 / 离线 / 资源 / 消息.
   final String what;
   final String program, device, line;
+
+  /// Which terminal: its name; empty for other things, or when the name only says the program ([termWord]).
+  final String term;
 
   /// Unix seconds, for ordering: smaller first, but the newest message first. A message shows it as its time.
   final int since;
@@ -105,21 +111,30 @@ class HomeItem {
   /// The emit row the points came from.
   final String? pointsEid;
 
+  /// How many files the session handed over; 0 for none, and for what is no terminal.
+  final int files;
+
+  /// The device and the session of a terminal's card; null for the other things.
+  ({String device, String term})? get termAt {
+    final p = id.split('\n');
+    return p.length == 3 && p[0] == 'term' ? (device: p[1], term: p[2]) : null;
+  }
+
   /// What 「知道了」 stores.
   String get gotItKey => seq == null ? id : '$id\n$seq';
 }
 
 class WorkRow {
-  const WorkRow(this.id, this.program, this.device, this.since, {this.progress, this.sessionKey});
-  final String id, program, device;
+  const WorkRow(this.id, this.program, this.device, this.since, {this.term = '', this.progress, this.sessionKey});
+  final String id, program, device, term;
   final int since;
   final double? progress;
   final String? sessionKey;
 }
 
 class DoneRow {
-  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.sessionKey});
-  final String id, program, device, line;
+  const DoneRow(this.id, this.program, this.device, this.line, this.at, {this.term = '', this.sessionKey});
+  final String id, program, device, line, term;
   final int at;
   final String? sessionKey;
 }
@@ -137,6 +152,10 @@ typedef _Row = Map<String, Object?>;
 
 int _int(Object? v) => v is num ? v.toInt() : 0;
 String? _s(Object? v) => v is String && v.isNotEmpty ? v : null;
+
+/// Which terminal, by [name]: empty when that is what [program] or the program in front ([fg]) says already.
+String termWord(String? name, {required String program, String? fg, String? host}) =>
+    name == null || name.isEmpty || (host == null && (name == program || name == fg)) ? '' : termDisplayName(name, host);
 
 String _whatWaiting(String? kind) => switch (kind) {
       'permission' => '在等确认',
@@ -262,7 +281,12 @@ HomeModel buildHome({
         final program = isTerm
             ? (local?.ps?.app ?? local?.fg ?? _s(sr?['app']) ?? _s(sr?['fg']) ?? n.title ?? '')
             : (n.title ?? '');
-        final seq = isTerm ? (local?.ps?.seq ?? (sr != null ? _int(sr['seq']) : null)) : null;
+        final term = !isTerm
+            ? ''
+            : local != null
+                ? termWord(local.name, program: program, fg: local.fg, host: local.host)
+                : termWord(_s(sr?['name']), program: program, fg: _s(sr?['fg']), host: _s(sr?['host']));
+        final seq = isTerm ? (local?.ps?.question ?? (sr != null ? _int(sr['seq']) : null)) : null;
         // The program's own since first: `n.at` is when this app first saw the need, equal for all after a cold start.
         final psSince = local?.ps?.since ?? _int(sr?['since']);
         final since = psSince > 0 ? psSince : n.at;
@@ -276,6 +300,7 @@ HomeModel buildHome({
             lamp: Lamp.waiting,
             what: _whatWaiting(psKind),
             program: program,
+            term: term,
             device: deviceName(dev),
             line: planWait ? _planWaitingLine : (msg.isEmpty ? goLookLine : msg),
             since: since,
@@ -286,6 +311,7 @@ HomeModel buildHome({
             points: pts?.$1,
             pointsBy: pts?.$2,
             pointsEid: pts?.$3,
+            files: local?.files ?? 0,
           ),
           0,
         );
@@ -376,16 +402,18 @@ HomeModel buildHome({
     required String state,
     required bool unseen,
     required String program,
+    required String term,
     required String dev,
     required String msg,
     required int since,
     required int seq,
     required String? key,
     int? progress,
+    int files = 0,
   }) {
     final device = deviceName(dev);
     if (state == 'working') {
-      working.add(WorkRow(id, program, device, since, progress: progress?.toDouble(), sessionKey: key));
+      working.add(WorkRow(id, program, device, since, term: term, progress: progress?.toDouble(), sessionKey: key));
       return;
     }
     if (!unseen || taken.contains(id)) return;
@@ -397,12 +425,14 @@ HomeModel buildHome({
         lamp: isErr ? Lamp.disconnected : Lamp.idle,
         what: isErr ? '出错了' : '做完了',
         program: program,
+        term: term,
         device: device,
         line: msg.isEmpty ? (isErr ? '出错了' : '做完了') : msg,
         since: since,
         sessionKey: key,
         button: isErr ? HomeButton.goLook : HomeButton.gotIt,
         seq: seq,
+        files: files,
       ),
       isErr ? 1 : 2,
     );
@@ -414,17 +444,20 @@ HomeModel buildHome({
       final ps = r.ps;
       if (r.dead || ps == null) continue;
       final since = ps.since > 0 ? ps.since : r.activity;
+      final program = ps.app ?? r.fg ?? '';
       candidate(
         id: 'term\n${e.key}\n${r.id}',
         state: ps.state,
         unseen: (ps.state == 'error' || ps.state == 'done') && r.unread,
-        program: ps.app ?? r.fg ?? '',
+        program: program,
+        term: termWord(r.name, program: program, fg: r.fg, host: r.host),
         dev: e.key,
         msg: ps.msg ?? '',
         since: since,
         seq: ps.seq,
         key: sessionKeyOf(e.key, r.id),
         progress: ps.progress,
+        files: r.files,
       );
     }
   }
@@ -436,11 +469,13 @@ HomeModel buildHome({
     final at = _int(r['at']);
     final seen = r['seen'];
     final isApp = r['src'] == 'app';
+    final program = _s(r['app']) ?? _s(r['fg']) ?? _s(r['name']) ?? '';
     candidate(
       id: isApp ? 'app\n$dev/$session' : 'term\n$dev\n$session',
       state: state,
       unseen: (state == 'error' || state == 'done') && (seen == null || _int(seen) < at),
-      program: _s(r['app']) ?? _s(r['fg']) ?? _s(r['name']) ?? '',
+      program: program,
+      term: isApp ? '' : termWord(_s(r['name']), program: program, fg: _s(r['fg']), host: _s(r['host'])),
       dev: dev,
       msg: _s(r['msg']) ?? '',
       since: _int(r['since']) > 0 ? _int(r['since']) : at,
@@ -499,7 +534,7 @@ HomeModel buildHome({
   // 做完没看的 (H7): the unseen done items that show, newest first.
   final doneAll = [
     for (final i in items)
-      if (i.kind == HomeKind.done) DoneRow(i.id, i.program, i.device, i.line, i.since, sessionKey: i.sessionKey),
+      if (i.kind == HomeKind.done) DoneRow(i.id, i.program, i.device, i.line, i.since, term: i.term, sessionKey: i.sessionKey),
   ]..sort((a, b) => b.at.compareTo(a.at));
   return HomeModel(
     items,

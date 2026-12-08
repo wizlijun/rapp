@@ -4,12 +4,13 @@ import Network
 import QuickLook
 import UIKit
 
-/// The `rapp/ios` channel: paths, device facts, network state, background time and the share sheet.
+/// The `rapp/ios` channel: paths, device facts, network state, background time, the share sheet and attachments.
 final class IosPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var background: UIBackgroundTaskIdentifier = .invalid
   private let pathMonitor = NWPathMonitor()
   private var lastPath: NWPath?
+  private let attach = AttachPicker()
 
   init(channel: FlutterMethodChannel) {
     self.channel = channel
@@ -24,6 +25,8 @@ final class IosPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.async { self?.pathUpdated(path) }
     }
     pathMonitor.start(queue: DispatchQueue(label: "rapp.ios.path"))
+    AttachPicker.sweep()
+    attach.coming = { [weak self] in self?.attachmentsComing() }
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -97,14 +100,52 @@ final class IosPlugin: NSObject, FlutterPlugin {
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
         result(FlutterError(code: "openFile", message: "no view controller to present from", details: nil))
       }
+    case "openHtml":
+      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from),
+        let top = Self.root
+      else {
+        return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
+      }
+      WebPreview.show(file, note: args["note"] as? String, over: top) {
+        result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
+      }
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))
       }
       UIApplication.shared.open(url)
       result(true)
+    case "hasCamera":
+      result(UIImagePickerController.isSourceTypeAvailable(.camera))
+    case "pickAttachments":
+      guard let top = Self.root else {
+        return result(FlutterError(code: "failed", message: "no view controller to present from", details: nil))
+      }
+      attach.pick(args["kind"] as? String ?? "", over: top) {
+        switch $0 {
+        case .success(let p): result(["paths": p.paths, "failed": p.failed, "tooBig": p.tooBig])
+        case .failure(let e): result(FlutterError(code: e.rawValue, message: nil, details: nil))
+        }
+      }
+    case "clipboard":
+      AttachPicker.clipboard(.general, coming: attachmentsComing) { result(Self.map($0)) }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// A SessionCopy map; an image has the text beside it as `text`.
+  private static func map(_ clip: AttachPicker.Clip) -> [String: Any]? {
+    switch clip {
+    case .files(let p): return ["kind": "files", "files": p.paths, "failed": p.failed, "tooBig": p.tooBig]
+    case .image(let image, let text):
+      var copy: [String: Any] = ["kind": "image"]
+      copy["bytes"] = image.map { FlutterStandardTypedData(bytes: $0.0) }
+      copy["uti"] = image?.1.identifier
+      copy["text"] = text
+      return copy
+    case .text(let text): return ["kind": "text", "text": text]
+    case .nothing: return nil
     }
   }
 
@@ -207,6 +248,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   @objc private func keyboardChanged() {
     channel.invokeMethod("keyboardChanged", arguments: nil)
+  }
+
+  /// No picker is up, and files for a terminal are being copied: Dart's writing panel says so when it takes long.
+  private func attachmentsComing() {
+    channel.invokeMethod("attachmentsComing", arguments: nil)
   }
 
   @objc private func memoryWarning() {

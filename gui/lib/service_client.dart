@@ -776,9 +776,11 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await _watchTerms(token);
   }
 
-  /// Opens a text terminal on this machine in the terminal app [app]; the new terminal's id.
-  Future<String> termOpen({String? shell, required String app, String? from}) async {
+  /// Opens a text terminal on this machine in the terminal app [app]; the new terminal's id. [onInstead] is told [app]
+  /// when the terminal came up in Terminal, as macOS refuses rApp control of [app].
+  Future<String> termOpen({String? shell, required String app, String? from, void Function(String app)? onInstead}) async {
     final r = await _remoteRequest({'cmd': 'term_open', 'app': app, 'shell': ?shell, 'from': ?from});
+    if (r['instead_of'] case final String refused) onInstead?.call(refused);
     return '${r['id'] ?? ''}';
   }
 
@@ -1085,12 +1087,82 @@ class ServiceFiles implements FilesApi {
 
   /// The address names the device.
   @override
-  FileGet get(String device, String addr, {int? askOver}) => _ServiceGet(monitor, addr, askOver);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _ServiceGet(monitor, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    ServiceConnection? c;
+    try {
+      c = await monitor.ownConnection();
+      return openedIn(await c.request({'cmd': 'res_open', 'addr': addr}));
+    } on ServiceException catch (e) {
+      // Only this computer's own service answers `unknown cmd`.
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
+    } finally {
+      c?.close();
+    }
+  }
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      _ServicePut(
+          monitor,
+          {'cmd': 'res_put', 'to': '$device/$term', 'file': file, 'ui': true, 'progress': true, if (again) 'again': true},
+          onProgress);
+}
+
+class _ServicePut implements FilePut {
+  _ServicePut(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) {
+    done = _run(monitor, cmd, onProgress);
+  }
+
+  ServiceConnection? _c;
+  var _stopped = false;
+
+  @override
+  late final Future<String> done;
+
+  Future<String> _run(ServiceMonitor monitor, Map<String, dynamic> cmd, void Function(int, int)? onProgress) async {
+    final ServiceConnection c;
+    try {
+      c = _c = await monitor.ownConnection();
+    } on ServiceException catch (e) {
+      throw FileError(e.message);
+    }
+    try {
+      if (_stopped) throw const FileError(brokenOff);
+      (int, int)? far;
+      // Lines of how far it is, then the reply; an older service here has only that.
+      await for (final m in c.watch(cmd)) {
+        switch (m) {
+          case {'ok': true, 'path': final String path}:
+            return path;
+          case {'ok': _}:
+            // Only this computer's own service answers `unknown cmd`.
+            throw FileError(m['error'] == 'unknown cmd' ? oldService : '${m['error']}');
+          case {'sent': final int sent, 'size': final int size}:
+            far = (sent, size);
+            onProgress?.call(sent, size);
+        }
+      }
+      // Closed by [stop], or the service went.
+      throw FileError(unanswered(far));
+    } finally {
+      c.close();
+    }
+  }
+
+  /// The service breaks the transfer off when its asker is gone.
+  @override
+  void stop() {
+    _stopped = true;
+    _c?.close();
+  }
 }
 
 class _ServiceGet implements FileGet {
-  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver) {
-    done = _run(monitor, addr, askOver);
+  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver, bool refs) {
+    done = _run(monitor, addr, askOver, refs);
   }
 
   ServiceConnection? _c;
@@ -1099,12 +1171,12 @@ class _ServiceGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver) async {
+  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver, bool refs) async {
     ServiceConnection? c;
     try {
       c = _c = await monitor.ownConnection();
       if (_stopped) throw const FileError(brokenOff);
-      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver});
+      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver, if (refs) 'refs': true});
       if (r case {'error': 'big', 'size': final int size}) throw FileTooBig(size);
       if (r['ok'] != true) throw FileError('${r['error']}');
       return GotFile.fromJson(r);

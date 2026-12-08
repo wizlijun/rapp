@@ -1,7 +1,7 @@
 //! Changing this device's share table: the one code path for the local IPC and (Task 2) a device that may set it.
 
 use crate::forward::{admit, Caller};
-use crate::shares::{sensitive, Patch, Proto, Share, Shared};
+use crate::shares::{sensitive, LetIn, LetOut, Patch, Proto, Share, Shared};
 use crate::state::{Peer, State};
 use anyhow::Result;
 use rapp_conn::Pipe;
@@ -148,6 +148,38 @@ pub fn unshare(state: &State, port: &Value, by: &By) -> Result<bool, String> {
     state.forwards.cut(port);
     sync_own(state);
     Ok(was)
+}
+
+/// Lets `fp` use each of `ports` too, all of them or none (`Shares::let_in`). Nothing that runs is cut: nobody is shut out.
+pub fn let_in(state: &State, ports: &[u16], fp: &Fp) -> Result<Vec<Share>, LetIn> {
+    let done = state.shares.let_in(ports, fp, &|used| crate::numbers::pick(state, used))?;
+    for s in &done {
+        state.log.event(Lvl::Info, "share", By::Local.fields(json!({"port": s.port, "allow": s.allow.len()})));
+    }
+    sync_own(state);
+    Ok(done)
+}
+
+/// Takes `fp` off each of `ports` (`Shares::let_out`) and ends the forwards it has running there; the other devices' go on.
+pub fn let_out(state: &State, ports: &[u16], fp: &Fp) -> Result<Vec<(u16, LetOut)>, String> {
+    let done = state.shares.let_out(ports, fp).map_err(|e| format!("{e:#}"))?;
+    for &(port, what) in &done {
+        match what {
+            LetOut::Gone => {
+                state.log.event(Lvl::Info, "unshare", By::Local.fields(json!({"port": port})));
+                state.probed.forget(port);
+            }
+            LetOut::Less => {
+                let allow = state.shares.get(port).map_or(0, |s| s.allow.len());
+                state.log.event(Lvl::Info, "share", By::Local.fields(json!({"port": port, "allow": allow})));
+            }
+            LetOut::Open => continue,
+            LetOut::Not => {}
+        }
+        state.forwards.cut_one(port, fp);
+    }
+    sync_own(state);
+    Ok(done)
 }
 
 /// The whole share table, each share with whether something accepts on its port now: on the

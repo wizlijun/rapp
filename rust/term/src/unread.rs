@@ -60,7 +60,7 @@ mod tests {
     }
 
     fn ps(state: &str, stopped: u64) -> Ps {
-        Ps { state: state.into(), kind: None, app: None, msg: None, progress: None, since: 0, stopped, seq: 1, ask: None }
+        Ps { state: state.into(), kind: None, app: None, msg: None, progress: None, since: 0, stopped, seq: 1, asked: None, ask: None, children: vec![], children_more: 0 }
     }
 
     #[test]

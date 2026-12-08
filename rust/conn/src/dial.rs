@@ -39,6 +39,8 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// Longest reply to `res_list`: 500 items, each with a path of up to 1 KiB and its address, where every byte of the path
 /// may take three.
 pub const RES_LIST_LINE: usize = 4 << 20;
+/// How long the reply to `res_open` may take: the device has 15 s for its check, and 25 s for the app to start.
+pub const RES_OPEN_WAIT: Duration = Duration::from_secs(45);
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
@@ -602,7 +604,7 @@ impl Outbound {
             let reply = read_json_max(&mut pipe, reply_limit(op)).await?;
             anyhow::Ok((accepted, reply))
         };
-        let (accepted, reply) = tokio::time::timeout(REPLY_WAIT, wait).await.map_err(|_| anyhow!("no reply"))??;
+        let (accepted, reply) = tokio::time::timeout(reply_wait(op), wait).await.map_err(|_| anyhow!("no reply"))??;
         Ok(Sent { pipe, reply, path: "relay", fp: accepted.fp })
     }
 
@@ -723,7 +725,7 @@ async fn send_on(mux: &Mux, fp: &OnceLock<Fp>, op: &Op) -> Result<Sent> {
 /// The priority of a relayed stream that carries `op` alone: a forward (to an older version, or
 /// on the way without a channel) or a file sent yields to the sessions on the same relay connection,
 /// as one on a channel does; any other request keeps quinn's default.
-fn priority_of(op: &Op) -> i32 {
+pub fn priority_of(op: &Op) -> i32 {
     match op {
         Op::Forward { .. } | Op::ResPut { .. } => FORWARD_PRIORITY,
         _ => 0,
@@ -743,11 +745,19 @@ fn reply_limit(op: &Op) -> usize {
     }
 }
 
+/// How long the reply to `op` may take (the hub's `reply_wait`).
+fn reply_wait(op: &Op) -> Duration {
+    match op {
+        Op::ResOpen { .. } => RES_OPEN_WAIT,
+        _ => REPLY_WAIT,
+    }
+}
+
 /// `op` on a new stream of the channel, and the reply; the stream stays open after it.
 async fn on_mux(mux: &Mux, op: &Op) -> Result<(MuxStream, Value)> {
     let mut s = mux.open()?;
     write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = tokio::time::timeout(reply_wait(op), read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
     Ok((s, reply))
 }
 
@@ -781,7 +791,7 @@ where
 async fn exchange(conn: &Connection, op: &Op) -> Result<(Pipe, Value)> {
     let mut s: Pipe = Box::new(bi(conn.open_bi().await?));
     write_json(&mut s, op).await?;
-    let reply = tokio::time::timeout(REPLY_WAIT, read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
+    let reply = tokio::time::timeout(reply_wait(op), read_json_max(&mut s, reply_limit(op))).await.map_err(|_| anyhow!("no reply"))??;
     Ok((s, reply))
 }
 
@@ -852,7 +862,7 @@ mod tests {
     #[test]
     fn a_lone_forward_goes_at_forward_priority() {
         assert_eq!(priority_of(&Op::Forward { port: 22 }), FORWARD_PRIORITY);
-        assert_eq!(priority_of(&Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0 }), FORWARD_PRIORITY);
+        assert_eq!(priority_of(&Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }), FORWARD_PRIORITY);
         assert_eq!(priority_of(&Op::ListShares), 0);
         assert_eq!(priority_of(&Op::Ping), 0);
     }
@@ -862,6 +872,13 @@ mod tests {
         assert_eq!(reply_limit(&Op::ResList { term: "t".into() }), 4 << 20);
         assert_eq!(reply_limit(&Op::ResGet { term: "t".into(), path: "/p".into(), offset: 0, ui: false }), MAX_LINE);
         assert_eq!(reply_limit(&Op::Ping), MAX_LINE);
+    }
+
+    #[test]
+    fn only_an_app_that_starts_may_take_longer() {
+        assert_eq!(reply_wait(&Op::ResOpen { term: "t".into(), path: "/p".into() }), RES_OPEN_WAIT);
+        assert_eq!(reply_wait(&Op::ResList { term: "t".into() }), REPLY_WAIT);
+        assert_eq!(reply_wait(&Op::Ping), REPLY_WAIT);
     }
 
     /// What the fake device does with a connection.

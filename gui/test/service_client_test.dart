@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/hub_client.dart' show TermHost, TermList, TermSaved;
 import 'package:rapp/labels.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/term/files_api.dart';
@@ -58,6 +57,9 @@ class FakeService {
 
   /// `res_ls` and `res_get` are not answered; the connections that wait for them, until they are closed.
   bool holdFiles = false;
+
+  /// What `res_put` is answered with, line by line; null: it is not known. Its connection goes into [filesHeld].
+  List<Map<String, dynamic>>? putLines;
   final filesHeld = <Socket>[];
 
   int get port => server.port;
@@ -155,10 +157,16 @@ class FakeService {
         case 'watch_components':
           s.write('{"ok":false,"error":"unknown cmd"}\n');
           s.destroy();
+        case 'res_put' when putLines != null:
+          s.done.then((_) {}, onError: (_) {});
+          filesHeld.add(s);
+          for (final l in putLines!) {
+            s.write('${jsonEncode(l)}\n');
+          }
         case 'res_ls' || 'res_get' when holdFiles:
           s.done.then((_) {}, onError: (_) {});
           filesHeld.add(s);
-        case 'res_ls' || 'res_get' when replies[m['cmd']] != null:
+        case 'res_ls' || 'res_get' || 'res_open' when replies[m['cmd']] != null:
           s.write('${jsonEncode(replies[m['cmd']])}\n');
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
@@ -885,15 +893,28 @@ void main() {
     });
 
     test('setTermApps sends the order and shows it at once; a refusal leaves the list as it was', () async {
-      final svc = FakeService('tok-ta');
+      final svc = FakeService('tok-ta')
+        ..termWatches = [
+          [
+            {
+              'ok': true,
+              'hosts': [
+                {
+                  'launchers': ['Terminal', 'Ghostty'],
+                  'ordered': false,
+                  'saved': [
+                    {'key': 'k', 'name': 'n'},
+                  ],
+                },
+              ],
+            },
+          ],
+        ];
       await svc.start();
       final m = ServiceMonitor(readToken: () async => 'tok-ta', port: svc.port, retry: const Duration(milliseconds: 50));
       m.start();
-      await until(() => m.status != null);
-      const row = TermSaved('k', 'n');
-      m.localTerms = const TermList('local', hosts: [
-        TermHost(null, launchers: ['Terminal', 'Ghostty'], ordered: false, saved: [row]),
-      ]);
+      await until(() => m.status != null && m.localTerms != null);
+      final row = m.localTerms!.hosts.single.saved.single;
       var told = 0;
       m.addListener(() => told++);
       await m.setTermApps(['Ghostty', 'Terminal']);
@@ -1066,6 +1087,23 @@ void main() {
         expect(svc.received, [
           {'cmd': 'res_ls', 'device': '111', 'term': 'term:pty:a'},
         ]);
+        expect(l.opens, isFalse);
+        svc.replies['res_ls']!['opens'] = true;
+        expect((await files.list('111', 'term:pty:a'))!.opens, isTrue);
+      });
+
+      test('has one opened on its device, and says why not', () async {
+        svc.replies['res_open'] = {'ok': true, 'app': 'com.x', 'name': 'X'};
+        expect(await files.openThere('111', 'rapp://1'), (app: 'com.x', name: 'X'));
+        expect(svc.received, [
+          {'cmd': 'res_open', 'addr': 'rapp://1'},
+        ]);
+        for (final (e, why) in [('runnable', 'runnable'), ('unknown op', 'unknown op'), ('unknown cmd', 'old service')]) {
+          svc.replies['res_open'] = {'ok': false, 'error': e};
+          await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>().having((e) => e.why, 'why', why)));
+        }
+        svc.replies['res_open'] = {'ok': true};
+        await expectLater(files.openThere('111', 'rapp://1'), throwsA(isA<FileError>()));
       });
 
       test('an older device has no list, any other error is thrown', () async {
@@ -1094,9 +1132,9 @@ void main() {
       test('a big one is told with its size', () async {
         svc.replies['res_get'] = {'ok': false, 'error': 'big', 'size': 6};
         await expectLater(
-            files.get('111', 'rapp://1', askOver: 5).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
+            files.get('111', 'rapp://1', askOver: 5, refs: true).done, throwsA(isA<FileTooBig>().having((e) => e.size, 'size', 6)));
         expect(svc.received, [
-          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5},
+          {'cmd': 'res_get', 'addr': 'rapp://1', 'ui': true, 'ask_over': 5, 'refs': true},
         ]);
       });
 
@@ -1119,6 +1157,67 @@ void main() {
       test('stopped before it is connected: nothing is asked for', () async {
         final g = files.get('111', 'rapp://1')..stop();
         await expectLater(g.done, throwsA(isA<FileError>()));
+        expect(svc.received, isEmpty);
+      });
+
+      Matcher failsWith(String why) => throwsA(isA<FileError>().having((e) => e.why, 'why', why));
+
+      test('puts one as a person, telling how far it is', () async {
+        svc.putLines = [
+          {'sent': 0, 'size': 10},
+          {'sent': 10, 'size': 10},
+          {'ok': true, 'path': '/far/a.png', 'addr': 'x'},
+        ];
+        final far = <(int, int)>[];
+        final p = files.put('111', 'term:pty:a', '/d/a.png', onProgress: (sent, size) => far.add((sent, size)));
+        expect(await p.done, '/far/a.png');
+        expect(far, [(0, 10), (10, 10)]);
+        expect(await files.put('111', 'term:pty:a', '/d/a.png', again: true).done, '/far/a.png');
+        const sent = {'cmd': 'res_put', 'to': '111/term:pty:a', 'file': '/d/a.png', 'ui': true, 'progress': true};
+        expect(svc.received, [
+          sent,
+          {...sent, 'again': true},
+        ]);
+        await until(() => svc.filesHeld.isEmpty);
+      });
+
+      test('an older service here answers one line, or does not know it', () async {
+        svc.putLines = [
+          {'ok': true, 'path': '/far/a.png', 'addr': 'x'},
+        ];
+        var told = 0;
+        expect(await files.put('111', 't', '/a', onProgress: (_, _) => told++).done, '/far/a.png');
+        expect(told, 0);
+        svc.putLines = null;
+        await expectLater(files.put('111', 't', '/a').done, failsWith('old service'));
+        svc.putLines = [
+          {'ok': false, 'error': 'unknown op'},
+        ];
+        await expectLater(files.put('111', 't', '/a').done, failsWith('unknown op'));
+      });
+
+      test('a put without a reply may have landed unless bytes were missing', () async {
+        for (final (lines, why) in [
+          (<Map<String, dynamic>>[], 'no answer'),
+          ([{'sent': 10, 'size': 10}], 'no answer'),
+          ([{'sent': 9, 'size': 10}], 'broken off'),
+        ]) {
+          for (final stops in [true, false]) {
+            svc.putLines = lines;
+            var told = 0;
+            final p = files.put('111', 't', '/a', onProgress: (_, _) => told++);
+            final done = expectLater(p.done, failsWith(why));
+            await until(() => svc.filesHeld.length == 1 && told == lines.length);
+            stops ? p.stop() : svc.filesHeld.single.destroy();
+            await done;
+            svc.filesHeld.clear();
+          }
+        }
+      });
+
+      test('a put stopped before it is connected: nothing is asked for', () async {
+        final p = files.put('111', 't', '/a')..stop();
+        await expectLater(p.done, failsWith('broken off'));
         expect(svc.received, isEmpty);
       });
     });

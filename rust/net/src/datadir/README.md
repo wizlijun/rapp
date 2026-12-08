@@ -14,9 +14,12 @@ rApp 的所有数据都在这个目录里。
 - `files/`：二进制。`files/transfers/` 是收发的文件，`files/clipboard/` 是钉住的图片和文件。
   `files/from/<设备id>/` 是从那台设备取来的文件，按它在那边的路径放；第一次取的时候才建，只有你能打开。对方删了，这里的还在；rApp 不会自动清理。名字以 `.rapp-part` 结尾的是没取完的，再取一次会接着传。
   别的设备用 `rapp res put` 送来的放在 `files/from/<发送方编号>/<年月日>/`，同名的不会盖掉，会加上 -2、-3；送到一半的也是 `.rapp-part`，对方再送一次会接着传。
+  `files/cards/` 是给文档配的卡片和大纲（`rapp res card`、`rapp res toc` 写的），按文档的绝对路径放，名字后面加 `.card.md` 或 `.toc.md`；第一次写的时候才建，只有你能打开。文档删了，这里的还在；rApp 不会自动清理。删掉不要紧，可以再写。
+  `files/pasted/` 是加到终端输入框里的图片和文件的副本：发出去或去掉以后就删。要送到别的设备的放在 `files/pasted/sending/`，rApp 每次启动时清空它。发给本机终端的，贴来的图片和原件已经不在的文件会留下副本，因为终端里写的是副本的路径；这些 rApp 不会自动清理。
 - `local/`：本机私有，不同步。口令、密钥、`service.json`、`hosts.json` 等机密只在这里。
   `local/drafts/` 是没发出去的草稿，每个会话一个文件。
   `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。`local/ctx.json` 记各项目的上下文仓库在这台的哪个目录（`rapp ctx here` 写）。
+  `local/auth/` 是通行包（`rapp auth`）：`out/` 是这台给出去的，`in/` 是这台收到的，`log.jsonl` 记什么时候给了谁、谁来取过。里面有通行证，没有真密钥。
   不要把 `local/` 拷到别的电脑上用：两台设备会用同一个编号，后一台会被改号。
 
 ## 同步

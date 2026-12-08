@@ -18,9 +18,10 @@ void main() {
   /// What each ask answers, and whether the screen was looked at for it.
   late Future<List<TermFile>?> Function() answer;
   late bool looked;
+  var opens = false;
   Future<FileList?> ask() {
     asks++;
-    return answer().then((l) => l == null ? null : FileList(l, looked: looked));
+    return answer().then((l) => l == null ? null : FileList(l, looked: looked, opens: opens));
   }
 
   void show(List<String> rows, {Set<int> wrapped = const {}}) => model.apply(scr(rows, wrapped: wrapped));
@@ -40,6 +41,7 @@ void main() {
     model = TermModel()..expect('%1');
     asks = 0;
     looked = true;
+    opens = false;
     answer = () async => const [];
   });
 
@@ -53,6 +55,24 @@ void main() {
       a.flushMicrotasks();
       expect(asks, 2);
     });
+  });
+
+  test('keeps whether the device opens files, as the last answer said', () {
+    opens = true;
+    on(['see docs/a.md'], (a) {
+      expect(files.opens, isTrue);
+      answer = () async => throw StateError('offline');
+      files.askNow();
+      a.flushMicrotasks();
+      expect(files.opens, isTrue);
+      // Told without a look at the screen too.
+      answer = () async => const [];
+      (opens, looked) = (false, false);
+      files.askNow();
+      a.flushMicrotasks();
+      expect(files.opens, isFalse);
+    });
+    on(['see docs/a.md'], (a) => expect(files.opens, isNull), active: false);
   });
 
   test('a_terminal_with_no_screen_yet_waits_for_it', () => fakeAsync((a) {

@@ -94,8 +94,14 @@ List<ReadBlock> reflowLines(
 }
 
 List<ReadBlock> _run(List<List<TermCell>> rows, List<bool>? wrapped, int cols, int? screenFrom, JoinTrace? trace) {
-  final lines = _parse(rows, wrapped);
-  final box = screenFrom == null ? null : _opencodeBox(lines, screenFrom);
+  var lines = _parse(rows, wrapped);
+  var box = screenFrom == null ? null : _opencodeBox(lines, screenFrom);
+  final main = screenFrom == null ? null : _withoutPanel(rows, screenFrom);
+  if (main != null) {
+    final cut = _parse(main, wrapped);
+    final at = _opencodeBox(cut, screenFrom!);
+    if (at != null) (lines, box) = (cut, at);
+  }
   if (box != null) {
     _opencode(lines, screenFrom!, box);
   } else if (screenFrom != null) {
@@ -160,7 +166,7 @@ List<_Line> _parse(List<List<TermCell>> rows, List<bool>? wrapped) {
 const _bar = '┃';
 final _inputEnd = RegExp(r'^╹▀{6,}$');
 const _asks = {'△ Permission required', 'Questions'};
-final _buttons = RegExp(r'^Allow once +Always allow +Reject\b');
+final _buttons = RegExp(r'^Allow once  .*\bReject\b');
 final _ownAnswer = RegExp(r'^\d+\. Type your own answer$');
 final _spent = RegExp(r'^\S+ · .+ · (?:\d+h ?)?(?:\d+m ?)?[\d.]+m?s\b');
 final _did = RegExp(r'^\+ \d+ [a-z]+(?:, \d+ [a-z]+)*$');
@@ -168,8 +174,32 @@ final _act = RegExp(r'^[←→] \S');
 final _running = RegExp(r'^[⠀-⣿] \S');
 
 /// Whether the screen that begins at row [screenFrom] of [rows] is OpenCode's.
-bool isOpencode(List<String> rows, int screenFrom) =>
-    _opencodeBox(_parse([for (final r in rows) parseRow(r).cells], null), screenFrom) != null;
+bool isOpencode(List<String> rows, int screenFrom) {
+  final cells = [for (final r in rows) parseRow(r).cells];
+  return [cells, ?_withoutPanel(cells, screenFrom)].any((c) => _opencodeBox(_parse(c, null), screenFrom) != null);
+}
+
+/// [rows] without the panel OpenCode has on the right in a window of more than 120 columns, or null when there is none:
+/// below the tabs, a column where the colour behind everything ends in each row of the screen.
+List<List<TermCell>>? _withoutPanel(List<List<TermCell>> rows, int from) {
+  if (rows.length < from + 2) return null;
+  // The last row has no text, so its cells are its columns.
+  final last = rows.last;
+  if (last.isEmpty || last.any((c) => c.ch != ' ')) return null;
+  final behind = last.first.style.bg;
+  final panel = last.indexWhere((c) => c.style.bg != behind);
+  if (panel < 0) return null;
+  final out = rows.sublist(0, from + 1);
+  for (final r in rows.skip(from + 1)) {
+    var col = 0, i = 0;
+    while (i < r.length && col < panel) {
+      col += r[i++].width;
+    }
+    if (col != panel || i == r.length || r[i - 1].style.bg != behind || r[i].style.bg == behind) return null;
+    out.add(r.sublist(0, i));
+  }
+  return out;
+}
 
 /// Where OpenCode's last box begins: its input box, or what it asks. Null when the screen is another program's.
 /// It must be at the very bottom, with at most its one line of hints below, so its drawing quoted in another tool's

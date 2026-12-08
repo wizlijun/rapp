@@ -67,7 +67,8 @@ const PROMPT_EVERY: Duration = Duration::from_millis(100);
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
 const END_AGAIN: Duration = Duration::from_secs(1);
 
-/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
+/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number. With `seq`,
+/// only while the state has that one (the Host component's, for the screen it just read).
 #[derive(Deserialize, Debug)]
 pub(super) struct Text {
     #[serde(default)]
@@ -78,6 +79,8 @@ pub(super) struct Text {
     keys: Vec<String>,
     #[serde(default)]
     answer: Option<u64>,
+    #[serde(default)]
+    seq: Option<u64>,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -100,7 +103,7 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
             return Some(w.clone());
         }
         // Between single quotes fish still takes a backslash for an escape.
-        Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
+        Some(if fish { format!("'{}'", w.replace('\\', r"\\").replace('\'', r"\'")) } else { launch::quote(w) })
     };
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
 }
@@ -175,6 +178,8 @@ impl Worker {
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name });
                 for (k, x) in [
+                    ("ps", s.ps.as_ref().map(|x| json!(x))),
+                    ("resume", s.resume().then_some(json!(true))),
                     ("st", s.st().map(|x| json!(x))),
                     ("fg", s.fg.as_ref().map(|x| json!(x))),
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
@@ -342,7 +347,7 @@ impl Worker {
             let keys: Vec<&String> = std::iter::once(&t.text).chain(&t.keys).collect();
             what = json!({ "text": "", "enter": false, "keys": keys });
         }
-        let seq = t.answer.or(now.map(|s| s.seq));
+        let seq = t.answer.or(t.seq).or(now.map(|s| s.seq));
         what["seq"] = json!(seq);
         let (path, token) = self.reach(st)?;
         if st.new_holder() {

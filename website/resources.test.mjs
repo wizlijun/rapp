@@ -25,6 +25,12 @@ test('mainland China goes to a copy there, everyone else to the makers', async (
   for (const country of ['US', 'DE', undefined]) assert.equal(where(await handleResource(get('/dl/' + NAME, { country }), { fetch: up })), R.home[0]);
 });
 
+test('a device on China time goes there too, whatever address its proxy has', async () => {
+  for (const country of ['JP', 'US', undefined]) assert.equal(where(await handleResource(get(`/dl/${NAME}?cn=1`, { country }), { fetch: up })), R.cn[0]);
+  assert.equal(where(await handleResource(get(`/dl/${NAME}?cn=1&n=1`, { country: 'JP' }), { fetch: up })), R.cn[1]);
+  for (const cn of ['0', '', 'x']) assert.equal(where(await handleResource(get(`/dl/${NAME}?cn=${cn}`, { country: 'JP' }), { fetch: up })), R.home[0]);
+});
+
 test('a source that says the file is gone, or has another file, is skipped', async () => {
   for (const bad of [async () => answer(404), async () => answer(410), async () => answer(200, 'f'.repeat(64))]) {
     forgetChecks();

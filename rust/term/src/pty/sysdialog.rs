@@ -2,7 +2,10 @@
 //! "downloaded from the internet" check, a password prompt. macOS shows them from its own agents, not from the app
 //! that caused them, so a new terminal can wait on one with nothing on the screen of the person asking for it. Seen
 //! from the window list (owner names need no permission) and read through accessibility when rApp has it, so the
-//! person is told what the prompt says and goes to answer it.
+//! person is told what the prompt says and goes to answer it. One that was there before the open may be about anything
+//! (a firewall question of some program) and stops nothing: see [`Blamed`].
+
+use std::time::{Duration, Instant};
 
 /// The start of the error a new terminal fails with while one is up; the GUI keys on it.
 pub const PREFIX: &str = "a system dialog is up on that Mac";
@@ -13,9 +16,11 @@ const MAX_TEXT: usize = 300;
 /// The processes macOS puts its prompts up from (by the window list's owner name).
 const OWNERS: &[&str] = &["UserNotificationCenter", "universalAccessAuthWarn", "CoreServicesUIAgent", "SecurityAgent"];
 
-/// One prompt on the screen: who shows it and what it says (empty when it could not be read).
+/// One prompt on the screen: its window, who shows it and what it says (empty when it could not be read; with more
+/// prompts of one process, what they all say).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dialog {
+    pub id: u32,
     pub owner: String,
     pub text: String,
 }
@@ -54,6 +59,28 @@ pub fn text_of(statics: &[String], buttons: &[String]) -> String {
 pub fn message(dialogs: &[Dialog]) -> Option<String> {
     let d = dialogs.iter().find(|d| !d.text.is_empty()).or(dialogs.first())?;
     Some(if d.text.is_empty() { format!("{PREFIX} ({})", d.owner) } else { format!("{PREFIX} ({}): {}", d.owner, d.text) })
+}
+
+/// Those of `now` that were not up `before`.
+pub fn fresh(before: &[Dialog], now: Vec<Dialog>) -> Vec<Dialog> {
+    now.into_iter().filter(|d| !before.iter().any(|b| b.id == d.id)).collect()
+}
+
+/// The prompts a new terminal failed over. While one of them is up the next would only wait on it too, and every one of
+/// them would come once it is answered; but not for ever, as it may have been up by chance.
+#[derive(Debug, Default)]
+pub struct Blamed(Option<(Instant, Vec<u32>)>);
+
+impl Blamed {
+    pub fn set(&mut self, dialogs: &[Dialog], now: Instant) {
+        self.0 = Some((now, dialogs.iter().map(|d| d.id).collect()));
+    }
+
+    /// Those of `up` that are to blame, for `keep` after the failure.
+    pub fn of(&self, up: &[Dialog], now: Instant, keep: Duration) -> Vec<Dialog> {
+        let Some((_, ids)) = self.0.as_ref().filter(|(at, _)| now.duration_since(*at) <= keep) else { return Vec::new() };
+        up.iter().filter(|d| ids.contains(&d.id)).cloned().collect()
+    }
 }
 
 /// Whether `e` is a [message].
@@ -117,6 +144,7 @@ mod mac {
         fn CGRectMakeWithDictionaryRepresentation(d: CFTypeRef, rect: *mut CGRect) -> bool;
         static kCGWindowOwnerName: CFTypeRef;
         static kCGWindowOwnerPID: CFTypeRef;
+        static kCGWindowNumber: CFTypeRef;
         static kCGWindowBounds: CFTypeRef;
     }
 
@@ -236,27 +264,42 @@ mod mac {
     pub fn on_screen() -> Vec<Dialog> {
         // SAFETY: the list is owned and released by `Owned`; values read from it are borrowed while it lives.
         let list = Owned(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0) });
-        let mut seen: Vec<(String, i32)> = Vec::new();
+        let mut seen: Vec<Dialog> = Vec::new();
+        let mut texts: Vec<(i32, String)> = Vec::new();
         for w in items(list.0) {
-            let (owner, pid, rect) = unsafe {
+            let (id, owner, pid, rect) = unsafe {
                 let owner = string(CFDictionaryGetValue(w, kCGWindowOwnerName)).unwrap_or_default();
-                let mut pid: i64 = 0;
-                let n = CFDictionaryGetValue(w, kCGWindowOwnerPID);
-                if !n.is_null() {
-                    CFNumberGetValue(n, NUMBER_SINT64, (&mut pid as *mut i64).cast());
-                }
+                let number = |key: CFTypeRef| {
+                    let mut v: i64 = 0;
+                    let n = CFDictionaryGetValue(w, key);
+                    if !n.is_null() {
+                        CFNumberGetValue(n, NUMBER_SINT64, (&mut v as *mut i64).cast());
+                    }
+                    v
+                };
+                let (id, pid) = (number(kCGWindowNumber), number(kCGWindowOwnerPID));
                 let mut rect = CGRect::default();
                 let b = CFDictionaryGetValue(w, kCGWindowBounds);
                 if !b.is_null() {
                     CGRectMakeWithDictionaryRepresentation(b, &mut rect);
                 }
-                (owner, pid as i32, rect)
+                (id as u32, owner, pid as i32, rect)
             };
-            if is_prompt(&owner, rect.w, rect.h) && !seen.iter().any(|(_, p)| *p == pid) {
-                seen.push((owner, pid));
+            if !is_prompt(&owner, rect.w, rect.h) {
+                continue;
             }
+            // Read once for each process.
+            let text = match texts.iter().find(|(p, _)| *p == pid) {
+                Some((_, t)) => t.clone(),
+                None => {
+                    let t = read(pid);
+                    texts.push((pid, t.clone()));
+                    t
+                }
+            };
+            seen.push(Dialog { id, owner, text });
         }
-        seen.into_iter().map(|(owner, pid)| Dialog { text: read(pid), owner }).collect()
+        seen
     }
 }
 
@@ -299,11 +342,33 @@ mod tests {
         assert!(t.ends_with('…'));
     }
 
+    fn up(ids: &[u32]) -> Vec<Dialog> {
+        ids.iter().map(|&id| Dialog { id, owner: "UserNotificationCenter".into(), text: String::new() }).collect()
+    }
+
+    #[test]
+    fn only_a_prompt_that_was_not_there_is_fresh() {
+        assert_eq!(fresh(&up(&[1, 2]), up(&[2, 3])), up(&[3]), "two of one process are two");
+        assert_eq!(fresh(&up(&[1]), up(&[1])), []);
+        assert_eq!(fresh(&[], up(&[1])), up(&[1]));
+    }
+
+    #[test]
+    fn a_prompt_is_blamed_while_it_is_up_and_not_for_ever() {
+        let (t, keep) = (Instant::now(), Duration::from_secs(300));
+        let mut b = Blamed::default();
+        assert_eq!(b.of(&up(&[1]), t, keep), []);
+        b.set(&up(&[1, 2]), t);
+        assert_eq!(b.of(&up(&[2, 3]), t + keep, keep), up(&[2]));
+        assert_eq!(b.of(&up(&[3]), t, keep), [], "answered");
+        assert_eq!(b.of(&up(&[2]), t + keep + Duration::from_secs(1), keep), []);
+    }
+
     #[test]
     fn the_message_names_the_prompt_with_words_first() {
         assert_eq!(message(&[]), None);
-        let blank = Dialog { owner: "CoreServicesUIAgent".into(), text: String::new() };
-        let worded = Dialog { owner: "UserNotificationCenter".into(), text: "“rApp”想要控制“终端”。「允许」".into() };
+        let blank = Dialog { id: 1, owner: "CoreServicesUIAgent".into(), text: String::new() };
+        let worded = Dialog { id: 2, owner: "UserNotificationCenter".into(), text: "“rApp”想要控制“终端”。「允许」".into() };
         assert_eq!(message(std::slice::from_ref(&blank)).unwrap(), format!("{PREFIX} (CoreServicesUIAgent)"));
         let m = message(&[blank, worded]).unwrap();
         assert_eq!(m, format!("{PREFIX} (UserNotificationCenter): “rApp”想要控制“终端”。「允许」"));

@@ -87,6 +87,10 @@ void main() {
       );
     }
 
+    editor.removeMark(0xFDD0);
+    await tester.pump();
+    expect((calls.last.method, calls.last.arguments), ('removeMark', String.fromCharCode(0xFDD0)));
+
     await event('focus', true);
     await editor.readyForInput;
     await event('toggleFocus', null);

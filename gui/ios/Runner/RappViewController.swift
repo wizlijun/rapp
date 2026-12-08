@@ -69,33 +69,33 @@ final class RappViewController: FlutterViewController {
 
   override var prefersStatusBarHidden: Bool { fullscreen }
 
-  /// A file preview is over this view, or over a sheet that is.
-  private var previewsFile: Bool {
+  /// A file preview, a web page or a picker of attachments is over this view, or over a sheet that is.
+  private var keysCovered: Bool {
     var over = presentedViewController
     while let c = over {
-      if c is FilePreview { return true }
+      if c is FilePreview || c is WebPreview || AttachPicker.isPicker(c) { return true }
       over = c.presentedViewController
     }
     return false
   }
 
-  /// The presses that began under a file preview: they are its own, and nobody here hears of their end either. One that
+  /// The presses that began under one of those: they are its own, and nobody here hears of their end either. One that
   /// began before it still ends here, or the key would stay down on the remote side.
-  private var previewPresses = Set<UIPress>()
+  private var coveredPresses = Set<UIPress>()
 
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    if previewsFile { return previewPresses.formUnion(presses) }
+    if keysCovered { return coveredPresses.formUnion(presses) }
     for press in presses where pressHandler?([press], true) != true { super.pressesBegan([press], with: event) }
   }
 
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses where previewPresses.remove(press) == nil && pressHandler?([press], false) != true {
+    for press in presses where coveredPresses.remove(press) == nil && pressHandler?([press], false) != true {
       super.pressesEnded([press], with: event)
     }
   }
 
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses where previewPresses.remove(press) == nil && pressHandler?([press], false) != true {
+    for press in presses where coveredPresses.remove(press) == nil && pressHandler?([press], false) != true {
       super.pressesCancelled([press], with: event)
     }
   }

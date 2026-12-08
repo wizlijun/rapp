@@ -1412,5 +1412,134 @@
     "out" : {
       "error" : "unknown argument --prompt"
     }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        "/a b/报告.md",
+        "--json"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 67: [\"open-file\", \"/a b/报告.md\", \"--json\"]",
+    "out" : {
+      "ok" : {
+        "cmd" : "open_file",
+        "json" : true,
+        "path" : "/a b/报告.md"
+      }
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        "/p"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 68: [\"open-file\", \"/p\"]",
+    "out" : {
+      "ok" : {
+        "cmd" : "open_file",
+        "json" : false,
+        "path" : "/p"
+      }
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 69: [\"open-file\"]",
+    "out" : {
+      "error" : "open-file needs a path"
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        "--json"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 70: [\"open-file\", \"--json\"]",
+    "out" : {
+      "error" : "open-file needs a path"
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        ""
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 71: [\"open-file\", \"\"]",
+    "out" : {
+      "error" : "open-file needs a path"
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        "/p",
+        "/q"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 72: [\"open-file\", \"/p\", \"/q\"]",
+    "out" : {
+      "error" : "unexpected argument /q"
+    }
+  },
+  {
+    "in" : {
+      "args" : [
+        "open-file",
+        "/p",
+        "--app"
+      ],
+      "env" : {
+        "EMPTY" : "",
+        "RAPP_TOKEN" : "s3cret"
+      },
+      "fn" : "host"
+    },
+    "name" : "args 73: [\"open-file\", \"/p\", \"--app\"]",
+    "out" : {
+      "error" : "unknown argument --app"
+    }
   }
 ]
