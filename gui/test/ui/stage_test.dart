@@ -485,7 +485,7 @@ void main() {
         expect(port.calls.where((c) => c.$1 == m), isEmpty, reason: m);
       }
       await tester.pumpWidget(wrap(SizedBox(width: 300, child: SessionBlock(state: es, entry: es.current!))));
-      expect(find.text(otherUserCardText), findsOneWidget);
+      expect(find.textContaining(otherUserCardText), findsOneWidget);
       // MainState hears the port in the zone it was made in: its 3 s is real time here.
       await tester.runAsync(() => Future<void>.delayed(otherUserQuiet + const Duration(milliseconds: 200)));
       await tester.pumpWidget(wrap(SizedBox(width: 300, child: SessionBlock(state: es, entry: es.current!))));

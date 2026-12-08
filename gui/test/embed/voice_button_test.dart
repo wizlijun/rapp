@@ -1592,9 +1592,9 @@ void main() {
       addTearDown(a.dispose);
       expect(a.deniedText, androidVoiceDenied);
       expect(a.unavailableText, androidVoiceUnavailable);
-      expect(a.languageHint, androidWxLanguageHint);
+      expect(a.languageHint, androidXasrLanguageHint);
       expect(a.finalWait, const Duration(milliseconds: 5100));
-      final sys = androidVoiceInput(wx: false);
+      final sys = androidVoiceInput(xasr: false);
       addTearDown(sys.dispose);
       expect(sys.languageHint, androidVoiceLanguageHint);
       expect(sys.finalWait, const Duration(seconds: 2));

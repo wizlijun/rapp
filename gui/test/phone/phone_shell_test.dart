@@ -147,7 +147,7 @@ void main() {
     expect(s.currentKey, 'm1/term:pty:x');
     await resize(tester, phoneSize);
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.text('刚才在：codex · x'), findsOneWidget);
+    expect(find.text('刚才在：x'), findsOneWidget);
     expect(nav.now, PhoneView.home);
   });
 

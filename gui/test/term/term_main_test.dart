@@ -193,37 +193,38 @@ void main() {
         ],
       });
 
-  testWidgets('the top bar says CLI · zsh', (tester) async {
+  testWidgets('the top bar says the terminal by its name; the card marks it CLI with the glyph', (tester) async {
     termsEvent('zsh');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(s.current!.title, 'zsh');
     // No pane command prefix and no pane title in the second line.
     expect(find.text('claude · zsh'), findsNothing);
+    expect(find.text('CLI · zsh'), findsNothing);
     expect(find.text('mini · 局域网'), findsOneWidget);
-    expect(s.current!.title, 'CLI · zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    final card = find.byKey(Key('session-111/$app'));
+    expect(find.descendant(of: card, matching: find.text('zsh')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.byKey(const Key('card-kind-cli'))), findsOneWidget);
   });
 
-  testWidgets('the title names the program in front, and the line under it says CLI', (tester) async {
+  testWidgets('the title is the terminal; the program in front starts the line under it', (tester) async {
     termsEvent('zsh', fg: 'claude');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(s.current!.title, 'claude · zsh');
-    expect(find.text('claude · zsh'), findsOneWidget);
-    expect(find.text('CLI · mini · 局域网'), findsOneWidget);
-    // The program changes: the title follows it.
+    expect(s.current!.title, 'zsh');
+    expect(find.text('claude · mini · 局域网'), findsOneWidget);
+    // The program changes: the line follows it.
     termsEvent('zsh', fg: 'codex');
     await settle(tester);
-    expect(find.text('codex · zsh'), findsOneWidget);
+    expect(find.text('codex · mini · 局域网'), findsOneWidget);
     expect(s.labelOf(AppRef('111', app, 'zsh')), 'codex · zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('codex · zsh'), findsOneWidget);
-    // The side panel's card is the overview's: CLI, then what the session is doing; no route.
-    // Embedded and up: the traffic branch, which says CLI too.
-    expect(find.text('CLI · '), findsOneWidget);
-    expect(find.text('0 KB/s'), findsOneWidget);
+    // The side panel's card is the overview's: the glyph, the program, what the session is doing, the traffic last;
+    // no route.
+    final card = find.byKey(Key('session-111/$app'));
+    expect(find.descendant(of: card, matching: find.text('zsh')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining(RegExp(r'^codex · 活动 · .*0 KB/s$'))), findsOneWidget);
     expect(find.textContaining('局域网'), findsNothing);
   });
 
@@ -231,25 +232,27 @@ void main() {
     termsEvent('zsh');
     await tester.pumpWidget(wrap(window()));
     await openTerm(tester, two);
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(s.current!.title, 'zsh');
     termsEvent('后端');
     await settle(tester);
-    expect(find.text('CLI · 后端'), findsOneWidget);
-    expect(find.text('CLI · zsh'), findsNothing);
+    expect(s.current!.title, '后端');
+    expect(find.text('后端'), findsWidgets);
+    expect(find.text('zsh'), findsNothing);
     // The row is gone from the list: the last name seen stays.
     t.emit({'event': 'terms', 'id': '111', 'terms': [], 'hosts': [{'host': null}]});
     await settle(tester);
-    expect(find.text('CLI · 后端'), findsOneWidget);
+    expect(s.current!.title, '后端');
   });
 
-  testWidgets('a favorite of a terminal is labelled CLI ·', (tester) async {
+  testWidgets('a favorite of a terminal is labelled by its name, with the CLI glyph', (tester) async {
     termsEvent('zsh');
     s.toggleFavorite('111', app, 'zsh');
     await tester.pumpWidget(wrap(SizedBox(width: 330, height: 400, child: SessionsTab(state: s))));
-    expect(find.text('CLI · zsh'), findsOneWidget);
+    expect(find.text('zsh'), findsOneWidget);
+    expect(find.byKey(const Key('card-kind-cli')), findsOneWidget);
     termsEvent('后端');
     await tester.pump();
-    expect(find.text('CLI · 后端'), findsOneWidget);
+    expect(find.text('后端'), findsOneWidget);
   });
 
   testWidgets('the traffic menu of a terminal has no refit and no stream presets', (tester) async {

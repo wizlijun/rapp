@@ -100,6 +100,9 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
     case "download":
       recognizer.downloadModel()
       result(nil)
+    case "delete":
+      recognizer.deleteModel()
+      result(nil)
     case "start":
       // Words to expect (the gateway's hotwords): names and products said often and heard wrong.
       let words = ((call.arguments as? [String: Any])?["hotwords"] as? [String])?.filter { !$0.isEmpty } ?? []

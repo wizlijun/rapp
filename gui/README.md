@@ -5,7 +5,7 @@ Client manager (`rapp`) and connection manager (`rapp --cm`), spec §4.
 - Finds `rapp-hub` / `rapp-service` in `RAPP_BIN_DIR`, else next to the executable (`rapp.app/Contents/MacOS/`).
 - Config dir follows §3 (`RAPP_HOME` overrides).
 - `~/development/flutter/bin/flutter test`, `flutter analyze`, `flutter build macos --release`. The macOS app links
-  WeChat's offline speech engine: run `cd ../rust && cargo build --release -p rapp-speech-wx` first, or build with
+  the X-ASR offline speech engine: run `cd ../rust && cargo build --release -p rapp-speech-xasr` first, or build with
   `FLUTTER_XCODE_RAPP_SPEECH=apple` for the system recognisers only (`Speech.xcconfig`).
 
 On Linux, the session bus owns one GUI process. Reopening `rapp` presents its

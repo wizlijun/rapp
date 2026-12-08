@@ -7,10 +7,10 @@
 //! in it, live on (an Activity rebuilt by the system), and calling a deleted `NativeCallable`
 //! aborts the process, while a post to a closed port only answers false.
 
-// With the `speech-wx` feature this library also carries the speech engine's C functions (`wx_*`, called by
-// the app's SpeechEngineWx.swift), since iOS links a single Rust static library (wx offline ASR design §5.6).
-#[cfg(feature = "speech-wx")]
-pub use rapp_speech_wx;
+// With the `speech-xasr` feature this library also carries the speech engine's C functions (`xasr_*`, called by
+// the app's SpeechEngineXasr.swift), since iOS links a single Rust static library.
+#[cfg(feature = "speech-xasr")]
+pub use rapp_speech_xasr;
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
