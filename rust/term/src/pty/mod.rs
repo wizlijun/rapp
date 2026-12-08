@@ -11,6 +11,8 @@ pub mod launch;
 pub mod launch_win;
 pub mod local;
 pub mod saved;
+#[cfg(unix)]
+pub mod pr;
 pub mod ps;
 pub mod reply;
 pub mod reports;
@@ -60,8 +62,10 @@ pub struct Shared {
     pub activity: AtomicU64,
     /// Which viewer's size the host window follows.
     pub fit: Mutex<fit::Fit>,
-    /// The program's own status, kept by the output pump.
+    /// The program's own status, kept by the output pump; the main loop takes away what a killed program left.
     pub ps: Mutex<Option<ps::Ps>>,
+    /// What `ps` is made from; none when the program's status is off, or failed. Locked after `ps`, before `shell`.
+    pub tracker: Mutex<Option<ps::Tracker>>,
     /// The title the program set (OSC 0/1/2), cleaned; kept by the output pump.
     pub title: Mutex<Option<String>>,
     /// The foreground program and its directory, probed once a second by the holder.
@@ -70,6 +74,10 @@ pub struct Shared {
     pub fg_rev: watch::Sender<u64>,
     /// What the shell hook reported; kept by the output pump.
     pub shell: Mutex<shell::ShellState>,
+    /// How the programs say their sessions are taken up again (OSC 7577); none when that is off, or failed. No other
+    /// lock is taken while it is held.
+    #[cfg(unix)]
+    pub resumes: Mutex<Option<pr::Table>>,
     /// The Unix second of the last input (keyboard or viewer); 0 for never.
     pub input_at: AtomicU64,
     /// The Unix millisecond of the last input, for `reply`'s typed check (`input_at` is whole seconds).
@@ -78,7 +86,7 @@ pub struct Shared {
     pub seq_ms: AtomicU64,
     /// The `input_ms` of a [`reply::REJECT`] that may need its second step; 0 for none.
     pub refusing: AtomicU64,
-    /// How often `ps` changed, its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
+    /// How often `ps` changed (`ps.seq`), its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
     pub ps_seq: AtomicU64,
     /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.
     pub shell_last: AtomicBool,
@@ -250,12 +258,32 @@ impl Shared {
         .flatten()
     }
 
+    /// How to take this terminal up again, as its programs reported it: for the snapshot and the status. None when that
+    /// may not be stored. With no report, the one it was restored with, while that still waits for the user.
+    pub fn resume(&self) -> Option<saved::Resume> {
+        #[cfg(unix)]
+        {
+            // Before the records: it goes only after the first of them is in, so one of the two is always seen.
+            let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
+            let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
+            match resumes.as_ref().and_then(|t| t.choice()) {
+                Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
+                None => waiting,
+            }
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
     /// Tells snapshot writers something changed.
     pub fn touch(&self) {
         self.dirty.send_modify(|v| *v += 1);
     }
 
     pub fn status(&self) -> local::Status {
+        // Before any lock below: it takes `shell` and `resumes` itself.
+        #[cfg(unix)]
+        let resume = self.resume().is_some();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -292,6 +320,8 @@ impl Shared {
             st,
             say: true,
             base,
+            #[cfg(unix)]
+            resume,
         }
     }
 }

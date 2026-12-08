@@ -1,5 +1,6 @@
-//! `term.json`: whether terminal sessions are allowed, whether program status (`programStatus`) is read, and whether
-//! shells start through the shell hook (`shellHook`), and the order of the terminal apps (`apps`).
+//! `term.json`: whether terminal sessions are allowed, whether program status (`programStatus`) is read, whether
+//! programs may say how to take them up again (`programResume`), whether shells start through the shell hook
+//! (`shellHook`), and the order of the terminal apps (`apps`).
 //! The `tmux` and `targets` of older versions are ignored.
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,6 +18,9 @@ pub struct TermConfig {
     /// Answer the OSC 7501 probe and track program status.
     #[serde(rename = "programStatus")]
     pub program_status: bool,
+    /// Give programs an OSC 7577 token and take their reports. Nothing on Windows yet.
+    #[serde(rename = "programResume")]
+    pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook, which reports the directory, venv and command.
     #[serde(rename = "shellHook")]
     pub shell_hook: bool,
@@ -33,7 +37,7 @@ fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
 
 impl Default for TermConfig {
     fn default() -> TermConfig {
-        TermConfig { allow: true, program_status: true, shell_hook: true, apps: Vec::new() }
+        TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, apps: Vec::new() }
     }
 }
 
@@ -66,6 +70,17 @@ mod tests {
         let (_d, p) = write(r#"{"programStatus":false}"#);
         let c = load(&p).unwrap();
         assert!(!c.program_status && c.allow);
+    }
+
+    #[test]
+    fn program_resume_defaults_on_and_reads_camel_case() {
+        assert!(TermConfig::default().program_resume);
+        let (_d, p) = write(r#"{"allow":true}"#);
+        assert!(load(&p).unwrap().program_resume);
+        let (_d, p) = write(r#"{"programResume":false}"#);
+        let c = load(&p).unwrap();
+        assert!(!c.program_resume && c.allow && c.program_status);
+        assert!(serde_json::to_string(&c).unwrap().contains(r#""programResume":false"#));
     }
 
     #[test]
@@ -111,7 +126,7 @@ mod tests {
     fn a_missing_file_is_the_default_and_the_default_allows() {
         let d = tempfile::tempdir().unwrap();
         let c = load(&d.path().join("term.json")).unwrap();
-        assert_eq!(c, TermConfig { allow: true, program_status: true, shell_hook: true, apps: Vec::new() });
+        assert_eq!(c, TermConfig { allow: true, program_status: true, program_resume: true, shell_hook: true, apps: Vec::new() });
     }
 
     #[test]

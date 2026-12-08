@@ -1784,6 +1784,28 @@ async fn open_cmd_runs_its_command() {
     assert!(!rest.iter().any(|l| l.contains("hush-cmd")) && !err.contains("hush-cmd"), "{rest:?} {err}");
 }
 
+/// `rapp term ls` says what the program says of itself (as `named` does) and whether the terminal can be taken up again.
+#[cfg(unix)]
+#[tokio::test]
+async fn told_has_the_ps_and_whether_it_can_resume() {
+    let w = Worker::start(None).await;
+    let ps = json!({"state": "idle", "since": 1, "stopped": 1, "seq": 4, "children": [{"id": "c1", "state": "working"}]});
+    let (task, _asked) = fake_holder(&w, json!({"ps": ps, "resume": true}), |_| None);
+    let t = one(&w, json!({"op": "told"})).await;
+    let row = t["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).unwrap();
+    assert_eq!((&row["resume"], &row["ps"]["children"][0]["id"]), (&json!(true), &json!("c1")), "{t}");
+    assert_eq!(row["ps"], one(&w, json!({"op": "named", "name": "fake"})).await["terms"][0]["ps"], "{t}");
+    task.abort();
+    let _ = task.await;
+    let (task, _asked) = fake_holder(&w, json!({}), |_| None);
+    let t = one(&w, json!({"op": "told"})).await;
+    let row = t["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).unwrap();
+    assert!(row.get("resume").is_none() && row.get("ps").is_none(), "{t}");
+    task.abort();
+    let _ = task.await;
+    w.stop().await;
+}
+
 /// What is sent right after an open has a state to count from: whoever waits for what comes after it can.
 #[tokio::test]
 async fn a_shell_just_opened_has_a_state() {
