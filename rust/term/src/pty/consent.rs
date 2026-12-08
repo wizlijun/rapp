@@ -92,6 +92,37 @@ pub fn terminal_open() -> Open {
     }
 }
 
+/// Whether macOS's answers for an app and, for Terminal, System Events leave no permission missing. System Events not
+/// running says nothing against it: it quits by itself when idle.
+pub fn all_allowed(app: i32, events: Option<i32>) -> bool {
+    app == 0 && matches!(events, None | Some(0 | NOT_RUNNING))
+}
+
+/// Whether rApp may control all that opening a tab in `app` talks to, asked without a prompt. Off macOS false.
+pub fn allowed(app: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::allowed(app == super::launch::GHOSTTY)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// Whether rApp may control Terminal now, asked without a prompt. Off macOS false.
+pub fn terminal_allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::terminal_allowed()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
 /// The targets macOS would still ask about, in the order the tab script talks to them. `determine` answers for a
 /// bundle id without a prompt; `start_events` starts System Events when it is not running and answers for it then.
 /// When Terminal is not running the script talks to neither.
@@ -248,6 +279,17 @@ mod mac {
         }
     }
 
+    pub fn allowed(ghostty: bool) -> bool {
+        if ghostty {
+            return all_allowed(determine(super::super::launch::GHOSTTY_BUNDLE, false), None);
+        }
+        all_allowed(determine(TERMINAL, false), Some(determine(SYSTEM_EVENTS, false)))
+    }
+
+    pub fn terminal_allowed() -> bool {
+        all_allowed(determine(TERMINAL, false), None)
+    }
+
     pub fn app_open(bundle: &'static str) -> Open {
         if PROMPTING.load(Ordering::SeqCst) {
             return Open::Ask;
@@ -363,6 +405,15 @@ mod tests {
         assert_eq!(ghostty_verdict(NOT_RUNNING), Open::Go);
         assert_eq!(ghostty_verdict(WOULD_ASK), Open::Ask);
         assert_eq!(ghostty_verdict(DENIED), Open::Denied);
+    }
+
+    #[test]
+    fn nothing_is_missing_only_when_all_is_allowed() {
+        assert!(all_allowed(0, None) && all_allowed(0, Some(0)) && all_allowed(0, Some(NOT_RUNNING)));
+        for no in [WOULD_ASK, DENIED, NOT_RUNNING] {
+            assert!(!all_allowed(no, None) && !all_allowed(no, Some(0)), "{no}");
+        }
+        assert!(!all_allowed(0, Some(WOULD_ASK)) && !all_allowed(0, Some(DENIED)));
     }
 
     #[test]
