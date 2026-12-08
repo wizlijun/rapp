@@ -314,7 +314,7 @@ with tempfile.TemporaryDirectory(prefix='rapp-bundle-') as td, EchoServer(('127.
                     assert routes_resp.status == 200 and routes_json == {
                         'routes': [
                             {'name': 'state', 'kind': 'builtin', 'v': 1},
-                            {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True},
+                            {'name': 'prefs', 'kind': 'builtin', 'v': 1, 'open': True, 'projects': True},
                             {'name': 'devices', 'kind': 'builtin', 'v': 1},
                             {'name': 'inputs', 'kind': 'builtin', 'v': 1},
                             {'name': 'pins', 'kind': 'builtin', 'v': 1},

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Downloads the X-ASR model from sherpa-onnx's release on GitHub (`XasrNative.info()`), checks its SHA-256, and has
+ * Downloads the X-ASR model from where rapphub.com redirects to (`XasrNative.info()`), checks its SHA-256, and has
  * Rust unpack it. Only the user starts one (全局设置 → 语音识别).
  */
 object XasrDownload {
@@ -24,6 +24,9 @@ object XasrDownload {
     class Failed(val code: String, message: String) : Exception(message)
 
     private val running = AtomicBoolean(false)
+
+    /** Failed tries so far: the next one starts from another source (`?n=`), which has the same bytes to go on with. */
+    @Volatile private var attempt = 0
 
     /** Whether a download is in progress. */
     val busy: Boolean get() = running.get()
@@ -34,14 +37,15 @@ object XasrDownload {
     /**
      * Starts the download on its own thread; false when one is running already. On that thread: [progress] with the
      * bytes so far (at most 4 times a second), [unpacking] once the body is in, then [done] with null on success,
-     * else why. GitHub can be slow: after a broken connection the `.part` file stays and the next start goes on from it.
+     * else why. A source can be slow: after a broken connection the `.part` file stays and the next start goes on from it.
      */
     fun start(app: Context, progress: (Long) -> Unit, unpacking: () -> Unit, done: (Failed?) -> Unit): Boolean {
         if (!running.compareAndSet(false, true)) return false
         thread(name = "rapp-xasr-download") {
-            val r = runCatching { install(app, progress, unpacking) }
+            val why = runCatching { install(app, progress, unpacking) }.exceptionOrNull()?.let { failure(it) }
+            if (why != null && why.code != "wifi") attempt++
             running.set(false)
-            done(r.exceptionOrNull()?.let { failure(it) })
+            done(why)
         }
         return true
     }
@@ -76,7 +80,7 @@ object XasrDownload {
         var ok = false
         var keep = false
         try {
-            val c = URL(url).openConnection() as HttpURLConnection
+            val c = URL(if (attempt > 0) "$url?n=${attempt % 1000}" else url).openConnection() as HttpURLConnection
             c.connectTimeout = 15_000
             c.readTimeout = 30_000
             try {

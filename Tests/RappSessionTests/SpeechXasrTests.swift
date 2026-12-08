@@ -13,6 +13,12 @@ final class SpeechXasrTests: XCTestCase {
     XCTAssertEqual(p?.roomNeeded, 4 * 133_895_136)
   }
 
+  func testEachFailedTryAsksForAnotherSource() {
+    let p = XasrPack(info: info)!
+    XCTAssertEqual(p.url(attempt: 0), p.url)
+    XCTAssertEqual(p.url(attempt: 2).absoluteString, "https://download.example/pack.tar.bz2?n=2")
+  }
+
   func testPackRejectsBadInfo() {
     XCTAssertNil(XasrPack(info: ""))
     XCTAssertNil(XasrPack(info: "https://x/a\nbig\nabc"))

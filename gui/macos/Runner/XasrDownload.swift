@@ -4,10 +4,10 @@ import Foundation
 import RappSession
 #endif
 
-/// Downloads the X-ASR model from sherpa-onnx's release on GitHub (`xasr_pack_info`), checks its size and SHA-256,
+/// Downloads the X-ASR model from where rapphub.com redirects to (`xasr_pack_info`), checks its size and SHA-256,
 /// and has rust/speech-xasr unpack it into the model directory (X-ASR design 2026-12-08). Only the user starts one.
 /// The `.part` file is deleted on every path and unpack's `.tmp` directory on every failure; a body longer than the
-/// pack fails at once. GitHub can be slow: what a broken attempt got is handed on (`Failure.resume`) for 重试 to go
+/// pack fails at once. A source can be slow: what a broken attempt got is handed on (`Failure.resume`) for 重试 to go
 /// on from. iOS downloads only over Wi-Fi or wired networks (not cellular, not Low Data Mode). macOS has no limit.
 final class XasrDownload: NSObject, URLSessionDownloadDelegate {
   /// Why an attempt failed: `code` for 「语音识别」 (`XasrStatus.Model.failed`), `detail` for the log.
@@ -33,11 +33,14 @@ final class XasrDownload: NSObject, URLSessionDownloadDelegate {
   private var failure: Failure?
   private var moved = false
   private let resume: Data?
+  /// How many attempts failed before: each starts from another source.
+  private let attempt: Int
 
-  init(pack: XasrPack, paths: XasrPaths, resume: Data?, done: @escaping (Failure?) -> Void) {
+  init(pack: XasrPack, paths: XasrPaths, resume: Data?, attempt: Int, done: @escaping (Failure?) -> Void) {
     self.pack = pack
     self.paths = paths
     self.resume = resume
+    self.attempt = attempt
     self.done = done
   }
 
@@ -69,7 +72,7 @@ final class XasrDownload: NSObject, URLSessionDownloadDelegate {
     // The session keeps this object alive until it is invalidated (didCompleteWithError).
     let session = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: queue)
     self.session = session
-    (resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: pack.url)).resume()
+    (resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: pack.url(attempt: attempt))).resume()
   }
 
   func urlSession(
