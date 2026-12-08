@@ -35,7 +35,7 @@ class PhoneCardKit {
   }
 
   /// 「知道了」: the card goes, and the service hears of it. A device, load or quota card is 忽略 (needs-ignore spec §4):
-  /// kept, and on every device, until something new happens to it.
+  /// kept, and on every device, until something new happens to it (a load card: until 恢复, §12).
   void gotIt(HomeItem item) {
     final sync = state.stateSync;
     nav.gotIt.add(item.gotItKey);

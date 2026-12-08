@@ -35,21 +35,6 @@ Map<String, dynamic> example() => {
       ],
     };
 
-/// A device's load as `rapp load pick` sees it (Task 6 `dev`).
-DeviceLoad dev(int headroom, double? cpu, {bool term = true, List<Map<String, dynamic>> warns = const []}) =>
-    DeviceLoad.fromJson({
-      'at': 1, 'headroom': headroom, 'tightest': 'mem', 'term': term,
-      'items': {
-        'cpu': ?(cpu == null ? null : {'pct': cpu, 'cores': 8}),
-        'mem': {'total': 16 * gb, 'avail': 8 * gb},
-        'heat': {'level': 'normal'},
-      },
-      'disks': [
-        {'mount': '/', 'total': 100 * gb, 'avail': 30 * gb},
-      ],
-      'warnings': warns,
-    });
-
 void main() {
   noLockTests();
   test('fromJson reads the example snapshot', () {
@@ -117,28 +102,6 @@ void main() {
     expect(tightestWord(DeviceLoad.fromJson(none)), '—');
   });
 
-  group('pickDevice (Task 6 pick)', () {
-    test('skips danger and term:false', () {
-      final loads = {
-        'a': dev(90, 10, warns: [{'item': 'disk:/', 'level': 'danger', 'text': '磁盘快满了'}]),
-        'b': dev(85, 10, term: false),
-        'd': dev(40, 10, warns: [{'item': 'cpu', 'level': 'warn', 'text': 'x'}]),
-      };
-      expect(pickDevice(loads, {'a', 'b', 'c', 'd'}), 'd');
-    });
-
-    test('a tie goes to the lower cpu, then the earlier; a missing cpu counts as full', () {
-      expect(pickDevice({'a': dev(60, 50), 'b': dev(60, 20), 'c': dev(60, 20)}, {'a', 'b', 'c'}), 'b');
-      expect(pickDevice({'n': dev(60, null), 'b': dev(60, 99)}, {'n', 'b'}), 'b');
-    });
-
-    test('offline devices do not count; none fits is null', () {
-      expect(pickDevice({'a': dev(90, 10), 'b': dev(50, 10)}, {'b'}), 'b');
-      expect(pickDevice({'a': dev(90, 10)}, {}), isNull);
-      expect(pickDevice({}, {'a'}), isNull);
-      expect(pickDevice({'a': dev(50, 1, term: false)}, {'a'}), isNull);
-    });
-  });
 }
 
 void noLockTests() {

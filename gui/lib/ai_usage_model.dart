@@ -704,10 +704,9 @@ class AiQuotaNeed {
     required this.text,
     required this.level,
     required this.devices,
-    required this.account,
   });
 
-  /// The account and window it stands for, for 「1 小时内不再提醒」.
+  /// The account and window it stands for, for 忽略.
   final String key;
   final String provider;
   final String text;
@@ -715,9 +714,6 @@ class AiQuotaNeed {
 
   /// The devices that share it, ids.
   final List<String> devices;
-
-  /// How the account is told apart from another subscription (its hash, or provider and plan).
-  final String account;
 }
 
 String _accountOf(AiSub s) => s.account != null ? '${s.provider}|a:${s.account}' : '${s.provider}|p:${s.plan}';
@@ -763,19 +759,7 @@ List<AiQuotaNeed> aiQuotaNeeds(List<AiDeviceUsage> devices, DateTime now) {
       text: tail.isEmpty ? '$head$where' : '$head，$tail$where',
       level: w.shown,
       devices: ids,
-      account: _accountOf(s),
     ));
   }
   return out;
 }
-
-/// A subscription with room on a device (every window under the line), for 「到 <设备> 上开 Codex」.
-typedef AiRoom = ({String device, String provider, String account, int left});
-
-/// Every subscription with a quota and room to spare, per device.
-List<AiRoom> aiRooms(List<AiDeviceUsage> devices) => [
-      for (final d in devices)
-        for (final s in d.usage.subs)
-          if (s.quotaPlan && s.quotaLink != false && s.windows.isNotEmpty && s.worst == AiLevel.ok)
-            (device: d.id, provider: s.provider, account: _accountOf(s), left: s.tightest!.left),
-    ];

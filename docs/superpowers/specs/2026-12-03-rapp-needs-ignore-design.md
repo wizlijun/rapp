@@ -172,3 +172,16 @@
 - `gui/lib/ui/main_state.dart`：`NeedItem.key/sit/rank`、`needs`/`quietNeeds`（`_splitNeeds`）、`_watchNeeds`、`_sitTrusted`、`ignoreNeed`/`muteNeed`/`restoreNeed`/`logNeedAct`、`_watchNeedsCorner`（`open`/`close`）、`_trackLoads` 的 `toast`。
 - `gui/lib/ui/needs_you.dart`：一行一个主按钮和 ✕、「已忽略」。
 - `gui/lib/phone/card_kit.dart`、`home_screen.dart`：「知道了」和按钮的日志。
+
+## 12. 2026-12-08 修订：负载告警只提醒，忽略就一直忽略
+
+用户原话：「资源不够时的提示，只需要提醒就行；忽略过以后就直接忽略，不要有任何建议我切到别的主机的行为……非常不准，所以还不如不建议。」
+
+这一节盖过 §3、§4、§6、§7 里对应的内容：
+
+- **没有主按钮**：负载行去掉「去 X 新建」「看终端」「看进程」，AI 额度行去掉「开 Codex」。点行本身照旧（去那台设备，或到全景）。
+- **负载的 ✕ 就是「这类以后不提醒」**：按「设备 + 项」记 `m:<key>`。等级升高、恢复正常后再出现，都不再提醒，也不弹 `hint`；直到在「已忽略」里点「恢复」。手机首页资源卡的「知道了」一样。日志记 `scope: kind`，`via` 是 `x` 或 `gotit`。
+- AI 额度的 ✕ 不变：升到危险、或窗口重置后再越线，会重新出现。
+- 之前版本记下的负载忽略（`i:load…`）不迁移，照旧规则结束；再点一次 ✕ 就是一直忽略。
+- 提醒日志不再有 `disk_terms`、`newterm`、`ai_open` 这几个 `action`。
+- 命令行 `rapp load pick` 不变：那是用户自己去问的。
