@@ -93,17 +93,17 @@
 
 **Files:** Modify `rust/term/src/pty/ps.rs`（只加测试）、`rust/term/src/pty/resume.rs`、`gui/lib/embed/strip_cmds.dart`、`gui/test/embed/strip_cmds_test.dart`（OpenCode 的两行断言）
 
-- [ ] `ps.rs`：`recordings_split_as_recorded_match_whole` 的清单加 `opencode-turns`；探测次数断言 1；新测试 `golden_opencode_turns`：`trace` 是 `probe, idle, working, blocked:permission, working, idle, working, blocked:question, working, idle, -`（相邻相同的由 `trace` 自己合并，以录到的为准核对）；`blocked_msgs` 是 `permission|Permission needs input` 和 `question|Input needs response`
-- [ ] `resume.rs` 先写测试：
+- [x] `ps.rs`：`recordings_split_as_recorded_match_whole` 的清单加 `opencode-turns`；探测次数断言 1；新测试 `golden_opencode_turns`：`trace` 是 `probe, idle, working, blocked:permission, working, idle, working, blocked:question, working, idle, -`（相邻相同的由 `trace` 自己合并，以录到的为准核对）；`blocked_msgs` 是 `permission|Permission needs input` 和 `question|Input needs response`
+- [x] `resume.rs` 先写测试：
   - `opencode` → `opencode --continue`
   - `opencode ~/proj --auto` → `opencode ~/proj --auto --continue`
   - `opencode ~/proj -p 'fix it'`、`--prompt 'fix it'`、`--prompt=x` → `opencode ~/proj --continue`
   - `opencode --server http://h:1 ~/proj` → 原样加 `--continue`
   - 已有 `-c`、`--continue`、`-s id`、`--session=id` 的不动
   - `opencode run 'x'`、`opencode mini`、`opencode auth login`、`opencode serve --port 1` 不动
-- [ ] 实现：`struct Resume` 加 `positional: Positional`，`enum Positional { Prompt, Dir { subs: &'static [&'static str] } }`，和 `drop_options: &'static [&'static str]`（连值一起丢）。子命令清单抄 `--help`：`upgrade update uninstall acp api debug auth mcp plugin models stats mini run session service reload machine pair serve`
-- [ ] `builtinCmds`：`compact` 加 `'opencode': CmdText('/compact')`，`usage` 加 `'opencode': CmdText('/usage')`；`search` 不加
-- [ ] `cargo test -p rapp-term ps:: resume::`、`flutter test test/embed` 过；提交
+- [x] 实现：`struct Resume` 加 `positional: Positional`，`enum Positional { Prompt, Dir { subs: &'static [&'static str] } }`，和 `drop_options: &'static [&'static str]`（连值一起丢）。子命令清单抄 `--help`：`upgrade update uninstall acp api debug auth mcp plugin models stats mini run session service reload machine pair serve`
+- [x] `builtinCmds`：`compact` 加 `'opencode': CmdText('/compact')`，`usage` 加 `'opencode': CmdText('/usage')`；`search` 不加
+- [x] `cargo test -p rapp-term ps:: resume::`、`flutter test test/embed` 过；提交
 
 ## P2 手机回复卡
 
@@ -131,9 +131,9 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 - `Questions`：选项行 `N. 字` 从 1 连号，最后一项必须是 `Type your own answer`（去掉），剩 2–4 项；提示里有 `submit`，没有 `⇆`、`toggle`，选项没有 `[ ]`、`[✓]`。否则 None。
 - `text` 最多 2000 字符，超了截断并 `whole=false`。
 
-- [ ] 测试用 `gui/test/term/opencode_samples/`：permission-120/40 → `touch …`、whole、焦点在允许；permission-always → 焦点不在；permission-long → whole=false；edit → `note.txt`；question-120/40 → 三个选项；questions → None；answer-120/40 → None
-- [ ] 测试假框：内容里夹 `△ Permission required`、`$ ls`、`Allow once Always allow Reject` → `text` 仍以真命令开头
-- [ ] 实现；提交
+- [x] 测试用 `gui/test/term/opencode_samples/`：permission-120/40 → `touch …`、whole、焦点在允许；permission-always → 焦点不在；permission-long → whole=false；edit → `note.txt`；question-120/40 → 三个选项；questions → None；answer-120/40 → None
+- [x] 测试假框：内容里夹 `△ Permission required`、`$ ls`、`Allow once Always allow Reject` → `text` 仍以真命令开头
+- [x] 实现；提交
 
 ### Task 7: 状态带上内容，「允许」核对后才按
 
@@ -146,9 +146,9 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 - 输出泵：喂完仿真器、放开它的锁之后，`ps` 是 opencode 的 `blocked` 时读屏并 `saw`。同步更新没结束（`sync_pending`）不读；`tick_sync` 放出画面后由下一次输出补上（等待时有转圈，一直有输出）。
 - `apply`：`keys == [ALLOW_ONCE]` 时必须有 `seq`，不能带 `text`、`enter`。过了原有的 `seq`、`typed` 检查后，在同样的锁里读屏：没有同步更新在等、读得出、和 `ps.ask` `same`、`whole`、`kind` 是 command 或 edit、焦点在允许 → 送 `\r`。否则 `{"error":"changed","seq":…,"state":…}`。锁的顺序 `ps` → `shell` → `emu`；先确认没有地方拿着 `emu` 去拿 `ps`。
 
-- [ ] 测试：焦点在允许 → 收到 `\r`；焦点在总是允许 → 拒、没有字节；屏幕换成另一条命令 → 拒；长命令 → 拒；没带 `seq` → 拒；`ALLOW_ONCE` 混在别的键里 → `unknown key`
-- [ ] 测试：`saw` 三种情形的 `seq`；只是折行不同 → `seq` 不变；回合结束后 `ask` 没了
-- [ ] `cargo test -p rapp-term` 过；提交
+- [x] 测试：焦点在允许 → 收到 `\r`；焦点在总是允许 → 拒、没有字节；屏幕换成另一条命令 → 拒；长命令 → 拒；没带 `seq` → 拒；`ALLOW_ONCE` 混在别的键里 → `unknown key`
+- [x] 测试：`saw` 三种情形的 `seq`；只是折行不同 → `seq` 不变；回合结束后 `ask` 没了
+- [x] `cargo test -p rapp-term` 过；提交
 
 ### Task 8: 手机卡片
 
@@ -160,7 +160,7 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 - 卡片：`allow` 是 null 时只画「拒绝」。`note` 画在按钮上面，`muted`。
 - `diff.rs`：有 `ps.ask.text` 时用它当 `msg`（同样截到 `MSG_MAX`），中心服务的提醒才看得懂。
 
-- [ ] 上面每条一个测试；另外三家的测试不动；提交
+- [x] 上面每条一个测试；另外三家的测试不动；提交
 
 ## P3 手机阅读
 
@@ -173,10 +173,10 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 - 内容里连续的 `┃` 段：去掉 `┃`，首个非空行以转圈字符或 `# ` 开头的当工具，其余当「我说的」。
 - `Build · …`（`^\S+ · .+ · [\d.]+m?s`）和 `+ 1 thought, 1 read` 当小字。
 
-- [ ] 测试 answer-120/40：第一块不含 `+` 标签行；没有 `╹`、没有 `ctrl+p`；结尾的小字以 `Build ·` 开头；表格是 raw
-- [ ] 测试：一段「我说的」`speaker` 是 me、没有 `┃`
-- [ ] 测试：`reflow_samples` 里每一份都不被认成 OpenCode；`reflow_test.dart` 一行不改照样过
-- [ ] 提交
+- [x] 测试 answer-120/40：第一块不含 `+` 标签行；没有 `╹`、没有 `ctrl+p`；结尾的小字以 `Build ·` 开头；表格是 raw
+- [x] 测试：一段「我说的」`speaker` 是 me、没有 `┃`
+- [x] 测试：`reflow_samples` 里每一份都不被认成 OpenCode；`reflow_test.dart` 一行不改照样过
+- [x] 提交
 
 ## P4 Host、文档、文案
 
@@ -184,10 +184,10 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 
 **Files:** `README.md`、`README.zh-CN.md`（程序状态那段的版本要求加 OpenCode ≥ 2.4.5，只写实测过的版本）、`gui/lib/pages/cmds_page.dart` 底部提示、`integrations/AGENTS-plan-points.md` 标题、`docs/superpowers/specs/2026-12-07-rapp-host-component-design.md` 的 `start` 一行、`scripts/package-linux.sh`、`rust/term/testdata/ps/README.md`（已写）、`tasks/todo.md`（实机检查项）
 
-- [ ] 照仓库 `CLAUDE.md`「写给用户看的文字」写，每句对得上代码；网站没有列支持的工具，不改；提交
+- [x] 照仓库 `CLAUDE.md`「写给用户看的文字」写，每句对得上代码；网站没有列支持的工具，不改；提交
 
 ### Task 11: 收尾
 
-- [ ] 用分支编出的 `rapp-term` 重跑探查：允许 1 次成、鼠标移过后被拒、接连两个请求各批各的、长命令被拒
+- [x] 用分支编出的 `rapp-term` 重跑探查：允许 1 次成、鼠标移过后被拒、接连两个请求各批各的、长命令被拒
 - [ ] `git merge main`，`nice -n 19` 跑 `cargo test --workspace --no-fail-fast`、clippy `-D warnings`、`flutter analyze`、`flutter test`
 - [ ] 新开一个评审看整条分支，改完再合并到本机 `main`

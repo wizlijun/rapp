@@ -64,11 +64,39 @@ pub fn opencode(lines: &[String], cols: u16) -> Option<Seen> {
     let start = plain[..=end].iter().rposition(|l| !l.trim_start().starts_with(BAR)).map_or(0, |i| i + 1);
     let rows: Vec<&str> = plain[start..=end].iter().map(|l| l.trim_start().trim_start_matches(BAR)).collect();
     let title = rows.iter().position(|r| !r.trim().is_empty())?;
+    if !drawn_to_its_edge(&lines[start + title]) {
+        return None;
+    }
     match rows[title].trim() {
         "△ Permission required" => permission(&rows, title, &lines[start..=end], cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1),
         "Questions" => question(&rows[title + 1..], usize::from(cols)),
         _ => None,
     }
+}
+
+/// Whether the row of a box still has the margin on its right, which looks like the one on its left. A window made
+/// narrower loses it, and the end of every row with it, until the program has drawn again.
+fn drawn_to_its_edge(raw: &str) -> bool {
+    let bg = |sgr: &str| sgr.split_once("48;").map(|(_, b)| b.to_string());
+    let (mut now, mut left, mut inside) = (None, None, None);
+    let mut rest = raw;
+    while !rest.is_empty() {
+        if let Some((sgr, after)) = rest.strip_prefix("\x1b[").and_then(|r| r.split_once('m')) {
+            // The reset at the end colours nothing.
+            if !after.is_empty() {
+                now = bg(sgr);
+            }
+            rest = after;
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        left.get_or_insert_with(|| now.clone());
+        if c == BAR {
+            inside = Some(now.clone());
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    inside.is_some() && left == Some(now.clone()) && inside != Some(now)
 }
 
 fn permission(rows: &[&str], title: usize, raw: &[String], tried: bool) -> Option<Seen> {
@@ -241,6 +269,26 @@ pub(super) mod tests {
         assert!(opencode(&l[40 - 24..], 120).unwrap().ask.whole);
         assert!(!opencode(&l[40 - 23..], 120).unwrap().ask.whole);
         assert!(!opencode(&l, 39).unwrap().ask.whole);
+    }
+
+    #[test]
+    fn a_window_just_made_narrower_shows_nothing_until_it_is_drawn_again() {
+        for name in ["permission-120", "question-120"] {
+            let (cols, lines) = sample(name);
+            let mut emu = crate::pty::grid::Emu::new(cols, lines.len() as u16);
+            emu.feed(b"\x1b[?1049h");
+            for (i, l) in lines.iter().enumerate() {
+                emu.feed(format!("\x1b[{};1H{l}", i + 1).as_bytes());
+            }
+            let read = |emu: &crate::pty::grid::Emu| opencode(&emu.screen().lines, emu.screen().cols);
+            assert_eq!(read(&emu), seen(name), "{name}");
+            emu.resize(119, 40);
+            assert_eq!(read(&emu).is_some(), seen(name).is_some(), "{name}: only the margin is cut");
+            for cols in [117, 100, 50] {
+                emu.resize(cols, 40);
+                assert_eq!(read(&emu), None, "{name} {cols}");
+            }
+        }
     }
 
     #[test]

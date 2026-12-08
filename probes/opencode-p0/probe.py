@@ -25,7 +25,7 @@ import time
 
 ROOT = os.environ["PROBE_ROOT"]
 TERM_DIR = f"{ROOT}/term"
-RUN = "/Applications/rapp.app/Contents/MacOS/rapp-term"
+RUN = os.environ.get("PROBE_RUN", "/Applications/rapp.app/Contents/MacOS/rapp-term")
 TMUX = ["tmux", "-L", "rapp-oc"]
 COLS, ROWS = map(int, os.environ.get("PROBE_SIZE", "120x40").split("x"))
 XDG = [f"XDG_{k.upper()}_HOME={ROOT}/{k}" for k in ("config", "data", "state", "cache")]
