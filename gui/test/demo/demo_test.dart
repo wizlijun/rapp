@@ -156,7 +156,12 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(tester.takeException(), isNull);
       expect(find.textContaining('工作室 Mac'), findsWidgets);
-      expect(find.textContaining('要发布到测试环境吗'), findsWidgets);
+      // The program's question is in the card's tooltip (card-lines spec), or in words where a page shows it.
+      expect(
+          find.byWidgetPredicate((w) =>
+              (w is Tooltip && (w.message ?? '').contains('要发布到测试环境吗')) ||
+              (w is Text && (w.data ?? w.textSpan?.toPlainText() ?? '').contains('要发布到测试环境吗'))),
+          findsWidgets);
       expect(find.byType(LanStart), findsNothing);
       await tester.tap(find.byKey(const Key('demo-exit')));
       expect(out, 1);

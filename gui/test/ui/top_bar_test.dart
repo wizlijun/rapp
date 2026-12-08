@@ -213,7 +213,7 @@ void main() {
       final row = find.byKey(const ValueKey('switch-222/Notes'));
       expect(find.descendant(of: row, matching: find.byType(SessionBlock)), findsOneWidget);
       final words = [
-        for (final w in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))) w.data,
+        for (final w in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))) w.data ?? w.textSpan?.toPlainText(),
       ];
       final e = s.entries.firstWhere((e) => e.key == '222/Notes');
       // The overview's second line for a session that is up with no traffic data: its lamp word.

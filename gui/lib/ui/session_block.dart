@@ -1,4 +1,4 @@
-// A session as the overview shows it (lamp, title, windows, what it is doing), and a 常用 app that is not
+// A session as the overview shows it (lamp, title, and the card-lines second line), and a 常用 app that is not
 // open: the one card every list of sessions uses (overview columns, the top bar's list, the side panel's
 // 会话 tab), so they all say the same. Places differ only in the parameters.
 import 'package:flutter/material.dart';
@@ -12,8 +12,11 @@ import 'overview_model.dart' show windowsWord;
 import 'password_prompt.dart' show enterPasswordFor;
 import 'project_tags.dart';
 import 'session_model.dart';
-import '../term/term_id.dart' show isTermApp, termKindWord;
-import 'term_status.dart' show programWord;
+import '../hub_client.dart' show TermPs;
+import '../term/term_id.dart' show isTermApp, termDisplayName;
+import '../terminal_apps.dart' show guiAppName;
+import 'card_lines.dart';
+import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'working_line.dart';
 import 'workspace_store.dart' show AppRef;
@@ -194,8 +197,7 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
-/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title with [windows] at its
-/// right, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
+/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
 /// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
 /// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
 /// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
@@ -209,7 +211,6 @@ class SessionCard extends StatelessWidget {
     required this.second,
     required this.spoken,
     this.note = '',
-    this.windows,
     this.selected = false,
     this.dashed = false,
     this.leading,
@@ -233,7 +234,6 @@ class SessionCard extends StatelessWidget {
 
   /// What a screen reader says for the card.
   final String spoken;
-  final String? windows;
   final bool selected, dashed;
 
   /// In place of the lamp (the 正在被接入 card's sign).
@@ -289,21 +289,14 @@ class SessionCard extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: titleWrap ? null : 1,
-                              overflow: titleWrap ? null : TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: titleColor ?? t.text,
-                                fontWeight: dashed ? null : FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (windows != null) Text(windows!, maxLines: 1, style: small),
-                        ],
+                      Text(
+                        title,
+                        maxLines: titleWrap ? null : 1,
+                        overflow: titleWrap ? null : TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: titleColor ?? t.text,
+                          fontWeight: dashed ? null : FontWeight.w600,
+                        ),
                       ),
                       second,
                       if (note.isNotEmpty)
@@ -394,52 +387,54 @@ class SessionBlock extends StatelessWidget {
   /// The second line starts with the device's name: where the group title does not say it (by app, by project).
   final bool showDevice;
 
-  /// A terminal's program, when the title no longer names it: a label's title stands in its place.
-  String? get _kind {
-    if (!isTermApp(entry.app)) return null;
-    final named = entry.label?.title.isNotEmpty == true;
-    if (named) return entry.fg == null || entry.fg!.isEmpty ? termKindWord : entry.fg;
-    return entry.kindNoted ? termKindWord : null;
-  }
+  bool get _cli => isTermApp(entry.app);
 
-  /// What the second line starts with, whichever way it goes on: the terminal's kind ([_kind]), then the device when
-  /// [showDevice]; null for neither.
-  String? get _lead {
-    final parts = [?_kind, if (showDevice) entry.device];
-    return parts.isEmpty ? null : parts.join(' · ');
-  }
-
-  String _led(String line) => _lead == null ? line : '$_lead · $line';
-
-  /// The second line of a 别处开着 card: the terminal's kind, the device it runs on, then [SessionEntry.openOn] where
-  /// the status goes, with what its program says it is doing.
-  String get _openOnLine => [?_kind, entry.device, entry.openOn!, ?_program].join(' · ');
-
-  /// What a terminal's program says it is doing, while the session itself is up; it takes the traffic's place.
-  String? get _program {
+  /// What a terminal's program says it is doing, while the session itself is up; it takes the lamp's word's place.
+  TermPs? get _ps {
     final ps = entry.ps;
     if (ps == null) return null;
     return switch (entry.lamp) {
       Lamp.disconnected || Lamp.connecting || Lamp.offline => null,
       Lamp.notOpened when entry.standby != Standby.open => null,
-      _ => programWord(ps),
+      _ => ps,
     };
   }
 
-  String get _status =>
-      (entry.viewOnly ? otherUserCardText : null) ??
-      _program ??
-      switch (entry.standby) {
-        Standby.stopped => '已停止',
-        Standby.open => '没有打开',
-        null => switch (entry.lamp) {
-          Lamp.active => '活动',
-          // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
-          Lamp.disconnected when entry.takenOver && entry.reason != null => entry.reason!,
-          Lamp.disconnected => entry.reason == null ? '已断开' : '已断开：${entry.reason}',
-          final l => lampWord(l),
-        },
-      };
+  CardPart get _status {
+    if (entry.viewOnly) return const CardPart(otherUserCardText);
+    final ps = _ps;
+    if (ps != null) return programPart(ps);
+    return switch (entry.standby) {
+      Standby.stopped => const CardPart('已停止'),
+      Standby.open => const CardPart('没有打开'),
+      null => switch (entry.lamp) {
+        // Another device has it open: say where, not that it dropped (nothing takes it back by itself).
+        Lamp.disconnected when entry.takenOver && entry.reason != null => CardPart(entry.reason!),
+        Lamp.disconnected => CardPart(entry.reason == null ? '已断开' : '已断开：${entry.reason}'),
+        final l => lampPart(l),
+      },
+    };
+  }
+
+  /// The card's two lines (card-lines spec): the label, else a GUI window's title, else the session's name; then
+  /// `program · status · terminal · device · where else it is open`.
+  CardLines _lines(int windows) {
+    final label = entry.label?.title;
+    final window = _cli ? null : state.windowTitleOf(entry.key);
+    final row = _cli ? state.termRowFor(entry.id, entry.app) : null;
+    final ps = _ps;
+    return cardLines(
+      title: firstTitle([label, window], entry.title),
+      kind: _cli ? CardKind.cli : CardKind.gui,
+      program: _cli ? (entry.program ?? ps?.app) : guiAppName(entry.app, entry.appName),
+      // A card open elsewhere says where in place of 没有打开.
+      status: entry.openOn != null && ps == null ? null : _status,
+      extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
+      where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
+      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
+      message: programMessage(ps),
+    );
+  }
 
   /// The label menu, where the device's table has come (an older device: none).
   LabelEdit? _labels() {
@@ -459,9 +454,9 @@ class SessionBlock extends StatelessWidget {
     final t = RappTokens.of(context);
     final standby = entry.standby;
     final selected = standby == null && entry.key == state.currentKey;
-    final windows = standby == null ? windowsWord(state.windowsOf(entry.key)) : null;
+    final lines = _lines(standby == null ? state.windowsOf(entry.key) : 0);
     final small = Theme.of(context).textTheme.bodySmall?.copyWith(color: t.muted);
-    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _program == null && !entry.viewOnly;
+    final rate = standby == null && state.embeds && entry.lamp == Lamp.active && _ps == null && !entry.viewOnly;
     final canAct = standby == null || (state.hubUsable && !state.deviceOffline(entry.id));
     // Dropped because the device wants its password (需要密码 on the second line): the tap asks for it as well.
     final rec = standby == null && entry.lamp == Lamp.disconnected ? state.recordFor(entry.key) : null;
@@ -497,47 +492,28 @@ class SessionBlock extends StatelessWidget {
       Standby.open => '打开',
       null => null,
     };
-    final Widget second;
-    if (rate) {
-      second = Row(
-        children: [
-          if (_lead != null) Text('$_lead · ', maxLines: 1, style: small),
-          LevelBars(entry.bytesPerSecond ?? 0),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              formatRate(entry.bytesPerSecond ?? 0),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: small?.copyWith(fontFamily: t.mono, fontFamilyFallback: t.monoFallback),
-            ),
-          ),
-        ],
-      );
-    } else if (_program != null && entry.inferred) {
-      second = Row(
-        children: [
-          Flexible(
-            child: Text(entry.openOn == null ? _led(_status) : _openOnLine,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-          ),
-          const SizedBox(width: 6),
-          Text('推断', maxLines: 1, style: small),
-        ],
-      );
-    } else {
-      final line = entry.openOn == null ? _led(_status) : _openOnLine;
-      second = Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small);
-    }
+    final second = CardSecondLine(
+      lines,
+      style: small,
+      // A stream's traffic, last: the first the ellipsis takes on a narrow card.
+      tail: !rate
+          ? const []
+          : [
+              WidgetSpan(alignment: PlaceholderAlignment.middle, child: LevelBars(entry.bytesPerSecond ?? 0)),
+              TextSpan(
+                text: ' ${formatRate(entry.bytesPerSecond ?? 0)}',
+                style: small?.copyWith(fontFamily: t.mono, fontFamilyFallback: t.monoFallback),
+              ),
+            ],
+    );
     return KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
         frameKey: Key('frame-$keyPrefix-${entry.key}'),
         lamp: entry.lamp,
-        title: entry.title,
+        title: lines.title,
         note: entry.note,
         second: second,
-        windows: windows,
         selected: selected,
         dashed: standby != null,
         backdrop: standby == null ? rowBackdrop(entry.lamp, t) : null,
@@ -551,10 +527,8 @@ class SessionBlock extends StatelessWidget {
                 child: ExcludeSemantics(child: Text(verb, style: small)),
               ),
         spoken: [
-          entry.title,
-          if (entry.openOn != null) _openOnLine else ...[?_lead, _status],
-          if (_program != null && entry.inferred) '推断',
-          ?windows,
+          lines.spoken,
+          if (rate) formatRate(entry.bytesPerSecond ?? 0),
           if (verb != null && canAct) '点按$verb',
         ].join('，'),
         onTap: canAct ? onTap : null,
@@ -568,7 +542,7 @@ class SessionBlock extends StatelessWidget {
             : null,
         onMenu: tagged ? (c, at) => tagList(c, at, labels: labels) : null,
         titleWrap: grow,
-        working: _program == null
+        working: _ps == null
             ? null
             : workingLineFor(entry.ps,
                 up: true, strain: state.deviceStrain(entry.id), now: state.now()),
@@ -576,6 +550,9 @@ class SessionBlock extends StatelessWidget {
     );
   }
 }
+
+/// A launcher's kind: a text terminal and the device's 终端 entry are CLI, the rest GUI.
+CardKind _launcherKind(String bundle) => isTermApp(bundle) || bundle == termsEntry ? CardKind.cli : CardKind.gui;
 
 /// A favourite that is not open: dashed, 「点按打开」; greyed while it cannot open. With [device] (a list whose
 /// group title does not name it) the device's name goes on a second line and the card is a session card's height.
@@ -625,7 +602,7 @@ class FavoriteBlock extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: onTap != null,
-        label: '${role.isEmpty ? '' : '$role '}$label，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
+        label: '${role.isEmpty ? '' : '$role '}$label，${cardKindWord(_launcherKind(favorite.bundle))}，${device == null ? '' : '$device，'}${onTap != null ? '点按$verb' : '现在打不开'}',
         excludeSemantics: middle == null && !tagged,
         container: true,
         onTap: onTap,
@@ -648,12 +625,21 @@ class FavoriteBlock extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: onTap != null ? t.text : t.muted),
-                          ),
+                          // A launcher has no status yet: the CLI / GUI glyph stands in front of its name.
+                          Row(children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: CardKindIcon(_launcherKind(favorite.bundle)),
+                            ),
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: onTap != null ? t.text : t.muted),
+                              ),
+                            ),
+                          ]),
                           if (device != null) Text(device!, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ],
                         ),
