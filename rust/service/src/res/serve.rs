@@ -165,7 +165,7 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
                 state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
                 saved(state).await;
                 let addr = here(state).map(|(_, device)| rapp_net::res_addr::format(&device, term, &path)).ok();
-                ok(json!({"path": path, "addr": addr}))
+                ok(json!({"path": told_path(&path), "addr": addr}))
             }
             Err(e) => {
                 result = e;
@@ -183,6 +183,15 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
     }
     let _ = timeout(IDLE, s.shutdown()).await;
     taken(&mut s, TAKE_WAIT).await;
+}
+
+/// `path` (links followed) as programs take it: on Windows one on a drive comes as `\\?\C:\…`, which many do not. Any other
+/// with that start means something else without it.
+fn told_path(path: &str) -> &str {
+    match path.strip_prefix(r"\\?\") {
+        Some(p) if matches!(p.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic()) => p,
+        _ => path,
+    }
 }
 
 async fn tell(s: &mut Pipe, reply: &Value) {
@@ -241,6 +250,14 @@ mod tests {
         let ((), got) = tokio::join!(give(state, Box::new(near), &peer, ("t", f.to_str().unwrap()), 0, false), got);
         assert_eq!(got, (json!(5), *b"hello"));
         assert!(!state.activity.quiet_for(long));
+    }
+
+    #[test]
+    fn told_path_table() {
+        assert_eq!(told_path(r"\\?\C:\a\b.png"), r"C:\a\b.png");
+        for same in [r"\\?\UNC\s\x", "/a/b", r"C:\a", r"\\?\Volume{1}\a", r"\\?\C:", r"\\s\x", ""] {
+            assert_eq!(told_path(same), same);
+        }
     }
 
     /// An inbox for `a.md` of 300 000 bytes in `t`.

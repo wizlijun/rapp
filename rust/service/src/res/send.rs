@@ -9,15 +9,18 @@ use rapp_conn::res::send::{self, Source, Taker};
 use rapp_conn::Pipe;
 use rapp_net::line::err;
 use rapp_net::msg::Op;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::sync::watch;
 
-/// Another device, for as long as `asker` is there.
+/// Another device that is sent a file of `size` bytes, for as long as `asker` is there.
 struct Other<'a> {
     state: &'a State,
     device: &'a str,
     asker: Asker,
+    size: u64,
+    far: watch::Sender<(u64, u64)>,
 }
 
 impl Taker for Other<'_> {
@@ -26,8 +29,9 @@ impl Taker for Other<'_> {
     }
 
     /// No update restarts the service while bytes move.
-    fn moves(&self, _: u64) {
+    fn moves(&self, sent: u64) {
         self.state.activity.touch();
+        self.far.send_replace((sent, self.size));
     }
 
     async fn unwanted(&self) {
@@ -36,8 +40,9 @@ impl Taker for Other<'_> {
 }
 
 /// Sends `file` (absolute) into session `term` of `device`: `{"ok":true,"path","addr"}` with its path there, and one line in
-/// the trace. When `asker` goes away the transfer is broken off.
-pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker: Asker) -> Value {
+/// the trace. `ui`: a person did. `far` has how much of it is there, and its size (`send::telling`). When `asker` goes away
+/// the transfer is broken off.
+pub async fn put(state: &Arc<State>, (device, term): (&str, &str), file: &str, ui: bool, far: watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return own_lack(r),
@@ -48,12 +53,11 @@ pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker
     let (path, r) = match opened {
         Err(e) => (file.to_string(), own_lack(err(e))),
         Ok((path, src)) => {
-            let sent = send::put(&Other { state, device, asker }, device, term, src, &mut moved).await;
+            let sent = send::put(&Other { state, device, asker, size: src.size, far }, device, term, src, &mut moved).await;
             (path.to_string_lossy().into_owned(), sent.unwrap_or_else(|e| err(&e)))
         }
     };
-    let result = r["error"].as_str().unwrap_or("ok");
-    let line = json!({"ts": ts, "op": "put", "dir": "out", "peer": device, "term": term, "path": path, "bytes": moved, "how": null, "ui": false, "result": result});
+    let line = rapp_conn::res::log::sent(ts, device, (term, &path), ui, moved, &r);
     super::log::noted(state, data, own, line).await;
     r
 }
@@ -79,7 +83,9 @@ mod tests {
         let (state, long) = (&d.svc.state, std::time::Duration::from_secs(600));
         assert!(state.activity.quiet_for(long));
         let (_program, conn) = tokio::io::duplex(1);
-        attended(&mut tokio::io::BufReader::new(conn), |asker| async move { Other { state, device: "123456789", asker }.moves(1) }).await;
+        let (far, at) = watch::channel((0, 0));
+        attended(&mut tokio::io::BufReader::new(conn), |asker| async move { Other { state, device: "123456789", asker, size: 5, far }.moves(1) }).await;
         assert!(!state.activity.quiet_for(long));
+        assert_eq!(*at.borrow(), (1, 5));
     }
 }

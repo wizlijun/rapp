@@ -10,6 +10,7 @@ use std::fs::File;
 use std::future::Future;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 /// How long the other device has for its last word after the last byte: what is still on its way (1 MiB in a channel)
@@ -19,13 +20,16 @@ const LAST_WAIT: Duration = Duration::from_secs(300);
 const WHY_WAIT: Duration = Duration::from_secs(5);
 /// Every byte was sent but the connection went, or the other device kept silent, before its last word.
 const NO_ANSWER: &str = "no answer";
+/// The time between two lines about how far a put is, at least.
+const TELL_EVERY: Duration = Duration::from_millis(250);
 
 /// The other device, as the one who sends it a file reaches it.
 pub trait Taker: Sync {
     /// `op` to it, as in `Giver::ask`.
     fn ask(&self, op: &Op) -> impl Future<Output = Result<(Pipe, Value), String>> + Send;
 
-    /// Some bytes went: the first `sent` of the file are there or on their way.
+    /// The first `sent` bytes of the file are there or on their way: told before the first goes, for what the device already
+    /// has, and whenever some went.
     fn moves(&self, sent: u64);
 
     /// Once the file is no longer to be sent; never, while it is.
@@ -43,17 +47,48 @@ pub struct Source {
 }
 
 /// Sends `src` into session `term` of `device`, which `taker` is: `{"ok":true,"path","addr"}` with its path there. `moved` counts
-/// the bytes that went. Nothing the other device says is taken at its word.
+/// the bytes that went. Nothing the other device says is taken at its word, and its path is one that can be pasted into a
+/// terminal.
 pub async fn put(taker: &impl Taker, device: &str, term: &str, src: Source, moved: &mut u64) -> Result<Value, String> {
     let Source { file, size, mtime, name } = src;
     let (s, head) = taker.ask(&Op::ResPut { term: term.into(), name, size, offset: 0, mtime }).await?;
     let have = head["have"].as_u64().filter(|h| *h <= size).ok_or("bad reply")?;
+    taker.moves(have);
     let last = upload(s, file, (have, size, mtime), taker, moved).await?;
     if last["ok"] != true {
         return Err(refusal(&last));
     }
-    let path = last["path"].as_str().filter(|p| absolute(p)).ok_or("bad reply")?;
+    let path = last["path"].as_str().filter(|p| absolute(p) && !p.contains(char::is_control)).ok_or("bad reply")?;
     Ok(ok(json!({"path": path, "addr": rapp_net::res_addr::format(device, term, path)})))
+}
+
+/// `work` to its end, which is a put whose `Taker::moves` leaves `(sent, size)` in `far`. Meanwhile `tell` gets the latest of
+/// those, at most 4 times a second. It writes a line, so once begun it is not cut off; the put does not wait for it.
+pub async fn telling<T, F: Future<Output = ()>>(work: impl Future<Output = T>, mut far: watch::Receiver<(u64, u64)>, mut tell: impl FnMut(u64, u64) -> F) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            r = &mut work => return r,
+            // An error, once nothing moves any more, leaves only the work to wait for.
+            Ok(()) = far.changed() => {}
+        }
+        let (sent, size) = *far.borrow_and_update();
+        {
+            let mut line = std::pin::pin!(tell(sent, size));
+            tokio::select! {
+                r = &mut work => {
+                    line.await;
+                    return r;
+                }
+                _ = &mut line => {}
+            }
+        }
+        tokio::select! {
+            r = &mut work => return r,
+            _ = tokio::time::sleep(TELL_EVERY) => {}
+        }
+    }
 }
 
 /// Whether `path` is absolute on the system it comes from, whichever that is.
@@ -316,6 +351,53 @@ mod tests {
             std::future::pending().await
         };
         assert_eq!(run(3000, early).await.0, Err("bad reply"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn how_far_it_is_is_told_four_times_a_second() {
+        let (far, at) = watch::channel((0, 9000));
+        let (began, mut told) = (tokio::time::Instant::now(), vec![]);
+        let work = async move {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            for n in 1..=100 {
+                far.send_replace((n, 9000));
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // The last word takes its time, and nothing moves: the last bytes are told all the same.
+            drop(far);
+            tokio::time::sleep(Duration::from_secs(200)).await;
+            "done"
+        };
+        let r = telling(work, at, |sent, size| {
+            told.push((began.elapsed().as_millis(), sent, size));
+            std::future::ready(())
+        })
+        .await;
+        assert_eq!((r, began.elapsed().as_secs()), ("done", 201));
+        assert!(told.windows(2).all(|w| w[1].0 - w[0].0 >= 250 && w[1].1 > w[0].1), "{told:?}");
+        assert_eq!((told.len(), told[0], told[4].1), (5, (5, 1, 9000), 100), "{told:?}");
+    }
+
+    /// The one it is told to is slow: the put goes on, and its end does not cut the line in two.
+    #[tokio::test(start_paused = true)]
+    async fn a_line_about_how_far_it_is_is_whole() {
+        let (far, at) = watch::channel((0, 2));
+        let (ended, said) = (RefCell::new(None), RefCell::new(vec![]));
+        let work = async {
+            far.send_replace((1, 2));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            *ended.borrow_mut() = Some(tokio::time::Instant::now());
+        };
+        let began = tokio::time::Instant::now();
+        let said = &said;
+        let tell = |sent, _| async move {
+            said.borrow_mut().push(format!("begin {sent}"));
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            said.borrow_mut().push(format!("end {sent}"));
+        };
+        telling(work, at, tell).await;
+        assert_eq!((ended.take().map(|t| t - began), began.elapsed()), (Some(Duration::from_secs(1)), Duration::from_secs(3)));
+        assert_eq!(said.take(), ["begin 1", "end 1"]);
     }
 
     #[test]

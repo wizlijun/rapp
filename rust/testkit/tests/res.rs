@@ -1671,6 +1671,10 @@ async fn put_takes_nothing_at_its_word() {
         (ok(json!({"have":0})), Some(json!({"ok":true})), err("bad reply")),
         (ok(json!({"have":0})), Some(json!({"ok":true,"path":7})), err("bad reply")),
         (ok(json!({"have":0})), Some(json!({"ok":true,"path":"a/b"})), err("bad reply")),
+        // It is pasted into a terminal.
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":"/d/a\nb"})), err("bad reply")),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":"/d/\u{1b}[201~a"})), err("bad reply")),
+        (ok(json!({"have":0})), Some(json!({"ok":true,"path":"/d/\u{9b}a"})), err("bad reply")),
         (ok(json!({"have":0})), Some(err("cannot write")), err("cannot write")),
         (ok(json!({"have":0})), Some(json!({"ok":true,"path":"/d/a b","addr":"rapp://999999999/x/y","more":1})), ok(json!({"path":"/d/a b","addr":"rapp://123456789/term:pty:work/d/a%20b"}))),
         (ok(json!({"have":0})), Some(json!({"ok":true,"path":r"D:\d\a"})), ok(json!({"path":r"D:\d\a","addr":"rapp://123456789/term:pty:work/D:/d/a"}))),
@@ -1756,6 +1760,56 @@ async fn put_through_the_relay_goes_on_after_a_break() {
     assert_eq!(a.traced("put", 2).await[1]["bytes"], (32 << 20) - had);
     let l = wait_log(&a.home, "request", |v| v["op"] == "res_put").await;
     assert_eq!(l["path"], "relay", "{l}");
+}
+
+/// Reads what is left of 3 MiB behind the first in about a second, then says the file is there.
+fn slow_taker(mut s: Pipe, _: quinn::Connection) -> Served {
+    Box::pin(async move {
+        for _ in 0..32 {
+            s.read_exact(&mut vec![0; 2 << 15]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        write_json(&mut s, &ok(json!({"path":"/d/a.bin"}))).await.unwrap();
+        let _ = s.shutdown().await;
+    })
+}
+
+#[tokio::test]
+async fn put_tells_how_far_it_is() {
+    let (c, _ep) = with_fake_taker(ok(json!({"have":1 << 20})), 0, slow_taker).await;
+    let f = c.files.join("a.bin");
+    std::fs::write(&f, noise(3 << 20)).unwrap();
+    let mut program = Ipc::open(&c.svc, &c.home).await;
+    let (began, mut told) = (Instant::now(), vec![]);
+    program.send(json!({"cmd":"res_put","to":to_work(),"file":f,"progress":true})).await;
+    let last = loop {
+        let v = program.next().await;
+        if v.get("ok").is_some() {
+            break v;
+        }
+        told.push(v["sent"].as_u64().unwrap_or_else(|| panic!("{v}")));
+        assert_eq!(v, json!({"sent":v["sent"],"size":3 << 20}));
+    };
+    let done = ok(json!({"path":"/d/a.bin","addr":"rapp://123456789/term:pty:work/d/a.bin"}));
+    assert_eq!(last, done);
+    assert!(told.len() > 1 && told.len() as u128 <= 1 + began.elapsed().as_millis() / 250, "{told:?}");
+    assert!(told[0] >= 1 << 20 && told.is_sorted() && told.iter().all(|n| *n <= 3 << 20), "what was there counts: {told:?}");
+    assert_eq!(c.traced("put", 1).await[0]["bytes"], 2 << 20);
+    // Who does not ask for it gets the reply alone.
+    program.send(json!({"cmd":"res_put","to":to_work(),"file":f})).await;
+    assert_eq!(program.next().await, done);
+    program.send(json!({"cmd":"res_put","to":to_work(),"file":c.files,"progress":true})).await;
+    assert_eq!(program.next().await, err("not a file"));
+}
+
+#[tokio::test]
+async fn a_person_is_in_the_trace_of_the_sender_only() {
+    let (a, c) = pair().await;
+    let f = c.file("a.md", "x");
+    for (i, ui) in [true, false].into_iter().enumerate() {
+        assert_eq!(c.ipc(json!({"cmd":"res_put","to":to_work(),"file":f,"ui":ui})).await["ok"], true);
+        assert_eq!((&c.traced("put", i + 1).await[i]["ui"], &a.traced("put", i + 1).await[i]["ui"]), (&json!(ui), &json!(false)));
+    }
 }
 
 // ---- the program ----
@@ -1902,7 +1956,7 @@ async fn cli_put_to_a_device_that_says_odd_things() {
     .await;
     c.file("a.md", "x");
     let r = rapp(&c, None, &["put", "a.md", "--to", &to_work()]).await;
-    assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (0, "/d/[31mab\n", ""));
+    assert_eq!((r.code, r.out.as_str(), r.err.as_str()), (1, "", "a.md：mini 的回答看不懂\n"));
     let (c, _ep) = with_fake_taker(err("unknown op"), 0, |_, _| Box::pin(async {})).await;
     c.file("a.md", "x");
     let r = rapp(&c, None, &["put", "a.md", "--to", &to_work()]).await;
@@ -2356,4 +2410,267 @@ async fn the_hub_keeps_files_where_its_home_is_now() {
     let copy = next.path().join("files/from/123456789/d/a.bin");
     assert_eq!((&r["path"], std::fs::read(&copy).unwrap() == *bytes), (&json!(copy), true), "{r}");
     assert!(!next.path().join("devices").exists() && !p.root.join("files").exists());
+}
+
+// ---- put by the hub ----
+
+impl Phone {
+    /// A file the app picked, as the hub is told it, and as the trace has it.
+    fn picked(&self, name: &str, bytes: &[u8]) -> (PathBuf, PathBuf) {
+        let f = self._dirs[1].path().join(name);
+        std::fs::write(&f, bytes).unwrap();
+        (f.clone(), std::fs::canonicalize(f).unwrap())
+    }
+
+    async fn send_put(&mut self, id: &str, term: &str, file: &Path, tag: &str) -> u64 {
+        self.send(json!({"cmd":"res_put","id":id,"term":term,"file":file,"tag":tag})).await
+    }
+
+    /// The answer, and the `sent` of every `res_put_progress` of `tag` before it.
+    async fn put(&mut self, id: &str, term: &str, file: &Path, tag: &str) -> (Value, Vec<u64>) {
+        let (req, mut told) = (self.send_put(id, term, file, tag).await, vec![]);
+        loop {
+            let mut v = self.hub.next().await;
+            if v["req"] == req {
+                v.as_object_mut().unwrap().remove("req");
+                return (v, told);
+            }
+            if v["event"] == "res_put_progress" {
+                assert_eq!(v, json!({"event":"res_put_progress","tag":tag,"sent":v["sent"],"size":size(file)}), "and no req");
+                told.push(v["sent"].as_u64().unwrap());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn hub_puts_a_file() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let mut p = Phone::of(&a, &key).await;
+    let bytes = noise(1 << 20);
+    let (f, canon) = p.picked("照片 1.jpg", &bytes);
+    let (r, told) = p.put(&a.id, WORK, &f, "t1").await;
+    let landed = a.inbox(PHONE).join("照片_1.jpg");
+    let addr = res_addr::format(&a.id, WORK, landed.to_str().unwrap());
+    assert_eq!(r, json!({"event":"res_put","id":a.id,"tag":"t1","path":landed,"addr":addr}));
+    assert!(!told.is_empty() && told.is_sorted() && told.iter().all(|n| *n <= 1 << 20), "{told:?}");
+    assert!(std::fs::read(&landed).unwrap() == bytes);
+    assert_eq!(a.listed(WORK).await, [landed.to_str().unwrap()]);
+    let mut lines = p.trace();
+    assert!(lines[0]["ts"].take().as_u64().unwrap() > 1_700_000_000_000);
+    assert_eq!(lines, [json!({"ts":null,"op":"put","dir":"out","peer":a.id,"term":WORK,"path":canon,"bytes":1 << 20,"how":null,"ui":true,"result":"ok"})]);
+    let there = a.traced("put", 1).await.remove(0);
+    assert_eq!((&there["peer"], &there["ui"]), (&json!(PHONE), &json!(false)), "{there}");
+    assert_eq!(p.put(&a.id, "term:pty:none", &f, "t1").await, (failed("no session"), vec![]));
+    a.svc.stop();
+    assert_eq!(p.put(&a.id, WORK, &f, "t1").await, (failed("offline"), vec![]));
+    p.log_has_no("照片");
+    a.log_has_no("照片");
+}
+
+#[tokio::test]
+async fn hub_puts_only_a_regular_file() {
+    let key = Key::new_local();
+    let asked = Arc::new(Mutex::new(0));
+    let (at, _ep) = fake_device_with(&key, {
+        let asked = asked.clone();
+        move |_, _, _| {
+            *asked.lock().unwrap() += 1;
+            Box::pin(async {})
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let (f, _) = p.picked("a.jpg", b"x");
+    let (dir, link, own) = (f.parent().unwrap().to_path_buf(), f.with_file_name("link"), p.root.join("local/service.json"));
+    std::os::unix::fs::symlink(&own, &link).unwrap();
+    let table = [(dir.join("none"), "no file"), (dir, "not a file"), ("a.jpg".into(), "no file"), (own, "denied"), (link, "denied"), (p.root.join("local/../local/hosts.json"), "denied")];
+    for (i, (file, why)) in table.into_iter().enumerate() {
+        assert_eq!(p.put("123456789", WORK, &file, "t").await, (failed(why), vec![]), "{}", file.display());
+        let l = p.trace();
+        assert_eq!((l.len(), &l[i]["result"], &l[i]["bytes"]), (i + 1, &json!(why), &json!(0)));
+    }
+    assert_eq!(p.put("234567891", WORK, &f, "t").await.0, failed("unknown host"));
+    for k in ["id", "term", "file", "tag"] {
+        let mut cmd = json!({"cmd":"res_put","id":"123456789","term":WORK,"file":f,"tag":"t"});
+        cmd.as_object_mut().unwrap().remove(k);
+        assert_eq!(p.call(cmd).await, failed(&format!("missing {k}")));
+    }
+    assert_eq!(*asked.lock().unwrap(), 0, "the other device was not asked");
+}
+
+/// On a computer every file that leaves passes the check of the service.
+#[tokio::test]
+async fn a_hub_beside_a_service_puts_nothing() {
+    let key = Key::new_local();
+    let mut p = Phone::start_with(&key, "123456789", "127.0.0.1:9", Hub::start);
+    let (f, _) = p.picked("a.jpg", b"x");
+    assert_eq!(p.put("123456789", WORK, &f, "t").await, (failed("service owns access"), vec![]));
+    assert!(p.trace().is_empty());
+}
+
+#[tokio::test]
+async fn hub_stops_a_put_and_goes_on_from_the_part() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let mut p = Phone::of(&a, &key).await;
+    let bytes = noise(32 << 20);
+    let (f, _) = p.picked("a.bin", &bytes);
+    let dir = a.inbox(PHONE);
+    let part = dir.join(format!("a.bin.{}.{}.rapp-part", 32 << 20, mtime_ms(&f)));
+    let put = p.send_put(&a.id, WORK, &f, "t1").await;
+    until("some of it", || size(&part) > 2 << 20).await;
+    p.send(json!({"cmd":"res_stop","tag":"t1"})).await;
+    assert_eq!(p.answer(put).await, failed("broken off"));
+    assert_eq!(p.trace()[0]["result"], "broken off");
+    assert_eq!(a.traced("put", 1).await[0]["result"], "broken off");
+    let had = size(&part);
+    assert!(had > 2 << 20 && had < 32 << 20 && names(&dir).len() == 1 && a.listed(WORK).await.is_empty(), "{had}");
+    let (r, told) = p.put(&a.id, WORK, &f, "t2").await;
+    assert_eq!(r["path"], json!(dir.join("a.bin")), "{r}");
+    assert!(told[0] >= had, "{told:?} {had}");
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == bytes);
+    assert_eq!(names(&dir), ["a.bin"]);
+    assert_eq!((&a.traced("put", 2).await[1]["bytes"], &p.trace()[1]["bytes"]), (&json!((32 << 20) - had), &json!((32 << 20) - had)));
+}
+
+/// Where the fake device is, and the `have` that each `res_put` was told. It takes `HALF` of the first `still` files and then stands still; of a file
+/// after that it has `HALF`, takes the rest and says so.
+fn taking_half(key: &Key, still: usize) -> (String, quinn::Endpoint, Asked) {
+    let asked = Asked::default();
+    let (at, ep) = fake_device_with(key, {
+        let asked = asked.clone();
+        move |op, mut s, _| {
+            let have = {
+                let mut a = asked.lock().unwrap();
+                let have = if a.len() < still { 0 } else { HALF };
+                a.push(have);
+                have
+            };
+            Box::pin(async move {
+                let _ = write_json(&mut s, &ok(json!({"have":have}))).await;
+                if have == 0 {
+                    let _ = s.read_exact(&mut vec![0; HALF]).await;
+                    return std::future::pending().await;
+                }
+                let left = op["size"].as_u64().unwrap() as usize - HALF;
+                if s.read_exact(&mut vec![0; left]).await.is_ok() {
+                    let _ = write_json(&mut s, &ok(json!({"path":"/d/a.bin"}))).await;
+                    let _ = s.shutdown().await;
+                }
+            })
+        }
+    });
+    (at, ep, asked)
+}
+
+#[tokio::test]
+async fn a_put_ends_when_the_app_goes_to_the_background() {
+    let key = Key::new_local();
+    let (at, _ep, asked) = taking_half(&key, 1);
+    let mut p = Phone::start_with(&key, "123456789", &at, Hub::start_quiet_owning);
+    // More than is on its way at a time.
+    let (f, _) = p.picked("a.bin", &noise(32 << 20));
+    let put = p.send_put("123456789", WORK, &f, "t").await;
+    until("asked", || asked.lock().unwrap().len() == 1).await;
+    p.hub.send(json!({"cmd":"presence","paused":true})).await;
+    assert_eq!(p.answer(put).await, failed("broken off"));
+    assert_eq!(p.put("123456789", WORK, &f, "t").await.0, failed("offline"), "nothing goes out from there");
+    p.hub.send(json!({"cmd":"presence","paused":false})).await;
+    let (r, told) = p.put("123456789", WORK, &f, "t").await;
+    assert_eq!((&r["path"], told[0] >= HALF as u64), (&json!("/d/a.bin"), true), "{r}");
+    assert_eq!(*asked.lock().unwrap(), [0, HALF]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_right_behind_its_put_reaches_it() {
+    let key = Key::new_local();
+    let (at, _ep, _) = taking_half(&key, usize::MAX);
+    let mut p = Phone::start(&key, "123456789", &at);
+    let (f, _) = p.picked("a.bin", &noise(1000));
+    for i in 0..100 {
+        let tag = i.to_string();
+        let put = p.send_put("123456789", WORK, &f, &tag).await;
+        p.send(json!({"cmd":"res_stop","tag":tag})).await;
+        assert_eq!(p.answer(put).await, failed("broken off"), "{i}");
+    }
+}
+
+#[tokio::test]
+async fn hub_puts_through_the_relay() {
+    let rig = RelayRig::start().await;
+    let a = Rig::start_with(bins(), json!({"relay": rig.addr, "key": rig.key.to_string()})).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let mut p = Phone::start_with(&rig.key, &a.id, "", |home, bins| {
+        rapp_net::config::write_json(&home.join("service.json"), &json!({"id": PHONE, "relay": rig.addr, "key": rig.key.to_string()})).unwrap();
+        std::fs::write(home.join("hosts.json"), json!([{"id": a.id, "name": "mini", "lan": []}]).to_string()).unwrap();
+        Hub::start_owning(home, bins)
+    });
+    let r = p.call(json!({"cmd":"login_host","id":a.id,"password":PASSWORD})).await;
+    assert_eq!(r["event"], "logged_in", "{r}");
+    let bytes = noise(4 << 20);
+    let (f, _) = p.picked("a.bin", &bytes);
+    let (r, _) = p.put(&a.id, WORK, &f, "t").await;
+    assert!(std::fs::read(r["path"].as_str().unwrap_or_else(|| panic!("{r}"))).unwrap() == bytes);
+    let l = wait_log(&a.home, "request", |v| v["op"] == "res_put").await;
+    assert_eq!(l["path"], "relay", "{l}");
+}
+
+#[tokio::test]
+async fn an_old_device_takes_no_file() {
+    let key = Key::new_local();
+    let (at, _ep) = fake_device(&key, err("unknown op"));
+    let mut p = Phone::start(&key, "123456789", &at);
+    let (f, _) = p.picked("a.bin", b"x");
+    assert_eq!(p.put("123456789", WORK, &f, "t").await, (failed("unknown op"), vec![]));
+}
+
+/// The session is on the same connection as the files sent.
+#[tokio::test]
+async fn a_put_that_fails_leaves_the_session_alone() {
+    let key = Key::new_local();
+    let conns = Arc::new(Mutex::new(Vec::new()));
+    let (at, _ep) = fake_device_with(&key, {
+        let conns = conns.clone();
+        move |op, mut s, conn| {
+            conns.lock().unwrap().push(conn.stable_id());
+            Box::pin(async move {
+                if op["op"] == "open" {
+                    write_json(&mut s, &ok(json!({"token":"t"}))).await.unwrap();
+                    let (mut r, mut w) = tokio::io::split(s);
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                    return;
+                }
+                match op["term"].as_str().unwrap() {
+                    // No answer on this stream; the connection is fine.
+                    "closes" => {}
+                    "breaks" => {
+                        let _ = write_json(&mut s, &ok(json!({"have":0}))).await;
+                    }
+                    _ => {
+                        let _ = write_json(&mut s, &ok(json!({"have":0}))).await;
+                        std::future::pending::<()>().await
+                    }
+                }
+                let _ = s.shutdown().await;
+            })
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let r = p.call(json!({"cmd":"open","id":"123456789","app":"a","embed":true})).await;
+    let mut session = tokio::net::TcpStream::connect(("127.0.0.1", r["port"].as_u64().unwrap() as u16)).await.unwrap();
+    let (f, _) = p.picked("a.bin", &noise(32 << 20));
+    for (term, why) in [("closes", "offline"), ("breaks", "broken off"), ("stands", "broken off")] {
+        let put = p.send_put("123456789", term, &f, "t").await;
+        if term == "stands" {
+            until("asked", || conns.lock().unwrap().len() == 4).await;
+            p.send(json!({"cmd":"res_stop","tag":"t"})).await;
+        }
+        assert_eq!(p.answer(put).await, failed(why), "{term}");
+        session.write_all(b"ping").await.unwrap();
+        session.read_exact(&mut [0; 4]).await.expect("the session goes on");
+    }
+    assert_eq!(p.call(json!({"cmd":"open","id":"123456789","app":"b","embed":true})).await["event"], "opened");
+    let conns = conns.lock().unwrap().clone();
+    assert!(conns.len() == 5 && conns.iter().all(|c| *c == conns[0]), "{conns:?}");
 }

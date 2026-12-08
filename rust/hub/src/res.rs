@@ -1,13 +1,15 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
 //! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr","ask_over"?}` gets one,
-//! and `{"cmd":"res_stop","addr"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
-//! (`rapp_conn::res`), and so are the words of the errors.
+//! and `{"cmd":"res_stop","addr"}` breaks that off. `{"cmd":"res_put","id","term","file","tag"}` sends one into a session, with
+//! `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and `{"cmd":"res_stop","tag"}` breaks that off.
+//! Where a file goes, how it gets there and the trace are the service's (`rapp_conn::res`), and so are the words of the errors.
 
 use crate::hosts::Host;
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
 use rapp_conn::res::fetch::{fetch, made_anew, unasked, Giver, Want, BIG};
+use rapp_conn::res::send::{self, Source, Taker};
 use rapp_conn::res::{log, store, BROKEN};
 use rapp_conn::Pipe;
 use rapp_net::line::err;
@@ -19,43 +21,53 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-/// What one `res_get` is stopped by: true once it is to end.
+/// What one `res_get` or `res_put` is stopped by: true once it is to end.
 pub(crate) type Stop = Arc<watch::Sender<bool>>;
 
-/// The gets that run, by address.
-#[derive(Default)]
-pub(crate) struct Gets(Mutex<Vec<(String, Weak<watch::Sender<bool>>)>>);
+/// One transfer: a get is told from others by its `addr`, a put by its `tag`.
+struct Run {
+    /// `addr` or `tag`.
+    by: &'static str,
+    which: String,
+    stop: Weak<watch::Sender<bool>>,
+}
 
-impl Gets {
-    /// For a `res_get` line, what it is stopped by; None for any other line. Called as the line is read: the commands run
-    /// side by side, and a `res_stop` behind it must find it.
+/// The transfers that run.
+#[derive(Default)]
+pub(crate) struct Runs(Mutex<Vec<Run>>);
+
+impl Runs {
+    /// For a `res_get` or `res_put` line, what it is stopped by; None for any other line. Called as the line is read: the
+    /// commands run side by side, and a `res_stop` behind it must find it.
     pub(crate) fn read(&self, line: &str) -> Option<Stop> {
         let v: Value = serde_json::from_str(line).ok()?;
-        if v["cmd"] != "res_get" {
-            return None;
-        }
+        let by = match v["cmd"].as_str()? {
+            "res_get" => "addr",
+            "res_put" => "tag",
+            _ => return None,
+        };
         let stop = Stop::new(watch::Sender::new(false));
-        let mut gets = self.0.lock().unwrap();
-        gets.retain(|(_, s)| s.strong_count() > 0);
-        gets.push((v["addr"].as_str().unwrap_or_default().to_string(), Arc::downgrade(&stop)));
+        let mut runs = self.0.lock().unwrap();
+        runs.retain(|r| r.stop.strong_count() > 0);
+        runs.push(Run { by, which: v[by].as_str().unwrap_or_default().to_string(), stop: Arc::downgrade(&stop) });
         Some(stop)
     }
 
-    fn stop(&self, addr: &str) {
-        for s in self.0.lock().unwrap().iter().filter(|(a, _)| a == addr).filter_map(|(_, s)| s.upgrade()) {
+    fn stop(&self, by: &str, which: &str) {
+        for s in self.0.lock().unwrap().iter().filter(|r| r.by == by && r.which == which).filter_map(|r| r.stop.upgrade()) {
             s.send_replace(true);
         }
     }
 }
 
-/// Another device, until the get is stopped or the app is in the background.
+/// Another device, until the transfer is stopped or the app is in the background.
 struct Other<'a> {
     hub: &'a Hub,
     host: Host,
     stop: Stop,
 }
 
-impl Giver for Other<'_> {
+impl Other<'_> {
     /// In the background it cannot be asked (`Hub::request`), so then it is offline.
     async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
         let mut stop = self.stop.subscribe();
@@ -65,15 +77,46 @@ impl Giver for Other<'_> {
         }
     }
 
-    /// Nothing here waits for a transfer to end.
-    fn moves(&self) {}
-
     async fn unwanted(&self) {
         let (mut stop, mut hushed) = (self.stop.subscribe(), self.hub.hushed.subscribe());
         tokio::select! {
             _ = stop.wait_for(|on| *on) => {}
             _ = hushed.wait_for(|on| *on) => {}
         }
+    }
+}
+
+impl Giver for Other<'_> {
+    async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+        self.ask(op).await
+    }
+
+    /// Nothing here waits for a transfer to end.
+    fn moves(&self) {}
+
+    async fn unwanted(&self) {
+        self.unwanted().await
+    }
+}
+
+/// Another device that is sent a file of `size` bytes; `far` has how much of it is there, and that.
+struct To<'a> {
+    other: Other<'a>,
+    size: u64,
+    far: watch::Sender<(u64, u64)>,
+}
+
+impl Taker for To<'_> {
+    async fn ask(&self, op: &Op) -> Result<(Pipe, Value), String> {
+        self.other.ask(op).await
+    }
+
+    fn moves(&self, sent: u64) {
+        self.far.send_replace((sent, self.size));
+    }
+
+    async fn unwanted(&self) {
+        self.other.unwanted().await
     }
 }
 
@@ -126,7 +169,7 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let host = hub.host(id)?;
     let home = hub.at_home().0;
     let data = data_root(&home).context("no data here")?;
-    let (ts, mut moved) = (SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), 0);
+    let (ts, mut moved) = (now_ms(), 0);
     let r = match store::local_path(&data, id, &path) {
         Ok(dest) => fetch(&data, &dest, &Other { hub, host, stop }, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await,
         Err("bad address") => bail!("bad address"),
@@ -148,13 +191,73 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     Ok(ev)
 }
 
+/// Sends a file the app has picked or made, for a person (`ui`), with one line in the trace:
+/// `{"event":"res_put","id","tag","path","addr"}` with its path there. Only where there is no service: on a computer every file
+/// that leaves passes that one's check.
+pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
+    hub.check_owns_access()?;
+    let s = |k: &str| v[k].as_str().with_context(|| format!("missing {k}"));
+    let (id, term, file, tag) = (s("id")?, s("term")?, s("file")?, s("tag")?);
+    let host = hub.host(id)?;
+    let home = hub.at_home().0;
+    let data = data_root(&home).context("no data here")?;
+    let (ts, mut moved) = (now_ms(), 0);
+    let (asked, private) = (PathBuf::from(file), home.clone());
+    let opened = tokio::task::spawn_blocking(move || source(&asked, &private)).await.unwrap_or(Err("failed"));
+    let (path, r) = match opened {
+        Err(e) => (file.to_string(), err(e)),
+        Ok((path, src)) => {
+            let (far, at) = watch::channel((0, src.size));
+            let to = To { other: Other { hub, host, stop }, size: src.size, far };
+            // Not the answer to the request, so without its `req`.
+            let tell = |sent, size| async move { hub.emit(json!({"event":"res_put_progress","tag":tag,"sent":sent,"size":size}), &None).await };
+            let sent = send::telling(send::put(&to, id, term, src, &mut moved), at, tell).await;
+            (path.to_string_lossy().into_owned(), sent.unwrap_or_else(|e| err(&e)))
+        }
+    };
+    note(hub, home, data, log::sent(ts, id, (term, &path), true, moved, &r)).await;
+    if let Some(e) = r["error"].as_str() {
+        bail!("{e}");
+    }
+    Ok(json!({"event":"res_put","id":id,"tag":tag,"path":r["path"],"addr":r["addr"]}))
+}
+
+/// The regular file at `path`, links followed, and open, or why not in the words of the service. The app has it from its own
+/// container, so of the places the service denies only this device's private directory (`home`) is one here.
+fn source(path: &Path, home: &Path) -> Result<(PathBuf, Source), &'static str> {
+    if !path.is_absolute() {
+        return Err("no file");
+    }
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let path = std::fs::canonicalize(path).map_err(|_| "no file")?;
+    if std::fs::canonicalize(home).map_or(true, |h| path.starts_with(h)) {
+        return Err("denied");
+    }
+    // Before it is opened: a pipe would be waited for.
+    if !std::fs::metadata(&path).map_err(|_| "no file")?.is_file() {
+        return Err("not a file");
+    }
+    let opened = std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m)));
+    let (file, m) = opened.map_err(|_| "cannot read")?;
+    Ok((path, Source { file, size: m.len(), mtime: store::mtime_ms(&m), name }))
+}
+
+/// Milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Ends the puts of `tag`, or the gets of `addr`.
 pub(crate) fn stop(hub: &Hub, v: &Value) -> Result<Value> {
-    hub.gets.stop(v["addr"].as_str().context("missing addr")?);
+    match v["tag"].as_str() {
+        Some(tag) => hub.runs.stop("tag", tag),
+        None => hub.runs.stop("addr", v["addr"].as_str().context("missing addr")?),
+    }
     Ok(json!({"event":"res_stop"}))
 }
 
 /// Writes `line` to this device's trace; without an id yet it has none. A failure is one warning without the path and
-/// never fails the get.
+/// never fails the transfer.
 async fn note(hub: &Hub, home: PathBuf, data: PathBuf, line: Value) {
     let work = move || match rapp_conn::settings::own_id(&home) {
         me if me.is_empty() => Ok(()),
@@ -197,15 +300,29 @@ mod tests {
 
     #[test]
     fn a_stop_is_for_the_gets_of_its_address() {
-        let gets = Gets::default();
+        let gets = Runs::default();
         let read = |addr: &str| gets.read(&json!({"cmd":"res_get","addr":addr}).to_string()).unwrap();
         let (a, b, again) = (read("a"), read("b"), read("a"));
         assert!(gets.read(r#"{"cmd":"res_stop","addr":"a"}"#).is_none() && gets.read("{").is_none());
-        gets.stop("a");
+        gets.stop("addr", "a");
         assert_eq!([&a, &b, &again].map(|s| *s.borrow()), [true, false, true]);
         // One that ended is forgotten, and the next is another.
         drop((a, again));
         assert!(!*read("a").borrow());
         assert_eq!(gets.0.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_stop_by_tag_is_for_the_puts() {
+        let runs = Runs::default();
+        let read = |v: Value| runs.read(&v.to_string()).unwrap();
+        let (get, put, other) = (read(json!({"cmd":"res_get","addr":"a"})), read(json!({"cmd":"res_put","tag":"a"})), read(json!({"cmd":"res_put","tag":"b"})));
+        let on = || [&get, &put, &other].map(|s| *s.borrow());
+        runs.stop("tag", "a");
+        assert_eq!(on(), [false, true, false]);
+        runs.stop("addr", "b");
+        assert_eq!(on(), [false, true, false]);
+        runs.stop("addr", "a");
+        assert_eq!(on(), [true, true, false]);
     }
 }

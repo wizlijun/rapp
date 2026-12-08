@@ -723,7 +723,7 @@ async fn send_on(mux: &Mux, fp: &OnceLock<Fp>, op: &Op) -> Result<Sent> {
 /// The priority of a relayed stream that carries `op` alone: a forward (to an older version, or
 /// on the way without a channel) or a file sent yields to the sessions on the same relay connection,
 /// as one on a channel does; any other request keeps quinn's default.
-fn priority_of(op: &Op) -> i32 {
+pub fn priority_of(op: &Op) -> i32 {
     match op {
         Op::Forward { .. } | Op::ResPut { .. } => FORWARD_PRIORITY,
         _ => 0,
