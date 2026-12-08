@@ -15,8 +15,15 @@ final class SpeechXasrTests: XCTestCase {
 
   func testEachFailedTryAsksForAnotherSource() {
     let p = XasrPack(info: info)!
-    XCTAssertEqual(p.url(attempt: 0), p.url)
-    XCTAssertEqual(p.url(attempt: 2).absoluteString, "https://download.example/pack.tar.bz2?n=2")
+    XCTAssertEqual(p.url(attempt: 0, cn: false), p.url)
+    XCTAssertEqual(p.url(attempt: 2, cn: false).absoluteString, "https://download.example/pack.tar.bz2?n=2")
+    XCTAssertEqual(p.url(attempt: 0, cn: true).absoluteString, "https://download.example/pack.tar.bz2?cn=1")
+    XCTAssertEqual(p.url(attempt: 2, cn: true).absoluteString, "https://download.example/pack.tar.bz2?cn=1&n=2")
+  }
+
+  func testChinaTimeIsTheMainlandsOnly() {
+    for zone in ["Asia/Shanghai", "Asia/Urumqi", "PRC"] { XCTAssertTrue(onChinaTime(zone), zone) }
+    for zone in ["Asia/Hong_Kong", "Asia/Taipei", "Asia/Singapore", "GMT", ""] { XCTAssertFalse(onChinaTime(zone), zone) }
   }
 
   func testPackRejectsBadInfo() {
@@ -32,6 +39,8 @@ final class SpeechXasrTests: XCTestCase {
     let p = XasrPaths(localDir: "/data/local")
     XCTAssertEqual(p.model.path, "/data/local/x-asr")
     XCTAssertEqual(p.part.path, "/data/local/x-asr.part")
+    XCTAssertEqual(p.whole.path, "/data/local/x-asr.whole")
+    XCTAssertEqual(p.pending.path, "/data/local/x-asr.pending")
     // rust/speech-xasr pack.rs: `dir.with_extension("tmp")`.
     XCTAssertEqual(p.tmp.path, "/data/local/x-asr.tmp")
     XCTAssertEqual(p.old.map(\.lastPathComponent), ["wx-asr", "wx-asr.part", "wx-asr.tmp"])
@@ -119,7 +128,15 @@ final class SpeechXasrTests: XCTestCase {
     XCTAssertEqual(status(short: true).channel["model"] as? String, "disk_short")
   }
 
+  func testWholeGoesByTheSize() throws {
+    let p = XasrPack(info: "https://x/a\n3\n\(Self.abc)")!
+    XCTAssertTrue(p.isWhole(try temp([1, 2, 3])))
+    XCTAssertFalse(p.isWhole(try temp([1, 2])))
+    XCTAssertFalse(p.isWhole(URL(fileURLWithPath: "/nonexistent")))
+  }
+
   func testFailureCodes() {
+    XCTAssertEqual(xasrFailureCode(URLError(.cancelled)), "stopped")
     XCTAssertEqual(xasrFailureCode(URLError(.timedOut)), "network")
     XCTAssertEqual(xasrFailureCode(XasrPackError.sha256Mismatch), "other")
   }

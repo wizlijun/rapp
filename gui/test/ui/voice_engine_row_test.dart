@@ -98,6 +98,13 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
   });
 
+  testWidgets('X-ASR: the app was closed midway: 重试 goes on', (tester) async {
+    status = {'engine': 'apple', 'kind': 'xasr', 'model': 'failed', 'error': 'stopped', 'size': 133895136};
+    await mount(tester);
+    expect(note(tester), 'X-ASR 模型没下完，点重试接着下');
+    expect(find.text('重试'), findsOneWidget);
+  });
+
   testWidgets('X-ASR: 下载 first says whose model it is; 取消 downloads nothing', (tester) async {
     status = {'engine': 'apple', 'kind': 'xasr', 'model': 'missing', 'size': 133895136};
     await mount(tester);

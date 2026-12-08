@@ -26,11 +26,20 @@ public struct XasrPack: Equatable {
     (self.url, self.size, self.sha256) = (url, size, sha256)
   }
 
-  /// Where the `attempt`th try downloads from: after a failure our site starts from another source (`?n=`).
-  public func url(attempt: Int) -> URL {
-    guard attempt > 0, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-    c.queryItems = [URLQueryItem(name: "n", value: String(attempt % 1000))]
+  /// Where the `attempt`th try downloads from: after a failure our site starts from another source (`?n=`). `cn`: this
+  /// device is on mainland China's time (`onChinaTime`), so the copies there come first even behind a proxy (`?cn=1`).
+  public func url(attempt: Int, cn: Bool) -> URL {
+    var items: [URLQueryItem] = []
+    if cn { items.append(URLQueryItem(name: "cn", value: "1")) }
+    if attempt > 0 { items.append(URLQueryItem(name: "n", value: String(attempt % 1000))) }
+    guard !items.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+    c.queryItems = items
     return c.url ?? url
+  }
+
+  /// Whether `file` is all there, by its size; `verify` still decides.
+  public func isWhole(_ file: URL) -> Bool {
+    (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value == size
   }
 
   /// Free space a download needs first: the `.part` file, the unpacked graphs and the ones made from them are all on
@@ -72,10 +81,14 @@ public func sha256Hex(ofFile url: URL) throws -> String {
 public struct XasrPaths: Equatable {
   /// The unpacked model.
   public let model: URL
-  /// The download in progress; deleted once unpacked or failed.
+  /// The finished download until its unpacking starts. Found whole at a launch, it is unpacked then.
   public let part: URL
+  /// The same file while it is checked and unpacked. Found at a launch, the app died over it: deleted, not tried again.
+  public let whole: URL
   /// rust/speech-xasr `pack::unpack`'s work directory (`dir.with_extension("tmp")`).
   public let tmp: URL
+  /// There while the system downloads for us (iOS), until a run of the app has seen how that ended.
+  public let pending: URL
   /// WeChat's model, which versions up to 0.15.147 downloaded and nothing reads any more.
   public let old: [URL]
 
@@ -83,7 +96,9 @@ public struct XasrPaths: Equatable {
     let local = URL(fileURLWithPath: localDir, isDirectory: true)
     model = local.appendingPathComponent("x-asr", isDirectory: true)
     part = local.appendingPathComponent("x-asr.part")
+    whole = local.appendingPathComponent("x-asr.whole")
     tmp = local.appendingPathComponent("x-asr.tmp", isDirectory: true)
+    pending = local.appendingPathComponent("x-asr.pending")
     old = ["wx-asr", "wx-asr.part", "wx-asr.tmp"].map { local.appendingPathComponent($0) }
   }
 }
@@ -104,7 +119,7 @@ public struct XasrStatus: Equatable {
   public enum Model: Equatable {
     case ready, missing, loading, unpacking, diskShort
     case downloading(received: Int64, total: Int64)
-    /// A short reason code Dart words: `wifi`, `network`, `check`, `unpack`, `load`, `disk`, `other`.
+    /// A short reason code Dart words: `wifi`, `network`, `stopped`, `check`, `unpack`, `load`, `disk`, `other`.
     case failed(String)
   }
 
@@ -156,9 +171,16 @@ public struct XasrStatus: Equatable {
   }
 }
 
-/// A download failure's reason code for `XasrStatus.Model.failed`: an iOS download refused off Wi-Fi is `wifi`.
+/// Whether `zone` is one of mainland China's (and not, say, Hong Kong's or Taipei's at the same hour).
+public func onChinaTime(_ zone: String = TimeZone.current.identifier) -> Bool {
+  ["Asia/Shanghai", "Asia/Urumqi", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Kashgar", "PRC"].contains(zone)
+}
+
+/// A download failure's reason code for `XasrStatus.Model.failed`: an iOS download refused off Wi-Fi is `wifi`, one
+/// that ended because the user closed the app is `stopped`.
 public func xasrFailureCode(_ error: Error) -> String {
   guard let u = error as? URLError else { return "other" }
+  if u.code == .cancelled { return "stopped" }
   if #available(macOS 10.15, iOS 13, *), u.networkUnavailableReason != nil { return "wifi" }
   return "network"
 }
