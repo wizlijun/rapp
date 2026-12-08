@@ -4,6 +4,7 @@
 //   probe set-password     asks for the second account's password and hands it to that agent (memory only)
 import CoreGraphics
 import Foundation
+import IOKit
 import ImageIO
 import OpenDirectory
 import ScreenCaptureKit
@@ -41,7 +42,7 @@ let config: Config = {
 
 let clock: DateFormatter = {
     let f = DateFormatter()
-    f.dateFormat = "HH:mm:ss.SSS"
+    f.dateFormat = "MM-dd HH:mm:ss.SSS"
     return f
 }()
 
@@ -75,8 +76,20 @@ func onConsole() -> Bool {
     (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionOnConsoleKey"] as? Bool ?? false
 }
 
+/// The kernel's own list of sessions, which consoleUser() is a later copy of. At the login window the one session on
+/// the screen is root's, with its login not done. Anything else, or no answer, counts as not at the login window.
+func kernelAtLoginWindow() -> Bool {
+    let root = IORegistryGetRootEntry(kIOMainPortDefault)
+    defer { IOObjectRelease(root) }
+    let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?
+        .takeRetainedValue() as? [[String: Any]] ?? []
+    let shown = users.filter { $0["kCGSSessionOnConsoleKey"] as? Bool == true }
+    return shown.count == 1 && shown[0]["kCGSSessionUserIDKey"] as? Int == 0
+        && shown[0]["kCGSessionLoginDoneKey"] as? Bool != true
+}
+
 /// The only time anything is posted: the global entry reaches whoever is on the screen.
-func atLoginWindow() -> Bool { !onConsole() && consoleUser() == "loginwindow" }
+func atLoginWindow() -> Bool { !onConsole() && consoleUser() == "loginwindow" && kernelAtLoginWindow() }
 
 func handOver() -> Int {
     typealias Fn = @convention(c) (UnsafeMutablePointer<Int32>?) -> Int32
@@ -182,21 +195,38 @@ final class Driver {
     private let mainName = NSUserName()
     private var password: String?
 
+    /// Checking the screen before each event is not enough: on 2026-12-08 a key sent 637 ms after Return reached the
+    /// account that was logging in. So nothing is sent for this long after anything that may log in; it is dropped,
+    /// not kept for later. The screen was seen leaving 0.66-1.05 s after Return that day.
+    private let holdSeconds = 3.0
+    private var holdUntil = 0.0
+    private var typed = false // since the last hold: a click may then be on the arrow beside the password
+
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var held: Bool { now < holdUntil }
+    private func hold() {
+        holdUntil = now + holdSeconds
+        typed = false
+    }
+
     init(dir: String) { log = Log(dir + "/main.jsonl") }
 
-    private func post(_ e: CGEvent?) -> Bool {
-        guard let e, atLoginWindow() else { return false }
+    /// `release`: the key-up of the Return that started the hold.
+    private func post(_ e: CGEvent?, release: Bool = false) -> Bool {
+        guard let e, release || !held, atLoginWindow() else { return false }
         e.flags = []
         e.post(tap: .cghidEventTap)
         return true
     }
 
     private func key(_ code: CGKeyCode) -> Bool {
-        let down = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+        guard post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)) else { return false }
+        let submits = code == 36 || code == 76 // Return, Enter
+        if submits { hold() } else { typed = true }
         usleep(15_000)
-        _ = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false))
+        _ = post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false), release: submits)
         usleep(25_000)
-        return down
+        return true
     }
 
     private func text(_ s: String) -> Bool {
@@ -206,6 +236,7 @@ final class Driver {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
                 e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                 if !post(e) { return false }
+                typed = true
                 usleep(20_000)
             }
         }
@@ -216,19 +247,37 @@ final class Driver {
         post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
     }
 
-    /// Password, Return, then the marker for as long as the screen still says login window (6 s at most).
-    private func login() -> [String: Any] {
+    private func click(_ p: CGPoint) -> Bool {
+        guard mouse(.mouseMoved, p) else { return false }
+        usleep(150_000)
+        guard mouse(.leftMouseDown, p) else { return false }
+        usleep(60_000)
+        let up = mouse(.leftMouseUp, p)
+        if typed { hold() }
+        return up
+    }
+
+    /// Password, then Return or a click on the arrow at `arrow`. After that the marker is tried every 10 ms, the way
+    /// someone might type on, until both ways of asking say the screen has left (3 s past the hold at most).
+    /// `sent`: markers that got past the hold. `left_ms`: when each way of asking first said so.
+    private func login(arrow: CGPoint?) -> [String: Any] {
         guard let password else { return ["ok": false, "error": "no password"] }
-        guard text(password), key(36) else { return ["ok": false, "error": "the screen left the login window"] }
-        log.write("return")
-        var markers = 0
-        let end = Date().addingTimeInterval(6)
-        while Date() < end, post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: true)) {
-            _ = post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: false))
-            markers += 1
+        guard text(password), arrow.map(click) ?? key(36) else { return ["ok": false, "error": held ? "held" : "the screen left the login window"] }
+        let t0 = now
+        log.write("submit", ["by": arrow == nil ? "return" : "click"])
+        var tried = 0, sent = 0
+        var left: [String: Int] = [:]
+        while now - t0 < holdSeconds + 3, left.count < 2 {
+            if left["kernel"] == nil, !kernelAtLoginWindow() { left["kernel"] = Int((now - t0) * 1000) }
+            if left["store"] == nil, consoleUser() != "loginwindow" { left["store"] = Int((now - t0) * 1000) }
+            tried += 1
+            if post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: true)) {
+                _ = post(CGEvent(keyboardEventSource: nil, virtualKey: markerKey, keyDown: false))
+                sent += 1
+            }
             usleep(10_000)
         }
-        return ["ok": true, "markers": markers, "console": consoleUser()]
+        return ["ok": true, "tried": tried, "sent": sent, "left_ms": left, "console": consoleUser()]
     }
 
     private func verified(_ pw: String) -> Bool {
@@ -243,11 +292,11 @@ final class Driver {
             guard let x = m["x"] as? Double, let y = m["y"] as? Double else { return nil }
             return CGPoint(x: x, y: y)
         }
-        func sent(_ ok: Bool) -> [String: Any] { ok ? ["ok": true] : ["ok": false, "error": "not at the login window"] }
+        func sent(_ ok: Bool) -> [String: Any] { ok ? ["ok": true] : ["ok": false, "error": held ? "held" : "not at the login window"] }
         switch m["cmd"] as? String {
         case "status":
             let b = CGDisplayBounds(CGMainDisplayID())
-            return ["ok": true, "console": consoleUser(), "on_console": onConsole(), "password": password != nil,
+            return ["ok": true, "console": consoleUser(), "on_console": onConsole(), "at_login_window": atLoginWindow(), "held": held, "password": password != nil,
                     "post": CGPreflightPostEventAccess(), "screen": CGPreflightScreenCaptureAccess(),
                     "size": [Double(b.width), Double(b.height)], "left": Int(config.until - Date().timeIntervalSince1970)]
         case "set_password":
@@ -264,11 +313,7 @@ final class Driver {
             return sent(mouse(.mouseMoved, p))
         case "click":
             guard let p = point() else { return ["ok": false, "error": "x, y"] }
-            guard mouse(.mouseMoved, p) else { return sent(false) }
-            usleep(150_000)
-            guard mouse(.leftMouseDown, p) else { return sent(false) }
-            usleep(60_000)
-            return sent(mouse(.leftMouseUp, p))
+            return sent(click(p))
         case "key":
             guard let code = m["code"] as? Int, (0..<128).contains(code) else { return ["ok": false, "error": "code"] }
             for _ in 0..<min(m["times"] as? Int ?? 1, 64) where !key(CGKeyCode(code)) { return sent(false) }
@@ -276,7 +321,7 @@ final class Driver {
         case "test_text":
             return sent(text("bbbb"))
         case "login":
-            return login()
+            return login(arrow: point())
         default:
             return ["ok": false, "error": "unknown cmd"]
         }
