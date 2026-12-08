@@ -115,13 +115,15 @@ pub(super) fn private_dir(dir: &Path) -> Result<()> {
     })
 }
 
-/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only.
+/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only. A part that
+/// should have some and is gone is an error: a person can clear `files/from` while the other device is asked, and a new
+/// one would have zeros for what was there.
 pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
     private_dir(&data.join("files").join("from"))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut f = OpenOptions::new().create(true).truncate(false).write(true).open(part_of(dest))?;
+    let mut f = OpenOptions::new().create(have == 0).truncate(false).write(true).open(part_of(dest))?;
     f.set_len(have)?;
     f.seek(SeekFrom::Start(have))?;
     Ok(f)
@@ -321,13 +323,26 @@ mod tests {
         let ready: Vec<_> = (10..30)
             .map(|n| {
                 let at = sent_path(t.path(), "123456789", "20261207", "b", n, 0);
-                (open_part(t.path(), &at, n).unwrap(), at)
+                let f = open_part(t.path(), &at, 0).unwrap();
+                f.set_len(n).unwrap();
+                (f, at)
             })
             .collect();
         let threads: Vec<_> = ready.into_iter().map(|(f, at)| std::thread::spawn(move || settle_new(f, &at, "b", 0, Ok(())).unwrap())).collect();
         let mut sizes: Vec<u64> = threads.into_iter().map(|t| std::fs::metadata(t.join().unwrap()).unwrap().len()).collect();
         sizes.sort();
         assert_eq!(sizes, (10..30).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_part_that_is_gone_is_not_gone_on_with() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        open_part(t.path(), &dest, 0).unwrap().set_len(10).unwrap();
+        assert!(open_part(t.path(), &dest, 10).is_ok());
+        std::fs::remove_file(part_of(&dest)).unwrap();
+        assert!(open_part(t.path(), &dest, 10).is_err());
+        assert_eq!(look(&dest), (None, None));
     }
 
     #[cfg(unix)]
