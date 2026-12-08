@@ -3307,7 +3307,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
 - [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
-- [ ] 解压少占内存（本机分支 `feat/xasr-unpack-memory`，**没合并**）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变；`rapp-speech-xasr` 的测试和 clippy、安卓调试包都过了。2026-12-09 用户要求先降这台 Mac 的负载，停在完整门禁之前；等用户发话再跑、再合
+- [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
+- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
