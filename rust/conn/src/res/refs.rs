@@ -2,10 +2,14 @@
 //! alone (`named`, on one that got a copy). Known are `](path)`, `src="path"` and `href="path"`.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 /// Most files `refs` and `named` give.
 const MAX_REFS: usize = 200;
+/// Most paths `refs` looks for on the disk: a document can name any number that are not there.
+const MAX_TRIED: usize = 1000;
 /// A file longer than this is not looked through.
 const MAX_SCAN: u64 = 16 << 20;
 /// Longest reference looked at, in characters.
@@ -19,25 +23,43 @@ pub(super) fn known(file: &Path) -> bool {
 /// What is written in `file`, unless that is too long. Blocks.
 pub(super) fn text(file: &Path) -> Option<String> {
     // Only a regular file is opened: a pipe would never end.
-    std::fs::metadata(file).ok().filter(|m| m.is_file() && m.len() <= MAX_SCAN)?;
-    std::fs::read(file).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    std::fs::metadata(file).ok().filter(|m| m.is_file())?;
+    text_in(&File::open(file).ok()?)
+}
+
+/// `text` of an open file, from where it is read next.
+fn text_in(file: &File) -> Option<String> {
+    let size = file.metadata().ok()?.len();
+    let mut bytes = Vec::new();
+    // It may grow meanwhile.
+    (size <= MAX_SCAN).then(|| file.take(MAX_SCAN).read_to_end(&mut bytes).ok())??;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The regular files a `.md` or `.html` refers to that are, links followed, in its directory or below: canonical,
 /// in the order they are named, at most `MAX_REFS`.
 pub fn refs(file: &Path) -> Vec<PathBuf> {
-    refs_by(file, |p| std::fs::canonicalize(p))
+    let Some(canon) = std::fs::canonicalize(file).ok().filter(|_| known(file)) else { return Vec::new() };
+    text(&canon).map_or_else(Vec::new, |text| refs_by(&canon, &text, |p| std::fs::canonicalize(p)))
 }
 
-/// `resolve` follows the links of a reference: the first that touches the disk for it.
-fn refs_by(file: &Path, mut resolve: impl FnMut(&Path) -> std::io::Result<PathBuf>) -> Vec<PathBuf> {
+/// `refs` of a file that is open, and at its start, where it is left; `file` is its path, links followed. What has since
+/// taken its place there is not read.
+pub fn refs_of(file: &Path, open: &File) -> Vec<PathBuf> {
+    let text = known(file).then(|| text_in(open)).flatten();
+    // Whoever sends it from another place goes there first, so a failure spoils nothing.
+    let _ = (&*open).rewind();
+    text.map_or_else(Vec::new, |text| refs_by(file, &text, |p| std::fs::canonicalize(p)))
+}
+
+/// The `refs` of `file` (links followed) with `text`. `resolve` follows the links of a reference: the first that touches the
+/// disk for it.
+fn refs_by(file: &Path, text: &str, mut resolve: impl FnMut(&Path) -> std::io::Result<PathBuf>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
-    let Some(file) = std::fs::canonicalize(file).ok().filter(|_| known(file)) else { return out };
-    let (Some(dir), Some(text)) = (file.parent(), text(&file)) else { return out };
+    let Some(dir) = file.parent() else { return out };
     let top: Vec<String> = dir.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    for path in written(&text) {
-        // By the text first: merely asking for a path outside can make the system look for a server that the document names.
-        let Some(below) = below(&top, &path, cfg!(windows)) else { continue };
+    // By the text first: merely asking for a path outside can make the system look for a server that the document names.
+    for below in written(text).filter_map(|path| below(&top, &path, cfg!(windows))).take(MAX_TRIED) {
         let Ok(path) = resolve(&dir.join(below.iter().collect::<PathBuf>())) else { continue };
         if path.starts_with(dir) && path != file && path.is_file() && !out.contains(&path) {
             out.push(path);
@@ -221,10 +243,9 @@ mod tests {
         let up = "../".repeat(d.components().count() + 2);
         // Out, out on the way and back in, and out by what is encoded.
         let text = format!("![]({up}net/h/a.png) ![](img/../../up.png) ![](../d/../up.png) ![](%2E%2E/up.png) ![](..) ![](../d/img/1.png) ![](none/../../d/img/./1.png) ![](in.png)");
-        fs::write(d.join("a.md"), text).unwrap();
         fs::write(d.join("in.png"), "x").unwrap();
         let mut touched = Vec::new();
-        let got = refs_by(&d.join("a.md"), |p| {
+        let got = refs_by(&d.join("a.md"), &text, |p| {
             touched.push(p.to_path_buf());
             fs::canonicalize(p)
         });
@@ -232,6 +253,37 @@ mod tests {
         let text = |paths: &[PathBuf]| paths.iter().map(|p| p.to_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(text(&touched), text(&["img/1.png", "img/1.png", "in.png"].map(|n| d.join(n))));
         assert_eq!(got, [d.join("img/1.png"), d.join("in.png")]);
+    }
+
+    #[test]
+    fn at_most_1000_paths_are_tried() {
+        let (_t, d) = dirs();
+        let missing = |n: usize| (0..n).map(|i| format!("![](../{i}.png) ![]({i}.png)")).collect::<String>();
+        let tried = |text: String| {
+            let mut n = 0;
+            let got = refs_by(&d.join("a.md"), &text, |p| {
+                n += 1;
+                fs::canonicalize(p)
+            });
+            (n, got.len())
+        };
+        assert_eq!(tried(missing(999) + "![](img/1.png)"), (1000, 1));
+        assert_eq!(tried(missing(5000) + "![](img/1.png)"), (1000, 0));
+    }
+
+    #[test]
+    fn refs_of_an_open_file_are_those_in_it() {
+        let (_t, d) = dirs();
+        let (a, text) = (d.join("a.md"), "![](img/1.png)");
+        fs::write(&a, text).unwrap();
+        let open = File::open(&a).unwrap();
+        fs::rename(&a, d.join("old.md")).unwrap();
+        fs::write(&a, "![](old.md)").unwrap();
+        for _ in 0..2 {
+            assert_eq!(refs_of(&a, &open), [d.join("img/1.png")]);
+        }
+        assert_eq!(std::io::read_to_string(&open).unwrap(), text, "it is at its start again");
+        assert!(refs_of(&d.join("a.png"), &open).is_empty());
     }
 
     #[test]

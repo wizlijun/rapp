@@ -714,6 +714,17 @@ async fn in_a_process_with_its_own_home() {
     let (_win, _, items) = a.shows(&rows, 2).await;
     let got: Vec<_> = items.iter().map(|i| (i["path"].as_str().unwrap(), &i["seen"])).collect();
     assert_eq!(got, [(home.join("ok.md").to_str().unwrap(), &json!(["~/ok.md"])), (f.as_str(), &json!(["docs/a.md"]))]);
+
+    // Nor does a document bring it there.
+    std::fs::write(home.join("ok.md"), "![](.ssh/id.md) ![](ok.png)").unwrap();
+    std::fs::write(home.join("ok.png"), "x").unwrap();
+    let t = items[0]["by"].as_str().unwrap();
+    assert_eq!(a.tap(&items[0]["addr"]).await["ok"], true);
+    let mut listed = a.listed(t).await;
+    listed.sort();
+    let mut want = [home.join("ok.md"), home.join("ok.png"), f.into()].map(|p| p.to_str().unwrap().to_string());
+    want.sort();
+    assert_eq!(listed, want);
 }
 
 #[tokio::test]
@@ -2150,6 +2161,31 @@ async fn what_a_document_refers_to_comes_only_for_a_person_who_wants_it() {
     assert_eq!(here(), ["a.md", "p.png"]);
     // On the device itself it is there.
     assert_eq!(a.view(addr).await, json!({"ok":true,"path":doc,"bytes":10,"fresh":false}));
+}
+
+/// A program goes on writing at a document that a person has opened, or that it has handed over before.
+#[tokio::test]
+async fn what_a_document_refers_to_later_comes_too() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let doc = a.doc_with("![](1.png)", &["docs/1.png"]);
+    let (_win, t, items) = a.shows(&["docs/a.md"], 1).await;
+    std::fs::create_dir(a.files.join("said")).unwrap();
+    let (said, addr) = a.hand(&t, "said/b.md", b"nothing yet").await;
+    for (doc, addr, first) in [(doc, items[0]["addr"].clone(), vec!["1.png", "a.md"]), (said, json!(addr), vec!["b.md"])] {
+        let here = || tree(c.copy(&a.id, &doc).parent().unwrap());
+        assert_eq!(c.view(&addr).await["fresh"], true);
+        assert_eq!(here(), first);
+        std::fs::write(doc.with_file_name("2.png"), "new").unwrap();
+        std::fs::write(&doc, "![](1.png) and ![](2.png)").unwrap();
+        assert_eq!(c.view(&addr).await["fresh"], true);
+        assert_eq!(here(), [&first[..first.len() - 1], &["2.png"], &first[first.len() - 1..]].concat());
+    }
+    // One tap on the document, and one on each picture that came with it.
+    let tapped: Vec<Value> = a.traced("ok", 4).await.iter().map(|l| l["path"].clone()).collect();
+    assert_eq!(tapped, ["docs/a.md", "docs/1.png", "docs/2.png", "said/2.png"].map(|f| json!(a.files.join(f))));
 }
 
 /// A fake device with `/d/a.md`, which refers to `p.png`. It does `then` when its list is asked for, or anything else.
