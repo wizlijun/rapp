@@ -17,6 +17,7 @@ import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
 import 'card_detail.dart';
 import 'card_lines.dart';
+import 'term_tree.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
 import 'working_line.dart';
@@ -411,6 +412,26 @@ class SessionCard extends StatelessWidget {
   }
 }
 
+/// Who opened [e]'s terminal, in words ([byWord]).
+String? entryByWord(MainState state, SessionEntry e, {bool nested = false}) {
+  final by = state.termByOf(e.id, e.app);
+  return byWord(by,
+      device: e.id,
+      nested: nested,
+      parentLives: by == null ? null : state.parentLives(by),
+      deviceName: state.loadDeviceName);
+}
+
+/// One list's [entries] as its [SessionBlock]s show them: a terminal a command opened right under the one that opened
+/// it, `depth` in, or with the words for who did ([nestTerms]). The others keep their order.
+List<({SessionEntry entry, int depth, String? by})> nestEntries(MainState state, List<SessionEntry> entries) => [
+      for (final (:item, :depth) in nestTerms(entries, keyOf: (e) => e.key, byOf: (e) {
+        final by = state.termByOf(e.id, e.app);
+        return by == null ? null : nestBy(by, device: e.id, parentLives: state.parentLives(by));
+      }))
+        (entry: item, depth: depth, by: entryByWord(state, item, nested: depth > 0)),
+    ];
+
 class SessionBlock extends StatelessWidget {
   const SessionBlock({
     super.key,
@@ -422,9 +443,16 @@ class SessionBlock extends StatelessWidget {
     this.grow = false,
     this.middle,
     this.outside = false,
+    this.depth = 0,
+    this.by,
   });
   final MainState state;
   final SessionEntry entry;
+
+  /// How many levels in the card is, under the terminal that opened it; and who did, in words, where it is not under
+  /// that one ([nestEntries]).
+  final int depth;
+  final String? by;
 
   /// A card in 「其他」: a tap first takes the scope to where its session belongs (scope spec §4.3).
   final bool outside;
@@ -475,7 +503,7 @@ class SessionBlock extends StatelessWidget {
   }
 
   /// The card's two lines (card-lines spec): the label, else a GUI window's title, else the session's name; then
-  /// `program · status · terminal · device · where else it is open`.
+  /// `program · status · terminal · device · where else it is open · who opened it`.
   CardLines _lines(int windows) {
     final label = entry.label?.title;
     final window = _cli ? null : state.windowTitleOf(entry.key);
@@ -489,7 +517,7 @@ class SessionBlock extends StatelessWidget {
       status: entry.openOn != null && ps == null ? null : _status,
       extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
-      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
+      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn, ?by],
       message: programMessage(ps),
     );
   }
@@ -587,7 +615,7 @@ class SessionBlock extends StatelessWidget {
       if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
       if (labels != null) ...labelDetailActions(labels),
     ];
-    return KeyedSubtree(
+    final card = KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
         detail: _detail(lines, rate: rate),
@@ -631,6 +659,7 @@ class SessionBlock extends StatelessWidget {
                 up: true, strain: state.deviceStrain(entry.id), now: state.now()),
       ),
     );
+    return Padding(padding: EdgeInsets.only(left: termIndent * depth), child: card);
   }
 }
 

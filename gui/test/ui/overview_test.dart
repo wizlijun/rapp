@@ -982,6 +982,88 @@ void main() {
     });
   });
 
+  group('terminals opened by a command', () {
+    /// t1 … t[n] on m1, the last the most recently active; [by]: which one opened which.
+    TermList opened(int n, Map<int, TermBy> by) => TermList('m1',
+        terms: [
+          for (var i = 1; i <= n; i++) TermRow('term:pty:t$i', 't$i', 'zsh', null, 1, 0, i, false, false, by: by[i]),
+        ],
+        hosts: [TermHost(null, launchers: const ['Terminal'])]);
+    TermBy on(int i, {String dev = 'm1', String? name}) => TermBy(dev, 'term:pty:t$i', name ?? 't$i');
+    Finder card(int i) => find.byKey(Key('block-m1/term:pty:t$i'));
+    Finder says(int i, String word) => find.descendant(of: card(i), matching: find.textContaining(word));
+
+    testWidgets('one is right under the terminal that opened it, 16 further in', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.hub!.termLists['m1'] = opened(3, {});
+      await show(tester);
+      Rect at(int i) => tester.getRect(card(i));
+      final left = at(1).left, right = at(1).right;
+      // No by: the most recently active first, all in line.
+      expect(at(3).top, lessThan(at(2).top));
+      expect(at(2).top, lessThan(at(1).top));
+      expect({for (var i = 1; i <= 3; i++) at(i).left}, {left});
+      s.hub!.termLists['m1'] = opened(3, {3: on(1)});
+      s.notifyListeners();
+      await tester.pump();
+      expect(at(2).top, lessThan(at(1).top));
+      expect(at(3).top, moreOrLessEquals(at(1).bottom + 8));
+      expect((at(1).left, at(3).left, at(3).right), (left, left + 16, right));
+      expect(find.textContaining('开的'), findsNothing);
+      // The places kept for the cards are as they were.
+      s.hub!.termLists['m1'] = opened(3, {});
+      s.notifyListeners();
+      await tester.pump();
+      expect(at(3).top, lessThan(at(2).top));
+      expect(at(2).top, lessThan(at(1).top));
+    });
+
+    testWidgets('its parent under 还有 N 个: in line with the others, and the words, with the name it has now',
+        (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.hub!.termLists['m1'] = opened(8, {8: on(1, name: 'old name')});
+      await show(tester);
+      expect(card(1), findsNothing);
+      expect(tester.getTopLeft(card(8)).dx, tester.getTopLeft(card(7)).dx);
+      expect(says(8, '由 t1 开的'), findsOneWidget);
+      // Unfolded, the two are still in two parts.
+      s.openColumnMore('m1', true);
+      await tester.pump();
+      expect(card(1), findsOneWidget);
+      expect(tester.getTopLeft(card(8)).dx, tester.getTopLeft(card(1)).dx);
+      expect(says(8, '由 t1 开的'), findsOneWidget);
+    });
+
+    testWidgets('its parent in another project: the words; its parent gone: 原来由', (tester) async {
+      await boot(tester);
+      s.prefs.termOpen['m1'] = 'text';
+      s.hub!.termLists['m1'] = opened(3, {2: on(1), 3: on(9, name: 'boss')});
+      final a = s.createProject('甲')!;
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t2', 't2'));
+      s.addMember(a.id, const AppRef('m1', 'term:pty:t3', 't3'));
+      s.switchProject(a.id);
+      await show(tester);
+      expect(card(1), findsNothing);
+      expect(says(2, '由 t1 开的'), findsOneWidget);
+      expect(says(3, '原来由 boss 开的'), findsOneWidget);
+      expect(tester.getTopLeft(card(2)).dx, tester.getTopLeft(card(3)).dx);
+      // Lets the position saves and the cue run out.
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('a list that is not there, off or an error does not say whether the parent lives', (tester) async {
+      await boot(tester);
+      s.hub!.termLists['m1'] = opened(1, {});
+      expect((s.parentLives(on(1)), s.parentLives(on(2)), s.parentLives(on(1, dev: 'm9'))), (true, false, null));
+      s.hub!.termLists['m1'] = const TermList('m1', off: true);
+      expect(s.parentLives(on(1)), isNull);
+      s.hub!.termLists['m1'] = const TermList('m1', error: 'timed out');
+      expect(s.parentLives(on(1)), isNull);
+    });
+  });
+
   testWidgets('in a project: a device shows for a running terminal of the project; the rest fold into 其他 N',
       (tester) async {
     await boot(tester);
@@ -2978,6 +3060,36 @@ void main() {
       expect(find.byKey(const Key('local-term-term:pty:l8')), findsOneWidget);
       expect(find.byKey(const Key('local-term-term:pty:l6')), findsNothing);
       expect(find.descendant(of: find.byKey(const Key('column-local-more')), matching: find.text('还有 2 个')), findsOneWidget);
+    });
+
+    testWidgets('本机: a terminal opened by a command is under its parent, or says who opened it', (tester) async {
+      final m = _Mon(localId: 'L1');
+      await boot(tester, monitor: m);
+      await showPc(tester, m);
+      m.setStatus(const ServiceStatus(id: 'L1', name: 'Studio', sessions: []));
+      TermRow row(int i, [TermBy? by]) => TermRow('term:pty:l$i', 'l$i', 'zsh', null, 1, 0, 1, false, false, by: by);
+      TermBy on(int i, {String dev = 'L1'}) => TermBy(dev, 'term:pty:l$i', 'old name');
+      Finder card(int i) => find.byKey(Key('local-term-term:pty:l$i'));
+      Finder says(int i, String word) => find.descendant(of: card(i), matching: find.textContaining(word));
+      m.setTerms(TermList('local', terms: [
+        row(1, on(3)), row(2, on(8)), row(3), row(4, on(9)), row(5, on(9, dev: 'm1')), for (var i = 6; i <= 8; i++) row(i),
+      ]));
+      // One on mini that a terminal here opened.
+      s.hub!.termLists['m1'] = TermList('m1', terms: [
+        TermRow('term:pty:far', 'far', 'zsh', null, 1, 0, 1, false, false, by: on(3)),
+      ]);
+      s.notifyListeners();
+      await tester.pump();
+      final three = tester.getRect(card(3)), one = tester.getRect(card(1));
+      expect(one.top, moreOrLessEquals(three.bottom + 8));
+      expect((one.left, one.right), (three.left + 16, three.right));
+      expect(says(1, '开的'), findsNothing);
+      expect(card(8), findsNothing, reason: 'under 还有 2 个');
+      expect(says(2, '由 l8 开的'), findsOneWidget);
+      expect(says(4, '原来由 old name 开的'), findsOneWidget);
+      expect(says(5, '由 mini 的 old name 开的'), findsOneWidget);
+      expect({for (var i = 2; i <= 5; i++) tester.getTopLeft(card(i)).dx}, {three.left});
+      expect(inside('block-m1/term:pty:far', find.textContaining('由 Studio 的 l3 开的')), findsOneWidget);
     });
 
     testWidgets('本机 with its 终端 card does not also say 没有打开的 app', (tester) async {

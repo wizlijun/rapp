@@ -7,8 +7,8 @@ import 'package:rapp/ui/local_terms.dart';
 
 import 'helpers.dart';
 
-TermRow _row(String key, {int attached = 0, String? name}) =>
-    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false);
+TermRow _row(String key, {int attached = 0, String? name, TermBy? by}) =>
+    TermRow('term:pty:$key', name ?? key, 'zsh', null, 1, attached, 1, false, false, by: by);
 
 void main() {
   Future<void> show(WidgetTester tester, List<TermRow> rows,
@@ -70,5 +70,69 @@ void main() {
   testWidgets('新建 is disabled while it waits', (tester) async {
     await show(tester, const [], onNew: null);
     expect(tester.widget<RappButton>(find.byKey(const Key('local-terms-new'))).onPressed, isNull);
+  });
+
+  group('opened by a command', () {
+    const boss = TermBy('L1', 'term:pty:boss', 'boss');
+    Finder card(String key) => find.byKey(Key('local-term-term:pty:$key'));
+
+    Future<void> showBy(WidgetTester tester, List<TermRow> rows,
+        {List<TermRow> folded = const [], String? device = 'L1', bool? Function(TermBy)? parentLives}) async {
+      await tester.pumpWidget(wrap(Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 220,
+          child: LocalTerms(
+            rows: rows,
+            folded: folded,
+            moreOpen: true,
+            onNew: () {},
+            onFront: null,
+            device: device,
+            parentLives: parentLives,
+            deviceName: (id) => 'name-$id',
+          ),
+        ),
+      )));
+    }
+
+    testWidgets('a terminal is right under the one that opened it, 16 further in, with no words', (tester) async {
+      await showBy(tester, [_row('kid', by: boss), _row('x'), _row('boss')]);
+      final x = tester.getRect(card('x')), b = tester.getRect(card('boss')), k = tester.getRect(card('kid'));
+      expect(b.top, greaterThan(x.bottom));
+      expect(k.top, moreOrLessEquals(b.bottom + 8));
+      expect((b.left, k.left, k.right), (x.left, b.left + 16, b.right));
+      expect(find.textContaining('开的'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('its parent under 还有 N 个: not further in, and the words, spoken too', (tester) async {
+      await showBy(tester, [_row('x'), _row('kid', by: boss)], folded: [_row('boss')]);
+      expect(tester.getTopLeft(card('kid')).dx, tester.getTopLeft(card('x')).dx);
+      expect(tester.getTopLeft(card('boss')).dy, greaterThan(tester.getTopLeft(card('kid')).dy));
+      expect(find.descendant(of: card('kid'), matching: find.text('活动 · 由 boss 开的')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^kid，.*由 boss 开的')), findsOneWidget);
+    });
+
+    testWidgets('a parent that is gone, and one on another device', (tester) async {
+      await showBy(tester, [_row('kid', by: boss), _row('far', by: const TermBy('M2', 'term:pty:boss', 'boss')), _row('boss')],
+          parentLives: (_) => false);
+      expect(find.descendant(of: card('kid'), matching: find.text('活动 · 原来由 boss 开的')), findsOneWidget);
+      // Same terminal id as one here, but of another device.
+      expect(find.descendant(of: card('far'), matching: find.text('活动 · 由 name-M2 的 boss 开的')), findsOneWidget);
+      expect({for (final k in ['kid', 'far', 'boss']) tester.getTopLeft(card(k)).dx}, hasLength(1));
+    });
+
+    testWidgets('no by, or no id of this machine yet: the list as it was', (tester) async {
+      Future<List<Rect>> rects(List<TermRow> rows, {String? device}) async {
+        await showBy(tester, rows, device: device);
+        return [for (final k in ['a', 'b', 'boss']) tester.getRect(card(k))];
+      }
+
+      final plain = await rects([_row('a'), _row('b'), _row('boss')]);
+      expect(await rects([_row('a'), _row('b'), _row('boss')], device: 'L1'), plain);
+      expect(await rects([_row('a', by: boss), _row('b'), _row('boss')]), plain);
+      expect(find.textContaining('开的'), findsNothing);
+    });
   });
 }

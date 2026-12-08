@@ -2,7 +2,7 @@
 // can be opened from other devices at the same time, so 新建 here opens one in the terminal app.
 import 'package:flutter/material.dart';
 
-import '../hub_client.dart' show TermRow;
+import '../hub_client.dart' show TermBy, TermRow;
 import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
@@ -10,6 +10,7 @@ import 'main_state.dart' show MainState;
 import 'card_detail.dart';
 import 'card_lines.dart';
 import 'session_block.dart' show SessionCard;
+import 'term_tree.dart';
 import 'tokens.dart';
 import 'working_line.dart' show Strain, workingLineFor;
 
@@ -28,7 +29,21 @@ class LocalTerms extends StatelessWidget {
     this.onMore,
     this.otherOpen = false,
     this.onOther,
+    this.device,
+    this.byOf,
+    this.parentLives,
+    this.deviceName,
   });
+
+  /// This machine's id; null before its service says it: nothing then shows who opened a terminal.
+  final String? device;
+
+  /// The terminal that opened a row's, whether it still runs, and what a device is called ([byWord]); without them the
+  /// row's own `by`, not known, and the id.
+  final TermBy? Function(TermRow)? byOf;
+  final bool? Function(TermBy)? parentLives;
+  final String Function(String)? deviceName;
+
   /// The terminals that show, in their order.
   final List<TermRow> rows;
 
@@ -75,9 +90,9 @@ class LocalTerms extends StatelessWidget {
         ]),
       ),
       if (rows.isEmpty && folded.isEmpty && others.isEmpty) Text('用 rapp 开的终端，其他设备也能打开', softWrap: true, style: muted),
-      for (final (i, r) in rows.indexed) ...[
+      for (final (i, w) in _cards(rows, muted).indexed) ...[
         if (i > 0) const SizedBox(height: 8),
-        _row(r, muted),
+        w,
       ],
       if (folded.isNotEmpty)
         Padding(
@@ -89,7 +104,7 @@ class LocalTerms extends StatelessWidget {
             open: moreOpen,
             onToggle: () => onMore?.call(!moreOpen),
             children: [
-              for (final r in folded) ...[const SizedBox(height: 8), _row(r, muted)],
+              for (final w in _cards(folded, muted)) ...[const SizedBox(height: 8), w],
             ],
           ),
         ),
@@ -103,14 +118,37 @@ class LocalTerms extends StatelessWidget {
             onToggle: () => onOther?.call(!otherOpen),
             dim: true,
             children: [
-              for (final r in others) ...[const SizedBox(height: 8), _row(r, muted)],
+              for (final w in _cards(others, muted)) ...[const SizedBox(height: 8), w],
             ],
           ),
         ),
     ]);
   }
 
-  Widget _row(TermRow r, TextStyle? muted) {
+  /// The cards of [part], each terminal a command opened under the one that opened it.
+  List<Widget> _cards(List<TermRow> part, TextStyle? muted) {
+    final own = device;
+    if (own == null) return [for (final r in part) _row(r, muted, null)];
+    TermBy? by(TermRow r) => byOf == null ? r.by : byOf!(r);
+    bool? lives(TermBy? b) => b == null ? null : parentLives?.call(b);
+    return [
+      for (final (item: r, :depth) in nestTerms(part, keyOf: (r) => '$own/${r.id}', byOf: (r) {
+        final b = by(r);
+        return nestBy(b, device: own, parentLives: lives(b));
+      }))
+        if (by(r) case final b)
+          Padding(
+            padding: EdgeInsets.only(left: termIndent * depth),
+            child: _row(
+                r,
+                muted,
+                byWord(b,
+                    device: own, nested: depth > 0, parentLives: lives(b), deviceName: deviceName ?? (id) => id)),
+          ),
+    ];
+  }
+
+  Widget _row(TermRow r, TextStyle? muted, String? by) {
     final ps = r.ps;
     final lines = cardLines(
       title: termDisplayName(r.shown, r.host),
@@ -118,7 +156,7 @@ class LocalTerms extends StatelessWidget {
       program: r.fg ?? ps?.app,
       status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
       where: termDisplayName(r.name, r.host),
-      others: [if (r.attached > 0) '${r.attached} 个在看'],
+      others: [if (r.attached > 0) '${r.attached} 个在看', ?by],
       message: programMessage(ps),
     );
     final front = onFront;

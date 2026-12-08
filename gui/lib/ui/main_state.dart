@@ -3235,6 +3235,27 @@ class MainState extends ChangeNotifier {
     return fg == null || fg.isEmpty ? null : fg;
   }
 
+  /// [device]'s terminals: this machine's from its service, the others' from the hub.
+  TermList? _termListOf(String device) =>
+      device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
+
+  /// The terminal whose program opened [term] on [device], under the name it has now where it is listed, else the one
+  /// it had then; null when a person opened it, or it is not listed.
+  TermBy? termByOf(String device, String term) {
+    if (!isTermApp(term)) return null;
+    final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
+    if (by == null) return null;
+    final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
+    return parent == null ? by : TermBy(by.dev, by.term, termDisplayName(parent.shown, parent.host));
+  }
+
+  /// Whether the terminal [by] still runs; null when its device's list does not say (none yet, an error, turned off).
+  bool? parentLives(TermBy by) {
+    final l = _termListOf(by.dev);
+    if (l == null || l.off || l.error != null) return null;
+    return l.terms.any((r) => r.id == by.term && !r.dead);
+  }
+
   /// The terminals-list row of the pty text terminal behind [sid] (tmux gets none); null for other apps or an unlisted terminal.
   TermRow? termRowOfSid(Object sid) {
     final r = _recordOfSid(sid);

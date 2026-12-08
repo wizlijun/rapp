@@ -1104,6 +1104,10 @@ class _Column extends StatelessWidget {
                 onMore: (open) => state.openColumnMore('local', open),
                 otherOpen: state.columnOtherOpen('local'),
                 onOther: (open) => state.openColumnOther('local', open),
+                device: localId,
+                byOf: localId == null ? null : (r) => state.termByOf(localId, r.id),
+                parentLives: state.parentLives,
+                deviceName: state.loadDeviceName,
                 onNew: state.newLocalTermBusy ? null : state.newLocalTerm,
                 strain: state.strainOf(state.localLoadId ?? '', load?.headroom),
                 now: state.now(),
@@ -1131,9 +1135,9 @@ class _Column extends StatelessWidget {
             Text('没有打开的 app', style: TextStyle(color: t.muted)),
           // What is open on the device: what a person keeps in mind (and enough to fill), each in its kept place;
           // the rest under 「还有 N 个」.
-          for (final (i, e) in plan.shown.indexed) ...[
+          for (final (i, (entry: e, :depth, :by)) in nestEntries(state, plan.shown).indexed) ...[
             if (i > 0) const SizedBox(height: 8),
-            SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+            SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
           ],
           if (plan.folded.isNotEmpty)
             Padding(
@@ -1145,9 +1149,9 @@ class _Column extends StatelessWidget {
                 open: state.columnMoreOpen(colKey),
                 onToggle: () => state.openColumnMore(colKey, !state.columnMoreOpen(colKey)),
                 children: [
-                  for (final e in plan.folded) ...[
+                  for (final (entry: e, :depth, :by) in nestEntries(state, plan.folded)) ...[
                     const SizedBox(height: 8),
-                    SessionBlock(state: state, entry: e, middle: noLock(e.app)),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app), depth: depth, by: by),
                   ],
                 ],
               ),
@@ -1200,9 +1204,9 @@ class _Column extends StatelessWidget {
                 waiting: outside.any((e) => e.lamp == Lamp.waiting),
                 dim: true,
                 children: [
-                  for (final e in outside) ...[
+                  for (final (entry: e, :depth, :by) in nestEntries(state, outside)) ...[
                     const SizedBox(height: 8),
-                    SessionBlock(state: state, entry: e, middle: noLock(e.app), outside: true),
+                    SessionBlock(state: state, entry: e, middle: noLock(e.app), outside: true, depth: depth, by: by),
                   ],
                 ],
               ),

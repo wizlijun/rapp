@@ -695,6 +695,44 @@ void main() {
       m.dispose();
     });
 
+    test('a terminal row says which one opened it; nothing when a part is missing or no string', () async {
+      const by = {'dev': 'd1', 'term': 'term:pty:ab', 'name': 'boss'};
+      final bys = <Object?>[
+        by,
+        null,
+        'boss',
+        for (final k in by.keys) ...[
+          {...by}..remove(k),
+          {...by, k: 7},
+          {...by, k: ''},
+        ],
+      ];
+      final svc = FakeService('tok-by')
+        ..termWatches = [
+          [
+            {
+              'ok': true,
+              'terms': [
+                for (final (i, b) in bys.indexed)
+                  {'id': 'term:pty:t$i', 'name': 't$i', 'command': 'zsh', 'host': null, 'by': ?b},
+              ],
+              'hosts': [],
+            },
+          ],
+        ];
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-by', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.localTerms != null);
+      final rows = m.localTerms!.terms;
+      expect(rows, hasLength(bys.length));
+      final first = rows.first.by!;
+      expect((first.dev, first.term, first.name, first.key), ('d1', 'term:pty:ab', 'boss', 'd1/term:pty:ab'));
+      expect([for (final r in rows.skip(1)) r.by], everyElement(isNull));
+      await svc.stop();
+      m.dispose();
+    });
+
     test('a term_watch that ends with an error clears localTerms and is opened again on changed', () async {
       final svc = FakeService('tok-te')
         ..termWatches = [
