@@ -627,6 +627,54 @@ void main() {
       await pump();
       expect(s.probes['111']!.error, isNull);
     });
+
+    test('a device whose first probe failed is asked what it can do once it is online, until it says', () async {
+      var answer = false;
+      t.onSend = (m) {
+        if (m['cmd'] != 'apps') return;
+        t.emit(answer
+            ? {'event': 'apps', 'req': m['req'], 'id': m['id'], 'path': 'relay', 'apps': [], 'capabilities': {'reply': true}}
+            : {'event': 'error', 'req': m['req'], 'error': 'relay unreachable: timed out'});
+      };
+      int asked() => t.sent.where((m) => m['cmd'] == 'apps' && m['id'] == '111').length;
+      Future<void> online(bool on) async {
+        t.emit({'event': 'presence', 'id': '111', 'online': on});
+        await pump();
+        await pump();
+      }
+
+      await s.probe('111');
+      expect(s.probes['111']!.lamp, Lamp.offline);
+      final n = asked();
+      await online(false);
+      expect(asked(), n);
+      // Presence got through, the question did not: the device stays online, and the next round asks again.
+      await online(true);
+      expect((asked(), s.probes['111']!.lamp, s.probes['111']!.apps), (n + 1, Lamp.active, null));
+      answer = true;
+      await online(true);
+      expect((asked(), s.probes['111']!.lamp, s.probes['111']!.apps?.capabilities?['reply']), (n + 2, Lamp.active, true));
+      await online(true);
+      expect(asked(), n + 2);
+    });
+
+    test('one question at a time, and an answer after the device dropped does not bring it back', () async {
+      await s.probe('111').timeout(Duration.zero, onTimeout: () {});
+      t.emit({'event': 'error', 'req': t.sent.last['req'], 'error': 'offline'});
+      await pump();
+      final n = t.sent.where((m) => m['cmd'] == 'apps').length;
+      for (var i = 0; i < 3; i++) {
+        t.emit({'event': 'presence', 'id': '111', 'online': true});
+        await pump();
+      }
+      final asks = t.sent.where((m) => m['cmd'] == 'apps').toList();
+      expect(asks.length, n + 1);
+      t.emit({'event': 'presence', 'id': '111', 'online': false});
+      await pump();
+      t.emit({'event': 'apps', 'req': asks.last['req'], 'id': '111', 'path': 'relay', 'apps': [], 'capabilities': {'reply': true}});
+      await pump();
+      expect((s.probes['111']!.lamp, s.probes['111']!.apps?.capabilities?['reply']), (Lamp.offline, true));
+    });
   });
 
   group('project batch, S1 path', () {
