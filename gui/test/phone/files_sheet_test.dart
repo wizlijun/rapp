@@ -8,10 +8,12 @@ import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/phone/files_sheet.dart';
 import 'package:rapp/phone/widgets.dart';
+import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/view/viewer_page.dart';
 
 import '../fakes.dart';
 
@@ -19,6 +21,7 @@ class _Gets implements FileGet {
   final _done = Completer<GotFile>();
   @override
   Future<GotFile> get done => _done.future;
+  void got(String path) => _done.complete(GotFile(path));
   void big() => _done.completeError(const FileTooBig(6 * 1024 * 1024));
   void fail(String why) => _done.completeError(FileError(why));
   var stopped = false;
@@ -118,6 +121,24 @@ void main() {
     await tester.tap(find.text('a.md'));
     await tester.pump(const Duration(seconds: 1));
     expect(api.got, [_f('a.md', 'said', base).addr]);
+  });
+
+  testWidgets('the file is shown over the sheet, which is there again afterwards', (tester) async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    api.listing = () async => FileList([_f('a.md', 'said', base)]);
+    await show(tester);
+    await tester.tap(find.text('a.md'));
+    await tester.pump();
+    api.gets.single.got('${tmp.path}/a.md');
+    await tester.pumpAndSettle();
+    expect(find.byType(ViewerPage).hitTestable(), findsOneWidget);
+    expect(tester.getSize(find.byType(ViewerPage)), const Size(390, 844));
+    await tester.tap(find.byKey(const Key('viewer-back')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ViewerPage), findsNothing);
+    expect(find.text('a.md').hitTestable(), findsOneWidget);
   });
 
   /// 「在远端打开」 was picked for a big file of the list.

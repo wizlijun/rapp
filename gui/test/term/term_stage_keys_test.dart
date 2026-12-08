@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -24,6 +25,7 @@ import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/stage.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/top_bar.dart';
+import 'package:rapp/view/viewer_page.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -179,6 +181,50 @@ void main() {
       ]);
       expect(fired, isEmpty);
     }, variant: _macLinux);
+
+    testWidgets('while a file is looked at no key reaches the terminal below, whatever it asks for', (t) async {
+      final file = File('${tmp.path}/a.md')..writeAsStringSync('# One\n\n## Two');
+      model.apply(scr(['\$ ']));
+      await show(t);
+      await focusStage(t);
+      final stage = Focus.of(t.element(find.byKey(const Key('term-grid'))));
+      unawaited(openViewer(t.element(find.byType(TermStage)), ViewFile(path: file.path, source: '/w/a.md', device: '111')));
+      Future<void> type() async {
+        for (final k in [LogicalKeyboardKey.keyX, LogicalKeyboardKey.enter, LogicalKeyboardKey.escape, LogicalKeyboardKey.arrowUp]) {
+          await chord(t, [], k);
+        }
+        await chord(t, [LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyC);
+      }
+
+      await t.pump();
+      await type();
+      for (var i = 0; i < 8; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await type();
+      // As it does when it connects again.
+      stage.requestFocus();
+      await t.pump();
+      expect(stage.hasFocus, isFalse);
+      await type();
+      await t.tap(find.text('大纲'));
+      await t.pumpAndSettle();
+      stage.requestFocus();
+      await t.pump();
+      await type();
+      expect([...sent(), ...fired.keys], isEmpty);
+      expect(find.byKey(const Key('viewer-outline-list')), findsOneWidget);
+      await t.tap(find.text('Two').last);
+      await t.pumpAndSettle();
+      await type();
+      expect([...sent(), ...fired.keys], isEmpty);
+      // Back, and they are the terminal's again.
+      await t.tap(find.byKey(const Key('viewer-back')));
+      await t.pumpAndSettle();
+      await chord(t, [], LogicalKeyboardKey.keyX);
+      expect(sent(), ['type:x']);
+    }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
     testWidgets('on Linux the window keys go to the terminal and the window does nothing (Review Focus 1)',
         (t) async {

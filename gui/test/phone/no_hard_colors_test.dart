@@ -2,10 +2,13 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// T1: the phone shell takes colours, fonts and corner radii from the tokens only.
+/// T1: the phone shell and the viewer take colours, fonts and corner radii from the tokens only.
 void main() {
-  test('lib/phone has no hard-coded colours, fonts or radii', () {
-    final files = Directory('lib/phone').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')).toList();
+  test('lib/phone and lib/view have no hard-coded colours, fonts or radii', () {
+    final files = [
+      for (final dir in ['lib/phone', 'lib/view'])
+        ...Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')),
+    ];
     expect(files, isNotEmpty);
     final forbidden = {
       'Color(': RegExp(r'\bColor\('),

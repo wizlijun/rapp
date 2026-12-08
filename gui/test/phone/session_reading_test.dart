@@ -38,6 +38,7 @@ import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/unlock.dart';
+import 'package:rapp/view/viewer_page.dart';
 
 import '../embed/voice_button_test.dart' show FakeVoice;
 import '../fakes.dart';
@@ -654,9 +655,11 @@ void main() {
       files.gets.single.got(const GotFile('/here/a.md'));
       await tester.runAsync(flush);
       await tester.pump();
-      expect(calls, [('openFile', '/here/a.md')]);
       expect(note, findsNothing);
       await tester.pump(const Duration(seconds: 1));
+      final page = tester.widget<ViewerPage>(find.byType(ViewerPage)).file;
+      expect((page.path, page.source, page.device), ('/here/a.md', '/w/docs/a.md', 'm1'));
+      expect(calls, isEmpty);
     });
 
     testWidgets('a tap on the note cancels', (tester) async {

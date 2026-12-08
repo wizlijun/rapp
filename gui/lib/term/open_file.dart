@@ -14,6 +14,7 @@ import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/resources_state.dart' show hhmm;
 import '../ui/tokens.dart' show ControlMetrics;
+import '../view/viewer_page.dart';
 import 'files_api.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
 
@@ -87,11 +88,29 @@ String _thereWords(String? why) => switch (why) {
       _ => '没有在远端打开',
     };
 
+/// Says from when a copy is.
+String gotWords(DateTime at) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
+
 String _staleWords(GotFile f) {
   final ms = f.at;
-  if (ms == null) return '${_words(f.why)}，这是以前取的';
-  final at = DateTime.fromMillisecondsSinceEpoch(ms);
-  return '${_words(f.why)}，这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
+  return '${_words(f.why)}，${ms == null ? '这是以前取的' : gotWords(DateTime.fromMillisecondsSinceEpoch(ms))}';
+}
+
+/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], anything else by the system. What
+/// could run is only shared.
+Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
+  if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
+  switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
+    case ViewKind.markdown || ViewKind.image || ViewKind.text:
+      await view(f);
+    case ViewKind.html || ViewKind.system:
+      try {
+        await mobileChannel.openFile(f.path);
+      } on PlatformException catch (e) {
+        if (e.code != 'no_app') rethrow;
+        await mobileChannel.share(f.path);
+      }
+  }
 }
 
 /// Gets and opens the files of one session, one at a time.
@@ -158,8 +177,10 @@ class FileOpener {
   /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
   /// When more than [askOver] must come, [confirm] is asked first, with the size the device tells now, and `there`: the
   /// device can open it. Then [entering] is told the key of the session that is opened, or [away] what [openApp] gave.
+  /// [view] shows what the app has a page for, on a phone or tablet.
   Future<void> open(FileTarget t,
       {required Future<BigFile> Function(TermFile f, {required bool there}) confirm,
+      required Future<void> Function(ViewFile f) view,
       void Function(String key)? entering,
       void Function(String told)? away}) async {
     if (_busy || _disposed) return;
@@ -172,9 +193,10 @@ class FileOpener {
           if (!_stopped) _say('正在取 ${_nameOf(t.file.path)}…（点这里取消）', stays: true);
         });
     GotFile got;
+    var f = t.file;
     try {
       sayIfSlow();
-      final f = await _unlessStopped(meant(t.written)) ?? t.file;
+      f = await _unlessStopped(meant(t.written)) ?? f;
       if (_stopped) return;
       try {
         got = await _fetch(f, over);
@@ -203,7 +225,7 @@ class FileOpener {
     // Said before it opens: that can take as long as the app is up (xdg-open).
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
-    final more = await _show(got.path);
+    final more = await _show(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale), view);
     if (more != null && n == _opens) _say(stale == null ? more : '$stale；$more');
   }
 
@@ -265,20 +287,12 @@ class FileOpener {
     return (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
   }
 
-  /// Opens what is at [path] on this device, or only shows it; what to tell about that.
-  Future<String?> _show(String path) async {
+  /// Opens [f] on this device, or only shows where it is; what to tell about that.
+  Future<String?> _show(ViewFile f, Future<void> Function(ViewFile f) view) async {
+    final path = f.path;
     try {
       if (caps.systemOpen) {
-        if (runnable(path, _os)) {
-          await mobileChannel.share(path);
-          return null;
-        }
-        try {
-          await mobileChannel.openFile(path);
-        } on PlatformException catch (e) {
-          if (e.code != 'no_app') rethrow;
-          await mobileChannel.share(path);
-        }
+        await showCopy(f, view: view, os: _os);
         return null;
       }
       // A copy never has the bit; the file of a session on this very computer can.
@@ -318,6 +332,9 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
   return opener.open(
     t,
     entering: phoneEnter,
+    view: (f) async {
+      if (context.mounted) await openViewer(context, f);
+    },
     away: (told) {
       if (bar != null && bar.mounted) bar.showSnackBar(SnackBar(content: Text(told)));
     },

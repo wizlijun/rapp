@@ -13,6 +13,7 @@ import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
 import 'package:rapp/ui/controls.dart' show RappButton;
+import 'package:rapp/view/viewer_page.dart';
 
 import '../ui/helpers.dart';
 
@@ -75,6 +76,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FakeFiles api;
   late List<String> opened, shown;
+
+  /// What the app's own page was asked to show.
+  late List<ViewFile> viewed;
   late List<TermFile> confirms;
   late bool yes, opens, listFails;
 
@@ -132,6 +136,7 @@ void main() {
     api = FakeFiles();
     opened = [];
     shown = [];
+    viewed = [];
     confirms = [];
     yes = opens = true;
     listFails = false;
@@ -153,7 +158,9 @@ void main() {
     mobileChannel = savedChannel;
   });
 
-  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), confirm: (f, {required there}) async {
+  Future<void> view(ViewFile f) async => viewed.add(f);
+
+  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), view: view, confirm: (f, {required there}) async {
         confirms.add(f);
         offered.add(there);
         return answer ?? (yes ? BigFile.download : BigFile.cancel);
@@ -166,6 +173,7 @@ void main() {
         api.gets.single.got(const GotFile('/c/a.md'));
         a.elapse(const Duration(seconds: 1));
         expect(opened, ['/c/a.md']);
+        expect(viewed, isEmpty, reason: 'a computer has its own apps');
         expect(confirms, isEmpty);
         expect(o.note.value, isNull);
       }));
@@ -202,7 +210,7 @@ void main() {
 
   test('while the question is open nothing is said, and after it the get can be slow again', () => fakeAsync((a) {
         final answer = Completer<BigFile>();
-        o.open(FileTarget(file('a.mov'), 'a.mov'), confirm: (_, {required there}) => answer.future);
+        o.open(FileTarget(file('a.mov'), 'a.mov'), view: view, confirm: (_, {required there}) => answer.future);
         a.elapse(const Duration(seconds: 1));
         expect(o.note.value, '正在取 a.mov…（点这里取消）');
         api.gets.last.big(askOver + 1);
@@ -672,22 +680,69 @@ void main() {
       o.dispose();
     });
 
-    Future<void> get(String name) async {
+    Future<void> get(String name, {GotFile? got}) async {
       final f = tap(file(name));
       await Future<void>.delayed(Duration.zero);
-      api.gets.last.got(GotFile('/c/$name'));
+      api.gets.last.got(got ?? GotFile('/c/$name'));
       await f;
     }
 
     test('opens with an app, and shares when there is none', () async {
-      await get('a.md');
-      expect(calls, [('openFile', '/c/a.md')]);
-      calls.clear();
-      app = false;
-      await get('a.md');
-      expect(calls, [('openFile', '/c/a.md'), ('share', '/c/a.md')]);
-      expect(opened, isEmpty);
+      for (final name in ['a.pdf', 'a.html']) {
+        calls.clear();
+        app = true;
+        await get(name);
+        expect(calls, [('openFile', '/c/$name')]);
+        calls.clear();
+        app = false;
+        await get(name);
+        expect(calls, [('openFile', '/c/$name'), ('share', '/c/$name')]);
+      }
+      expect([...opened, ...viewed], isEmpty);
       expect(o.note.value, isNull);
+    });
+
+    test('Markdown, pictures and text are shown on the app\'s own page', () async {
+      meant = (_) async => const TermFile(addr: 'other', path: '/v/a.md');
+      await get('a.md');
+      final f = viewed.single;
+      expect((f.path, f.source, f.device, f.staleLine), ('/c/a.md', '/v/a.md', '111', null));
+      meant = (_) async => null;
+      await get('a.png');
+      await get('Makefile');
+      expect([for (final f in viewed.skip(1)) f.path], ['/c/a.png', '/c/Makefile']);
+      final at = DateTime(2026, 12, 8, 13, 20).millisecondsSinceEpoch;
+      await get('a.md', got: GotFile('/c/a.md', stale: true, why: 'offline', at: at));
+      expect(viewed.last.staleLine, '连不上对方，这是 12月8日 13:20 取的');
+      expect([...calls, ...opened], isEmpty);
+    });
+
+    test('Markdown of more than 2 MB is the system\'s', () async {
+      final dir = Directory.systemTemp.createTempSync('open_file_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/a.md';
+      File(path).writeAsStringSync('x' * (2 * 1024 * 1024 + 1));
+      await get('a.md', got: GotFile(path));
+      expect(calls, [('openFile', path)]);
+      expect(viewed, isEmpty);
+    });
+
+    testWidgets('where it was tapped is gone: nothing opens', (t) async {
+      for (final there in [true, false]) {
+        late BuildContext context;
+        await t.pumpWidget(wrap(Builder(builder: (c) {
+          context = c;
+          return const SizedBox();
+        })));
+        openTarget(context, FileTarget(file('a.md'), 'a.md'), o);
+        await t.pump();
+        if (!there) await t.pumpWidget(wrap(const Text('elsewhere')));
+        api.gets.last.got(const GotFile('/c/a.md'));
+        await t.pumpAndSettle();
+        expect(find.byType(ViewerPage), there ? findsOneWidget : findsNothing);
+        await t.pumpWidget(const SizedBox());
+      }
+      expect(calls, isEmpty);
     });
 
     test('what can run is shared', () async {

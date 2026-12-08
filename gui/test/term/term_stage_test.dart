@@ -771,10 +771,11 @@ void main() {
     /// What was opened: urls, and the local paths of files.
     late List<String> opened;
     final savedCaps = caps, savedChannel = mobileChannel;
-    const docs = TermFile(addr: 'rapp://d/t/w/docs/a.md', path: '/w/docs/a.md', size: 10, seen: ['docs/a.md']);
+    // Of a kind the app has no page for, which would lie over the stage.
+    const docs = TermFile(addr: 'rapp://d/t/w/docs/a.7z', path: '/w/docs/a.7z', size: 10, seen: ['docs/a.7z']);
 
     // The file's path is at columns 4 to 12 of row 0, the url at 3 to 23 of row 1.
-    const rows = ['see docs/a.md now', 'or https://example.com/x here', 'plain words', 'tail'];
+    const rows = ['see docs/a.7z now', 'or https://example.com/x here', 'plain words', 'tail'];
 
     setUp(() {
       const channel = MethodChannel('rapp/android');
@@ -853,7 +854,7 @@ void main() {
     testWidgets('files are underlined when the answer comes, and in the history too', (t) async {
       final answer = Completer<FileList?>();
       model.apply(scr(rows, hist: 2, limit: 2000));
-      model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['old docs/a.md', 'x'], hist: 2));
+      model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['old docs/a.7z', 'x'], hist: 2));
       fs.files = TermFiles(model: model, ask: () => answer.future)..active = true;
       await show(t);
       expect(spans(t), [(1, 3, 24)]);
@@ -890,14 +891,14 @@ void main() {
       await t.pump(const Duration(milliseconds: 30));
       await land(t);
       expect(api.asked, [('d', docs.addr)]);
-      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.7z']);
       // What a click does besides; and the program hears nothing of it.
       expect(Focus.of(t.element(find.byKey(const Key('term-grid')))).hasFocus, isTrue);
       expect(port.calls.map((c) => c.$1).toSet().difference({'view', 'fetchHistory'}), isEmpty);
     });
 
     testWidgets('a click beside the words, or off the grid, opens nothing', (t) async {
-      await start(t, screen: ['plain words', 'docs/a.md']);
+      await start(t, screen: ['plain words', 'docs/a.7z']);
       await click(t, 0, 3);
       await click(t, 1, 12);
       // Below the last row, under the path.
@@ -988,7 +989,7 @@ void main() {
       await click(t, 0, 5);
       await land(t);
       await t.sendKeyUpEvent(key);
-      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.7z']);
       await t.pump(wait);
       expect(opened, hasLength(2), reason: 'once each');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux));
@@ -1214,7 +1215,7 @@ void main() {
       await click(t, 0, 5, kind: PointerDeviceKind.touch);
       await t.pump(wait);
       await land(t);
-      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.7z']);
     });
 
     testWidgets('a finger held long, cancelled, or joined by a second one does not open', (t) async {
@@ -1290,7 +1291,7 @@ void main() {
       await t.pump(wait);
       await t.pump(wait);
       final note = find.byKey(const Key('term-file-note'));
-      expect(find.descendant(of: note, matching: find.text('正在取 a.md…（点这里取消）')), findsOneWidget);
+      expect(find.descendant(of: note, matching: find.text('正在取 a.7z…（点这里取消）')), findsOneWidget);
       // With the other notes there too, none lies over another.
       model.fail('history read failed');
       await t.pump();

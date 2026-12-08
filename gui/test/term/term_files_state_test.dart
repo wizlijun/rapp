@@ -201,7 +201,8 @@ void main() {
   test('a get goes on over a reconnect, and ends with the session', () async {
     await open(app);
     final o = s.fileOpenerOf(1)!, f = s.termFilesOf(1)!;
-    unawaited(o.open(FileTarget(f.files.single, 'docs/a.md'), confirm: (_, {required there}) async => BigFile.download));
+    unawaited(o.open(FileTarget(f.files.single, 'docs/a.md'),
+        view: (_) async {}, confirm: (_, {required there}) async => BigFile.download));
     await flush();
     term.play(const DisconnectedEvent(1, 'connection closed'));
     await flush();
@@ -228,7 +229,7 @@ void main() {
   /// Taps the file on the screen, which turns out big; whether 「在远端打开」 was offered, which is the answer then.
   Future<bool> tapBig(FileOpener o, {int sid = 1}) async {
     bool? offered;
-    final done = o.open(FileTarget(s.termFilesOf(sid)!.files.single, 'docs/a.md'), confirm: (_, {required there}) async {
+    final done = o.open(FileTarget(s.termFilesOf(sid)!.files.single, 'docs/a.md'), view: (_) async {}, confirm: (_, {required there}) async {
       offered = there;
       return there ? BigFile.there : BigFile.cancel;
     });
