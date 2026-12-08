@@ -783,6 +783,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// device's refusal is thrown with its words. Refreshes the device's list afterwards.
   Future<void> setTermApps(String id, List<String> apps) async {
     await _request({'cmd': 'set_term_apps', 'id': id, 'apps': apps}, 'term_apps_set');
+    if (termLists[id] case final l?) termLists[id] = l.withApps(apps);
     try {
       await terms(id);
     } catch (_) {}
