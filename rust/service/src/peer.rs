@@ -326,6 +326,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
             | Op::WatchTerms
             | Op::OpenTerm { .. }
             | Op::RenameTerm { .. }
+            | Op::SetTermApps { .. }
             | Op::RestoreTerms { .. }
             | Op::ForgetTerms { .. }
             | Op::EndTerm { .. }

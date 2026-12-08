@@ -32,7 +32,7 @@ Future<void> mainAndroid() async {
         debugPrint('rapp: speech available: timed out, off for this run');
         return false;
       })
-      .then((ok) => ok ? androidVoiceInput(wx: androidSpeechWx) : null);
+      .then((ok) => ok ? androidVoiceInput() : null);
   return mainMobile(
     voice: voice,
     channel: channel,

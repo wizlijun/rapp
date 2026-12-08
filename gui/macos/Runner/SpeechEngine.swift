@@ -1,9 +1,8 @@
 import AVFoundation
 
-/// One speech recogniser behind the `rapp/speech` channel (wx offline ASR design §5.3). `RAPP_SPEECH`
-/// (gui/Speech.xcconfig) picks what is compiled in: `wx`, the default, builds SpeechEngineAuto (WeChat's offline
-/// model once downloaded, the system's recognisers until then; official design 2026-12-01); `apple` builds
-/// SpeechEngineApple alone. SpeechPlugin owns the channel, the microphone, levels, interruptions, timing and a
+/// One speech recogniser behind the `rapp/speech` channel (X-ASR design 2026-12-08). `RAPP_SPEECH`
+/// (gui/Speech.xcconfig) picks what is compiled in: `xasr`, the default, builds SpeechEngineAuto (the X-ASR offline
+/// model once the user has downloaded it, the system's recognisers until then); `apple` builds SpeechEngineApple alone. SpeechPlugin owns the channel, the microphone, levels, interruptions, timing and a
 /// recording's life; it knows no engine by name. Everything here runs on the main thread unless said otherwise.
 protocol SpeechEngine: AnyObject {
   /// The plugin, set right after the engine is made.
@@ -36,6 +35,8 @@ protocol SpeechEngine: AnyObject {
   func status() -> [String: Any]
   /// The row's 下载 / 重试: fetch the model now. Nothing when it is there, on its way, or cannot run here.
   func downloadModel()
+  /// The row's 删除: the model's files go, and the system's recogniser serves again.
+  func deleteModel()
 }
 
 enum SpeechAccess { case granted, denied, ask }
@@ -44,10 +45,11 @@ extension SpeechEngine {
   func pressed() {}
   func status() -> [String: Any] { ["engine": name] }
   func downloadModel() {}
+  func deleteModel() {}
 }
 
 func makeSpeechEngine() -> SpeechEngine {
-  #if RAPP_SPEECH_WX
+  #if RAPP_SPEECH_XASR
   SpeechEngineAuto()
   #else
   SpeechEngineApple()

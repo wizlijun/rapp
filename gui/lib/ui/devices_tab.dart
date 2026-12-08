@@ -17,6 +17,7 @@ import 'main_state.dart';
 import 'password_prompt.dart';
 import 'session_model.dart';
 import 'tab_chip.dart';
+import 'term_apps.dart';
 import 'term_restore_dialog.dart';
 import 'term_status.dart';
 import 'shares_section.dart';
@@ -397,10 +398,9 @@ class _DevicesTabState extends State<DevicesTab> {
       return [Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('终端：${list.error}', style: TextStyle(color: t.accent)))];
     }
     if (!showsTermsEntry(list)) return const [];
-    final launchers = list!.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
+    final launchers = list!.own?.launchers ?? const <String>[];
     final termsRef = AppRef(id, termsEntry, termsEntryName);
     final mode = graphical ? state.prefs.termOpenFor(id) : 'text';
-    final termApp = launchers.isEmpty ? null : state.prefs.termAppFor(id, launchers);
     final shells = list.hosts.where((h) => h.host == null).firstOrNull?.shells;
     // (key, label, path); an old device lists none and gets one 默认 shell that sends no shell.
     final shellButtons = shells == null
@@ -504,24 +504,7 @@ class _DevicesTabState extends State<DevicesTab> {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Text(_shellErrors[id]!, key: const Key('new-shell-error'), style: TextStyle(color: t.accent)),
                 ),
-              if (launchers.length > 1)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('终端 app', style: TextStyle(color: t.text)),
-                      for (final l in launchers)
-                        RappChoice(
-                            key: Key('term-app-$l'),
-                            label: l,
-                            selected: termApp == l,
-                            onTap: () => state.setTermApp(id, l)),
-                    ],
-                  ),
-                ),
+              termAppsOf(state, id),
             ],
             Row(
               children: [

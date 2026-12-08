@@ -1,0 +1,101 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>终端 app 排序和安装引导 · 效果图</title><style>
+*{box-sizing:border-box}
+:root{--fs:15px}
+body[data-th=matrix]{--bg:#020A04;--panel:#041208;--raise:#07200F;--float:#041208;--line:#176A33;--text:#7DFF9E;--muted:#3FBF68;--on:#B6FFC8;--accent:#F2FFF5;--ink:#02240C;--r:0px;--font:'JetBrains Mono','SF Mono',Menlo,'PingFang SC',monospace;--glow:0 0 6px rgba(125,255,158,.55);--ls:.06em}
+body[data-th=avatar]{--bg:#0C1418;--panel:linear-gradient(rgba(255,255,255,.035),rgba(255,255,255,.01));--raise:linear-gradient(rgba(150,225,255,.14),rgba(150,225,255,.07));--float:linear-gradient(#13222A,#0E181D);--line:rgba(150,225,255,.45);--text:#E9FAFF;--muted:#93C9DD;--on:#6FE3FF;--accent:#FF9A3D;--ink:#2A1400;--r:4px;--font:Inter,-apple-system,'PingFang SC',sans-serif;--glow:none;--ls:.06em}
+body[data-th=westworld]{--bg:#070707;--panel:#0E0E0E;--raise:#1A1A1A;--float:#0E0E0E;--line:#3A3A3A;--text:#F4F4F2;--muted:#A3A3A0;--on:#FFF;--accent:#FF3B30;--ink:#1A0000;--r:2px;--font:Inter,-apple-system,'PingFang SC',sans-serif;--glow:none;--ls:.12em}
+body{margin:0;background:var(--bg);color:var(--text);font:var(--fs)/1.4 var(--font);text-shadow:var(--glow);width:1320px}
+button{font:inherit;color:inherit;text-shadow:inherit;background:none;border:0;cursor:pointer}
+header{display:flex;align-items:center;gap:8px;padding:24px 32px 0}
+header h1{font-size:20px;margin:0 auto 0 0}
+.chip{height:40px;padding:0 14px;border:1px solid var(--line);border-radius:var(--r)}
+.chip.sel{background:var(--raise);border-color:var(--text);font-weight:600}
+section{padding:28px 32px 4px}
+h2{font-size:17px;margin:0 0 4px;color:var(--on)}
+.m{color:var(--muted)}.b{font-weight:600}
+.cols{display:flex;gap:28px;align-items:flex-start;margin-top:14px}
+.frame{border:1px solid var(--line);border-radius:var(--r);background:var(--bg);position:relative;flex:none}
+.lamp{width:10px;height:10px;border-radius:50%;background:var(--on);box-shadow:0 0 8px var(--on);flex:none}
+.lamp.idle{background:none;border:2px solid var(--muted);box-shadow:none}
+.btn{height:48px;min-width:48px;padding:0 18px;background:var(--raise);border:1px solid var(--line);border-radius:var(--r);flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:var(--text)}
+.row{display:flex;align-items:center;gap:10px;min-height:68px;padding:6px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin-bottom:6px}
+.row.dash{border-style:dashed;background:none}
+.grow{flex:1;min-width:0}
+.cap{margin:10px 0 6px}
+/* the new list */
+.ta{position:relative}
+.ti{display:flex;align-items:center;gap:10px;height:48px;padding:0 4px 0 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin-bottom:6px;touch-action:none;user-select:none}
+.ti.first{background:var(--raise);border-color:var(--text)}
+.ti.first .n{font-weight:600}
+.ti .h{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);cursor:grab;flex:none}
+.ti.drag{position:relative;z-index:3;box-shadow:0 10px 28px rgba(0,0,0,.7);border-color:var(--accent);cursor:grabbing;background:var(--float)}
+.ins{display:flex;align-items:center;gap:10px;min-height:56px;padding:3px 3px 3px 12px;border:1px dashed var(--line);border-radius:var(--r);margin-bottom:6px}
+.ins .btn{height:40px;padding:0 12px}
+.err{color:var(--accent)}
+.radio{display:inline-flex;align-items:center;gap:6px;height:40px;margin-right:12px}
+.radio i{width:16px;height:16px;border:2px solid var(--muted);border-radius:50%;display:inline-block;position:relative}
+.radio.on i{border-color:var(--accent)}.radio.on i:after{content:"";position:absolute;inset:2px;border-radius:50%;background:var(--accent)}
+.bar{height:56px;display:flex;align-items:center;gap:14px;padding:0 12px}
+.ic{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.menu{position:absolute;background:var(--float);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 16px 40px rgba(0,0,0,.75);padding:8px 0;width:180px;z-index:4}
+.menu div{height:40px;display:flex;align-items:center;padding:0 12px}
+.menu .hot{background:var(--raise);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;margin-bottom:8px}
+.arr{align-self:center;font-size:26px;color:var(--muted);flex:none}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:14px}
+.st{border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.st h3{font-size:15px;margin:0 0 10px;color:var(--on)}
+svg{display:block}
+</style></head><body data-th="matrix"><div id="app"></div><script>
+const I={handle:'<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 9H4v2h16V9zM4 15h16v-2H4v2z"/></svg>',
+more:'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 10a2 2 0 100 4 2 2 0 000-4zm12 0a2 2 0 100 4 2 2 0 000-4zm-6 0a2 2 0 100 4 2 2 0 000-4z"/></svg>',
+left:'<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M15.4 7.4L14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>',
+back:'<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z"/></svg>',
+out:'<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 19H5V5h7V3H3v18h18v-9h-2v7zM14 3v2h3.6l-9.8 9.8 1.4 1.4L19 6.4V10h2V3h-7z"/></svg>'};
+const URLS={Ghostty:'https://ghostty.org/download',iTerm:'https://iterm2.com/downloads.html',kitty:'https://sw.kovidgoyal.net/kitty/','Windows Terminal':'https://aka.ms/terminal'};
+const item=(n,first,o={})=>'<div class="ti'+(first?' first':'')+(o.drag?' drag':'')+'" data-n="'+n+'"'+(o.style?' style="'+o.style+'"':'')+'><span class="grow n">'+n+'</span><span class="m use">'+(first?'新建时用':'')+'</span>'+(o.solo?'<span style="width:8px"></span>':'<span class="h" title="拖动排序">'+I.handle+'</span>')+'</div>';
+const ins=(n,sub)=>'<div class="ins"><span class="grow">'+n+(sub?'<br><span class="m">'+sub+'</span>':'')+'</span><button class="btn" onclick="open(URLS[\''+n+'\'])">去官网 '+I.out+'</button></div>';
+const list=(apps,o={})=>'<div class="cap">'+(o.page?'':'<span class="b">终端 app</span>　')+(apps.length>1?'<span class="m">拖动排序，新建时用最前面的</span>':'')+'</div><div class="ta'+(o.live?' live':'')+'">'+apps.map((n,i)=>item(n,i===0,{solo:apps.length===1})).join('')+'</div>';
+const more=(rows,where)=>'<div class="cap m">还可以装'+(where?'（装在「'+where+'」上）':'')+'</div>'+rows.map(r=>ins(...r)).join('');
+const choice=(n,on)=>'<span class="radio'+(on?' on':'')+'"><i></i>'+n+'</span>';
+document.getElementById('app').innerHTML=
+'<header><h1>终端 app：拖动排序 + 安装引导</h1>'+[['matrix','萤火绿'],['avatar','玻璃蓝'],['westworld','黑白']].map(([k,l])=>'<button class="chip" data-k="'+k+'">'+l+'</button>').join('')+'</header>'+
+'<section><h2>① 远程设备：侧栏「设备」›「终端」</h2><div class="m">右边的把手可以拖，试试看。换掉现在的单选，其他不动。</div><div class="cols">'+
+'<div><div class="m" style="margin-bottom:6px">现在</div><div class="frame" style="width:600px;padding:10px">'+
+'<div class="row"><span class="lamp idle"></span><span class="grow b">终端</span><button class="btn">设为常用</button><button class="btn">新建</button></div>'+
+'<div style="padding-left:16px"><div class="row"><span class="lamp"></span><span class="grow"><span class="b">rapp</span><br><span class="m">claude</span></span><button class="btn">打开</button></div>'+
+'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">新开<button class="btn">zsh</button><button class="btn">bash</button></div>'+
+'<div style="display:flex;align-items:center;gap:12px">终端 app '+choice('Terminal',1)+choice('Ghostty')+'</div>'+
+'<div style="display:flex;align-items:center;gap:12px">打开方式 '+choice('文本',1)+choice('画面')+'</div></div></div></div>'+
+'<div><div class="m" style="margin-bottom:6px">改成</div><div class="frame" style="width:600px;padding:10px">'+
+'<div class="row"><span class="lamp idle"></span><span class="grow b">终端</span><button class="btn">设为常用</button><button class="btn">新建</button></div>'+
+'<div style="padding-left:16px"><div class="row"><span class="lamp"></span><span class="grow"><span class="b">rapp</span><br><span class="m">claude</span></span><button class="btn">打开</button></div>'+
+'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">新开<button class="btn">zsh</button><button class="btn">bash</button></div>'+
+list(['Ghostty','Terminal'],{live:1})+more([['iTerm']],'书房 Mac')+
+'<div style="display:flex;align-items:center;gap:12px;margin-top:6px">打开方式 '+choice('文本',1)+choice('画面')+'</div></div></div></div></div></section>'+
+'<section><h2>② 本机：全景「本机」列 ›「⋯」›「终端 app…」</h2><div class="m">和「组件…」一样，打开单独一页。里面是同一个列表。</div><div class="cols">'+
+'<div class="frame" style="width:420px;height:340px;padding:14px"><div style="width:220px"><div style="display:flex;align-items:center"><span class="grow b">本机</span><span class="ic" style="background:var(--raise)">'+I.more+'</span><span class="ic m">'+I.left+'</span></div><div class="m" style="display:flex;align-items:center;gap:6px;margin-bottom:10px"><span class="lamp"></span>在线</div>'+
+'<div class="card"><div style="display:flex;align-items:center"><span class="grow b">终端</span><button class="btn" style="height:40px">新建</button></div></div><div class="card"><span class="b">rapp</span><br><span class="m">claude · 活动</span></div><div class="card"><span class="b">web</span><br><span class="m">zsh · 空闲</span></div></div>'+
+'<div class="menu" style="left:154px;top:56px"><div>项目（1）▸</div><div>组件…</div><div class="hot">终端 app…</div></div></div><div class="arr">→</div>'+
+'<div class="frame" style="width:700px;height:340px"><div class="bar"><span class="ic">'+I.back+'</span><span>本机的终端 app</span></div><div style="padding:6px 16px 16px">'+
+list(['Terminal','iTerm'],{live:1,page:1})+more([['Ghostty','要 1.4 以上']])+'<div class="m" style="margin-top:10px">装好后约 30 秒出现在列表最后，拖到最前就用它。</div></div></div></div></section>'+
+'<section style="padding-bottom:36px"><h2>③ 其他情况</h2><div class="grid">'+
+'<div class="st"><h3>正在拖</h3><div class="ta">'+item('Terminal',true)+item('Ghostty',false,{drag:1,style:'transform:translate(6px,-22px)'})+item('iTerm',false)+'</div><div class="m">松手就存，不用点保存。</div></div>'+
+'<div class="st"><h3>只有一个</h3>'+list(['Terminal'])+more([['Ghostty','要 1.4 以上'],['iTerm']])+'</div>'+
+'<div class="st"><h3>没存上</h3>'+list(['Terminal','Ghostty'])+'<div class="err">没改成：连不上「书房 Mac」</div><div class="m">顺序回到拖之前。</div></div>'+
+'<div class="st"><h3>对方 rApp 还没升级</h3><div>终端 app<br>'+choice('Terminal',1)+choice('iTerm')+'</div>'+more([['Ghostty','要 1.4 以上']],'书房 Mac')+'<div class="m">还是单选，只记在当前 app 里。</div></div>'+
+'<div class="st"><h3>Linux</h3>'+list(['kitty','gnome-terminal'])+more([['Ghostty']],'gpu1')+'</div>'+
+'<div class="st"><h3>Windows</h3>'+list(['控制台窗口'])+more([['Windows Terminal']],'办公室 PC')+'</div></div></section>';
+const setT=k=>{document.body.dataset.th=k;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('sel',c.dataset.k===k))};
+document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>setT(c.dataset.k));
+setT(['matrix','avatar','westworld'].includes(location.hash.slice(1))?location.hash.slice(1):'matrix');
+document.querySelectorAll('.ta.live').forEach(box=>{
+ const mark=()=>[...box.children].forEach((e,i)=>{e.classList.toggle('first',i===0);e.querySelector('.use').textContent=i===0?'新建时用':''});
+ box.addEventListener('pointerdown',ev=>{const h=ev.target.closest('.h');if(!h)return;ev.preventDefault();const el=h.closest('.ti');let y=ev.clientY;el.classList.add('drag');
+  const mv=e=>{let d=e.clientY-y;const p=el.previousElementSibling,n=el.nextElementSibling;
+   if(p&&d<-27){box.insertBefore(el,p);y-=54;d+=54}else if(n&&d>27){box.insertBefore(n,el);y+=54;d-=54}
+   el.style.transform='translateY('+d+'px)'};
+  const up=()=>{el.classList.remove('drag');el.style.transform='';mark();removeEventListener('pointermove',mv);removeEventListener('pointerup',up);removeEventListener('pointercancel',up)};
+  addEventListener('pointermove',mv);addEventListener('pointerup',up);addEventListener('pointercancel',up)})});
+</script></body></html>
