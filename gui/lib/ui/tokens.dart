@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import '../store_build.dart';
 import 'system_font.dart';
 
-/// The three themes. The names here are only the code's and the prefs file's; people see [themeLabel], a colour
-/// (the films' names are not ours to use). Default is [RappTheme.matrix].
+/// The three themes. The names here are only the code's and the prefs file's; people see [themeLabel], a thing
+/// each one looks like, the same word in every language (the films' names are not ours to use). Default is [RappTheme.matrix].
 enum RappTheme { avatar, matrix, westworld }
 
 const themeOrder = [
@@ -15,9 +15,9 @@ const themeOrder = [
 ];
 
 String themeLabel(RappTheme t) => switch (t) {
-  RappTheme.avatar => '玻璃蓝', // ice blue on see-through panels
-  RappTheme.matrix => '磷光绿', // a CRT's phosphor: glowing green on black
-  RappTheme.westworld => '黑白',
+  RappTheme.avatar => 'Hologram', // ice blue on see-through panels
+  RappTheme.matrix => 'Terminal', // an old CRT terminal: glowing green on black
+  RappTheme.westworld => 'Ink', // black and white, kind to e-ink screens
 };
 
 /// Colour / shape tokens (design language section 4). Components read these
