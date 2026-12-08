@@ -605,8 +605,9 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// Pauses or resumes the hub's presence probe (iOS in the background); no reply.
   void pausePresence(bool paused) => _send({'cmd': 'presence', 'paused': paused});
 
-  Future<AppList> apps(String id) async {
-    final m = await _request({'cmd': 'apps', 'id': id}, 'apps');
+  /// [fresh]: over a new connection to [id], not the one there is, with all that is watched there asked for again.
+  Future<AppList> apps(String id, {bool fresh = false}) async {
+    final m = await _request({'cmd': 'apps', 'id': id, if (fresh) 'fresh': true}, 'apps');
     final list = (m['apps'] as List? ?? const [])
         .whereType<Map>()
         .map((a) => HubApp('${a['app']}', guiAppName('${a['app']}', '${a['name'] ?? a['app']}'), displays: [

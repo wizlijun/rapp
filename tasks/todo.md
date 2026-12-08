@@ -2654,7 +2654,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
 - [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
-- [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+- [x] Windows：`run_win` 的探测循环已接上 `clear_leftovers` 并过 Windows 门禁。
 
 ## macOS 系统级服务（分支 `feat/macos-daemon`，规格 `docs/superpowers/specs/2026-12-01-rapp-macos-system-service-design.md`，2026-12-01）
 
@@ -3332,7 +3332,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] iPhone 只有蜂窝时点「下载」，提示要 Wi-Fi
 - [ ] 安卓平板（没有系统中文识别）：按住提示去「语音识别」下载；下完能用
 - [ ] 「开源许可」和「许可原文」在手机、平板、电脑上都打得开
-- [ ] Windows 仍用微信模型，要在 Windows 机器上另换
+- [x] Windows 已换 X-ASR（`load-dynamic` 官方 `onnxruntime.dll`、`rapphub.com` `?cn=1` 时区选源、HTTP Range 断点续传、WASAPI `AudioCategory_Communications` 语音突显、删除模型与清理旧 `wx-asr`）
 - 模拟器（2026-12-08）走过一遍：清掉旧 `wx-asr`、真实下载（这里的网络约 17 分钟）、校验、解包、加载、删除；没测说话
 
 ## 语音突显：说话时压低旁人的声音（feat/voice-isolation，2026-12-08）
@@ -3412,7 +3412,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] 5 恢复 claude、codex、opencode 的终端，填的和以前一样（`--continue`、`resume --last`）。Mac 0.15.157，强杀终端的进程后恢复，没有重启电脑：`claude --continue`、`codex resume --last`、`opencode --continue`
   - [x] 6 Linux：2026-12-08 在 Debian 13 arm64 的虚拟机里做了 1 到 3，0.15.157，程序是照协议写的模拟程序。bash、zsh、fish 各在同一个目录开两个终端，真重启两次：各自填好自己的命令，没有自己跑；按回车，参数（空格、单引号、反斜杠、中文、`$HOME`、`!x`）和目录都不变。强杀后不到 2 秒清状态。`rapp-term` 的测试也在上面跑过；`restore_never_answers_a_startup_question` 只认 macOS 的回显顺序，已改。没有经过 Linux 的 rApp 界面
   - [x] 7 fish：4.0.2，和 6 一起做的，按回车后参数不变
-- [ ] Windows：强杀后清状态的那一行在分支 `feat/osc-7501-windows`，等 Windows 机器过了 `scripts/check-windows.ps1` 再合并。7577 在 Windows 上还没做，跟 Windows 首发一起
+- [x] Windows：强杀后清状态（原分支 `feat/osc-7501-windows`）已合入并过 `scripts/check-windows.ps1`；7577 在 Windows 上另行跟进
   - 请 Windows 的集成会话顺便看一下恢复终端和程序状态：预填的命令超过 1000 字节就不填、`pump_output` 和主循环共用一个 `Tracker`，这两处是共用代码，在 Windows 上只做过类型检查，没有跑
 - 已知的限制：
   - 同一个目录里开两个 opencode，只给一个发话，两个都显示在干活。是 opencode 自己的：两个报的是同一份状态，rapp 分不出来。等确认时会不会也串，没试
@@ -3456,3 +3456,24 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
 - 审查后没改的小问题：到期时端口已经被人改成分享给所有设备，`ls` 和 `take` 不提醒；`pack.json` 坏了的通行包 `ls` 看不到；查「别的电脑也连得到」只看 IPv4；`ls --log` 里「来取」多了会把「给」挤出最近 50 条
 - 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
+
+## 总览的设备菜单加「重连」（分支 `feat/column-reconnect`，2026-12-09）
+
+用户：「在总览页中，每个设备顶部菜单增加 重连的功能，点击后手动重新连接主机，且更新服务端信息」。做法：「⋯」第一项「重连」→ `apps` 带 `fresh`：hub 丢掉缓存的连接（不关，上面的会话照常）、重新找路、检查中继，终端、标注、组件、余力、AI 用量的订阅从头来。网络断掉的会话接回来；自己断开的、被别的设备接走的不动。本机没有这一项。
+
+- [x] testkit：`fresh` 换了新连接，旧连接上的会话还在；界面测试：发出的请求、版本更新、只接回网络断掉的、连不上时的提示
+- [ ] 实机 1 被控端升级后点「重连」：版本和应用列表马上更新，正在看的画面不断
+- [ ] 实机 2 被控端睡眠再唤醒、灯还是离线时点「重连」：几秒内变在线，断掉的会话自己回来
+- [ ] 实机 3 关掉被控端点「重连」：提示「没连上 …」和原因
+
+## 本机设置里也能排终端 app（分支 `feat/local-term-order`，2026-12-09）
+
+- 「设备 › 本机」加「终端 app」，和全景「⋯ › 终端 app…」是同一个列表、同一份顺序；没有可选的就不显示。「本机」卡片的「新建」本来就按这份顺序，补了测试
+- [x] 界面测试：在设置里拖动后，「新建」用最前面的，「终端 app…」里顺序一样
+- [ ] 实机 在「设备 › 本机」把 Ghostty 拖到最前，「本机」卡片「新建」开在 Ghostty 里
+
+## Linux 0.15.160 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.160`（`291aaa31` / `a61debde`，合并覆盖 `0.15.148`–`0.15.160`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.160](https://github.com/wizlijun/rapp/releases/tag/v0.15.160) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.148`–`0.15.160`（在 `scripts/linux/rapp` 新增 `auth` CLI 子命令分发，在 `scripts/test-linux-launcher.py` 补齐 `rapp auth give/take/ls/run` 检查，先前在 `scripts/test-linux-bundle.py` 补齐 `rapp-center` `/v1/routes` `prefs` `'projects': True`；对齐统一 `shared/projects.json`、终端 app 拖动排序与本机设置排序、总览每设备「重连」、中继断线换新端口、Hologram/Terminal/Ink 主题名、开源许可页 +12 打包许可文件、两行统一卡片与长按任务详情、OpenCode 状态/按钮/宽度适配、终端点击打开文件 `xdg-open`、终端输入框附件 `HostAttachSource(LinuxSessionHost())`、OSC 7501/7577、`rapphub.com/dl/whisper-ggml-base.bin` 按时区/地区选源下载与 `rapp auth` 金库通行包）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（195/195）、`rapp-net --lib`、`rapp-service --lib`、`rapp-hub --lib`、`rapp-term --lib --test serve`、`rapp-testkit`（`auth` 18/18、`hub` 62/62、`relay_port` 2/2；此前 `0.15.159` 全量通过 `rapp-conn` 90/90、`res` 89/89 与 Flutter 全量 6,228 项测试 `+6228 ~8`）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.160` 变更定向 Flutter 测试（`+626 ~1`）。
+- [x] `v0.15.160`（源码 `24554241`）双格式包逐字节对比（55 文件含 12 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.160` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015160-parity.md`。

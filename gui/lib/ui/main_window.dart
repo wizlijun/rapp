@@ -45,6 +45,7 @@ import 'side_panel.dart';
 import 'stage.dart';
 import 'shares_section.dart';
 import 'state_service_row.dart';
+import 'term_apps.dart' show LocalTermAppsSection;
 import 'tokens.dart';
 import 'top_bar.dart';
 import 'wait_card.dart';
@@ -288,6 +289,7 @@ class _MainWindowState extends State<MainWindow> with UnlockAsks<MainWindow> {
           names: widget.state.names,
         ),
       ),
+      LocalTermAppsSection(key: const ValueKey('local-term-apps'), state: state),
       if (caps.showsPorts)
         ListenableBuilder(
           listenable: m,
