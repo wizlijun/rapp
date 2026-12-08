@@ -31,21 +31,29 @@ thread_local! {
 
 /// A device named `name`. It leaves its share numbers to the other devices of the test, which run on the same machine.
 async fn device(name: &str, key: &rapp_wire::Key) -> TestService {
+    device_with(name, key, |_| {}).await
+}
+
+/// `device`, with `more` run on its home before it starts.
+async fn device_with(name: &str, key: &rapp_wire::Key, more: impl FnOnce(&Path)) -> TestService {
     let first = FIRST.with(|f| *f);
     let cfg = json!({"id": null, "name": name, "password": PASSWORD, "port": 0, "ipc_port": 0, "key": key.to_string()});
-    let prepare = |h: &Path| rapp_net::config::write_json(&h.join("service.json"), &cfg).unwrap();
+    let prepare = |h: &Path| {
+        rapp_net::config::write_json(&h.join("service.json"), &cfg).unwrap();
+        more(h)
+    };
     start_sharing_opts(prepare, (first, 10), false, Some(key.to_string().parse().unwrap())).await.0
 }
 
 /// `b` has `a` on its list, and has logged in there with the password.
 async fn knows(b: &TestService, a: &TestService) {
-    lists(b, a);
+    lists(b.home.path(), &[(a, "jia")]);
     login(a, b.home.path()).await;
 }
 
-fn lists(b: &TestService, a: &TestService) {
-    let hosts = json!([{"id": a.id, "name": "jia", "lan": [a_addr(&a.svc).to_string()]}]);
-    std::fs::write(b.home.path().join("hosts.json"), hosts.to_string()).unwrap();
+fn lists(home: &Path, others: &[(&TestService, &str)]) {
+    let hosts: Vec<Value> = others.iter().map(|(o, name)| json!({"id": o.id, "name": name, "lan": [a_addr(&o.svc).to_string()]})).collect();
+    std::fs::write(home.join("hosts.json"), json!(hosts).to_string()).unwrap();
 }
 
 async fn ipc(s: &TestService, cmd: Value) -> Value {
@@ -381,7 +389,7 @@ async fn without_a_pack_it_says_why() {
     let (a, b) = (device("jia", &key).await, device("yi", &key).await);
     assert_eq!(ipc(&b, json!({"cmd":"auth_get"})).await["error"], "no vault");
     assert_eq!(ipc(&b, json!({"cmd":"auth_get","from":"nobody"})).await["error"], "unknown name");
-    lists(&b, &a);
+    lists(b.home.path(), &[(&a, "jia")]);
     assert_eq!(get(&b, &a).await["error"], "password required");
     login(&a, b.home.path()).await;
     assert_eq!(ipc(&b, json!({"cmd":"auth_get","from":"jia"})).await["error"], "no pass");
@@ -423,4 +431,179 @@ async fn a_vault_that_is_gone_is_given_up_on() {
     assert!(began.elapsed() < Duration::from_secs(13), "{:?}", began.elapsed());
     // It may only be asleep: what was fetched stays.
     assert!(b.home.path().join("auth/in/env").exists());
+}
+
+// ---- the commands, end to end (spec §10) ----
+
+struct Ran {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+/// `rapp auth args…` on the device `s`. Nothing it prints may hold the pass, unless the command it runs prints it.
+async fn rapp(s: &TestService, args: &[&str]) -> Ran {
+    let home = s.home.path();
+    std::fs::write(home.join("ports.json"), json!({"ipc_port": s.svc.ipc_port}).to_string()).unwrap();
+    let bin = tokio::task::spawn_blocking(cli_bin).await.unwrap();
+    let run = tokio::process::Command::new(bin).arg("auth").args(args).env("RAPP_LOCAL", home).env("RAPP_HOME", home).stdin(std::process::Stdio::null()).output();
+    let o = tokio::time::timeout(Duration::from_secs(40), run).await.expect("ends in time").unwrap();
+    let r = Ran { code: o.status.code(), out: String::from_utf8(o.stdout).unwrap(), err: String::from_utf8(o.stderr).unwrap() };
+    assert!(args[0] == "run" || !(r.out.contains(PASS) || r.err.contains(PASS)), "{}{}", r.out, r.err);
+    r
+}
+
+/// The directory the Host of the vault's computer prepares.
+fn source(env: &str) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    rapp_net::private::dir(d.path()).unwrap();
+    for (name, text) in [("env", env), ("ca.pem", CA), ("keys", "mcp.plain.com\n"), ("notes.txt", "not a file of the pack")] {
+        rapp_net::config::write_private(&d.path().join(name), text.as_bytes()).unwrap();
+    }
+    d
+}
+
+/// A device with a center service on it, whose port it shares as such.
+async fn center(key: &rapp_wire::Key) -> (TestService, u16, tempfile::TempDir) {
+    let (l, dir) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tempfile::tempdir().unwrap());
+    let port = l.local_addr().unwrap().port();
+    let cfg = rapp_center::Config { port, data: Some(dir.path().join("data")), ..Default::default() };
+    tokio::spawn(rapp_center::serve_with_log(cfg, l, rapp_center::Log::new(|_| {})));
+    (device_with("zhong", key, |h| share_file(h, json!([{"port": port, "kind": "state"}]))).await, port, dir)
+}
+
+/// A device that uses the center service on `z`.
+async fn on_center(name: &str, key: &rapp_wire::Key, z: &TestService, port: u16) -> TestService {
+    device_with(name, key, |h| {
+        lists(h, &[(z, "zhong")]);
+        std::fs::write(h.join("state-sinks.json"), json!([{"id": z.id, "port": port}]).to_string()).unwrap();
+    })
+    .await
+}
+
+async fn doc(port: u16) -> Value {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(b"GET /prefs/v1/auth HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.unwrap();
+    let mut text = String::new();
+    s.read_to_string(&mut text).await.unwrap();
+    let body = &text[text.find('{').unwrap()..=text.rfind('}').unwrap()];
+    serde_json::from_str::<Value>(body).unwrap()["data"].clone()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_runs_with_what_it_was_given_until_it_is_taken_back() {
+    let key = rapp_wire::Key::new_local();
+    let (z, center_port, _data) = center(&key).await;
+    let a = on_center("jia", &key, &z, center_port).await;
+    let b = on_center("yi", &key, &z, center_port).await;
+    let c = on_center("bing", &key, &z, center_port).await;
+    for d in [&b, &c] {
+        lists(d.home.path(), &[(&z, "zhong"), (&a, "jia")]);
+        login(&a, d.home.path()).await;
+    }
+    let (port, _vault) = echo().await;
+    let env = format!("# 通行包\nHTTPS_PROXY=http://x:{PASS}@{{vault:{port}}}\nSSL_CERT_FILE={{dir}}/roots-plus.pem\n");
+    let src = source(&env);
+    let dir = src.path().to_str().unwrap();
+
+    // 1: given, and the command sees it.
+    let r = rapp(&a, &["give", "yi", dir]).await;
+    assert_eq!((r.code, r.err.as_str()), (Some(0), ""), "{}", r.out);
+    let number = ipc(&a, json!({"cmd":"auth_ls"})).await["given"][0]["ports"][0]["local"].as_u64().unwrap();
+    assert!(r.out.contains("已给 yi，到 ") && r.out.contains(&format!("分享号 {number}")) && !r.out.contains("--from"), "{}", r.out);
+    assert_eq!(doc(center_port).await, json!({"v":1,"vault":a.id}));
+    assert!(rapp(&a, &["ls"]).await.out.contains("还没来取"));
+    let r = rapp(&b, &["run", "--", "sh", "-c", "echo $HTTPS_PROXY; cat \"$SSL_CERT_FILE\" | tail -3; exit 7"]).await;
+    assert_eq!((r.code, r.err.as_str()), (Some(7), ""));
+    assert_eq!(r.out, format!("http://x:{PASS}@localhost:{number}\n{CA}"));
+    assert!(!b.home.path().join("auth/in/notes.txt").exists());
+    assert!(!rapp(&a, &["ls"]).await.out.contains("还没来取"));
+    assert!(rapp(&b, &["ls"]).await.out.starts_with(&format!("通行包来自 jia（{}），取于 ", a.id)));
+    for (cmd, code) in [("/nowhere/cmd", 127), (dir, 126)] {
+        assert_eq!(rapp(&b, &["run", "--", cmd]).await.code, Some(code), "{cmd}");
+    }
+
+    // 2: another device has nothing, and the command does not run.
+    let mark = c.home.path().join("ran");
+    let touch = ["run", "--", "touch", mark.to_str().unwrap()];
+    let r = rapp(&c, &touch).await;
+    assert!(r.code == Some(1) && r.err.contains("这台没有通行包"), "{}", r.err);
+
+    // 8: a file others may open.
+    let open = b.home.path().join("auth/in/env");
+    std::fs::set_permissions(&open, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let r = rapp(&b, &touch).await;
+    assert!(r.code == Some(1) && r.err.contains(&format!("chmod 600 '{}'", open.display())), "{}", r.err);
+    std::fs::set_permissions(&open, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    assert_eq!(rapp(&b, &["run", "--", "true"]).await.code, Some(0));
+
+    // There is one vault.
+    let r = rapp(&c, &["give", "x", dir, "--json"]).await;
+    assert_eq!((r.code, serde_json::from_str::<Value>(&r.out).unwrap()["error"].clone()), (Some(1), json!("other_vault")));
+
+    // 7: it runs out.
+    assert_eq!(rapp(&a, &["give", "bing", dir, "--for", "1m"]).await.code, Some(0));
+    assert_eq!(rapp(&c, &["run", "--", "true"]).await.code, Some(0));
+    run_out(&out(&a).into_iter().find(|d| meta(d)["name"] == "bing").unwrap());
+    let r = rapp(&c, &touch).await;
+    assert!(r.err.contains("这台没有通行包"), "{}", r.err);
+    assert!(rapp(&a, &["ls"]).await.out.contains("已到期，记得在金库里撤"));
+
+    // 3: taken back.
+    let r = rapp(&a, &["take", "yi"]).await;
+    assert!(r.code == Some(0) && r.out.contains("要在金库里撤掉"), "{}{}", r.out, r.err);
+    assert_eq!(doc(center_port).await["vault"], json!(a.id), "one is left");
+    let r = rapp(&b, &touch).await;
+    assert!(r.code == Some(1) && r.err.contains("这台没有通行包"), "{}", r.err);
+    assert!(!b.home.path().join("auth/in").exists());
+    assert!(!answers(&format!("localhost:{number}")).await);
+    assert_eq!(rapp(&a, &["take", "bing"]).await.code, Some(0));
+    assert_eq!(doc(center_port).await, json!({"v":1}));
+    assert!(!mark.exists());
+
+    // 5 and 9: all of it is in the log, and the pass is nowhere but in the packs.
+    let r = rapp(&a, &["ls", "--log"]).await;
+    for what in ["给", "来取", "拒绝", "收回", "到期"] {
+        assert!(r.out.contains(&format!("  {what}  ")), "{what}: {}", r.out);
+    }
+    for s in [&a, &b, &c, &z] {
+        assert_eq!(holding(s.home.path(), PASS), Vec::<PathBuf>::new());
+    }
+}
+
+/// 11, without a center service: what to do is said, and nothing is left behind.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_the_commands_say_when_it_cannot_be() {
+    let key = rapp_wire::Key::new_local();
+    let (a, b) = (device("jia", &key).await, device("yi", &key).await);
+    let (port, _vault) = echo().await;
+    let src = source(&env_of(&[port]));
+    let dir = src.path().to_str().unwrap();
+    let r = rapp(&a, &["give", "yi", dir]).await;
+    assert!(r.code == Some(4) && r.err.contains("不认识设备：yi") && r.err.contains("rapp connect") && r.err.contains("添加设备"), "{}", r.err);
+    assert!(!a.home.path().join("auth/out").exists());
+    assert_eq!(allow(&a, port).await, None);
+    let r = rapp(&b, &["run", "--", "true"]).await;
+    assert!(r.code == Some(1) && r.err.contains("--from"), "{}", r.err);
+
+    knows(&b, &a).await;
+    std::fs::set_permissions(src.path(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let r = rapp(&a, &["give", "yi", dir]).await;
+    assert!(r.code == Some(1) && r.err.contains(&format!("chmod 700 '{dir}'")), "{}", r.err);
+    std::fs::set_permissions(src.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let r = rapp(&a, &["give", "yi", dir]).await;
+    assert!(r.code == Some(0) && r.out.contains(&format!("rapp auth run --from {} -- <命令>", a.id)), "{}{}", r.out, r.err);
+    assert_eq!(rapp(&b, &["run", "--from", "jia", "--", "true"]).await.code, Some(0));
+    // From then on it is known.
+    assert_eq!(rapp(&b, &["run", "--", "true"]).await.code, Some(0));
+
+    // 4: the vault's computer is gone.
+    a.svc.stop();
+    let began = std::time::Instant::now();
+    let mark = b.home.path().join("ran");
+    let r = rapp(&b, &["run", "--", "touch", mark.to_str().unwrap()]).await;
+    assert!(r.code == Some(4) && r.err.contains("金库那台连不上，可能睡了") && !mark.exists(), "{}", r.err);
+    assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
 }
