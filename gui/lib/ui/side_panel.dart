@@ -13,6 +13,7 @@ import '../embed/phrases.dart';
 import '../embed/strip_cmds.dart';
 import '../pages/cmds_page.dart';
 import '../pages/layout_page.dart';
+import '../pages/licenses_page.dart' show openLicensesPage;
 import '../pages/phrases_page.dart';
 import '../store_build.dart';
 import 'components_page.dart' show openComponentsDevicesPage;
@@ -365,6 +366,18 @@ class _Footer extends StatelessWidget {
             ],
             LlmSettingsRow(state: state, style: small),
             if (settings != null) ...[const SizedBox(height: 8), settings!],
+            InkWell(
+              key: const Key('licenses-settings'),
+              borderRadius: BorderRadius.circular(t.r),
+              onTap: () => openLicensesPage(context),
+              child: SizedBox(
+                height: rowHeight,
+                child: Row(children: [
+                  Expanded(child: Text('开源许可', style: small)),
+                  Icon(Icons.chevron_right, color: t.muted, size: 18),
+                ]),
+              ),
+            ),
           ]),
         ],
       ),

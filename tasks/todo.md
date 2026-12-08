@@ -3218,3 +3218,19 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.147`（`befc801e` / `afd50505`，在 `c466ec60` 之上无源码变动，纯版本升级发布 `rapp term` 与 `rapp res`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.147](https://github.com/wizlijun/rapp/releases/tag/v0.15.147) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 验证通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告），以及 `v0.15.147`（源码 `b8cf2842`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留与隔离网络命名空间测试，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.147` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015147-parity.md`。
+
+## X-ASR 离线语音实机检查（分支 `feat/xasr`，规格 `docs/superpowers/specs/2026-12-08-rapp-xasr-design.md`）
+
+取代上面所有微信语音在 Mac、iPhone、安卓上的检查。
+
+- [ ] Mac：全局设置 →「语音识别」→「下载」，弹框写明来源和许可；下完变「X-ASR 离线识别」；关 Wi-Fi 也能说
+- [ ] 下载中断网或退出 app，再点，从断点接着下
+- [ ] 「删除」后回到系统识别，`local/x-asr` 没了
+- [ ] 没下模型时按住说话：用系统识别，不发起下载
+- [ ] 升级后旧的 `local/wx-asr` 被删掉
+- [ ] **iPhone：下载后的解包转换不被系统杀掉**（Mac 上一次性峰值约 836 MB）；记内存峰值、定稿等待
+- [ ] iPhone 只有蜂窝时点「下载」，提示要 Wi-Fi
+- [ ] 安卓平板（没有系统中文识别）：按住提示去「语音识别」下载；下完能用
+- [ ] 「开源许可」和「许可原文」在手机、平板、电脑上都打得开
+- [ ] Windows 仍用微信模型，要在 Windows 机器上另换
+- [ ] 上架前：隐私清单是否要为 ONNX Runtime 补条目

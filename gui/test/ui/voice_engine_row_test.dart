@@ -71,6 +71,47 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
   });
 
+  testWidgets('X-ASR: 下载 first says whose model it is; 取消 downloads nothing', (tester) async {
+    status = {'engine': 'apple', 'kind': 'xasr', 'model': 'missing', 'size': 133895136};
+    await mount(tester);
+    expect(note(tester), '可以下载 X-ASR 离线模型（约 134 MB），在本机识别，录音不上传');
+    await tester.tap(find.byKey(const Key('voice-engine-download')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Apache-2.0'), findsOneWidget);
+    expect(find.textContaining('GitHub'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('voice-model-cancel')));
+    await tester.pumpAndSettle();
+    expect(calls, ['status']);
+    await tester.tap(find.byKey(const Key('voice-engine-download')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('voice-model-ok')));
+    await tester.pumpAndSettle();
+    expect(calls, ['status', 'download', 'status']);
+  });
+
+  testWidgets('X-ASR: 重试 asks nothing again', (tester) async {
+    status = {'engine': 'apple', 'kind': 'xasr', 'model': 'failed', 'size': 133895136};
+    await mount(tester);
+    expect(note(tester), 'X-ASR 模型下载失败');
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(calls, ['status', 'download', 'status']);
+  });
+
+  testWidgets('X-ASR: 删除 asks, then goes back to the system recogniser', (tester) async {
+    status = {'engine': 'xasr', 'kind': 'xasr', 'model': 'ready', 'size': 133895136};
+    await mount(tester);
+    expect(find.text('X-ASR 离线识别'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('voice-engine-delete')));
+    await tester.pumpAndSettle();
+    status = {'engine': 'apple', 'kind': 'xasr', 'model': 'missing', 'size': 133895136};
+    await tester.tap(find.byKey(const Key('voice-model-ok')));
+    await tester.pumpAndSettle();
+    expect(calls, ['status', 'delete', 'status']);
+    expect(find.text('系统识别'), findsOneWidget);
+    expect(find.byKey(const Key('voice-engine-delete')), findsNothing);
+  });
+
   testWidgets('a system recogniser has no model line', (tester) async {
     status = {'engine': 'system'};
     await mount(tester);

@@ -577,7 +577,7 @@ class SpeechHostXasr(
         const val FINAL_WAIT_MS = 5100
         const val DENIED = "需要麦克风权限"
         const val LIB_FAILED = "离线语音模型加载失败"
-        const val NOT_READY = "还没有离线语音模型，到「全局设置」的「语音识别」里点下载"
+        const val NOT_READY = "还没有离线语音模型，到设置的「语音识别」里点下载"
         const val DISK_SHORT = "空间不够，下载离线语音模型要约 540 MB 空间"
     }
 }
