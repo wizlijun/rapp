@@ -14,7 +14,7 @@ use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json, MAX_LINE};
 use rapp_net::msg::{FarCaller, Op};
 use rapp_term::by::{Caller, Far};
-use rapp_term::id::{session_name, TermId};
+use rapp_term::id::TermId;
 use rapp_term::serve::commands::code;
 use rapp_term::serve::BAD_REQUEST;
 use serde_json::{json, Value};
@@ -40,6 +40,9 @@ const BAD_REPLY: &str = "bad reply";
 const LEFT: &str = "the asker left before this was asked";
 /// Serve could not read what it was asked.
 const BAD_ARGS: &str = "bad arguments";
+
+/// The longest name of a caller that is taken from another device, in characters.
+const NAME_MAX: usize = 255;
 
 /// What a list says of each terminal.
 const ROW: &[&str] = &["id", "name", "st", "fg", "cwd", "by", "ps", "resume"];
@@ -76,8 +79,7 @@ pub async fn ask(state: &Arc<State>, id: &str, cmd: &Value, left: impl Future<Ou
 async fn done_there(state: &Arc<State>, id: &str, verb: &Verb, cmd: &Value, sent: &AtomicBool) -> Result<Value, String> {
     let traced = verb.traced(cmd);
     let who = match term_id(&cmd["caller"]).filter(|_| traced.is_some()) {
-        // A name that a person gave may have what the other device takes from nobody.
-        Some(term) => called(state, term).await?.and_then(|name| session_name(&name)).map(|name| FarCaller { term: term.into(), name, gone: None }),
+        Some(term) => called(state, term).await?.map(|name| FarCaller { term: term.into(), name, gone: None }),
         None => None,
     };
     if who.is_none() && matches!(traced, Some("end" | "answer")) {
@@ -229,13 +231,16 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
     if r["error"] == BAD_REQUEST {
         r = err(BAD_ARGS);
     }
-    if verb.acts || r["ok"] != true {
-        // Any other error may hold words of a system dialog.
-        let result = off.as_deref().unwrap_or_else(|| outcome(&r));
-        log_request(state, peer, json!({"op": "term_cmd", "cmd": verb.word}), &json!({"error": result}));
-    }
-    if let (Some(op), Some(here), true) = (traced, &here, r["error"] != code::PARENT) {
-        trace(state, here, op, who, None, &r);
+    // Nothing came of it yet when the other device is asked back: the second try, if there is one, has its own lines.
+    if r["error"] != code::PARENT {
+        if verb.acts || r["ok"] != true {
+            // Any other error may hold words of a system dialog.
+            let result = off.as_deref().unwrap_or_else(|| outcome(&r));
+            log_request(state, peer, json!({"op": "term_cmd", "cmd": verb.word}), &json!({"error": result}));
+        }
+        if let (Some(op), Some(here)) = (traced, &here) {
+            trace(state, here, op, who, None, &r);
+        }
     }
     if gone {
         return Ok(());
@@ -251,8 +256,9 @@ pub async fn serve(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyh
 fn spoken_for(peer: &Peer, c: Option<FarCaller>, here: Option<&str>) -> Option<(Caller, Far)> {
     let dev = peer.id.clone().filter(|id| Some(id.as_str()) != here)?;
     let FarCaller { term, name, gone } = c?;
-    let sound = is_id(&term) && gone.as_deref().is_none_or(is_id) && session_name(&name).as_ref() == Some(&name);
-    sound.then(|| (Caller { dev, term }, Far { name, gone }))
+    // A person may have given it any name.
+    let named = !name.is_empty() && !name.contains(char::is_control) && name.chars().count() <= NAME_MAX;
+    (named && is_id(&term) && gone.as_deref().is_none_or(is_id)).then(|| (Caller { dev, term }, Far { name, gone }))
 }
 
 /// The directory of a terminal opened from another device: `cwd`, a relative one counted from this user's `home`; the home
@@ -509,16 +515,35 @@ mod tests {
         }
     }
 
-    /// A person may call a terminal what `open --name` does not take, and the other device takes no such name.
+    /// A person may call a terminal what `open --name` does not take. Serve makes `By` out of `caller` and the name in `far`.
     #[tokio::test]
-    async fn a_caller_with_any_name_is_one() {
-        let mut b = fake(done);
-        let a = dev(|_| Some(json!({"ok": true, "term": ME, "name": "v0.15: 发版"}))).await;
-        knows(&a, &b.key, b.port);
-        assert_eq!(a.ask(end()).await["ok"], true);
-        let caller = all(&mut b.asked)[1]["caller"].clone();
-        assert_eq!(caller, json!({"term": ME, "name": "v0_15_ 发版"}));
-        assert!(spoken_for(&peer(Some(ID)), serde_json::from_value(caller).unwrap(), Some(OTHER)).is_some());
+    async fn the_name_of_the_caller_goes_as_it_is() {
+        let mut b = dev_as(OTHER, "Mac-B", done).await;
+        for name in ["v0.15", "a: b", "发版"] {
+            let a = dev(move |_| Some(json!({"ok": true, "term": ME, "name": name}))).await;
+            meet(&a, &b);
+            log_in(&a, &b);
+            for cmd in [open(), end()] {
+                assert_eq!(a.ask(cmd).await["ok"], true, "{name}");
+                let req = b.next().await;
+                assert_eq!((&req["caller"], &req["far"]["name"]), (&json!({"dev": ID, "term": ME}), &json!(name)));
+            }
+        }
+    }
+
+    #[test]
+    fn which_names_a_caller_may_have() {
+        let taken = |name: &str| {
+            let c = FarCaller { term: ME.into(), name: name.into(), gone: None };
+            spoken_for(&peer(Some(ID)), Some(c), Some(OTHER)).map(|(_, far)| far.name)
+        };
+        // Characters, not bytes.
+        for name in ["v0.15", "a:b", " ", &"x".repeat(255), &"长".repeat(255)] {
+            assert_eq!(taken(name).as_deref(), Some(name));
+        }
+        for name in ["", "a\nb", "a\u{1b}[2J", "\u{9b}", &"x".repeat(256), &"长".repeat(256)] {
+            assert_eq!(taken(name), None, "{name:?}");
+        }
     }
 
     #[tokio::test]
@@ -612,7 +637,7 @@ mod tests {
                 ("only in the arguments", Some(ID), stuffed),
                 ("no terminal's id", Some(ID), with("term", json!("term:pty:w"))),
                 ("no id of one that is gone", Some(ID), with("gone", json!("w"))),
-                ("a name no terminal gets", Some(ID), with("name", json!("a:b"))),
+                ("too long a name", Some(ID), with("name", json!("x".repeat(256)))),
                 ("a key in its name", Some(ID), with("name", json!("a\u{1b}[2J"))),
                 ("an empty name", Some(ID), with("name", json!(""))),
             ] {
@@ -759,11 +784,11 @@ mod tests {
             l
         });
         assert_eq!(without_ts(&a), here);
-        // The access record: no read, list or lookup; the end was asked for twice.
+        // The access record: no read, list or lookup, and of the end, which was asked for twice, only what came of it.
         let log = b.service_log();
         let events = log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["op"] == "term_cmd");
         let events: Vec<(Value, Value)> = events.map(|l| (l["cmd"].clone(), l["result"].clone())).collect();
-        let want = [("send", "ok"), ("open", "ok"), ("send", "failed"), ("end", code::PARENT), ("end", "ok")];
+        let want = [("send", "ok"), ("open", "ok"), ("send", "failed"), ("end", "ok")];
         assert_eq!(events, want.map(|(cmd, result)| (json!(cmd), json!(result))));
         // One that is not reached.
         let mut cmd = end();
@@ -772,6 +797,7 @@ mod tests {
         let last = json!({"op": "end", "caller": {"dev": ID, "term": ME}, "term": null, "result": OFFLINE, "device": "234567891"});
         assert_eq!((without_ts(&a).len(), without_ts(&a).pop()), (4, Some(last)));
         for d in [&a, &b] {
+            assert!(!d.trace_text().contains(code::PARENT) && !d.service_log().contains(code::PARENT));
             assert!(!d.trace_text().contains(SECRET) && !d.service_log().contains(SECRET));
         }
     }

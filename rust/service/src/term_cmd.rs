@@ -53,8 +53,6 @@ const KNOWN: &[&str] = &[
     code::EMPTY,
     code::NO_CALLER,
     code::NOT_OWN,
-    // Only for the access record: what it asks is settled between the two devices, and leaves no line.
-    code::PARENT,
     code::TOO_MANY,
     code::INVALID_NAME,
     code::NO_DIR,
@@ -539,7 +537,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Every code of rapp-term is one the trace knows.
+    /// Every code of rapp-term is one the trace knows, but for the one that is settled between two devices and leaves no line.
     #[test]
     fn no_code_is_forgotten() {
         let text = include_str!("../../term/src/serve/commands.rs");
@@ -547,7 +545,7 @@ pub(crate) mod tests {
         let codes: Vec<&str> = codes.lines().filter(|l| l.trim().starts_with("pub const")).map(|l| l.split('"').nth(1).unwrap()).collect();
         assert!(codes.contains(&code::GONE));
         for c in codes {
-            assert!(KNOWN.contains(&c), "{c}");
+            assert_eq!(KNOWN.contains(&c), c != code::PARENT, "{c}");
         }
     }
 
