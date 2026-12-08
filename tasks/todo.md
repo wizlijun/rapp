@@ -3161,11 +3161,14 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - `rust/term/src/pty/holder.rs`、`reports.rs`：窗口送来的焦点、鼠标和查询应答不再算“有人打过字”
   - `rust/term/src/pty/hook/rapp.bash`：提示符标记变成 `133;A;rapp=1`，Git Bash 也用它；`HOOK_V` 是 5
   - `rust/term/src/serve.rs`：新请求 `named`、`open_named`（Windows 上 `open_named` 回 `unsupported`）；问的人走了就不再送 `reply`
-- [ ] 实机 1 `rapp emit info --json --strict "x"`：`queued`，退出码 0
-- [ ] 实机 2 沙箱只放行 `~/rapp/local/ipc.sock` 时，`rapp emit` 能送达
-- [ ] 实机 3 打开 `host` 组件，结束 Host 的程序，5 分钟内回来并做 1 轮巡检
-- [ ] 实机 4 停在确认框 2 分钟，手机上出现提醒，答复后消失；这段时间没有送“巡检”；看手机上会不会重复一条
-- [ ] 实机 5 点一下 Host 的窗口再离开，下一次巡检照常
+- [x] 实机 1 `rapp emit info --json --strict "x"`：`queued`，退出码 0（0.15.147，2026-12-08）
+- [x] 实机 2 沙箱只放行 `~/rapp/local/ipc.sock` 时，`rapp emit` 能送达（Host 的沙箱里还放行着 `local/term/pty`；`rapp tokens` 也能用）
+- [x] 实机 3 打开 `host` 组件，结束 Host 的程序，5 分钟内回来并做 1 轮巡检（29 秒回来，同一个终端，1 分半做完巡检）
+- [x] 实机 4 停在确认框 2 分钟，手机上出现提醒；停了 6 分多钟，没有送“巡检”；答复后 25 秒内发出撤销。用户只看到提醒，没看到卡片，所以 `blocked_minutes` 保持 2
+  - [ ] 手机上提醒是不是真的消失了，用户没有说
+  - [ ] 手机首页的卡片写程序名，不写终端名，看不出是 Host（这多半是没认出卡片的原因，没有确认）
+- [x] 实机 5 点一下 Host 的窗口再离开，下一次巡检照常（用脚本切到前面 1 秒再切回）
+- 已知的限制：屏幕上有任何系统询问时不开新终端（`serve.rs` 的 `dialog_up`），不相干的也算：一个测试程序留下的防火墙询问就挡住了 `rapp term open`。`host` 组件开终端走同一条路，没人看着时 Host 会回不来（记在 RAPP-261207-03）
 - [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
 - [ ] 没有跑过的：fish 的钩子、bash 4 以上
 
@@ -3198,14 +3201,15 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] `rapp term ls / open / send / read / wait / end`，只管本机；终端记着是谁开的，结束和答复只限开它的终端；开、收、答复各留一行痕
 - [x] 规格 §9 第 1 段的 1–8、10 的后半、11 有自动测试（`rust/testkit/tests/term_cmds.rs`，真的服务、`rapp-term`、`rapp-cli`，窗口和 Claude Code 是测试自己的替身）
-- [ ] 实机 1 在 Terminal 和 Ghostty 的 rApp 终端里各 `rapp term open --name w -- zsh`：终端 app 没有跳到前台；Ghostty 里是同一个窗口的标签页，Terminal 里是单独的窗口
+- [ ] （Terminal 已过，2026-12-08；Ghostty 没试）实机 1 在 Terminal 和 Ghostty 的 rApp 终端里各 `rapp term open --name w -- zsh`：终端 app 没有跳到前台；Ghostty 里是同一个窗口的标签页，Terminal 里是单独的窗口
 - [ ] 实机 2 Terminal 没有在运行时 `open`：看它会不会跳到前台，会不会多出一个空窗口。`open` 报“10 秒里没有起来”之后窗口才到的，启动文件已经删了，会留下一个没用的窗口：看它是什么样子，要不要替人关掉
 - [ ] 实机 3 macOS 第一次问要不要让 rApp 控制 Terminal：命令说清要先答复，没有多出终端；允许后再开一次能成
-- [ ] 实机 4 真的 Claude Code 停在确认框：`send` 退出码 4，确认框还在；`send --answer <状态号>` 生效；再用同一个状态号是退出码 3
+- [ ] （只有按键的写法过了）实机 4 真的 Claude Code 停在确认框：`send` 退出码 4，确认框还在；`send --answer <状态号>` 生效；再用同一个状态号是退出码 3
+  - [ ] 缺陷（Claude Code 2.1.339）：`send <会话> 1 --answer N` 退出码 0，但没有答复：文字按粘贴送，落进输入框或没有作用，框还停着；之后手机和命令的答复都因为“有人打过字”被拒。`send <会话> '' --no-enter --keys 1 --answer N` 和 `--keys Enter` 都生效，旧状态号再用是退出码 3
 - [ ] 实机 5 Claude Code 的输入框里有灰色建议时 `read`：没有这段字，`--json` 的 `cut` 里有；提示行等别的暗色字还在
-- [ ] 实机 6 严格沙箱、只放行 `~/rapp/local/ipc.sock` 的 Claude Code 会话里 `rapp term ls`：有结果
+- [x] 实机 6 严格沙箱、放行 `~/rapp/local/ipc.sock` 的 Claude Code 会话里 `rapp term ls`：有结果（那个沙箱还放行着 `local/term/pty`）
 - [ ] 实机 7 默认 shell 是 fish：`open -- 命令` 能跑，带空格、引号、反斜杠的参数原样到达（这台没装 fish，引号只按文字查过）
-- [ ] 实机 8 真的 Claude Code 闲着时 `send`，接着 `wait --after`：它开始干活之前，状态文字或进度要是先变了一下，状态号会加 1，`wait` 就提前返回 `idle`。看会不会发生
+- [x] （送了 9 次，没有发生）实机 8 真的 Claude Code 闲着时 `send`，接着 `wait --after`：它开始干活之前，状态文字或进度要是先变了一下，状态号会加 1，`wait` 就提前返回 `idle`。看会不会发生
 - [ ] 已知的限制：窗口卡住时，`wait` 刚打印 `done` 就 `read`，可能少最后一小段输出；再 `read` 一次就有
 - [ ] 没有验证的：iTerm（这台没装），用的是 `open -g -a iTerm`
 - [ ] 给 Windows 的集成会话：没有改 `cfg(windows)` 里的代码，Windows 上只做过类型检查，没有跑。`ls`、`send`、`read`、`wait` 走共用代码；`open` 回 `unsupported`，`end` 和 `--answer` 因为终端不记是谁开的，都是退出码 5。补上要改 `serve.rs` 里 Windows 的 `start`，让终端带上名字和是谁开的，并过 Windows 的门禁
@@ -3242,3 +3246,11 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.147`（`befc801e` / `afd50505`，在 `c466ec60` 之上无源码变动，纯版本升级发布 `rapp term` 与 `rapp res`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.147](https://github.com/wizlijun/rapp/releases/tag/v0.15.147) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 验证通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告），以及 `v0.15.147`（源码 `b8cf2842`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留与隔离网络命名空间测试，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.147` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015147-parity.md`。
+
+## 终端 app 排序实机检查（分支 `feat/term-app-order`，规格 `docs/superpowers/specs/2026-12-08-rapp-term-app-order-design.md` §5）
+
+- [ ] 1. 全景「本机」列「⋯」›「终端 app…」，把 Ghostty 拖到最前；「新建」开在 Ghostty 里。
+- [ ] 2. 在 iPad 上看同一台 Mac（「设备」›「终端」），顺序一样；从 iPad 新建也开在 Ghostty 里。
+- [ ] 3. 在普通终端窗口（不是 rApp 开的）里 `rapp term open`，开在 Ghostty 里。
+- [ ] 4. 装上 iTerm，不重启 rApp，30 秒左右出现在列表最后，它的安装链接消失。
+- [ ] 5. Windows：现在是控制台窗口时，装上 Windows Terminal，30 秒左右换成它（共用代码，没在 Windows 上试过）。

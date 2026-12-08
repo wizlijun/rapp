@@ -37,6 +37,7 @@ import 'projects.dart' show orderedProjects;
 import 'scope.dart' show Scope, ScopeKind, inScope;
 import 'session_block.dart';
 import 'session_model.dart' show SessionEntry;
+import 'term_apps.dart' show TermAppsPage, showsTermApps;
 import 'term_restore_dialog.dart' show showTermRestore;
 import 'workspace_store.dart';
 import 'tokens.dart';
@@ -1020,12 +1021,20 @@ class _Column extends StatelessWidget {
             ),
           );
     // The column's 「⋯」: 「项目」 ticks the projects this device is tagged with (project-devices spec; 本机 by its
-    // service's id, none without a project), 「组件…」 asks for the device's components (本机 only with a service).
+    // service's id, none without a project), 「组件…」 asks for the device's components (本机 only with a service),
+    // 「终端 app…」 orders 本机's terminal apps.
     final components = componentsSourceOf(state, id);
     final tagId = filtered || state.projects.isEmpty ? null : id ?? monitor?.status?.id;
-    final menu = components == null && tagId == null
+    final termApps = id == null && showsTermApps(state.localOs, monitor?.localTerms?.own?.launchers ?? const []);
+    final menu = components == null && tagId == null && !termApps
         ? null
-        : _ColumnMenu(keyName: id ?? 'local', name: col.name, state: state, tagId: tagId, components: components);
+        : _ColumnMenu(
+            keyName: id ?? 'local',
+            name: col.name,
+            state: state,
+            tagId: tagId,
+            components: components,
+            termApps: termApps);
     return SizedBox(
       key: Key('column-${id ?? 'local'}'),
       width: _colWidth,
@@ -1233,7 +1242,8 @@ class _Column extends StatelessWidget {
 
 /// The ⋯ beside a column's name: its menu, for now 「组件…」 (components spec §8.3), which opens the device's 组件 page.
 class _ColumnMenu extends StatelessWidget {
-  const _ColumnMenu({required this.keyName, required this.name, required this.state, this.tagId, this.components});
+  const _ColumnMenu(
+      {required this.keyName, required this.name, required this.state, this.tagId, this.components, this.termApps = false});
   final String keyName;
   final String name;
   final MainState state;
@@ -1243,6 +1253,9 @@ class _ColumnMenu extends StatelessWidget {
 
   /// Null: no 「组件…」.
   final ComponentsSource? components;
+
+  /// 「终端 app…」: 本机 only; another device's are under 设备 › 终端.
+  final bool termApps;
 
   Future<void> _open(BuildContext anchor) async {
     final box = anchor.findRenderObject()! as RenderBox;
@@ -1256,11 +1269,15 @@ class _ColumnMenu extends StatelessWidget {
           RappMenuItem(value: 'projects', label: n == 0 ? '项目 ▸' : '项目（$n）▸', key: Key('column-menu-projects-$keyName')),
         if (components != null)
           RappMenuItem(value: 'components', label: '组件…', key: Key('column-menu-components-$keyName')),
+        if (termApps) RappMenuItem(value: 'term-apps', label: '终端 app…', key: Key('column-menu-term-apps-$keyName')),
       ],
     );
     // 「项目」 opens the same tick list as a card's 「#」, where the menu was.
     if (pick == 'projects' && anchor.mounted) await showDeviceTagList(anchor, at, state: state, deviceId: tagId!);
     if (pick == 'components' && anchor.mounted) await openComponentsPage(anchor, components!);
+    if (pick == 'term-apps' && anchor.mounted) {
+      await Navigator.of(anchor).push(MaterialPageRoute<void>(builder: (_) => TermAppsPage(state: state)));
+    }
   }
 
   @override

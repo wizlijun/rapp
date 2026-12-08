@@ -787,6 +787,13 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await _remoteRequest({'cmd': 'term_front', 'term': term});
   }
 
+  /// Keeps this machine's terminal apps in the order [apps]; [localTerms] has it at once, before the watch sends it.
+  Future<void> setTermApps(List<String> apps) async {
+    await _remoteRequest({'cmd': 'set_term_apps', 'apps': apps});
+    localTerms = localTerms?.withApps(apps);
+    if (!_disposed) notifyListeners();
+  }
+
   /// This machine's load once; [top] asks for the process list too.
   Future<Map<String, dynamic>> loadNow({bool top = false}) => _remoteRequest({'cmd': 'load', if (top) 'top': true});
 

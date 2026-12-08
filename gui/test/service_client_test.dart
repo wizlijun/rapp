@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/hub_client.dart' show TermHost, TermList, TermSaved;
 import 'package:rapp/labels.dart';
 import 'package:rapp/service_client.dart';
 
@@ -151,7 +152,7 @@ class FakeService {
           s.destroy();
         case 'set_component':
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
-        case 'term_open' || 'term_front':
+        case 'term_open' || 'term_front' || 'set_term_apps':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true, if (m['cmd'] == 'term_open') 'id': 'term:pty:n'})}\n');
         case 'labels' || 'set_label' || 'reset_label' when labels != null:
           final l = labels!;
@@ -869,6 +870,32 @@ void main() {
       svc.replies['term_front'] = {'ok': false, 'error': 'not-found'};
       await expectLater(
           m.termFront('term:pty:a'), throwsA(isA<ServiceException>().having((e) => e.message, 'message', 'not-found')));
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('setTermApps sends the order and shows it at once; a refusal leaves the list as it was', () async {
+      final svc = FakeService('tok-ta');
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-ta', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      const row = TermSaved('k', 'n');
+      m.localTerms = const TermList('local', hosts: [
+        TermHost(null, launchers: ['Terminal', 'Ghostty'], ordered: false, saved: [row]),
+      ]);
+      var told = 0;
+      m.addListener(() => told++);
+      await m.setTermApps(['Ghostty', 'Terminal']);
+      expect(svc.received.where((r) => r['cmd'] == 'set_term_apps').single,
+          {'cmd': 'set_term_apps', 'apps': ['Ghostty', 'Terminal']});
+      final h = m.localTerms!.hosts.single;
+      expect(h.launchers, ['Ghostty', 'Terminal']);
+      expect((h.ordered, h.saved.single), (true, row));
+      expect(told, greaterThan(0));
+      svc.replies['set_term_apps'] = {'ok': false, 'error': 'unknown terminal app'};
+      await expectLater(m.setTermApps(['Terminal', 'x']), throwsA(isA<ServiceException>()));
+      expect(m.localTerms!.hosts.single.launchers, ['Ghostty', 'Terminal']);
       await svc.stop();
       m.dispose();
     });

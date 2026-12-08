@@ -169,19 +169,25 @@ class UiPrefs {
 
   String termOpenFor(String device) => termOpen[device] ?? 'text';
 
-  /// 终端 app (`term_app`): device id to the terminal app a new text terminal opens in. Non-string values are
-  /// dropped on load.
+  /// 终端 app (`term_app`): device id to the terminal app picked here for new text terminals, for a device that keeps
+  /// no order of its own (yet). Non-string values are dropped on load.
   final Map<String, String> termApp;
 
   /// 全景 (`folded_devices`): the remote devices folded to a strip, kept until the user opens them again. 本机 is not
   /// here: it folds by itself while nobody is connected in. Non-string entries are dropped on load.
   final Set<String> foldedDevices;
 
-  /// The stored app when [launchers] still has it, else the first launcher.
-  String termAppFor(String device, List<String> launchers) {
+  /// The terminal apps of [device], the one to use first: as the device has them once a person put them in order there
+  /// ([ordered] true); until then the one picked here leads, when [launchers] still has it.
+  List<String> termAppOrder(String device, List<String> launchers, {bool? ordered}) {
     final a = termApp[device];
-    return a != null && launchers.contains(a) ? a : launchers.first;
+    if (ordered == true || a == null || !launchers.contains(a)) return launchers;
+    return [a, for (final l in launchers) if (l != a) l];
   }
+
+  /// The app a new text terminal on [device] opens in; [launchers] is not empty.
+  String termAppFor(String device, List<String> launchers, {bool? ordered}) =>
+      termAppOrder(device, launchers, ordered: ordered).first;
 
   /// Never throws: a missing or corrupt file gives the defaults.
   /// A saved list from before the commands: the built-in ones go in front once (those it does not hold yet).

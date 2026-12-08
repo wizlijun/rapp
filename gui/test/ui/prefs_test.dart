@@ -216,6 +216,12 @@ void main() {
     expect(p.termAppFor('d', ['Terminal', 'iTerm']), 'iTerm');
     expect(p.termAppFor('d', ['Terminal']), 'Terminal');
     expect(p.termAppFor('zzz', ['iTerm', 'Terminal']), 'iTerm');
+    // A device that can keep an order but has none yet: what was picked here still leads; once it has one, its own.
+    expect(p.termAppOrder('d', ['Terminal', 'Ghostty', 'iTerm'], ordered: false), ['iTerm', 'Terminal', 'Ghostty']);
+    expect(p.termAppOrder('d', ['Terminal', 'Ghostty', 'iTerm'], ordered: true), ['Terminal', 'Ghostty', 'iTerm']);
+    expect(p.termAppFor('d', ['Terminal', 'iTerm'], ordered: false), 'iTerm');
+    expect(p.termAppFor('d', ['Terminal', 'iTerm'], ordered: true), 'Terminal');
+    expect(p.termAppOrder('d', const [], ordered: false), isEmpty);
     File('${tmp.path}/gui.json').writeAsStringSync('{"term_app":{"a":"iTerm","b":3}}');
     expect(UiPrefs.load(tmp.path).termApp, {'a': 'iTerm'});
   });

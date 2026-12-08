@@ -95,6 +95,7 @@ async fn with_terminals_off_nothing_starts() {
         json!({"op":"rename_term","term":"term:pty:work","name":"n"}),
         json!({"op":"restore_terms","keys":["k"]}),
         json!({"op":"forget_terms","keys":["k"]}),
+        json!({"op":"set_term_apps","apps":[]}),
     ] {
         assert_eq!(req(&conn, op.clone()).await, json!({"ok":false,"error":OFF}), "{op}");
     }
@@ -199,6 +200,39 @@ async fn rename_term_reaches_the_worker() {
     let logged = wait_log(a.home.path(), "request", |v| v["op"] == "rename_term" && v["result"] == "ok").await;
     assert!(logged.get("term").is_none() && logged.get("name").is_none(), "{logged}");
     assert!(!service_log_text(a.home.path()).contains("n-secret"));
+}
+
+/// The order of the terminal apps is this device's own: kept in `term.json` beside whatever else is there.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn set_term_apps_is_saved_and_keeps_the_rest() {
+    let a = service().await;
+    let path = a.home.path().join("term.json");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    std::fs::write(&path, r#"{"allow":true,"shellHook":false}"#).unwrap();
+    let (_ep, conn) = b(&a).await;
+    let r = req(&conn, json!({"op":"set_term_apps","apps":["Ghostty","Terminal","Ghostty"]})).await;
+    assert_eq!(r, json!({"ok":true}));
+    assert_eq!(read(), json!({"allow":true,"shellHook":false,"apps":["Ghostty","Terminal"]}));
+    let logged = wait_log(a.home.path(), "request", |v| v["op"] == "set_term_apps" && v["result"] == "ok").await;
+    assert_eq!(logged["apps"], 3, "{logged}");
+
+    // One this platform does not know: none of it is taken.
+    let unknown = json!({"ok":false,"error":"unknown terminal app"});
+    assert_eq!(req(&conn, json!({"op":"set_term_apps","apps":["Terminal","/bin/sh"]})).await, unknown);
+    let ipc = |v: Value| ipc_once(&a.svc, a.home.path(), v);
+    assert_eq!(ipc(json!({"cmd":"set_term_apps","apps":["xterm"]})).await, unknown);
+    for bad in [json!({"cmd":"set_term_apps"}), json!({"cmd":"set_term_apps","apps":["Terminal",1]})] {
+        assert_eq!(ipc(bad).await, json!({"ok":false,"error":"apps must be a list of names"}));
+    }
+    assert_eq!(read()["apps"], json!(["Ghostty","Terminal"]));
+
+    assert_eq!(ipc(json!({"cmd":"set_term_apps","apps":["iTerm","Terminal"]})).await, json!({"ok":true}));
+    assert_eq!(read()["apps"], json!(["iTerm","Terminal"]));
+    // Turning terminals off and on keeps the order.
+    assert_eq!(ipc(json!({"cmd":"set_term","allow":false})).await, json!({"ok":true}));
+    assert_eq!(ipc(json!({"cmd":"set_term_apps","apps":["Terminal"]})).await, json!({"ok":false,"error":OFF}));
+    assert_eq!(read(), json!({"allow":false,"shellHook":false,"apps":["iTerm","Terminal"]}));
 }
 
 #[tokio::test]
