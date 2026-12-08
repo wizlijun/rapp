@@ -852,7 +852,7 @@ mod tests {
     #[test]
     fn a_lone_forward_goes_at_forward_priority() {
         assert_eq!(priority_of(&Op::Forward { port: 22 }), FORWARD_PRIORITY);
-        assert_eq!(priority_of(&Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0 }), FORWARD_PRIORITY);
+        assert_eq!(priority_of(&Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false }), FORWARD_PRIORITY);
         assert_eq!(priority_of(&Op::ListShares), 0);
         assert_eq!(priority_of(&Op::Ping), 0);
     }

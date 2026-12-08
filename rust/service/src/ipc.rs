@@ -538,8 +538,9 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
     r
 }
 
-/// `res_put` `{"to":"<device>/<session>","file","ui"?,"progress"?}`: sends a file of this device into a session of another,
-/// named as for `res_ls`. `ui`: a person did. With `progress`, lines `{"sent","size"}` come before the reply.
+/// `res_put` `{"to":"<device>/<session>","file","ui"?,"again"?,"progress"?}`: sends a file of this device into a session of
+/// another, named as for `res_ls`. `ui`: a person did. `again`: the last one of it ended as `no answer`, so it may be there.
+/// With `progress`, lines `{"sent","size"}` come before the reply.
 async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
@@ -549,7 +550,7 @@ async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sende
         Device::Remote(id, _) => id,
         Device::Unknown => return err("unknown name"),
     };
-    crate::res::send::put(state, (&id, term), file, cmd["ui"] == true, far, asker).await
+    crate::res::send::put(state, (&id, term), file, (cmd["ui"] == true, cmd["again"] == true), far, asker).await
 }
 
 /// `components` / `set_component` with `device` (`rapp components … <设备>`): this device's own answer, or the

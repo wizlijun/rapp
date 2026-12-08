@@ -1,8 +1,9 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
 //! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr","ask_over"?}` gets one,
-//! and `{"cmd":"res_stop","addr"}` breaks that off. `{"cmd":"res_put","id","term","file","tag"}` sends one into a session, with
-//! `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and `{"cmd":"res_stop","tag"}` breaks that off.
-//! Where a file goes, how it gets there and the trace are the service's (`rapp_conn::res`), and so are the words of the errors.
+//! and `{"cmd":"res_stop","addr"}` breaks that off. `{"cmd":"res_put","id","term","file","tag","again"?}` sends one into a
+//! session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
+//! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
+//! (`rapp_conn::res`), and so are the words of the errors.
 
 use crate::hosts::Host;
 use crate::link::Refused;
@@ -192,8 +193,8 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
 }
 
 /// Sends a file the app has picked or made, for a person (`ui`), with one line in the trace:
-/// `{"event":"res_put","id","tag","path","addr"}` with its path there. Only where there is no service: on a computer every file
-/// that leaves passes that one's check.
+/// `{"event":"res_put","id","tag","path","addr"}` with its path there. `again`: the last one of it ended as `no answer`, so it may
+/// be there. Only where there is no service: on a computer every file that leaves passes that one's check.
 pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     hub.check_owns_access()?;
     let s = |k: &str| v[k].as_str().with_context(|| format!("missing {k}"));
@@ -211,7 +212,7 @@ pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
             let to = To { other: Other { hub, host, stop }, size: src.size, far };
             // Not the answer to the request, so without its `req`.
             let tell = |sent, size| async move { hub.emit(json!({"event":"res_put_progress","tag":tag,"sent":sent,"size":size}), &None).await };
-            let sent = send::telling(send::put(&to, id, term, src, &mut moved), at, tell).await;
+            let sent = send::telling(send::put(&to, id, term, src, v["again"] == true, &mut moved), at, tell).await;
             (path.to_string_lossy().into_owned(), sent.unwrap_or_else(|e| err(&e)))
         }
     };
@@ -239,6 +240,10 @@ fn source(path: &Path, home: &Path) -> Result<(PathBuf, Source), &'static str> {
     }
     let opened = std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m)));
     let (file, m) = opened.map_err(|_| "cannot read")?;
+    // Something else may have taken its place since.
+    if !m.is_file() {
+        return Err("not a file");
+    }
     Ok((path, Source { file, size: m.len(), mtime: store::mtime_ms(&m), name }))
 }
 

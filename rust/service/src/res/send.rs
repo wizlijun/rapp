@@ -40,9 +40,9 @@ impl Taker for Other<'_> {
 }
 
 /// Sends `file` (absolute) into session `term` of `device`: `{"ok":true,"path","addr"}` with its path there, and one line in
-/// the trace. `ui`: a person did. `far` has how much of it is there, and its size (`send::telling`). When `asker` goes away
-/// the transfer is broken off.
-pub async fn put(state: &Arc<State>, (device, term): (&str, &str), file: &str, ui: bool, far: watch::Sender<(u64, u64)>, asker: Asker) -> Value {
+/// the trace. `ui`: a person did. `again` as in `send::put`. `far` has how much of it is there, and its size
+/// (`send::telling`). When `asker` goes away the transfer is broken off.
+pub async fn put(state: &Arc<State>, (device, term): (&str, &str), file: &str, (ui, again): (bool, bool), far: watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
         Err(r) => return own_lack(r),
@@ -53,7 +53,7 @@ pub async fn put(state: &Arc<State>, (device, term): (&str, &str), file: &str, u
     let (path, r) = match opened {
         Err(e) => (file.to_string(), own_lack(err(e))),
         Ok((path, src)) => {
-            let sent = send::put(&Other { state, device, asker, size: src.size, far }, device, term, src, &mut moved).await;
+            let sent = send::put(&Other { state, device, asker, size: src.size, far }, device, term, src, again, &mut moved).await;
             (path.to_string_lossy().into_owned(), sent.unwrap_or_else(|e| err(&e)))
         }
     };

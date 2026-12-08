@@ -1354,7 +1354,7 @@ mod tests {
         let (late, lost) = (super::NoReply.into(), anyhow::anyhow!("offline"));
         assert_eq!(anyhow::Error::to_string(&late), "no reply");
         let get = Op::ResGet { term: "t".into(), path: "/a".into(), offset: 0, ui: true };
-        let put = Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0 };
+        let put = Op::ResPut { term: "t".into(), name: "a".into(), size: 1, offset: 0, mtime: 0, again: false };
         for op in [Op::ResList { term: "t".into() }, get, put] {
             assert!(spares(&op, &Link::Relay, &late) && !spares(&op, &Link::Relay, &lost), "{op:?}");
         }

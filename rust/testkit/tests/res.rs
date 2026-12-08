@@ -1728,7 +1728,8 @@ async fn a_put_ends_with_the_program_that_asked() {
         assert_eq!(c.traced("put", i).await.len(), i, "still at it");
         let left = Instant::now();
         drop(program);
-        assert_eq!(c.traced("put", i + 1).await[i]["result"], "broken off");
+        // In the second all of it went, so it may have landed.
+        assert_eq!(c.traced("put", i + 1).await[i]["result"], ["broken off", "no answer"][i]);
         assert!(left.elapsed() < Duration::from_secs(5));
     }
 }
@@ -1810,6 +1811,83 @@ async fn a_person_is_in_the_trace_of_the_sender_only() {
         assert_eq!(c.ipc(json!({"cmd":"res_put","to":to_work(),"file":f,"ui":ui})).await["ok"], true);
         assert_eq!((&c.traced("put", i + 1).await[i]["ui"], &a.traced("put", i + 1).await[i]["ui"]), (&json!(ui), &json!(false)));
     }
+}
+
+impl Rig {
+    async fn put_again(&self, to: &str, file: &Path) -> Value {
+        self.ipc(json!({"cmd":"res_put","to":to,"file":file,"again":true})).await
+    }
+}
+
+#[tokio::test]
+async fn a_put_without_an_answer_is_not_made_twice() {
+    let (a, c) = pair().await;
+    let (bytes, f, dir) = (noise(300_000), c.files.join("a b.bin"), a.inbox(&c.id));
+    std::fs::write(&f, &bytes).unwrap();
+    // All of it goes, and nobody is there for the last word.
+    let (mut s, r, out) = c.put_by_hand(&a, &c.id, json!({"name":"a b.bin","size":300_000,"mtime":mtime_ms(&f) as u64})).await;
+    assert_eq!(r["have"], 0, "{r}");
+    s.write_all(&bytes).await.unwrap();
+    s.shutdown().await.unwrap();
+    let landed = dir.join("a_b.bin");
+    let there = ok(json!({"path":landed,"addr":res_addr::format(&a.id, WORK, landed.to_str().unwrap())}));
+    // At once: it may still be on its way to its place.
+    assert_eq!(c.put_again(&to_work(), &f).await, there);
+    drop((s, out));
+    assert_eq!(names(&dir), ["a_b.bin"]);
+    assert!(std::fs::read(&landed).unwrap() == bytes);
+    assert_eq!(a.listed(WORK).await, [landed.to_str().unwrap()]);
+    let l = a.traced("put", 2).await;
+    let mut sums: Vec<(&Value, &Value, &Value)> = l.iter().map(|l| (&l["bytes"], &l["result"], &l["path"])).collect();
+    sums.sort_by_key(|s| s.0.as_u64());
+    assert_eq!(sums, [(&json!(0), &json!("ok"), &json!(landed)), (&json!(300_000), &json!("ok"), &json!(landed))]);
+    assert_eq!(c.traced("put", 1).await[0]["bytes"], 0);
+    // Who does not say so wants another; that one is found under its number.
+    assert_eq!(c.put(&to_work(), &f).await["path"], json!(dir.join("a_b-2.bin")));
+    std::fs::remove_file(&landed).unwrap();
+    assert_eq!(c.put_again(&to_work(), &f).await["path"], json!(dir.join("a_b-2.bin")));
+    assert_eq!(names(&dir), ["a_b-2.bin"]);
+    // An empty one has no bytes to send either way.
+    let f = c.file("empty", "");
+    for _ in 0..2 {
+        assert_eq!(c.put_again(&to_work(), Path::new(&f)).await["path"], json!(dir.join("empty")));
+    }
+}
+
+#[tokio::test]
+async fn only_the_very_same_put_is_not_made_again() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let (_one, t) = a.term("one", &[]).await;
+    let (_two, other) = a.term("two", &[&t]).await;
+    let (dir, f, to) = (a.inbox(&c.id), c.files.join("a.bin"), format!("mini/{t}"));
+    std::fs::write(&f, noise(5000)).unwrap();
+    // Never taken.
+    assert_eq!(c.put_again(&to, &f).await["path"], json!(dir.join("a.bin")));
+    assert_eq!(a.traced("put", 1).await[0]["bytes"], 5000);
+    assert_eq!(c.put_again(&to, &f).await["path"], json!(dir.join("a.bin")));
+    // Into another session.
+    assert_eq!(c.put_again(&format!("mini/{other}"), &f).await["path"], json!(dir.join("a-2.bin")));
+    assert_eq!(a.listed(&other).await, [dir.join("a-2.bin").to_str().unwrap()]);
+    // From another device, whose file is the same to the ms.
+    let mut p = Phone::of(&a, &key).await;
+    let (same, _) = p.picked("a.bin", &std::fs::read(&f).unwrap());
+    set_mtime(&same, mtime(&f));
+    let cmd = json!({"cmd":"res_put","id":a.id,"term":t,"file":same,"tag":"t","again":true});
+    for (i, bytes) in [5000, 0].into_iter().enumerate() {
+        assert_eq!(p.call(cmd.clone()).await["path"], json!(a.inbox(PHONE).join("a.bin")));
+        assert_eq!(p.trace()[i]["bytes"], bytes);
+    }
+    // Another version, another name, and one that is no longer as it came.
+    set_mtime(&f, mtime(&f) + Duration::from_secs(1));
+    assert_eq!(c.put_again(&to, &f).await["path"], json!(dir.join("a-3.bin")));
+    let b = c.files.join("b.bin");
+    std::fs::rename(&f, &b).unwrap();
+    assert_eq!(c.put_again(&to, &b).await["path"], json!(dir.join("b.bin")));
+    std::fs::write(dir.join("b.bin"), noise(5000)).unwrap();
+    assert_eq!(c.put_again(&to, &b).await["path"], json!(dir.join("b-2.bin")));
 }
 
 // ---- the program ----
@@ -2587,7 +2665,8 @@ async fn a_stop_right_behind_its_put_reaches_it() {
     let key = Key::new_local();
     let (at, _ep, _) = taking_half(&key, usize::MAX);
     let mut p = Phone::start(&key, "123456789", &at);
-    let (f, _) = p.picked("a.bin", &noise(1000));
+    // More than is on its way at a time: one that all went ends as `no answer`.
+    let (f, _) = p.picked("a.bin", &noise(32 << 20));
     for i in 0..100 {
         let tag = i.to_string();
         let put = p.send_put("123456789", WORK, &f, &tag).await;

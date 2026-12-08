@@ -2,7 +2,7 @@
 //! list (`list_of`). Getting a file from another is `fetch`, sending it one is `send`.
 
 use super::grants::{Grant, How};
-use super::local::{alive, here, in_time, list, now_ms, open, saved};
+use super::local::{alive, here, in_time, list, now_ms, open, saved, size_of};
 use super::{name, store, BROKEN, IDLE};
 use crate::activity::Activity;
 use crate::peer::log_request;
@@ -14,9 +14,9 @@ use rapp_net::line::{err, ok, write_json};
 use rapp_net::msg::Op;
 use serde_json::{json, Value};
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -43,8 +43,8 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
             return Ok(());
         }
         // Its `offset` is only what the sender supposes: the reply says where to begin.
-        Op::ResPut { term, name, size, mtime, .. } => {
-            take(state, s, peer, (&term, &name), size, mtime).await;
+        Op::ResPut { term, name, size, mtime, again, .. } => {
+            take(state, s, peer, (&term, &name), (size, mtime), again).await;
             return Ok(());
         }
         _ => return write_json(&mut s, &err("unknown op")).await,
@@ -106,6 +106,16 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     taken(&mut s, wait).await;
 }
 
+/// How long a put `again` waits for the one before it, which may still be on its way to its place.
+const AGAIN_WAIT: Duration = Duration::from_secs(5);
+
+/// What a file that is sent here finds.
+enum Place {
+    New(Inbox),
+    /// It was taken before, and is this.
+    Taken(PathBuf),
+}
+
 /// Where a file that is being sent here goes.
 struct Inbox {
     /// The part, open behind its first `have` bytes.
@@ -117,9 +127,9 @@ struct Inbox {
     claim: store::Claim,
 }
 
-/// The place for `name` from the device `from`, which says itself who it is: that only picks the directory. `Err` is the
-/// refusal as a reply.
-async fn inbox(state: &Arc<State>, from: Option<&str>, (term, name): (&str, &str), size: u64, mtime: u64, ts: u64) -> Result<Inbox, Value> {
+/// The place for `name` from the device `from`, which says itself who it is: that only picks the directory, and whose files a
+/// put `again` may find. `Err` is the refusal as a reply.
+async fn place(state: &Arc<State>, from: Option<&str>, (term, name): (&str, &str), (size, mtime): (u64, u64), again: bool, ts: u64) -> Result<Place, Value> {
     let (data, _) = here(state)?;
     let from = from.ok_or_else(|| err("no device id"))?;
     if mtime > MAX_MTIME {
@@ -128,26 +138,48 @@ async fn inbox(state: &Arc<State>, from: Option<&str>, (term, name): (&str, &str
     alive(state, term).await?;
     let (day, name) = (crate::ai_usage::time::day((ts / 1000) as i64).replace('-', ""), name::safe_name(name));
     let at = store::sent_path(&data, from, &day, &name, size, mtime);
+    let until = Instant::now() + AGAIN_WAIT;
+    let claim = loop {
+        match store::Claim::take(&at) {
+            Some(c) => break c,
+            None if again && Instant::now() < until => tokio::time::sleep(Duration::from_millis(50)).await,
+            None => return Err(err("busy")),
+        }
+    };
+    let (state, term, from) = (state.clone(), term.to_string(), from.to_string());
     let work = move || {
-        let claim = store::Claim::take(&at).ok_or("busy")?;
+        // Behind the claim: whoever had it before has put its file on the list.
+        if let Some(p) = again.then(|| taken_before(&state.res.list(&term), &from, &name, size, mtime)).flatten() {
+            return Ok(Place::Taken(p));
+        }
         let have = store::start_of(store::look(&at).1, size, mtime);
         let part = store::open_part(&data, &at, have).map_err(|e| store::why(&e))?;
-        Ok(Inbox { part, have, at, name, claim })
+        Ok(Place::New(Inbox { part, have, at, name, claim }))
     };
-    let opened: Result<Inbox, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
+    let opened: Result<Place, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
     opened.map_err(err)
 }
 
+/// The file that the device `from` has put into the session of `grants` as `name` (`safe_name`), the last when there are more,
+/// if it is still there as it came: of this size and time, as a part is compared by.
+fn taken_before(grants: &[Grant], from: &str, name: &str, size: u64, mtime: u64) -> Option<PathBuf> {
+    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| name::made_of(n, name));
+    let same = |p: &Path| size_of(p) == Some(size) && store::look(p).0.is_some_and(|h| h.mtime == mtime);
+    grants.iter().rev().find(|g| g.how == How::Put && g.by == from && named(&g.path) && same(&g.path)).map(|g| g.path.clone())
+}
+
 /// `res_put`: `{"ok":true,"have"}`, then the bytes from `have` to `size` come, and `{"ok":true,"path","addr"}` once the file
-/// is in its place and on the session's list; or the refusal, at any point. One line in the trace.
-async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str, &str), size: u64, mtime: u64) {
+/// is in its place and on the session's list; or the refusal, at any point. One line in the trace. `again`: one that was taken
+/// before is not taken twice; then `have` is all of it, and its path follows at once.
+async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str, &str), (size, mtime): (u64, u64), again: bool) {
     let ts = now_ms();
     let ready = match crate::term::allowed(state) {
         Err(e) => Err(err(&e)),
-        Ok(_) => in_time(ANSWER_WAIT, inbox(state, peer.id.as_deref(), (term, name), size, mtime, ts)).await,
+        Ok(_) => in_time(ANSWER_WAIT, place(state, peer.id.as_deref(), (term, name), (size, mtime), again, ts)).await,
     };
     let r = match &ready {
-        Ok(i) => ok(json!({"have": i.have})),
+        Ok(Place::New(i)) => ok(json!({"have": i.have})),
+        Ok(Place::Taken(_)) => ok(json!({"have": size})),
         Err(r) => r.clone(),
     };
     log_request(state, peer, json!({"op": "res_put"}), &r);
@@ -155,24 +187,35 @@ async fn take(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, name): (&str,
     tell(&mut s, &r).await;
     let (mut path, mut bytes, mut last) = (name.to_string(), 0, None);
     let mut result = r["error"].as_str().unwrap_or("ok");
-    if let Ok(i) = ready {
-        path = i.at.with_file_name(&i.name).to_string_lossy().into_owned();
-        let (told, kept) = keep(&mut s, i, size, mtime, &state.activity, &mut bytes).await;
-        let reply = match kept {
-            Ok(p) => {
-                path = p.to_string_lossy().into_owned();
-                let by = peer.id.clone().unwrap_or_default();
-                state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
-                saved(state).await;
-                let addr = here(state).map(|(_, device)| rapp_net::res_addr::format(&device, term, &path)).ok();
-                ok(json!({"path": told_path(&path), "addr": addr}))
-            }
-            Err(e) => {
-                result = e;
-                err(e)
-            }
-        };
-        last = (!told).then_some(reply);
+    let there = |path: &str| {
+        let addr = here(state).map(|(_, device)| rapp_net::res_addr::format(&device, term, path)).ok();
+        ok(json!({"path": told_path(path), "addr": addr}))
+    };
+    match ready {
+        Err(_) => {}
+        Ok(Place::Taken(p)) => {
+            path = p.to_string_lossy().into_owned();
+            last = Some(there(&path));
+        }
+        Ok(Place::New(i)) => {
+            path = i.at.with_file_name(&i.name).to_string_lossy().into_owned();
+            let (told, kept) = keep(&mut s, i, size, mtime, &state.activity, &mut bytes).await;
+            let reply = match kept {
+                Ok((p, claim)) => {
+                    path = p.to_string_lossy().into_owned();
+                    let by = peer.id.clone().unwrap_or_default();
+                    state.res.add(term, Grant { path: p, how: How::Put, by, at: now_ms(), seen: None, ok: false });
+                    drop(claim);
+                    saved(state).await;
+                    there(&path)
+                }
+                Err(e) => {
+                    result = e;
+                    err(e)
+                }
+            };
+            last = (!told).then_some(reply);
+        }
     }
     if let Ok((data, device)) = here(state) {
         let line = json!({"ts": ts, "op": "put", "dir": "in", "peer": peer.id, "term": term, "path": path, "bytes": bytes, "how": How::Put.as_str(), "ui": false, "result": result});
@@ -198,19 +241,17 @@ async fn tell(s: &mut Pipe, reply: &Value) {
     let _ = timeout(IDLE, write_json(s, reply)).await;
 }
 
-/// The rest of a file out of `s` into its part, and that into its place: the path. What goes wrong on the way is told at
+/// The rest of a file out of `s` into its part, and that into its place: the path, and the claim, which is to be held until the
+/// file is on the list (`place`). What goes wrong on the way is told at
 /// once (then the first value is true): the sender has more to send, and putting the part on the disk can take a while.
 /// A stream that just ends may be a lost sender's too, so the part stays.
-async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity, moved: &mut u64) -> (bool, Result<PathBuf, &'static str>) {
+async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity, moved: &mut u64) -> (bool, Result<(PathBuf, store::Claim), &'static str>) {
     let Inbox { part, have, at, name, claim } = i;
     let (part, end) = fill(s, part, size - have, BROKEN, (|| activity.touch(), std::future::pending()), moved).await;
     if let Err(e) = end {
         tell(s, &err(e)).await;
     }
-    let work = move || {
-        let _claim = claim;
-        store::settle_new(part, &at, &name, mtime, end)
-    };
+    let work = move || store::settle_new(part, &at, &name, mtime, end).map(|p| (p, claim));
     (end.is_err(), tokio::task::spawn_blocking(work).await.unwrap_or(Err("failed")))
 }
 
@@ -284,7 +325,7 @@ mod tests {
             }
         };
         let (kept, said) = tokio::join!(keep(&mut near, i, 300_000, 1_700_000_000_123, &used, &mut moved), sender);
-        assert_eq!((kept, said), ((true, Err("cannot write")), err("cannot write")));
+        assert_eq!((kept.0, kept.1.err(), said), (true, Some("cannot write"), err("cannot write")));
         assert!(moved < 300_000 && part.exists(), "{moved}");
         assert!(!used.quiet_for(Duration::from_secs(600)), "an update waits for it");
     }
@@ -298,8 +339,74 @@ mod tests {
         far.write_all(&[7; 1000]).await.unwrap();
         let began = tokio::time::Instant::now();
         let r = keep(&mut near, i, 300_000, 1_700_000_000_123, &Activity::default(), &mut moved).await;
-        assert_eq!((r, moved, began.elapsed()), ((true, Err(BROKEN)), 1000, IDLE));
+        assert_eq!((r.0, r.1.err(), moved, began.elapsed()), (true, Some(BROKEN), 1000, IDLE));
         assert_eq!(store::start_of(store::look(&at).1, 300_000, 1_700_000_000_123), 1000);
         assert!(store::Claim::take(&at).is_some(), "free again");
+    }
+
+    /// Between its place and the list a file is nowhere to be found by a put `again`.
+    #[tokio::test]
+    async fn a_file_is_claimed_until_it_is_on_the_list() {
+        let t = tempfile::tempdir().unwrap();
+        let i = inbox_in(t.path());
+        let (at, (near, mut far)) = (i.at.clone(), tokio::io::duplex(300_000));
+        far.write_all(&vec![7; 300_000]).await.unwrap();
+        let (mut near, mut moved): (Pipe, _) = (Box::new(near), 0);
+        let (_, kept) = keep(&mut near, i, 300_000, 1_700_000_000_123, &Activity::default(), &mut moved).await;
+        let (path, claim) = kept.ok().unwrap();
+        assert!(path.exists() && store::Claim::take(&at).is_none());
+        drop(claim);
+        assert!(store::Claim::take(&at).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_put_again_waits_for_the_one_before_it() {
+        let d = crate::term_cmd::tests::dev(|req| (req["op"] == "list").then(|| json!({"terms": [{"id": "t"}]}))).await;
+        let (state, ts) = (&d.svc.state, now_ms());
+        let place = |again| place(state, Some("123456789"), ("t", "a.md"), (5, 1_700_000_000_123), again, ts);
+        let Ok(Place::New(i)) = place(true).await else { panic!("never taken") };
+        let began = Instant::now();
+        assert_eq!(place(false).await.err(), Some(err("busy")));
+        assert!(began.elapsed() < AGAIN_WAIT);
+        // It does not end in time.
+        assert_eq!(place(true).await.err(), Some(err("busy")));
+        assert!(began.elapsed() >= AGAIN_WAIT);
+        let (near, mut far) = tokio::io::duplex(100);
+        let (mut near, mut moved, used): (Pipe, _, _) = (Box::new(near), 0, Activity::default());
+        let before = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            far.write_all(b"hello").await.unwrap();
+            let (path, claim) = keep(&mut near, i, 5, 1_700_000_000_123, &used, &mut moved).await.1.ok().unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            state.res.add("t", Grant { path: path.clone(), how: How::Put, by: "123456789".into(), at: 1, seen: None, ok: false });
+            drop(claim);
+            path
+        };
+        let (path, again) = tokio::join!(before, place(true));
+        assert!(matches!(again, Ok(Place::Taken(p)) if p == path));
+    }
+
+    #[test]
+    fn only_what_this_device_put_there_was_taken_before() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(t.path()).unwrap();
+        let grant = |name: &str, how| {
+            let path = dir.join(name);
+            std::fs::write(&path, "hello").unwrap();
+            File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123)).unwrap();
+            Grant { path, how, by: "123456789".into(), at: 1, seen: None, ok: false }
+        };
+        let find = |g: &[Grant], from, size, mtime| taken_before(g, from, "a.md", size, mtime).map(|p| p.file_name().unwrap().to_str().unwrap().to_string());
+        let put = [grant("a.md", How::Put), grant("a-2.md", How::Put), grant("b.md", How::Put)];
+        let ask = |g: &[Grant]| find(g, "123456789", 5, 1_700_000_000_123);
+        assert_eq!(ask(&put).as_deref(), Some("a-2.md"), "the last");
+        assert_eq!(ask(&put[..1]).as_deref(), Some("a.md"));
+        assert_eq!(ask(&put[2..]), None);
+        assert_eq!(ask(&[grant("a.md", How::Said)]), None);
+        for (from, size, mtime) in [("234567891", 5, 1_700_000_000_123), ("123456789", 6, 1_700_000_000_123), ("123456789", 5, 1_700_000_000_124), ("123456789", 5, 0)] {
+            assert_eq!(find(&put, from, size, mtime), None, "{from} {size} {mtime}");
+        }
+        std::fs::remove_file(dir.join("a-2.md")).unwrap();
+        assert_eq!(ask(&put).as_deref(), Some("a.md"), "the other is gone");
     }
 }

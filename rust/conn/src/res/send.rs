@@ -18,7 +18,7 @@ use tokio::time::timeout;
 const LAST_WAIT: Duration = Duration::from_secs(300);
 /// The same when it takes no more bytes: why not may come right behind.
 const WHY_WAIT: Duration = Duration::from_secs(5);
-/// Every byte was sent but the connection went, or the other device kept silent, before its last word.
+/// Every byte was sent but the connection went, the other device kept silent, or the put was given up, before its last word.
 const NO_ANSWER: &str = "no answer";
 /// The time between two lines about how far a put is, at least.
 const TELL_EVERY: Duration = Duration::from_millis(250);
@@ -48,10 +48,10 @@ pub struct Source {
 
 /// Sends `src` into session `term` of `device`, which `taker` is: `{"ok":true,"path","addr"}` with its path there. `moved` counts
 /// the bytes that went. Nothing the other device says is taken at its word, and its path is one that can be pasted into a
-/// terminal.
-pub async fn put(taker: &impl Taker, device: &str, term: &str, src: Source, moved: &mut u64) -> Result<Value, String> {
+/// terminal. `again`: the last put of it ended as `NO_ANSWER`, so when it is there, that one's path is wanted and no second copy.
+pub async fn put(taker: &impl Taker, device: &str, term: &str, src: Source, again: bool, moved: &mut u64) -> Result<Value, String> {
     let Source { file, size, mtime, name } = src;
-    let (s, head) = taker.ask(&Op::ResPut { term: term.into(), name, size, offset: 0, mtime }).await?;
+    let (s, head) = taker.ask(&Op::ResPut { term: term.into(), name, size, offset: 0, mtime, again }).await?;
     let have = head["have"].as_u64().filter(|h| *h <= size).ok_or("bad reply")?;
     taker.moves(have);
     let last = upload(s, file, (have, size, mtime), taker, moved).await?;
@@ -101,16 +101,9 @@ fn absolute(path: &str) -> bool {
 async fn upload(s: Pipe, file: File, range: (u64, u64, u64), taker: &impl Taker, moved: &mut u64) -> Result<Value, &'static str> {
     let (mut r, mut w) = tokio::io::split(s);
     let mut last = std::pin::pin!(read_json(&mut r));
-    let sending = async {
-        let end = send(&mut w, file, range, |at| taker.moves(at), moved).await;
-        if end == "ok" {
-            let _ = timeout(IDLE, w.flush()).await;
-        }
-        end
-    };
     let end = tokio::select! {
         biased;
-        end = sending => end,
+        end = send(&mut w, file, range, |at| taker.moves(at), moved) => end,
         said = &mut last => return match said {
             Ok(v) if v["ok"] == true => Err("bad reply"),
             said => said.map_err(|_| BROKEN),
@@ -122,14 +115,24 @@ async fn upload(s: Pipe, file: File, range: (u64, u64, u64), taker: &impl Taker,
         BROKEN => WHY_WAIT,
         _ => return Err(end),
     };
-    tokio::select! {
-        said = timeout(wait, last) => match said {
-            Ok(Ok(v)) if end == "ok" || v["ok"] != true => Ok(v),
-            // Every byte went, so the file may have landed: sending again would make a copy.
-            _ if end == "ok" => Err(NO_ANSWER),
-            _ => Err(BROKEN),
-        },
-        _ = taker.unwanted() => Err(BROKEN),
+    // The last word may come before this is done.
+    let flushing = async {
+        if end == "ok" {
+            let _ = timeout(IDLE, w.flush()).await;
+        }
+        std::future::pending::<()>().await
+    };
+    let said = tokio::select! {
+        biased;
+        said = timeout(wait, last) => said.ok().and_then(Result::ok),
+        _ = taker.unwanted() => None,
+        _ = flushing => None,
+    };
+    match said {
+        Some(v) if end == "ok" || v["ok"] != true => Ok(v),
+        // Every byte went, so the file may have landed, also when nobody waits any more: only `again` makes no copy.
+        _ if end == "ok" => Err(NO_ANSWER),
+        _ => Err(BROKEN),
     }
 }
 
@@ -176,10 +179,12 @@ mod tests {
     use rapp_net::line::write_json;
     use std::cell::RefCell;
     use std::io::Write;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
     use tokio::io::DuplexStream;
 
-    /// Wants the file sent to the end.
-    struct Waits;
+    /// Wants the file sent to the end, or for so long.
+    struct Waits(Option<Duration>);
 
     impl Taker for Waits {
         async fn ask(&self, _: &Op) -> Result<(Pipe, Value), String> {
@@ -189,7 +194,33 @@ mod tests {
         fn moves(&self, _: u64) {}
 
         async fn unwanted(&self) {
-            std::future::pending().await
+            match self.0 {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    /// Takes every byte at once, but is never done with a flush.
+    struct NoFlush(DuplexStream);
+
+    impl tokio::io::AsyncRead for NoFlush {
+        fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for NoFlush {
+        fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.0).poll_write(cx, buf)
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Pending
         }
     }
 
@@ -284,12 +315,18 @@ mod tests {
 
     /// What `upload` gives for a file of `len` bytes announced with 3000, and how many it sent, against `far`.
     async fn run<F: std::future::Future<Output = ()>>(len: usize, far: impl FnOnce(DuplexStream) -> F) -> (Result<Value, &'static str>, u64) {
+        run_for(None, len, far).await
+    }
+
+    /// The same, where the file is wanted for `wanted`.
+    async fn run_for<F: std::future::Future<Output = ()>>(wanted: Option<Duration>, len: usize, far: impl FnOnce(DuplexStream) -> F) -> (Result<Value, &'static str>, u64) {
         let mut f = tempfile::NamedTempFile::new().unwrap();
         f.write_all(&vec![7; len]).unwrap();
         let (near, other) = tokio::io::duplex(1000);
         let (file, mut moved) = (f.reopen().unwrap(), 0);
         let mtime = time(&file);
-        let work = upload(Box::new(near), file, (0, 3000, mtime), &Waits, &mut moved);
+        let taker = Waits(wanted);
+        let work = upload(Box::new(near), file, (0, 3000, mtime), &taker, &mut moved);
         let other = async {
             far(other).await;
             std::future::pending::<()>().await
@@ -323,6 +360,31 @@ mod tests {
             std::future::pending().await
         };
         assert_eq!(run(3000, gone).await, (Err(NO_ANSWER), 3000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_given_up_after_the_last_byte_may_have_landed() {
+        let began = tokio::time::Instant::now();
+        let wanted = Some(Duration::from_secs(10));
+        assert_eq!(run_for(wanted, 3000, |s| late(s, 60)).await, (Err(NO_ANSWER), 3000));
+        // Not so before it.
+        let still = |s: DuplexStream| async move {
+            let _open = s;
+            std::future::pending().await
+        };
+        assert_eq!(run_for(wanted, 3000, still).await, (Err(BROKEN), 1000));
+        assert_eq!(began.elapsed(), Duration::from_secs(20));
+    }
+
+    /// The other device has it all: its last word may be there before there is an end to sending nothing.
+    #[tokio::test]
+    async fn nothing_left_to_send_needs_only_the_last_word() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        let (near, mut far) = tokio::io::duplex(1000);
+        write_json(&mut far, &ok(json!({"path":"/a"}))).await.unwrap();
+        let mut moved = 0;
+        let r = upload(Box::new(NoFlush(near)), f.reopen().unwrap(), (3000, 3000, 1), &Waits(None), &mut moved).await;
+        assert_eq!((r, moved), (Ok(ok(json!({"path":"/a"}))), 0));
     }
 
     #[tokio::test(start_paused = true)]
