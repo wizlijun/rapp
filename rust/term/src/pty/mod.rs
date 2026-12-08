@@ -84,8 +84,8 @@ pub struct Shared {
     pub input_ms: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
-    /// The `input_ms` of a [`reply::REJECT`] that may need its second step; 0 for none.
-    pub refusing: AtomicU64,
+    /// The rest of a reply that takes more than one step. Locked after `ps` and `shell`.
+    pub next: Mutex<Option<reply::Step>>,
     /// How often `ps` changed (`ps.seq`), its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
     pub ps_seq: AtomicU64,
     /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.

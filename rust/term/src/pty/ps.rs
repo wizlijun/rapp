@@ -839,7 +839,7 @@ mod tests {
     }
 
     fn cmd(text: &str) -> crate::pty::ask::Ask {
-        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true }
+        crate::pty::ask::Ask { kind: "command".into(), text: text.into(), options: vec![], whole: true, buttons: vec![] }
     }
 
     const OC_ASKS: &str = "state=blocked:kind=permission:app=opencode";
