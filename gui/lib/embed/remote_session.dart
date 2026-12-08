@@ -4,6 +4,7 @@ import 'package:flutter/painting.dart' show Offset, Rect;
 import 'package:flutter/services.dart' show KeyEvent;
 
 import '../platform_caps.dart';
+import '../term/attach_source.dart' show FileDropTarget;
 import 'app_profile.dart';
 import '../hub_client.dart' show TermPs;
 import 'app_state.dart';
@@ -82,6 +83,9 @@ class RemoteSession extends ChangeNotifier {
 
   /// A terminal stage takes a direct-typing stroke (soft keyboard, 直打) as a hardware key. Null while no stage is mounted.
   void Function(DirectStroke stroke)? termDirect;
+
+  /// A terminal stage takes the files dropped on it or on its writing panel. Null while no stage is mounted.
+  FileDropTarget? termDrop;
 
   /// A terminal's key bar modifiers (⌃ ⌘, sticky); the app's live in [MainState.appLatch].
   final keyLatch = ModifierLatch();

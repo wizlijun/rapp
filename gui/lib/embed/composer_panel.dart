@@ -119,6 +119,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
     _ed = widget.editor?.call() ??
         (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS
             ? NativeEditor(
+                passFiles: _terminal,
                 onToggleFocus: widget.state.composerKey,
                 onShortcut: (key) {
                   switch (key) {
@@ -589,7 +590,8 @@ List<Widget> composerLayer(
   final ios = touchPlatform(defaultTargetPlatform);
   return [
     Positioned.fill(
-      child: _InputStage(
+      // Files dropped on it find the session by this (FileDrops).
+      child: MetaData(metaData: session, child: _InputStage(
         key: ValueKey(session.sid),
         state: state,
         session: session,
@@ -620,7 +622,7 @@ List<Widget> composerLayer(
               ? _iosStack(context, state, session, port, hold, bottom, stage, upright)
               : _cornerRow(context, state, session, port, keyboard, rowRight, stage),
         ),
-      ),
+      )),
     ),
     // 长语音先让 AI 整理's card, over everything; only the card takes taps (spec §5.3).
     Positioned.fill(
