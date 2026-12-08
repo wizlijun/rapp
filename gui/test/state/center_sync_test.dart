@@ -527,13 +527,58 @@ void main() {
       expect(workspaceOf(d).projects.map((p) => p.id), ['u']);
     });
 
-    test('folded twice in a row, or into one since deleted: an older copy does not bring it back', () {
-      final late = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('k', 'K')])), 10);
-      List<String> ids(KeyedDoc theirs) =>
-          [for (final p in workspaceOf(KeyedDoc.fromJson(open().merge(late.toJson(), theirs.toJson(), first: false))!).projects) p.id];
-      expect(ids(KeyedDoc(alias: {'k': 't', 't': 'u'})..stamp(workspaceItems(Workspace(projects: [Project('u', 'U')])), 20)), ['u']);
-      expect(ids(KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 20})), isEmpty);
-      expect(ids(KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 5})), ['k'], reason: 'changed after that delete');
+    test('a first join does not fold into a project renamed here', () {
+      final theirs = KeyedDoc()..stamp(workspaceItems(Workspace(projects: [Project('t', 'rapp')])), 50);
+      final mine = theirs.copy()..stamp(workspaceItems(Workspace(projects: [Project('t', 'other'), Project('u', 'rapp')])), 70);
+      final d = KeyedDoc.fromJson(open().merge(mine.toJson(), theirs.toJson(), first: true))!;
+      expect(workspaceOf(d).projects.map((p) => p.name), ['other', 'rapp']);
+    });
+
+    group('a project folded elsewhere comes back with a copy from before:', () {
+      KeyedDoc doc(int at, List<Project> ps, {Map<String, String>? alias, Map<String, int>? gone}) =>
+          KeyedDoc(alias: alias, gone: gone)..stamp(workspaceItems(Workspace(projects: ps)), at);
+      List<String> merged(KeyedDoc a, KeyedDoc b) {
+        List<String> one(KeyedDoc x, KeyedDoc y) => [
+              for (final p in workspaceOf(KeyedDoc.fromJson(open().merge(x.toJson(), y.toJson(), first: false))!).projects)
+                '${p.id}:${p.name}[${([for (final m in p.members) m.app.bundle]..sort()).join(',')}]',
+            ]..sort();
+        expect(one(a, b), one(b, a), reason: 'the same either way round');
+        return one(a, b);
+      }
+
+      Project k([String name = 'rapp', String member = 'a']) => Project('k', name, [m(member)]);
+
+      test('the same name is folded again, with the members it got meanwhile', () {
+        final service = doc(100, [Project('t', 'rapp', [m('z')])], alias: {'k': 't'});
+        expect(merged(doc(50, [k()]), service), ['t:rapp[a,z]']);
+        expect(merged(doc(150, [k()]), service), ['t:rapp[a,z]']);
+      });
+
+      test('a renamed one stays, whichever is later', () {
+        final service = doc(100, [Project('t', 'rapp', [m('z')])], alias: {'k': 't'});
+        expect(merged(doc(50, [k('写作')]), service), ['k:写作[a]', 't:rapp[z]']);
+        expect(merged(doc(150, [k('写作')]), service), ['k:写作[a]', 't:rapp[z]']);
+      });
+
+      test('one the service has beside the alias stays', () {
+        final service = doc(100, [Project('t', 'rapp'), k('写作')], alias: {'k': 't'});
+        expect(merged(doc(50, [Project('t', 'rapp')], alias: {'k': 't'}), service), ['k:写作[a]', 't:rapp[]']);
+        final same = doc(100, [Project('t', 'rapp'), k()], alias: {'k': 't'});
+        expect(merged(doc(50, [k()]), same), ['k:rapp[a]', 't:rapp[]']);
+      });
+
+      test('folded twice in a row, whatever the order of the aliases', () {
+        for (final alias in [{'k': 't', 't': 'u'}, {'t': 'u', 'k': 't'}]) {
+          final service = doc(100, [Project('u', 'rapp')], alias: alias);
+          expect(merged(doc(50, [k()]), service), ['u:rapp[a]']);
+          expect(merged(doc(50, [k(), Project('t', 'rapp', [m('b')])]), service), ['u:rapp[a,b]']);
+        }
+      });
+
+      test('into one deleted since: gone, unless changed after that', () {
+        expect(merged(doc(10, [k()]), KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 20})), isEmpty);
+        expect(merged(doc(10, [k()]), KeyedDoc(alias: {'k': 't'}, gone: {'p:t': 5})), ['k:rapp[a]']);
+      });
     });
 
     test('an alias going round in a circle takes nothing out', () {
