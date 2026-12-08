@@ -269,7 +269,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
     let fill = restoring.as_ref().and_then(|r| {
         let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
-        let fill = super::resume::fill(r, &shell_of(&opts.command), &locale, |d| Path::new(d).is_dir());
+        let fill = super::resume::fill(r, &shell_of(&opts.command), &|| super::resume::is_utf8(&locale), |d| Path::new(d).is_dir());
         let resume = r.resume.clone().filter(saved::Resume::ok);
         let prog = resume.as_ref().and_then(|r| r.argv.first()).map(|p| super::fg::prog_name(p));
         // Over the one given: a session is often found only from the directory it was in.

@@ -100,17 +100,18 @@ pub struct Fill {
     pub reported: bool,
 }
 
-/// What a terminal restored from `s`, which runs `shell` in `locale`, gets: the command its program reported, if that can
-/// be typed there and its directory `is_dir` still; else the one it had, through the table; none if that cannot either.
-pub fn fill(s: &Snapshot, shell: &str, locale: &str, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
+/// What a terminal restored from `s`, which runs `shell`, gets: the command its program reported, if that can be typed
+/// there and its directory `is_dir` still; else the one it had, through the table; none if that cannot either. `utf8`:
+/// whether the shell will read UTF-8, only asked when it matters.
+pub fn fill(s: &Snapshot, shell: &str, utf8: &dyn Fn() -> bool, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
     // Checked again: the file may have been edited.
     let usable = |r: &&saved::Resume| r.ok() && r.cwd.as_deref().is_none_or(is_dir);
     let reported = s.resume.as_ref().filter(usable).and_then(|r| {
-        Some(Fill { text: line(&r.argv, shell, locale)?, cwd: r.cwd.clone(), reported: true })
+        Some(Fill { text: line(&r.argv, shell, utf8)?, cwd: r.cwd.clone(), reported: true })
     });
     reported.or_else(|| {
         let cmd = s.cmd.as_ref().or(s.prog.as_ref())?;
-        let text = Some(prefill(cmd)).filter(|t| arrives(t, shell, locale))?;
+        let text = Some(prefill(cmd)).filter(|t| arrives(t, shell, utf8))?;
         Some(Fill { text, cwd: None, reported: false })
     })
 }
@@ -120,12 +121,42 @@ pub fn locale(var: impl Fn(&str) -> Option<String>) -> String {
     ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().filter_map(var).find(|v| !v.is_empty()).unwrap_or_default()
 }
 
-/// Whether `text` typed in `shell` is in its line as it is. Where the locale is not UTF-8, bash (also as macOS's `sh`)
-/// takes a byte from 0x80 on for ESC and a key: `不` has ESC Ctrl-M in it, which runs the line in vi mode. zsh does not.
-fn arrives(text: &str, shell: &str, locale: &str) -> bool {
+/// Whether a program in `locale` reads UTF-8: the name says so, and the system has it. Without it the program stays in the
+/// C locale, as on a server that got the name through ssh.
+pub fn is_utf8(locale: &str) -> bool {
+    named_utf8(locale) && installed(locale)
+}
+
+fn named_utf8(locale: &str) -> bool {
     let locale = locale.to_ascii_lowercase();
-    let keys = ["bash", "sh"].contains(&base(shell)) && !locale.contains("utf-8") && !locale.contains("utf8");
-    text.len() <= MAX_LINE && (text.is_ascii() || !keys)
+    locale.contains("utf-8") || locale.contains("utf8")
+}
+
+/// Whether the system can load `locale` for the characters a program reads. Not asked on Windows.
+fn installed(locale: &str) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(name) = std::ffi::CString::new(locale) else { return false };
+        // SAFETY: the name is NUL-terminated, no base is given, and what was made is freed once.
+        unsafe {
+            let l = libc::newlocale(libc::LC_CTYPE_MASK, name.as_ptr(), std::ptr::null_mut());
+            if !l.is_null() {
+                libc::freelocale(l);
+            }
+            !l.is_null()
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = locale;
+        true
+    }
+}
+
+/// Whether `text` typed in `shell` is in its line as it is. Where it does not read UTF-8, bash (also as macOS's `sh`)
+/// takes a byte from 0x80 on for ESC and a key: `不` has ESC Ctrl-M in it, which runs the line in vi mode. zsh does not.
+fn arrives(text: &str, shell: &str, utf8: &dyn Fn() -> bool) -> bool {
+    text.len() <= MAX_LINE && (text.is_ascii() || !["bash", "sh"].contains(&base(shell)) || utf8())
 }
 
 fn base(shell: &str) -> &str {
@@ -143,14 +174,14 @@ fn hidden(c: char) -> bool {
 
 /// `argv` as a line to type in `shell`, which hands the words on as they are. None for a shell whose quotes are not
 /// known here, and for what does not show as what it is, would be a key, or is too long.
-pub fn line(argv: &[String], shell: &str, locale: &str) -> Option<String> {
+pub fn line(argv: &[String], shell: &str, utf8: &dyn Fn() -> bool) -> Option<String> {
     let name = Some(base(shell)).filter(|s| ["zsh", "bash", "fish"].contains(s))?;
     // With a `=` the first word would set a variable, and the next one be run.
     argv.first().filter(|p| !p.is_empty() && !p.contains('='))?;
     if argv.iter().flat_map(|a| a.chars()).any(|c| c.is_control() || hidden(c)) {
         return None;
     }
-    crate::serve::commands::quote_words(argv, name == "fish").filter(|l| arrives(l, shell, locale))
+    crate::serve::commands::quote_words(argv, name == "fish").filter(|l| arrives(l, shell, utf8))
 }
 
 /// The command as it is to be pre-typed (never with a line end: the user presses Enter).
@@ -306,7 +337,8 @@ mod tests {
         w.iter().map(|w| w.to_string()).collect()
     }
 
-    const UTF8: &str = "en_US.UTF-8";
+    const UTF8: &dyn Fn() -> bool = &|| true;
+    const UNASKED: &dyn Fn() -> bool = &|| panic!("the locale does not matter here");
 
     /// Every shell here hands the words on as they were reported.
     #[cfg(unix)]
@@ -326,9 +358,9 @@ mod tests {
     fn each_shell_has_its_quotes() {
         let argv = words(&["claude", "--resume=x", "a b", r"a\b", "it's"]);
         for shell in ["zsh", "/bin/bash"] {
-            assert_eq!(line(&argv, shell, "").unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
+            assert_eq!(line(&argv, shell, UNASKED).unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
         }
-        assert_eq!(line(&argv, "/opt/bin/fish", "").unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
+        assert_eq!(line(&argv, "/opt/bin/fish", UNASKED).unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
     }
 
     #[test]
@@ -385,21 +417,44 @@ mod tests {
             resume: Some(saved::Resume { argv: words(&["claude", "不"]), cwd: None, at: 1 }),
             ..Default::default()
         };
-        let got = |s: &Snapshot, shell: &str, locale: &str| fill(s, shell, locale, |_| true).map(|f| f.text);
-        for locale in ["", "C", "POSIX", "en_US", "en_US.ISO8859-1", "zh_CN.GBK"] {
-            assert_eq!(got(&s, "/bin/bash", locale), None, "{locale}");
-            assert_eq!(got(&s, "/bin/sh", locale), None, "{locale}");
-            assert_eq!(got(&s, "/bin/zsh", locale).as_deref(), Some("claude '不'"), "{locale}");
-        }
-        for locale in ["en_US.UTF-8", "zh_CN.utf8", "C.Utf-8", "UTF-8", "de_DE.UTF-8@euro"] {
-            assert_eq!(got(&s, "/bin/bash", locale).as_deref(), Some("claude '不'"), "{locale}");
-            assert_eq!(got(&s, "/bin/sh", locale).as_deref(), Some("echo 中"), "{locale}");
-        }
+        let got = |s: &Snapshot, shell: &str, utf8: &dyn Fn() -> bool| fill(s, shell, utf8, |_| true).map(|f| f.text);
+        assert_eq!(got(&s, "/bin/bash", &|| false), None);
+        assert_eq!(got(&s, "/bin/sh", &|| false), None);
+        assert_eq!(got(&s, "/bin/bash", UTF8).as_deref(), Some("claude '不'"));
+        assert_eq!(got(&s, "/bin/sh", UTF8).as_deref(), Some("echo 中"));
+        assert_eq!(got(&s, "/bin/zsh", UNASKED).as_deref(), Some("claude '不'"));
         // The next there is may do.
         s.cmd = Some("claude".into());
-        assert_eq!(got(&s, "/bin/bash", "C").as_deref(), Some("claude --continue"));
+        assert_eq!(got(&s, "/bin/bash", &|| false).as_deref(), Some("claude --continue"));
         s.resume = Some(saved::Resume { argv: words(&["claude", "it's"]), cwd: None, at: 1 });
-        assert_eq!(got(&s, "/bin/bash", "C").as_deref(), Some(r"claude 'it'\''s'"));
+        assert_eq!(got(&s, "/bin/bash", UNASKED).as_deref(), Some(r"claude 'it'\''s'"));
+    }
+
+    #[test]
+    fn a_locale_is_utf8_by_its_name() {
+        for name in ["en_US.UTF-8", "zh_CN.utf8", "C.Utf-8", "UTF-8", "de_DE.UTF-8@euro"] {
+            assert!(named_utf8(name), "{name}");
+        }
+        for name in ["", "C", "POSIX", "en_US", "en_US.ISO8859-1", "zh_CN.GBK"] {
+            assert!(!named_utf8(name) && !is_utf8(name), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_utf8_locale_counts_only_when_it_is_installed() {
+        // Those `locale -a` lists, when it is there.
+        let out = std::process::Command::new("locale").arg("-a").output().map(|o| o.stdout).unwrap_or_default();
+        let here = String::from_utf8_lossy(&out).into_owned();
+        for name in ["C.UTF-8", "en_US.UTF-8", "C.utf8", "en_US.utf8"].into_iter().filter(|n| here.lines().any(|l| l == *n)) {
+            assert!(is_utf8(name), "{name}");
+        }
+        #[cfg(target_os = "macos")]
+        assert!(is_utf8("en_US.UTF-8"));
+        // musl takes any name, and reads UTF-8 in all of them.
+        #[cfg(not(target_env = "musl"))]
+        assert!(!is_utf8("xx_XX.UTF-8"));
+        assert!(!is_utf8("en_US.UTF-8\0"));
     }
 
     #[test]

@@ -628,15 +628,26 @@ async fn a_resume_that_cannot_be_filled_now_is_kept() {
     wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
 }
 
-/// A bash in the C locale, its line in vi mode and its prompt `ps1`, that restores `k`.
-fn c_bash(term: &Path, home: &Path, k: &str, ps1: &str) -> Window {
+/// A bash with `locale`, its line in vi mode and its prompt `ps1`, that restores `k`.
+fn bash_restoring(term: &Path, home: &Path, k: &str, locale: &str, ps1: &str) -> Window {
     std::fs::write(home.join(".bash_profile"), format!("PS1='{ps1}'\nset -o vi\n")).unwrap();
-    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into()), ("LC_ALL", "C".into())];
+    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into()), ("LC_ALL", locale.into())];
     Window::start_env(term, &["--restore", k, "--", "/bin/bash", "-l"], &env, &SEALED)
 }
 
 #[tokio::test]
 async fn a_bash_without_utf8_gets_nothing_it_would_take_for_keys() {
+    nothing_typed_in_bash("C").await;
+}
+
+/// A UTF-8 locale by its name, but no system has it: bash is in the C locale.
+#[cfg(not(target_env = "musl"))]
+#[tokio::test]
+async fn nor_does_one_whose_locale_is_not_installed() {
+    nothing_typed_in_bash("xx_XX.UTF-8").await;
+}
+
+async fn nothing_typed_in_bash(locale: &str) {
     if !Path::new("/bin/bash").is_file() {
         eprintln!("note: /bin/bash is not installed here; the test is skipped");
         return;
@@ -648,7 +659,7 @@ async fn a_bash_without_utf8_gets_nothing_it_would_take_for_keys() {
     let mut snap = save_reported(&term, k, &["echo", "RAN", "不"], home.path());
     (snap.cmd, snap.prog) = (Some("echo RAN 不".into()), Some("echo".into()));
     saved::write(&term, &snap).unwrap();
-    let mut w = c_bash(&term, home.path(), k, "$ ");
+    let mut w = bash_restoring(&term, home.path(), k, locale, "$ ");
     wait_dir(&term);
     // The prompt is known to be empty, as nothing is still to be typed.
     let end = Instant::now() + WAIT;
@@ -682,7 +693,7 @@ async fn the_longest_line_reaches_bash_whole() {
     let long = "x".repeat(1000 - start.len());
     save_reported(&term, k, &["printf", "%s\\n", "it's", "!!", &long], home.path());
     // The prompt takes its time behind the mark, so the line is typed while the terminal driver still collects lines.
-    let mut w = c_bash(&term, home.path(), k, "$(sleep 1)GO> ");
+    let mut w = bash_restoring(&term, home.path(), k, "C", "$(sleep 1)GO> ");
     let end = Instant::now() + WAIT;
     while !w.output().split_once("GO> ").is_some_and(|(_, line)| line.matches('x').count() >= long.len()) {
         assert!(Instant::now() < end, "never typed whole: {:?}", w.output());
@@ -719,22 +730,30 @@ fn no_reports() -> bool {
     root
 }
 
-#[tokio::test]
-async fn a_restored_command_that_dies_at_once_leaves_nothing_to_fill() {
+/// What is stored after the command of a restored terminal, `reported` or the old one, reported and ended at once, while
+/// another program that reported lives on. None: not tried here.
+fn stored_after_the_first_died(reported: bool) -> Option<Snapshot> {
     if no_reports() {
-        return;
+        return None;
     }
-    let Some((d, term, home)) = zsh_setup() else { return };
+    let (d, term, home) = zsh_setup()?;
     let (first, second, up) = (d.path().join("first"), d.path().join("second"), d.path().join("up"));
     let gone = d.path().join("gone");
-    // The first ends once the second, which lives on, has reported as well.
+    // The first ends once the second has reported as well.
     std::fs::write(&second, reporter(&["second"], &gone, &format!("echo $$ > {}; {STAY}", up.display()))).unwrap();
     let then = format!("/bin/sh {} & until [ -s {} ]; do sleep 0.1; done; echo EN''DED", second.display(), up.display());
     std::fs::write(&first, reporter(&["first"], &gone, &then)).unwrap();
     let k = "00000000000000a8";
-    save_reported(&term, k, &["/bin/sh", first.to_str().unwrap()], home.path());
+    let line = format!("/bin/sh {}", first.display());
+    // With its directory gone the reported command is not typed, but the old one.
+    let cwd = if reported { home.path().to_path_buf() } else { home.path().join("later") };
+    let mut snap = save_reported(&term, k, &["/bin/sh", first.to_str().unwrap()], &cwd);
+    if !reported {
+        snap.cmd = Some(line.clone());
+        saved::write(&term, &snap).unwrap();
+    }
     let mut w = zsh_window(&term, home.path(), &["--restore", k]);
-    w.wait_output(&format!("/bin/sh {}", first.display()));
+    w.wait_output(&line);
     w.type_in(b"\r");
     w.wait_output("ENDED");
     let pid: i32 = std::fs::read_to_string(&up).unwrap().trim().parse().unwrap();
@@ -743,7 +762,21 @@ async fn a_restored_command_that_dies_at_once_leaves_nothing_to_fill() {
     let (alive, s) = (process_exists(pid), saved::read(&term, k));
     unsafe { libc::kill(pid, libc::SIGHUP) };
     assert!(alive);
-    assert_eq!(s.expect("a snapshot").resume, None);
+    Some(s.expect("a snapshot"))
+}
+
+#[test]
+fn a_restored_command_that_dies_at_once_leaves_nothing_to_fill() {
+    if let Some(s) = stored_after_the_first_died(true) {
+        assert_eq!(s.resume, None);
+    }
+}
+
+#[test]
+fn an_old_command_that_dies_at_once_takes_no_other_report_along() {
+    if let Some(s) = stored_after_the_first_died(false) {
+        assert_eq!(s.resume.map(|r| r.argv), Some(vec!["second".to_string()]));
+    }
 }
 
 #[tokio::test]
