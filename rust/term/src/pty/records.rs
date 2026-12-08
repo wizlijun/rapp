@@ -3,6 +3,7 @@
 
 use super::hist;
 use super::saved::{self, Loaded, Snapshot};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
@@ -34,6 +35,33 @@ pub struct Index {
     pub starting: HashMap<String, Start>,
     #[cfg(test)]
     reads: usize,
+}
+
+/// What came of [`Index::delete`].
+#[derive(Default, Debug, PartialEq)]
+pub struct Deleted {
+    /// How many were deleted.
+    pub n: usize,
+    /// Those that were not.
+    pub left: Vec<Left>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Left {
+    pub key: String,
+    pub why: &'static str,
+}
+
+/// Why a record was not deleted ([`Left::why`]).
+pub mod why {
+    pub const ALIVE: &str = "alive";
+    /// [`Start::UnderWay`](super::Start::UnderWay).
+    pub const RESTORING: &str = "restoring";
+    /// [`Start::MayCome`](super::Start::MayCome).
+    pub const MAY_COME: &str = "may come";
+    pub const NOT_FOUND: &str = "not found";
+    /// It could not be read or deleted, or has changed meanwhile.
+    pub const FAILED: &str = "failed";
 }
 
 /// How far a terminal being restored is.
@@ -107,28 +135,44 @@ impl Index {
         go.iter().filter(done).count()
     }
 
-    /// Deletes the records `keys`, snapshots and timelines; how many there were. A timeline is also deleted when its snapshot is
-    /// gone. Not those of terminals that are alive or being restored, nor one whose snapshot cannot be read now.
-    pub fn delete(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> usize {
-        if keys.is_empty() || !self.tidy(term_dir, live, boot) {
-            return 0;
+    /// Deletes the records `keys`, snapshots and timelines. A timeline is also deleted when its snapshot is gone. Not those of
+    /// terminals that are alive or being restored, nor one whose snapshot cannot be read now.
+    pub fn delete(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> Deleted {
+        let mut done = Deleted::default();
+        if keys.is_empty() {
+            return done;
         }
-        let mut n = 0;
+        let known = self.tidy(term_dir, live, boot);
         for key in keys.iter().collect::<BTreeSet<_>>() {
-            if live.contains(key) || self.starting.contains_key(key) {
-                continue;
+            let gone = if known { self.delete_one(term_dir, live, boot, key) } else { Err(why::FAILED) };
+            match gone {
+                Ok(()) => done.n += 1,
+                Err(why) => done.left.push(Left { key: key.clone(), why }),
             }
-            let snap = match self.files.get(key).map(|f| &f.got) {
-                Some(Loaded::Snap(s)) if !saved::held(term_dir, s, boot) => Some(s.clone()),
-                Some(Loaded::Snap(_) | Loaded::Unreadable) => continue,
-                Some(Loaded::Bad | Loaded::Missing) | None => None,
-            };
-            n += usize::from(match snap {
-                Some(s) => self.remove(term_dir, &s),
-                None => hist::remove(term_dir, key),
-            });
         }
-        n
+        done
+    }
+
+    /// The error is one of [`why`].
+    fn delete_one(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, key: &str) -> Result<(), &'static str> {
+        if live.contains(key) {
+            return Err(why::ALIVE);
+        }
+        match self.starting.get(key) {
+            Some(Start::UnderWay) => return Err(why::RESTORING),
+            Some(Start::MayCome) => return Err(why::MAY_COME),
+            None => {}
+        }
+        let snap = match self.files.get(key).map(|f| &f.got) {
+            Some(Loaded::Snap(s)) if saved::held(term_dir, s, boot) => return Err(why::ALIVE),
+            Some(Loaded::Snap(s)) => Some(s.clone()),
+            Some(Loaded::Unreadable) => return Err(why::FAILED),
+            Some(Loaded::Bad | Loaded::Missing) | None => None,
+        };
+        match snap {
+            Some(s) => self.remove(term_dir, &s).then_some(()).ok_or(why::FAILED),
+            None => hist::remove(term_dir, key).then_some(()).ok_or(why::NOT_FOUND),
+        }
     }
 
     /// Brings `files` up to date and cleans up: the oldest past [`MAX_RECORDS`], files that are no snapshots, and timelines that
@@ -144,10 +188,11 @@ impl Index {
             self.looked = Some(Instant::now());
         }
         let bad = self.files.iter().filter(|(k, f)| f.got == Loaded::Bad && !in_use(k));
-        for key in bad.map(|(k, _)| k.clone()).collect::<Vec<_>>() {
-            self.look_again_at(&key);
-            // Perhaps it has been written again since.
-            if saved::load(term_dir, &key) == Loaded::Bad {
+        for (key, stamp) in bad.map(|(k, f)| (k.clone(), f.stamp)).collect::<Vec<_>>() {
+            // Perhaps it has been written again since: then it is one like any other.
+            self.read(term_dir, &key, stamp, SystemTime::now());
+            if self.files.get(&key).is_some_and(|f| f.got == Loaded::Bad) {
+                self.look_again_at(&key);
                 saved::remove(term_dir, &key);
             }
         }
@@ -629,6 +674,11 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn deleted(n: usize, left: &[(u64, &'static str)]) -> Deleted {
+        Deleted { n, left: left.iter().map(|&(n, why)| Left { key: k(n), why }).collect() }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn clearing_leaves_history() {
         let d = short_dir();
@@ -661,18 +711,38 @@ mod tests {
         let d = short_dir();
         let _l = holder_socket(d.path());
         let (mut i, live) = some_of_each(d.path());
-        assert_eq!((i.delete(d.path(), &live, None, &[]), left(d.path())), (0, all()));
+        assert_eq!((i.delete(d.path(), &live, None, &[]), left(d.path())), (Deleted::default(), all()));
         let keys = [1, 1, 3, LIVE, BUSY, STARTS, LATE, 99].map(k);
         let rest = vec![2, 4, 5, LIVE, BUSY, STARTS, LATE];
-        assert_eq!((i.delete(d.path(), &live, None, &keys), left(d.path())), (2, (rest.clone(), rest)));
-        assert_eq!(i.delete(d.path(), &live, None, &["../x".into()]), 0);
+        let kept = [(LIVE, why::ALIVE), (BUSY, why::ALIVE), (STARTS, why::RESTORING), (LATE, why::MAY_COME), (99, why::NOT_FOUND)];
+        assert_eq!((i.delete(d.path(), &live, None, &keys), left(d.path())), (deleted(2, &kept), (rest.clone(), rest)));
+        let odd = Deleted { n: 0, left: vec![Left { key: "../x".into(), why: why::NOT_FOUND }] };
+        assert_eq!(i.delete(d.path(), &live, None, &["../x".into()]), odd);
         // One whose snapshot is gone or no good still has its timeline.
         saved::remove(d.path(), &k(2));
         std::fs::write(saved::path(d.path(), &k(4)), "{").unwrap();
         saved::remove(d.path(), &k(LIVE));
         saved::remove(d.path(), &k(STARTS));
-        assert_eq!(i.delete(d.path(), &live, None, &[2, 4, LIVE, STARTS].map(k)), 2);
+        assert_eq!(i.delete(d.path(), &live, None, &[2, 4, LIVE, STARTS].map(k)), deleted(2, &[(LIVE, why::ALIVE), (STARTS, why::RESTORING)]));
         assert_eq!(left(d.path()), (vec![5, BUSY, LATE], vec![5, LIVE, BUSY, STARTS, LATE]));
+    }
+
+    /// The snapshot was no good when it was last looked at, and its holder, which does not answer, has written it again.
+    #[cfg(unix)]
+    #[test]
+    fn one_that_turns_out_good_keeps_its_timeline() {
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        let told = timeline(d.path(), 1, "{}\n");
+        put(d.path(), &cut(1, NOW));
+        std::fs::write(saved::path(d.path(), &k(1)), "{").unwrap();
+        age(d.path());
+        let mut i = Index::default();
+        assert!(i.ended(d.path(), &[k(1)].into(), None).is_empty());
+        // In place: the directory does not tell.
+        put(d.path(), &Snapshot { pid: Some(std::process::id()), ..cut(1, NOW) });
+        assert_eq!(i.delete(d.path(), &HashSet::new(), None, &[k(1)]), deleted(0, &[(1, why::ALIVE)]));
+        assert!(told.exists() && saved::read(d.path(), &k(1)).is_some());
     }
 
     #[cfg(unix)]
@@ -686,14 +756,14 @@ mod tests {
         i.ended(d.path(), &live, None);
         let (dir, locked) = (d.path().join("saved"), saved::path(d.path(), &k(3)));
         lock_out(&locked, 0);
-        assert_eq!(i.delete(d.path(), &live, None, &[k(3)]), 0);
+        assert_eq!(i.delete(d.path(), &live, None, &[k(3)]), deleted(0, &[(3, why::FAILED)]));
         lock_out(&locked, 0o600);
         // It can be written and not listed.
         std::fs::write(dir.join(".new"), "").unwrap();
         lock_out(&dir, 0o300);
         let done = (i.clear(d.path(), &live, None, NOW, &[]), i.clear(d.path(), &live, None, NOW, &[k(1)]), i.delete(d.path(), &live, None, &[k(1), k(3)]));
         lock_out(&dir, 0o700);
-        assert_eq!((done, left(d.path())), ((0, 0, 0), all()));
+        assert_eq!((done, left(d.path())), ((0, 0, deleted(0, &[(1, why::FAILED), (3, why::FAILED)])), all()));
         assert!(!saved::read(d.path(), &k(1)).unwrap().cleared);
     }
 

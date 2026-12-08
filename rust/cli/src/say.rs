@@ -157,6 +157,30 @@ pub fn pick_keys(r: &Value, picks: &[String]) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
+/// Why `restore --forget` did nothing.
+pub fn forget_error(e: &str) -> String {
+    match e {
+        "text terminal busy" => "有终端没有回应，什么都没有动；等一会再试".into(),
+        "unknown cmd" => "本机的 rApp 服务版本旧，重开 rApp 再试".into(),
+        _ => format!("没有成功：{}", plain(e)),
+    }
+}
+
+/// A line for each record that `restore --forget <编号>…` did not delete.
+pub fn not_deleted(r: &Value) -> Vec<String> {
+    let line = |l: &Value| {
+        let why = match l["why"].as_str().unwrap_or_default() {
+            "alive" => "还开着，没有删；先结束它",
+            "restoring" => "正在恢复，没有删",
+            "may come" => "刚才没有恢复成，窗口可能还会出来，没有删；过 5 分钟再试",
+            "not found" => "没有这份记录",
+            _ => "没有删掉；再试一次",
+        };
+        format!("{}：{why}", plain(l["key"].as_str().unwrap_or_default()))
+    };
+    r["left"].as_array().into_iter().flatten().map(line).collect()
+}
+
 /// What `restore` ended with: the line, and whether it is a failure.
 pub fn restored(r: &Value) -> (String, bool) {
     let n = r["ids"].as_array().map_or(0, Vec::len);

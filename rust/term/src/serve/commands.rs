@@ -1,15 +1,16 @@
-//! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end. Only this machine's
-//! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
-//! and nowhere else. What is sent, shown or run is in no event and no error.
+//! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end, and what is recorded of
+//! those that were. Only this machine's own service sends these, never one forwarded from a peer. The terminal is found, and
+//! who opened it is checked, here and nowhere else. What is sent, shown, run or recorded is in no event and no error.
 
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
 use crate::by::{self, By, Caller};
 use crate::id::{is_term, TermId};
 use crate::key;
+use crate::pty::hist;
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
-use crate::pty::saved::{self, Snapshot};
+use crate::pty::saved::{self, Loaded, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
@@ -55,6 +56,8 @@ pub mod code {
     pub const UNSURE: &str = "unsure";
     /// The terminal was found, and ended before this was done.
     pub const GONE: &str = "gone";
+    /// There is a record of the terminal, and it could not be read.
+    pub const UNREADABLE: &str = "unreadable";
 }
 
 /// The most terminals one caller has open at a time.
@@ -168,6 +171,28 @@ fn sent_code(p: Probe) -> String {
             _ => e,
         },
     }
+}
+
+/// The terminal with the key `key`.
+fn id_of(key: &str) -> String {
+    TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
+}
+
+/// A terminal that is not alive, as `hist` tells it. What a program or a person put there may hold control or bidi characters:
+/// they are left out.
+fn ended_row(s: Snapshot) -> Value {
+    let mut v = json!({ "key": s.key, "name": super::plain(s.name), "started": s.started, "saved": s.saved });
+    for (k, x) in [
+        ("prog", s.prog.map(|p| json!(super::plain(p)))),
+        ("first", s.first.map(|f| json!(super::plain(f)))),
+        ("by", s.by.map(|b| json!(b))),
+        ("end", s.end.map(|e| json!(e))),
+    ] {
+        if let Some(x) = x {
+            v[k] = x;
+        }
+    }
+    v
 }
 
 impl Worker {
@@ -418,6 +443,88 @@ impl Worker {
             Err(Probe::Refused(e)) if e == "unsupported" => Err(refused(code::OLD_WINDOW, &st)),
             Err(Probe::Refused(e)) => Err(refused(&e, &st)),
         }
+    }
+
+    /// The terminals that are not alive, the last to end first. Only snapshots are read, no timeline.
+    pub(super) async fn hist(&self) -> Value {
+        let live = self.pty_statuses().await;
+        let rows = |r: Vec<Snapshot>| r.into_iter().map(ended_row).collect::<Vec<Value>>();
+        let rows = self.with_records(&live, move |r, dir, live, boot| rows(r.ended(dir, live, boot))).await;
+        json!({ "ok": true, "hist": rows })
+    }
+
+    /// The record of the terminal `term`, alive or not, with the page of its timeline that begins at the byte `from`
+    /// ([`hist::page`]). Its lines go out as the JSON they are in the file, so an answer is hardly longer than a page. Neither the
+    /// service nor the CLI limits the length of an answer.
+    pub(super) async fn show(&self, term: &str, from: u64) -> Value {
+        self.find_record(term, from).await.unwrap_or_else(|e| e)
+    }
+
+    /// [`Worker::show`]; the error is the answer. An id or a key (an old one too) is looked up as it is, whoever else is silent. A
+    /// name is that of a live terminal ([`Worker::resolve`]), and only when there is none that of one that ended.
+    async fn find_record(&self, term: &str, from: u64) -> Result<Value, Value> {
+        if let Some(key) = key::named(term) {
+            let st = self.by_id(&key).await;
+            match self.record(&key, st.as_ref().ok(), from).await {
+                Err(code::NOT_FOUND) if matches!(st, Err(true)) => return Err(json!({ "error": code::BUSY })),
+                // A name can be written like a key.
+                Err(code::NOT_FOUND) if !is_term(term) => {}
+                Err(code::NOT_FOUND) => return Err(json!({ "error": code::NOT_FOUND })),
+                r => return r.map_err(|e| json!({ "error": e, "term": id_of(&key) })),
+            }
+        }
+        let (key, st) = match self.resolve(term).await {
+            Ok(st) => (st.key.clone().ok_or_else(|| refused(code::OLD_WINDOW, &st))?, Some(st)),
+            Err(e) if e["error"] == code::NOT_FOUND && !is_term(term) => (self.ended_called(term).await?, None),
+            Err(e) => return Err(e),
+        };
+        self.record(&key, st.as_ref(), from).await.map_err(|e| json!({ "error": e, "term": id_of(&key) }))
+    }
+
+    /// The key of the one terminal called `name` that is not alive; the error is the answer.
+    async fn ended_called(&self, name: &str) -> Result<String, Value> {
+        let (live, name) = (self.pty_statuses().await, name.to_string());
+        let called = move |all: Vec<Snapshot>| all.into_iter().filter(|s| s.name == name).map(|s| s.key).collect::<Vec<_>>();
+        let mut keys = self.with_records(&live, move |r, dir, live, boot| called(r.ended(dir, live, boot))).await;
+        match keys.len() {
+            0 => Err(json!({ "error": code::NOT_FOUND })),
+            1 => Ok(keys.remove(0)),
+            _ => Err(json!({ "error": code::AMBIGUOUS, "ids": keys.iter().map(|k| id_of(k)).collect::<Vec<_>>() })),
+        }
+    }
+
+    /// The answer of [`Worker::show`] for `key`, whose holder gave the status `st`; none when it gave none.
+    async fn record(&self, key: &str, st: Option<&Status>, from: u64) -> Result<Value, &'static str> {
+        let (dir, boot, key) = (self.opts.pty_dir.clone(), self.boot_time(), key.to_string());
+        let called = st.map(|s| s.name.clone());
+        let read = move || {
+            let (lines, next) = match hist::page(&dir, &key, from) {
+                Ok(page) => page,
+                // One from before there were timelines, or on Windows, which keeps none.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && from == 0 => Default::default(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(code::NOT_FOUND),
+                Err(_) => return Err(code::UNREADABLE),
+            };
+            let snap = match saved::load(&dir, &key) {
+                Loaded::Snap(s) => Some(*s),
+                Loaded::Unreadable => return Err(code::UNREADABLE),
+                Loaded::Missing | Loaded::Bad => None,
+            };
+            let live = called.is_some() || snap.as_ref().is_some_and(|s| saved::held(&dir, s, boot));
+            if snap.is_none() && !live && lines.is_empty() && next.is_none() && from == 0 {
+                return Err(code::NOT_FOUND);
+            }
+            let mut snap = snap.unwrap_or_else(|| Snapshot { key: key.clone(), ..Default::default() });
+            // It may have been renamed since.
+            if let Some(name) = called {
+                snap.name = name;
+            }
+            let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
+            v["lines"] = Value::Array(lines);
+            Ok(v)
+        };
+        // Up to 2 MB: not on the thread that carries what is typed and shown.
+        tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE))
     }
 
     /// End the terminal `term` for the one who opened it.

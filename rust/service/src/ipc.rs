@@ -213,7 +213,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         continue;
                     }
                     // The `rapp term` commands; `term_open` is the app's.
-                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" => {
+                    "term_ls" | "term_find" | "term_open_cmd" | "term_send" | "term_read" | "term_end" | "term_hist" | "term_show" => {
                         let mut gone = false;
                         let left = async {
                             left(lines.get_mut()).await;
@@ -250,6 +250,13 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                         crate::term::local(state, &json!({"op": "restore", "keys": keys}), wait).await
                     }
                     "term_forget" => crate::term::local(state, &json!({"op": "forget", "keys": []}), Duration::from_secs(30)).await,
+                    // Only here: no other device can have a record deleted. Never without keys: a mistake must not become all of them.
+                    "term_delete" => match serde_json::from_value::<Vec<String>>(cmd["keys"].clone()) {
+                        Ok(keys) if !keys.is_empty() => {
+                            crate::term::local(state, &json!({"op": "delete", "keys": keys}), Duration::from_secs(30)).await
+                        }
+                        _ => err("keys"),
+                    },
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,

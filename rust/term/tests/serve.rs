@@ -2857,8 +2857,251 @@ async fn the_commands_are_off_with_terminals() {
         open_cmd(None, None, "/tmp", &[]),
         say(None, "x", "x", None),
         end_own(None, "x"),
+        json!({"op": "hist"}),
+        show("x"),
+        json!({"op": "delete", "keys": ["x"]}),
     ] {
         assert_eq!(one(&w, req).await, json!({"error": "terminal sessions are off"}));
     }
     w.stop().await;
+}
+
+/// The record of a terminal that is gone, and its timeline.
+fn write_record(dir: &Path, snap: Value, timeline: &str) {
+    let key = snap["key"].as_str().unwrap().to_string();
+    let mut s = json!({"v": 1, "name": "t", "shell": "/bin/sh", "started": 10, "saved": 20});
+    s.as_object_mut().unwrap().extend(snap.as_object().unwrap().clone());
+    rapp_term::pty::saved::write(dir, &serde_json::from_value(s).unwrap()).unwrap();
+    std::fs::create_dir_all(dir.join("hist")).unwrap();
+    std::fs::write(rapp_term::pty::hist::path(dir, &key), timeline).unwrap();
+}
+
+const N1: &str = "1796734500T00";
+const N2: &str = "1796734500T0A";
+
+fn show(term: &str) -> Value {
+    json!({"op": "show", "term": term})
+}
+
+/// Whether the snapshot and the timeline of `key` are there.
+fn there(dir: &Path, key: &str) -> (bool, bool) {
+    (rapp_term::pty::saved::path(dir, key).exists(), rapp_term::pty::hist::path(dir, key).exists())
+}
+
+#[tokio::test]
+async fn hist_has_all_that_ended_newest_first() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    assert_eq!(one(&w, json!({"op": "hist"})).await, json!({"ok": true, "hist": []}));
+    let by = json!({"dev": DEV, "term": FAKE, "name": "boss"});
+    let end = |how: &str, at: u64| json!({"how": how, "at": at, "state": "done", "by": by});
+    // What no timeline is read for: these are none.
+    write_record(&dir, json!({"key": K1, "saved": 300}), "x");
+    write_record(&dir, json!({"key": K2, "end": {"how": "signal", "at": 200}}), "x");
+    write_record(&dir, json!({"key": N1, "end": end("ended", 400), "prog": "claude", "first": "修\u{202e}崩溃", "by": by, "cwd": "/secret", "cmd": "claude"}), "x");
+    write_record(&dir, json!({"key": N2, "end": {"how": "exited", "at": 100}, "cleared": true}), "x");
+    write_record(&dir, json!({"key": K3, "saved": 999}), "x");
+    let (_task, _asked) = fake_holder(&w, json!({"key": K3}), |_| None);
+    let row = |key: &str, saved: u64| json!({"key": key, "name": "t", "started": 10, "saved": saved});
+    let with = |mut v: Value, more: Value| {
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        v
+    };
+    let want = [
+        with(row(N1, 20), json!({"prog": "claude", "first": "修崩溃", "by": by, "end": end("ended", 400)})),
+        row(K1, 300),
+        with(row(K2, 20), json!({"end": {"how": "signal", "at": 200}})),
+        with(row(N2, 20), json!({"end": {"how": "exited", "at": 100}})),
+    ];
+    assert_eq!(one(&w, json!({"op": "hist"})).await, json!({"ok": true, "hist": want}));
+    // The user is asked about none of them any more, and all are history still.
+    assert_eq!(one(&w, json!({"op": "forget"})).await["ok"], true);
+    assert_eq!(one(&w, json!({"op": "hist"})).await["hist"], json!(want));
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn show_takes_an_id_a_key_or_a_name() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let line = json!({"t": "open", "at": 1});
+    let timeline = format!("{line}\n{{\"t\":\"half");
+    write_record(&dir, json!({"key": N1, "name": "a", "cwd": "/x", "first": "why", "end": {"how": "exited", "at": 5}}), &timeline);
+    write_record(&dir, json!({"key": K1, "name": "b"}), &timeline);
+    write_record(&dir, json!({"key": K2, "name": "twice", "saved": 30}), &timeline);
+    write_record(&dir, json!({"key": N2, "name": "twice", "saved": 40}), &timeline);
+    // Named like the first one's key.
+    write_record(&dir, json!({"key": K3, "name": "1796734599t00"}), &timeline);
+    let id = |key: &str| format!("term:pty:{key}");
+    for (term, key) in [
+        (N1, N1),
+        ("1796734500t00", N1),
+        ("term:pty:1796734500t00", N1),
+        ("a", N1),
+        (K1, K1),
+        ("term:pty:00000000000000a1", K1),
+        ("b", K1),
+        ("1796734599t00", K3),
+    ] {
+        let v = one(&w, show(term)).await;
+        let got = (&v["ok"], &v["term"], &v["live"], &v["snap"]["key"], &v["lines"], &v["next"]);
+        assert_eq!(got, (&json!(true), &json!(id(key)), &json!(false), &json!(key), &json!([line]), &Value::Null), "{term}");
+    }
+    let snap = &one(&w, show("a")).await["snap"];
+    assert_eq!((&snap["name"], &snap["cwd"], &snap["first"], &snap["end"]["how"]), (&json!("a"), &json!("/x"), &json!("why"), &json!("exited")));
+    assert_eq!(one(&w, show("twice")).await, json!({"error": "ambiguous", "ids": [id(N2), id(K2)]}));
+    for none in ["nobody", "1796734500T99", "term:pty:1796734500T99", "term:pty:b", "term:pty:../x", "../x", ""] {
+        assert_eq!(one(&w, show(none)).await, json!({"error": "not found"}), "{none}");
+    }
+    // A name is first that of one that is alive.
+    let (win, live) = window(&w, "a", CAT).await;
+    let key = live.strip_prefix("term:pty:").unwrap();
+    for term in ["a", &live, key, &key.to_lowercase()] {
+        let v = one(&w, show(term)).await;
+        assert_eq!((&v["term"], &v["live"], &v["snap"]["name"], &v["lines"][0]["t"]), (&json!(live), &json!(true), &json!("a"), &json!("open")), "{term}");
+    }
+    assert_eq!(one(&w, show(N1)).await["term"], json!(id(N1)));
+    // One whose holder is silent is alive still, and an id is one terminal's, whoever else is silent.
+    let frozen = Frozen::new(&win);
+    assert_eq!(one(&w, show(&live)).await["live"], true);
+    assert_eq!(one(&w, show(N1)).await["live"], false);
+    assert_eq!(one(&w, show("b")).await, json!({"error": "busy"}));
+    drop(frozen);
+    w.stop().await;
+}
+
+/// Some have only one of the two files.
+#[tokio::test]
+async fn show_makes_do_with_what_is_left() {
+    use rapp_term::pty::{hist, saved};
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_record(&dir, json!({"key": N1}), "");
+    std::fs::remove_file(hist::path(&dir, N1)).unwrap();
+    let v = one(&w, show(N1)).await;
+    assert_eq!((&v["ok"], &v["snap"]["name"], &v["lines"], &v["next"]), (&json!(true), &json!("t"), &json!([]), &Value::Null));
+    // Gone since the page before.
+    assert_eq!(one(&w, json!({"op": "show", "term": N1, "from": 9})).await["error"], "not found");
+    write_record(&dir, json!({"key": N2}), "{\"t\":\"open\",\"at\":1}\n");
+    saved::remove(&dir, N2);
+    let v = one(&w, show(N2)).await;
+    assert_eq!((&v["ok"], &v["snap"]["key"], &v["lines"][0]["t"]), (&json!(true), &json!(N2), &json!("open")));
+    // One that has just started has neither.
+    let (_task, _asked) = fake_holder(&w, json!({}), |_| None);
+    let v = one(&w, show(FAKE)).await;
+    assert_eq!((&v["ok"], &v["live"], &v["snap"]["name"], &v["lines"]), (&json!(true), &json!(true), &json!("fake"), &json!([])));
+    // A file that cannot be read is not one that is not there.
+    std::fs::remove_file(hist::path(&dir, N2)).unwrap();
+    std::fs::create_dir(hist::path(&dir, N2)).unwrap();
+    assert_eq!(one(&w, show(N2)).await, json!({"error": "unreadable", "term": format!("term:pty:{N2}")}));
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn show_gives_a_long_timeline_in_pages() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    // Much to escape: a page must not become longer on the way than it is in the file.
+    let text = "\u{1b}\"\\\n中".repeat(1000);
+    let lines: Vec<Value> = (0..600).map(|n| json!({"t": "stop", "at": n, "state": "done", "seq": n, "text": text})).collect();
+    let file: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    assert!(file.len() > 5 << 20, "{}", file.len());
+    write_record(&dir, json!({"key": N1}), &file);
+    let (mut got, mut from, mut pages) = (Vec::new(), json!(0), 0);
+    while !from.is_null() {
+        let v = one(&w, json!({"op": "show", "term": N1, "from": from})).await;
+        assert!(v.to_string().len() < (2 << 20) + 1000, "{}", v.to_string().len());
+        got.extend(v["lines"].as_array().unwrap().clone());
+        from = v["next"].clone();
+        pages += 1;
+    }
+    assert!(got == lines && pages > 2, "{} lines in {pages} pages", got.len());
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn delete_takes_only_what_is_named() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    for key in [N1, N2, K1, K2] {
+        write_record(&dir, json!({"key": key, "end": {"how": "exited", "at": 5}}), "{}\n");
+    }
+    assert_eq!(one(&w, json!({"op": "delete", "keys": []})).await, json!({"ok": true, "deleted": 0, "left": []}));
+    assert_eq!(one(&w, json!({"op": "delete"})).await, json!({"error": "bad request"}));
+    let (_win, live) = window(&w, "t", CAT).await;
+    let key = live.strip_prefix("term:pty:").unwrap();
+    // "t" is the name of them all.
+    let keys = json!(["1796734500t00", format!("term:pty:{K1}"), live, "t", "../x"]);
+    let left = json!([{"key": "../x", "why": "not found"}, {"key": key, "why": "alive"}, {"key": "t", "why": "not found"}]);
+    assert_eq!(one(&w, json!({"op": "delete", "keys": keys})).await, json!({"ok": true, "deleted": 2, "left": left}));
+    let files = [N1, K1, N2, K2, key].map(|k| there(&dir, k));
+    assert_eq!(files, [(false, false), (false, false), (true, true), (true, true), (true, true)]);
+    let hist = one(&w, json!({"op": "hist"})).await;
+    assert_eq!(hist["hist"].as_array().unwrap().iter().map(|r| &r["key"]).collect::<Vec<_>>(), [N2, K2]);
+    w.stop().await;
+}
+
+/// The one that gives no answer may be the terminal the record is of, restored by hand, with no snapshot of its own yet.
+#[tokio::test]
+async fn delete_does_nothing_past_a_silent_terminal() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_record(&dir, json!({"key": N1}), "{}\n");
+    let sock = dir.join(format!("pty/{}.sock", std::process::id()));
+    let delete = json!({"op": "delete", "keys": [N1]});
+    for closes in [false, true] {
+        let _ = std::fs::remove_file(&sock);
+        let (l, token) = (tokio::net::UnixListener::bind(&sock).unwrap(), rapp_term::pty::local::token(&dir).unwrap());
+        let task = tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = rapp_term::pty::local::read_head(&mut BufReader::new(&mut s), &token).await;
+                if !closes {
+                    held.push(s);
+                }
+            }
+        });
+        assert_eq!(one(&w, delete.clone()).await, json!({"error": "text terminal busy"}), "{closes}");
+        assert_eq!(there(&dir, N1), (true, true), "{closes}");
+        task.abort();
+    }
+    std::fs::remove_file(&sock).unwrap();
+    assert_eq!(one(&w, delete).await, json!({"ok": true, "deleted": 1, "left": []}));
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn delete_says_that_a_window_may_still_come() {
+    let (w, log) = logging_worker(false, None).await;
+    let dir = w.pty_dir();
+    write_snap(&dir, K1, "r1", "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+    let mut c = w.connect(&json!({"op": "restore", "keys": [K1]}), TOKEN).await;
+    let end = Instant::now() + WAIT;
+    while launches(&log) == 0 {
+        assert!(Instant::now() < end, "the launcher never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let delete = json!({"op": "delete", "keys": [K1]});
+    let left = |why: &str| json!({"ok": true, "deleted": 0, "left": [{"key": K1, "why": why}]});
+    assert_eq!(one(&w, delete.clone()).await, left("restoring"));
+    assert!(c.line(Duration::from_secs(20)).await.unwrap()["error"].is_string());
+    assert_eq!(one(&w, delete).await, left("may come"));
+    assert!(there(&dir, K1).0);
+    w.stop().await;
+}
+
+#[tokio::test]
+async fn history_is_in_no_event() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_record(&dir, json!({"key": N1, "name": "hush-n", "first": "hush-f"}), "{\"t\":\"stop\",\"at\":1,\"text\":\"hush-s\"}\n");
+    assert!(one(&w, json!({"op": "hist"})).await.to_string().contains("hush-f"));
+    assert!(one(&w, show("hush-n")).await.to_string().contains("hush-s"));
+    assert_eq!(one(&w, show("hush-none")).await["error"], "not found");
+    // A list, which goes to other devices, has only what can be restored, and not what it was for.
+    assert!(!one(&w, json!({"op": "list"})).await.to_string().contains("hush-f"));
+    assert_eq!(one(&w, json!({"op": "delete", "keys": [N1]})).await["deleted"], 1);
+    let (events, err, _) = w.stop().await;
+    assert!(!format!("{events:?}{err}").contains("hush"), "{events:?} {err}");
 }

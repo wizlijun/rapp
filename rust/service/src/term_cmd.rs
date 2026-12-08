@@ -1,9 +1,9 @@
-//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read` and
-//! `term_end`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. No other
+//! The `rapp term` commands at the local IPC: `term_ls`, `term_find`, `term_open_cmd`, `term_send`, `term_read`, `term_end`,
+//! `term_hist` and `term_show`, each one request to this device's `rapp-term serve`, with this device's id put to the caller. No other
 //! device is asked yet, and none can ask for these.
 //!
 //! An open, an end and an answer each leave one line in `devices/<id>/term-log/<date>.jsonl` of the data root: who did
-//! what to which terminal, and what came of it. What was typed, run or shown is in no line and no log.
+//! what to which terminal, and what came of it. What was typed, run or shown, now or in the history, is in no line and no log.
 
 use crate::ipc::{device_of, Device};
 use crate::state::State;
@@ -32,7 +32,7 @@ const OPEN_WAIT: Duration = Duration::from_secs(90);
 const WAIT: Duration = Duration::from_secs(20);
 
 /// The errors a trace line has as they are. Any other may hold words of a system dialog: that one is `failed`.
-const KNOWN: [&str; 24] = [
+const KNOWN: [&str; 25] = [
     code::NOT_FOUND,
     code::AMBIGUOUS,
     code::BUSY,
@@ -55,6 +55,7 @@ const KNOWN: [&str; 24] = [
     code::UNSUPPORTED,
     code::UNSURE,
     code::GONE,
+    code::UNREADABLE,
     OTHER_DEVICE,
     UNKNOWN_DEVICE,
 ];
@@ -125,6 +126,8 @@ fn request(cmd: &Value, here: &str, caller: Option<&Caller>) -> Result<Value, &'
         Some("term_send") => ("say", true, &["term", "text", "enter", "keys", "answer"]),
         Some("term_read") => ("read", false, &["term", "lines"]),
         Some("term_end") => ("end_own", true, &["term"]),
+        Some("term_hist") => ("hist", false, &[]),
+        Some("term_show") => ("show", false, &["term", "from"]),
         _ => return Err("unknown cmd"),
     };
     let mut req = json!({"op": op});
@@ -354,6 +357,9 @@ pub(crate) mod tests {
             ),
             (json!({"cmd": "term_read", "term": "w", "lines": 3}), json!({"op": "read", "term": "w", "lines": 3})),
             (json!({"cmd": "term_end", "caller": ME, "term": "w"}), json!({"op": "end_own", "here": ID, "caller": me, "term": "w"})),
+            (json!({"cmd": "term_hist"}), json!({"op": "hist"})),
+            (json!({"cmd": "term_show", "term": "w"}), json!({"op": "show", "term": "w"})),
+            (json!({"cmd": "term_show", "term": "w", "from": 9}), json!({"op": "show", "term": "w", "from": 9})),
         ] {
             let mut c = d.client(std::slice::from_ref(&cmd)).await;
             assert_eq!(reply(&mut c).await, json!({"ok": true, "op": want["op"], "device": ID}), "{cmd}");
@@ -399,6 +405,8 @@ pub(crate) mod tests {
             json!({"cmd": "term_read", "term": "w"}),
             json!({"cmd": "term_send", "term": "w", "text": "x"}),
             json!({"cmd": "term_send", "term": "w", "text": "x", "answer": null}),
+            json!({"cmd": "term_hist"}),
+            json!({"cmd": "term_show", "term": "w"}),
         ] {
             assert_eq!(d.ask(cmd).await["ok"], true);
         }
@@ -408,6 +416,44 @@ pub(crate) mod tests {
         d.ask(json!({"cmd": "term_end", "caller": ME, "term": "w"})).await;
         let ok = |op: &str| (op.to_string(), json!(CHILD), "ok".to_string());
         assert_eq!(d.results(), [ok("open"), ok("answer"), ok("end")]);
+    }
+
+    #[tokio::test]
+    async fn history_is_in_no_log() {
+        let d = dev(|req| match req["term"] == "gone" {
+            true => Some(json!({"error": format!("a word: {SECRET}")})),
+            false => Some(json!({"ok": true, "hist": [{"first": SECRET}], "snap": {"first": SECRET}, "lines": [{"text": SECRET}]})),
+        })
+        .await;
+        for (cmd, ok) in [
+            (json!({"cmd": "term_hist"}), true),
+            (json!({"cmd": "term_show", "term": SECRET}), true),
+            (json!({"cmd": "term_show", "term": "gone"}), false),
+            (json!({"cmd": "term_show", "device": SECRET, "term": SECRET}), false),
+            (json!({"cmd": "term_delete", "keys": [SECRET]}), true),
+        ] {
+            let mut c = d.client(std::slice::from_ref(&cmd)).await;
+            assert_eq!(reply(&mut c).await["ok"], ok, "{cmd}");
+        }
+        assert!(d.files().is_empty());
+        assert!(!d.service_log().contains(SECRET));
+    }
+
+    /// For a `forget` no keys are all of them.
+    #[tokio::test]
+    async fn only_named_records_are_deleted() {
+        let mut d = dev(|_| Some(json!({"ok": true, "deleted": 1, "left": []}))).await;
+        for keys in [Value::Null, json!([]), json!("1796734500T00"), json!(["1796734500T00", 5]), json!({})] {
+            let mut c = d.client(&[json!({"cmd": "term_delete", "keys": keys})]).await;
+            assert_eq!(reply(&mut c).await, json!({"ok": false, "error": "keys"}), "{keys}");
+        }
+        assert!(d.asked.try_recv().is_err(), "serve was asked");
+        let mut c = d.client(&[json!({"cmd": "term_delete", "keys": ["1796734500t00", "x"]})]).await;
+        assert_eq!(reply(&mut c).await, json!({"ok": true, "deleted": 1, "left": []}));
+        assert_eq!(d.next().await, json!({"op": "delete", "keys": ["1796734500t00", "x"]}));
+        let mut c = d.client(&[json!({"cmd": "term_forget", "keys": ["1796734500T00"]})]).await;
+        assert_eq!(reply(&mut c).await["ok"], true);
+        assert_eq!(d.next().await, json!({"op": "forget", "keys": []}));
     }
 
     #[tokio::test]
@@ -469,7 +515,7 @@ pub(crate) mod tests {
             (json!("nobody"), UNKNOWN_DEVICE),
             (json!(123456789), UNKNOWN_DEVICE),
         ] {
-            for cmd in ["term_ls", "term_open_cmd", "term_end"] {
+            for cmd in ["term_ls", "term_open_cmd", "term_end", "term_hist", "term_show"] {
                 let r = d.ask(json!({"cmd": cmd, "device": device, "cwd": "/", "term": "w"})).await;
                 assert_eq!(r, json!({"ok": false, "error": want, "device": ID}));
             }
@@ -492,7 +538,7 @@ pub(crate) mod tests {
             assert_eq!(d.ask(cmd).await, json!({"ok": false, "error": NO_ID, "device": null}));
         }
         assert!(d.asked.try_recv().is_err(), "serve was asked");
-        for cmd in ["term_ls", "term_find", "term_read", "term_send"] {
+        for cmd in ["term_ls", "term_find", "term_read", "term_send", "term_hist", "term_show"] {
             assert_eq!(d.ask(json!({"cmd": cmd, "term": "w", "text": "x"})).await["ok"], true, "{cmd}");
         }
     }

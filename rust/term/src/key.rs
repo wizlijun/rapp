@@ -32,6 +32,11 @@ pub fn typed(s: &str) -> Option<String> {
     parts(&key).is_some().then_some(key)
 }
 
+/// The key a person wrote, as [`typed`], or one in the old format.
+pub fn named(s: &str) -> Option<String> {
+    typed(s).or_else(|| Some(s.strip_prefix("term:pty:").unwrap_or(s)).filter(|k| ok(k)).map(Into::into))
+}
+
 /// The session id `id` a person wrote, as it is stored and compared: a new key after `term:pty:` in capitals, anything else as
 /// it is.
 pub fn stored_id(id: &str) -> String {
@@ -82,6 +87,16 @@ mod tests {
         // An old key has one way to be written, and is not this function's.
         for k in ["0123456789abcdef", "term:pty:0123456789abcdef", "term:pty@h:1796734500T0A", "term:1796734500T0A", "work", "../x", ""] {
             assert_eq!(typed(k), None, "{k}");
+        }
+    }
+
+    #[test]
+    fn a_named_key_may_be_an_old_one() {
+        for (s, key) in [("term:pty:1796734500t0a", "1796734500T0A"), ("0123456789abcdef", "0123456789abcdef"), ("term:pty:0123456789abcdef", "0123456789abcdef")] {
+            assert_eq!(named(s).as_deref(), Some(key), "{s}");
+        }
+        for s in ["0123456789ABCDEF", "term:pty@h:0123456789abcdef", "term:pty:work", "work", "../x", ""] {
+            assert_eq!(named(s), None, "{s}");
         }
     }
 

@@ -413,14 +413,23 @@ async fn the_trace_has_three_lines_and_no_words() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     assert_eq!((&ended["how"], &ended["by"]), (&json!("ended"), &json!({"dev": ID, "term": a, "name": "a"})));
+    // So has its timeline, with what was sent to it and what it showed. `hist` and `show` tell it, and nothing else has any of it.
+    let key = w.strip_prefix("term:pty:").unwrap();
+    let timeline = r.home().join("term/hist").join(format!("{key}.jsonl"));
+    let hist = r.ok(Some(&a), &["hist"]).await;
+    let cells: Vec<&str> = hist.trim_end_matches('\n').split('\t').collect();
+    assert!(cells.len() == 6 && cells[0] == key && cells[2] == "ended" && hist.lines().count() == 1, "{hist}");
+    let shown = r.ok(Some(&a), &["show", &key.to_lowercase()]).await;
+    assert!(shown.contains(" in text zqanswer\n") && shown.contains("\n    zqshown 1\n"), "{shown}");
+    let shown: Value = serde_json::from_str(&r.ok(None, &["show", &a, "--json"]).await).unwrap();
+    assert_eq!((&shown["live"], &shown["term"]), (&json!(true), &json!(a)));
+    // No keys: they stay.
+    r.ok(None, &["restore", "--forget"]).await;
+    assert!(saved.exists() && timeline.exists());
+    assert_eq!(r.ok(None, &["restore", "--forget", &key.to_lowercase()]).await, "已删掉 1 份\n");
+    assert!(!saved.exists() && !timeline.exists());
+    assert_eq!(r.trace().len(), lines.len());
     r.svc.stop();
-    // So has its timeline, with what was sent to it and what it showed. Nothing else has any of it.
-    let timeline = r.home().join("term/hist").join(format!("{}.jsonl", w.strip_prefix("term:pty:").unwrap()));
-    let text = std::fs::read_to_string(&timeline).unwrap();
-    assert!(text.contains("zqanswer") && text.contains("zqshown"), "{text}");
-    for file in [&saved, &timeline] {
-        std::fs::remove_file(file).unwrap();
-    }
     let mut found = Vec::new();
     for dir in ["l", "devices"] {
         with_words(&r.root.join(dir), &["zqrun", "zqsaid", "zqanswer", "zqshown", "ask.sh"], &mut found);

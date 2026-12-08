@@ -11,11 +11,12 @@ pub mod commands;
 use crate::by::Caller;
 use crate::config::{self, TermConfig};
 use crate::id::{clean_name, TermId};
+use crate::key;
 use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
-use crate::pty::records::{Index, Start};
+use crate::pty::records::{Deleted, Index, Start};
 use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
@@ -194,6 +195,8 @@ enum Req {
         #[serde(default)]
         keys: Vec<String>,
     },
+    /// Delete these records for good, snapshots and timelines. For this machine's own CLI, like `Saved`.
+    Delete { keys: Vec<String> },
     /// The saved terminals with their directory and command, for this machine's own CLI: the service never
     /// forwards it from a peer.
     Saved,
@@ -240,6 +243,14 @@ enum Req {
         #[serde(default)]
         caller: Option<Caller>,
         term: String,
+    },
+    /// The terminals that are not alive, without their timelines.
+    Hist,
+    /// The record of one, alive or not, with a page of its timeline from the byte `from` on.
+    Show {
+        term: String,
+        #[serde(default)]
+        from: u64,
     },
 }
 
@@ -517,6 +528,16 @@ impl Worker {
                 };
                 reply(&mut w, &v).await
             }
+            Req::Delete { keys } => {
+                let v = match cfg {
+                    Ok(_) => match self.delete(&keys).await {
+                        Ok(d) => json!({ "ok": true, "deleted": d.n, "left": d.left }),
+                        Err(e) => json!({ "error": e }),
+                    },
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
             Req::Front { term } => {
                 let v = match cfg {
                     Ok(_) => match self.front(&term).await {
@@ -598,6 +619,20 @@ impl Worker {
             Req::EndOwn { here, caller, term } => {
                 let v = match cfg {
                     Ok(_) => self.end_own(&here, caller.as_ref(), &term).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Hist => {
+                let v = match cfg {
+                    Ok(_) => self.hist().await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Show { term, from } => {
+                let v = match cfg {
+                    Ok(_) => self.show(&term, from).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -685,27 +720,40 @@ impl Worker {
     }
 
     /// [`Worker::with_records`], freshly scanned, for an `f` that marks or deletes what the user says. The name lock is held from
-    /// before the scan until `f` is done: a terminal restored by hand has it until its socket answers, so it is either seen or
-    /// starts afterwards. [`TERM_BUSY`] when the lock is not to be had in [`NAME_WAIT`].
+    /// before the scan until `f` is done: a terminal restored by hand has it until its socket is there, so either the scan asks
+    /// it or it starts afterwards. One that does not answer the scan is known only if an earlier scan saw it or its snapshot
+    /// says so ([`saved::held`]); an `f` that must not miss it runs only when all have answered (`all`). [`TERM_BUSY`] when they
+    /// have not, or when the lock is not to be had in [`NAME_WAIT`].
     async fn change_records<T: Default + Send + 'static>(
         &self,
+        all: bool,
         f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
     ) -> Result<T, &'static str> {
         let dir = self.opts.pty_dir.clone();
         let get = move || local::ensure_dirs(&dir).and_then(|()| local::name_lock_within(&dir, NAME_WAIT));
         let Ok(Ok(names)) = tokio::task::spawn_blocking(get).await else { return Err(TERM_BUSY) };
-        let live = self.pty_statuses().await;
+        let scan = scan_told(&self.opts.pty_dir, &self.seen).await;
+        if all && scan.silent + scan.closed > 0 {
+            return Err(TERM_BUSY);
+        }
         let work = move |r: &mut Index, dir: &std::path::Path, live: &HashSet<String>, boot: Option<u64>| {
             let done = f(r, dir, live, boot);
             drop(names);
             done
         };
-        Ok(self.with_records(&live, work).await)
+        Ok(self.with_records(&scan.live, work).await)
     }
 
     /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
     async fn forget(&self, keys: Vec<String>) -> Result<usize, &'static str> {
-        self.change_records(move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
+        self.change_records(false, move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
+    }
+
+    /// Delete the records `keys`, as a person writes them ([`key::named`], [`Index::delete`]). Not while a holder gives no answer:
+    /// it may be that of one of them.
+    async fn delete(&self, keys: &[String]) -> Result<Deleted, &'static str> {
+        let keys: Vec<String> = keys.iter().map(|k| key::named(k).unwrap_or_else(|| k.clone())).collect();
+        self.change_records(true, move |r, dir, live, boot| r.delete(dir, live, boot, &keys)).await
     }
 
     /// The saved terminals not alive, with their directory and command: only for this machine's own CLI.

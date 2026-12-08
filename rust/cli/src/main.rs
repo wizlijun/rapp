@@ -236,12 +236,24 @@ fn owner_cmd(_name: Option<String>) {
 }
 
 /// `rapp term restore`: always sends explicit keys, resolved from one `term_saved` call, so what is restored is
-/// what `--list` shows.
+/// what `--list` shows. `--forget` with picks, which are keys, deletes those records.
 async fn term_restore(list: bool, forget: bool, picks: Vec<String>) {
+    if forget && !picks.is_empty() {
+        let (r, ..) = call(json!({"cmd":"term_delete","keys":picks})).await;
+        if r["ok"] != true {
+            fail(&say::forget_error(error_of(&r)));
+        }
+        println!("已删掉 {} 份", r["deleted"].as_u64().unwrap_or(0));
+        let left = say::not_deleted(&r);
+        if !left.is_empty() {
+            fail(&left.join("\n"));
+        }
+        return;
+    }
     if forget {
         let (r, ..) = call(json!({"cmd":"term_forget"})).await;
         if r["ok"] != true {
-            fail(&format!("没有成功：{}", say::plain(error_of(&r))));
+            fail(&say::forget_error(error_of(&r)));
         }
         println!("已清掉 {} 个", r["forgot"].as_u64().unwrap_or(0));
         return;

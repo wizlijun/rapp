@@ -5266,6 +5266,8 @@ class MainState extends ChangeNotifier {
         // macOS refused rApp control of the app.
         HubException(:final message) when message.contains('rApp may not control ') =>
           '被控 Mac 不允许 rApp 控制「${consentApp(message)}」：到那台 Mac 的「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「${consentApp(message)}」',
+        // Also why 全部清掉 did nothing: a terminal there gave no answer, or one was just starting.
+        HubException(message: 'text terminal busy') => '这台设备上有终端没有回应：等一会再试',
         HubException(:final message) => message,
         TimeoutException() => '新建终端没有回应，请稍后再试',
         _ => '$e',
