@@ -8,13 +8,14 @@ import 'dart:ui' show Offset, Size;
 import '../paths.dart';
 import '../platform_caps.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard, PlatformException;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, StringCharacters;
 
 import '../embed/composer_hotkey.dart';
 import '../embed/local_ime.dart';
 import '../embed/phrases.dart';
 import '../embed/remote_session.dart';
+import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
 import '../embed/stream_choice.dart';
 import '../embed/voice_input.dart';
@@ -2215,31 +2216,33 @@ class MainState extends ChangeNotifier {
   }
 
   /// ⌘V / Ctrl+Shift+V on [rs]'s terminal stage (K4): one line of clipboard text goes in as a paste (no Return);
-  /// text with line breaks opens the writing panel, which pastes it by its own rules and takes the caret. With the
-  /// writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so text with
-  /// line breaks goes in as one paste too.
+  /// text with line breaks, an image and files open the writing panel, which gets them by its own rules and takes the
+  /// caret. With the writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so
+  /// text with line breaks goes in as one paste too.
   /// [TermPasted.sent] when the text went to the terminal itself (input, as a key is: H3, K6);
   /// [TermPasted.note] says why a paste did not go in.
   Future<TermPasted> termPaste(RemoteSession rs) async {
     final tp = termPort;
     if (tp == null || !tp.owns(rs.sid)) return const TermPasted();
-    String? text;
-    try {
-      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    } catch (_) {
-      return const TermPasted(); // no clipboard to read: nothing to paste
-    }
-    if (text == null || text.isEmpty) return const TermPasted();
+    final (:copy, :why) = await tp.clipboard();
     // A drop during the clipboard read: nothing goes out after it.
     if (sendBlocked(rs.sid)) return const TermPasted();
-    if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
-      final why = await tp.paste(rs.sid, text);
-      return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
+    if (why != null) return TermPasted(note: why);
+    switch (copy) {
+      case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
+        if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
+          final why = await tp.paste(rs.sid, text);
+          return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
+        }
+      case SessionCopy(kind: 'image') || SessionCopy(kind: 'files', files: [_, ...]):
+        if (!rs.composerAllowed || tp.attachKinds(rs.sid).isEmpty) return const TermPasted(note: termNoText);
+      default:
+        return const TermPasted();
     }
     final c = rs.composer;
     c.open = true;
-    c.requestPaste();
     c.wantFocus();
+    unawaited(c.applyPending(tp.pasteCopy(rs.sid, copy)));
     return const TermPasted();
   }
 

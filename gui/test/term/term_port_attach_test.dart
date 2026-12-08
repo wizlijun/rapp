@@ -56,12 +56,20 @@ class FakeFiles implements FilesApi {
 
 class FakeSource implements AttachSource {
   SessionCopy? copy;
+  int reads = 0;
+
+  /// What reading it fails with.
+  Object? broken;
   List<String> picked = const [];
   final asked = <AttachKind>[];
   Completer<void>? gate;
 
   @override
-  Future<SessionCopy?> clipboard() async => copy;
+  Future<SessionCopy?> clipboard() async {
+    reads++;
+    if (broken case final e?) throw e;
+    return copy;
+  }
   @override
   Future<List<String>> pick(AttachKind kind) async {
     asked.add(kind);
@@ -576,6 +584,19 @@ void main() {
       await over();
       expect(pastes(), ['/far/image.png /far/a.md /far/b.md']);
       expect({for (final p in files.puts) p.term}, {'term:tmux:w'});
+    });
+
+    test('an image over 256 MB on the clipboard: it says so; another failure does not', () async {
+      await start(1);
+      try {
+        SessionCopy.fromMap({'kind': 'image', 'bytes': Uint8List(256 * 1024 * 1024 + 1)});
+        fail('it fits');
+      } catch (e) {
+        source.broken = e;
+      }
+      expect((await port.composerPaste(1)).status, '太大了，最多 256 MB');
+      source.broken = StateError('no');
+      expect((await port.composerPaste(1)).status, attachFailed);
     });
 
     test('not where there is no source, or nobody to put it', () async {

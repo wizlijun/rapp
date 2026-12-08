@@ -572,7 +572,11 @@ class ComposerModel extends ChangeNotifier {
     final previous = _inserting;
     return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
-      apply(await result);
+      final r = await result;
+      // Text of the last editor still on its way into the draft, or from there into the next one, goes first.
+      await _detaching?.catchError((Object _) {});
+      await _attached?.catchError((Object _) {});
+      apply(r);
     }());
   }
 
@@ -1211,24 +1215,6 @@ class ComposerModel extends ChangeNotifier {
     }
     if (s.isNotEmpty) insert(s.toString());
     notifyListeners();
-  }
-
-  /// Bumped by [requestPaste]; the panel runs its own paste for each bump it has not taken yet.
-  int pasteTick = 0;
-  int _pasteTaken = 0;
-
-  /// The panel should paste from the clipboard (K4: several lines pasted on a terminal's stage), also when
-  /// it is only about to be shown.
-  void requestPaste() {
-    pasteTick++;
-    notifyListeners();
-  }
-
-  /// For the panel: whether a [requestPaste] waits; it is taken once.
-  bool takePaste() {
-    if (_pasteTaken == pasteTick) return false;
-    _pasteTaken = pasteTick;
-    return true;
   }
 
   /// Bumped when the field should take the caret (a clip's 「插入」); the panel follows it.

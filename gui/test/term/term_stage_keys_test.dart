@@ -316,7 +316,7 @@ void main() {
         {'sid': 1, 'data': 'git status', 'enter': false},
       ]);
       expect(session.composer.open, isFalse);
-      expect(session.composer.pasteTick, 0);
+      expect(session.composer.draft, '');
       expect(sent(), isEmpty);
     }, variant: _macLinux);
 
@@ -341,7 +341,7 @@ void main() {
       expect(painter(t).waiting, isTrue);
     }, variant: _macLinux);
 
-    testWidgets('pasting three lines opens the writing panel for its own paste instead', (t) async {
+    testWidgets('pasting three lines opens the writing panel with them instead', (t) async {
       clipboard(t, 'a\nb\nc');
       model.apply(scr(['\$ ']));
       await show(t);
@@ -351,7 +351,7 @@ void main() {
       await t.pump();
       expect(port.calls.where((c) => c.$1 == 'paste'), isEmpty);
       expect(session.composer.open, isTrue);
-      expect(session.composer.pasteTick, 1);
+      expect(session.composer.draft, 'a\nb\nc');
       expect(session.composer.focusTick, greaterThan(focusTick));
       expect(sent(), isEmpty);
     }, variant: _macLinux);
@@ -375,7 +375,7 @@ void main() {
         {'sid': 1, 'data': 'a\nb\nc', 'enter': false},
       ]);
       expect(session.composer.open, isFalse);
-      expect(session.composer.pasteTick, 0);
+      expect(session.composer.draft, '');
       // Input, as a one-line paste is: back to the latest, and the ellipsis wait (H3, K6).
       expect(model.offset, 0);
       await t.pump(const Duration(milliseconds: 350));

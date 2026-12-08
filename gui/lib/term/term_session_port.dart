@@ -6,7 +6,6 @@ import 'dart:io';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard;
 
 import '../embed/session_copy.dart';
 import '../embed/session_port.dart';
@@ -417,24 +416,33 @@ class TermSessionPort extends SessionPort {
     }
   }
 
-  /// The writing panel's ⌘V: the clipboard's text by W14, a long one as a block this port keeps until dropped; an image and
-  /// files as attachments.
+  /// What is on the clipboard, for [pasteCopy]; or [why] it cannot be had.
+  Future<({SessionCopy? copy, String? why})> clipboard() async {
+    final source = _source;
+    try {
+      if (source != null) return (copy: await source.clipboard(), why: null);
+      final text = await clipboardText();
+      return (copy: text == null || text.isEmpty ? null : SessionCopy('text', text: text), why: null);
+    } on CopyTooBig {
+      return (copy: null, why: attachTooBig);
+    } catch (_) {
+      return (copy: null, why: attachFailed);
+    }
+  }
+
+  /// The writing panel's ⌘V.
   @override
   Future<PasteResult> composerPaste(Object sid) async {
-    final h = _heldOf(sid), source = _source;
-    if (source == null) {
-      String? text;
-      try {
-        text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      } catch (_) {
-        return const PasteResult(); // no clipboard to read: nothing
-      }
-      // Flutter reads text only: a clipboard without any is an image or files (or nothing), which a
-      // terminal cannot take. Said, so the paste does not look ignored.
-      return text == null || text.isEmpty ? const PasteResult(status: termNoText) : _pasteText(h, text);
-    }
+    final (:copy, :why) = await clipboard();
+    return why == null ? pasteCopy(sid, copy) : PasteResult(status: why);
+  }
+
+  /// [copy] for the writing panel: text by W14, a long one as a block this port keeps until dropped; an image and files as
+  /// attachments.
+  Future<PasteResult> pasteCopy(Object sid, SessionCopy? copy) async {
+    final h = _heldOf(sid);
     try {
-      switch (await source.clipboard()) {
+      switch (copy) {
         case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
           return _pasteText(h, text);
         case SessionCopy(kind: 'image' || 'files') when !_takes(h):
@@ -445,7 +453,9 @@ class TermSessionPort extends SessionPort {
         case SessionCopy(kind: 'files', files: final paths) when paths.isNotEmpty:
           return await _add(h, paths);
         default:
-          return const PasteResult(status: nothingToPaste);
+          // Flutter alone reads text only: a clipboard without any is an image or files (or nothing), which the terminal
+          // cannot take then. Said, so the paste does not look ignored.
+          return PasteResult(status: _source == null ? termNoText : nothingToPaste);
       }
     } catch (_) {
       return const PasteResult(status: attachFailed);

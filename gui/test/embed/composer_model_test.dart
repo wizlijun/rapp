@@ -956,6 +956,23 @@ void main() {
       });
     });
 
+    test('what comes while the last editor is still being read goes after its text', () async {
+      for (final reopened in [false, true]) {
+        final c = ComposerModel()..draft = 'old';
+        addTearDown(c.dispose);
+        final e = _SlowReadEditor(), next = FakeEditor();
+        await c.attach(e);
+        unawaited(c.detach(e));
+        final applied = c.applyPending(Future.value(const PasteResult(text: ' new')));
+        if (reopened) unawaited(c.attach(next));
+        await Future<void>.delayed(Duration.zero);
+        e.gate.complete('typed');
+        await applied;
+        if (!reopened) await c.attach(next);
+        expect(next.value, 'typed new', reason: 'reopened first: $reopened');
+      }
+    });
+
     test('a pick that ends after the swap goes into the new one', () async {
       final pick = Completer<PasteResult>();
       final applied = m.applyPending(pick.future);

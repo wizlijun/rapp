@@ -165,8 +165,6 @@ class _ComposerPanelState extends State<ComposerPanel> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _takeCaret();
-      // Opened to paste (K4): the paste asked for before the panel was there.
-      if (_m.takePaste()) _paste();
     });
   }
 
@@ -219,7 +217,6 @@ class _ComposerPanelState extends State<ComposerPanel> {
       _releaseSeen = _m.releaseTick;
       _ed.unfocus();
     }
-    if (_m.takePaste()) _paste();
   }
 
   /// The most a held compose letter waits for the input method switch: the runner drops it after 1.5 s,

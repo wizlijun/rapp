@@ -1,5 +1,7 @@
 // What a platform supplies for attachments to a text terminal's writing panel (session-resources spec §15): its clipboard
 // and its pickers.
+import 'package:flutter/services.dart' show Clipboard;
+
 import '../embed/session_copy.dart';
 import '../embed/session_host.dart';
 
@@ -16,13 +18,48 @@ abstract class AttachSource {
   List<AttachKind> get kinds;
 }
 
+/// One URL and nothing else.
+final _url = RegExp(r'^(?:[A-Za-z][A-Za-z0-9+.-]*://|data:image/)\S+$');
+
+/// What a terminal gets of a clipboard that holds [copy] and the plain [text]: files first; then the text, also when an image
+/// comes with it (cells copied in Numbers or Excel), unless it is only that image's URL (a picture copied in a browser).
+SessionCopy? terminalCopy(SessionCopy? copy, String? text) {
+  if (copy != null && (copy.kind == 'text' || copy.files.isNotEmpty)) return copy;
+  final t = text?.trim() ?? '';
+  if (t.isEmpty || (copy?.kind == 'image' && _url.hasMatch(t))) return copy;
+  return SessionCopy('text', text: text, uti: 'public.utf8-plain-text');
+}
+
+/// [terminalCopy] of what [read] gives and of [text], asked for only when that is no text. An image that could not be read
+/// (too big) does not keep the text from it.
+Future<SessionCopy?> readForTerminal(Future<SessionCopy?> Function() read, Future<String?> Function() text) async {
+  final SessionCopy? copy;
+  try {
+    copy = await read();
+  } catch (_) {
+    final instead = terminalCopy(const SessionCopy('image'), await text());
+    if (instead?.kind == 'text') return instead;
+    rethrow;
+  }
+  return copy?.kind == 'text' ? copy : terminalCopy(copy, await text());
+}
+
+/// The clipboard's plain text as Flutter reads it; null without any, or without a clipboard.
+Future<String?> clipboardText() async {
+  try {
+    return (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The clipboard and the file picker that app sessions have already (Linux, Windows).
 class HostAttachSource implements AttachSource {
   const HostAttachSource(this.host);
   final SessionHost host;
 
   @override
-  Future<SessionCopy?> clipboard() => host.readClipboard();
+  Future<SessionCopy?> clipboard() => readForTerminal(host.readClipboard, clipboardText);
   @override
   Future<List<String>> pick(AttachKind kind) => host.chooseFiles();
   @override

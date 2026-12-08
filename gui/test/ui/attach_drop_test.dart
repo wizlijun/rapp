@@ -1,16 +1,22 @@
-// Files dropped on the Mac's window: the terminal under them takes them as attachments, and nothing else does.
+// Files dropped on the Mac's window: the terminal under them takes them as attachments, and nothing else does. And what is
+// pasted on a terminal itself.
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/app_profile.dart';
 import 'package:rapp/embed/attach_strip.dart';
+import 'package:rapp/embed/session_copy.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/term/attach_source_mac.dart';
+import 'package:rapp/term/attach_store.dart' show attachTooBig;
+import 'package:rapp/term/term_session_port.dart' show termNoText;
 import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/main_window.dart';
@@ -29,6 +35,7 @@ void main() {
   late Directory tmp;
   late FakeSessionPort port;
   late FakeTermSessionPort term;
+  late FakeSource source;
   late MainState s;
   var sid = 0;
 
@@ -54,7 +61,7 @@ void main() {
       });
     };
     port = FakeSessionPort();
-    term = FakeTermSessionPort(source: FakeSource(), pasted: () => '${tmp.path}/pasted');
+    term = FakeTermSessionPort(source: source = FakeSource(), pasted: () => '${tmp.path}/pasted');
     s = MainState(
         hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), port: port, termPort: term, files: FakeFiles());
     FileDrops().listen();
@@ -134,6 +141,14 @@ void main() {
 
   Future<Object?> drag(WidgetTester tester, Offset at) => native(tester, 'drag', {'x': at.dx, 'y': at.dy});
 
+  /// Each step of a copy is real work, and goes on with the next pump.
+  Future<void> work(WidgetTester tester) async {
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump();
+    }
+  }
+
   /// Drops a new file of that name.
   Future<Object?> drop(WidgetTester tester, Offset at, String name) async {
     final f = File('${tmp.path}/$name')..writeAsStringSync('x');
@@ -142,11 +157,7 @@ void main() {
       'y': at.dy,
       'paths': [f.path],
     });
-    // Each step of the copy is real work, and goes on with the next pump.
-    for (var i = 0; i < 30; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
-      await tester.pump();
-    }
+    await work(tester);
     return r;
   }
 
@@ -255,6 +266,81 @@ void main() {
     expect(await drag(tester, at), isFalse);
     expect(await drop(tester, at, 'a.md'), isFalse);
     expect((s.remote[1]!.composer.open, held(1)), (false, ''));
+  });
+
+  group('a paste on the terminal itself', () {
+    List<Object?> pastes() => [for (final c in term.calls) if (c.$1 == 'paste') c.$2['data']];
+    String editor(WidgetTester tester) =>
+        tester.widget<TextField>(find.byKey(const Key('composer-field'))).controller!.text;
+
+    Future<void> paste(WidgetTester tester, SessionCopy? copy) async {
+      source.copy = copy;
+      // With the caret in Flutter's editor the first click only takes it out of there.
+      for (var i = 0; i < 2; i++) {
+        await tester.tapAt(tester.getTopLeft(find.byKey(const Key('term-grid'))) + const Offset(40, 40),
+            kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(seconds: 1));
+      }
+      const mods = [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.shiftLeft];
+      for (final m in mods) {
+        await tester.sendKeyDownEvent(m);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      for (final m in mods.reversed) {
+        await tester.sendKeyUpEvent(m);
+      }
+      await work(tester);
+    }
+
+    testDrop('an image and files: the writing panel opens with them and the caret', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      await paste(tester, SessionCopy('image', bytes: Uint8List(1), uti: 'public.png'));
+      final c = s.remote[1]!.composer;
+      expect((c.open, c.editorFocused, c.attachments.length, source.reads), (true, true, 1, 1));
+      expect(find.byType(AttachStrip), findsOneWidget);
+      // Into the open one too, after what is there.
+      final f = File('${tmp.path}/b.md')..writeAsStringSync('x');
+      await paste(tester, SessionCopy('files', files: [f.path]));
+      expect((c.attachments.map((b) => b.name).last, c.attachments.length, source.reads), ('b.md', 2, 2));
+      expect(c.editorFocused, isTrue);
+      expect(pastes(), isEmpty);
+    });
+
+    testDrop('text: one line goes in, several open the panel; read once', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      final c = s.remote[1]!.composer;
+      await paste(tester, const SessionCopy('text', text: 'ls'));
+      expect((pastes().single, c.open, source.reads), ('ls', false, 1));
+      await paste(tester, const SessionCopy('text', text: 'a\nb'));
+      expect((pastes().length, c.open, c.editorFocused, source.reads), (1, true, true, 2));
+      expect(editor(tester), 'a\nb');
+      await paste(tester, const SessionCopy('text', text: '\nc'));
+      expect((editor(tester), source.reads), ('a\nb\nc', 3));
+    });
+
+    testDrop('what cannot be taken is said on the terminal, and no panel opens', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      final c = s.remote[1]!.composer;
+      final image = SessionCopy('image', bytes: Uint8List(1));
+      source.broken = CopyTooBig();
+      await paste(tester, image);
+      expect((find.text(attachTooBig).evaluate().length, c.open), (1, false));
+      source.broken = null;
+      s.remote[1]!.setProfile(const ResolvedProfile(name: 'term', composer: false)); // no panel to put it in
+      await paste(tester, image);
+      expect((find.text(termNoText).evaluate().length, c.open), (1, false));
+      s.remote[1]!.setProfile(const ResolvedProfile(name: 'term'));
+      term.files = null; // nobody to put it
+      await tester.pump(const Duration(seconds: 6));
+      await paste(tester, image);
+      expect((find.text(termNoText).evaluate().length, c.open, c.blocks.length), (1, false, 0));
+      await tester.pump(const Duration(seconds: 6));
+      await paste(tester, null);
+      expect((find.text(termNoText).evaluate().length, c.open), (0, false), reason: 'nothing there: nothing happens');
+    });
   });
 
   // The Mac's editor is a native view and is handed the drag itself: in a terminal it passes files on.

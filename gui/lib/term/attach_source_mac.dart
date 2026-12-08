@@ -14,7 +14,11 @@ class MacAttachSource implements AttachSource {
   const MacAttachSource();
 
   @override
-  Future<SessionCopy?> clipboard() async => SessionCopy.fromMap(await _channel.invokeMethod<Object?>('clipboard'));
+  Future<SessionCopy?> clipboard() async {
+    final m = await _channel.invokeMethod<Object?>('clipboard');
+    // An image comes with the text beside it.
+    return readForTerminal(() async => SessionCopy.fromMap(m), () async => m is Map ? m['text'] as String? : null);
+  }
   @override
   Future<List<String>> pick(AttachKind kind) async => await _channel.invokeListMethod<String>('pick') ?? const [];
   @override
