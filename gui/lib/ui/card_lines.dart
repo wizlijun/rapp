@@ -173,10 +173,37 @@ class CardKindIcon extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => Icon(
-        kind == CardKind.cli ? Icons.terminal : Icons.web_asset,
-        key: Key('card-kind-${kind.name}'),
-        size: size,
-        color: color ?? RappTokens.of(context).muted,
-      );
+  Widget build(BuildContext context) {
+    final t = RappTokens.of(context);
+    final c = color ?? t.muted;
+    final key = Key('card-kind-${kind.name}');
+    if (kind == CardKind.gui) return Icon(Icons.web_asset, key: key, size: size, color: c);
+    // CLI is the bare prompt `>_` in the mono face: lighter than a framed terminal icon, same box as the GUI one
+    // so both kinds of row start their text at the same x. The spoken line names the kind, so this stays silent.
+    return ExcludeSemantics(
+      child: SizedBox(
+        key: key,
+        width: size,
+        height: size,
+        child: Center(
+          child: Text(
+            '>_',
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.visible,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              fontFamily: t.mono,
+              fontFamilyFallback: t.monoFallback,
+              fontSize: size * 0.72,
+              fontWeight: FontWeight.w700,
+              height: 1,
+              letterSpacing: -0.5,
+              color: c,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
