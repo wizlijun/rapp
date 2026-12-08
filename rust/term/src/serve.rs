@@ -10,8 +10,6 @@ pub mod commands;
 
 use crate::by::Caller;
 use crate::config::{self, TermConfig};
-#[cfg(unix)]
-use crate::id::session_name;
 use crate::id::{clean_name, TermId};
 use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};

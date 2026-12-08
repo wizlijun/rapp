@@ -119,8 +119,10 @@ pub fn table(url: &str, all: &Value, health: &Value, time: &dyn Fn(u64) -> Strin
         (when, format!("{} 字节", data_size(&d["data"])))
     };
     if let Some(m) = all.as_object() {
-        // `workspace` beside `projects` is its old name, not another document.
-        let twice = |k: &str| k == "workspace" && m.contains_key("projects");
+        // `workspace` beside `projects` is its old name, not another document; a later one is (the service went
+        // back to the version before, which changes only that).
+        let at = |k: &str| m.get(k).and_then(|d| d["at"].as_u64());
+        let twice = |k: &str| k == "workspace" && at("projects").is_some_and(|p| at(k).is_none_or(|w| w <= p));
         for (name, d) in m.iter().filter(|(k, _)| *k != "store" && *k != "usage" && !twice(k)) {
             let (when, size) = doc(d);
             rows.push((name.clone(), when, size));
@@ -342,6 +344,7 @@ mod tests {
         let d = json!({"at":1,"data":1});
         assert_eq!(names(json!({"store":"x","projects":d,"workspace":d})), ["projects"]);
         assert_eq!(names(json!({"store":"x","workspace":d})), ["workspace"]);
+        assert_eq!(names(json!({"store":"x","projects":d,"workspace":{"at":2,"data":1}})), ["projects", "workspace"]);
         // An old service: no sizes; an empty one: said so.
         let empty = table("http://localhost:28003", &json!({"store":"x"}), &Value::Null, &|_| String::new());
         assert_eq!(empty, "中心服务 http://localhost:28003，store x\n  还没有设置\n");
