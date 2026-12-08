@@ -47,7 +47,8 @@ import '../quick/key_layout.dart';
 import '../quick/quick_prefs.dart';
 import '../quick/quick_sync.dart';
 import '../load_model.dart';
-import '../service_client.dart' show ServiceException, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
+import '../service_client.dart'
+    show ServiceException, ServiceFiles, ServiceMonitor, termFrontConsent, termFrontDenied, termFrontNotFound;
 import '../permissions.dart';
 import '../embed/app_profile.dart';
 import '../embed/app_state.dart';
@@ -55,6 +56,8 @@ import '../embed/state_rules.dart';
 import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
 import '../embed/modifier_latch.dart';
+import '../term/open_file.dart';
+import '../term/term_files.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
@@ -303,6 +306,11 @@ typedef VoiceSend = String? Function(String text, VoiceOrigin voice);
 /// cell still holds [was] (null: still empty).
 typedef ReopenSlot = ({String layout, int n, String? was});
 
+/// Who is asked for the files of sessions: a computer's service, a phone's or tablet's hub; null when it is not there.
+FilesApi? filesApiFor({required HubClient? hub, required ServiceMonitor? monitor}) => caps.hasService
+    ? (monitor == null ? null : ServiceFiles(monitor))
+    : (hub == null ? null : HubFiles(hub));
+
 class MainState extends ChangeNotifier {
   MainState({
     required this.hub,
@@ -329,7 +337,9 @@ class MainState extends ChangeNotifier {
     QuickPrefs? quick,
     this.quickSync,
     this.names,
-  })  : quick = quick ?? QuickPrefs.migrate(prefs.phrases),
+    FilesApi? files,
+  })  : _filesApi = files ?? filesApiFor(hub: hub, monitor: monitor),
+        quick = quick ?? QuickPrefs.migrate(prefs.phrases),
         localOs = localOs ?? localDeviceOs(),
         _builtinStateRules = builtinStateRules,
         stateRules = stateRules ?? StateRulesLibrary.parse(builtinStateRules, const {}),
@@ -657,6 +667,50 @@ class MainState extends ChangeNotifier {
 
   /// Where calls for session [sid] go: the terminal port for its own sessions, else the native one.
   SessionPort? portOf(Object sid) => termPort?.owns(sid) == true ? termPort : port;
+
+  final FilesApi? _filesApi;
+
+  /// The files on the screen of each text terminal, by sid: a reconnect's new session starts anew, the old one keeps
+  /// its own while its frozen picture is on show.
+  final _termFiles = <Object, TermFiles>{};
+
+  /// Who gets and opens them, by record key: a get goes on over a reconnect.
+  final _fileOpeners = <String, FileOpener>{};
+
+  /// The files on the screen of [sid]; null when it is no text terminal, or nobody can be asked.
+  TermFiles? termFilesOf(Object sid) => _termFiles[sid];
+
+  FileOpener? fileOpenerOf(Object sid) {
+    final api = _filesApi, r = _recordOfSid(sid) ?? _recordOfLastSid(sid);
+    if (api == null || r == null || !isPtyTerm(r.app)) return null;
+    final (id, app, key) = (r.id, r.app, r.key);
+    return _fileOpeners[key] ??= FileOpener(
+        api: api, device: id, list: () => _termFiles[_records[key]?.sid]?.askNow() ?? api.list(id, app));
+  }
+
+  /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
+  void _syncTermFiles() {
+    final api = _filesApi, tp = termPort;
+    if (api == null || tp == null) return;
+    _fileOpeners.removeWhere((key, o) {
+      if (_records.containsKey(key)) return false;
+      o.dispose();
+      return true;
+    });
+    _termFiles.removeWhere((sid, f) {
+      if (remote.containsKey(sid) && identical(tp.model(sid), f.model)) return false;
+      f.dispose();
+      return true;
+    });
+    for (final sid in remote.keys.toList()) {
+      final r = _recordOfSid(sid), model = tp.model(sid);
+      if (r != null && model != null && isPtyTerm(r.app)) {
+        _termFiles[sid] ??= TermFiles(model: model, ask: () => api.list(r.id, r.app));
+      }
+      _termFiles[sid]?.active =
+          r != null && r.phase == Phase.live && !backgrounded && tierOf(r.key) != CellTier.hidden;
+    }
+  }
 
   /// [rs]'s current pane, when it is a terminal session.
   TermPane? termPaneOf(RemoteSession rs) {
@@ -1866,6 +1920,7 @@ class MainState extends ChangeNotifier {
     _syncDesktopTimer();
     // Every change of the current session or of detach state ends in a notify.
     _applyFps();
+    _syncTermFiles();
     super.notifyListeners();
   }
 
@@ -2287,6 +2342,7 @@ class MainState extends ChangeNotifier {
     if (v == _mainVisible) return;
     _mainVisible = v;
     _applyFps();
+    _syncTermFiles();
     if (v) _markCurrentSeen(again: true);
   }
 
@@ -8192,6 +8248,12 @@ class MainState extends ChangeNotifier {
       t.dispose();
     }
     _tidies.clear();
+    for (final f in _termFiles.values) {
+      f.dispose();
+    }
+    for (final o in _fileOpeners.values) {
+      o.dispose();
+    }
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();

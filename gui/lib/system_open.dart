@@ -18,13 +18,16 @@ ShellCommand? systemOpenCommand(String target, OpenKind kind, String os) => swit
       _ => ShellCommand('xdg-open', [target]),
     };
 
+typedef RunProcess = Future<ProcessResult> Function(String, List<String>);
+typedef StartProcess = Future<Process> Function(String, List<String>, {ProcessStartMode mode});
+
 /// Runs it. False when the command could not start or exited non-zero.
 Future<bool> openWithSystem(
   String target,
   OpenKind kind, {
   String? os,
-  Future<ProcessResult> Function(String, List<String>)? runProcess,
-  Future<Process> Function(String, List<String>, {ProcessStartMode mode})? startProcess,
+  RunProcess? runProcess,
+  StartProcess? startProcess,
 }) async {
   if (kind == OpenKind.url ? caps.systemLinks : caps.systemOpen) {
     try {
@@ -39,10 +42,27 @@ Future<bool> openWithSystem(
     }
   }
   final effectiveOs = os ?? Platform.operatingSystem;
-  final cmd = systemOpenCommand(target, kind, effectiveOs);
+  return _run(systemOpenCommand(target, kind, effectiveOs), effectiveOs, runProcess, startProcess);
+}
+
+/// Shows the file [path] in the file manager, without opening it: selected in its folder, on Linux just its folder.
+/// False when that could not start, and on iOS / Android, which have none.
+Future<bool> revealInFolder(String path, {String? os, RunProcess? runProcess, StartProcess? startProcess}) {
+  final effectiveOs = os ?? Platform.operatingSystem;
+  final cmd = switch (effectiveOs) {
+    'ios' || 'android' => null,
+    'macos' => ShellCommand('open', ['-R', path]),
+    // Two arguments: the path alone gets the quotes it needs.
+    'windows' => ShellCommand('explorer.exe', ['/select,', path], check: false),
+    _ => systemOpenCommand(File(path).parent.path, OpenKind.folder, effectiveOs),
+  };
+  return _run(cmd, effectiveOs, runProcess, startProcess);
+}
+
+Future<bool> _run(ShellCommand? cmd, String os, RunProcess? runProcess, StartProcess? startProcess) async {
   if (cmd == null) return false;
   try {
-    if (effectiveOs == 'windows') {
+    if (os == 'windows') {
       // explorer.exe exits 1 on success and rundll32 launches asynchronously:
       // starting the process without throwing counts as success on Windows.
       final starter =

@@ -1,3 +1,4 @@
+import 'files_api.dart';
 import 'sgr.dart';
 
 class TermPoint {
@@ -145,10 +146,25 @@ bool _isWordCell(TermCell c) =>
   return (TermPoint(top, 0), TermPoint(bottom, cols > 0 ? cols - 1 : 0));
 }
 
-class LinkSpan {
-  const LinkSpan(this.y, this.x0, this.x1, this.url);
-  final int y, x0, x1; // [x0, x1) columns
+/// What a click on the text opens.
+sealed class TermTarget {
+  const TermTarget();
+}
+
+class UrlTarget extends TermTarget {
+  const UrlTarget(this.url);
   final String url;
+}
+
+class FileTarget extends TermTarget {
+  const FileTarget(this.file);
+  final TermFile file;
+}
+
+class LinkSpan {
+  const LinkSpan(this.y, this.x0, this.x1, this.target);
+  final int y, x0, x1; // [x0, x1) columns
+  final TermTarget target;
 }
 
 final _url = RegExp(
@@ -159,7 +175,61 @@ final _url = RegExp(
 
 int _count(String s, String ch) => ch.allMatches(s).length;
 
-List<LinkSpan> linksIn(int fromY, int toY, LineAt line, WrappedAt wrapped) {
+/// Every writing of a file has one: the device takes no bare names.
+bool hasSeparator(String s) => s.contains('/') || s.contains(r'\');
+
+// What may not stand right before or after a file's writing: it would be a
+// part of a longer name.
+final _joinsBefore = RegExp(r'[A-Za-z0-9_.~/\\-]');
+final _joinsAfter = RegExp(r'[A-Za-z0-9_/\\-]|\.[A-Za-z0-9]');
+
+/// What can be opened in [text] (one whole line), from left to right: its urls,
+/// and [files] where they are written the way their device saw them.
+List<({int start, int end, TermTarget target})> targetsIn(
+  String text, {
+  List<TermFile> files = const [],
+}) {
+  final out = <({int start, int end, TermTarget target})>[];
+  for (final m in _url.allMatches(text)) {
+    var end = m.end;
+    while (end > m.start) {
+      final u = text.substring(m.start, end);
+      final last = u[u.length - 1];
+      if ('.,;:!?'.contains(last) ||
+          (last == ')' && _count(u, ')') > _count(u, '('))) {
+        end--;
+      } else {
+        break;
+      }
+    }
+    final target = UrlTarget(text.substring(m.start, end));
+    out.add((start: m.start, end: end, target: target));
+  }
+  if (files.isEmpty || !hasSeparator(text)) return out;
+  final found = [
+    for (final f in files)
+      for (final s in f.seen)
+        if (s.isNotEmpty && text.contains(s)) (s, f),
+  ]..sort((a, b) => b.$1.length - a.$1.length);
+  for (final (s, f) in found) {
+    for (var i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) {
+      final end = i + s.length;
+      if (i > 0 && _joinsBefore.hasMatch(text[i - 1])) continue;
+      if (_joinsAfter.matchAsPrefix(text, end) != null) continue;
+      if (out.any((t) => t.start < end && t.end > i)) continue;
+      out.add((start: i, end: end, target: FileTarget(f)));
+    }
+  }
+  return out..sort((a, b) => a.start - b.start);
+}
+
+List<LinkSpan> linksIn(
+  int fromY,
+  int toY,
+  LineAt line,
+  WrappedAt wrapped, {
+  List<TermFile> files = const [],
+}) {
   final out = <LinkSpan>[];
   var y = _wrapRange(fromY, wrapped).$1;
   while (y <= toY) {
@@ -179,29 +249,16 @@ List<LinkSpan> linksIn(int fromY, int toY, LineAt line, WrappedAt wrapped) {
         col += c.width;
       }
     }
-    final text = buf.toString();
-    for (final m in _url.allMatches(text)) {
-      var end = m.end;
-      while (end > m.start) {
-        final u = text.substring(m.start, end);
-        final last = u[u.length - 1];
-        if ('.,;:!?'.contains(last) ||
-            (last == ')' && _count(u, ')') > _count(u, '('))) {
-          end--;
-        } else {
-          break;
-        }
-      }
-      final url = text.substring(m.start, end);
-      var i = m.start;
-      while (i < end) {
+    for (final t in targetsIn(buf.toString(), files: files)) {
+      var i = t.start;
+      while (i < t.end) {
         final r = rowOf[i];
         var j = i;
-        while (j + 1 < end && rowOf[j + 1] == r) {
+        while (j + 1 < t.end && rowOf[j + 1] == r) {
           j++;
         }
         if (r >= fromY && r <= toY) {
-          out.add(LinkSpan(r, colOf[i], colOf[j] + widthOf[j], url));
+          out.add(LinkSpan(r, colOf[i], colOf[j] + widthOf[j], t.target));
         }
         i = j + 1;
       }

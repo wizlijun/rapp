@@ -1,0 +1,92 @@
+// The files a text terminal hands over (session-resources spec §14): what they are, and how the app asks for them. A
+// computer asks its service (ServiceFiles), a phone or tablet its hub (HubFiles).
+import 'package:flutter/foundation.dart';
+
+/// One file of a session's list.
+@immutable
+class TermFile {
+  const TermFile({required this.addr, required this.path, this.size, this.seen = const []});
+
+  /// `rapp://device/session/path`: what it is got by.
+  final String addr;
+
+  /// Where it is on its own device.
+  final String path;
+
+  /// Null when the device could not tell (in time).
+  final int? size;
+
+  /// How it is written on the terminal's screen now, in every way it is; empty when it is not there.
+  final List<String> seen;
+
+  static TermFile? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'];
+    if (addr is! String || path is! String) return null;
+    return TermFile(addr: addr, path: path, size: size is int ? size : null, seen: [
+      if (seen is List)
+        for (final s in seen)
+          if (s is String && s.isNotEmpty) s,
+    ]);
+  }
+
+  /// The `items` of a reply; one without an address or a path is left out.
+  static List<TermFile> listFrom(Object? items) => [
+        if (items is List)
+          for (final i in items) ?fromJson(i),
+      ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is TermFile && other.addr == addr && other.path == path && other.size == size && listEquals(other.seen, seen);
+
+  @override
+  int get hashCode => Object.hash(addr, path, size, Object.hashAll(seen));
+}
+
+/// A file that is on this device now.
+class GotFile {
+  const GotFile(this.path, {this.stale = false, this.why, this.at});
+
+  GotFile.fromJson(Map<String, dynamic> m)
+      : this('${m['path']}',
+            stale: m['stale'] == true,
+            why: m['why'] is String ? m['why'] as String : null,
+            at: m['at'] is int ? m['at'] as int : null);
+
+  final String path;
+
+  /// The copy from before, got [at] (Unix ms): [why] there is no newer one.
+  final bool stale;
+  final String? why;
+  final int? at;
+}
+
+/// Why a file was not got, in the device's own words (`gone`, `offline`, …).
+class FileError implements Exception {
+  const FileError(this.why);
+  final String why;
+  @override
+  String toString() => why;
+}
+
+/// The transfer was cut: what came is kept, and the next get goes on from there.
+const brokenOff = 'broken off';
+
+/// One file on its way.
+abstract class FileGet {
+  /// Fails with a [FileError].
+  Future<GotFile> get done;
+
+  /// Breaks it off: [done] fails, unless the file was there already.
+  void stop();
+}
+
+abstract class FilesApi {
+  /// The files of session [term] of [device]; null when that device is too old to have any. Throws when it could not be
+  /// asked, or refused.
+  Future<List<TermFile>?> list(String device, String term);
+
+  /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4).
+  FileGet get(String device, String addr);
+}

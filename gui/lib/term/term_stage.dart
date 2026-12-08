@@ -808,8 +808,8 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     final m = _model;
     final p = _cellAt(local);
     if (m == null || p == null) return false;
-    final link = _linkKey ? _linkAt(p) : null;
-    if (link != null) {
+    final link = _linkKey ? _linkAt(p)?.target : null;
+    if (link is UrlTarget) {
       openUrl(link.url);
       return false;
     }

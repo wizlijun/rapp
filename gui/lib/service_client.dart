@@ -13,6 +13,7 @@ import 'components_model.dart';
 import 'state/service_switch.dart';
 import 'load_model.dart';
 import 'shares.dart';
+import 'term/files_api.dart';
 import 'update.dart';
 
 /// The local IPC's port unless `ports.json` says another ([ipcPortReader]).
@@ -969,13 +970,7 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     if (_cmd == null) throw ServiceException('service not running');
     var c = _remote;
     if (c == null) {
-      final token = await readToken();
-      if (token == null || token.isEmpty) throw ServiceException('service not running');
-      try {
-        c = await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
-      } on SocketException {
-        throw ServiceException('service not running');
-      }
+      c = await ownConnection();
       _remote = c;
       final made = c;
       c.done.then((_) {
@@ -983,6 +978,18 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
       });
     }
     return c;
+  }
+
+  /// A connection for one long request, which would hold up the others; who asked closes it.
+  Future<ServiceConnection> ownConnection() async {
+    if (_cmd == null) throw ServiceException('service not running');
+    final token = await readToken();
+    if (token == null || token.isEmpty) throw ServiceException('service not running');
+    try {
+      return await ServiceConnection.connect(token: token, port: _at ?? _ipcPort());
+    } on SocketException {
+      throw ServiceException('service not running');
+    }
   }
 
   @override
@@ -1047,3 +1054,64 @@ Future<String?> Function() tokenFileReader(String Function() localDir) => () asy
       if (!await f.exists()) return null;
       return (await f.readAsString()).trim();
     };
+
+/// The files of sessions on a computer: its service asks the other device, each time on a connection of its own.
+class ServiceFiles implements FilesApi {
+  ServiceFiles(this.monitor);
+  final ServiceMonitor monitor;
+
+  /// What an older device answers, and an older service here.
+  static const _old = {'unknown op', 'old version', 'unknown cmd'};
+
+  @override
+  Future<List<TermFile>?> list(String device, String term) async {
+    final c = await monitor.ownConnection();
+    try {
+      return TermFile.listFrom((await c.request({'cmd': 'res_ls', 'device': device, 'term': term}))['items']);
+    } on ServiceException catch (e) {
+      if (_old.contains(e.message)) return null;
+      rethrow;
+    } finally {
+      c.close();
+    }
+  }
+
+  /// The address names the device.
+  @override
+  FileGet get(String device, String addr) => _ServiceGet(monitor, addr);
+}
+
+class _ServiceGet implements FileGet {
+  _ServiceGet(ServiceMonitor monitor, String addr) {
+    done = _run(monitor, addr);
+  }
+
+  ServiceConnection? _c;
+  var _stopped = false;
+
+  @override
+  late final Future<GotFile> done;
+
+  Future<GotFile> _run(ServiceMonitor monitor, String addr) async {
+    ServiceConnection? c;
+    try {
+      c = _c = await monitor.ownConnection();
+      if (_stopped) throw const FileError(brokenOff);
+      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true});
+      if (r['ok'] != true) throw FileError('${r['error']}');
+      return GotFile.fromJson(r);
+    } on ServiceException catch (e) {
+      // No answer came: closed by [stop], or the service went.
+      throw FileError(c == null ? e.message : brokenOff);
+    } finally {
+      c?.close();
+    }
+  }
+
+  /// The service breaks the transfer off when its asker is gone.
+  @override
+  void stop() {
+    _stopped = true;
+    _c?.close();
+  }
+}

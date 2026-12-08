@@ -1,0 +1,239 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/term/term_files.dart';
+import 'package:rapp/term/term_model.dart';
+
+import 'term_model_test.dart' show scr;
+
+TermFile tf(String writing, {String? addr}) =>
+    TermFile(addr: addr ?? 'rapp://111/t/$writing', path: '/w/$writing', size: 3, seen: [writing]);
+
+void main() {
+  late TermModel model;
+  late TermFiles files;
+  late int asks;
+
+  /// What each ask answers.
+  late Future<List<TermFile>?> Function() answer;
+
+  void show(List<String> rows, {Set<int> wrapped = const {}}) => model.apply(scr(rows, wrapped: wrapped));
+
+  /// Runs [body] over a terminal that shows [rows] and was just come to, with [asks] counting from there.
+  void on(List<String> rows, void Function(FakeAsync a) body, {bool active = true}) => fakeAsync((a) {
+        show(rows);
+        files = TermFiles(model: model, ask: () {
+          asks++;
+          return answer();
+        });
+        files.active = active;
+        a.flushMicrotasks();
+        body(a);
+        files.dispose();
+        expect(a.pendingTimers, isEmpty);
+      });
+
+  setUp(() {
+    model = TermModel()..expect('%1');
+    asks = 0;
+    answer = () async => const [];
+  });
+
+  test('asks_when_it_comes_into_view', () {
+    answer = () async => [tf('docs/a.md'), const TermFile(addr: 'x', path: '/w/off-screen.md')];
+    on(['see docs/a.md'], (a) {
+      expect(asks, 1);
+      expect(files.files, [tf('docs/a.md')]);
+      files.active = false;
+      files.active = true;
+      a.flushMicrotasks();
+      expect(asks, 2);
+    });
+  });
+
+  test('a_terminal_with_no_screen_yet_waits_for_it', () => fakeAsync((a) {
+        files = TermFiles(model: model, ask: () {
+          asks++;
+          return answer();
+        })
+          ..active = true;
+        a.elapse(const Duration(seconds: 20));
+        expect(asks, 0);
+        show(['see docs/a.md']);
+        a.flushMicrotasks();
+        expect(asks, 1);
+        files.dispose();
+      }));
+
+  test('a_new_path_is_asked_for_after_400_ms', () {
+    on(['hello'], (a) {
+      expect(asks, 1);
+      answer = () async => [tf('docs/a.md')];
+      var told = 0;
+      files.addListener(() => told++);
+      show(['hello', 'wrote docs/a.md:12.']);
+      a.elapse(const Duration(milliseconds: 399));
+      expect(asks, 1);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 2);
+      expect(files.files.single.path, '/w/docs/a.md');
+      expect(told, 1);
+    });
+  });
+
+  test('a_path_over_two_rows_is_one', () {
+    on(['hello'], (a) {
+      answer = () async => [tf('docs/long.md')];
+      show(['see docs/lo', 'ng.md'], wrapped: {0});
+      a.elapse(const Duration(seconds: 1));
+      expect(asks, 2);
+      // All of it is known: nothing to look for later.
+      show(['see docs/lo', 'ng.md x'], wrapped: {0});
+      a.elapse(const Duration(seconds: 30));
+      expect(asks, 2);
+    });
+  });
+
+  test('a_spinner_does_not_ask_again', () {
+    // Neither the file that is there, nor the one that is not, nor the numbers that count up.
+    answer = () async => [tf('docs/a.md')];
+    on(['docs/a.md docs/none.md'], (a) {
+      for (var i = 0; i < 50; i++) {
+        show(['docs/a.md docs/none.md', '${r'|/-\'[i % 4]} ${i / 10}k/200k $i/50 ${i}MB/s']);
+        a.elapse(const Duration(milliseconds: 100));
+      }
+      expect(asks, 1);
+    });
+  });
+
+  test('asks_while_the_screen_keeps_changing', () {
+    on(['hello'], (a) {
+      for (var i = 0; i < 4; i++) {
+        show(['src/a$i.rs']);
+        a.elapse(const Duration(milliseconds: 100));
+      }
+      expect(asks, 2);
+    });
+  });
+
+  test('a_file_made_later_is_found', () {
+    on(['will write docs/a.md'], (a) {
+      expect(files.files, isEmpty);
+      answer = () async => [tf('docs/a.md')];
+      a.elapse(const Duration(seconds: 30));
+      expect(asks, 1, reason: 'the screen stood still');
+      show(['will write docs/a.md', 'done']);
+      a.flushMicrotasks();
+      expect(asks, 2);
+      expect(files.files, hasLength(1));
+    });
+  });
+
+  test('what_is_not_found_is_asked_for_every_10_seconds_at_most', () {
+    on(['will write docs/a.md'], (a) {
+      a.elapse(const Duration(seconds: 2));
+      show(['will write docs/a.md', 'x']);
+      a.elapse(const Duration(milliseconds: 7999));
+      expect(asks, 1);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 2);
+      a.elapse(const Duration(seconds: 30));
+      expect(asks, 2);
+    });
+  });
+
+  test('not_active_never_asks', () {
+    on(['docs/a.md'], active: false, (a) {
+      show(['docs/b.md']);
+      a.elapse(const Duration(seconds: 30));
+      expect(asks, 0);
+      files.active = true;
+      a.flushMicrotasks();
+      show(['docs/c.md']);
+      files.active = false;
+      a.elapse(const Duration(seconds: 30));
+      expect(asks, 1);
+    });
+  });
+
+  test('an_old_device_is_asked_once', () {
+    answer = () async => null;
+    on(['docs/a.md'], (a) {
+      for (var i = 0; i < 5; i++) {
+        show(['docs/b$i.md']);
+        a.elapse(const Duration(seconds: 11));
+      }
+      files.active = false;
+      files.active = true;
+      a.flushMicrotasks();
+      expect(asks, 1);
+      expect(files.files, isEmpty);
+    });
+  });
+
+  test('a_failure_keeps_the_files', () {
+    answer = () async => [tf('docs/a.md')];
+    on(['docs/a.md'], (a) {
+      answer = () => Future.error('offline');
+      show(['docs/a.md docs/b.md']);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 2);
+      expect(files.files, [tf('docs/a.md')]);
+      // Not before 10 seconds are over, whatever comes up; then what was not answered is asked for again.
+      answer = () async => [tf('docs/a.md'), tf('docs/b.md')];
+      show(['docs/a.md docs/b.md docs/c.md']);
+      files.active = false;
+      files.active = true;
+      a.elapse(const Duration(milliseconds: 9999));
+      expect(asks, 2);
+      a.elapse(const Duration(milliseconds: 1));
+      expect(asks, 3);
+      expect(files.files, hasLength(2));
+    });
+  });
+
+  test('one_ask_at_a_time', () {
+    late Completer<List<TermFile>?> first;
+    answer = () => (first = Completer()).future;
+    on(['docs/a.md'], (a) {
+      show(['docs/b.md']);
+      a.elapse(const Duration(seconds: 20));
+      expect(asks, 1);
+      answer = () async => [tf('docs/b.md')];
+      first.complete([tf('docs/a.md')]);
+      a.elapse(const Duration(milliseconds: 400));
+      expect(asks, 2);
+      expect(files.files, [tf('docs/b.md')]);
+    });
+  });
+
+  test('ask_now_waits_for_the_one_on_its_way_and_tells_all_files', () {
+    late Completer<List<TermFile>?> first;
+    answer = () => (first = Completer()).future;
+    on(['docs/a.md'], (a) {
+      List<TermFile>? got;
+      files.askNow().then((l) => got = l);
+      a.flushMicrotasks();
+      expect(asks, 1);
+      const off = TermFile(addr: 'x', path: '/w/off-screen.md');
+      answer = () async => [tf('docs/a.md'), off];
+      first.complete(const []);
+      a.flushMicrotasks();
+      expect(asks, 2);
+      expect(got, [tf('docs/a.md'), off]);
+      expect(files.files, [tf('docs/a.md')]);
+    });
+  });
+
+  test('an_answer_after_dispose_is_dropped', () => fakeAsync((a) {
+        final late = Completer<List<TermFile>?>();
+        show(['docs/a.md']);
+        files = TermFiles(model: model, ask: () => late.future)..active = true;
+        files.dispose();
+        late.complete([tf('docs/a.md')]);
+        a.flushMicrotasks();
+        show(['docs/b.md']);
+        expect(a.pendingTimers, isEmpty);
+      }));
+}

@@ -10,6 +10,7 @@ import 'labels.dart';
 import 'load_model.dart';
 import 'log_view.dart';
 import 'state/service_switch.dart';
+import 'term/files_api.dart';
 import 'term/term_id.dart';
 import 'terminal_apps.dart';
 
@@ -1060,4 +1061,42 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     aiUsageGone.addAll(aiUsage.keys);
     net = null;
   }
+}
+
+/// The files of sessions on a phone or tablet, which has no service: the hub asks the other device itself.
+class HubFiles implements FilesApi {
+  HubFiles(this.hub);
+  final HubClient hub;
+
+  @override
+  Future<List<TermFile>?> list(String device, String term) async {
+    final m = await hub._request({'cmd': 'res_ls', 'id': device, 'term': term}, 'res_ls');
+    return m['unsupported'] == true ? null : TermFile.listFrom(m['items']);
+  }
+
+  @override
+  FileGet get(String device, String addr) => _HubGet(hub, device, addr);
+}
+
+class _HubGet implements FileGet {
+  _HubGet(this._hub, String device, this._addr) {
+    done = _run(device);
+  }
+
+  final HubClient _hub;
+  final String _addr;
+
+  @override
+  late final Future<GotFile> done;
+
+  Future<GotFile> _run(String device) async {
+    try {
+      return GotFile.fromJson(await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr}, 'res_get'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
+
+  @override
+  void stop() => _hub._send({'cmd': 'res_stop', 'addr': _addr});
 }

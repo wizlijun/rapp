@@ -449,7 +449,7 @@ void main() {
     model.apply(scr([for (var i = 0; i < 10; i++) i == 5 ? 'see https://example.com/x' : 'row $i'],
         hist: 100, limit: 2000));
     await show(t);
-    expect([for (final l in painter(t).links) (l.y, l.url)], [(5, 'https://example.com/x')]);
+    expect([for (final l in painter(t).links) (l.y, (l.target as UrlTarget).url)], [(5, 'https://example.com/x')]);
     await wheel(t, -50);
     expect(model.offset, 50);
     expect(painter(t).links, isEmpty);

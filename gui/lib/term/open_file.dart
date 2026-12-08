@@ -1,0 +1,220 @@
+// A tap on a file in a terminal: it is got from its device and opened here (session-resources spec §14).
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
+
+import '../mobile_channel.dart';
+import '../platform_caps.dart';
+import '../system_open.dart';
+import '../ui/controls.dart';
+import '../ui/load_row.dart' show memBytes;
+import '../ui/resources_state.dart' show hhmm;
+import 'files_api.dart';
+
+/// A file over this is asked about before it is got.
+const int askOver = 5 * 1024 * 1024;
+
+/// A get this short says nothing.
+const _quietFor = Duration(milliseconds: 300);
+
+/// How long what came of it is shown.
+const _noteFor = Duration(seconds: 5);
+
+const _runs = {
+  'command', 'tool', 'sh', 'bash', 'zsh', 'fish', 'csh', 'ksh', 'app', 'pkg', 'mpkg', 'dmg', 'jar', 'apk', 'exe', 'msi',
+  'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'url', 'reg', 'cpl', 'pif', 'desktop',
+  'appimage', 'run', 'deb', 'rpm', 'scpt', 'scptd', 'applescript', 'workflow', 'terminal', 'webloc', 'inetloc',
+  'fileloc', 'action', 'prefpane', 'mobileconfig', //
+};
+
+/// Windows runs these on a double click; elsewhere they open in an editor.
+const _runsOnWindows = {'js', 'jse', 'py', 'pyw', 'pyz', 'rb', 'pl', 'msc', 'chm'};
+
+String _nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
+
+/// Opening [path] on [os] could run something: it is only shown. [executable]: the file itself says so.
+bool runnable(String path, String os, {bool executable = false}) {
+  if (executable) return true;
+  // Windows takes no dot or blank at the end of a name.
+  final name = _nameOf(path).replaceFirst(RegExp(r'[. ]+$'), '').toLowerCase();
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  final ext = name.substring(dot + 1);
+  return _runs.contains(ext) || (os == 'windows' && _runsOnWindows.contains(ext));
+}
+
+Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
+
+const _notHanded = 'not handed over';
+
+/// Why there is no (new) file, in the app's words.
+String _words(String? why) => switch (why) {
+      'needs a person' || _notHanded => '这个文件不在清单里了，等一下再点',
+      'gone' => '文件已经不在了',
+      'denied' => '这个位置的文件不能取',
+      'no space' => '本机空间不够',
+      'changed' => '文件正在被改写，等一下再点',
+      brokenOff => '传到一半断了，再点一次会接着传',
+      'offline' => '连不上对方',
+      'no session' => '那个终端已经结束',
+      _ => '没有取到',
+    };
+
+String _staleWords(GotFile f) {
+  final ms = f.at;
+  if (ms == null) return '${_words(f.why)}，这是以前取的';
+  final at = DateTime.fromMillisecondsSinceEpoch(ms);
+  return '${_words(f.why)}，这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
+}
+
+/// Gets and opens the files of one session, one at a time.
+class FileOpener {
+  FileOpener({
+    required this.api,
+    required this.device,
+    required this.list,
+    String? os,
+    Future<bool> Function(String path)? openLocal,
+    Future<bool> Function(String path)? reveal,
+    Future<bool> Function(String path)? executable,
+  })  : _os = os ?? Platform.operatingSystem,
+        _openLocal = openLocal ?? ((p) => openWithSystem(p, OpenKind.file)),
+        _reveal = reveal ?? revealInFolder,
+        _executable = executable ?? _hasRunBit;
+
+  final FilesApi api;
+
+  /// The id of the device the session is on.
+  final String device;
+
+  /// Asks for the session's list again; null: no answer.
+  final Future<List<TermFile>?> Function() list;
+  final String _os;
+  final Future<bool> Function(String path) _openLocal, _reveal, _executable;
+
+  final _note = ValueNotifier<String?>(null);
+  Timer? _noteTimer;
+
+  /// What to show the person: that a file is on its way (a tap on it is [stop]), or for a while what came of it.
+  ValueListenable<String?> get note => _note;
+
+  var _busy = false, _stopped = false, _disposed = false;
+  FileGet? _get;
+
+  /// A file is being got.
+  bool get fetching => _get != null;
+
+  /// Gets [f] and opens it, for a person who tapped it. While one is on its way, another tap does nothing. [confirm] is
+  /// asked first for a file over [askOver].
+  Future<void> open(TermFile f, {required Future<bool> Function(TermFile f) confirm}) async {
+    if (_busy || _disposed) return;
+    _busy = true;
+    _stopped = false;
+    _say(null);
+    Timer? slow;
+    final GotFile got;
+    try {
+      // A size that is not known is not asked about.
+      if ((f.size ?? 0) > askOver && !await confirm(f)) return;
+      if (_stopped) return;
+      slow = Timer(_quietFor, () {
+        if (!_stopped) _say('正在取 ${_nameOf(f.path)}…（点这里取消）', stays: true);
+      });
+      got = await _fetch(f);
+    } catch (e) {
+      if (!_stopped) _say(_words(e is FileError ? e.why : null));
+      return;
+    } finally {
+      slow?.cancel();
+      _get = null;
+      _busy = false;
+    }
+    if (_stopped) return;
+    // Said before it opens: that can take as long as the app is up (xdg-open).
+    final stale = got.stale ? _staleWords(got) : null;
+    _say(stale);
+    final more = await _show(got.path);
+    if (more != null) _say(stale == null ? more : '$stale；$more');
+  }
+
+  /// Breaks off the get; nothing is said then. What [note] says goes.
+  void stop() {
+    if (_busy) _stopped = true;
+    _get?.stop();
+    _say(null);
+  }
+
+  void dispose() {
+    stop();
+    _disposed = true;
+    _note.dispose();
+  }
+
+  Future<GotFile> _fetch(TermFile f) async {
+    try {
+      return await (_get = api.get(device, f.addr)).done;
+    } on FileError catch (e) {
+      if (_stopped || e.why != _notHanded) rethrow;
+      // The other device's service was started anew, maybe: it finds what is on the screen again when it is asked.
+      List<TermFile>? now;
+      try {
+        now = await list();
+      } catch (_) {}
+      if (_stopped || now == null || !now.any((x) => x.addr == f.addr)) rethrow;
+    }
+    return (_get = api.get(device, f.addr)).done;
+  }
+
+  /// Opens what is at [path] on this device, or only shows it; what to tell about that.
+  Future<String?> _show(String path) async {
+    try {
+      if (caps.systemOpen) {
+        if (runnable(path, _os)) {
+          await mobileChannel.share(path);
+          return null;
+        }
+        try {
+          await mobileChannel.openFile(path);
+        } on PlatformException catch (e) {
+          if (e.code != 'no_app') rethrow;
+          await mobileChannel.share(path);
+        }
+        return null;
+      }
+      // A copy never has the bit; the file of a session on this very computer can.
+      if (runnable(path, _os, executable: _os != 'windows' && await _executable(path))) {
+        await _reveal(path);
+        return '这个文件能运行，没有直接打开';
+      }
+      return await _openLocal(path) ? null : '没有能打开它的应用';
+    } catch (_) {
+      return '没有打开';
+    }
+  }
+
+  void _say(String? text, {bool stays = false}) {
+    if (_disposed) return;
+    _noteTimer?.cancel();
+    _noteTimer = text == null || stays ? null : Timer(_noteFor, () => _say(null));
+    _note.value = text;
+  }
+}
+
+/// A tap on [f]: [opener] gets and opens it, after a question when it is big.
+Future<void> openTermFile(BuildContext context, FileOpener opener, TermFile f) => opener.open(f, confirm: (f) async {
+      if (!context.mounted) return false;
+      return await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              title: Text('${_nameOf(f.path)} 有 ${memBytes(f.size ?? 0)}'),
+              actions: [
+                RappButton.quiet(key: const Key('open-file-cancel'), label: '取消', onPressed: () => Navigator.pop(c, false)),
+                RappButton.primary(key: const Key('open-file-ok'), label: '下载并打开', onPressed: () => Navigator.pop(c, true)),
+              ],
+            ),
+          ) ==
+          true;
+    });
