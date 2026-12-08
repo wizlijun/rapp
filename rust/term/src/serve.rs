@@ -233,6 +233,10 @@ enum Req {
         #[serde(default)]
         lines: u32,
     },
+    /// What is written like a path on the screen, and the foreground program's directory; for the local service.
+    Paths {
+        term: String,
+    },
     EndOwn {
         here: String,
         #[serde(default)]
@@ -564,6 +568,13 @@ impl Worker {
             Req::Read { term, lines } => {
                 let v = match cfg {
                     Ok(_) => self.read(&term, lines).await,
+                    Err(e) => json!({ "error": e }),
+                };
+                reply(&mut w, &v).await
+            }
+            Req::Paths { term } => {
+                let v = match cfg {
+                    Ok(_) => self.paths(&term).await,
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -1857,6 +1868,7 @@ mod tests {
             since: 0,
             stopped: 0,
             seq: 1,
+            ask: None,
         };
         let unread = Mutex::new(Unread::new(1000));
         // Still moving (activity 1 s ago): the old rule says no, blocked says yes.

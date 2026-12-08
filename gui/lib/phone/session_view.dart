@@ -25,6 +25,7 @@ import '../embed/session_port.dart';
 import '../embed/panel_place.dart' show panelPlaceOf;
 import '../embed/stage_buttons.dart' show stageButtonSize;
 import '../embed/voice_button.dart';
+import '../term/open_file.dart';
 import '../term/term_stage.dart';
 import '../ui/disconnected_stage.dart';
 import '../ui/lifecycle.dart';
@@ -267,7 +268,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           Positioned.fill(
             // Its newest line stays above whatever covers the bottom (8c); its oldest can scroll below the
             // floating buttons.
-            child: _covered(rs, keyboard, (cover) => PhoneReadingView(model: model, top: phoneTap, bottom: cover)),
+            child: _covered(rs, keyboard, (cover) => _reading(rs, model, cover)),
           ),
       ]);
     } else if (rec != null && (rec.phase == Phase.disconnected || rec.lastSid != null)) {
@@ -332,6 +333,32 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         ),
       ],
     ));
+  }
+
+  Widget _reading(RemoteSession rs, TermModel model, double cover) {
+    final files = _s.termFilesOf(rs.sid), opener = _s.fileOpenerOf(rs.sid);
+    return Stack(children: [
+      Positioned.fill(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([files]),
+          builder: (context, _) => PhoneReadingView(
+            model: model,
+            top: phoneTap,
+            bottom: cover,
+            files: files?.files ?? const [],
+            onOpen: (target) => openTarget(context, target, opener),
+          ),
+        ),
+      ),
+      // The stage's own is under the reading view; in the same place.
+      if (opener != null)
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 14 + cover,
+          child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: FileNote(opener)),
+        ),
+    ]);
   }
 
   /// The ReplyTarget of the session on show, when it can take replies without a view (T14-1).

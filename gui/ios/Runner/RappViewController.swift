@@ -69,15 +69,34 @@ final class RappViewController: FlutterViewController {
 
   override var prefersStatusBarHidden: Bool { fullscreen }
 
+  /// A file preview is over this view, or over a sheet that is.
+  private var previewsFile: Bool {
+    var over = presentedViewController
+    while let c = over {
+      if c is FilePreview { return true }
+      over = c.presentedViewController
+    }
+    return false
+  }
+
+  /// The presses that began under a file preview: they are its own, and nobody here hears of their end either. One that
+  /// began before it still ends here, or the key would stay down on the remote side.
+  private var previewPresses = Set<UIPress>()
+
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    if previewsFile { return previewPresses.formUnion(presses) }
     for press in presses where pressHandler?([press], true) != true { super.pressesBegan([press], with: event) }
   }
 
   override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses where pressHandler?([press], false) != true { super.pressesEnded([press], with: event) }
+    for press in presses where previewPresses.remove(press) == nil && pressHandler?([press], false) != true {
+      super.pressesEnded([press], with: event)
+    }
   }
 
   override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    for press in presses where pressHandler?([press], false) != true { super.pressesCancelled([press], with: event) }
+    for press in presses where previewPresses.remove(press) == nil && pressHandler?([press], false) != true {
+      super.pressesCancelled([press], with: event)
+    }
   }
 }

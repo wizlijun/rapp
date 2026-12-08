@@ -228,7 +228,7 @@ class CmdsPage extends StatelessWidget {
                 onPressed: () => setItemsOf<StripCmd>(state, defaultQuickPhrases.whereType<StripCmd>().toList())),
           ]),
           const SizedBox(height: 16),
-          Text('命令只在文字终端里认出 Claude Code、Codex 等工具时出现。', style: TextStyle(color: t.muted)),
+          Text('命令只在文字终端里认出 Claude Code、Codex、OpenCode 等工具时出现。', style: TextStyle(color: t.muted)),
           QuickSyncLine(state: state),
         ]),
       ),

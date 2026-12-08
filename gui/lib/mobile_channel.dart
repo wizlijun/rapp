@@ -70,7 +70,8 @@ abstract class MobileChannel {
   /// The share sheet for [path] (a file or a folder).
   Future<void> share(String path);
 
-  /// Open [path] with an app that can. None: PlatformException(code: 'no_app'). On iOS this is [share]; nobody calls it.
+  /// Open [path] with an app that can. None: PlatformException(code: 'no_app'). On iOS this is the system's preview, and
+  /// only for a file got from another device (`files/from/` in the data root).
   Future<void> openFile(String path);
 
   /// Android: moveTaskToBack. iOS: nothing.

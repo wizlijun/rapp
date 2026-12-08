@@ -1,6 +1,6 @@
 //! What a restored terminal pre-types: the command it was running, rewritten for programs that can take up where
 //! they left off (`claude --continue`, `codex resume --last`). A prompt given on the old command line (a positional
-//! word) is dropped, so it is not sent again. The rules are one table, to add programs to.
+//! word, or the value of an option) is dropped, so it is not sent again. The rules are one table, to add programs to.
 
 /// How one program takes up where it left off.
 struct Resume {
@@ -10,6 +10,16 @@ struct Resume {
     how: How,
     /// The options that take the next word as their value (when written without `=`).
     value_options: &'static [&'static str],
+    /// What its other words are.
+    words: Words,
+}
+
+enum Words {
+    /// A prompt.
+    Prompt,
+    /// The directory to work in, which is kept; a command whose first such word is one of `subs` is another program
+    /// and stays as it is. The prompt is the value of one of `prompt`.
+    Dir { subs: &'static [&'static str], prompt: &'static [&'static str] },
 }
 
 enum How {
@@ -35,6 +45,7 @@ const TABLE: &[Resume] = &[
             "--agent",
             "--fallback-model",
         ],
+        words: Words::Prompt,
     },
     Resume {
         prog: "codex",
@@ -55,6 +66,19 @@ const TABLE: &[Resume] = &[
             "-i",
             "--image",
         ],
+        words: Words::Prompt,
+    },
+    Resume {
+        prog: "opencode",
+        how: How::Append("--continue", &["-c", "--continue", "-s", "--session"]),
+        value_options: &["--server", "--log-level", "-p", "--prompt"],
+        words: Words::Dir {
+            subs: &[
+                "upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "mcp", "plugin", "models", "stats", "mini",
+                "run", "session", "service", "reload", "machine", "pair", "serve",
+            ],
+            prompt: &["-p", "--prompt"],
+        },
     },
 ];
 
@@ -74,20 +98,40 @@ pub fn prefill(cmd: &str) -> String {
     if let How::Sub(sub) = r.how {
         out.extend(sub.iter().map(|w| w.to_string()));
     }
-    let mut value_next = false;
+    // What follows an operator is another command.
+    if matches!(r.words, Words::Dir { .. }) && args.iter().any(|w| has_operator(w)) {
+        return cmd.to_string();
+    }
+    // Whether the next word is an option's value, and whether the two stay.
+    let mut value_next = None;
+    let mut first_word = true;
     for w in args {
-        if value_next {
-            out.push(w.to_string());
-            value_next = false;
+        if let Some(keep) = value_next.take() {
+            if keep {
+                out.push(w.to_string());
+            }
             continue;
         }
         let bare = unquote(w);
-        // After `--` the rest is the prompt.
         if bare == "--" {
-            break;
+            match r.words {
+                // The rest is the prompt.
+                Words::Prompt => break,
+                // An option put behind it would be taken for a word.
+                Words::Dir { .. } => return cmd.to_string(),
+            }
         }
         if bare.starts_with('-') {
-            value_next = r.value_options.contains(&bare.as_str());
+            let keep = !matches!(r.words, Words::Dir { prompt, .. } if is_one_of(w, prompt));
+            value_next = r.value_options.contains(&bare.as_str()).then_some(keep);
+            if keep {
+                out.push(w.to_string());
+            }
+        } else if let Words::Dir { subs, .. } = r.words {
+            if first_word && subs.contains(&bare.as_str()) {
+                return cmd.to_string();
+            }
+            first_word = false;
             out.push(w.to_string());
         }
         // Any other word is a prompt: dropped.
@@ -140,6 +184,25 @@ fn split(line: &str) -> Vec<&str> {
         words.push(&line[s..]);
     }
     words
+}
+
+/// Whether the word has a shell operator outside its quotes.
+fn has_operator(word: &str) -> bool {
+    let (mut quote, mut escaped) = (None, false);
+    word.chars().any(|c| {
+        if std::mem::take(&mut escaped) {
+            return false;
+        }
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) => return ";|&<>".contains(c),
+            _ => {}
+        }
+        false
+    })
 }
 
 /// A word with its quotes and backslashes taken out, to compare with a name.
@@ -206,6 +269,46 @@ mod tests {
         assert_eq!(prefill("claude --append-system-prompt 'be brief' 'go'"), "claude --append-system-prompt 'be brief' --continue");
         assert_eq!(prefill("claude a\\ b --verbose"), "claude --verbose --continue");
         assert_eq!(split("a 'b c' \"d e\"f g\\ h"), vec!["a", "'b c'", "\"d e\"f", "g\\ h"]);
+    }
+
+    #[test]
+    fn opencode_continues_in_its_directory() {
+        assert_eq!(prefill("opencode"), "opencode --continue");
+        assert_eq!(prefill("opencode ~/proj --auto"), "opencode ~/proj --auto --continue");
+        assert_eq!(prefill("opencode --server http://h:1 'a b'"), "opencode --server http://h:1 'a b' --continue");
+        // A directory called like a subcommand, behind an option's value, is still a directory.
+        assert_eq!(prefill("opencode --log-level debug ./run"), "opencode --log-level debug ./run --continue");
+    }
+
+    #[test]
+    fn opencode_in_a_longer_line_untouched() {
+        for c in ["opencode && git rebase", "opencode . | tee log", "opencode; ls", "opencode . > log", "opencode . 2>/dev/null", "opencode &"] {
+            assert_eq!(prefill(c), c);
+        }
+        assert_eq!(prefill("opencode 'a & b' c\\;d \"e|f\""), "opencode 'a & b' c\\;d \"e|f\" --continue");
+    }
+
+    #[test]
+    fn opencode_prompt_dropped() {
+        for c in ["opencode ~/proj -p 'fix it'", "opencode ~/proj --prompt 'fix it'", "opencode --prompt='fix it' ~/proj", "opencode -p x ~/proj"] {
+            assert_eq!(prefill(c), "opencode ~/proj --continue", "{c}");
+        }
+    }
+
+    #[test]
+    fn opencode_sessions_and_subcommands_untouched() {
+        for c in [
+            "opencode -c",
+            "opencode ~/proj --continue",
+            "opencode -s ses_1",
+            "opencode --session=ses_1 ~/proj",
+            "opencode run 'x'",
+            "opencode mini",
+            "opencode auth login",
+            "opencode --print-logs serve",
+        ] {
+            assert_eq!(prefill(c), c);
+        }
     }
 
     #[test]

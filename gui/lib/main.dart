@@ -46,6 +46,7 @@ import 'phone/form.dart' show phoneFormWanted;
 import 'phone/phone_nav.dart';
 import 'phone/phone_shell.dart' show phoneFormSwitch;
 import 'ui/tokens.dart';
+import 'ui/window_front.dart';
 import 'ui/controls.dart';
 import 'voice_ime.dart';
 
@@ -179,6 +180,7 @@ Future<void> main(List<String> args) async {
       monitor: monitor,
       dictation: Platform.isMacOS || Platform.isWindows ? Dictation() : null,
       voiceIme: await voiceImeInstalled(env, os),
+      windowFront: WindowFront(),
       log: stderr.writeln);
   mainState = state;
   // Native window visibility: macOS occlusion, Linux mapping/minimization.

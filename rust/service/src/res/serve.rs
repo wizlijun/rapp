@@ -1,13 +1,13 @@
 //! Session files between devices: what another device asks of this one (`request`), and asking another for a session's
 //! list (`list_of`). Getting a file from another is `fetch`, sending it one is `send`.
 
-use super::fetch::{fill, MAX_MTIME};
 use super::grants::{Grant, How};
 use super::local::{alive, here, in_time, list, now_ms, open, saved};
 use super::{name, store, BROKEN, CHUNK, IDLE};
 use crate::activity::Activity;
 use crate::peer::log_request;
 use crate::state::{Peer, State};
+use rapp_conn::res::fetch::{fill, made_anew, MAX_MTIME};
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, write_json};
 use rapp_net::msg::Op;
@@ -33,7 +33,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
 /// `res_list`, `res_get` or `res_put` from another device, behind the gate of the terminal requests. The access record
-/// has the op and the result only: never a session, path or name.
+/// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let term = match op {
         Op::ResList { term } => term,
@@ -52,7 +52,10 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
         Err(e) => err(&e),
         Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
     };
-    log_request(state, peer, json!({"op": "res_list"}), &r);
+    // Asked again and again while a terminal is in view, so a success writes nothing.
+    if r["ok"] != true {
+        log_request(state, peer, json!({"op": "res_list"}), &r);
+    }
     write_json(&mut s, &r).await?;
     s.shutdown().await?;
     taken(&mut s, TAKE_WAIT).await;
@@ -66,12 +69,12 @@ async fn taken(s: &mut Pipe, wait: Duration) {
 }
 
 /// `res_get`: `{"ok":true,"size","mtime"}` and the bytes of the file from `offset` on, or the refusal alone. One line in
-/// the trace, but none when the other device already had it all.
+/// the trace, but none when nothing lies behind `offset`: the other device has it all, or only wants to know the size.
 async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str, &str), offset: u64, ui: bool) {
     let ts = now_ms();
     let opened = match crate::term::allowed(state) {
         Err(e) => Err(err(&e)),
-        Ok(_) => in_time(ANSWER_WAIT, open(state, term, path, ui)).await,
+        Ok(_) => in_time(ANSWER_WAIT, open(state, term, path, ui, ("out", peer.id.clone()))).await,
     };
     let r = match &opened {
         Ok(f) => ok(json!({"size": f.size, "mtime": f.mtime})),
@@ -79,7 +82,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     };
     log_request(state, peer, json!({"op": "res_get"}), &r);
     let told = write_json(&mut s, &r).await.is_ok();
-    let had = matches!(&opened, Ok(f) if f.size == offset && offset > 0);
+    let had = matches!(&opened, Ok(f) if f.size <= offset && offset > 0);
     let (path, bytes, result, wait) = match opened {
         Err(_) => (path.to_string(), 0, r["error"].as_str().unwrap_or("failed"), TAKE_WAIT),
         Ok(f) => {
@@ -226,7 +229,7 @@ async fn tell(s: &mut Pipe, reply: &Value) {
 /// A stream that just ends may be a lost sender's too, so the part stays.
 async fn keep(s: &mut Pipe, i: Inbox, size: u64, mtime: u64, activity: &Activity, moved: &mut u64) -> (bool, Result<PathBuf, &'static str>) {
     let Inbox { part, have, at, name, claim } = i;
-    let (part, end) = fill(s, part, size - have, BROKEN, (activity, std::future::pending()), moved).await;
+    let (part, end) = fill(s, part, size - have, BROKEN, (|| activity.touch(), std::future::pending()), moved).await;
     if let Err(e) = end {
         tell(s, &err(e)).await;
     }
@@ -246,21 +249,6 @@ pub async fn list_of(state: &State, id: &str, term: &str) -> Value {
         Ok(Err(e)) => err(e.as_str()),
         Err(_) => err("no reply"),
     }
-}
-
-/// The reply of device `id` with nothing taken at its word: only the known fields, each of its type, and addresses
-/// that lead to that device and session whatever it wrote there. An item without a path is left out.
-fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
-    if reply["ok"] != true {
-        return err(reply["error"].as_str().unwrap_or("bad reply"));
-    }
-    let Some(items) = reply["items"].as_array() else { return err("bad reply") };
-    let item = |i: &Value| {
-        let path = i["path"].as_str().filter(|p| !p.is_empty())?;
-        Some(json!({"addr": rapp_net::res_addr::format(id, term, path), "path": path, "how": i["how"].as_str(), "by": i["by"].as_str(),
-            "at": i["at"].as_u64(), "size": i["size"].as_u64(), "exists": i["exists"] == true}))
-    };
-    ok(json!({"device": id, "term": term, "items": items.iter().filter_map(item).collect::<Vec<Value>>()}))
 }
 
 #[cfg(test)]

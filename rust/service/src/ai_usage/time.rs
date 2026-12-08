@@ -1,6 +1,7 @@
 //! Times: unix seconds in, local calendar days out (summaries are per local day, spec §9.4).
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
+pub use rapp_conn::res::log::day;
 
 pub fn now() -> i64 {
     Utc::now().timestamp()
@@ -17,11 +18,6 @@ pub fn parse(v: &serde_json::Value) -> Option<i64> {
         }
         _ => None,
     }
-}
-
-/// The local day of `t`, as `YYYY-MM-DD`.
-pub fn day(t: i64) -> String {
-    Local.timestamp_opt(t, 0).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
 }
 
 /// The start and end (exclusive) of local day `d`, in unix seconds.

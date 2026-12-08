@@ -258,7 +258,7 @@ HomeModel buildHome({
         }
         final sr = isTerm && local == null ? svcRow(dev, n.target) : null;
         final psKind = local?.ps?.kind ?? _s(sr?['kind']) ?? _kindOfText(n.text);
-        final msg = local?.ps?.msg ?? _s(sr?['msg']) ?? '';
+        final msg = local?.ps?.msg ?? saidMsg(_s(sr?['app']), _s(sr?['msg'])) ?? '';
         final program = isTerm
             ? (local?.ps?.app ?? local?.fg ?? _s(sr?['app']) ?? _s(sr?['fg']) ?? n.title ?? '')
             : (n.title ?? '');

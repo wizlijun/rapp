@@ -146,6 +146,7 @@ const builtinCmds = <String, BuiltinCmd>{
     'codex': CmdText('/compact'),
     'gemini': CmdText('/compress'),
     'agy': CmdText('/compact'),
+    'opencode': CmdText('/compact'),
   }),
   'resume': BuiltinCmd('恢复', {
     'claude-code': CmdText('/resume'),
@@ -159,6 +160,7 @@ const builtinCmds = <String, BuiltinCmd>{
     'codex': CmdText('/usage'),
     'gemini': CmdText('/stats'),
     'agy': CmdText('/usage'),
+    'opencode': CmdText('/usage'),
   }),
   'search': BuiltinCmd('搜历史', {
     'claude-code': CmdKey('cr'),

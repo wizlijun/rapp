@@ -2323,6 +2323,30 @@ async fn read_gives_the_screen() {
     w.stop().await;
 }
 
+#[tokio::test]
+async fn paths_of_a_running_terminal() {
+    let w = Worker::start(None).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let script = format!("cd '{}' && echo ./x.md; exec cat", dir.display());
+    let (win, id) = window(&w, "t", &["/bin/sh", "-c", &script]).await;
+    win.wait_output("./x.md");
+    let end = Instant::now() + WAIT;
+    let v = loop {
+        let v = one(&w, json!({"op": "paths", "term": "t"})).await;
+        let cwd = v["cwd"].as_str().and_then(|c| Path::new(c).canonicalize().ok());
+        if cwd.as_deref() == Some(dir.as_path()) || Instant::now() > end {
+            break v;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!((&v["ok"], &v["term"]), (&json!(true), &json!(id)), "{v}");
+    assert_eq!(Path::new(v["cwd"].as_str().unwrap()).canonicalize().unwrap(), dir, "{v}");
+    assert!(v["paths"].as_array().unwrap().contains(&json!("./x.md")), "{v}");
+    assert_eq!(one(&w, json!({"op": "paths", "term": "nobody"})).await, json!({"error": "not found"}));
+    w.stop().await;
+}
+
 /// An open waits its turn; nothing is opened for one who left meanwhile.
 #[tokio::test]
 async fn an_asker_that_left_opens_nothing() {

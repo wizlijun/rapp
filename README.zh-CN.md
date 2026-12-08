@@ -94,7 +94,7 @@ RAPP_ALLOW_ADHOC=1 ./scripts/package-macos.sh
 
 Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右 Alt 或语音按钮，松开发送、Esc 取消、Tab 编辑。首次使用下载约 142MB 的校验模型，录音不保存、不上传；识别语言跟随系统，需要 PulseAudio 或 PipeWire PulseAudio 服务。详见 [Linux 语音行为与验证边界](docs/superpowers/specs/2026-11-18-rapp-linux-voice-design.md)。
 
-程序状态：用 `rapp-term run` 开的文本终端里，通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测，从不往 CLI 里输入。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0 或 agy ≥ 1.4.0。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
+程序状态：用 `rapp-term run` 开的文本终端里，通过 OSC 7501 报告状态的 CLI，其状态（在干活、等确认、在提问、出错）显示在会话列表里，等你处理的会话进“需要你”。rApp 只读报告、答 CLI 的探测；只有你发的话、点的按钮才会输入到 CLI 里。被控端上需要 Claude Code ≥ 2.1.295、Codex ≥ 0.163.0、agy ≥ 1.4.0 或 OpenCode ≥ 2.4.5。OpenCode 不报告要你确认什么，rApp 从它的屏幕上读出命令；你在手机上可以允许一次、拒绝，或者选一个答案。改文件和显示不全的命令，要打开会话再允许。在 `local/term.json` 里写 `"programStatus": false` 可对新开的会话关掉。
 
 多个文字终端：在文字终端里按 ⌘T（非 macOS 为 Ctrl+Shift+T），在同一目录、同一个 shell 里新开一个终端，被控 Mac 上是 Terminal 的新标签页，标题为 `<目录> · <程序>`。⌘W 或会话菜单的「结束终端」会结束这个终端（有程序在跑时先确认），标签页随之自动关闭；「关闭」只是不再查看，终端继续在被控端运行。
 
