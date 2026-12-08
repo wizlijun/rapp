@@ -341,12 +341,18 @@ pub async fn serve(
 
 impl Worker {
     pub fn new(token: String, opts: ServeOpts, events: UnboundedSender<Value>) -> Worker {
+        // Looked up before the first list, so none waits for it; with no `recheck` every list looks for itself.
+        let found = (!opts.recheck.is_zero()).then(|| {
+            let found = opts.launchers_with.as_ref().map_or_else(|| launch::launchers(&[]), |f| f());
+            (Instant::now(), found)
+        });
+        let launchers = Arc::new(Mutex::new(Launchers { found, looking: false }));
         let w = Worker {
             opts,
             token,
             unread: Arc::new(Mutex::new(Unread::new(unix_now()))),
             events,
-            launchers: Default::default(),
+            launchers,
             opening: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
@@ -702,7 +708,7 @@ impl Worker {
     }
 
     /// What is there as last found; past `recheck` that still goes out at once while a lookup runs in the background, and
-    /// the next list has its result. Only the first lookup is waited for, and every one when `recheck` is zero (Linux).
+    /// the next list has its result. A lookup is waited for only when `recheck` is zero (Linux).
     async fn found_launchers(&self) -> Vec<String> {
         let (last, wait) = {
             let mut l = lock(&self.launchers);
