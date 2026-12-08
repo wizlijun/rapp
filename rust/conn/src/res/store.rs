@@ -116,14 +116,17 @@ pub(super) fn private_dir(dir: &Path) -> Result<()> {
 }
 
 /// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only. A part that
-/// should have some and is gone is an error: a person can clear `files/from` while the other device is asked, and a new
-/// one would have zeros for what was there.
+/// has less, or is gone, is an error: a person can clear `files/from` while the other device is asked, and there would be
+/// zeros for what was there.
 pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
     private_dir(&data.join("files").join("from"))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut f = OpenOptions::new().create(have == 0).truncate(false).write(true).open(part_of(dest))?;
+    if f.metadata()?.len() < have {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
     f.set_len(have)?;
     f.seek(SeekFrom::Start(have))?;
     Ok(f)
@@ -340,6 +343,8 @@ mod tests {
         let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
         open_part(t.path(), &dest, 0).unwrap().set_len(10).unwrap();
         assert!(open_part(t.path(), &dest, 10).is_ok());
+        assert!(open_part(t.path(), &dest, 11).is_err(), "nor is one that has less");
+        assert_eq!(look(&dest).1.map(|p| p.size), Some(10));
         std::fs::remove_file(part_of(&dest)).unwrap();
         assert!(open_part(t.path(), &dest, 10).is_err());
         assert_eq!(look(&dest), (None, None));
