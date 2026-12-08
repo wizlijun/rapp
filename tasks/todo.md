@@ -3393,13 +3393,13 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] 3 一个目录里开两个 opencode：状态会串（见下面「已知的限制」）
   - [x] 4 查进程的开销：走 128 步约 30 µs，查 256 个进程约 46 µs，可以不管
 - 实机检查（升级前开着的终端要重开）：
-  - [ ] 1 在一个目录里开两个会报 7577 的程序，各在各的会话里；`rapp term ls --json` 里两个终端都有 `"resume":true`。重启电脑，恢复终端：各自填好自己的那条命令，没有自己跑；按回车，各自接回原来的会话。上面四家都不报，要先装一个会报的（资料说 pi 会报）
-  - [ ] 2 恢复后不按回车，再重启一次：填的还是那条命令
-  - [ ] 3 `local/term.json` 写 `"shellHook": false`，新开一个终端跑 Claude Code，停在确认框上，「需要你」里有它。在别的终端里 `kill -9` 它：2 到 3 秒后「需要你」里没有它。做完改回来（装着钩子时，提示符一出来就清了，试不到这一条）
-  - [ ] 4 让 Claude Code 开几个子 agent：`rapp term ls --json` 的 `ps.children` 里有它们，都结束后没有
-  - [ ] 5 恢复 claude、codex、opencode 的终端，填的和以前一样（`--continue`、`resume --last`）
-  - [ ] 6 Linux：只做过类型检查，没有跑。把 1 到 3 走一遍
-  - [ ] 7 fish：这台没装，引号只按文字查过。恢复一条带空格、单引号、反斜杠的命令，按回车后参数不变
+  - [ ] 1 在一个目录里开两个会报 7577 的程序，各在各的会话里；`rapp term ls --json` 里两个终端都有 `"resume":true`。重启电脑，恢复终端：各自填好自己的那条命令，没有自己跑；按回车，各自接回原来的会话。上面四家都不报，要先装一个会报的（资料说 pi 会报）。2026-12-08 用模拟程序在 Linux 上走通了（见 6），还差真的程序
+  - [x] 2 恢复后不按回车，再重启一次：填的还是那条命令。在 Linux 上用模拟程序做的，真重启两次（见 6）；Mac 上没有重启
+  - [ ] 3 `local/term.json` 写 `"shellHook": false`，新开一个终端跑 Claude Code，停在确认框上，「需要你」里有它。在别的终端里 `kill -9` 它：2 到 3 秒后「需要你」里没有它。做完改回来（装着钩子时，提示符一出来就清了，试不到这一条）。2026-12-08 在 Mac 0.15.157 上做了，直接问终端的状态：等确认时是 `blocked`，`kill -9` 后 1.5 秒清掉。还差看一眼「需要你」的界面
+  - [x] 4 让 Claude Code 开几个子 agent：`rapp term ls --json` 的 `ps.children` 里有它们，都结束后没有。Mac 0.15.157，两个子 agent 都看到了，结束后没有；看的是终端自己报的状态，没有经过 `rapp term ls`
+  - [x] 5 恢复 claude、codex、opencode 的终端，填的和以前一样（`--continue`、`resume --last`）。Mac 0.15.157，强杀终端的进程后恢复，没有重启电脑：`claude --continue`、`codex resume --last`、`opencode --continue`
+  - [x] 6 Linux：2026-12-08 在 Debian 13 arm64 的虚拟机里做了 1 到 3，0.15.157，程序是照协议写的模拟程序。bash、zsh、fish 各在同一个目录开两个终端，真重启两次：各自填好自己的命令，没有自己跑；按回车，参数（空格、单引号、反斜杠、中文、`$HOME`、`!x`）和目录都不变。强杀后不到 2 秒清状态。`rapp-term` 的测试也在上面跑过；`restore_never_answers_a_startup_question` 只认 macOS 的回显顺序，已改。没有经过 Linux 的 rApp 界面
+  - [x] 7 fish：4.0.2，和 6 一起做的，按回车后参数不变
 - [ ] Windows：强杀后清状态的那一行在分支 `feat/osc-7501-windows`，等 Windows 机器过了 `scripts/check-windows.ps1` 再合并。7577 在 Windows 上还没做，跟 Windows 首发一起
   - 请 Windows 的集成会话顺便看一下恢复终端和程序状态：预填的命令超过 1000 字节就不填、`pump_output` 和主循环共用一个 `Tracker`，这两处是共用代码，在 Windows 上只做过类型检查，没有跑
 - 已知的限制：
