@@ -14,6 +14,7 @@ use crate::pause::is_background;
 use crate::Hub;
 use anyhow::{anyhow, bail, Context, Result};
 use quinn::{Connection, Endpoint};
+use rapp_conn::dial::RES_LIST_LINE;
 use rapp_conn::relay::{refused_key, Found, RelayConn};
 use rapp_conn::{e2e_connect, quic_facts, read_welcome, send_hello_with, Accepted, Me, Pipe, Role};
 use rapp_net::addr::{is_private, split_host_ref};
@@ -142,10 +143,11 @@ fn reply_wait(op: &Op) -> Duration {
     }
 }
 
-/// The longest reply line read for `op`: the load history is longer than an ordinary reply.
+/// The longest reply line read for `op`: the load history and a session's list are longer than an ordinary reply.
 fn reply_limit(op: &Op) -> usize {
     match op {
         Op::WatchLoad | Op::Load { history: true, .. } => HISTORY_LINE,
+        Op::ResList { .. } => RES_LIST_LINE,
         _ => MAX_LINE,
     }
 }

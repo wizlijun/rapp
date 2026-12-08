@@ -38,7 +38,7 @@ pub const DIRECT_WAIT: Duration = Duration::from_secs(1);
 pub const REPLY_WAIT: Duration = Duration::from_secs(20);
 /// Longest reply to `res_list`: 500 items, each with a path of up to 1 KiB and its address, where every byte of the path
 /// may take three.
-const RES_LIST_LINE: usize = 4 << 20;
+pub const RES_LIST_LINE: usize = 4 << 20;
 /// At most this many LAN addresses are tried, from each list.
 const MAX_LAN: usize = 3;
 /// How long the relay's answer about a device (`connect`) serves the relayed requests that
