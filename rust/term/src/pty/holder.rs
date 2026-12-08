@@ -575,6 +575,8 @@ async fn run_win(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut leftover_probes = 0;
+    let mut stale = Stale::default();
     let end = loop {
         tokio::select! {
             biased;
@@ -589,7 +591,11 @@ async fn run_win(
             },
             _ = shared.end.notified() => break End::Ended,
             status = &mut exited => break win_exit_end(status),
-            _ = fg_tick.tick() => probe_fg(&shared, super::fg::foreground(child_pid), child_pid),
+            _ = fg_tick.tick() => {
+                probe_fg(&shared, super::fg::foreground(child_pid), child_pid);
+                clear_leftovers(&window, &shared, &mut leftover_probes);
+                drop_stale(&shared, &mut stale);
+            }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
                 resize_window(&window, &shared);
@@ -699,14 +705,12 @@ pub(super) fn own_shell(fg: &super::fg::Fg) -> bool {
 
 /// Probes in a row that must see the shell in front of a full-screen program's leftovers before they are cleared:
 /// one could be the moment the program exits, its own clean-up still on the way.
-#[cfg_attr(not(unix), allow(dead_code))]
 const LEFTOVER_PROBES: u8 = 2;
 
 /// A full-screen program killed before it cleaned up leaves the alt screen (and mouse reports) on with the shell back
 /// in front; the wheel then scrolls nothing, there or in the window. Once `LEFTOVER_PROBES` probes in a row saw that,
 /// both are switched off, in the window and the emulator alike, as `printf '\e[?1049l'` would. Never waits for the
-/// window, like `resize_window`. Not on Windows yet: it waits for that machine's gate.
-#[cfg_attr(not(unix), allow(dead_code))]
+/// window, like `resize_window`.
 fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes: &mut u8) {
     if !own_shell(&shared.fg.lock().unwrap_or_else(|e| e.into_inner())) {
         *probes = 0;
@@ -738,11 +742,9 @@ fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes:
 
 /// Probes in a row that must see the shell in front before a program's status is dropped: one could be the moment the
 /// program exits, its last report still on the way.
-#[cfg_attr(not(unix), allow(dead_code))]
 const STALE_PROBES: u8 = 2;
 
 /// What the main loop keeps for [`drop_stale`] from probe to probe.
-#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Default)]
 struct Stale {
     /// A probe has seen another program in front: this shell gives its jobs groups of their own. Once set it stays.
@@ -756,8 +758,7 @@ struct Stale {
 /// A program killed while it worked or waited for an answer never says it is gone, and a shell without prompt marks does
 /// not either. Once `STALE_PROBES` probes in a row saw the shell back in front, what only a running program can be (idle,
 /// working, blocked) is dropped; done and error stay. The tracker drops it, not `ps` alone: below a child that asks
-/// there may be a root that is done. Not on Windows yet: it waits for that machine's gate.
-#[cfg_attr(not(unix), allow(dead_code))]
+/// there may be a root that is done.
 fn drop_stale(shared: &Shared, stale: &mut Stale) {
     let shell = {
         let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());

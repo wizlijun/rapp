@@ -23,7 +23,7 @@ class FakePut implements FilePut {
   /// How it ends when it is stopped; null: not yet.
   String? onStop = 'broken off';
 
-  String get name => file.split('/').last;
+  String get name => file.split(RegExp(r'[/\\]')).last;
   void land() => _done.complete('/far/$name');
   void fail(String why) => _done.completeError(FileError(why));
 
@@ -472,9 +472,10 @@ void main() {
       }
       port.release(key);
       expect(files.puts, isEmpty);
-      final m = RegExp(r"^(\S+) '(.+)' (\S+)$").firstMatch(pastes().single)!;
+      final q = Platform.isWindows ? '"' : "'";
+      final m = RegExp('^(\\S+) $q(.+)$q (\\S+)\$').firstMatch(pastes().single)!;
       expect(m[1], '${tmp.path}/a.md');
-      expect([m[2]!.split('/').last, m[3]!.split('/').last], ['b c.md', 'image.png']);
+      expect([m[2]!.split(RegExp(r'[/\\]')).last, m[3]!.split(RegExp(r'[/\\]')).last], ['b c.md', 'image.png']);
       expect([File(m[2]!).existsSync(), File(m[3]!).existsSync()], [true, true]);
       expect(copies(), 2, reason: 'the copy of a.md went');
     });
@@ -576,7 +577,7 @@ void main() {
       await start(1);
       await start(2, here: true, k: 'here');
       source.picked = [at('a.md')];
-      expect(dirOf((await port.composerAttach(1)).blocks.single), '${staged().path}/sending');
+      expect(dirOf((await port.composerAttach(1)).blocks.single), '${staged().path}${Platform.pathSeparator}sending');
       expect(dirOf((await port.composerAttach(2)).blocks.single), staged().path);
     });
 
