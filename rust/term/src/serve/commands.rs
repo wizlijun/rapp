@@ -1,9 +1,10 @@
 //! What the `rapp term` commands ask of this machine's terminals: list, find, open, say, read and end. Only this machine's
-//! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
+//! own service sends these, never one forwarded from a peer; for a command run on another device it makes its own, and
+//! says what that device said of the caller ([`by::Far`]). The terminal is found, and who opened it is checked, here
 //! and nowhere else. What is sent, shown or run is in no event and no error.
 
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
-use crate::by::{self, By, Caller};
+use crate::by::{self, By, Caller, Far};
 use crate::id::{is_term, TermId};
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
@@ -36,10 +37,13 @@ pub mod code {
     /// Its program asks for a permission, which takes a key, and this was a text.
     pub const NOT_A_KEY: &str = "not a key";
     pub const EMPTY: &str = "empty";
-    /// The command was run in no live terminal of this device.
+    /// The command was run in no live terminal of this device, and in none another device speaks for.
     pub const NO_CALLER: &str = "no caller";
     /// The caller did not open this terminal.
     pub const NOT_OWN: &str = "not own";
+    /// It is the caller's if `parent`, a terminal on the caller's device, is gone, which only that device can tell: to be
+    /// asked again with it as `gone` in [`Far`](crate::by::Far).
+    pub const PARENT: &str = "parent?";
     /// The caller has [`MAX_CHILDREN`](super::MAX_CHILDREN) terminals open.
     pub const TOO_MANY: &str = "too many";
     pub const INVALID_NAME: &str = "invalid name";
@@ -66,6 +70,21 @@ const STATE_WAIT: Duration = Duration::from_secs(5);
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
 const END_AGAIN: Duration = Duration::from_secs(1);
+
+/// The terminal a command was run in: one of this device's, or with `far` one on another.
+#[derive(Clone, Copy)]
+pub(super) struct Asker<'a> {
+    caller: &'a Caller,
+    far: Option<&'a Far>,
+}
+
+impl<'a> Asker<'a> {
+    /// None without a `caller`, with a `far` for one on this device `here`, and with none for one on another: that one
+    /// cannot be looked up here.
+    pub(super) fn new(here: &str, caller: Option<&'a Caller>, far: Option<&'a Far>) -> Option<Asker<'a>> {
+        caller.filter(|c| (c.dev == here) == far.is_none()).map(|caller| Asker { caller, far })
+    }
+}
 
 /// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
 #[derive(Deserialize, Debug)]
@@ -269,11 +288,21 @@ impl Worker {
         !live.iter().any(|l| Some(l.pid) == s.pid) && saved::held(&self.opts.pty_dir, s, self.boot_time())
     }
 
-    /// Whether the terminal `st` is the `caller`'s to end and to answer for ([`by::owns`]), on this device `here`: the
-    /// one place this is checked. A terminal that does not answer is not gone. The error is the answer.
-    async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value> {
-        // One on another device cannot be looked up here.
-        let caller = caller.filter(|c| c.dev == here).ok_or_else(|| refused(code::NO_CALLER, st))?;
+    /// Whether the terminal `st` is `who`'s to end and to answer for ([`by::owns`]): the one place this is checked. A
+    /// terminal that does not answer is not gone. The error is the answer.
+    async fn check_own(&self, st: &Status, who: Option<Asker<'_>>) -> Result<(), Value> {
+        let Asker { caller, far } = who.ok_or_else(|| refused(code::NO_CALLER, st))?;
+        if let Some(far) = far {
+            let owns = |parent_gone| by::owns(st.by(), caller, Some(&far.name), parent_gone);
+            let parent = st.by().map(|b| b.term.as_str());
+            if owns(false) || owns(far.gone.as_deref() == parent) {
+                return Ok(());
+            }
+            return Err(match parent {
+                Some(p) if owns(true) => json!({ "error": code::PARENT, "term": pty_id(st), "parent": p }),
+                _ => refused(code::NOT_OWN, st),
+            });
+        }
         let (live, busy) = self.sure_statuses().await;
         let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
             return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
@@ -296,8 +325,7 @@ impl Worker {
     /// nothing is.
     pub(super) async fn say(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         term: &str,
         t: &Text,
         gone: impl Future<Output = ()>,
@@ -308,7 +336,7 @@ impl Worker {
         let allowed = async {
             let st = self.resolve(term).await?;
             if t.answer.is_some() {
-                self.check_own(&st, here, caller).await?;
+                self.check_own(&st, who).await?;
             }
             Ok(st)
         };
@@ -403,12 +431,12 @@ impl Worker {
     }
 
     /// End the terminal `term` for the one who opened it.
-    pub(super) async fn end_own(&self, here: &str, caller: Option<&Caller>, term: &str) -> Value {
+    pub(super) async fn end_own(&self, who: Option<Asker<'_>>, term: &str) -> Value {
         let st = match self.resolve(term).await {
             Ok(st) => st,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_own(&st, here, caller).await {
+        if let Err(e) = self.check_own(&st, who).await {
             return e;
         }
         if st.key.is_none() {
@@ -429,22 +457,21 @@ impl Worker {
         }
     }
 
-    /// Open a terminal in `cwd` for the `caller` (one that is gone opens it as nobody does) and run `argv` in it; just
+    /// Open a terminal in `cwd` for `who` (one that is gone opens it as nobody does) and run `argv` in it; just
     /// the shell for none, and the shell itself when `argv` is only the name or path of an installed one. It leaves the
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
     pub(super) async fn open_cmd(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
         gone: impl Future<Output = ()>,
     ) -> Value {
         tokio::pin!(gone);
-        let (st, line) = match self.open_for(here, caller, name, cwd, argv, gone.as_mut()).await {
+        let (st, line) = match self.open_for(who, name, cwd, argv, gone.as_mut()).await {
             Ok(x) => x,
             Err(e) => return json!({ "error": e }),
         };
@@ -458,8 +485,7 @@ impl Worker {
     /// The window of [`Worker::open_cmd`], and the line to type in it.
     async fn open_for(
         &self,
-        here: &str,
-        caller: Option<&Caller>,
+        who: Option<Asker<'_>>,
         name: Option<&str>,
         cwd: &str,
         argv: &[String],
@@ -496,8 +522,8 @@ impl Worker {
             _ = gone => return Err(ASKER_GONE.into()),
             one = self.opening.lock() => one,
         };
-        let opener = match caller.filter(|c| c.dev == here) {
-            Some(c) => self.opener(c).await?,
+        let opener = match who {
+            Some(who) => self.opener(who).await?,
             None => None,
         };
         let (by, opener) = opener.map_or((None, None), |(by, st)| (Some(by), st));
@@ -515,9 +541,9 @@ impl Worker {
         Ok((st, line))
     }
 
-    /// The terminal `caller` is, when it may open one more, and its status when it answers; none when it is gone. A silent
-    /// holder may be one more of the caller's, and counts as one.
-    async fn opener(&self, caller: &Caller) -> Result<Option<(By, Option<Status>)>, &'static str> {
+    /// The terminal `who` is, when it may open one more, and its status when it is here and answers; none when it is gone. A
+    /// silent holder may be one more of the caller's, and counts as one.
+    async fn opener(&self, Asker { caller, far }: Asker<'_>) -> Result<Option<(By, Option<Status>)>, &'static str> {
         let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
         let open = scan.live.iter().filter(opened).count();
@@ -528,6 +554,10 @@ impl Worker {
             return Err(code::BUSY);
         }
         let by = |name: &str| By { dev: caller.dev.clone(), term: caller.term.clone(), name: name.into() };
+        // Not looked for among the terminals here: one of them may have its id.
+        if let Some(far) = far {
+            return Ok(Some((by(&far.name), None)));
+        }
         if let Some(s) = scan.live.iter().find(|s| pty_id(s) == caller.term) {
             return Ok(Some((by(&s.name), Some(s.clone()))));
         }
