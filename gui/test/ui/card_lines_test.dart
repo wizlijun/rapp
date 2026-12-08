@@ -104,6 +104,10 @@ void main() {
       child: CardSecondLine(l, tail: const [TextSpan(text: '1.0 KB/s')]),
     )));
     expect(find.byKey(const Key('card-kind-cli')), findsOneWidget);
+    // CLI is the bare `>_` prompt, not a framed icon; the screen reader hears the kind word, not the glyph.
+    expect(find.descendant(of: find.byKey(const Key('card-kind-cli')), matching: find.text('>_')), findsOneWidget);
+    expect(find.byType(Icon), findsNothing);
+    expect(find.bySemanticsLabel('>_'), findsNothing);
     expect(find.text('claude · 等确认 · 1.0 KB/s'), findsOneWidget);
     expect(find.byTooltip('要执行 rm'), findsOneWidget);
   });
