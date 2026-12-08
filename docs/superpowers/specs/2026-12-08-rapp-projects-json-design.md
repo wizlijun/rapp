@@ -27,7 +27,7 @@
 | 在哪 | 内容 |
 |---|---|
 | 中心服务的 `projects` 文档 | 按键存，格式不变 |
-| `shared/projects.json` | `{"at","doc"}`，`doc` 和中心服务那份一样 |
+| `shared/projects.json` | `{"at","by","doc"}`，`doc` 和中心服务那份一样 |
 
 - 本机只有这一份。`devices/<id>/` 下不再放。【我定的】当初挪到 `devices/<id>/` 是怕和 `shared/` 的 git 同步打架，git 同步已经去掉了。放在 `shared/` 还有个好处：没有设备编号时也能存，命令行也能直接读。
 - 「常用」和「自由区」的设备也在这份数据里，跟着走，不另拆文件。【我定的】
@@ -52,7 +52,9 @@
 ### 4.2 app
 
 - 中心服务带 `"projects": true` 就用 `projects`，否则用 `workspace`。一次连接里只用一个。
-- 记账（`local/center-sync.json` 的 `synced`）固定用 `projects` 这个键。第一次没有它，就抄 `workspace` 的值。`workspace` 那个键以后不再动。
+- 记账（`local/center-sync.json` 的 `synced`）固定用 `projects` 这个键。`workspace` 那个键以后不再动，退回上一版时它和旧文件对得上。
+- 本机这份不是这台上次存的（从旧文件搬来的、别的设备写的、读不了、没有文件），就清掉 `projects` 的记账，下次连上按「第一次接上」合并。否则 app 会以为已经同步，再保存时用旧的盖掉中心服务上新的。为此 `shared/projects.json` 多存一个 `by`：写它的设备编号。【我定的】
+- 比较一条有没有改过时，不看字段的先后。【我定的】中心服务存回来的字段按字母排，app 现在因此把每个项目都当成改过，两台各改一个项目时会互相盖掉。
 - 启动时这样读：
   1. 有 `shared/projects.json`，就用它。
   2. 没有，读 `devices/<id>/workspace.json`；再没有，读 `shared/workspace.json`。读到就写成 `shared/projects.json`。
