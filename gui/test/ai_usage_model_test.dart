@@ -170,10 +170,5 @@ void main() {
       expect(aiQuotaNeeds([(id: 'a', name: 'A', usage: dev(1796122000)), (id: 'b', name: 'B', usage: dev(1796122000))], now).length, 1);
       expect(aiQuotaNeeds([(id: 'a', name: 'A', usage: dev(1796122000)), (id: 'b', name: 'B', usage: dev(1796125000))], now).length, 2);
     });
-
-    test('rooms: subscriptions with every window under the line', () {
-      final rooms = aiRooms([(id: 'm1', name: 'mini', usage: snap())]);
-      expect(rooms.map((r) => (r.device, r.provider, r.left)), [('m1', 'codex', 82)]);
-    });
   });
 }

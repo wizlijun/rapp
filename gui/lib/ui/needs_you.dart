@@ -1,17 +1,15 @@
 // 「需要你」: the top bar's count of what waits for the person (dropped sessions, dropped devices,
 // terminals whose program asks) and the popover that lists all of it. A tap on a row goes there; the
-// row's one button does its one thing, and ✕ ignores it until something new happens (needs-ignore spec). The only
-// thing that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom
-// holds what was ignored.
+// row's one button does its one thing, and ✕ ignores it until something new happens (needs-ignore spec). A load
+// warning or an AI quota is only a reminder, with no button; ✕ on a load warning is for good (§12). The only thing
+// that may come looking for the person is 等你 (§0), so nothing here opens by itself. 「已忽略 N」 at the bottom holds
+// what was ignored.
 import 'package:flutter/material.dart';
 
-import '../ai_usage_model.dart' show aiProviderName;
-import '../load_model.dart';
 import 'components_page.dart' show componentsRoute, componentsSourceOf;
 import 'controls.dart';
 import 'corner_popover.dart';
 import 'lamp.dart';
-import 'load_row.dart' show showLoadDetail;
 import 'main_state.dart';
 import 'other_fold.dart';
 import 'tokens.dart';
@@ -263,65 +261,13 @@ class _NeedsList extends StatelessWidget {
       case NeedKind.device:
         return RappButton.secondary(
             key: Key('need-show-${n.target}'), label: '查看', onPressed: act('show', () => state.showDevice(n.target)));
-      case NeedKind.resource:
-        return _loadButton(n, act);
-      case NeedKind.aiUsage:
-        final device = n.device, open = n.open;
-        if (device == null || open == null) return null;
-        final name = aiProviderName(open);
-        return RappButton.secondary(
-          key: Key('need-ai-open-${n.target}'),
-          label: '开 $name',
-          semanticLabel: '到 ${state.deviceName(device)} 上开 $name',
-          onPressed: state.hubUsable ? act('ai_open', () => state.openAgentOn(device, open)) : null,
-        );
+      // Only a reminder: what to do about it, and on which device, is the person's call (needs-ignore spec §12).
+      case NeedKind.resource || NeedKind.aiUsage:
+        return null;
     }
   }
 
-  /// A load warning's best next step (device-load §8): the terminals on a filling disk; for a busy device, a new
-  /// terminal where there is more room, else its busiest processes (only a device that can list them).
-  Widget? _loadButton(NeedItem n, VoidCallback Function(String, VoidCallback) act) {
-    final device = n.device!, item = n.title!;
-    final mount = item.startsWith('disk:')
-        ? item.substring(5)
-        : (item.startsWith('inode:') ? item.substring(6) : null);
-    if (mount != null) {
-      final terms = state.termsOnDisk(device, mount);
-      if (terms.isEmpty) return null;
-      return Builder(
-        builder: (c) => RappButton.secondary(
-          key: Key('need-disk-terms-${n.target}'),
-          label: '看终端',
-          semanticLabel: '看在这块盘上的终端',
-          onPressed: state.hubUsable ? act('disk_terms', () => _diskTerms(c, device, terms)) : null,
-        ),
-      );
-    }
-    if (!const {'cpu', 'gpu', 'mem', 'heat'}.contains(item)) return null;
-    final best = state.newTermElsewhere(device);
-    if (best != null) {
-      final name = state.loadDeviceName(best);
-      return RappButton.secondary(
-        key: Key('need-newterm-${n.target}'),
-        label: '去 $name 新建',
-        semanticLabel: '到 $name 上新建终端',
-        onPressed: state.hubUsable ? act('newterm', () => state.newTermOn(best)) : null,
-      );
-    }
-    // Only a device that says it can list its processes offers it (none does yet).
-    final loadNow = (state.deviceLoads[device]?.canTop ?? false) ? state.loadNowOf(device) : null;
-    if (loadNow == null) return null;
-    return Builder(
-      builder: (c) => RappButton.secondary(
-        key: Key('need-top-${n.target}'),
-        label: '看进程',
-        semanticLabel: '看占用最多的进程',
-        onPressed: act('top', () => _top(c, device, loadNow)),
-      ),
-    );
-  }
-
-  /// ✕: 忽略这一条 (needs-ignore spec §4).
+  /// ✕: 忽略这一条 (needs-ignore spec §4); for a load row, for good (§12).
   Widget _ignore(BuildContext c, RappTokens t, NeedItem n) {
     final side = touchPlatform(Theme.of(c).platform) ? 44.0 : 32.0;
     return Semantics(
@@ -367,34 +313,5 @@ class _NeedsList extends StatelessWidget {
     final nav = Navigator.of(c);
     state.closeCorner();
     if (source != null) nav.push(componentsRoute(source));
-  }
-
-  /// 「看在这块盘上的终端」: a menu of them under the button; a pick opens that terminal.
-  Future<void> _diskTerms(BuildContext c, String device, List<(String, String)> terms) async {
-    final box = c.findRenderObject()! as RenderBox;
-    final pick = await showRappMenu<String>(
-      c,
-      position: menuAt(c, box.localToGlobal(Offset(0, box.size.height))),
-      items: [
-        for (final (id, title) in terms) RappMenuItem(value: id, label: title, key: Key('need-disk-term-$id')),
-      ],
-    );
-    if (pick == null) return;
-    final title = terms.firstWhere((x) => x.$1 == pick).$2;
-    state.openOrSwitch(device, pick, title);
-    state.closeCorner();
-  }
-
-  /// 「看占用最多的进程」: the device's 余力 detail with its process list asked at once, following its load.
-  Future<void> _top(BuildContext c, String device, LoadNow loadNow) async {
-    final live = ValueNotifier<DeviceLoad?>(state.deviceLoads[device]);
-    void follow() => live.value = state.deviceLoads[device];
-    state.addListener(follow);
-    try {
-      await showLoadDetail(c, load: live, loadNow: loadNow, top: true);
-    } finally {
-      state.removeListener(follow);
-      live.dispose();
-    }
   }
 }
