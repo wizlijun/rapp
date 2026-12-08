@@ -194,17 +194,20 @@ async fn a_watch_tells_the_files_a_session_handed_over() {
 
 #[tokio::test]
 async fn a_file_in_the_data_root_is_own_and_not_counted() {
-    let a = Rig::start().await;
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
     let (_win, t) = a.term("res", &[]).await;
     let own = a.root.join("own.md");
     std::fs::write(&own, "x").unwrap();
     let f = a.file("x.md", "hi");
     let r = a.ipc(json!({"cmd":"res_add","term":t,"paths":[own.to_str().unwrap(), f]})).await;
     assert_eq!(r["ok"], true, "{r}");
-    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
-    let items = l["items"].as_array().unwrap();
-    let own_of = |name: &str| items.iter().find(|i| i["path"].as_str().unwrap().ends_with(name)).unwrap()["own"].clone();
-    assert_eq!((own_of("own.md"), own_of("x.md")), (json!(true), Value::Null), "{l}");
+    let mut p = Phone::of(&a, &key).await;
+    // On this device, and on a phone.
+    for l in [a.ipc(json!({"cmd":"res_ls","term":t})).await, p.call(json!({"cmd":"res_ls","id":a.id,"term":t})).await] {
+        let own_of = |name: &str| l["items"].as_array().unwrap().iter().find(|i| i["path"].as_str().unwrap().ends_with(name)).unwrap().get("own").cloned();
+        assert_eq!((own_of("own.md"), own_of("x.md")), (Some(json!(true)), None), "{l}");
+    }
     let mut ipc = common::Ipc::open(&a.svc, &a.home).await;
     ipc.send(json!({"cmd":"term_watch"})).await;
     assert_eq!(watched(&mut ipc, &t, Some(1)).await["files"], 1);

@@ -277,6 +277,9 @@ pub fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
         if !seen.is_empty() {
             item["seen"] = json!(seen);
         }
+        if i["own"] == true {
+            item["own"] = json!(true);
+        }
         Some(item)
     };
     let mut r = ok(json!({"device": id, "term": term, "items": items.iter().filter_map(item).collect::<Vec<Value>>()}));
@@ -366,6 +369,15 @@ mod tests {
         assert_eq!(opens(json!(true)), Some(json!(true)));
         for none in [json!(false), json!(null), json!(1), json!("true")] {
             assert_eq!(opens(none.clone()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn made_anew_tells_which_files_are_the_service_s_own() {
+        let own = |o: Value| made_anew(&ok(json!({"items": [{"path": "/a", "own": o}]})), "123456789", "t")["items"][0].get("own").cloned();
+        assert_eq!(own(json!(true)), Some(json!(true)));
+        for none in [json!(false), json!(null), json!(1), json!("true")] {
+            assert_eq!(own(none.clone()), None, "{none}");
         }
     }
 
