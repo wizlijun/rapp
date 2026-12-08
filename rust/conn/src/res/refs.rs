@@ -1,5 +1,5 @@
-//! What a `.md` or `.html` refers to: the files there are (`refs`, on the device that has it), and those it names by its text
-//! alone (`named`, on one that got a copy). Known are `](path)`, `src="path"` and `href="path"`.
+//! What a document (`known`) refers to: the files there are (`refs`, on the device that has it), and those it names by its
+//! text alone (`named`, on one that got a copy). Known are `](path)`, `src="path"` and `href="path"`.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -15,9 +15,10 @@ const MAX_SCAN: u64 = 16 << 20;
 /// Longest reference looked at, in characters.
 const MAX_REF: usize = 4096;
 
-/// Whether a file of that name can refer to others.
+/// Whether a file of that name can refer to others: what the app shows as Markdown or a web page (`viewKindOf` in
+/// `gui/lib/view/show_copy.dart`).
 pub(super) fn known(file: &Path) -> bool {
-    file.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("html"))
+    file.extension().is_some_and(|e| ["md", "markdown", "html", "htm"].iter().any(|d| e.eq_ignore_ascii_case(d)))
 }
 
 /// What is written in `file`, unless that is too long. Blocks.
@@ -36,7 +37,7 @@ fn text_in(file: &File) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The regular files a `.md` or `.html` refers to that are, links followed, in its directory or below: canonical,
+/// The regular files a document refers to that are, links followed, in its directory or below: canonical,
 /// in the order they are named, at most `MAX_REFS`.
 pub fn refs(file: &Path) -> Vec<PathBuf> {
     let Some(canon) = std::fs::canonicalize(file).ok().filter(|_| known(file)) else { return Vec::new() };
@@ -233,7 +234,12 @@ mod tests {
         let (_t, d) = dirs();
         let text = "![](img/1.png) ![](../up.png) ![](https://x/y.png)\n[h](/etc/hosts) ![](missing.png) ![](img/1.png) [d](img) [me](a.md)";
         assert_eq!(refs_in(&d, "a.md", text), [d.join("img/1.png")]);
-        assert_eq!(refs_in(&d, "a.txt", text), Vec::<PathBuf>::new());
+        for name in ["a.markdown", "a.html", "a.htm", "A.HTM"] {
+            assert!(refs_in(&d, name, text).contains(&d.join("img/1.png")), "{name}");
+        }
+        for name in ["a.txt", "a.xhtml", "md"] {
+            assert_eq!(refs_in(&d, name, text), Vec::<PathBuf>::new(), "{name}");
+        }
     }
 
     /// Merely asking for `/net/<name>` makes a Mac look for a server of that name.
