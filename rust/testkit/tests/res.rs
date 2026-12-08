@@ -2168,6 +2168,93 @@ async fn a_get_ends_when_the_app_goes_to_the_background() {
     assert!(std::fs::read(&copy).unwrap() == *bytes);
 }
 
+/// The app asks for the list by itself, while the user works in a session on the same connection.
+#[tokio::test]
+async fn a_late_list_leaves_the_session_alone() {
+    let key = Key::new_local();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (at, _ep) = fake_device_with(&key, {
+        let asked = asked.clone();
+        move |op, mut s, conn| {
+            asked.lock().unwrap().push((op["op"].as_str().unwrap().to_string(), conn.stable_id()));
+            Box::pin(async move {
+                if op["op"] == "open" {
+                    write_json(&mut s, &ok(json!({"token":"t"}))).await.unwrap();
+                    let (mut r, mut w) = tokio::io::split(s);
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                } else if op["term"] == "closes" {
+                    // No answer on this stream; the connection is fine.
+                    let _ = s.shutdown().await;
+                } else {
+                    let _s = s;
+                    std::future::pending::<()>().await
+                }
+            })
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let r = p.call(json!({"cmd":"open","id":"123456789","app":"a","embed":true})).await;
+    let mut session = tokio::net::TcpStream::connect(("127.0.0.1", r["port"].as_u64().unwrap() as u16)).await.unwrap();
+    let addr = |t: &str| res_addr::format("123456789", t, "/d/a.bin");
+    // One given up, two that get no answer, and two whose answer is late.
+    let given_up = p.send(json!({"cmd":"res_get","id":"123456789","addr":addr("stopped")})).await;
+    until("asked", || asked.lock().unwrap().len() == 2).await;
+    p.send(json!({"cmd":"res_stop","addr":addr("stopped")})).await;
+    assert_eq!(p.answer(given_up).await, failed("broken off"));
+    assert_eq!(p.call(json!({"cmd":"res_ls","id":"123456789","term":"closes"})).await, failed("offline"));
+    assert_eq!(p.get("123456789", &addr("closes")).await, failed("offline"));
+    p.send(json!({"cmd":"res_ls","id":"123456789","term":WORK})).await;
+    p.send(json!({"cmd":"res_get","id":"123456789","addr":addr(WORK)})).await;
+    // Read as they come: which is first is not said. The hub gives a reply 20 s.
+    let (mut late, end) = (0, Instant::now() + Duration::from_secs(40));
+    while late < 2 {
+        assert!(Instant::now() < end, "{late} answers");
+        let mut echo = [0; 4];
+        session.write_all(b"ping").await.unwrap();
+        session.read_exact(&mut echo).await.expect("the session goes on");
+        assert_eq!(&echo, b"ping");
+        if let Ok(v) = tokio::time::timeout(Duration::from_millis(500), p.hub.next()).await {
+            assert_eq!((&v["event"], &v["error"]), (&json!("error"), &json!("offline")), "{v}");
+            late += 1;
+        }
+    }
+    session.write_all(b"ping").await.unwrap();
+    session.read_exact(&mut [0; 4]).await.expect("the session goes on");
+    // The link is still the one in use, and nothing was asked for twice.
+    assert_eq!(p.call(json!({"cmd":"open","id":"123456789","app":"b","embed":true})).await["event"], "opened");
+    let mut asked = asked.lock().unwrap().clone();
+    assert!(asked.iter().all(|a| a.1 == asked[0].1), "{asked:?}");
+    asked.sort();
+    let ops: Vec<&str> = asked.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(ops, ["open", "open", "res_get", "res_get", "res_get", "res_list", "res_list"]);
+}
+
+#[tokio::test]
+async fn a_list_is_asked_for_again_when_the_connection_is_lost() {
+    let key = Key::new_local();
+    let asked = Arc::new(Mutex::new(0));
+    let (at, _ep) = fake_device_with(&key, {
+        let asked = asked.clone();
+        move |_, mut s, conn| {
+            *asked.lock().unwrap() += 1;
+            let nth = *asked.lock().unwrap();
+            Box::pin(async move {
+                if nth == 2 {
+                    return conn.close(0u32.into(), b"gone");
+                }
+                let _ = write_json(&mut s, &ok(json!({"items":[]}))).await;
+                let _ = s.shutdown().await;
+            })
+        }
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    for _ in 0..2 {
+        let r = p.call(json!({"cmd":"res_ls","id":"123456789","term":"t"})).await;
+        assert_eq!(r, json!({"event":"res_ls","id":"123456789","term":"t","items":[]}));
+    }
+    assert_eq!(*asked.lock().unwrap(), 3);
+}
+
 #[tokio::test]
 async fn an_address_of_another_device_is_refused() {
     let key = Key::new_local();

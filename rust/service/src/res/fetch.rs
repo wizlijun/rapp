@@ -90,6 +90,8 @@ pub(super) fn refusal(reply: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::attended;
+    use crate::term_cmd::tests::dev;
 
     #[test]
     fn what_was_no_answer_is_offline() {
@@ -98,5 +100,15 @@ mod tests {
         assert_eq!(unasked(PipeErr::Other("bad key".into())), "bad key");
         assert_eq!(unasked(PipeErr::NoKey), "no key");
         assert_eq!(unasked(PipeErr::Refused("denied".into())), "denied");
+    }
+
+    #[tokio::test]
+    async fn an_update_waits_while_a_file_comes() {
+        let d = dev(|_| None).await;
+        let (state, long) = (&d.svc.state, std::time::Duration::from_secs(600));
+        assert!(state.activity.quiet_for(long));
+        let (_program, conn) = tokio::io::duplex(1);
+        attended(&mut tokio::io::BufReader::new(conn), |asker| async move { Other { state, device: "123456789", asker }.moves() }).await;
+        assert!(!state.activity.quiet_for(long));
     }
 }
