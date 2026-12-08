@@ -44,8 +44,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         Ok(h) => h,
         Err(r) => return own_lack(r),
     };
-    let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
-    let Some((device, term, path)) = addr else { return err("bad address") };
+    let Some((device, term, path)) = addressed(cmd) else { return err("bad address") };
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
     let other = Other { state, device: &device, asker };
@@ -77,6 +76,11 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         }
     }
     r
+}
+
+/// Device, session and path of the `addr` in `cmd`; None when that is none of a device.
+pub(super) fn addressed(cmd: &Value) -> Option<(String, String, String)> {
+    cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(device, ..)| rapp_net::crypto::is_valid_id(device))
 }
 
 /// Why a device could not be asked, as the reply has it.

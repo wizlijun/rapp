@@ -24,6 +24,9 @@ import '../fakes.dart';
 
 class _Store implements FromStore {
   List<FromFile> files = [];
+
+  /// What clearing does not delete.
+  List<FromFile> stay = [];
   var lists = 0, clears = 0, deletes = true;
   final deleted = <FromFile>[];
 
@@ -47,11 +50,11 @@ class _Store implements FromStore {
   }
 
   @override
-  Future<int> clear({DateTime? now}) async {
+  Future<({int freed, bool left})> clear({DateTime? now}) async {
     clears++;
     final n = await bytes();
-    files = [];
-    return n;
+    files = [...stay];
+    return (freed: n - await bytes(), left: stay.isNotEmpty);
   }
 }
 
@@ -323,6 +326,33 @@ void main() {
     s.copiesChanged();
     await tester.pumpAndSettle();
     expect(find.text('取到本机的文件 · 2 KB'), findsOneWidget);
+  });
+
+  testWidgets('settings: 清空 says when something stayed', (tester) async {
+    for (final phone in [false, true]) {
+      store.files = store.stay = [];
+      await boot(tester);
+      await tester.pumpWidget(MaterialApp(
+        theme: themeDataFor(RappTheme.matrix),
+        home: Scaffold(body: FromSizeRow(state: s, style: const TextStyle(), phone: phone, store: store)),
+      ));
+      for (final stays in [false, true]) {
+        final a = file('a.md');
+        store.files = [a, file('b.md')];
+        store.stay = [if (stays) a];
+        s.copiesChanged();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('from-clear')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('from-ok')));
+        await tester.pumpAndSettle();
+        expect(find.text('取到本机的文件 · ${stays ? '2 KB' : '0 B'}'), findsOneWidget);
+        const words = '有些文件没有删掉';
+        expect([s.hint, find.text(words).evaluate().length], [stays && !phone ? words : '', stays && phone ? 1 : 0]);
+      }
+      await tester.pumpWidget(const SizedBox());
+      if (!phone) s.dispose();
+    }
   });
 
   /// From the disk, by the pages themselves.

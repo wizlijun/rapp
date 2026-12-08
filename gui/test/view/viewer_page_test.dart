@@ -244,6 +244,44 @@ void main() {
       }
     });
 
+    testWidgets('one so tall that it would lose more than half its width is the system\'s, but stays in its document', (t) async {
+      for (final (name, height) in [('fits.png', 16384), ('taller.png', 16385)]) {
+        // Black, one bit for each pixel: the test's canvas makes none that high.
+        List<int> part(String type, List<int> data) {
+          final body = [...type.codeUnits, ...data];
+          var crc = 0xFFFFFFFF;
+          for (final b in body) {
+            crc ^= b;
+            for (var i = 0; i < 8; i++) {
+              crc = crc.isOdd ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+          }
+          List<int> four(int n) => [n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255];
+          return [...four(data.length), ...body, ...four(crc ^ 0xFFFFFFFF)];
+        }
+
+        File('$dir/$name').writeAsBytesSync([
+          0x89, ...'PNG\r\n\x1a\n'.codeUnits,
+          ...part('IHDR', [0, 0, 0, 8, 0, 0, height >> 8, height & 255, 1, 0, 0, 0, 0]),
+          ...part('IDAT', zlib.encode(List.filled(2 * height, 0))),
+          ...part('IEND', []), //
+        ]);
+      }
+      await show(t, '![](taller.png)\n\n[to fits](fits.png)\n\n[to taller](taller.png)');
+      expect(find.byType(RawImage), findsOneWidget);
+      Future<void> tap(String words) async {
+        await t.scrollUntilVisible(has(words), 2000, scrollable: find.byType(Scrollable).first);
+        await t.tapOnText(find.textRange.ofSubstring(words));
+        await settle(t);
+      }
+
+      await tap('to taller');
+      expect(calls, [('openFile', '$dir/taller.png')]);
+      await tap('to fits');
+      expect(calls, hasLength(1));
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+    });
+
     testWidgets('one that cannot be decoded is missing', (t) async {
       File('$dir/bad.png').writeAsStringSync('no picture');
       await show(t, '![](bad.png)');

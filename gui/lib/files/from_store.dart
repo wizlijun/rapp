@@ -130,27 +130,33 @@ bool _delete(String from, String path) {
   } on FileSystemException {
     return false;
   }
-  dirs.skip(1).toList().reversed.every(_dropIfEmpty);
+  for (final dir in dirs.skip(1).toList().reversed) {
+    if (!_dropIfEmpty(dir)) break;
+  }
   return true;
 }
 
-int _clear(String from, DateTime now) {
-  var freed = 0;
+({int freed, bool left}) _clear(String from, DateTime now) {
+  var freed = 0, left = false;
   for (final e in below(from)) {
     if (e is Directory) {
       _dropIfEmpty(e.path);
       continue;
     }
     final s = FileStat.statSync(e.path);
-    if (s.type != FileSystemEntityType.file || _isNew(e.path, s, now)) continue;
+    if (s.type != FileSystemEntityType.file) continue;
+    if (_isNew(e.path, s, now)) {
+      left |= !e.path.endsWith(_part);
+      continue;
+    }
     try {
       e.deleteSync();
       freed += s.size;
     } on FileSystemException {
-      // It stays, and is still listed.
+      left = true;
     }
   }
-  return freed;
+  return (freed: freed, left: left);
 }
 
 /// A part that may be being written, or a copy that came since [now].
@@ -187,8 +193,9 @@ class FromStore {
     return Isolate.run(() => _delete(from, path));
   }
 
-  /// Deletes all of them but what is being written or has come since [now]; gives the bytes freed.
-  Future<int> clear({DateTime? now}) {
+  /// Deletes all of them but what is being written or has come since [now]; gives the bytes freed, and whether something is
+  /// left besides what is being written.
+  Future<({int freed, bool left})> clear({DateTime? now}) {
     final from = _from, at = now ?? DateTime.now();
     return Isolate.run(() => _clear(from, at));
   }

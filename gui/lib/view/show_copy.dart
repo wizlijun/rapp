@@ -8,6 +8,7 @@ import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
 import '../ui/resources_state.dart' show hhmm;
+import 'md_view.dart' show isTooHigh;
 
 /// The last name in [path], of any system.
 String nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
@@ -126,6 +127,9 @@ Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) vi
   if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
   switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
     case ViewKind.text when _hasNul(f.path):
+      await _openBySystem(f.path);
+    // The system's has all of it, where ours would be a blur.
+    case ViewKind.image when await isTooHigh(f.path):
       await _openBySystem(f.path);
     case ViewKind.markdown || ViewKind.image || ViewKind.text:
       await view(f);

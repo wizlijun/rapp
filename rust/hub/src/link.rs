@@ -159,7 +159,9 @@ fn link_kept(e: &anyhow::Error) -> bool {
 }
 
 /// Whether `op` may be sent again after a try that may have reached the host. Not when doing it twice does it twice:
-/// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second `reply_term` types the answer twice.
+/// each `open_term` opens a terminal window, and a second `end_term` answers that the terminal is gone, and a second
+/// `reply_term` types the answer twice. A second `res_open` does no harm: the app is asked for the file it already has, nothing
+/// that could run is opened, and the person still waits for it.
 fn repeatable(op: &Op) -> bool {
     !matches!(op, Op::OpenTerm { .. } | Op::RestoreTerms { .. } | Op::EndTerm { .. } | Op::ReplyTerm { .. })
 }
@@ -1345,6 +1347,7 @@ mod tests {
         assert!(!repeatable(&Op::EndTerm { term: "term:pty:k".into() }));
         assert!(!repeatable(&Op::RestoreTerms { keys: vec![], app: None }));
         assert!(repeatable(&Op::ForgetTerms { keys: vec!["k".into()] }));
+        assert!(repeatable(&Op::ResOpen { term: "term:pty:k".into(), path: "/a".into() }));
         assert!(repeatable(&Op::ListTerms));
         assert!(repeatable(&Op::Ping));
     }

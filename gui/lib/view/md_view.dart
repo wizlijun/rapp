@@ -1,6 +1,7 @@
 // The blocks of a document on the screen (session-resources spec §16). Nothing here goes to the network. Tokens only.
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -81,6 +82,24 @@ const _maxHeight = 8192;
 /// The picture in the copy [path], decoded at most [width] pixels wide.
 ImageProvider copyPicture(String path, double width) => ResizeImage(_CopyImage(File(path)),
     width: math.max(1, width.ceil()), height: _maxHeight, policy: ResizeImagePolicy.fit);
+
+/// Whether the picture in the copy [path] is so high that [copyPicture] has less than half its width, for the height alone.
+/// Only its head is decoded. False for what is no picture.
+Future<bool> isTooHigh(String path) async {
+  try {
+    final bytes = await ui.ImmutableBuffer.fromFilePath(path);
+    try {
+      final head = await ui.ImageDescriptor.encoded(bytes);
+      final high = head.height > 2 * _maxHeight;
+      head.dispose();
+      return high;
+    } finally {
+      bytes.dispose();
+    }
+  } catch (_) {
+    return false;
+  }
+}
 
 /// A newer copy has the path of the one before: without its time, the old picture would still be shown.
 class _CopyImage extends FileImage {

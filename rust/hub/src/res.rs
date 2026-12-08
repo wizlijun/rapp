@@ -1,8 +1,8 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
-//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets
-//! one, and `{"cmd":"res_stop","addr"}` breaks that off. `{"cmd":"res_open","id","addr"}` opens one on its device.
-//! `{"cmd":"res_put","id","term","file","tag","again"?}` sends one into a
-//! session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
+//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session,
+//! `{"cmd":"res_get","id","addr","ask_over"?,"refs"?}` gets one, and `{"cmd":"res_stop","addr"}` breaks that off.
+//! `{"cmd":"res_open","id","addr"}` opens one on its device. `{"cmd":"res_put","id","term","file","tag","again"?}`
+//! sends one into a session, with `{"event":"res_put_progress","tag","sent","size"}` at most 4 times a second, and
 //! `{"cmd":"res_stop","tag"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
 //! (`rapp_conn::res`), and so are the words of the errors.
 

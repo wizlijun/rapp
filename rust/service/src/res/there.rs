@@ -1,7 +1,7 @@
 //! Opening a handed-over file on the device it is on, in its default app, for a person at another one, who then looks at
 //! that app (spec §6.3, §16): what is asked of this device (`open_there`), and asking another (`ask`).
 
-use super::fetch::unasked;
+use super::fetch::{addressed, unasked};
 use super::local::{here, in_time, now_ms, open, own_lack};
 use super::serve::ANSWER_WAIT;
 use crate::state::State;
@@ -55,7 +55,7 @@ async fn opened(state: &Arc<State>, term: &str, path: &mut String, from: (&'stat
     if !workers::opens_files(state) {
         return Err(err("not supported"));
     }
-    // Only for its check: the app opens the file itself.
+    // Only for its check: the app opens the file itself, by its path. What has taken its place since is opened instead.
     let file = in_time(ANSWER_WAIT, open(state, term, path, true, from)).await?.path;
     *path = file.to_string_lossy().into_owned();
     if tokio::task::spawn_blocking(move || runnable(&file)).await.unwrap_or(true) {
@@ -71,8 +71,7 @@ pub async fn ask(state: &Arc<State>, cmd: &Value) -> Value {
         Ok((_, own)) => own,
         Err(r) => return own_lack(r),
     };
-    let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
-    let Some((device, term, path)) = addr else { return err("bad address") };
+    let Some((device, term, path)) = addressed(cmd) else { return err("bad address") };
     if device == own {
         return open_there(state, &term, &path, ("local", None)).await;
     }

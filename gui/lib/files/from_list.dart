@@ -38,35 +38,30 @@ Future<bool> _sure(BuildContext context, {required String title, String? what, r
     ) ??
     false;
 
-/// The files, by device, newest first. Read when it comes on show and whenever [MainState.copies] counts, never by the clock.
-class FromList extends StatefulWidget {
-  const FromList({super.key, required this.state, this.phone = false, this.store, this.openLocal, this.reveal});
+/// Shows something that is read from the files.
+abstract class _OfFiles extends StatefulWidget {
+  const _OfFiles({super.key, required this.state, this.phone = false, this.store});
   final MainState state;
 
-  /// On the phone's own page: there is no hint line to say things on.
+  /// On the phone's own pages: there is no hint line to say things on.
   final bool phone;
 
-  /// For tests: the files in [MainState.data] otherwise, and the system's ways to open a file and to show where it is.
+  /// For tests: the files in [MainState.data] otherwise.
   final FromStore? store;
-  final Future<bool> Function(String path)? openLocal, reveal;
-
-  @override
-  State<FromList> createState() => _FromListState();
 }
 
-class _FromListState extends State<FromList> {
-  /// What is shown, from top to bottom; null until it is read.
-  List<Widget Function()>? _rows;
-  var _files = const <FromFile>[];
-
-  /// The devices all files of which are shown.
-  final _whole = <String>{};
-
+/// Reads a [T] when it comes on show and whenever [MainState.copies] counts, never by the clock.
+abstract class _OfFilesState<W extends _OfFiles, T> extends State<W> {
   /// Counts the reads: an earlier one that ends late has no say.
   var _reads = 0;
 
   MainState get _state => widget.state;
   FromStore get _store => widget.store ?? FromStore(_state.data.root);
+
+  Future<T> _get();
+
+  /// Keeps what was read, to be built.
+  void _keep(T got);
 
   @override
   void initState() {
@@ -83,10 +78,42 @@ class _FromListState extends State<FromList> {
 
   Future<void> _read() async {
     final n = ++_reads;
-    final files = await _store.list();
-    if (!mounted || n != _reads) return;
-    _files = files;
-    setState(_arrange);
+    final got = await _get();
+    if (mounted && n == _reads) setState(() => _keep(got));
+  }
+
+  void _tell(String words) {
+    if (!mounted) return;
+    widget.phone ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(words))) : _state.say(words);
+  }
+}
+
+/// The files, by device, newest first.
+class FromList extends _OfFiles {
+  const FromList({super.key, required super.state, super.phone, super.store, this.openLocal, this.reveal});
+
+  /// For tests: the system's ways to open a file and to show where it is otherwise.
+  final Future<bool> Function(String path)? openLocal, reveal;
+
+  @override
+  State<FromList> createState() => _FromListState();
+}
+
+class _FromListState extends _OfFilesState<FromList, List<FromFile>> {
+  /// What is shown, from top to bottom; null until it is read.
+  List<Widget Function()>? _rows;
+  var _files = const <FromFile>[];
+
+  /// The devices all files of which are shown.
+  final _whole = <String>{};
+
+  @override
+  Future<List<FromFile>> _get() => _store.list();
+
+  @override
+  void _keep(List<FromFile> got) {
+    _files = got;
+    _arrange();
   }
 
   void _arrange() {
@@ -101,11 +128,6 @@ class _FromListState extends State<FromList> {
         if (!_whole.contains(id) && files.length > _shown) () => _more(id, files.length - _shown),
       ],
     ];
-  }
-
-  void _tell(String words) {
-    if (!mounted) return;
-    widget.phone ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(words))) : _state.say(words);
   }
 
   /// Whether [f] is still there; if not, the person is told and the list read again.
@@ -229,51 +251,31 @@ class _FromListState extends State<FromList> {
 }
 
 /// 全局设置 and the phone's 设置 → 取到本机的文件: what they take up, and 「清空」.
-class FromSizeRow extends StatefulWidget {
-  const FromSizeRow({super.key, required this.state, required this.style, this.phone = false, this.store});
-  final MainState state;
+class FromSizeRow extends _OfFiles {
+  const FromSizeRow({super.key, required super.state, required this.style, super.phone, super.store});
   final TextStyle style;
-  final bool phone;
-
-  /// For tests, as in [FromList].
-  final FromStore? store;
 
   @override
   State<FromSizeRow> createState() => _FromSizeRowState();
 }
 
-class _FromSizeRowState extends State<FromSizeRow> {
+class _FromSizeRowState extends _OfFilesState<FromSizeRow, int> {
   int? _bytes;
-  var _reads = 0;
   var _clearing = false;
 
-  FromStore get _store => widget.store ?? FromStore(widget.state.data.root);
+  @override
+  Future<int> _get() => _store.bytes();
 
   @override
-  void initState() {
-    super.initState();
-    widget.state.copies.addListener(_read);
-    unawaited(_read());
-  }
-
-  @override
-  void dispose() {
-    widget.state.copies.removeListener(_read);
-    super.dispose();
-  }
-
-  Future<void> _read() async {
-    final n = ++_reads;
-    final bytes = await _store.bytes();
-    if (mounted && n == _reads) setState(() => _bytes = bytes);
-  }
+  void _keep(int got) => _bytes = got;
 
   Future<void> _clear() async {
     if (!await _sure(context, title: '清空取来和送来的文件？原设备上的不动', ok: '清空', phone: widget.phone)) return;
     if (mounted) setState(() => _clearing = true);
-    await _store.clear();
-    widget.state.copiesChanged();
+    final left = (await _store.clear()).left;
+    _state.copiesChanged();
     if (mounted) setState(() => _clearing = false);
+    if (left) _tell('有些文件没有删掉');
   }
 
   @override

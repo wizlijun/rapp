@@ -185,7 +185,10 @@ class WebPreview(
             return true
         }
 
-        /** Every file comes by here, on a thread of the web view's. */
+        /**
+         * Every file comes by here, on a thread of the web view's, but for what a page uses of file:///android_asset and
+         * android_res, which the web view never asks about: those are in the APK, the same for everyone.
+         */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
             if (allowed(url.scheme, url.path, dir) && !(request.isForMainFrame && isWeb(url))) return null

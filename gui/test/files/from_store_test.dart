@@ -103,13 +103,13 @@ void main() {
       expect(await store.delete(f), isFalse, reason: rel);
     }
     expect(await store.delete(FromFile(device: '1', path: mine.path, source: '/x', at: DateTime.now(), size: 4)), isFalse);
-    expect(await store.clear(), 1);
+    expect(await store.clear(), (freed: 1, left: false));
     expect(mine.readAsStringSync(), 'mine');
 
     Directory(from).deleteSync(recursive: true);
     Link(from).createSync(tmp.path);
     expect(await store.list(), isEmpty);
-    expect(await store.clear(), 0);
+    expect(await store.clear(), (freed: 0, left: false));
     expect(mine.readAsStringSync(), 'mine');
   }, skip: Platform.isWindows);
 
@@ -149,19 +149,28 @@ void main() {
     put('123456789/w/a.md', 'four');
     put('123456789/w/b.md.rapp-part', 'half').setLastModifiedSync(DateTime(2020));
     put('987654321/20261209/x.png', 'abc');
-    expect(await store.clear(), 7);
+    expect(await store.clear(), (freed: 7, left: false), reason: 'a part is no file yet');
     expect(File(at('123456789/w/b.md.rapp-part')).existsSync(), isTrue);
     expect(Directory(at('987654321')).existsSync(), isFalse);
     expect(await store.bytes(), 4);
-    expect(await store.clear(now: DateTime.now().add(const Duration(minutes: 11))), 4);
+    expect(await store.clear(now: DateTime.now().add(const Duration(minutes: 11))), (freed: 4, left: false));
     expect(Directory(from).listSync(), isEmpty);
   });
 
   test('a copy that came after the clearing began stays', () async {
     put('123456789/w/a.md');
-    expect(await store.clear(now: DateTime.now().subtract(const Duration(seconds: 5))), 0);
+    expect(await store.clear(now: DateTime.now().subtract(const Duration(seconds: 5))), (freed: 0, left: true));
     expect(await store.list(), hasLength(1));
   });
+
+  test('clearing tells that something could not be deleted', () async {
+    put('123456789/w/a.md', 'four');
+    final kept = put('123456789/x/b.md'), dir = kept.parent.path;
+    Process.runSync('chmod', ['555', dir]);
+    addTearDown(() => Process.runSync('chmod', ['755', dir]));
+    expect(await store.clear(), (freed: 4, left: true));
+    expect((await store.list()).single.path, kept.path);
+  }, skip: Platform.isWindows);
 
   test('5,000 files, newest first, in another isolate', () async {
     for (var i = 0; i < 5000; i++) {
