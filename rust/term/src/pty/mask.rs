@@ -6,8 +6,11 @@
 //! does not find:
 //! - the rest of a secret whose beginning is gone: scrolled off the alternate screen, which has no scrollback, or erased;
 //! - a last piece of fewer than 8 characters when the row before is not full, or has other text to its right;
-//! - pieces that do not begin in the same pane or column, or have other marks before them than `+`, `-`, `>` and line numbers;
+//! - pieces that do not begin in the same pane or column, or have other marks before them than `+`, `-`, `>` and line numbers,
+//!   such as a `#` in each row;
+//! - a secret that is broken inside its prefix, when the mark before the rest has no blank behind it, as in a diff of git;
 //! - the rest of a URL's password when a row ends behind a `:` and up to 5 digits, which is a port, or behind an `@` in it;
+//! - a URL's password whose `@` is below the screen;
 //! - a kind of `Authorization` other than `Basic`, `Bearer` and `Token` that is itself broken beside other text.
 
 mod flow;
@@ -327,6 +330,8 @@ mod tests {
             ("https:\n//u:pass@h/x", "https:\n//‹密钥›@h/x"),
             ("https://u\n:pass@h/x", "https://‹密钥›\n‹密钥›@h/x"),
             ("https://u:pa  one\n  ss@h/x  two", "https://‹密钥›  one\n  ‹密钥›@h/x  two"),
+            ("https://u:pass\nwo-\nrd!and!more@h/x", "https://‹密钥›\n‹密钥›\n‹密钥›@h/x"),
+            ("https://u:password\nREADME\nx@h/x", "https://u:password\nREADME\nx@h/x"),
             ("https://u:p@h\nme@x: hi", "https://‹密钥›@h\nme@x: hi"),
         ] {
             assert_eq!(mask(text), want, "{text}");
@@ -367,8 +372,11 @@ mod tests {
     fn the_rest_of_a_secret_on_the_next_line() {
         for (text, want) in [
             ("sk-0123456789\nAb3dEf9h01\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
-            // The second row would have had place for more.
-            ("sk-0123456789\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n0123abcd x"),
+            // The third word had no place in the second row, or it had.
+            ("sk-0123456789\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
+            ("sk-0123456789012\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n0123abcd x"),
+            ("sk-0123456789\nabc-\nAb3dEf9h01 x", "‹密钥›\n‹密钥›\n‹密钥› x"),
+            ("sk-0123456789\nDone.\nIt is there.", "‹密钥›\nDone.\nIt is there."),
             ("+ sk-0123456789\n+ Ab3dEf9h01", "+ ‹密钥›\n+ ‹密钥›"),
             ("sk-0123456789  two\nAb3dEf9h01  Three333", "‹密钥›  two\n‹密钥›  Three333"),
             ("Authoriz\nation: Bea\nrer abc", "Authoriz\nation: Bea\nrer ‹密钥›"),
@@ -389,6 +397,13 @@ mod tests {
         ] {
             assert_eq!(mask(text), want, "{text}");
         }
+    }
+
+    /// Beside other text, between `Authorization:` and its value.
+    #[test]
+    fn a_kind_of_secret_may_be_alone_in_its_row() {
+        let text = "Authorization: │ one\nBasic          │ two\nAb3dEf9h01     │ three";
+        assert_eq!(mask(text), "Authorization: │ ‹密钥›\n‹密钥›          │ two\n‹密钥›     │ three");
     }
 
     /// A row that was joined to the one before by mistake must not hide that a secret begins there.

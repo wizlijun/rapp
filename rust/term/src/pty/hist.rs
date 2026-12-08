@@ -177,6 +177,7 @@ pub fn sweep(term_dir: &Path, keep: impl Fn(&str) -> bool) {
 /// The timeline of one terminal, open for its holder to write.
 pub struct Log {
     file: File,
+    path: PathBuf,
     /// The file may end in the middle of a line.
     torn: bool,
 }
@@ -198,7 +199,7 @@ impl Log {
             file.seek(SeekFrom::End(-1))?;
             file.read_exact(&mut last)?;
         }
-        Ok(Log { file, torn: last != *b"\n" })
+        Ok(Log { file, path: p, torn: last != *b"\n" })
     }
 
     /// Writes `l` at the end, all at once and without waiting for the disk. Nothing is written when the timeline is full, but
@@ -224,8 +225,16 @@ impl Log {
     /// tell that the timeline is full.
     fn append(&mut self, size: u64, buf: &[u8], write: impl Fn(&mut File, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
         let done = write(&mut self.file, buf);
-        self.torn = done.is_err() && (self.torn || self.file.set_len(size).is_err());
+        self.torn = match done {
+            Ok(()) => false,
+            Err(_) => self.shorten(size).is_err() || self.torn,
+        };
         done
+    }
+
+    /// Windows does not let a file be shortened that was opened to add to it, so it is opened once more.
+    fn shorten(&self, size: u64) -> std::io::Result<()> {
+        open_plain(std::fs::OpenOptions::new().write(true), &self.path)?.set_len(size)
     }
 
     /// Waits until all of it is on the disk.
@@ -465,15 +474,16 @@ mod tests {
         }
     }
 
-    /// As on a full disk, which may take a part of it.
+    /// As on a full disk, which may take a part of it, when that cannot be taken back.
     #[test]
     fn a_line_after_a_failed_one_is_whole() {
         let d = tempfile::tempdir().unwrap();
         let key = claim(d.path(), NOW).unwrap();
         let mut log = Log::open(d.path(), &key).unwrap();
         let good = std::mem::replace(&mut log.file, File::open(path(d.path(), &key)).unwrap());
+        let there = std::mem::replace(&mut log.path, d.path().join("gone"));
         assert!(log.add(&said(1)).is_err());
-        log.file = good;
+        (log.file, log.path) = (good, there);
         log.file.write_all(b"{\"t\":\"in").unwrap();
         log.add(&said(2)).unwrap();
         assert_eq!(read(d.path(), &key), [json(&said(2))]);
@@ -488,6 +498,10 @@ mod tests {
         let mut log = Log::open(d.path(), &key).unwrap();
         let half = |f: &mut File, b: &[u8]| f.write_all(&b[..30]).and(Err(std::io::ErrorKind::StorageFull.into()));
         assert!(log.append(before, &[b'x'; 50], half).is_err());
+        // Also when the file had half a line already.
+        log.file.write_all(b"{").unwrap();
+        let mut log = Log::open(d.path(), &key).unwrap();
+        assert!(log.append(before + 1, &[b'x'; 50], half).is_err());
         log.add(&said(1)).unwrap();
         log.add(&said(2)).unwrap();
         assert_eq!(page(d.path(), &key, before).unwrap().0, [&said(1), &Line::Full { at: NOW }].map(json));
@@ -656,10 +670,14 @@ mod tests {
     }
 
     /// Letters and digits, no 8 of them twice.
-    fn random(len: usize, mut n: u32) -> String {
+    fn random(len: usize, n: u32) -> String {
+        random_of(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", len, n)
+    }
+
+    fn random_of(chars: &[u8], len: usize, mut n: u32) -> String {
         let mut next = || {
             n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[(n >> 16) as usize % 62])
+            char::from(chars[(n >> 16) as usize % chars.len()])
         };
         (0..len).map(|_| next()).collect()
     }
@@ -721,6 +739,49 @@ mod tests {
                             let text = kept(&format!("{other}\n\n{}\n\nthe end", drawn.join("\n")));
                             assert_eq!(piece(secret, &text), None, "{layout}, {width}, {before}:\n{text}");
                             assert!(text.contains("‹密钥›") && text.ends_with("\n\nthe end"), "{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `text` in rows of at most `width`, broken behind blanks, hyphens and dots, and anywhere in what is still too long.
+    fn broken_at_marks(text: &str, width: usize) -> Vec<String> {
+        let mut rows = vec![String::new()];
+        for word in text.split_inclusive([' ', '-', '.']) {
+            if rows[rows.len() - 1].len() + word.trim_end().len() > width {
+                rows.push(String::new());
+            }
+            for c in word.chars() {
+                if rows[rows.len() - 1].len() == width {
+                    rows.push(String::new());
+                }
+                rows.last_mut().unwrap().push(c);
+            }
+        }
+        rows
+    }
+
+    /// The rows end anywhere, not only where there is no place for more.
+    #[test]
+    fn a_secret_broken_behind_hyphens_and_dots_leaves_no_piece() {
+        assert_eq!(broken_at_marks("KEY=sk-ant-0123456789", 8), ["KEY=sk-", "ant-", "01234567", "89"]);
+        let url_safe = |len, n| random_of(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", len, n);
+        for n in 0..12 {
+            let secrets = [
+                ("KEY=", format!("sk-ant-api03-{}", url_safe(95, n)), ""),
+                ("the key is ", format!("sk-proj-{}", url_safe(156, 100 + n)), " and more"),
+                ("curl -H 'Authorization: Bearer ", format!("eyJ{}.eyJ{}.{}", url_safe(33, 200 + n), url_safe(120, 300 + n), url_safe(43, 400 + n)), "' https://h"),
+            ];
+            for (name, secret, behind) in &secrets {
+                for width in 40..120 {
+                    let rows = broken_at_marks(&format!("{name}{secret}{behind}"), width);
+                    for (layout, draw) in LAYOUTS.into_iter().filter(|(l, _)| ["bare", "box", "pane to the right"].contains(l)) {
+                        let drawn: Vec<String> = rows.iter().enumerate().map(|(n, r)| draw(n, &format!("{r:width$}"))).collect();
+                        for other in ["above", &"wide ".repeat(30)] {
+                            let text = kept(&format!("{other}\n\n{}\n\nthe end", drawn.join("\n")));
+                            assert_eq!(piece(secret, &text), None, "{layout}, {width}:\n{}\n{text}", drawn.join("\n"));
                         }
                     }
                 }

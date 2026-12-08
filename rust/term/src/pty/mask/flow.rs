@@ -80,10 +80,12 @@ impl Flow {
         joints.fold(Joint::Same, |a, b| if b < a { b } else { a })
     }
 
-    /// Whether the row that `at` is in had place for more, by the row before it.
+    /// Whether the word that the next row begins with would have had place in the row that `at` is in.
     pub fn has_place(&self, at: usize) -> bool {
-        let n = self.after(at) - 1;
-        n > 0 && self.pieces[n].end + NEARLY < self.pieces[n - 1].end
+        let n = self.after(at);
+        let Some(next) = self.pieces.get(n).filter(|_| n > 1) else { return false };
+        let to = self.pieces.get(n + 1).map_or(self.text.len(), |p| p.at);
+        had_place(self.pieces[n - 2].end, self.pieces[n - 1].end, &self.text[next.at..to])
     }
 
     /// Where `spans` of the flow, in order, are in the whole text.
@@ -220,6 +222,11 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
         let (a, b) = (chain[n - 1], chain[n]);
         a.last && rows[a.row].wrapped && b.from == rows[b.row].from
     };
+    // A few characters alone in a row, as they end with a mark to break behind and the next piece had no place.
+    let is_short = |n: usize, text: &str| {
+        let below = chain.get(n + 1).map(|below| &s[below.from + gutter(s, chain[n], below)..below.to]);
+        key_len(text) == text.len() && text.ends_with(['-', '.']) && below.is_some_and(is_piece)
+    };
     let mut above = "";
     for (n, cell) in chain.iter().enumerate() {
         let (mut from, mut joint) = (cell.from, Joint::Same);
@@ -232,11 +239,11 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
                 true => &s[rows[cell.row].from..cell.from] != " ",
                 false => last.end + NEARLY >= widest,
             });
-            // A secret fills its rows, but for the last.
-            let ended = n > 1 && last.end + NEARLY < chain[n - 2].end && is_rest(above);
+            // Only the last row of a secret has place for the word below it.
+            let ended = n > 1 && had_place(chain[n - 2].end, last.end, text) && is_rest(above);
             joint = match setting(text) {
                 true => Joint::Known,
-                false if !ended && (is_piece(text) || full && last.last && key_len(text) > 0) => Joint::Word,
+                false if !ended && (is_piece(text) || is_short(n, text) || full && last.last && key_len(text) > 0) => Joint::Word,
                 false if last.last => Joint::Value,
                 false => Joint::Known,
             };
@@ -248,6 +255,13 @@ fn flow(s: &str, rows: &[Row], chain: &[&Cell], widest: Option<usize>) -> Flow {
         flow.text.push_str(&s[from..to]);
     }
     flow
+}
+
+/// Whether a row that ends at the column `end` had place for the first word of `text`, by the end of the row `above` it. Programs may
+/// break a long word behind a hyphen or a dot, and then leave more of the row empty than others do.
+fn had_place(above: usize, end: usize, text: &str) -> bool {
+    let word: usize = text.chars().take_while(|c| !c.is_whitespace()).map(cell_width).sum();
+    end + NEARLY < above && end + word <= above
 }
 
 /// The bytes `cell` begins with that are not its text: the number of the line, when the cell `above` has one too, and the marker of
