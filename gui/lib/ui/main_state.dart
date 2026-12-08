@@ -6185,13 +6185,14 @@ class MainState extends ChangeNotifier {
     }, onError: (_) {}).whenComplete(() => _appsAsked.remove(id));
   }
 
-  Future<void> probe(String id) async {
+  /// Reads device [id]; [fresh]: over a new connection ([reconnectDevice]).
+  Future<void> probe(String id, {bool fresh = false}) async {
     if (!hubUsable) return;
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
     try {
-      final apps = await hub!.apps(id);
+      final apps = await hub!.apps(id, fresh: fresh);
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -6202,6 +6203,38 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     _openCells();
+    notifyListeners();
+  }
+
+  /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
+  /// on as they are; those the network took down open again (not one the user closed or another device took over).
+  /// The hint says how it went. One at a time per device.
+  Future<void> reconnectDevice(String id) async {
+    if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
+    final name = deviceName(id);
+    hint = '正在重连 $name…';
+    await probe(id, fresh: true);
+    if (_disposed) return;
+    final p = probes[id];
+    if (p?.lamp != Lamp.active) {
+      hint = '没连上 $name：${disconnectWord(p?.error)}';
+      notifyListeners();
+      return;
+    }
+    if (installedApps.containsKey(id)) {
+      _installedAt.remove(id);
+      loadInstalled(id);
+    }
+    final down = [
+      for (final r in _records.values)
+        if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
+    ];
+    for (final r in down) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(down);
+    final path = pathLabels[p?.apps?.path];
+    hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
   }
 

@@ -459,7 +459,23 @@ pub fn ls_failure(v: &View, all: &[Project], why: Option<&Why>) -> Option<(&'sta
         let line = unasked(why, &format!(" {} 的上下文仓库在哪", crate::say::plain(&project.name)));
         return Some((UNREACHABLE, line, json!({"project": {"id": project.id, "name": project.name}})));
     }
-    failure(v, all).map(|(code, line)| (code, line, json_in(v, all)))
+    failure(v, all).map(|(code, line)| (code, line, json_in(v, Seen { all, keys: None })))
+}
+
+/// What a view is shown with beside itself.
+#[derive(Clone, Copy, Default)]
+pub struct Seen<'a> {
+    /// The other projects, for `ask_word`.
+    all: &'a [Project],
+    /// The hosts the key vault has a key for, when this device has a pass to one that says (auth spec §8).
+    keys: Option<&'a str>,
+}
+
+impl Seen<'_> {
+    /// Whether the vault has the key for this entry; None for one that needs none, and when it is not known.
+    fn vault_key(&self, e: &Entry) -> Option<bool> {
+        self.keys.filter(|_| e.kind == Kind::Mcp && !e.where_.is_empty()).map(|k| rapp_net::auth_pack::has_key(k, &e.where_))
+    }
 }
 
 struct Row<'a> {
@@ -492,7 +508,7 @@ fn conventions(notes: &str) -> Vec<&str> {
     lines
 }
 
-fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table) -> String {
+fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table, seen: Seen) -> String {
     let plain = crate::say::plain;
     let mut out = match project {
         Some(p) => format!("{}\n", plain(&p.name)),
@@ -523,6 +539,9 @@ fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table) 
             if r.path.is_some() && !r.exists {
                 extra.push("不在".to_string());
             }
+            if let Some(has) = seen.vault_key(e) {
+                extra.push(if has { "金库有钥匙" } else { "金库没有钥匙" }.to_string());
+            }
             let mut row = vec![plain(&e.use_), kind_word(e.kind).to_string(), place];
             if !extra.is_empty() {
                 row.push(extra.join("  "));
@@ -546,16 +565,16 @@ fn table_text(project: &Option<Project>, repo: &str, dir: &Path, table: &Table) 
     out
 }
 
-/// The text for a view. A failure's text has no final newline and is what `json` calls `message`.
-pub fn text(v: &View) -> String {
-    text_in(v, &[])
+#[cfg(test)]
+fn text(v: &View) -> String {
+    text_in(v, Seen::default())
 }
 
-/// `text` when the other projects are known.
-fn text_in(v: &View, all: &[Project]) -> String {
+/// The text for a view. A failure's text has no final newline and is what `json_in` calls `message`.
+fn text_in(v: &View, seen: Seen) -> String {
     match v {
-        View::Table { project, repo, dir, table } => table_text(project, repo, dir, table),
-        other => failure(other, all).map(|f| f.1).unwrap_or_default(),
+        View::Table { project, repo, dir, table } => table_text(project, repo, dir, table, seen),
+        other => failure(other, seen.all).map(|f| f.1).unwrap_or_default(),
     }
 }
 
@@ -563,15 +582,15 @@ fn project_json(p: &Option<Project>) -> Value {
     p.as_ref().map_or(Value::Null, |p| json!({"id": p.id, "name": p.name}))
 }
 
-/// The view as JSON: the raw strings, not the terminal-safe text; only passwords in the notes are
-/// masked. Failures have `error` and `message`.
-pub fn json(v: &View) -> Value {
-    json_in(v, &[])
+#[cfg(test)]
+fn json(v: &View) -> Value {
+    json_in(v, Seen::default())
 }
 
-/// `json` when the other projects are known.
-fn json_in(v: &View, all: &[Project]) -> Value {
-    let message = failure(v, all).map(|f| f.1).unwrap_or_default();
+/// The view as JSON: the raw strings, not the terminal-safe text; only passwords in the notes are
+/// masked. Failures have `error` and `message`.
+fn json_in(v: &View, seen: Seen) -> Value {
+    let message = failure(v, seen.all).map(|f| f.1).unwrap_or_default();
     match v {
         View::Table { project, repo, dir, table } => {
             let entries: Vec<Value> = rows(dir, table)
@@ -582,6 +601,9 @@ fn json_in(v: &View, all: &[Project]) -> Value {
                     if e.kind == Kind::Dir {
                         o["path"] = r.path.as_ref().map_or(Value::Null, |p| json!(p.display().to_string()));
                         o["exists"] = json!(r.exists);
+                    }
+                    if let Some(has) = seen.vault_key(e) {
+                        o["vault-key"] = json!(has);
                     }
                     o
                 })
@@ -602,9 +624,15 @@ pub struct All {
     known: Vec<Project>,
     /// Why the center service could not be asked; None: it answered.
     why: Option<Why>,
+    /// See [`Seen`].
+    keys: Option<String>,
 }
 
 impl All {
+    fn seen(&self) -> Seen<'_> {
+        Seen { all: &self.known, keys: self.keys.as_deref() }
+    }
+
     /// With why the projects and the repos could not be asked for. Without the project table nothing
     /// is known to be deleted.
     pub fn asked(mut self, projects: Option<Why>, repos: Option<Why>) -> All {
@@ -625,7 +653,7 @@ pub fn all_output(all: &[Project], local: &BTreeMap<String, Here>, center: &BTre
     let ids: BTreeSet<&String> = center.keys().chain(local.keys()).collect();
     let views = all.iter().filter(|p| ids.contains(&p.id)).map(|p| project_view(p, local, center)).collect();
     let gone = ids.iter().filter(|id| !all.iter().any(|p| &p.id == **id)).count();
-    All { views, gone, known: all.to_vec(), why: None }
+    All { views, gone, known: all.to_vec(), why: None, keys: None }
 }
 
 /// 0 when any table was printed, otherwise 8 when any project is not here, otherwise 1.
@@ -641,7 +669,7 @@ pub fn all_exit(a: &All) -> i32 {
 }
 
 pub fn all_text(a: &All) -> String {
-    let mut parts: Vec<String> = a.views.iter().map(|v| text_in(v, &a.known).trim_end().to_string()).collect();
+    let mut parts: Vec<String> = a.views.iter().map(|v| text_in(v, a.seen()).trim_end().to_string()).collect();
     if parts.is_empty() {
         parts.push(a.unsure().unwrap_or_else(|| "还没有项目记过上下文仓库。\n在项目的仓库里运行：rapp ctx here <项目>".into()));
     }
@@ -656,7 +684,7 @@ pub fn all_json(a: &All) -> Value {
         .views
         .iter()
         .map(|v| {
-            let mut o = json_in(v, &a.known);
+            let mut o = json_in(v, a.seen());
             o["ok"] = json!(matches!(v, View::Table { .. }));
             o
         })
@@ -736,8 +764,10 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
         Err(why) => (BTreeMap::new(), Some(why)),
     };
     let local = load_local(&root);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let keys = rapp_net::auth_pack::keys_here(&crate::ipc::local_dir(), now);
     if all {
-        let a = all_output(&known, &local, &theirs).asked(no_projects, no_repos);
+        let a = All { keys, ..all_output(&known, &local, &theirs).asked(no_projects, no_repos) };
         if out.json {
             println!("{}", all_json(&a));
         } else {
@@ -753,7 +783,10 @@ async fn ls(out: Out, project: Option<String>, all: bool) -> ! {
             out.fail(code, &line, None)
         }
         Ok(v) => match ls_failure(&v, &known, no_repos.as_ref()) {
-            None => out.ok(json(&v), text(&v).trim_end()),
+            None => {
+                let seen = Seen { all: &known, keys: keys.as_deref() };
+                out.ok(json_in(&v, seen), text_in(&v, seen).trim_end())
+            }
             Some((code, line, extra)) => out.fail_with(code, &line, extra),
         },
     }
@@ -1439,6 +1472,25 @@ mod tests {
         assert!(out.contains("rapp") && out.contains("rapp ctx here rapp"), "{out}");
         let out = text(&View::BadTable { dir: "/d".into(), bad: crate::ctx_table::Bad { line: 6, why: "不认识的键".into() } });
         assert!(out.contains("/d") && out.contains("CONTEXT.md") && out.contains("6") && out.contains("不认识的键"), "{out}");
+    }
+
+    #[test]
+    fn mcp_rows_say_whether_the_vault_has_the_key() {
+        let (_t, all, local, center) = world();
+        let v = view(Some("hemory"), Path::new("/"), &all, &local, &center).unwrap();
+        let row = |keys| text_in(&v, Seen { all: &all, keys }).lines().find(|l| l.starts_with("工单")).unwrap().to_string();
+        let entry = |keys| json_in(&v, Seen { all: &all, keys })["entries"].clone();
+        assert!(row(Some("mcp.plain.com")).ends_with("只读  金库有钥匙"), "{}", row(Some("mcp.plain.com")));
+        assert!(row(Some("other.com")).ends_with("只读  金库没有钥匙"));
+        assert!(row(None).ends_with("只读"));
+        let e = entry(Some("mcp.plain.com"));
+        assert_eq!(e[1]["vault-key"], true);
+        assert_eq!(entry(Some("other.com"))[1]["vault-key"], false);
+        // Neither a repo nor a row that has no address yet.
+        assert!(e[0].get("vault-key").is_none() && e[4].get("vault-key").is_none(), "{e}");
+        assert!(entry(None)[1].get("vault-key").is_none());
+        let every = All { keys: Some("mcp.plain.com".into()), ..all_output(&all, &local, &center) };
+        assert!(all_text(&every).contains("金库有钥匙") && all_json(&every).to_string().contains("vault-key"));
     }
 
     #[test]

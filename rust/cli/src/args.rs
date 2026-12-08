@@ -45,6 +45,11 @@ rapp res put <文件…> --to <设备>/<会话> [--json]   把文件送给别的
 rapp ctx ls [项目] [--all] [--json]    这个项目的上下文在哪：代码、issues、wiki、工单
 rapp ctx here <项目> [目录] [--repo 地址] [--replace]   把这个目录记成项目的上下文仓库
 rapp ctx init [--with 名字,名字]       在当前仓库写一份 CONTEXT.md 模板
+rapp auth give <设备> <目录> [--for 时长] [--move] [--json]   在金库那台：把通行包给一台设备，默认 7 天（30m、8h、3d）
+                                     （--move：金库从别的设备换到了这台）
+rapp auth take <设备> [--json]         收回；通行证本身要在金库里撤
+rapp auth ls [--log] [--json]          给了谁、什么时候到期；--log 看最近 50 条记录
+rapp auth run [--from 设备] -- <命令…>  带着通行包运行一条命令：它用得到金库里的钥匙，拿不到钥匙
 rapp owner                           看这台 Mac 的机主（macOS）
 sudo rapp owner <名字>               把机主换成这个用户（macOS）";
 
@@ -81,6 +86,8 @@ pub enum Cmd {
     Res { what: crate::res::What, json: bool },
     /// `rapp ctx init|here|ls`: a project's context entries.
     Ctx { what: crate::ctx::What, json: bool },
+    /// `rapp auth give|take|ls|run`: passes to the key vault.
+    Auth { what: crate::auth::What, json: bool },
     /// `rapp owner [name]` (macOS system mode): None shows the owner, Some changes it.
     Owner { name: Option<String> },
 }
@@ -151,6 +158,7 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
             [a] if a == "--agy" => Ok(Cmd::Statusline { agy: true }),
             [a, ..] => Err(format!("不认识的选项：{a}")),
         },
+        "auth" => crate::auth::parse(rest).map(|(what, json)| Cmd::Auth { what, json }),
         "ctx" => crate::ctx::parse(rest).map(|(what, json)| Cmd::Ctx { what, json }),
         "emit" => emit(rest),
         "res" => crate::res::parse(rest).map(|(what, json)| Cmd::Res { what, json }),
@@ -300,6 +308,11 @@ mod tests {
 
     fn p(s: &str) -> Result<Cmd, String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn auth_commands() {
+        assert_eq!(p("auth ls"), Ok(Cmd::Auth { what: crate::auth::What::Ls { log: false }, json: false }));
     }
 
     #[test]

@@ -87,10 +87,13 @@ fn offered<'s>(caller: &Caller<'_>, policy_allows: bool, shares: &'s [Share]) ->
     Ok(shares.iter().filter(|s| authorize(caller, policy_allows, Some(s)).is_ok()).collect())
 }
 
+type Cut = (u16, Option<Fp>);
+
 /// Live forwards: the count per visiting device, and the way to cut a port's connections.
 pub struct Forwards {
     live: Mutex<HashMap<Fp, usize>>,
-    cut: broadcast::Sender<u16>,
+    /// The port, and the one device whose forwards end (None: everyone's).
+    cut: broadcast::Sender<Cut>,
 }
 
 /// One forward's slot in its device's count; given back when dropped.
@@ -130,10 +133,15 @@ impl Forwards {
     /// Ends every forward of `port` that is running now.
     pub fn cut(&self, port: u16) {
         // No receiver: nothing is running.
-        let _ = self.cut.send(port);
+        let _ = self.cut.send((port, None));
     }
 
-    pub fn cuts(&self) -> broadcast::Receiver<u16> {
+    /// Ends the forwards of `port` that `fp` has running now; the other devices' go on.
+    pub fn cut_one(&self, port: u16, fp: &Fp) {
+        let _ = self.cut.send((port, Some(*fp)));
+    }
+
+    pub fn cuts(&self) -> broadcast::Receiver<Cut> {
         self.cut.subscribe()
     }
 }
@@ -193,7 +201,7 @@ pub async fn serve_forward(state: &Arc<State>, mut s: Pipe, port: u16, peer: Pee
         tokio::select! {
             // However it ends (closed, reset), the line below records what moved.
             _ = splice_watched(&mut s, &mut tcp, &meter, TRAFFIC_TICK, || state.activity.touch()) => {}
-            _ = cut_of(&mut cuts, port) => {}
+            _ = cut_of(&mut cuts, port, &fp) => {}
         }
     }
     // The meter counts on the visitor's stream: read from it = in, written to it = out.
@@ -213,12 +221,12 @@ async fn reply_and_finish(s: &mut Pipe, v: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Resolves when `port` is cut. A receiver that fell behind cannot tell which ports it missed,
+/// Resolves when `port` is cut for `fp`. A receiver that fell behind cannot tell which ports it missed,
 /// so it ends the forward too: a cut must never be lost.
-async fn cut_of(cuts: &mut broadcast::Receiver<u16>, port: u16) {
+async fn cut_of(cuts: &mut broadcast::Receiver<Cut>, port: u16, fp: &Fp) {
     loop {
         match cuts.recv().await {
-            Ok(p) if p != port => continue,
+            Ok((p, who)) if p != port || who.is_some_and(|w| w != *fp) => continue,
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => return,
             // The sender lives as long as the state: no more cuts can come.
             Err(broadcast::error::RecvError::Closed) => std::future::pending::<()>().await,
@@ -330,9 +338,18 @@ mod tests {
         let mut rx = f.cuts();
         f.cut(9);
         f.cut(8000);
-        tokio::time::timeout(Duration::from_secs(1), cut_of(&mut rx, 8000)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), cut_of(&mut rx, 8000, &A)).await.unwrap();
         let mut rx = f.cuts();
         f.cut(9);
-        assert!(tokio::time::timeout(Duration::from_millis(100), cut_of(&mut rx, 8000)).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(100), cut_of(&mut rx, 8000, &A)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_cut_of_one_device_leaves_the_others() {
+        let f = Forwards::new();
+        let (mut a, mut b) = (f.cuts(), f.cuts());
+        f.cut_one(8000, &A);
+        tokio::time::timeout(Duration::from_secs(1), cut_of(&mut a, 8000, &A)).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(100), cut_of(&mut b, 8000, &B)).await.is_err());
     }
 }

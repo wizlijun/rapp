@@ -160,6 +160,8 @@ pub struct State {
     pub system_checks: Mutex<Option<Value>>,
     /// The files programs in each terminal session handed over (`res-lists.json`).
     pub res: crate::res::Grants,
+    /// The passes to the key vault given to other devices, and the one this device has (`auth/`).
+    pub auth: crate::auth::Auth,
 }
 
 impl State {

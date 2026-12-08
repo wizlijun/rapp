@@ -3192,6 +3192,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - 因为某个询问没开成，它还在时 5 分钟内不再开，免得点掉以后一下子出来好几个窗口
   - 真机核对过：系统提示框还在时，读得到它的窗口编号，Terminal 照样开出新窗口。没有用装好的 app 走一遍
 - [ ] 实机 7 装上新版后，屏幕上留一个不相干的系统询问，`rapp term open` 能开出终端
+- [x] 在 Host 的输入框里打了字又删掉、打开菜单又取消，巡检不再一直停着；真有没发出去的字，停 10 分钟后往手机发 1 次提醒（fix/host-unsent，2026-12-09）
+- [ ] 实机 8 装上新版后，在 Host 空闲时输入 `/resume` 再按 Esc，下一次巡检照常到
+- [ ] 实机 9 在 Host 的输入框里留几个字不发：到点后约 10 分钟手机上出现提醒；删掉后巡检恢复，提醒消失
 - [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
 - [ ] 没有跑过的：fish 的钩子、bash 4 以上
 
@@ -3311,7 +3314,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
 - [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
 - [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
-- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
+- [x] 内存小的 iPhone：12 mini（2026-12-09，main 419087e3 的代码）约 11 秒下完、32 秒解压，峰值 935 MB，离系统上限最少还剩 1264 MB；按住说话能认，最长一段 92.7 秒，松手后 187 ms 出定稿
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
@@ -3437,6 +3440,37 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [x] `cargo test --workspace`（2026-12-09）：3521 过，3 失败。`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 在 `main` 上也失败（这台 Mac 的代理）；`get_through_the_relay_goes_on_after_a_break` 等回答超时，单独重跑 4 遍都过。clippy（workspace）干净；Linux 和 Windows 只做过类型检查
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+  - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
+- 审查后没改的小问题：到期时端口已经被人改成分享给所有设备，`ls` 和 `take` 不提醒；`pack.json` 坏了的通行包 `ls` 看不到；查「别的电脑也连得到」只看 IPv4；`ls --log` 里「来取」多了会把「给」挤出最近 50 条
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
+
+## 总览的设备菜单加「重连」（分支 `feat/column-reconnect`，2026-12-09）
+
+用户：「在总览页中，每个设备顶部菜单增加 重连的功能，点击后手动重新连接主机，且更新服务端信息」。做法：「⋯」第一项「重连」→ `apps` 带 `fresh`：hub 丢掉缓存的连接（不关，上面的会话照常）、重新找路、检查中继，终端、标注、组件、余力、AI 用量的订阅从头来。网络断掉的会话接回来；自己断开的、被别的设备接走的不动。本机没有这一项。
+
+- [x] testkit：`fresh` 换了新连接，旧连接上的会话还在；界面测试：发出的请求、版本更新、只接回网络断掉的、连不上时的提示
+- [ ] 实机 1 被控端升级后点「重连」：版本和应用列表马上更新，正在看的画面不断
+- [ ] 实机 2 被控端睡眠再唤醒、灯还是离线时点「重连」：几秒内变在线，断掉的会话自己回来
+- [ ] 实机 3 关掉被控端点「重连」：提示「没连上 …」和原因
+
+## 本机设置里也能排终端 app（分支 `feat/local-term-order`，2026-12-09）
+
+- 「设备 › 本机」加「终端 app」，和全景「⋯ › 终端 app…」是同一个列表、同一份顺序；没有可选的就不显示。「本机」卡片的「新建」本来就按这份顺序，补了测试
+- [x] 界面测试：在设置里拖动后，「新建」用最前面的，「终端 app…」里顺序一样
+- [ ] 实机 在「设备 › 本机」把 Ghostty 拖到最前，「本机」卡片「新建」开在 Ghostty 里
 
 ## Host 管终端的 6 条命令，第 2 段：跨设备和界面（2026-12-09，feat/term-commands-p2，规格 `docs/superpowers/specs/2026-12-07-rapp-term-commands-design.md` §13）
 

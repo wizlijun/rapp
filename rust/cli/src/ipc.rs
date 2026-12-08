@@ -18,7 +18,8 @@ const DEFAULT_IPC_PORT: u16 = 22029;
 #[derive(Debug)]
 pub struct Gone;
 
-fn local_dir() -> PathBuf {
+/// The service's `local/`.
+pub(crate) fn local_dir() -> PathBuf {
     match std::env::var_os("RAPP_LOCAL").filter(|v| !v.is_empty()) {
         Some(dir) => dir.into(),
         None => rapp_net::config::local(&rapp_net::config::home()),

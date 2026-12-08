@@ -119,6 +119,29 @@ async fn add_host_hosts_apps_open_close_remove() {
     assert_eq!(hub.finish().await, Vec::<Value>::new());
 }
 
+/// 「重连」: `apps` with `fresh` goes over a new link, and a session on the old one lives on.
+#[tokio::test]
+async fn fresh_apps_connects_anew_and_leaves_sessions_alone() {
+    let a = service().await;
+    let home = tempfile::tempdir().unwrap();
+    let mut hub = hub_with_host(&a, home.path()).await;
+    let open = hub.call(json!({"cmd":"open","id":a.id,"app":"com.example.echo"})).await;
+    assert_eq!((&open["event"], &open["path"]), (&json!("opened"), &json!("lan")), "{open}");
+    hub.take_paths();
+    let r = hub.call(json!({"cmd":"apps","id":a.id})).await;
+    assert_eq!(r["event"], "apps", "{r}");
+    assert!(hub.take_paths().is_empty(), "a plain one keeps the link");
+    let r = hub.call(json!({"cmd":"apps","id":a.id,"fresh":true})).await;
+    assert_eq!((&r["event"], &r["path"]), (&json!("apps"), &json!("lan")), "{r}");
+    // Each link cached is announced: this is a second one.
+    hub.wait_path(&a.id, "lan").await;
+    // Give the fake client time to finish its ping/echo before closing its stdin.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    hub.send(json!({"cmd":"close","sid":open["sid"]})).await;
+    assert_eq!(hub.next().await, json!({"event":"closed","sid":open["sid"],"reason":"echo ok"}));
+    hub.finish().await;
+}
+
 #[tokio::test]
 async fn side_connection_gets_its_own_open_and_listener_closes_with_session() {
     let a = service().await;

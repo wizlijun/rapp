@@ -86,7 +86,8 @@ impl<'a> Asker<'a> {
     }
 }
 
-/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
+/// What a `say` sends; with `answer`, as the answer to the question that began the state of that number. With `seq`,
+/// only while the state has that one (the Host component's, for the screen it just read).
 #[derive(Deserialize, Debug)]
 pub(super) struct Text {
     #[serde(default)]
@@ -97,6 +98,8 @@ pub(super) struct Text {
     keys: Vec<String>,
     #[serde(default)]
     answer: Option<u64>,
+    #[serde(default)]
+    seq: Option<u64>,
 }
 
 /// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
@@ -372,7 +375,7 @@ impl Worker {
             let keys: Vec<&String> = std::iter::once(&t.text).chain(&t.keys).collect();
             what = json!({ "text": "", "enter": false, "keys": keys });
         }
-        let seq = t.answer.or(now.map(|s| s.seq));
+        let seq = t.answer.or(t.seq).or(now.map(|s| s.seq));
         what["seq"] = json!(seq);
         let (path, token) = self.reach(st)?;
         if st.new_holder() {
