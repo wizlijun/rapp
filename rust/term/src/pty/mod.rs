@@ -123,7 +123,7 @@ pub struct Shared {
     pub prompted: tokio::sync::Notify,
     /// The line the cursor is in ends as a question for a secret does ([`grid::asks`]). Set whenever `emu` changed, so that
     /// nobody who types has to wait for that.
-    pub asks: AtomicBool,
+    pub secret_asked: AtomicBool,
     /// Where what happens is told for the timeline; empty when this terminal has none.
     #[cfg(unix)]
     pub tap: std::sync::OnceLock<record::Tap>,
@@ -174,9 +174,21 @@ impl Shared {
         if let Some(tap) = self.tap.get() {
             match what {
                 Heard::Text(t) if !t.is_empty() => {
-                    // At its prompt the shell reports the command itself, and what may hold a secret is left out of that.
-                    let at_prompt = line.hooked && line.marked && !line.ran && !line.norun;
-                    if tap.is_on() && !at_prompt && !self.hides_input() {
+                    if !self.may_tell() {
+                        return;
+                    }
+                    let in_front = self.shell_in_front();
+                    // At its prompt the shell reports the command itself, and what may hold a secret is left out of that. What it
+                    // reports is not enough to know: bash leaves runs out, and the text is then for the program.
+                    if line.hooked && line.marked && !line.ran && !line.norun && in_front {
+                        return;
+                    }
+                    // Typed ahead, the next command looks like an answer to the one that runs. So does one at a prompt that the
+                    // hook did not mark as a new line.
+                    let edits = in_front && line.running.is_none();
+                    if (line.hooked || line.hook) && (self.collects_lines() || edits) {
+                        tap.ahead(t);
+                    } else {
                         tap.text(t);
                     }
                 }
@@ -192,6 +204,26 @@ impl Shared {
         let _ = (line, what);
     }
 
+    /// Whether a text that comes now may go into a timeline, and there is one.
+    pub fn may_tell(&self) -> bool {
+        #[cfg(unix)]
+        return self.tap.get().is_some_and(|t| t.is_on()) && !self.hides_input();
+        #[cfg(not(unix))]
+        false
+    }
+
+    /// Whether the process group in front is that of the terminal's own shell, now. Processes are not looked at, unlike for `fg`:
+    /// that is too slow for who types, and too old in between.
+    #[cfg(unix)]
+    fn shell_in_front(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        self.pty.get().is_some_and(|(fd, shell)| {
+            // SAFETY: the descriptor is open as long as `self`.
+            let g = unsafe { libc::tcgetpgrp(fd.as_raw_fd()) };
+            g > 0 && g as u32 == *shell
+        })
+    }
+
     /// Whether what is typed now may be a password: the terminal driver collects a line and does not show it; or it hands on key
     /// by key and shows none, as for every full-screen program and every prompt, and the program asks for something. That is how
     /// a question on the other side of `ssh` looks, and one that shows stars. Also when it cannot be told.
@@ -199,7 +231,7 @@ impl Shared {
         #[cfg(unix)]
         return self.termios().is_none_or(|t| {
             let on = |flag| t.c_lflag & flag != 0;
-            !on(libc::ECHO) && (on(libc::ICANON) || self.asks.load(Ordering::Relaxed))
+            !on(libc::ECHO) && (on(libc::ICANON) || self.secret_asked.load(Ordering::Relaxed))
         });
         #[cfg(not(unix))]
         true

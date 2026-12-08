@@ -9,6 +9,7 @@ use super::ps::Ps;
 use super::resume::{self, Asked};
 use super::{mask, saved, Shared};
 use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -26,6 +27,9 @@ const MAX_WORDS: usize = 80;
 const QUIET: Duration = Duration::from_millis(300);
 /// ... or so long after the program stopped. Between two stops that are written is as much.
 const MAX_WAIT: Duration = Duration::from_secs(1);
+const THREAD: &str = "timeline";
+
+type Shot = fn(Vec<(String, bool)>, usize) -> (String, bool);
 
 /// Something that happened, and the Unix second it did.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,8 +42,10 @@ pub struct Note {
 pub enum What {
     /// A text was sent; none when nothing of it can be kept. `cut`: that is not all of it.
     Text { text: Option<String>, cut: bool },
-    /// The shell runs this line, which may hold a secret.
-    Cmd(String),
+    /// So was this one, which may be a command for the shell, and hold a secret.
+    Ahead(String),
+    /// The shell runs this line, which may hold a secret. `before`: it did so before the status told last.
+    Cmd { line: String, before: bool },
     /// Something was typed.
     Keys,
     /// This program is in front.
@@ -62,20 +68,30 @@ pub struct State {
 /// Where what happens in a terminal is told. Nothing here waits, and all of it does nothing while the timeline is switched off.
 pub struct Tap {
     on: AtomicBool,
+    /// The terminal has ended.
+    closed: AtomicBool,
     notes: mpsc::Sender<Note>,
     /// How many notes there was no place for.
     lost: Arc<AtomicU64>,
     /// Typing was told since the program last stopped.
     keyed: AtomicBool,
     /// Not through the queue, which may be full.
-    end: mpsc::UnboundedSender<(Line, oneshot::Sender<()>)>,
+    end: mpsc::UnboundedSender<End>,
+}
+
+/// The last line, and who waits for it.
+struct End {
+    line: Line,
+    /// Comes, or is dropped, when the disk may be waited for.
+    sync: oneshot::Receiver<()>,
+    done: oneshot::Sender<()>,
 }
 
 /// The thread's side of a [`Tap`].
 struct Inbox {
     notes: mpsc::Receiver<Note>,
     lost: Arc<AtomicU64>,
-    end: mpsc::UnboundedReceiver<(Line, oneshot::Sender<()>)>,
+    end: mpsc::UnboundedReceiver<End>,
 }
 
 impl Tap {
@@ -83,7 +99,7 @@ impl Tap {
         let (notes, notes_rx) = mpsc::channel(QUEUE);
         let (end, end_rx) = mpsc::unbounded_channel();
         let lost = Arc::new(AtomicU64::new(0));
-        let tap = Tap { on: AtomicBool::new(true), notes, lost: lost.clone(), keyed: AtomicBool::new(false), end };
+        let tap = Tap { on: AtomicBool::new(true), closed: AtomicBool::new(false), notes, lost: lost.clone(), keyed: AtomicBool::new(false), end };
         (tap, Inbox { notes: notes_rx, lost, end: end_rx })
     }
 
@@ -92,19 +108,12 @@ impl Tap {
     }
 
     pub fn is_on(&self) -> bool {
-        self.on.load(Ordering::Relaxed)
+        self.on.load(Ordering::Relaxed) && !self.closed.load(Ordering::Acquire)
     }
 
-    /// Whether it was taken.
-    fn put(&self, what: What) -> bool {
-        match self.notes.try_send(Note { at: unix_now(), what }) {
-            Ok(()) => true,
-            Err(e) => {
-                if let mpsc::error::TrySendError::Full(_) = e {
-                    self.lost.fetch_add(1, Ordering::Relaxed);
-                }
-                false
-            }
+    fn put(&self, what: What) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.notes.try_send(Note { at: unix_now(), what }) {
+            self.lost.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -116,11 +125,26 @@ impl Tap {
         }
     }
 
+    /// [`Tap::text`] for what may be the shell's next command: of one that may hold a secret no words are kept.
+    pub fn ahead(&self, t: &str) {
+        if self.is_on() {
+            self.put(What::Ahead(short(t)));
+        }
+    }
+
     /// The shell reports that it runs the line `raw`.
     pub fn cmd(&self, raw: &str) {
+        self.ran(raw, false);
+    }
+
+    /// [`Tap::cmd`] for a run that was reported before the status that [`Tap::state`] told last.
+    pub fn cmd_before(&self, raw: &str) {
+        self.ran(raw, true);
+    }
+
+    fn ran(&self, raw: &str, before: bool) {
         if self.is_on() {
-            // A longer one would not be kept anyway.
-            self.put(What::Cmd(if raw.len() > MAX_TEXT { String::new() } else { raw.into() }));
+            self.put(What::Cmd { line: short(raw), before });
         }
     }
 
@@ -131,8 +155,9 @@ impl Tap {
 
     /// Something is typed. As for [`Tap::text`], not what is not shown.
     pub fn keys(&self) {
-        if self.wants_keys() && self.put(What::Keys) {
-            self.keyed.store(true, Ordering::Relaxed);
+        // Marked before it is put, and also when there is no place: the next key would only be lost as well.
+        if self.is_on() && !self.keyed.swap(true, Ordering::AcqRel) {
+            self.put(What::Keys);
         }
     }
 
@@ -148,9 +173,6 @@ impl Tap {
         if !self.is_on() {
             return;
         }
-        if ps.is_some_and(|p| p.state != "working") {
-            self.keyed.store(false, Ordering::Relaxed);
-        }
         self.put(What::State(ps.map(|p| State {
             state: p.state.clone(),
             kind: p.kind.clone(),
@@ -158,20 +180,33 @@ impl Tap {
             seq: p.seq,
             asked: p.asked.unwrap_or(p.seq),
         })));
+        // Only now: a key told in between would be in the queue before the stop, and the next one not be told.
+        if ps.is_some_and(|p| p.state != "working") {
+            self.keyed.store(false, Ordering::Release);
+        }
     }
 
-    /// The terminal ends: what was told before this call is written, then `end`, and nothing after it. The future is done
-    /// once all that is on the disk, or `wait` after the call.
+    /// The terminal ends: what was told before this call is written, then `end`, and nothing after it. The future has all that
+    /// put on the disk, and waits for it up to `wait`. Not before it is awaited: while the disk is busy with that, others wait who
+    /// only write, as for the snapshot.
     pub fn close(&self, end: Line, wait: Duration) -> impl Future<Output = ()> {
-        let until = Instant::now() + wait;
-        let (done, written) = oneshot::channel();
-        let told = self.is_on() && self.end.send((end, done)).is_ok();
+        let (go, sync) = oneshot::channel();
+        let (done, synced) = oneshot::channel();
+        let on = self.is_on();
+        self.closed.store(true, Ordering::Release);
+        let told = on && self.end.send(End { line: end, sync, done }).is_ok();
         async move {
+            let _ = go.send(());
             if told {
-                let _ = tokio::time::timeout_at(until, written).await;
+                let _ = tokio::time::timeout(wait, synced).await;
             }
         }
     }
+}
+
+/// `line`, or nothing in place of one so long that [`saved::clean_cmd`] would not let it through.
+fn short(line: &str) -> String {
+    if line.len() > MAX_TEXT { String::new() } else { line.into() }
 }
 
 /// What is kept of the text `t`: a longer one up to its last blank in [`MAX_TEXT`], as half a word may be half a secret,
@@ -210,6 +245,8 @@ pub struct Recorder {
     was: Option<State>,
     /// A stop whose screen is still to be taken, and when it was.
     stop: Option<(Line, Duration)>,
+    /// The lines that come behind it, and did not hurry that.
+    behind: Vec<Line>,
     /// The last output.
     output: Duration,
     /// A stop that waits to be written, as there may be a newer one, and the lines around it, in order.
@@ -232,6 +269,7 @@ impl Recorder {
             prog: None,
             was: None,
             stop: None,
+            behind: Vec::new(),
             output: Duration::ZERO,
             held: Vec::new(),
             until: Duration::ZERO,
@@ -257,16 +295,18 @@ impl Recorder {
                 }
                 self.line(Line::In { at, src: Src::Text, text, cut }, now, &mut acts);
             }
-            What::Cmd(raw) => {
-                let cmd = saved::clean_cmd(&raw).0;
-                if let Some(c) = &cmd {
-                    match resume::asked(c) {
-                        Asked::Other => self.first(&mask::mask(c), &mut acts),
-                        Asked::Program(prompt) => self.first(&mask::mask(&prompt.unwrap_or_default()), &mut acts),
-                    }
+            What::Ahead(raw) => {
+                let text = self.command(raw.trim_end(), &mut acts);
+                self.line(Line::In { at, src: Src::Text, text, cut: false }, now, &mut acts);
+            }
+            What::Cmd { line, before } => {
+                let text = self.command(&line, &mut acts);
+                let l = Line::In { at, src: Src::Cmd, text, cut: false };
+                if before {
+                    self.next(l, &mut acts);
+                } else {
+                    self.line(l, now, &mut acts);
                 }
-                let text = cmd.map(|c| mask::mask(&c));
-                self.line(Line::In { at, src: Src::Cmd, text, cut: false }, now, &mut acts);
             }
             What::Keys if self.keyed => {}
             What::Keys => {
@@ -276,7 +316,13 @@ impl Recorder {
             What::Prog(p) if self.prog.as_ref() == Some(&p) => {}
             What::Prog(prog) => {
                 self.prog = Some(prog.clone());
-                self.line(Line::Prog { at, prog }, now, &mut acts);
+                let l = Line::Prog { at, prog };
+                // It says nothing about the screen: the program that stopped may only have been noticed now.
+                if self.stop.is_none() {
+                    self.next(l, &mut acts);
+                } else if self.has_place() {
+                    self.behind.push(l);
+                }
             }
             What::State(s) => self.state(at, s, now, &mut acts),
         }
@@ -317,13 +363,20 @@ impl Recorder {
         acts
     }
 
-    /// The terminal ends: all that waits is written, then `end`.
-    pub fn finish(&mut self, end: Line) -> Vec<Act> {
+    /// Writes all that waits.
+    pub fn flush(&mut self) -> Vec<Act> {
         let mut acts = Vec::new();
         self.shoot(&mut acts);
-        for l in std::mem::take(&mut self.held).into_iter().chain([end]) {
+        for l in std::mem::take(&mut self.held) {
             self.write(l, &mut acts);
         }
+        acts
+    }
+
+    /// The terminal ends: all that waits is written, then `end`.
+    pub fn finish(&mut self, end: Line) -> Vec<Act> {
+        let mut acts = self.flush();
+        self.write(end, &mut acts);
         acts
     }
 
@@ -369,19 +422,40 @@ impl Recorder {
         }
         self.held.retain(|l| !matches!(l, Line::Stop { .. }));
         self.held.push(stop);
+        self.held.append(&mut self.behind);
     }
 
-    /// `l` comes next, behind a stop that waits.
+    /// `l` comes next. What it does to the screen is not to be in that of a stop before it.
     fn line(&mut self, l: Line, now: Duration, acts: &mut Vec<Act>) {
         self.shoot(acts);
         self.write_held(now, acts);
+        self.next(l, acts);
+    }
+
+    /// `l` comes behind the lines that are held, and before a stop that waits for its screen.
+    fn next(&mut self, l: Line, acts: &mut Vec<Act>) {
         if self.held.is_empty() {
             self.write(l, acts);
-        } else if self.held.len() < QUEUE {
+        } else if self.has_place() {
             self.held.push(l);
-        } else {
-            self.lost += 1;
         }
+    }
+
+    /// Whether one more line may wait; if not, it is lost.
+    fn has_place(&mut self) -> bool {
+        let place = self.held.len() + self.behind.len() < QUEUE;
+        self.lost += u64::from(!place);
+        place
+    }
+
+    /// What is kept of the command line `raw`: nothing if it may hold a secret. It may say what the terminal is for.
+    fn command(&mut self, raw: &str, acts: &mut Vec<Act>) -> Option<String> {
+        let cmd = saved::clean_cmd(raw).0?;
+        match resume::asked(&cmd) {
+            Asked::Other => self.first(&mask::mask(&cmd), acts),
+            Asked::Program(prompt) => self.first(&mask::mask(&prompt.unwrap_or_default()), acts),
+        }
+        Some(mask::mask(&cmd))
     }
 
     fn write_held(&mut self, now: Duration, acts: &mut Vec<Act>) {
@@ -419,51 +493,58 @@ pub fn spawn(shared: Arc<Shared>, dir: PathBuf, start: Line) {
     if shared.tap.set(tap).is_err() {
         return;
     }
+    // What a panic says would be shown in the user's window, and may have a piece of the text in it.
+    let others = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        if std::thread::current().name() != Some(THREAD) {
+            others(p);
+        }
+    }));
     // Without the thread nobody takes the notes, and they are dropped.
-    let _ = std::thread::Builder::new().name("timeline".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name(THREAD.into()).spawn(move || {
         if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_time().build() {
-            rt.block_on(keep(&shared, &dir, start, inbox));
+            rt.block_on(keep(&shared, &dir, start, inbox, hist::shot));
         }
     });
 }
 
-async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox) {
+/// `shot` is [`hist::shot`].
+async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: Shot) {
     let mut rec = Recorder::new(shared.first.lock().unwrap_or_else(|e| e.into_inner()).is_none());
-    let mut out = Out { shared, dir, log: None, screen: None, lost: inbox.lost.clone() };
+    let mut out = Out { shared, dir, log: None, screen: None, shot, lost: inbox.lost.clone() };
     let mut rev = shared.rev.subscribe();
     let t0 = Instant::now();
-    out.act(Act::Write(start));
+    out.all(|| vec![Act::Write(start)]);
     loop {
         let due = rec.due();
         rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
-        let acts = tokio::select! {
+        tokio::select! {
             biased;
             end = inbox.end.recv() => {
-                let Some((end, done)) = end else { return };
+                let Some(end) = end else { return };
                 while let Ok(n) = inbox.notes.try_recv() {
-                    rec.on(n, t0.elapsed()).into_iter().for_each(|a| out.act(a));
+                    out.all(|| rec.on(n, t0.elapsed()));
                 }
+                // First, so that what is lost of it can still be told.
+                out.all(|| rec.flush());
                 rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
-                rec.finish(end).into_iter().for_each(|a| out.act(a));
+                out.all(|| rec.finish(end.line));
+                let _ = end.sync.await;
                 out.sync();
-                let _ = done.send(());
+                let _ = end.done.send(());
                 return;
             }
             Some(n) = inbox.notes.recv() => {
                 if !rec.waits() {
                     rev.mark_unchanged();
                 }
-                rec.on(n, t0.elapsed())
+                out.all(|| rec.on(n, t0.elapsed()));
             }
-            _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => rec.tick(t0.elapsed()),
+            _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => out.all(|| rec.tick(t0.elapsed())),
             // Behind the time, which a program that never stops its output must not hold up. And only while a screen is to
             // settle: the output is not to wake this thread for nothing.
-            Ok(()) = rev.changed(), if rec.waits() => {
-                rec.output(t0.elapsed());
-                continue;
-            }
-        };
-        acts.into_iter().for_each(|a| out.act(a));
+            Ok(()) = rev.changed(), if rec.waits() => rec.output(t0.elapsed()),
+        }
     }
 }
 
@@ -475,10 +556,22 @@ struct Out<'a> {
     log: Option<Log>,
     /// The screen taken last, as [`hist::shot`] takes it.
     screen: Option<(Vec<(String, bool)>, usize)>,
+    shot: Shot,
     lost: Arc<AtomicU64>,
 }
 
 impl Out<'_> {
+    /// Does what `acts` gives. Where that panics, on a text nobody thought of, one line is lost, and not the rest of the timeline.
+    fn all(&mut self, acts: impl FnOnce() -> Vec<Act>) {
+        let lost = self.lost.clone();
+        let failed = |_| {
+            lost.fetch_add(1, Ordering::Relaxed);
+        };
+        for a in catch_unwind(AssertUnwindSafe(acts)).map_err(failed).unwrap_or_default() {
+            let _ = catch_unwind(AssertUnwindSafe(|| self.act(a))).map_err(failed);
+        }
+    }
+
     fn act(&mut self, a: Act) {
         match a {
             Act::Shoot => {
@@ -492,7 +585,7 @@ impl Out<'_> {
             }
             Act::Write(mut l) => {
                 if let Line::Stop { text, cut, .. } = &mut l {
-                    (*text, *cut) = self.screen.take().map(|(rows, above)| hist::shot(rows, above)).unwrap_or_default();
+                    (*text, *cut) = self.screen.take().map(|(rows, above)| (self.shot)(rows, above)).unwrap_or_default();
                 }
                 if self.add(&l).is_err() {
                     // A later line tells, if one can be written.
@@ -541,7 +634,11 @@ mod tests {
     }
 
     fn cmd(c: &str) -> Ev {
-        Is(What::Cmd(c.into()))
+        Is(What::Cmd { line: c.into(), before: false })
+    }
+
+    fn prog(p: &str) -> Ev {
+        Is(What::Prog(p.into()))
     }
 
     /// What `rec` does, and at which millisecond, when `events` happen at theirs, and for 5 seconds after that.
@@ -653,10 +750,9 @@ mod tests {
 
     #[test]
     fn a_stop_says_what_stopped() {
-        let prog = || Is(What::Prog("zsh".into()));
         let of = |app: Option<&str>| {
             let s = State { state: "blocked".into(), kind: Some("permission".into()), app: app.map(Into::into), seq: 2, asked: 2 };
-            played([(0, prog()), (1500, Is(What::State(Some(s))))]).pop().unwrap().1
+            played([(0, prog("zsh")), (1500, Is(What::State(Some(s))))]).pop().unwrap().1
         };
         let want = |prog: &str| {
             let (state, kind, prog) = ("blocked".into(), Some("permission".into()), Some(prog.into()));
@@ -697,6 +793,38 @@ mod tests {
     }
 
     #[test]
+    fn another_program_in_front_leaves_the_screen_its_time() {
+        let done = played([(0, state("blocked", 1)), (50, prog("sh")), (100, Output), (200, prog("claude"))]);
+        assert_eq!(shots(&done), [400]);
+        assert_eq!(lines(&done), [(400, "blocked 1".into()), (400, "prog sh".into()), (400, "prog claude".into())]);
+        // Input still takes it at once, and all are in order.
+        let done = played([(0, state("blocked", 1)), (50, prog("sh")), (100, text("yes"))]);
+        assert_eq!((shots(&done), said(&done)), (vec![100], vec!["blocked 1".to_string(), "prog sh".into(), "Text yes".into()]));
+        // With one that is held already.
+        let done = played([(0, state("blocked", 1)), (100, state("working", 2)), (150, prog("a")), (200, state("done", 3)), (250, prog("b"))]);
+        assert_eq!(said(&done), ["prog a", "done 3", "prog b"]);
+        let mut rec = Recorder::new(false);
+        let Is(blocked) = state("blocked", 1) else { unreachable!() };
+        rec.on(Note { at: 1, what: blocked }, ms(0));
+        rec.on(Note { at: 1, what: What::Prog("sh".into()) }, ms(1));
+        let acts: Vec<(u64, Act)> = rec.finish(Line::Full { at: 2 }).into_iter().map(|a| (0, a)).collect();
+        assert_eq!(said(&acts)[..2], ["blocked 1", "prog sh"]);
+    }
+
+    #[test]
+    fn a_run_from_before_the_status_comes_before_the_stop() {
+        let before = |c: &str| Is(What::Cmd { line: c.into(), before: true });
+        let done = played([(0, state("done", 1)), (0, before("a")), (100, Output)]);
+        assert_eq!((shots(&done), lines(&done)), (vec![400], vec![(0, "Cmd a".into()), (400, "done 1".into())]));
+        // Behind a stop from before that.
+        let done = played([(0, state("blocked", 1)), (2000, state("blocked", 2)), (2100, state("done", 3)), (2100, before("a"))]);
+        assert_eq!(said(&done), ["blocked 1", "Cmd a", "done 3"]);
+        // A run that comes later clears the screen.
+        let done = played([(0, state("done", 1)), (100, cmd("clear"))]);
+        assert_eq!((shots(&done), said(&done)), (vec![100], vec!["done 1".to_string(), "Cmd clear".into()]));
+    }
+
+    #[test]
     fn lines_that_wait_are_not_without_number() {
         let many = (0..400).map(|i| (101, text(&i.to_string())));
         let done = said(&played([(0, state("blocked", 1))].into_iter().chain(many).chain([(3000, text("z"))])));
@@ -716,7 +844,6 @@ mod tests {
 
     #[test]
     fn a_program_is_told_once() {
-        let prog = |p: &str| Is(What::Prog(p.into()));
         assert_eq!(said(&played([(0, prog("zsh")), (1, prog("zsh")), (2, prog("vim"))])), ["prog zsh", "prog vim"]);
     }
 
@@ -731,6 +858,18 @@ mod tests {
             (4, cmd("")),
         ]));
         assert_eq!(done, ["Text use ‹密钥› now", "Cmd cargo test", "Cmd cargo test", "Cmd -", "Cmd -"]);
+    }
+
+    #[test]
+    fn what_may_be_the_next_command_is_looked_at_like_one() {
+        let ahead = |t: &str| Is(What::Ahead(t.into()));
+        let of = |t: &str| said(&played([(0, ahead(t))])).remove(0);
+        assert_eq!(of("yes\n"), "Text yes");
+        assert_eq!(of("K=hunter2 cargo test"), "Text cargo test");
+        for t in ["mysql -phunter2", "mysql -phunter2\n", "ls\nmysql -phunter2", "K=hunter2", ""] {
+            assert_eq!(of(t), "Text -", "{t}");
+        }
+        assert_eq!(firsts([ahead("mysql -phunter2"), ahead("claude"), ahead("修崩溃")]), [Some("修崩溃".to_string())]);
     }
 
     #[test]
@@ -811,11 +950,13 @@ mod tests {
     fn a_full_queue_drops_and_counts() {
         let (tap, mut inbox) = Tap::new();
         (0..QUEUE + 7).for_each(|_| tap.text("x"));
-        assert_eq!((got(&mut inbox).len(), inbox.lost.load(Ordering::Relaxed)), (QUEUE, 7));
+        // Of typing only the first that finds no place counts: no more are told.
+        (0..5).for_each(|_| tap.keys());
+        assert_eq!((got(&mut inbox).len(), inbox.lost.load(Ordering::Relaxed)), (QUEUE, 8));
         // Nobody reads any more.
         drop(inbox);
         tap.text("x");
-        assert_eq!(tap.lost.load(Ordering::Relaxed), 7);
+        assert_eq!(tap.lost.load(Ordering::Relaxed), 8);
     }
 
     #[test]
@@ -838,30 +979,95 @@ mod tests {
         let (tap, mut inbox) = Tap::new();
         tap.switch(false);
         tap.text("x");
+        tap.ahead("x");
         tap.cmd("x");
+        tap.cmd_before("x");
         tap.keys();
         tap.prog(Some("x"));
         tap.state(None);
-        let t = std::time::Instant::now();
-        tap.close(Line::Full { at: 1 }, Duration::from_secs(5)).await;
-        assert!(t.elapsed() < Duration::from_secs(1));
-        assert_eq!((got(&mut inbox), inbox.end.try_recv().is_err(), tap.wants_keys()), (vec![], true, false));
+        assert_eq!((got(&mut inbox), tap.wants_keys()), (vec![], false));
         tap.switch(true);
         tap.keys();
         assert_eq!(got(&mut inbox), [What::Keys]);
+        tap.switch(false);
+        let t = std::time::Instant::now();
+        tap.close(Line::Full { at: 1 }, Duration::from_secs(5)).await;
+        assert!(t.elapsed() < Duration::from_secs(1) && inbox.end.try_recv().is_err());
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_end_goes_past_a_full_queue_and_is_not_waited_for_long() {
         let (tap, mut inbox) = Tap::new();
         (0..QUEUE + 1).for_each(|_| tap.text("x"));
-        let t = Instant::now();
         let closing = tap.close(Line::Full { at: 1 }, ms(500));
-        // Told with the call, and the time runs from there. It is never answered.
-        let (line, _unanswered) = inbox.end.try_recv().unwrap();
-        assert_eq!(line, Line::Full { at: 1 });
+        // Told with the call; the disk is for later. It is never answered.
+        let mut end = inbox.end.try_recv().unwrap_or_else(|_| panic!("not told"));
+        assert_eq!(end.line, Line::Full { at: 1 });
         tokio::time::sleep(ms(200)).await;
+        assert_eq!(end.sync.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        let t = Instant::now();
         closing.await;
+        assert_eq!(end.sync.try_recv(), Ok(()));
         assert!((ms(500)..=ms(502)).contains(&t.elapsed()), "{:?}", t.elapsed());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_told_after_the_end() {
+        let (tap, mut inbox) = Tap::new();
+        tap.text("before");
+        let _closing = tap.close(Line::Full { at: 1 }, ms(0));
+        // Also when it is switched on again, as who looks at the settings may do.
+        tap.switch(true);
+        tap.text("after");
+        tap.keys();
+        tap.state(None);
+        assert_eq!(got(&mut inbox), [What::Text { text: Some("before".into()), cut: false }]);
+        let _again = tap.close(Line::Full { at: 2 }, ms(0));
+        assert!(inbox.end.try_recv().is_ok() && inbox.end.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_screen_that_nobody_thought_of_costs_one_line() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.meta.key = "0123456789abcdef".into();
+        let (tap, inbox) = Tap::new();
+        let ps = serde_json::from_value::<Ps>(serde_json::json!({ "state": "done", "seq": 1 })).unwrap();
+        tap.state(Some(&ps));
+        tap.text("x");
+        let closing = tap.close(Line::End { at: 1, how: "exited".into(), by: None }, Duration::from_secs(5));
+        let shot: Shot = |_, _| panic!("a test");
+        tokio::join!(keep(&sh, d.path(), Line::Open { at: 1, by: None }, inbox, shot), closing);
+        let lines = hist::page(d.path(), &sh.meta.key, 0).unwrap().0;
+        assert_eq!(lines.iter().map(|l| l["t"].as_str().unwrap()).collect::<Vec<_>>(), ["open", "in", "lost", "end"]);
+    }
+
+    /// The output pump tells the status of a chunk first, wherever in it that was reported.
+    #[test]
+    fn a_run_and_a_status_in_one_read_keep_their_order() {
+        const RUN: &str = "\x1b]7502;run;bHM=\x07";
+        const DONE: &str = "\x1b]7501;state=done\x07";
+        let told = |read: String| {
+            let (sh, _rx) = crate::pty::reply::tests::shared();
+            let (tap, mut inbox) = Tap::new();
+            assert!(sh.tap.set(tap).is_ok());
+            let (drained, _d) = oneshot::channel();
+            let window = std::sync::Mutex::new(crate::pty::fit::Window::new(Vec::new()));
+            // How many were told when the emulator got the chunk.
+            let first = std::cell::Cell::new(0);
+            let feed = |_: &mut crate::pty::grid::Emu, _: &[u8]| first.set(QUEUE - sh.tap.get().unwrap().notes.capacity());
+            let tracker = Some(crate::pty::ps::Tracker::default());
+            crate::pty::holder::pump_output(read.as_bytes(), &window, &sh, drained, feed, tracker, |_: &Shared| {});
+            let word = |w| match w {
+                What::State(s) => s.unwrap().state,
+                What::Cmd { line, before } => format!("{line} {before}"),
+                w => panic!("{w:?}"),
+            };
+            (first.get(), got(&mut inbox).into_iter().map(word).collect::<Vec<_>>())
+        };
+        assert_eq!(told(format!("{RUN}{DONE}")), (1, vec!["done".to_string(), "ls true".into()]));
+        assert_eq!(told(format!("{DONE}{RUN}")), (1, vec!["done".to_string(), "ls false".into()]));
+        // With no status it is told before its output is on the screen.
+        assert_eq!(told(RUN.into()), (1, vec!["ls false".to_string()]));
     }
 }

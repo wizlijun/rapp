@@ -358,7 +358,7 @@ pub(super) mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
-            asks: AtomicBool::new(false),
+            secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
         };

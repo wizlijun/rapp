@@ -392,3 +392,18 @@ pub fn wait_dir(term: &Path) {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// A term dir and a home whose `.bash_profile` is `profile`; none when /bin/bash is not here.
+pub fn bash_window(profile: &str) -> Option<(tempfile::TempDir, PathBuf, tempfile::TempDir, Window)> {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return None;
+    }
+    let d = short_dir();
+    let term = d.path().join("t");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".bash_profile"), profile).unwrap();
+    let env = [("HOME", home.path().display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into())];
+    let w = Window::start_env(&term, &["--name", "t", "--", "/bin/bash", "-l"], &env, &SEALED);
+    Some((d, term, home, w))
+}

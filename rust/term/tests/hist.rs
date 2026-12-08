@@ -4,7 +4,7 @@
 #[path = "common/pty.rs"]
 mod pty;
 
-use pty::{key_of, short_dir, socket_of, wait_dir, zsh_setup, zsh_window, Viewer, Window, WAIT};
+use pty::{bash_window, key_of, short_dir, socket_of, wait_dir, wait_status, zsh_setup, zsh_window, Viewer, Window, WAIT};
 use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
 use rapp_term::pty::{hist, local};
@@ -209,6 +209,91 @@ async fn a_shell_at_its_prompt_says_the_command_itself() {
     assert_eq!(saved::read(&term, &key).unwrap().first.as_deref(), Some("echo hi"));
 }
 
+/// Waits until the shell is at an empty prompt.
+async fn at_prompt(dir: &Path) {
+    let end = Instant::now() + WAIT;
+    while wait_status(dir, "t").await.prompt() != Some(true) {
+        assert!(Instant::now() < end, "never at a prompt");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// With `ignoreboth` bash's hook reports neither the same command again nor one behind a blank.
+#[tokio::test]
+async fn what_is_said_to_a_program_is_kept_though_its_run_was_not_reported() {
+    let Some((_d, term, home, _w)) = bash_window("PS1='$ '\nHISTCONTROL=ignoreboth\n") else { return };
+    let talk = home.path().join("talk");
+    std::fs::write(&talk, "stty -echo -icanon min 1; printf 'box> '; head -c 6 >/dev/null; stty sane; echo over\n").unwrap();
+    let key = key_of(&term, "t").await;
+    let mut v = Viewer::connect(&term, "t").await;
+    v.open().await;
+    for (i, before) in ["", "", " "].iter().enumerate() {
+        at_prompt(&term).await;
+        say(&mut v, &format!("{before}sh {}", talk.display()), true).await;
+        v.wait_text("box>", i + 1).await;
+        say(&mut v, &format!("hello{i}"), false).await;
+        v.wait_text("over", i + 1).await;
+    }
+    let lines = wait_timeline(&term, &key, |l| l.len() > 4).await;
+    assert_eq!(short(&lines), ["open".into(), format!("cmd sh {}", talk.display()), "text hello0".into(), "text hello1".into(), "text hello2".into()]);
+}
+
+/// The next command, sent while one runs.
+#[tokio::test]
+async fn a_password_in_a_command_typed_ahead_is_nowhere() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    // The first one is sent before there is any prompt.
+    std::fs::write(home.path().join(".zshrc"), "printf starting; sleep 1\nPS1='%# '\n").unwrap();
+    let w = zsh_window(&term, home.path(), &["--name", "t"]);
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "starting").await;
+    say(&mut v, "mysql -phunter2", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 2).await;
+    assert_eq!(short(&lines), ["open", "text -", "cmd -"]);
+    at_prompt(&term).await;
+    say(&mut v, "sleep 1", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 3).await;
+    say(&mut v, "mysql -phunter3", true).await;
+    say(&mut v, "K=hunter4 echo hi", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 7).await;
+    assert_eq!(short(&lines)[3..], ["cmd sleep 1", "text -", "text echo hi", "cmd -", "cmd echo hi"]);
+    drop(w);
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+    assert_eq!(saved::read(&term, &key).unwrap().first.as_deref(), Some("sleep 1"));
+}
+
+/// The hook does not mark a line that zsh filled itself as a new one, so the last run seems to go on.
+#[tokio::test]
+async fn nor_is_one_at_a_prompt_that_was_not_empty() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    std::fs::write(home.path().join(".zshrc"), "PS1='%# '\nprecmd() { print -z 'true; ' }\n").unwrap();
+    let w = zsh_window(&term, home.path(), &["--name", "t"]);
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "true;").await;
+    for n in 1..3 {
+        v.wait_text("true;", n).await;
+        // The line is edited: the driver hands on key by key.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        say(&mut v, "mysql -phunter2", true).await;
+        let lines = wait_timeline(&term, &key, |l| l.len() > 2 * n).await;
+        assert_eq!(short(&lines)[2 * n - 1..], ["text -", "cmd -"]);
+    }
+    drop(w);
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+}
+
+/// A title has the program in front looked up: another one than before.
+#[tokio::test]
+async fn another_program_in_front_does_not_hurry_the_screen() {
+    let d = short_dir();
+    let _w = sh(d.path(), "sleep 0.3; is blocked; exec /bin/bash -c 'printf \"\\033]0;title\\007\"; sleep 0.1; echo the question; sleep 60'");
+    let key = key_of(d.path(), "t").await;
+    let lines = wait_timeline(d.path(), &key, |l| l.len() > 1).await;
+    assert_eq!((short(&lines), &lines[1]["text"]), (vec!["open".to_string(), "blocked".into()], &json!("the question")));
+    let all = hist::page(d.path(), &key, 0).unwrap().0;
+    assert_eq!(all.iter().rev().take(2).map(|l| l["t"].as_str().unwrap()).collect::<Vec<_>>(), ["prog", "stop"]);
+}
+
 #[tokio::test]
 async fn replies_are_texts_or_keys() {
     let d = short_dir();
@@ -242,6 +327,7 @@ async fn typing_in_the_window_is_told_after_each_stop() {
     // What the window says by itself is no typing.
     w.type_in(b"\x1b[I");
     w.wait_output("^[[I");
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(short(&timeline(d.path(), &key)), ["open"]);
     w.type_in(b"a");
     w.type_in(b"b\r");
@@ -319,9 +405,20 @@ async fn a_terminal_that_is_ended_has_the_screen_from_before() {
 /// The files it may write are limited to a few KB: the timeline fails once it is as long, the snapshot is shorter.
 #[tokio::test]
 async fn a_timeline_that_cannot_be_written_any_more_holds_up_nothing() {
+    let mut took = [Duration::MAX; 2];
+    // The shortest of three: other work on the machine only makes it longer.
+    for i in 0..6 {
+        let t = full_disk(i % 2 == 1).await;
+        took[i % 2] = took[i % 2].min(t);
+    }
+    assert!(took[1] < took[0] + Duration::from_millis(500), "{took:?}");
+}
+
+/// How long a terminal takes to end, whose timeline could not be written any more if `limited`.
+async fn full_disk(limited: bool) -> Duration {
     let d = short_dir();
-    let limited = ["/bin/sh", "-c", "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\""];
-    let mut w = Window::start_through(&limited, d.path(), &["--name", "t", "--", "/bin/cat"], &[], &[]);
+    let through = ["/bin/sh", "-c", if limited { "trap '' XFSZ; ulimit -f 8; exec \"$0\" \"$@\"" } else { "exec \"$0\" \"$@\"" }];
+    let mut w = Window::start_through(&through, d.path(), &["--name", "t", "--", "/bin/cat"], &[], &[]);
     let key = key_of(d.path(), "t").await;
     let mut v = Viewer::connect(d.path(), "t").await;
     v.open().await;
@@ -330,17 +427,16 @@ async fn a_timeline_that_cannot_be_written_any_more_holds_up_nothing() {
         // Once as it is typed, once from cat.
         w.wait_output(&format!("n{i}\r\n"));
     }
-    let size = || std::fs::metadata(hist::path(d.path(), &key)).unwrap().len();
-    let full = size();
-    assert!((1000..=8192).contains(&full), "{full}");
     w.type_in(b"still here\r");
     w.wait_output("still here\r\nstill here");
     let t = Instant::now();
     w.type_in(b"\x04");
     assert_eq!(w.wait_exit(), 0);
-    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
-    assert!(size() <= 8192);
+    let took = t.elapsed();
+    let size = std::fs::metadata(hist::path(d.path(), &key)).unwrap().len();
+    assert!(if limited { (1000..=8192).contains(&size) } else { size > 16_000 }, "{size}");
     assert_eq!(saved::read(d.path(), &key).unwrap().end.unwrap().how, "exited");
+    took
 }
 
 /// No key could be claimed, so there is no timeline that is this terminal's.

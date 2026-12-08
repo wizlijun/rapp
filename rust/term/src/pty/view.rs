@@ -129,7 +129,7 @@ struct Viewer<'a, W> {
     viewing: bool,
     sender: Sender,
     pastes: PasteBuf,
-    /// The program hid its input when some chunk of the paste still coming came.
+    /// Some chunk of the paste still coming came while the program hid its input, or nothing was to be told.
     hidden: bool,
 }
 
@@ -243,7 +243,7 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
                 return Ok(false);
             }
             // The last chunk is looked at when it is sent.
-            self.hidden |= more && self.shared.hides_input();
+            self.hidden |= more && !self.shared.may_tell();
             let hidden = if more { false } else { std::mem::take(&mut self.hidden) };
             if let Some(why) = self.pastes.failure(&pane) {
                 self.paste_failed(&pane, more, why).await?;
@@ -391,7 +391,7 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
-            asks: std::sync::atomic::AtomicBool::new(false),
+            secret_asked: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
         };

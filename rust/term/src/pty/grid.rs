@@ -15,6 +15,9 @@ const HISTORY: usize = 10_000;
 /// The rows of scrollback that [`Emu::plain`] has before the screen: enough for a token of 4 KB in 80 columns.
 const ABOVE: usize = 50;
 
+/// How many rows above the cursor's [`Emu::asks`] looks at, when its line wrapped.
+const ASKED_ABOVE: usize = 3;
+
 /// What the program asked of the keyboard.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Modes {
@@ -294,7 +297,8 @@ impl Emu {
         let cells = |r: i32, end: usize| (0..end).rev().map(move |i| &g[Line(r)][Column(i)]);
         // The rows its line began in, when it wrapped: all that is in this one may be the colon, or stars.
         let goes_on = |r: &i32| g[Line(*r)][Column(cols - 1)].flags.contains(Flags::WRAPLINE);
-        let above = (0..at.line.0).rev().take_while(goes_on).flat_map(|r| cells(r, cols));
+        // Not many: a screen of blanks that wrapped would be read on each piece of output.
+        let above = (0..at.line.0).rev().take(ASKED_ABOVE).take_while(goes_on).flat_map(|r| cells(r, cols));
         // The cursor is on the last cell, not behind it, when the row is full.
         let row = cells(at.line.0, at.column.0 + usize::from(g.cursor.input_needs_wrap));
         let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
@@ -982,7 +986,7 @@ mod tests {
     #[test]
     fn only_what_is_before_the_cursor_asks() {
         let asks = |cols: u16, text: &str| {
-            let mut e = Emu::new(cols, 4);
+            let mut e = Emu::new(cols, 6);
             e.feed(text.as_bytes());
             e.asks()
         };
@@ -995,6 +999,9 @@ mod tests {
         }
         assert!(asks(80, "Password: \x1b[2mhidden\x1b[22m\x1b[11G"));
         assert!(!asks(80, "Password: \r"));
+        // Only so far back.
+        assert!(asks(10, &format!("Password:{}", "*".repeat(30))));
+        assert!(!asks(10, &format!("Password:{}", "*".repeat(32))));
         // Another line, which the one before did not go on to.
         assert!(!asks(80, "Password:\r\n"));
         assert!(!asks(80, "Password:\r\n***"));

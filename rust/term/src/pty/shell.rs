@@ -211,6 +211,8 @@ pub const CTRL_O: u8 = 0x0f;
 /// What the holder knows about the shell it runs.
 #[derive(Default, Clone, PartialEq, Debug)]
 pub struct ShellState {
+    /// The shell was started through the hook, which may not have reported yet.
+    pub hook: bool,
     /// True after the first 7502 report: the hook is in place.
     pub hooked: bool,
     pub cwd: Option<String>,

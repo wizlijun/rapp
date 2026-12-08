@@ -290,7 +290,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         end: tokio::sync::Notify::new(),
         end_by: Default::default(),
         prompted: tokio::sync::Notify::new(),
-        asks: AtomicBool::new(false),
+        secret_asked: AtomicBool::new(false),
         #[cfg(unix)]
         tap: std::sync::OnceLock::new(),
     });
@@ -302,6 +302,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
 
     let restore = restoring.as_ref().map(|r| super::shell::Restore { venv: r.venv.clone(), conda: r.conda.clone() });
     let hook = if opts.shell_hook { hook_launch(&opts, restore.as_ref()) } else { None };
+    shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hook = hook.is_some();
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
     // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
     let fill = restoring.as_ref().and_then(|r| {
@@ -964,7 +965,7 @@ async fn on_disk(f: impl FnOnce() + Send + 'static) {
     let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
 }
 
-/// Ends the timeline. It is told with the call; the future waits until it is written, up to `DISK_WAIT` from now.
+/// Ends the timeline. It is told with the call; the future waits for the disk, up to `DISK_WAIT`, and is for when the endpoint is gone.
 #[cfg(unix)]
 fn close_timeline(shared: &Shared, end: &End, by: &Option<By>) -> impl std::future::Future<Output = ()> {
     let (how, by) = end.told(by.clone());
@@ -1207,6 +1208,8 @@ pub(super) fn pump_output<W: Write>(
         let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
         let on = tracker.is_some();
         let at = now();
+        #[cfg(unix)]
+        let seq = ps.as_ref().map(|p| p.seq);
         let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
         match (&fed, tracker.as_ref()) {
             (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
@@ -1229,6 +1232,10 @@ pub(super) fn pump_output<W: Write>(
                 Err(_) => titles = None,
             }
         }
+        // The timeline has the new status already. The runs in this chunk are told once the emulator has it as well: the screen of
+        // the status would be taken without it. Each with whether the program reported after it.
+        #[cfg(unix)]
+        let (turned, mut runs) = (ps.as_ref().map(|p| p.seq) != seq, Vec::new());
         // 7502 reports and prompts keep the shell state. The bytes still go to the window below. A panic there only
         // ends the shell state.
         if let Some(sc) = shell_scan.as_mut() {
@@ -1242,7 +1249,11 @@ pub(super) fn pump_output<W: Write>(
                         };
                         #[cfg(unix)]
                         if let (Some(tap), super::shell::Report::Run(c)) = (shared.tap.get(), &r) {
-                            tap.cmd(c);
+                            if turned {
+                                runs.push((c.clone(), false));
+                            } else {
+                                tap.cmd(c);
+                            }
                         }
                         shared.shell.lock().unwrap_or_else(|e| e.into_inner()).apply(r);
                         #[cfg(windows)]
@@ -1257,6 +1268,8 @@ pub(super) fn pump_output<W: Write>(
                         }
                         shared.touch();
                     }
+                    #[cfg(unix)]
+                    super::ps::Event::Report(_) => runs.iter_mut().for_each(|(_, before)| *before = true),
                     #[cfg(windows)]
                     super::ps::Event::Cwd(d) if !d.is_empty() => {
                         let hooked = shared.shell.lock().unwrap_or_else(|e| e.into_inner()).hooked;
@@ -1311,6 +1324,10 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
+        #[cfg(unix)]
+        if let Some(tap) = shared.tap.get() {
+            runs.iter().for_each(|(c, before)| if *before { tap.cmd_before(c) } else { tap.cmd(c) });
+        }
         let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
         if reads {
             // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
@@ -1364,7 +1381,7 @@ fn guarded<T>(shared: &Shared, fresh: Option<(u16, u16)>, f: impl FnOnce(&mut Em
     let (cols, rows) = fresh.unwrap_or_else(|| emu.size());
     match std::panic::catch_unwind(AssertUnwindSafe(|| (f(&mut emu), emu.asks()))) {
         Ok((v, asks)) => {
-            shared.asks.store(asks, Ordering::Relaxed);
+            shared.secret_asked.store(asks, Ordering::Relaxed);
             Some(v)
         }
         Err(_) => {
@@ -1923,7 +1940,7 @@ mod tests {
             end: tokio::sync::Notify::new(),
             end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
-            asks: AtomicBool::new(false),
+            secret_asked: AtomicBool::new(false),
             #[cfg(unix)]
             tap: std::sync::OnceLock::new(),
         };
