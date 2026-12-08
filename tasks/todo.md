@@ -3372,6 +3372,21 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 留给以后（5 MB 的设置、「在远端打开」、Markdown 查看页和配图，feat/res-view 做了）：只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
 - [ ] 请 Windows 的集成会话留意：点后台窗口时按下和得到焦点的先后没有在 Windows 上看过；能运行的文件名字里带逗号、空格时，资源管理器选中的是不是它，也没有看过
 
+## 会话资源第 4 段：卡片和大纲（feat/res-cards，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §7、§17；计划 `docs/superpowers/plans/2026-12-09-rapp-res-cards.md`
+
+- [x] `rapp res card`、`rapp res toc` 把卡片和大纲写进数据目录并交出去；手机和平板的查看页有「卡片」「大纲」，没有卡片时是「生成卡片」；可选的 skill 在 `integrations/claude-code/rapp-files/`
+- 实机检查（A 是文件所在的 Mac，B 是手机；两边都装同一个新版本）：
+  - [ ] 1 A 的终端：`printf '结论在这里\n· 一条要点\n' | rapp res card docs/a.md`，打印一个地址；`~/rapp/files/cards/` 下面有它，项目目录里没有多出文件
+  - [ ] 2 手机上点 `docs/a.md`：有「卡片」，点开是两行。改一下 `a.md` 再点开：卡片上写「文档后来改过」
+  - [ ] 3 A 上开 Claude Code，让它写一份没有卡片的文档。手机点开，点「生成卡片」：那个会话收到一句话，它运行 `rapp res card`，几分钟内「卡片」自己出现。Codex、OpenCode 各试一次，记下它们问不问权限
+  - [ ] 4 Claude Code 正在问「允许吗」时点「生成卡片」：不送，写「它在等你回答，先去回答」。前台是命令行时也不送
+  - [ ] 5 装上 skill，让 Claude Code 写一篇长文档，不提卡片：它自己交出文档和卡片
+  - [ ] 6 没装 skill 时，前 3 段的功能照常
+- 已知的限制：0.15.147 到这一版之前的设备也会出「生成卡片」，那边没有这条命令；等了 3 分钟才写好的卡片，要重新打开文档才看得到；从「资源」里打开的旧文件没有卡片按钮；HTML 和系统预览里没有卡片
+- 汇报卡片规格里的 skill 还没有做，做的时候和 `rapp-files` 合并
+
 ## 会话资源第 3 段：查看页、在远端打开、资源页（feat/res-view，2026-12-09）
 
 规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §6、§16；计划 `docs/superpowers/plans/2026-12-09-rapp-res-view.md`
