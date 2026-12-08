@@ -121,6 +121,9 @@ pub struct RunOpts {
     pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
+    /// Whether the timeline is switched on at the start (`history` in term.json).
+    #[cfg(unix)]
+    pub history: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
     /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
@@ -436,7 +439,7 @@ async fn run_unix(
     }
     // Only now that the program runs: what cannot be started leaves an empty timeline, which is cleaned up.
     if shared.meta.timeline {
-        record::spawn(shared.clone(), opts.dir.clone(), start);
+        record::spawn(shared.clone(), opts.dir.clone(), start, opts.history);
     }
     std::thread::spawn(move || pump_output(from_pty, &win, &sh, drained_tx, Emu::feed, tracker, fresh_fg));
     let to_window = shared.input.clone();

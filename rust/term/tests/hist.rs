@@ -9,7 +9,7 @@ use rapp_term::by::By;
 use rapp_term::pty::saved::{self, Snapshot};
 use rapp_term::pty::{hist, local};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Shell functions: `is <state>` reports it, and `take <bytes>` reads so many.
@@ -477,6 +477,80 @@ async fn full_disk(limited: bool) -> Duration {
     assert!(if limited { (1000..=8192).contains(&size) } else { size > 16_000 }, "{size}");
     assert_eq!(saved::read(d.path(), &key).unwrap().end.unwrap().how, "exited");
     took
+}
+
+/// A term dir whose `term.json` is the test's own.
+fn own_config() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let d = short_dir();
+    let (term, config) = (d.path().join("t"), d.path().join("term.json"));
+    (d, term, config)
+}
+
+/// What one terminal, the same each time but for the switch, sends to its window and gets from all who type.
+async fn bytes_of(history: bool) -> (String, String) {
+    let (d, term, config) = own_config();
+    std::fs::write(config, json!({ "history": history }).to_string()).unwrap();
+    let (go, got) = (d.path().join("go"), d.path().join("got"));
+    // Nothing before the window has its title, which comes when the program in front was looked up.
+    let script = format!(
+        "{FNS}got={}; while [ ! -e {} ]; do sleep 0.05; done; \
+         stty raw -echo; printf one; head -c 6 >$got; is working; echo rows; is blocked; printf two; head -c 1 >>$got; \
+         is working; stty sane -echo; printf 'Password: '; read x; printf %s \"$x\" >>$got; is done; stty raw -echo; printf three; head -c 3 >>$got; \
+         is idle; printf four; head -c 5 >>$got; exit 0",
+        got.display(),
+        go.display()
+    );
+    let mut w = Window::start(&term, &["--name", "t", "--", "/bin/sh", "-c", &script]);
+    let key = key_of(&term, "t").await;
+    let mut v = Viewer::connect(&term, "t").await;
+    v.open().await;
+    let (sock, token) = (socket_of(&term, w.pid()), local::token(&term).unwrap());
+    w.wait_output("\x1b]0;");
+    std::fs::write(go, "").unwrap();
+    // In the first second, when nobody has looked at the file again.
+    v.wait_text("one", 1).await;
+    say(&mut v, "hello", true).await;
+    v.wait_text("two", 1).await;
+    w.type_in(b"y");
+    v.wait_text("Password:", 1).await;
+    local::reply(&sock, &token, &json!({"text":"hunter2","enter":true})).await.unwrap();
+    v.wait_text("three", 1).await;
+    v.send(json!({"t":"keys","pane":"%0","keys":["Up"]})).await;
+    v.wait_text("four", 1).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    local::say(&sock, &token, &json!({"seq":wait_status(&term, "t").await.st.map(|s| s.seq),"text":"last","enter":true})).await.unwrap();
+    assert_eq!(w.wait_exit(), 0);
+    let (lines, snap) = (std::fs::read_to_string(hist::path(&term, &key)).unwrap(), saved::read(&term, &key).unwrap());
+    assert_eq!((snap.end.unwrap().how.as_str(), snap.first.as_deref()), ("exited", history.then_some("hello")));
+    assert_eq!(lines.is_empty(), !history, "{lines}");
+    (w.output(), std::fs::read_to_string(got).unwrap())
+}
+
+#[tokio::test]
+async fn off_changes_no_byte() {
+    let (on, off) = (bytes_of(true).await, bytes_of(false).await);
+    assert_eq!(on, off);
+    assert_eq!(off.1, "hello\ryhunter2\x1b[Alast\r");
+}
+
+#[tokio::test]
+async fn the_switch_is_for_open_terminals_too() {
+    let (_d, term, config) = own_config();
+    let _w = sh(&term, "printf ready; exec cat");
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "ready").await;
+    say(&mut v, "one", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 1).await;
+    // A file that cannot be read leaves it as it was.
+    for (text, said) in [(r#"{"history":false}"#, "two"), ("{not json", "three"), (r#"{"history":true}"#, "four"), ("{not json", "five")] {
+        std::fs::write(&config, text).unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        say(&mut v, said, true).await;
+        v.wait_text(said, 2).await;
+    }
+    let lines = wait_timeline(&term, &key, |l| l.len() > 3).await;
+    assert_eq!(short(&lines), ["open", "text one", "text four", "text five"]);
+    assert_eq!(saved::read(&term, &key).unwrap().first.as_deref(), Some("one"));
 }
 
 /// No key could be claimed, so there is no timeline that is this terminal's.

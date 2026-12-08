@@ -525,32 +525,39 @@ pub fn ended(state: &State, v: &Value) {
     state.log.event(Lvl::Info, "term_inputs", fields);
 }
 
-/// IPC `term`: `{"ok":true,"allow"}`.
+/// IPC `term`: `{"ok":true,"allow","history"}`.
 pub fn settings(state: &State) -> Value {
-    match config(state) {
-        Ok(c) => ok(json!({"allow": c.allow})),
-        Err(e) => err(&e),
+    // The app asks at every change: that the file is broken is logged by the terminal requests themselves.
+    match rapp_term::config::load(&path(state)) {
+        Ok(c) => ok(json!({"allow": c.allow, "history": c.history})),
+        Err(_) => err(INVALID),
     }
 }
 
-/// IPC `set_term {"allow"?}`. Turned off, the worker is stopped,
-/// which ends every terminal session and watch on it (app sessions are another worker's).
+/// IPC `set_term {"allow"?, "history"?}`: what is given is written, and nothing if one of them is wrong. With `allow` turned off the
+/// worker is stopped, which ends every terminal session and watch on it (app sessions are another worker's). `history` is for
+/// the terminals themselves, which look at the file.
 pub fn set(state: &State, cmd: &Value) -> Value {
+    let given = |key: &str| match cmd.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(on)) => Ok(Some(*on)),
+        Some(_) => Err(format!("{key} must be true or false")),
+    };
     let saved = {
         let _held = lock();
-        config(state).and_then(|mut c| {
-            match cmd.get("allow") {
-                None => {}
-                Some(Value::Bool(a)) => c.allow = *a,
-                Some(_) => return Err("allow must be true or false".into()),
+        config(state).and_then(|_| {
+            let (allow, history) = (given("allow")?, given("history")?);
+            for (key, on) in [("allow", allow), ("history", history)] {
+                if let Some(on) = on {
+                    save(state, key, json!(on))?;
+                }
             }
-            save(state, "allow", json!(c.allow))?;
-            Ok(c.allow)
+            Ok(allow)
         })
     };
     match saved {
         Ok(allow) => {
-            if !allow {
+            if allow == Some(false) {
                 workers::stop(state, TERM);
             }
             state.outbox.poke();
@@ -640,6 +647,36 @@ mod tests {
         std::fs::write(&q, "[1]").unwrap();
         write_field(&q, "allow", json!(false)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&q).unwrap()).unwrap(), json!({"allow":false}));
+    }
+
+    #[tokio::test]
+    async fn the_history_switch_changes_nothing_else() {
+        let d = crate::term_cmd::tests::dev(|_| Some(json!({"terms": []}))).await;
+        let (state, p) = (&d.svc.state, path(&d.svc.state));
+        let read = || serde_json::from_str::<Value>(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        // A stopped worker is not asked: another one would be started, and there is none.
+        let answers = || async { ask_for(state, &json!({"op": "list"}), ASK_WAIT).await.is_ok() };
+        assert_eq!(settings(state), json!({"ok": true, "allow": true, "history": true}));
+        // Only what was sent is written.
+        assert_eq!(set(state, &json!({"history": false})), json!({"ok": true}));
+        assert_eq!(read(), json!({"history": false}));
+        assert_eq!(settings(state), json!({"ok": true, "allow": true, "history": false}));
+        assert!(answers().await);
+        assert_eq!(set(state, &json!({})), json!({"ok": true}));
+        assert_eq!(read(), json!({"history": false}));
+        // One that is wrong: neither is taken.
+        for bad in [json!("no"), json!(0), json!(null)] {
+            let r = set(state, &json!({"allow": false, "history": bad}));
+            assert_eq!(r, json!({"ok": false, "error": "history must be true or false"}));
+        }
+        assert_eq!(set(state, &json!({"allow": 1, "history": true})), json!({"ok": false, "error": "allow must be true or false"}));
+        assert_eq!(read(), json!({"history": false}));
+        assert!(answers().await);
+        assert_eq!(set(state, &json!({"allow": false, "history": true})), json!({"ok": true}));
+        assert_eq!(read(), json!({"allow": false, "history": true}));
+        assert!(!answers().await);
+        assert_eq!(set(state, &json!({"history": false})), json!({"ok": true}));
+        assert_eq!(read(), json!({"allow": false, "history": false}));
     }
 
     #[test]

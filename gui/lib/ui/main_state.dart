@@ -1679,6 +1679,30 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 「记录终端历史」 of this machine; null where there is no local service, or one too old to know it.
+  bool? get termHistory {
+    final on = !caps.hasService ? null : monitor?.termHistory;
+    return on == null ? null : _termHistoryAsked ?? on;
+  }
+
+  /// What the last tap asked for, until the service has answered.
+  bool? _termHistoryAsked;
+  var _termHistoryTaps = 0;
+
+  /// Shown at once; a refusal turns it back and goes to the hint.
+  Future<void> setTermHistory(bool on) async {
+    final tap = ++_termHistoryTaps;
+    _termHistoryAsked = on;
+    notifyListeners();
+    try {
+      await monitor!.setTermHistory(on);
+    } catch (e) {
+      if (!_disposed) hint = '「记录终端历史」没改成：${disconnectWord('$e')}';
+    }
+    if (tap == _termHistoryTaps) _termHistoryAsked = null;
+    notifyListeners();
+  }
+
   // ---- AI 用量 (device-tokens §11-§13) ----
 
   /// Device [id]'s AI 用量 as its column shows it (this machine's when null): its snapshot and whether it is the last
@@ -1782,12 +1806,18 @@ class MainState extends ChangeNotifier {
   DeviceLoad? _localLoadSeen;
   AiUsage? _localAiSeen;
   String? _localIdSeen;
+  bool? _termHistorySeen;
 
-  /// This machine's service changed: only a new load or id is news here.
+  /// This machine's service changed: only a new load, id or 「记录终端历史」 is news here.
   void _onMonitor() {
     final m = monitor!;
     _stampLoads();
-    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen && identical(m.aiUsage, _localAiSeen)) return;
+    final switched = m.termHistory != _termHistorySeen;
+    _termHistorySeen = m.termHistory;
+    if (identical(m.load, _localLoadSeen) && m.status?.id == _localIdSeen && identical(m.aiUsage, _localAiSeen)) {
+      if (switched) notifyListeners();
+      return;
+    }
     _localLoadSeen = m.load;
     _localIdSeen = m.status?.id;
     _localAiSeen = m.aiUsage;

@@ -22,6 +22,9 @@ class FakeService {
   final _all = <Socket>[];
   int sessions = 0;
 
+  /// 「记录终端历史」 as `term` tells it; null: an older service that does not know it.
+  bool? termHistory;
+
   /// This device's name in the status; `set_name` changes it unless [replies] holds a refusal.
   String name = 'bruce-mac';
   Map<String, dynamic> extraStatus = {};
@@ -172,6 +175,12 @@ class FakeService {
           s.write('${jsonEncode(replies['set_component'] ?? {'ok': true, 'component': {'id': m['id'], 'on': m['on']}})}\n');
         case 'term_open' || 'term_front' || 'set_term_apps':
           s.write('${jsonEncode(replies[m['cmd']] ?? {'ok': true, if (m['cmd'] == 'term_open') 'id': 'term:pty:n'})}\n');
+        case 'term':
+          s.write('${jsonEncode(replies['term'] ?? {'ok': true, 'allow': true, 'history': ?termHistory})}\n');
+        case 'set_term':
+          final r = replies['set_term'] ?? {'ok': true};
+          if (r['ok'] == true) termHistory = m['history'] as bool;
+          s.write('${jsonEncode(r)}\n');
         case 'labels' || 'set_label' || 'reset_label' when labels != null:
           final l = labels!;
           if (m['cmd'] == 'set_label') {
@@ -619,7 +628,7 @@ void main() {
       await m.updateDismiss('0.5.0');
       await m.updateRollback();
       await m.permissionsReset();
-      expect(svc.received.map((r) => r['cmd']).where((c) => c != 'status' && c != 'subscribe' && c != 'labels' && c != 'watch_load' && c != 'term_watch' && c != 'watch_components'),
+      expect(svc.received.map((r) => r['cmd']).where((c) => c != 'status' && c != 'subscribe' && c != 'labels' && c != 'term' && c != 'watch_load' && c != 'term_watch' && c != 'watch_components'),
           ['set_update', 'update_check', 'update_apply', 'update_dismiss', 'update_rollback', 'permissions_reset']);
       await svc.stop();
       m.dispose();
@@ -927,6 +936,44 @@ void main() {
       svc.replies['set_term_apps'] = {'ok': false, 'error': 'unknown terminal app'};
       await expectLater(m.setTermApps(['Terminal', 'x']), throwsA(isA<ServiceException>()));
       expect(m.localTerms!.hosts.single.launchers, ['Ghostty', 'Terminal']);
+      await svc.stop();
+      m.dispose();
+    });
+
+    test('termHistory: read on connect and at a change, set by setTermHistory, none from an older service', () async {
+      final svc = FakeService('tok-th')..termHistory = true;
+      await svc.start();
+      final m = ServiceMonitor(readToken: () async => 'tok-th', port: svc.port, retry: const Duration(milliseconds: 50));
+      m.start();
+      await until(() => m.status != null);
+      expect(m.termHistory, true);
+      var told = 0;
+      m.addListener(() => told++);
+      await m.setTermHistory(false);
+      // Nothing else goes along: terminals stay allowed or not.
+      expect(svc.received.where((r) => r['cmd'] == 'set_term').single, {'cmd': 'set_term', 'history': false});
+      expect((m.termHistory, told > 0), (false, true));
+      svc.replies['set_term'] = {'ok': false, 'error': 'could not save term.json'};
+      await expectLater(m.setTermHistory(true), throwsA(isA<ServiceException>()));
+      expect(m.termHistory, false);
+      // Changed by somebody else.
+      svc.termHistory = true;
+      svc.pushChanged();
+      await until(() => m.termHistory == true);
+      svc.replies['term'] = {'ok': false, 'error': 'term.json is invalid'};
+      svc.pushChanged();
+      await until(() => m.termHistory == null);
+      expect(m.status, isNotNull);
+      // An older one takes its place.
+      svc.replies.remove('term');
+      svc.pushChanged();
+      await until(() => m.termHistory == true);
+      svc.termHistory = null;
+      svc.dropAll();
+      await until(() => m.status == null);
+      expect(m.termHistory, null);
+      await until(() => m.status != null);
+      expect(m.termHistory, null);
       await svc.stop();
       m.dispose();
     });

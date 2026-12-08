@@ -404,7 +404,7 @@ async fn turning_terminals_off_ends_terminal_sessions_only() {
     }
     #[cfg(windows)]
     assert_eq!(rapp_net::private::acl(&path).unwrap(), rapp_net::private::private_acl().unwrap());
-    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":false}));
+    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":false,"history":true}));
 
     assert_eq!(ipc.call(json!({"cmd":"set_term","allow":true})).await, json!({"ok":true}));
     assert_eq!(req(&conn, json!({"op":"list_terms"})).await["ok"], true);
@@ -466,7 +466,7 @@ async fn ipc_set_term_ignores_a_tmux_path() {
     let a = service().await;
     let mut ipc = Ipc::open(&a.svc, a.home.path()).await;
     assert_eq!(ipc.call(json!({"cmd":"set_term","tmux":"/opt/homebrew/bin/tmux"})).await, json!({"ok":true}));
-    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":true}));
+    assert_eq!(ipc.call(json!({"cmd":"term"})).await, json!({"ok":true,"allow":true,"history":true}));
 }
 
 /// The local CLI's three IPC commands: keys pass through exactly, forget sends none (= all), and a worker error

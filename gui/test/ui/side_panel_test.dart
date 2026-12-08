@@ -10,6 +10,8 @@ import 'package:rapp/embed/local_ime.dart';
 import 'package:rapp/embed/tidy_mode.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/controls.dart';
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -304,6 +306,100 @@ void main() {
     await tester.pump();
     expect(s.prefs.inputHistory, false);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').inputHistory, false);
+  });
+
+  group('记录终端历史', () {
+    const row = Key('term-history');
+    late _Mon mon;
+
+    setUp(() {
+      s.dispose();
+      mon = _Mon();
+      s = MainState(hub: hub, data: DataDir(tmp.path), prefs: UiPrefs(), monitor: mon);
+    });
+    tearDown(() => mon.dispose());
+
+    bool on(WidgetTester tester) =>
+        tester.widget<RappSwitchRow>(find.ancestor(of: find.byKey(row), matching: find.byType(RappSwitchRow))).value;
+
+    testWidgets('it is there with the local service, below 记下提醒和我的处理, and asks the service', (tester) async {
+      await onPlatform(TargetPlatform.macOS, () async {
+        await tester.pumpWidget(wrap(panel()));
+        expect(find.byKey(row), findsNothing);
+        mon.tell(true);
+        await tester.pump();
+        expect(find.text('记录终端历史'), findsOneWidget);
+        expect(find.text('这台电脑上的终端：你说过的话和程序每次停下的那一屏。只存在这台电脑上'), findsOneWidget);
+        expect(tester.getTopLeft(find.byKey(row)).dy, tester.getBottomLeft(find.byKey(const Key('needs-log'))).dy);
+        expect(on(tester), true);
+        await tester.ensureVisible(find.byKey(row));
+        await tester.tap(find.byKey(row));
+        await tester.pump();
+        // At once, not when the service has answered.
+        expect((mon.asked.single.$1, on(tester)), (false, false));
+        mon.asked.single.$2.complete();
+        await tester.pump();
+        expect((on(tester), s.hint), (false, ''));
+        // Somebody else turns it on again.
+        mon.tell(true);
+        await tester.pump();
+        expect(on(tester), true);
+      });
+    });
+
+    testWidgets('a refusal turns it back and says so', (tester) async {
+      await onPlatform(TargetPlatform.macOS, () async {
+        mon.tell(true);
+        await tester.pumpWidget(wrap(panel()));
+        await tester.ensureVisible(find.byKey(row));
+        await tester.tap(find.byKey(row));
+        await tester.pump();
+        expect(on(tester), false);
+        mon.asked.single.$2.completeError(ServiceException('could not save term.json'));
+        await tester.pump();
+        expect(on(tester), true);
+        expect(s.hint, startsWith('「记录终端历史」没改成：'));
+      });
+    });
+
+    testWidgets('of two taps the later one counts', (tester) async {
+      await onPlatform(TargetPlatform.macOS, () async {
+        mon.tell(true);
+        await tester.pumpWidget(wrap(panel()));
+        await tester.ensureVisible(find.byKey(row));
+        await tester.tap(find.byKey(row));
+        await tester.pump();
+        await tester.tap(find.byKey(row));
+        await tester.pump();
+        expect([for (final a in mon.asked) a.$1], [false, true]);
+        mon.asked.first.$2.complete();
+        await tester.pump();
+        expect(on(tester), true);
+        mon.asked.last.$2.complete();
+        await tester.pump();
+        expect(on(tester), true);
+      });
+    });
+
+    testWidgets('not on Windows, where no history is kept yet', (tester) async {
+      await onPlatform(TargetPlatform.windows, () async {
+        mon.tell(true);
+        await tester.pumpWidget(wrap(panel()));
+        expect(find.byKey(const Key('needs-log')), findsOneWidget);
+        expect(find.byKey(row), findsNothing);
+      });
+    });
+
+    testWidgets('not without a service, or with one that does not know it', (tester) async {
+      await onPlatform(TargetPlatform.macOS, () async {
+        mon.tell(true);
+        await tester.pumpWidget(wrap(panel()));
+        expect(find.byKey(row), findsOneWidget);
+        mon.tell(null);
+        await tester.pump();
+        expect((find.byKey(row).evaluate().length, s.termHistory), (0, null));
+      });
+    });
   });
 
   testWidgets('IME intent switch: only where there is a local input method to switch', (tester) async {
@@ -953,6 +1049,25 @@ class _FakeLlm extends LlmApi {
   Future<LlmProbe> probe(LlmEndpoint e) async {
     probed.add(e);
     return e.key == 'rl-k' ? const LlmProbeOk(['dictation'], Duration(milliseconds: 12)) : const LlmProbeFailed('key 不对');
+  }
+}
+
+/// This machine's service, which answers a `set_term` when the test says so.
+class _Mon extends ServiceMonitor {
+  _Mon() : super(readToken: () async => null);
+  final asked = <(bool, Completer<void>)>[];
+
+  void tell(bool? on) {
+    termHistory = on;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setTermHistory(bool on) async {
+    final c = Completer<void>();
+    asked.add((on, c));
+    await c.future;
+    tell(on);
   }
 }
 

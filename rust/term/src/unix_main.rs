@@ -145,7 +145,8 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         return Err(usage("invalid --restore key"));
     }
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
-    // Read once, at start: a broken file means the defaults, all on (serve already refuses requests then, so it is seen).
+    // Read once, at start; only `history` is looked at again later. A broken file means the defaults, all on (serve already refuses
+    // requests then, so it is seen).
     let cfg = config::load(&config::beside(&dir)).unwrap_or_default();
     Ok(RunOpts {
         name: a.name.clone(),
@@ -156,6 +157,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         program_status: cfg.program_status,
         program_resume: cfg.program_resume,
         shell_hook: cfg.shell_hook,
+        history: cfg.history,
         restore: a.restore.clone(),
         by: None,
     })
