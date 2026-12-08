@@ -121,7 +121,14 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         Op::RestoreTerms { .. } => json!({"event":"terms_restored","id":id,"terms":r["ids"]}),
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
         Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
-        _ => json!({"event":"term_created","id":id,"term":r["id"]}),
+        _ => {
+            let mut e = json!({"event":"term_created","id":id,"term":r["id"]});
+            // It is in Terminal, as macOS there refuses rApp control of the app asked for.
+            if r["instead_of"].is_string() {
+                e["instead_of"] = r["instead_of"].clone();
+            }
+            e
+        }
     }
 }
 
@@ -240,6 +247,8 @@ mod tests {
         let op = Op::OpenTerm { shell: None, from: None, app: "Terminal".into(), label_from: None };
         let e = event(&op, "d1", &json!({"id": "term:pty:c"}));
         assert_eq!(e, json!({"event":"term_created","id":"d1","term":"term:pty:c"}));
+        let e = event(&op, "d1", &json!({"id": "term:pty:c", "instead_of": "Ghostty"}));
+        assert_eq!(e, json!({"event":"term_created","id":"d1","term":"term:pty:c","instead_of":"Ghostty"}));
     }
 
     #[test]

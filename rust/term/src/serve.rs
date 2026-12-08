@@ -484,7 +484,7 @@ impl Worker {
             }
             Req::Open { shell, app, from } => {
                 let v = match self.open(shell.as_deref(), &app, from.as_deref(), closed(&mut r)).await {
-                    Ok(id) => json!({ "id": id }),
+                    Ok(st) => opened(&app, &st),
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -937,7 +937,7 @@ impl Worker {
     }
 
     /// Open a window of `app` that runs `rapp-term run` with `shell` (the default one when none is named) as a login
-    /// shell, and wait for that `run` to show itself: the id of its session. One at a time, so each wait has only its
+    /// shell, and wait for that `run` to show itself: its status. One at a time, so each wait has only its
     /// own ticket to look for. When `gone` completes before this open's turn (its asker gave up waiting), no window
     /// is opened: nobody would be told of it, and a backlog of such opens would all start at once.
     ///
@@ -949,7 +949,7 @@ impl Worker {
         app: &str,
         from: Option<&str>,
         gone: impl Future<Output = ()>,
-    ) -> Result<String, String> {
+    ) -> Result<Status, String> {
         self.app_ok(app, &self.available_launchers().await)?;
         let shells = self.shells();
         let source = match from {
@@ -975,7 +975,7 @@ impl Worker {
             _ = &mut gone => return Err(ASKER_GONE.into()),
             one = self.opening.lock() => one,
         };
-        self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await.map(|s| pty_id(&s))
+        self.start(app, &shell, source.cwd.as_deref(), None, source.tty.as_deref()).await
     }
 
     /// Open a terminal called `name` in `cwd`, as `restore` opens one: a tab of this machine's first terminal app,
@@ -1141,7 +1141,7 @@ impl Worker {
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
         // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
         // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
-        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || e == launch::NO_ANSWER || e == launch::GHOSTTY_NO_ANSWER
+        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || launch::is_no_answer(e)
             || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
             let _ = std::fs::remove_file(&file);
         }
@@ -1339,7 +1339,12 @@ impl Worker {
                 }
             }
             if now >= end {
-                return Err(if cut_off { launch::no_answer(&app) } else { NOT_STARTED }.into());
+                if !cut_off {
+                    return Err(NOT_STARTED.into());
+                }
+                let asked = app.clone();
+                let allowed = tokio::task::spawn_blocking(move || crate::pty::consent::allowed(&asked)).await.unwrap_or(false);
+                return Err(launch::no_answer(&app, allowed).into());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -1533,6 +1538,16 @@ fn number_clashes(rows: &mut [TermRow], statuses: &[Status]) {
             }
         }
     }
+}
+
+/// The answer to an open in `app` that brought up `st`: its id, and `instead_of` when it is in Terminal because macOS
+/// refuses rApp control of `app`.
+fn opened(app: &str, st: &Status) -> serde_json::Value {
+    let mut v = json!({ "id": pty_id(st) });
+    if launch::in_terminal_instead(app, st.term_program.as_deref()) {
+        v["instead_of"] = json!(app);
+    }
+    v
 }
 
 /// What a new terminal takes from the session it is opened beside.
@@ -1949,6 +1964,16 @@ mod tests {
         assert_eq!(rows[0].title.as_deref(), Some("~/git/rapp"));
         assert!(serde_json::to_string(&rows[0]).unwrap().contains(r#""title":"~/git/rapp""#));
         assert!(!serde_json::to_string(&rows[1]).unwrap().contains("title"));
+    }
+
+    #[test]
+    fn an_open_says_when_it_is_in_terminal_instead() {
+        let st = |p: &str| Status { term_program: Some(p.into()), ..status_with(None) };
+        assert_eq!(opened("Ghostty", &st("Apple_Terminal"))["instead_of"], "Ghostty");
+        for (app, p) in [("Ghostty", "ghostty"), ("Terminal", "Apple_Terminal")] {
+            let v = opened(app, &st(p));
+            assert!(v["id"].is_string() && v.get("instead_of").is_none(), "{v}");
+        }
     }
 
     #[test]
