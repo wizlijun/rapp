@@ -65,5 +65,10 @@ void main() {
     final rows = ['⏺ It draws:', '', '  ┃  hello', '  ╹▀▀▀▀▀▀▀▀', '', 'a', 'b', 'c', '─' * 40, '❯ ', '─' * 40, '  ? for shortcuts'];
     expect(isOpencode(rows, 0), isFalse);
     expect(_read(rows, 40).map((x) => x.text).join('\n'), contains('┃  hello'));
+    // The quote right above the input row, as Codex and a Claude Code without a hint row have it.
+    for (final below in [['› Ask Codex', '  gpt-5 · ~/proj'], ['› Ask Codex'], ['─' * 40, '❯ ', '─' * 40], ['❯ ']]) {
+      expect(isOpencode(['• It draws:', '', '  ┃  hello', '  ╹▀▀▀▀▀▀▀▀', '', ...below], 0), isFalse, reason: '$below');
+    }
+    expect(isOpencode(['  x', '  ╹▀▀▀▀▀▀▀▀', '  ~/proj'], 0), isFalse);
   });
 }

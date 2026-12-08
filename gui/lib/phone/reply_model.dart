@@ -106,8 +106,11 @@ CardReply replyOf(HomeItem item, {required TermRow? row, required bool deviceRep
 
 /// Not a key: the device looks at the screen again and presses Enter only when that allows, once, what the card shows.
 const _allowOnce = ['Opencode-Allow-Once'];
+/// Esc, and the Enter a subagent's request needs after it.
+const _reject = ['Opencode-Reject'];
 const _denyNote = '拒绝的话，这个会话里其他在等的请求也会一起拒绝';
-const _cutNote = '命令太长，这里看不全。要允许，进去看完再按。';
+const _cutNote = '命令在这里显示不全。要允许，进去看完再按。';
+const _editNote = '它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。';
 
 /// OpenCode's buttons come from what the device read off its screen, never from its message.
 CardReply _opencode(ReplyTarget target, TermPs ps) {
@@ -116,16 +119,17 @@ CardReply _opencode(ReplyTarget target, TermPs ps) {
   switch (ask.kind) {
     case 'command' || 'edit':
       final command = ask.kind == 'command';
+      final sure = command && ask.whole;
       return CardReply(ReplyKind.approve,
           target: target,
           seq: ps.seq,
-          allow: ask.whole ? _allowOnce : null,
-          deny: const ['Esc'],
+          allow: sure ? _allowOnce : null,
+          deny: _reject,
           plain: command ? (ask.text.contains('\n') ? null : plainWords(ask.text)) : plainWordsForTool('Edit'),
           risk: command ? _unwrapped(ask.text).map(_risk).nonNulls.firstOrNull : null,
           quote: ask.text,
           quoteAll: true,
-          note: ask.whole ? _denyNote : '$_cutNote\n$_denyNote');
+          note: sure ? _denyNote : '${command ? _cutNote : _editNote}\n$_denyNote');
     case 'question' when ask.options.length > 1:
       return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
     default:

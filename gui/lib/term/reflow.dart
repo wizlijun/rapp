@@ -172,11 +172,13 @@ bool isOpencode(List<String> rows, int screenFrom) =>
     _opencodeBox(_parse([for (final r in rows) parseRow(r).cells], null), screenFrom) != null;
 
 /// Where OpenCode's last box begins: its input box, or what it asks. Null when the screen is another program's.
-/// It must be at the very bottom, so its drawing quoted in an answer does not count.
+/// It must be at the very bottom, with at most its one line of hints below, so its drawing quoted in another tool's
+/// answer, above that tool's input row, does not count.
 int? _opencodeBox(List<_Line> lines, int from) {
   var seen = 0;
-  for (var k = lines.length - 1; k >= from && seen < 4; k--) {
+  for (var k = lines.length - 1; k >= from && seen < 2; k--) {
     if (lines[k].blank) continue;
+    if (_me.hasMatch(lines[k].text)) return null;
     final asks = seen == 0 && lines[k].text.startsWith(_bar);
     seen++;
     if (!asks && !_inputEnd.hasMatch(lines[k].text)) continue;
@@ -185,7 +187,7 @@ int? _opencodeBox(List<_Line> lines, int from) {
       top--;
     }
     top++;
-    if (!asks) return top;
+    if (!asks) return top < k ? top : null;
     final first = lines.skip(top).map((l) => l.text.substring(l.blank ? 0 : 1).trim()).firstWhere((t) => t.isNotEmpty, orElse: () => '');
     return _asks.contains(first) ? top : null;
   }

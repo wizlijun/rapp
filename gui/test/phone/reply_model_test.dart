@@ -73,15 +73,15 @@ void main() {
       final r = oc(const TermAsk('command', 'cargo test', whole: true));
       expect(r.kind, ReplyKind.approve);
       expect(r.allow, ['Opencode-Allow-Once']);
-      expect(r.deny, ['Esc']);
+      expect(r.deny, ['Opencode-Reject']);
       expect((r.quote, r.quoteAll, r.plain, r.seq), ('cargo test', true, '想跑测试', 7));
       expect(r.note, '拒绝的话，这个会话里其他在等的请求也会一起拒绝');
     });
     test('a command that may go on can only be refused', () {
       final r = oc(const TermAsk('command', 'cat > a <<EOF\n1\n2'));
       expect(r.allow, isNull);
-      expect(r.deny, ['Esc']);
-      expect(r.note, startsWith('命令太长，这里看不全。要允许，进去看完再按。'));
+      expect(r.deny, ['Opencode-Reject']);
+      expect(r.note, startsWith('命令在这里显示不全。要允许，进去看完再按。'));
     });
     test('a risky command is seen across wrapped rows', () {
       for (final c in ['git push origin main', 'git\npush origin main', 'cd a\ngit pu\nsh']) {
@@ -91,9 +91,11 @@ void main() {
     test('several rows get no plain words', () {
       expect(oc(const TermAsk('command', 'cargo test\necho x > y', whole: true)).plain, isNull);
     });
-    test('an edit is its file', () {
-      final r = oc(const TermAsk('edit', 'lib/a.dart', whole: true));
-      expect(r.allow, ['Opencode-Allow-Once']);
+    test('an edit is its file, and can only be refused: there may be more files', () {
+      final r = oc(const TermAsk('edit', 'lib/a.dart'));
+      expect(r.allow, isNull);
+      expect(oc(const TermAsk('edit', 'lib/a.dart', whole: true)).allow, isNull);
+      expect(r.note, startsWith('它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。'));
       expect((r.kind, r.quote, r.risk), (ReplyKind.approve, 'lib/a.dart', null));
     });
     test('a question gives its options', () {

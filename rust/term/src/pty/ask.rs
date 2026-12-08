@@ -24,23 +24,47 @@ pub struct Ask {
 #[derive(Debug, PartialEq)]
 pub struct Seen {
     pub ask: Ask,
+    /// The width it was drawn for.
+    pub cols: u16,
     /// Enter would press "Allow once".
     pub allow_focused: bool,
 }
 
 impl Ask {
-    /// Whether `o` is the same question, if perhaps wrapped for another width.
-    pub fn same(&self, o: &Ask) -> bool {
-        self.kind == o.kind && self.options == o.options && self.flat() == o.flat()
+    /// Whether `new`, read at `cols`, may be this one, read at `was`. At one width the rows are the same or it is
+    /// another question. At another width they are wrapped elsewhere, and what was not whole may go on.
+    pub fn may_be(&self, was: u16, new: &Ask, cols: u16) -> bool {
+        use std::cmp::Ordering::*;
+        self.kind == new.kind
+            && self.options == new.options
+            && match unwrap(&self.text, &new.text) {
+                _ if was == cols => self.text == new.text,
+                Some(Equal) => true,
+                Some(Less) => !self.whole,
+                Some(Greater) => !new.whole,
+                None => false,
+            }
     }
+}
 
-    /// Whether this may be the beginning of `o`, cut short by the box.
-    pub fn begins(&self, o: &Ask) -> bool {
-        !self.whole && self.kind == o.kind && self.options == o.options && o.flat().starts_with(&self.flat())
-    }
-
-    fn flat(&self) -> String {
-        self.text.split_whitespace().collect()
+/// Whether two texts can be one, wrapped differently: a line break is a break, spaces or nothing, all else is itself.
+/// `Less` when `a` ends first, `Greater` when `b` does.
+fn unwrap(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::*;
+    let blank = [' ', '\n'];
+    let (mut a, mut b) = (a, b);
+    loop {
+        if a.starts_with('\n') || b.starts_with('\n') {
+            (a, b) = (a.trim_start_matches(blank), b.trim_start_matches(blank));
+        }
+        let (mut x, mut y) = (a.chars(), b.chars());
+        match (x.next(), y.next()) {
+            (None, None) => return Some(Equal),
+            (None, _) => return Some(Less),
+            (_, None) => return Some(Greater),
+            (p, q) if p == q => (a, b) = (x.as_str(), y.as_str()),
+            _ => return None,
+        }
     }
 }
 
@@ -54,24 +78,41 @@ const CUT: usize = 6;
 /// The smallest window the box was tried in.
 const MIN_SIZE: (u16, usize) = (40, 24);
 const MAX_TEXT: usize = 2000;
+const PERMISSION: &str = "△ Permission required";
+const REJECTION: [&str; 2] = ["△ Reject permission", "Tell OpenCode what to do differently"];
 
 /// The box at the bottom of `lines` (a whole screen, colours kept) that is `cols` wide.
 pub fn opencode(lines: &[String], cols: u16) -> Option<Seen> {
-    let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
-    let end = plain.iter().rposition(|l| !l.is_empty())?;
-    // The rows behind the bar, down to the end of the screen. What the program itself shows in the box has the bar in
-    // front as well, so nothing it shows can begin a box: the title is the first thing in there.
-    let start = plain[..=end].iter().rposition(|l| !l.trim_start().starts_with(BAR)).map_or(0, |i| i + 1);
-    let rows: Vec<&str> = plain[start..=end].iter().map(|l| l.trim_start().trim_start_matches(BAR)).collect();
+    let (start, plain) = last_box(lines)?;
+    let rows: Vec<&str> = plain.iter().map(String::as_str).collect();
     let title = rows.iter().position(|r| !r.trim().is_empty())?;
     if !drawn_to_its_edge(&lines[start + title]) {
         return None;
     }
-    match rows[title].trim() {
-        "△ Permission required" => permission(&rows, title, &lines[start..=end], cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1),
-        "Questions" => question(&rows[title + 1..], usize::from(cols)),
-        _ => None,
-    }
+    let (ask, allow_focused) = match rows[title].trim() {
+        PERMISSION => permission(&rows, title, &lines[start..], cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1)?,
+        "Questions" => (question(&rows[title + 1..], usize::from(cols))?, false),
+        _ => return None,
+    };
+    Some(Seen { ask, cols, allow_focused })
+}
+
+/// Whether the box asks what to do instead of what was refused, with nothing typed: a subagent's request is refused
+/// only with Enter there.
+pub fn confirms_rejection(lines: &[String]) -> bool {
+    let Some((_, rows)) = last_box(lines) else { return false };
+    let mut said = rows.iter().map(|r| r.trim()).filter(|r| !r.is_empty());
+    said.next() == Some(REJECTION[0]) && said.next() == Some(REJECTION[1]) && said.next().is_some_and(|r| r.starts_with("enter "))
+}
+
+/// The rows behind the bar, down to the end of the screen, without it, and where they begin. What the program itself
+/// shows in the box has the bar in front as well, so nothing it shows can begin a box: the title is the first thing
+/// in there.
+fn last_box(lines: &[String]) -> Option<(usize, Vec<String>)> {
+    let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
+    let end = plain.iter().rposition(|l| !l.is_empty())?;
+    let start = plain[..=end].iter().rposition(|l| !l.trim_start().starts_with(BAR)).map_or(0, |i| i + 1);
+    Some((start, plain[start..=end].iter().map(|l| l.trim_start().trim_start_matches(BAR).to_string()).collect()))
 }
 
 /// Whether the row of a box still has the margin on its right, which looks like the one on its left. A window made
@@ -99,37 +140,39 @@ fn drawn_to_its_edge(raw: &str) -> bool {
     inside.is_some() && left == Some(now.clone()) && inside != Some(now)
 }
 
-fn permission(rows: &[&str], title: usize, raw: &[String], tried: bool) -> Option<Seen> {
-    // The last such row: one that the command shows is above it.
-    let buttons = rows.iter().rposition(|r| at(r).is_some())?;
+fn permission(rows: &[&str], title: usize, raw: &[String], tried: bool) -> Option<(Ask, bool)> {
+    // The last such row: one that the command shows is above it. OpenCode leaves "Always allow" out for some commands;
+    // those were not tried.
+    let buttons = rows.iter().rposition(|r| r.trim_start().starts_with(BUTTONS[0]))?;
+    let mut behind = rows[buttons];
+    for b in BUTTONS {
+        behind = behind.split_once(b)?.1;
+    }
     let content = rows.get(title + 1..buttons)?;
     let first = content.iter().position(|r| !r.trim().is_empty())?;
     let lead = content[first].trim_start();
+    let rest = &content[first + 1..];
     let (kind, text, whole) = if let Some(cmd) = lead.strip_prefix("$ ") {
-        let mut text = cmd.to_string();
-        for r in &content[first + 1..] {
-            text.push('\n');
-            text.push_str(r.strip_prefix("  ").unwrap_or(r));
-        }
-        ("command", text, content.len() < CUT + AROUND)
+        let rest = rest.iter().map(|r| r.strip_prefix("  ").unwrap_or(r));
+        let text = std::iter::once(cmd).chain(rest).collect::<Vec<_>>().join("\n");
+        let whole = content.len() < CUT + AROUND && text.chars().all(sure);
+        ("command", text, whole)
     } else {
+        // One request may change several files, and the box shows the first: never whole.
         let file = lead.strip_prefix("→ Edit ")?;
-        let rest = content[first + 1..].iter().take_while(|r| !r.trim().is_empty());
-        let text = rest.fold(file.to_string(), |t, r| t + r.trim());
-        let whole = !text.contains('…');
-        ("edit", text, whole)
+        let rest = rest.iter().map(|r| r.trim()).take_while(|r| !r.is_empty());
+        ("edit", std::iter::once(file).chain(rest).collect::<Vec<_>>().join("\n"), false)
     };
     let (text, all) = clean(&text)?;
     let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried };
-    Some(Seen { ask, allow_focused: allow_focused(&raw[buttons]) })
+    Some((ask, allow_focused(&raw[buttons])))
 }
 
-/// Where the buttons are in a row that has them, and nothing before them.
-fn at(row: &str) -> Option<[usize; 3]> {
-    let once = row.find(BUTTONS[0])?;
-    let always = once + row[once..].find(BUTTONS[1])?;
-    let reject = always + row[always..].find(BUTTONS[2])?;
-    row[..once].trim().is_empty().then_some([once, always, reject])
+/// Characters that are drawn as themselves, one after the other. Others may be drawn as nothing, over their neighbours
+/// (U+0600 takes the next one with it) or like another, so that a command with them is not the one that is seen.
+fn sure(c: char) -> bool {
+    matches!(c, '\n' | ' '..='~' | 'À'..='ɏ' | '—' | '‘' | '’' | '“' | '”' | '、'..='】' | 'ぁ'..='ゖ' | 'ァ'..='ー'
+        | '㐀'..='䶿' | '一'..='鿿' | '가'..='힣' | '！'..='～')
 }
 
 /// The button with the focus has another background, and nothing else tells them apart.
@@ -141,7 +184,7 @@ fn allow_focused(raw: &str) -> bool {
 
 /// One question with one answer, sent as soon as it is picked. Several questions, several answers, or a list that is
 /// not all there have no options to show.
-fn question(rows: &[&str], cols: usize) -> Option<Seen> {
+fn question(rows: &[&str], cols: usize) -> Option<Ask> {
     let number = |r: &str| -> Option<(usize, usize, String)> {
         let t = r.trim_start();
         let (n, label) = t.split_once(". ")?;
@@ -172,7 +215,7 @@ fn question(rows: &[&str], cols: usize) -> Option<Seen> {
     }
     let text: Vec<&str> = rows[..top].iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
     let (text, whole) = clean(&text.join("\n"))?;
-    Some(Seen { ask: Ask { kind: "question".into(), text, options, whole }, allow_focused: false })
+    Some(Ask { kind: "question".into(), text, options, whole })
 }
 
 /// `text` without what cannot be seen and empty ends, cut at [`MAX_TEXT`]; whether nothing was cut; none when nothing
@@ -230,9 +273,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_edit_is_its_file() {
+    fn an_edit_is_its_file_and_never_whole() {
         let s = seen("edit-120").unwrap();
-        assert_eq!((s.ask, s.allow_focused), (ask("edit", "note.txt", &[], true), true));
+        assert_eq!((s.ask, s.allow_focused), (ask("edit", "note.txt", &[], false), true));
     }
 
     #[test]
@@ -304,8 +347,44 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn what_cannot_be_seen_is_taken_out() {
-        assert_eq!(opencode(&boxed(&["$ ls \u{202e}a\u{200b}b"]), 120).unwrap().ask.text, "ls ab");
+    fn a_command_with_characters_that_may_hide_others_is_not_whole() {
+        let s = opencode(&boxed(&["$ ls \u{202e}a\u{200b}b"]), 120).unwrap();
+        assert_eq!(s.ask, ask("command", "ls ab", &[], false));
+        for c in "\u{200b}\u{600}\u{ad}\u{301}\u{fe0f}\u{3000}\u{a0}\u{2028}…👍аΑ\u{e0061}".chars() {
+            assert!(!opencode(&boxed(&[&format!("$ echo a{c}; rm b")]), 120).unwrap().ask.whole, "{:x}", c as u32);
+        }
+        for t in ["echo 'a' > \"b\" && c | d; `e` \\ ~", "git commit -m '修复：登录（第 2 版）、“好”'", "echo café カナ 한글"] {
+            assert_eq!(opencode(&boxed(&[&format!("$ {t}")]), 120).unwrap().ask, ask("command", t, &[], true));
+        }
+    }
+
+    #[test]
+    fn a_box_with_other_buttons_is_nothing() {
+        let (_, l) = sample("permission-120");
+        let mut rows = boxed(&["$ ls", "FAKE", "x"]);
+        for r in rows.iter_mut() {
+            if r.contains("FAKE") {
+                *r = l[37].clone();
+            } else if r.contains("Always allow") {
+                *r = r.replace("Always allow", "            ");
+            }
+        }
+        assert_eq!(opencode(&rows, 120), None);
+    }
+
+    #[test]
+    fn the_second_step_of_refusing_is_known() {
+        let (_, l) = sample("permission-120");
+        let step = |input: &str| -> Vec<String> {
+            let mut rows: Vec<String> = l[..33].iter().map(|r| r.replace("Permission required", "Reject permission")).collect();
+            rows.extend(["  ┃", "  ┃  Tell OpenCode what to do differently", "  ┃"].map(String::from));
+            rows.extend([format!("  ┃  {input}    enter confirm  esc cancel"), "  ┃".into()]);
+            rows
+        };
+        assert!(confirms_rejection(&step("")));
+        assert!(!confirms_rejection(&step("use mv")));
+        assert!(!confirms_rejection(&l));
+        assert!(!confirms_rejection(&[]));
     }
 
     #[test]
@@ -342,10 +421,27 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_same_text_wrapped_elsewhere_is_the_same() {
-        let a = ask("command", "git commit -m 'a b'", &[], true);
-        assert!(a.same(&ask("command", "git commit\n-m 'a\nb'", &[], false)));
-        assert!(!a.same(&ask("command", "git commit -m 'a c'", &[], true)));
-        assert!(!a.same(&ask("edit", "git commit -m 'a b'", &[], true)));
+    fn at_one_width_only_the_same_rows_are_the_same_question() {
+        let c = |t: &str| ask("command", t, &[], true);
+        assert!(c("touch ab").may_be(80, &c("touch ab"), 80));
+        for (x, y) in [("touch ab", "touch a b"), ("rm -rf ./build", "rm -rf . /build"), ("a\nb", "a b")] {
+            assert!(!c(x).may_be(80, &c(y), 80), "{x:?} {y:?}");
+        }
+        assert!(!c("x").may_be(80, &ask("edit", "x", &[], true), 80));
+    }
+
+    #[test]
+    fn at_another_width_only_the_line_breaks_may_differ() {
+        let c = |t: &str| ask("command", t, &[], true);
+        let cut = |t: &str| ask("command", t, &[], false);
+        assert!(c("git commit -m 'a b'").may_be(80, &c("git commit\n-m 'a\nb'"), 40));
+        assert!(c("abcdef").may_be(80, &c("abc\ndef"), 40));
+        for (x, y) in [("touch ab", "touch a b"), ("rm -rf ./build", "rm -rf . /build"), ("git commit", "git\ncommix")] {
+            assert!(!c(x).may_be(80, &c(y), 40), "{x:?} {y:?}");
+        }
+        assert!(c("one two three").may_be(80, &cut("one\ntwo"), 40));
+        assert!(cut("one\ntwo").may_be(40, &c("one two three"), 80));
+        assert!(!c("one two three").may_be(80, &c("one\ntwo"), 40));
+        assert!(!c("one").may_be(80, &c("one\ntwo"), 40));
     }
 }

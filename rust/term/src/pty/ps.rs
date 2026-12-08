@@ -587,6 +587,8 @@ pub struct Tracker {
     seq: u64,
     stopped: u64,
     shell_last: bool,
+    /// The width `ps.ask` was read at.
+    ask_cols: u16,
 }
 
 fn cut(msg: String) -> String {
@@ -690,15 +692,23 @@ impl Tracker {
     ///
     /// The first box after a report is the one it was about. Another box is another question, with a `seq` of its own:
     /// OpenCode shows the next of several without a report. A box the window's new width wrapped or cut is the same.
-    pub fn saw(&mut self, ask: super::ask::Ask) -> bool {
+    /// Two requests alike, one after the other, are one here: OpenCode does not even draw the box again.
+    pub fn saw(&mut self, ask: super::ask::Ask, cols: u16) -> bool {
         let Some(ps) = self.ps.as_mut().filter(|p| p.reads_screen()) else { return false };
+        let was = std::mem::replace(&mut self.ask_cols, cols);
         match &ps.ask {
-            Some(old) if ask.begins(old) || (old.same(&ask) && old.whole >= ask.whole) => return false,
-            Some(old) if !old.begins(&ask) => {
+            Some(old) if *old == ask => return false,
+            Some(old) if old.may_be(was, &ask, cols) => {
+                if old.whole && !ask.whole {
+                    self.ask_cols = was;
+                    return false;
+                }
+            }
+            Some(_) => {
                 self.seq += 1;
                 ps.seq = self.seq;
             }
-            _ => {}
+            None => {}
         }
         ps.ask = Some(ask);
         true
@@ -759,13 +769,14 @@ mod tests {
         let mut t = Tracker::default();
         t.feed(&rep(OC_ASKS), 10);
         let seq = t.ps().unwrap().seq;
-        assert!(t.saw(cmd("git commit -m 'a b'")));
+        assert!(t.saw(cmd("git commit -m 'a b'"), 80));
         assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("git commit -m 'a b'"))));
-        // Wrapped for another width, or seen again: nothing new.
-        assert!(!t.saw(cmd("git commit -m\n'a b'")));
-        assert_eq!(t.ps().unwrap().seq, seq);
+        // Seen again: nothing new. Wrapped for another width: the same question, as it is now.
+        assert!(!t.saw(cmd("git commit -m 'a b'"), 80));
+        assert!(t.saw(cmd("git commit -m\n'a b'"), 40));
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("git commit -m\n'a b'"))));
         // The next box comes without a report.
-        assert!(t.saw(cmd("rm -rf x")));
+        assert!(t.saw(cmd("rm -rf x"), 40));
         assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq + 1, Some(cmd("rm -rf x"))));
         // The same report again keeps it.
         assert!(!t.feed(&rep(OC_ASKS), 11).changed);
@@ -781,8 +792,8 @@ mod tests {
         let mut t = Tracker::default();
         t.feed(&rep(OC_ASKS), 10);
         let seq = t.ps().unwrap().seq;
-        t.saw(crate::pty::ask::Ask { whole: false, ..cmd("ls") });
-        assert!(t.saw(cmd("ls")));
+        t.saw(crate::pty::ask::Ask { whole: false, ..cmd("ls") }, 80);
+        assert!(t.saw(cmd("ls"), 80));
         assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.as_ref().unwrap().whole), (seq, true));
     }
 
@@ -791,12 +802,17 @@ mod tests {
         let mut t = Tracker::default();
         t.feed(&rep(OC_ASKS), 10);
         let seq = t.ps().unwrap().seq;
-        t.saw(cmd("one two three four"));
-        assert!(!t.saw(crate::pty::ask::Ask { whole: false, ..cmd("one\ntwo\nthr") }));
+        t.saw(cmd("one two three four"), 80);
+        for _ in 0..2 {
+            assert!(!t.saw(crate::pty::ask::Ask { whole: false, ..cmd("one\ntwo\nthr") }, 40));
+        }
         assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().ask.clone()), (seq, Some(cmd("one two three four"))));
         // A whole command that begins the same is another.
-        assert!(t.saw(cmd("one two")));
+        assert!(t.saw(cmd("one two"), 40));
         assert_eq!(t.ps().unwrap().seq, seq + 1);
+        // So is one that differs in a space, at the same width.
+        assert!(t.saw(cmd("onetwo"), 40));
+        assert_eq!(t.ps().unwrap().seq, seq + 2);
     }
 
     #[test]
@@ -804,10 +820,10 @@ mod tests {
         for r in ["state=blocked:kind=permission:app=claude-code", "state=working:app=opencode"] {
             let mut t = Tracker::default();
             t.feed(&rep(r), 10);
-            assert!(!t.saw(cmd("ls")), "{r}");
+            assert!(!t.saw(cmd("ls"), 80), "{r}");
             assert_eq!(t.ps().unwrap().ask, None, "{r}");
         }
-        assert!(!Tracker::default().saw(cmd("ls")));
+        assert!(!Tracker::default().saw(cmd("ls"), 80));
     }
 
     #[test]

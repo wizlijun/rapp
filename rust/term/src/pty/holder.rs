@@ -233,6 +233,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        refusing: AtomicU64::new(0),
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
@@ -1031,10 +1032,11 @@ pub(super) fn pump_output<W: Write>(
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
         if let Some(t) = tracker.as_mut().filter(|t| t.ps().is_some_and(|p| p.reads_screen())) {
-            if shared.asks().is_some_and(|s| t.saw(s.ask)) {
+            if shared.asks().is_some_and(|s| t.saw(s.ask, s.cols)) {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
                 shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
             }
+            super::reply::finish_refusal(shared);
         }
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
@@ -1480,6 +1482,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            refusing: AtomicU64::new(0),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,

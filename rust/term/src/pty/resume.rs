@@ -98,6 +98,10 @@ pub fn prefill(cmd: &str) -> String {
     if let How::Sub(sub) = r.how {
         out.extend(sub.iter().map(|w| w.to_string()));
     }
+    // What follows an operator is another command.
+    if matches!(r.words, Words::Dir { .. }) && args.iter().any(|w| has_operator(w)) {
+        return cmd.to_string();
+    }
     // Whether the next word is an option's value, and whether the two stay.
     let mut value_next = None;
     let mut first_word = true;
@@ -182,6 +186,25 @@ fn split(line: &str) -> Vec<&str> {
     words
 }
 
+/// Whether the word has a shell operator outside its quotes.
+fn has_operator(word: &str) -> bool {
+    let (mut quote, mut escaped) = (None, false);
+    word.chars().any(|c| {
+        if std::mem::take(&mut escaped) {
+            return false;
+        }
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (Some('\''), _) => {}
+            (_, '\\') => escaped = true,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) => return ";|&<>".contains(c),
+            _ => {}
+        }
+        false
+    })
+}
+
 /// A word with its quotes and backslashes taken out, to compare with a name.
 fn unquote(word: &str) -> String {
     let mut out = String::new();
@@ -255,6 +278,14 @@ mod tests {
         assert_eq!(prefill("opencode --server http://h:1 'a b'"), "opencode --server http://h:1 'a b' --continue");
         // A directory called like a subcommand, behind an option's value, is still a directory.
         assert_eq!(prefill("opencode --log-level debug ./run"), "opencode --log-level debug ./run --continue");
+    }
+
+    #[test]
+    fn opencode_in_a_longer_line_untouched() {
+        for c in ["opencode && git rebase", "opencode . | tee log", "opencode; ls", "opencode . > log", "opencode . 2>/dev/null", "opencode &"] {
+            assert_eq!(prefill(c), c);
+        }
+        assert_eq!(prefill("opencode 'a & b' c\\;d \"e|f\""), "opencode 'a & b' c\\;d \"e|f\" --continue");
     }
 
     #[test]
