@@ -792,6 +792,30 @@ void main() {
       await f;
     });
 
+    test('setTermApps sends the order, waits for term_apps_set, then asks for the list', () async {
+      final f = hub.setTermApps('d1', ['Ghostty', 'Terminal']);
+      final cmd = t.sent.last;
+      expect(cmd, {'cmd': 'set_term_apps', 'id': 'd1', 'apps': ['Ghostty', 'Terminal'], 'req': anything});
+      t.emit({'event': 'term_apps_set', 'id': 'd1', 'req': cmd['req']});
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.last['cmd'], 'terms');
+      t.emit({
+        'event': 'terms', 'id': 'd1', 'terms': [], 'req': t.sent.last['req'],
+        'hosts': [
+          {'host': null, 'launchers': ['Ghostty', 'Terminal'], 'ordered': true},
+        ],
+      });
+      await f;
+      expect(hub.termLists['d1']!.hosts.single.ordered, isTrue);
+    });
+
+    test('a host row without ordered is an old device', () {
+      TermHost host(Map<String, dynamic> h) => termListFromJson({'hosts': [{'host': null, ...h}]}, 'd').hosts.single;
+      expect(host({}).ordered, isNull);
+      expect(host({'ordered': false}).ordered, isFalse);
+      expect(host({'ordered': 'yes'}).ordered, isNull);
+    });
+
     test('renameTerm fails on an error reply', () async {
       final f = hub.renameTerm('d1', 'term:pty:a', 'b');
       t.emit({'event': 'error', 'req': t.sent.last['req'], 'error': 'invalid name'});
