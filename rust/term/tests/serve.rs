@@ -2305,9 +2305,55 @@ async fn an_answer_needs_the_opener_and_the_seq() {
     }
     assert_eq!(one(&w, say(None, "nobody", "x", Some(1))).await, json!({"error": "not found"}));
     assert!(!win.output().contains("hush"), "{:?}", win.output());
-    assert_eq!(one(&w, say(Some(&boss), &kid, "yes-b2", Some(seq))).await, json!({"ok": true, "term": kid, "seq": seq}));
-    win.wait_output("yes-b2\r\nyes-b2");
-    assert_eq!(one(&w, say(Some(&boss), &kid, "hush-b3", Some(seq))).await, json!({"error": "typed", "term": kid}));
+    // More than a key is nothing typed: the answer still goes.
+    assert_eq!(one(&w, say(Some(&boss), &kid, "hush-b2", Some(seq))).await, json!({"error": "not a key", "term": kid}));
+    assert_eq!(one(&w, say(Some(&boss), &kid, "7", Some(seq))).await, json!({"ok": true, "term": kid, "seq": seq}));
+    win.wait_output("7");
+    assert_eq!(one(&w, say(Some(&boss), &kid, "8", Some(seq))).await, json!({"error": "typed", "term": kid}));
+    assert!(!win.output().contains("hush"), "{:?}", win.output());
+    w.stop().await;
+}
+
+/// Claude Code's box for a permission takes a pasted text for its next message, and Enter after a typed "no" for a yes.
+/// Its box for a question takes a pasted text as the answer.
+#[tokio::test]
+async fn a_permission_takes_one_key_and_a_question_text() {
+    let w = Worker::start(None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let status = |state: &str, kind: Value| {
+        json!({"say": true, "by": {"dev": DEV, "term": boss, "name": "boss"}, "st": {"state": state, "seq": 9},
+            "ps": {"state": state, "kind": kind, "since": 1, "stopped": 0, "seq": 4}})
+    };
+    let (asks, question) = (status("blocked", json!("permission")), status("blocked", json!("question")));
+    // What is sent for a text with Enter and the key Tab; none: refused.
+    type Sent = Option<(&'static str, bool, &'static [&'static str])>;
+    let cases: [(&Value, &str, u64, Sent); 10] = [
+        (&asks, "1", 9, Some(("", false, &["1", "Tab"]))),
+        (&asks, "好", 9, Some(("", false, &["好", "Tab"]))),
+        (&asks, "", 9, Some(("", true, &["Tab"]))),
+        (&asks, "no", 9, None),
+        (&asks, "1 ", 9, None),
+        // A program that does not say what it asks.
+        (&status("blocked", Value::Null), "no", 9, None),
+        (&question, "Green", 9, Some(("Green", true, &["Tab"]))),
+        (&question, "2", 9, Some(("2", true, &["Tab"]))),
+        // A code to log in with.
+        (&status("blocked", json!("auth")), "ab-12", 9, Some(("ab-12", true, &["Tab"]))),
+        // For another state: the run refuses it, and says so.
+        (&asks, "no", 8, Some(("no", true, &["Tab"]))),
+    ];
+    for (status, text, n, want) in cases {
+        let (task, mut asked) = fake_holder(&w, status.clone(), |_| Some("{\"ok\":true,\"seq\":9}\n".into()));
+        let mut req = say(Some(&boss), FAKE, text, Some(n));
+        req["keys"] = json!(["Tab"]);
+        let r = one(&w, req).await;
+        let sent = asked.try_recv().ok().map(|h| h.say.unwrap());
+        let sent = sent.map(|s| (s.text.unwrap_or_default(), s.enter, s.keys));
+        assert_eq!(sent, want.map(|(t, e, k)| (t.into(), e, k.iter().map(|k| k.to_string()).collect())), "{text:?} {n} {status}");
+        assert_eq!(r["error"], if want.is_none() { json!("not a key") } else { Value::Null }, "{text:?} {n} {status}");
+        task.abort();
+        let _ = task.await;
+    }
     w.stop().await;
 }
 
