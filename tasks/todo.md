@@ -3437,3 +3437,19 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [x] `cargo test --workspace`（2026-12-09）：3521 过，3 失败。`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 在 `main` 上也失败（这台 Mac 的代理）；`get_through_the_relay_goes_on_after_a_break` 等回答超时，单独重跑 4 遍都过。clippy（workspace）干净；Linux 和 Windows 只做过类型检查
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+  - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
+- 审查后没改的小问题：到期时端口已经被人改成分享给所有设备，`ls` 和 `take` 不提醒；`pack.json` 坏了的通行包 `ls` 看不到；查「别的电脑也连得到」只看 IPv4；`ls --log` 里「来取」多了会把「给」挤出最近 50 条
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
