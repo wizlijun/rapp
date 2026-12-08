@@ -97,6 +97,18 @@ fn on_a_share(path: &str, windows: bool) -> bool {
     windows && path.chars().take_while(|c| matches!(c, '/' | '\\')).count() >= 2
 }
 
+/// Strips a Windows verbatim local drive prefix (`\\?\C:\…`, produced e.g. by `fs::canonicalize`) without
+/// touching UNC shares (`\\?\UNC\…`) or device paths (`\\.\…`).
+fn strip_verbatim_drive(path: &str) -> &str {
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        let b = rest.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') {
+            return rest;
+        }
+    }
+    path
+}
+
 /// The absolute path that `written` means to a program in `cwd`; None for a relative one when that is not known, and for one
 /// on a server.
 pub(super) fn resolve(written: &str, cwd: Option<&Path>, home: &Path) -> Option<PathBuf> {
@@ -113,8 +125,12 @@ fn resolve_on(written: &str, cwd: Option<&Path>, home: &Path, windows: bool) -> 
         None if path.is_absolute() => path.to_path_buf(),
         None => cwd?.join(path),
     };
-    // Where `cwd` or `home` is on a share, so is what is joined to it.
-    Some(path).filter(|p| p.is_absolute() && !on_a_share(&p.to_string_lossy(), windows) && !by_a_server(p))
+    // Where `cwd` or `home` is on a share, so is what is joined to it; a local verbatim drive (`\\?\C:\…`) is not a share.
+    Some(path).filter(|p| {
+        p.is_absolute()
+            && !on_a_share(strip_verbatim_drive(&p.to_string_lossy()), windows)
+            && !by_a_server(p)
+    })
 }
 
 #[cfg(test)]
