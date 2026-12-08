@@ -7,6 +7,7 @@ pub mod fg;
 pub mod fit;
 pub mod grid;
 pub mod holder;
+pub mod input_box;
 pub mod launch;
 pub mod launch_win;
 pub mod local;
