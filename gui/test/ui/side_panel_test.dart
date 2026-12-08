@@ -270,6 +270,8 @@ void main() {
     expect(s.prefs.askOverMb, 20);
     expect(UiPrefs.load('${tmp.path}/devices/dev1').askOverMb, 20);
     expect(find.descendant(of: box, matching: find.text('20 MB')), findsOneWidget);
+    expect(find.textContaining('取到本机的文件'), findsOneWidget);
+    expect(find.byKey(const Key('from-clear')), findsOneWidget);
   });
 
   testWidgets('the AI tidy switch saves', (tester) async {

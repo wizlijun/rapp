@@ -1,10 +1,12 @@
-// How a file that is here now is shown: what it is, what could run, and who shows it on a phone or tablet
-// (session-resources spec §6.2, §14, §16).
+// How a file that is here now is shown: what it is, what could run, and who shows it (session-resources spec §6.2, §14,
+// §16).
 import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
 
 import '../mobile_channel.dart';
+import '../platform_caps.dart';
+import '../system_open.dart';
 import '../ui/resources_state.dart' show hhmm;
 
 /// The last name in [path], of any system.
@@ -87,8 +89,36 @@ bool _hasNul(String path) {
   }
 }
 
-/// Says from when a copy is.
-String gotWords(DateTime at) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
+/// Says from when a copy is. [sent]: its device sent it here.
+String gotWords(DateTime at, {bool sent = false}) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} ${sent ? '送来' : '取'}的';
+
+Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
+
+/// Opens [f] on this device: with [showCopy] on a phone or tablet, by the system on a computer, where what could run is only
+/// shown in its folder. Gives what to tell the person about that, if anything. Never throws.
+Future<String?> openCopy(ViewFile f,
+    {required Future<void> Function(ViewFile f) view,
+    String? os,
+    Future<bool> Function(String path)? openLocal,
+    Future<bool> Function(String path)? reveal,
+    Future<bool> Function(String path)? executable}) async {
+  final path = f.path;
+  os ??= Platform.operatingSystem;
+  try {
+    if (caps.systemOpen) {
+      await showCopy(f, view: view, os: os);
+      return null;
+    }
+    // A copy never has the bit; the file of a session on this very computer can.
+    if (runnable(path, os, executable: os != 'windows' && await (executable ?? _hasRunBit)(path))) {
+      await (reveal ?? revealInFolder)(path);
+      return '这个文件能运行，没有直接打开';
+    }
+    return await (openLocal?.call(path) ?? openWithSystem(path, OpenKind.file)) ? null : '没有能打开它的应用';
+  } catch (_) {
+    return '没有打开';
+  }
+}
 
 /// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
 /// by the system. What could run is only shared.

@@ -227,6 +227,21 @@ void main() {
     expect(files.gets.single.stopped, isTrue);
   });
 
+  test('whoever shows what is kept here hears of the end of each get', () async {
+    await open(app);
+    for (final (i, o) in [s.fileOpenerOf(1)!, s.fileOpenerFor('111', app)!].indexed) {
+      final before = s.copies.value;
+      unawaited(o.open(FileTarget(s.termFilesOf(1)!.files.single, 'docs/a.md'),
+          view: (_) async => true, confirm: (_, {required there}) async => BigFile.cancel));
+      await flush();
+      expect(s.copies.value, before);
+      // A part is kept too when it is broken off.
+      i == 0 ? files.gets.last.big() : o.stop();
+      await flush();
+      expect(s.copies.value, before + 1);
+    }
+  });
+
   /// Taps the file on the screen, which turns out big; whether 「在远端打开」 was offered, which is the answer then.
   Future<bool> tapBig(FileOpener o, {int sid = 1}) async {
     bool? offered;

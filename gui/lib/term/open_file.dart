@@ -1,13 +1,11 @@
 // A tap on a file in a terminal: it is got from its device and opened here (session-resources spec §14).
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../phone/widgets.dart' show phoneTap;
-import '../platform_caps.dart';
-import '../system_open.dart';
+import '../system_open.dart' show openUrl;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
@@ -27,8 +25,6 @@ const _listWait = Duration(seconds: 2);
 
 /// What a person wants with a big file: have it opened on its own device, get it all the same, or neither.
 enum BigFile { there, download, cancel }
-
-Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
 
 const _notHanded = 'not handed over';
 
@@ -74,14 +70,12 @@ class FileOpener {
     required this.opens,
     required this.openApp,
     required this.tell,
-    String? os,
-    Future<bool> Function(String path)? openLocal,
-    Future<bool> Function(String path)? reveal,
-    Future<bool> Function(String path)? executable,
-  })  : _os = os ?? Platform.operatingSystem,
-        _openLocal = openLocal ?? ((p) => openWithSystem(p, OpenKind.file)),
-        _reveal = reveal ?? revealInFolder,
-        _executable = executable ?? _hasRunBit;
+    this.ended,
+    this.os,
+    this.openLocal,
+    this.reveal,
+    this.executable,
+  });
 
   final FilesApi api;
 
@@ -106,8 +100,13 @@ class FileOpener {
 
   /// Puts a word where the app speaks to the person wherever they are.
   final void Function(String words) tell;
-  final String _os;
-  final Future<bool> Function(String path) _openLocal, _reveal, _executable;
+
+  /// Told when a get has ended, however it did: what is kept here may be different now.
+  final void Function()? ended;
+
+  /// For tests: as in [openCopy].
+  final String? os;
+  final Future<bool> Function(String path)? openLocal, reveal, executable;
 
   final _note = ValueNotifier<String?>(null);
   Timer? _noteTimer;
@@ -180,7 +179,8 @@ class FileOpener {
     // Said before it opens: that can take as long as the app is up (xdg-open).
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
-    final more = await _show(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale), (f) async {
+    final more = await openCopy(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale),
+        os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
       final told = '${nameOf(f.source)} 取到了，再点一次就打开';
       tell(told);
@@ -233,7 +233,7 @@ class FileOpener {
 
   Future<GotFile> _fetch(TermFile f, int? askOver) async {
     try {
-      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
+      return await _getOnce(f, askOver);
     } on FileError catch (e) {
       _get = null;
       if (_stopped || e.why != _notHanded) rethrow;
@@ -244,25 +244,14 @@ class FileOpener {
       } catch (_) {}
       if (_stopped || now == null || !now.items.any((x) => x.addr == f.addr)) rethrow;
     }
-    return (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
+    return _getOnce(f, askOver);
   }
 
-  /// Opens [f] on this device, or only shows where it is; what to tell about that.
-  Future<String?> _show(ViewFile f, Future<void> Function(ViewFile f) view) async {
-    final path = f.path;
+  Future<GotFile> _getOnce(TermFile f, int? askOver) async {
     try {
-      if (caps.systemOpen) {
-        await showCopy(f, view: view, os: _os);
-        return null;
-      }
-      // A copy never has the bit; the file of a session on this very computer can.
-      if (runnable(path, _os, executable: _os != 'windows' && await _executable(path))) {
-        await _reveal(path);
-        return '这个文件能运行，没有直接打开';
-      }
-      return await _openLocal(path) ? null : '没有能打开它的应用';
-    } catch (_) {
-      return '没有打开';
+      return await (_get = api.get(device, f.addr, askOver: askOver, refs: true)).done;
+    } finally {
+      ended?.call();
     }
   }
 

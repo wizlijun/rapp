@@ -566,6 +566,7 @@ class MainState extends ChangeNotifier {
       final p = e.path;
       if (p != null && p.startsWith(old)) e.path = '${d.root}/${p.substring(old.length)}';
     }
+    copiesChanged();
     notifyListeners();
   }
 
@@ -712,7 +713,16 @@ class MainState extends ChangeNotifier {
           say(told);
           return told;
         },
-        tell: say);
+        tell: say,
+        ended: copiesChanged);
+  }
+
+  /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
+  /// this app knows: who shows them reads them again.
+  final copies = ValueNotifier(0);
+
+  void copiesChanged() {
+    if (!_disposed) copies.value++;
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
@@ -751,7 +761,8 @@ class MainState extends ChangeNotifier {
           unawaited(openOrSwitch(device, app, name));
           return null;
         },
-        tell: say);
+        tell: say,
+        ended: copiesChanged);
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
@@ -8319,6 +8330,7 @@ class MainState extends ChangeNotifier {
     for (final o in _fileOpeners.values.followedBy(_listedOpeners.values)) {
       o.dispose();
     }
+    copies.dispose();
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();
