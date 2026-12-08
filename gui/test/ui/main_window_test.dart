@@ -557,6 +557,7 @@ void main() {
     await settle(tester);
     expect(find.byType(LocalSection), findsOneWidget);
     expect(find.byKey(const ValueKey('state-service-local')), findsOneWidget);
+    expect(find.byKey(const ValueKey('local-term-apps')), findsOneWidget);
     final devTab = find.byType(DevicesTab);
     expect(find.descendant(of: devTab, matching: find.byType(StateSection)), findsOneWidget);
     expect(find.descendant(of: devTab, matching: find.text('中心服务')), findsWidgets);
