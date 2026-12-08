@@ -1,18 +1,20 @@
-//! Official X-ASR speech pack download (WinHTTP via rapphub.com redirect), SHA-256 verification (BCrypt),
-//! disk space check, legacy WeChat model cleanup, and unpacking (`rapp_speech_xasr::pack::unpack`).
+//! Official X-ASR speech pack download (WinHTTP via rapphub.com redirect with HTTP Range resume),
+//! SHA-256 verification (BCrypt), disk space check, legacy WeChat model cleanup, and unpacking
+//! (`rapp_speech_xasr::pack::unpack`).
 
-use super::plan::{XasrPackInfo, XasrPaths};
+use super::plan::{PartState, XasrPackInfo, XasrPaths};
 use anyhow::{Context, Result};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts, URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
+    WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts, URL_COMPONENTS,
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_FLAG_SECURE, WINHTTP_INTERNET_SCHEME, WINHTTP_OPEN_REQUEST_FLAGS,
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
@@ -49,10 +51,13 @@ fn path_wide_null(p: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// Cleans leftover `.part` and `.tmp` from an interrupted X-ASR download/unpack.
-pub fn clean_stale(paths: &XasrPaths) {
-    let _ = fs::remove_file(&paths.part);
+/// Cleans leftover `.tmp` unpack dir and invalid (empty or oversized) `.part` files,
+/// while preserving valid partial/complete `.part` files so interrupted downloads resume cleanly.
+pub fn clean_stale(paths: &XasrPaths, expected_size: u64) {
     let _ = fs::remove_dir_all(&paths.tmp);
+    if paths.part.exists() && paths.part_state(expected_size) == PartState::Empty {
+        let _ = fs::remove_file(&paths.part);
+    }
 }
 
 /// Removes legacy WeChat model files (`local/wx-asr`, `.part`, `.tmp`) left by versions <= 0.15.147.
@@ -169,7 +174,13 @@ impl Drop for WinHttpHandle {
     }
 }
 
-fn fetch_url_to_file<F>(url: &str, max_bytes: u64, dest: &Path, mut on_progress: F) -> Result<u64, DownloadError>
+fn fetch_url_to_file<F>(
+    url: &str,
+    max_bytes: u64,
+    resume_from: u64,
+    dest: &Path,
+    mut on_progress: F,
+) -> Result<u64, DownloadError>
 where
     F: FnMut(u64),
 {
@@ -239,6 +250,19 @@ where
     }
     let request = WinHttpHandle(request);
 
+    if resume_from > 0 {
+        let range_hdr: Vec<u16> = format!("Range: bytes={resume_from}-\r\n")
+            .encode_utf16()
+            .collect();
+        unsafe {
+            let _ = WinHttpAddRequestHeaders(
+                request.0,
+                &range_hdr,
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            );
+        }
+    }
+
     unsafe {
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)
             .map_err(|e| DownloadError::new("network", format!("WinHttpSendRequest: {e}")))?;
@@ -259,7 +283,13 @@ where
         )
         .map_err(|e| DownloadError::new("network", format!("WinHttpQueryHeaders: {e}")))?;
     }
-    if status_code != 200 {
+
+    let resuming = resume_from > 0 && status_code == 206;
+    if status_code == 416 && resume_from > 0 {
+        let _ = fs::remove_file(dest);
+        return Err(DownloadError::new("network", "HTTP 416 range not satisfiable"));
+    }
+    if status_code != 200 && !resuming {
         return Err(DownloadError::new("network", format!("HTTP {status_code}")));
     }
 
@@ -267,10 +297,20 @@ where
         fs::create_dir_all(parent)
             .map_err(|e| DownloadError::new("disk", format!("create_dir_all: {e}")))?;
     }
-    let mut file = File::create(dest)
-        .map_err(|e| DownloadError::new("disk", format!("create part file: {e}")))?;
+    let mut file = if resuming {
+        OpenOptions::new()
+            .append(true)
+            .open(dest)
+            .map_err(|e| DownloadError::new("disk", format!("open part file for append: {e}")))?
+    } else {
+        File::create(dest)
+            .map_err(|e| DownloadError::new("disk", format!("create part file: {e}")))?
+    };
 
-    let mut total_read: u64 = 0;
+    let mut total_read: u64 = if resuming { resume_from } else { 0 };
+    if resuming {
+        on_progress(total_read);
+    }
     let mut last_emit = Instant::now() - Duration::from_secs(1);
     let mut buf = vec![0u8; 64 * 1024];
 
@@ -317,22 +357,38 @@ where
     Ok(total_read)
 }
 
-/// Downloads, verifies (size + SHA-256), and unpacks/converts the official X-ASR speech pack.
+/// Downloads (resuming from an existing `.part` via HTTP Range when possible), verifies (size + SHA-256),
+/// and unpacks/converts the official X-ASR speech pack.
 pub fn download_and_unpack<FP, FU>(
     pack: &XasrPackInfo,
     attempt: u32,
     paths: &XasrPaths,
-    on_progress: FP,
+    mut on_progress: FP,
     mut on_unpacking: FU,
 ) -> std::result::Result<(), DownloadError>
 where
     FP: FnMut(u64),
     FU: FnMut(),
 {
-    let _ = fs::remove_file(&paths.part);
+    let part_state = paths.part_state(pack.size);
+    if part_state == PartState::Empty && paths.part.exists() {
+        let _ = fs::remove_file(&paths.part);
+    }
+
     let url = pack.url_for_attempt(attempt, super::plan::on_china_time());
     let res = (|| -> std::result::Result<(), DownloadError> {
-        let bytes = fetch_url_to_file(&url, pack.size, &paths.part, on_progress)?;
+        let bytes = match part_state {
+            PartState::Complete => {
+                on_progress(pack.size);
+                pack.size
+            }
+            PartState::Partial(existing) => {
+                fetch_url_to_file(&url, pack.size, existing, &paths.part, &mut on_progress)?
+            }
+            PartState::Empty => {
+                fetch_url_to_file(&url, pack.size, 0, &paths.part, &mut on_progress)?
+            }
+        };
         on_unpacking();
         if bytes != pack.size {
             return Err(DownloadError::new(
@@ -353,7 +409,12 @@ where
         Ok(())
     })();
 
-    let _ = fs::remove_file(&paths.part);
+    // Keep `.part` after a network hiccup so clicking 重试 resumes via HTTP Range;
+    // remove `.part` once unpacked or when verification/unpacking failed.
+    let keep_part = matches!(&res, Err(e) if e.code == "network");
+    if !keep_part {
+        let _ = fs::remove_file(&paths.part);
+    }
     if res.is_err() {
         let _ = fs::remove_dir_all(&paths.tmp);
     }
@@ -415,6 +476,26 @@ mod tests {
             sha256: "0000000000000000000000000000000000000000000000000000000000000000".into(),
         };
         assert!(verify_and_unpack_local(&pack2, &paths).is_err());
+    }
+
+    #[test]
+    fn clean_stale_keeps_resumable_part_and_drops_tmp_and_bad_part() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = XasrPaths::from_local_dir(tmp.path());
+        fs::create_dir_all(&paths.tmp).unwrap();
+        fs::write(&paths.part, b"partial").unwrap();
+        clean_stale(&paths, 100);
+        assert!(!paths.tmp.exists());
+        assert!(paths.part.exists());
+
+        // Oversized or empty `.part` is removed.
+        fs::write(&paths.part, b"").unwrap();
+        clean_stale(&paths, 100);
+        assert!(!paths.part.exists());
+
+        fs::write(&paths.part, b"toolong").unwrap();
+        clean_stale(&paths, 3);
+        assert!(!paths.part.exists());
     }
 
     #[test]
