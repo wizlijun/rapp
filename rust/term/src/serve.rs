@@ -619,7 +619,7 @@ impl Worker {
                 resume: s.resume.is_some(),
                 key: s.key,
                 name: s.name,
-                prog: s.prog,
+                prog: s.prog.map(plain),
                 saved: s.saved,
             })
             .collect();
@@ -2254,7 +2254,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_local_list_of_saved_terminals_drops_control_and_invisible_characters() {
+    async fn the_lists_of_saved_terminals_drop_control_and_invisible_characters() {
         let d = tempfile::tempdir().unwrap();
         let w = worker_in(d.path(), None);
         let s = crate::pty::saved::Snapshot {
@@ -2265,6 +2265,7 @@ mod tests {
         crate::pty::saved::write(&w.opts.pty_dir, &s).unwrap();
         let local = w.saved_local().await;
         assert_eq!((&local[0]["cmd"], &local[0]["prog"]), (&json!("ec[31mho hi"), &json!("vim")), "{local:?}");
+        assert_eq!(w.hosts(&[]).await[0].saved[0].prog.as_deref(), Some("vim"));
     }
 
     #[cfg(unix)]

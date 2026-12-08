@@ -75,11 +75,15 @@ pub struct Resume {
 }
 
 impl Resume {
-    /// What is kept of a report; none when its command may not be stored. A directory that is too long or has control
-    /// characters is left out: one read from the system may hold anything.
+    /// What is kept of a report; none when it is not [`Resume::ok`].
     pub fn of(argv: &[String], cwd: Option<&str>, at: u64) -> Option<Resume> {
-        let cwd = cwd.filter(|d| d.len() <= MAX_CWD && !d.chars().any(char::is_control));
-        resume_ok(argv).then(|| Resume { argv: argv.to_vec(), cwd: cwd.map(Into::into), at })
+        Some(Resume { argv: argv.to_vec(), cwd: cwd.map(Into::into), at }).filter(Resume::ok)
+    }
+
+    /// Whether it may be stored: `resume_ok`, and not with a directory that is too long or has control characters (one
+    /// read from the system may hold anything). Without its directory the session would not be found.
+    pub fn ok(&self) -> bool {
+        resume_ok(&self.argv) && self.cwd.as_ref().is_none_or(|d| d.len() <= MAX_CWD && !d.chars().any(char::is_control))
     }
 }
 
@@ -222,14 +226,22 @@ pub fn clean_cmd(raw: &str) -> (Option<String>, Option<String>) {
     (Some(line.to_string()), prog)
 }
 
+/// [`secret_name`] for a reported command: of a URL the name in its query, a path is none, and the word `bypass` is no
+/// `pass` (`codex --dangerously-bypass-approvals-and-sandbox`).
+fn secret_option(name: &str) -> bool {
+    let name = name.rsplit(['?', '&']).next().unwrap_or_default();
+    let part = |p: &str| !p.eq_ignore_ascii_case("bypass") && secret_name(p);
+    !name.contains('/') && name.split(|c: char| !c.is_ascii_alphanumeric()).any(part)
+}
+
 /// Whether a reported command may be stored: not too long, and without a known kind of secret. Narrower than
 /// `clean_cmd`, to which a session id, a long word of letters and digits, is a secret too. A word of `argv` may be a
 /// command line itself (`sh -c`), so the words in it are looked at.
 pub fn resume_ok(argv: &[String]) -> bool {
     let lens = || argv.iter().map(|a| a.chars().count());
     let secret = |w: &str| {
-        let name = w.rsplit_once('=').map(|(name, _)| name).or(w.starts_with('-').then_some(w));
-        name.is_some_and(secret_name) || w.split('=').any(known_token)
+        let names = w.rsplit_once('=').map(|(names, _)| names).or(w.starts_with('-').then_some(w));
+        names.is_some_and(|n| n.split('=').any(secret_option)) || w.split('=').any(known_token)
     };
     lens().all(|n| n <= MAX_ARG)
         && lens().sum::<usize>() <= MAX_ARGV
@@ -594,6 +606,10 @@ mod tests {
             "codex resume 0b5c1d2e3f4a4b5c8d6e7f8091a2b3c4 -c model=o3",
             "pi --session /Users/b/my/keys/0b5c.jsonl",
             "git clone https://h/r?x=1 me@h:r",
+            "codex --dangerously-bypass-approvals-and-sandbox resume x",
+            "tool --BYPASS=1 --no_bypass",
+            "pi --session=/x/monkey/a=b",
+            "cc -I/x/monkey/include",
         ] {
             assert!(resume_ok(&words(line)), "{line}");
         }
@@ -609,6 +625,12 @@ mod tests {
             "x sk-abc",
             "x --with=ghp_abc",
             "x --env=A=ghp_abc",
+            "x --bypass-token y",
+            "x --bypass-pass=y",
+            "x --bypassword y",
+            "x --file=/x/a=b=token=y",
+            "curl https://h/r?a=1&api_key=y",
+            "curl --url=https://h/r?token=y",
             "git clone https://u:p@h/",
         ] {
             assert!(!resume_ok(&words(line)), "{line}");

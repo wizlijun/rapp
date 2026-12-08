@@ -588,12 +588,12 @@ async fn restore_fills_what_the_program_reported() {
     let (cwd, other) = (home.path().join("work dir"), home.path().join("other"));
     std::fs::create_dir(&cwd).unwrap();
     std::fs::create_dir(&other).unwrap();
-    let snap = save_reported(&term, k, &["echo", "a b", "it's"], &cwd);
+    let snap = save_reported(&term, k, &["echo", "a b", "it's", "!!"], &cwd);
     let mut w = zsh_window(&term, home.path(), &["--cwd", other.to_str().unwrap(), "--restore", k]);
     wait_dir(&term);
     let mut v = Viewer::connect(&term, "work").await;
     v.open().await;
-    v.wait_text(r"echo 'a b' 'it'\''s'", 1).await;
+    v.wait_text(r"echo 'a b' 'it'\''s' '!!'", 1).await;
     // Typed, not run.
     let end = Instant::now() + Duration::from_secs(3);
     while let Some(left) = end.checked_duration_since(Instant::now()) {
@@ -606,8 +606,95 @@ async fn restore_fills_what_the_program_reported() {
     assert_eq!(Path::new(&s.cwd.unwrap()).canonicalize().unwrap(), cwd.canonicalize().unwrap());
     // Run, it is a command like any other.
     w.type_in(b"\r");
-    v.wait_text("a b it's", 1).await;
+    v.wait_text("a b it's !!", 1).await;
     wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+#[tokio::test]
+async fn a_resume_that_cannot_be_filled_now_is_kept() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000a9";
+    // On a volume that is not there yet, say.
+    let snap = save_reported(&term, k, &["claude", "--resume", "x"], &home.path().join("later"));
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("claude --continue");
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((s.cmd.as_deref(), &s.resume), (Some("claude"), &snap.resume));
+    // Past a few more writes: the shell has reported its directory since.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.cwd.is_some());
+    assert_eq!(s.resume, snap.resume);
+    // The user goes on with something else.
+    w.type_in(b"\x15true\r");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+/// A bash in the C locale, its line in vi mode and its prompt `ps1`, that restores `k`.
+fn c_bash(term: &Path, home: &Path, k: &str, ps1: &str) -> Window {
+    std::fs::write(home.join(".bash_profile"), format!("PS1='{ps1}'\nset -o vi\n")).unwrap();
+    let env = [("HOME", home.display().to_string()), ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin".into()), ("TERM", "xterm-256color".into()), ("LC_ALL", "C".into())];
+    Window::start_env(term, &["--restore", k, "--", "/bin/bash", "-l"], &env, &SEALED)
+}
+
+#[tokio::test]
+async fn a_bash_without_utf8_gets_nothing_it_would_take_for_keys() {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return;
+    }
+    let (d, home) = (short_dir(), tempfile::tempdir().unwrap());
+    let term = d.path().join("t");
+    let k = "00000000000000aa";
+    // The last byte of 不 is ESC Ctrl-M there, which runs the line.
+    let mut snap = save_reported(&term, k, &["echo", "RAN", "不"], home.path());
+    (snap.cmd, snap.prog) = (Some("echo RAN 不".into()), Some("echo".into()));
+    saved::write(&term, &snap).unwrap();
+    let mut w = c_bash(&term, home.path(), k, "$ ");
+    wait_dir(&term);
+    // The prompt is known to be empty, as nothing is still to be typed.
+    let end = Instant::now() + WAIT;
+    while wait_status(&term, "work").await.prompt != Some(true) {
+        assert!(Instant::now() < end, "never at an empty prompt: {:?}", w.output());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!w.output().contains("RAN"), "{:?}", w.output());
+    assert_eq!(wait_status(&term, "work").await.prompt, Some(true));
+    // It waits as if it were typed.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300);
+    assert_eq!((&s.cmd, &s.prog, &s.resume), (&snap.cmd, &snap.prog, &snap.resume));
+    w.type_in(b"echo O''K\r");
+    w.wait_output("OK");
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+#[tokio::test]
+async fn the_longest_line_reaches_bash_whole() {
+    if !Path::new("/bin/bash").is_file() {
+        eprintln!("note: /bin/bash is not installed here; the test is skipped");
+        return;
+    }
+    let (d, home) = (short_dir(), tempfile::tempdir().unwrap());
+    let term = d.path().join("t");
+    let k = "00000000000000ab";
+    let out = home.path().join("out");
+    // 1000 bytes, with what a shell would take from its history if the quotes did not hold.
+    let start = r"printf '%s\n' 'it'\''s' '!!' ";
+    let long = "x".repeat(1000 - start.len());
+    save_reported(&term, k, &["printf", "%s\\n", "it's", "!!", &long], home.path());
+    // The prompt takes its time behind the mark, so the line is typed while the terminal driver still collects lines.
+    let mut w = c_bash(&term, home.path(), k, "$(sleep 1)GO> ");
+    let end = Instant::now() + WAIT;
+    while !w.output().split_once("GO> ").is_some_and(|(_, line)| line.matches('x').count() >= long.len()) {
+        assert!(Instant::now() < end, "never typed whole: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    w.type_in(format!(" > {}\r", out.display()).as_bytes());
+    let end = Instant::now() + WAIT;
+    while !std::fs::read_to_string(&out).unwrap_or_default().ends_with("x\n") {
+        assert!(Instant::now() < end, "never ran: {:?}", w.output());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("it's\n!!\n{long}\n"));
 }
 
 #[tokio::test]

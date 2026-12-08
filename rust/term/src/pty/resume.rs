@@ -85,6 +85,11 @@ const TABLE: &[Resume] = &[
     },
 ];
 
+/// The longest line that is typed, in bytes. It is sent at the prompt's mark, when the shell may not read key by key yet:
+/// the terminal driver still collects lines then, and macOS's keeps 1024 bytes of one and drops the rest. A command
+/// that was cut must never stand there.
+const MAX_LINE: usize = 1000;
+
 /// What to pre-type in a restored terminal.
 #[derive(Debug, PartialEq)]
 pub struct Fill {
@@ -95,30 +100,57 @@ pub struct Fill {
     pub reported: bool,
 }
 
-/// What a terminal restored from `s`, which runs `shell`, gets: the command its program reported, if that can be typed
-/// there and its directory `is_dir` still; else the one it had, through the table.
-pub fn fill(s: &Snapshot, shell: &str, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
+/// What a terminal restored from `s`, which runs `shell` in `locale`, gets: the command its program reported, if that can
+/// be typed there and its directory `is_dir` still; else the one it had, through the table; none if that cannot either.
+pub fn fill(s: &Snapshot, shell: &str, locale: &str, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
     // Checked again: the file may have been edited.
-    let usable = |r: &&saved::Resume| saved::resume_ok(&r.argv) && r.cwd.as_deref().is_none_or(is_dir);
+    let usable = |r: &&saved::Resume| r.ok() && r.cwd.as_deref().is_none_or(is_dir);
     let reported = s.resume.as_ref().filter(usable).and_then(|r| {
-        Some(Fill { text: line(&r.argv, shell)?, cwd: r.cwd.clone(), reported: true })
+        Some(Fill { text: line(&r.argv, shell, locale)?, cwd: r.cwd.clone(), reported: true })
     });
     reported.or_else(|| {
         let cmd = s.cmd.as_ref().or(s.prog.as_ref())?;
-        Some(Fill { text: prefill(cmd), cwd: None, reported: false })
+        let text = Some(prefill(cmd)).filter(|t| arrives(t, shell, locale))?;
+        Some(Fill { text, cwd: None, reported: false })
     })
 }
 
+/// The locale of a program with the variables `var`, for the characters it reads; empty when none says.
+pub fn locale(var: impl Fn(&str) -> Option<String>) -> String {
+    ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().filter_map(var).find(|v| !v.is_empty()).unwrap_or_default()
+}
+
+/// Whether `text` typed in `shell` is in its line as it is. Where the locale is not UTF-8, bash (also as macOS's `sh`)
+/// takes a byte from 0x80 on for ESC and a key: `不` has ESC Ctrl-M in it, which runs the line in vi mode. zsh does not.
+fn arrives(text: &str, shell: &str, locale: &str) -> bool {
+    let locale = locale.to_ascii_lowercase();
+    let keys = ["bash", "sh"].contains(&base(shell)) && !locale.contains("utf-8") && !locale.contains("utf8");
+    text.len() <= MAX_LINE && (text.is_ascii() || !keys)
+}
+
+fn base(shell: &str) -> &str {
+    shell.rsplit('/').next().unwrap_or_default()
+}
+
+/// Whether nothing, or only a blank, shows where `c` is: Unicode's Default_Ignorable_Code_Point, and the two that end a
+/// line. More than `ps::invisible`, which leaves in what an emoji in a message needs.
+fn hidden(c: char) -> bool {
+    matches!(c as u32,
+        0xad | 0x34f | 0x61c | 0x115f..=0x1160 | 0x17b4..=0x17b5 | 0x180b..=0x180f | 0x200b..=0x200f | 0x2028..=0x202e
+        | 0x2060..=0x206f | 0x3164 | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff0..=0xfff8 | 0x1bca0..=0x1bca3
+        | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff)
+}
+
 /// `argv` as a line to type in `shell`, which hands the words on as they are. None for a shell whose quotes are not
-/// known here, and for what does not show as what it is, or would be a key.
-pub fn line(argv: &[String], shell: &str) -> Option<String> {
-    let shell = shell.rsplit('/').next().filter(|s| ["zsh", "bash", "fish"].contains(s))?;
+/// known here, and for what does not show as what it is, would be a key, or is too long.
+pub fn line(argv: &[String], shell: &str, locale: &str) -> Option<String> {
+    let name = Some(base(shell)).filter(|s| ["zsh", "bash", "fish"].contains(s))?;
     // With a `=` the first word would set a variable, and the next one be run.
     argv.first().filter(|p| !p.is_empty() && !p.contains('='))?;
-    if argv.iter().flat_map(|a| a.chars()).any(|c| c.is_control() || super::ps::invisible(c)) {
+    if argv.iter().flat_map(|a| a.chars()).any(|c| c.is_control() || hidden(c)) {
         return None;
     }
-    crate::serve::commands::quote_words(argv, shell == "fish")
+    crate::serve::commands::quote_words(argv, name == "fish").filter(|l| arrives(l, shell, locale))
 }
 
 /// The command as it is to be pre-typed (never with a line end: the user presses Enter).
@@ -274,6 +306,8 @@ mod tests {
         w.iter().map(|w| w.to_string()).collect()
     }
 
+    const UTF8: &str = "en_US.UTF-8";
+
     /// Every shell here hands the words on as they were reported.
     #[cfg(unix)]
     #[test]
@@ -282,7 +316,7 @@ mod tests {
         let mut argv = words(&["printf", "%s\\n"]);
         argv.extend(words(&odd));
         for shell in crate::shells::here().into_iter().filter(|s| ["zsh", "bash", "fish"].contains(&s.name.as_str())) {
-            let line = line(&argv, &shell.path).unwrap();
+            let line = line(&argv, &shell.path, UTF8).unwrap();
             let out = std::process::Command::new(&shell.path).args(["-c", &line]).output().unwrap();
             assert_eq!(String::from_utf8(out.stdout).unwrap().split_terminator('\n').collect::<Vec<_>>(), odd, "{}", shell.path);
         }
@@ -292,13 +326,14 @@ mod tests {
     fn each_shell_has_its_quotes() {
         let argv = words(&["claude", "--resume=x", "a b", r"a\b", "it's"]);
         for shell in ["zsh", "/bin/bash"] {
-            assert_eq!(line(&argv, shell).unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
+            assert_eq!(line(&argv, shell, "").unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
         }
-        assert_eq!(line(&argv, "/opt/bin/fish").unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
+        assert_eq!(line(&argv, "/opt/bin/fish", "").unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
     }
 
     #[test]
     fn what_is_not_filled() {
+        let line = |argv: &[String], shell: &str| line(argv, shell, UTF8);
         assert_eq!(line(&words(&["claude", "x"]), "/bin/zsh").as_deref(), Some("claude x"));
         for shell in ["/bin/sh", "tcsh", "", "/bin/zsh/", r"C:\Git\bin\bash.exe"] {
             assert_eq!(line(&words(&["claude", "x"]), shell), None, "{shell}");
@@ -307,6 +342,19 @@ mod tests {
             assert_eq!(line(&words(&["claude", bad]), "/bin/zsh"), None, "{bad:?}");
             assert_eq!(line(&words(&[bad, "x"]), "/bin/zsh"), None, "{bad:?}");
         }
+        // Nothing shows where these are, or they look like a blank or a new line.
+        let hidden = [
+            0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x200f, 0x2028, 0x2029, 0x2060, 0x206f, 0x3164, 0xfe00,
+            0xfe0f, 0xfeff, 0xffa0, 0xfff0, 0xfff8, 0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0000, 0xe0041, 0xe0fff,
+        ];
+        for c in hidden {
+            let bad = format!("a{}b", char::from_u32(c).unwrap());
+            assert_eq!(line(&words(&["claude", &bad]), "/bin/zsh"), None, "{c:x}");
+        }
+        for c in [0xac, 0xae, 0x2010, 0x2030, 0x3000, 0x3163, 0xfffd, 0x1f600, 0xe1000] {
+            let good = format!("a{}b", char::from_u32(c).unwrap());
+            assert!(line(&words(&["claude", &good]), "/bin/zsh").is_some(), "{c:x}");
+        }
         // It would set a variable and run the next word.
         assert_eq!(line(&words(&["a=b", "x"]), "/bin/zsh"), None);
         assert_eq!(line(&words(&["", "x"]), "/bin/zsh"), None);
@@ -314,10 +362,61 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_would_be_cut_is_not_filled() {
+        // Bytes, with the quotes: "a 'b…'", and three for each of these characters.
+        for (word, fits) in [("x".repeat(998), true), ("x".repeat(999), false), (format!("{} ", "x".repeat(995)), true), (format!("{} ", "x".repeat(996)), false), ("中".repeat(332), true), ("中".repeat(333), false)] {
+            let got = line(&words(&["a", &word]), "/bin/zsh", UTF8);
+            assert_eq!(got.is_some(), fits, "{} {:?}", word.len(), got.map(|l| l.len()));
+        }
+        // Nor the command it had: as it was, and with what the table adds.
+        let guess = |cmd: &str| fill(&Snapshot { cmd: Some(cmd.into()), prog: Some("a".into()), ..Default::default() }, "/bin/zsh", UTF8, |_| true).map(|f| f.text.len());
+        assert_eq!(guess(&"x".repeat(1000)), Some(1000));
+        assert_eq!(guess(&"x".repeat(1001)), None);
+        assert_eq!(guess(&"中".repeat(334)), None);
+        assert_eq!(guess(&format!("claude --model {}", "x".repeat(974))), Some(1000));
+        assert_eq!(guess(&format!("claude --model {}", "x".repeat(975))), None);
+    }
+
+    #[test]
+    fn a_bash_that_takes_bytes_for_keys_gets_only_ascii() {
+        let mut s = Snapshot {
+            cmd: Some("echo 中".into()),
+            prog: Some("echo".into()),
+            resume: Some(saved::Resume { argv: words(&["claude", "不"]), cwd: None, at: 1 }),
+            ..Default::default()
+        };
+        let got = |s: &Snapshot, shell: &str, locale: &str| fill(s, shell, locale, |_| true).map(|f| f.text);
+        for locale in ["", "C", "POSIX", "en_US", "en_US.ISO8859-1", "zh_CN.GBK"] {
+            assert_eq!(got(&s, "/bin/bash", locale), None, "{locale}");
+            assert_eq!(got(&s, "/bin/sh", locale), None, "{locale}");
+            assert_eq!(got(&s, "/bin/zsh", locale).as_deref(), Some("claude '不'"), "{locale}");
+        }
+        for locale in ["en_US.UTF-8", "zh_CN.utf8", "C.Utf-8", "UTF-8", "de_DE.UTF-8@euro"] {
+            assert_eq!(got(&s, "/bin/bash", locale).as_deref(), Some("claude '不'"), "{locale}");
+            assert_eq!(got(&s, "/bin/sh", locale).as_deref(), Some("echo 中"), "{locale}");
+        }
+        // The next there is may do.
+        s.cmd = Some("claude".into());
+        assert_eq!(got(&s, "/bin/bash", "C").as_deref(), Some("claude --continue"));
+        s.resume = Some(saved::Resume { argv: words(&["claude", "it's"]), cwd: None, at: 1 });
+        assert_eq!(got(&s, "/bin/bash", "C").as_deref(), Some(r"claude 'it'\''s'"));
+    }
+
+    #[test]
+    fn the_locale_is_the_first_that_says_something() {
+        let of = |vars: &[(&str, &str)]| locale(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        assert_eq!(of(&[]), "");
+        assert_eq!(of(&[("LANG", "a")]), "a");
+        assert_eq!(of(&[("LANG", "a"), ("LC_CTYPE", "b")]), "b");
+        assert_eq!(of(&[("LANG", "a"), ("LC_CTYPE", "b"), ("LC_ALL", "C")]), "C");
+        assert_eq!(of(&[("LANG", "a"), ("LC_CTYPE", ""), ("LC_ALL", "")]), "a");
+    }
+
+    #[test]
     fn fill_takes_the_first_there_is() {
         let resume = |argv: &[&str], cwd: Option<&str>| Some(saved::Resume { argv: words(argv), cwd: cwd.map(Into::into), at: 1 });
         let is_dir = |d: &str| d == "/w";
-        let got = |s: &Snapshot| fill(s, "/bin/zsh", is_dir);
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", UTF8, is_dir);
         let guess = |text: &str| Some(Fill { text: text.into(), cwd: None, reported: false });
         let mut s = Snapshot {
             cmd: Some("claude --model opus".into()),
@@ -345,7 +444,7 @@ mod tests {
             assert_eq!(got(&s), guess("claude --model opus --continue"), "{:?}", s.resume);
         }
         s.resume = resume(&["claude"], Some("/w"));
-        assert_eq!(fill(&s, "/bin/sh", is_dir), guess("claude --model opus --continue"));
+        assert_eq!(fill(&s, "/bin/sh", UTF8, is_dir), guess("claude --model opus --continue"));
         s.resume = None;
         s.cmd = Some("npm run dev".into());
         assert_eq!(got(&s), guess("npm run dev"));

@@ -266,10 +266,11 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     let restore = restoring.as_ref().map(|r| super::shell::Restore { venv: r.venv.clone(), conda: r.conda.clone() });
     let hook = if opts.shell_hook { hook_launch(&opts, restore.as_ref()) } else { None };
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
-    // the snapshot's until the shell reports its own.
-    let prefill_text = restoring.as_ref().and_then(|r| {
-        let fill = super::resume::fill(r, &shell_of(&opts.command), |d| Path::new(d).is_dir());
-        let resume = r.resume.clone().filter(|_| fill.as_ref().is_some_and(|f| f.reported));
+    // the snapshot's until the shell reports its own. One that cannot be typed waits too, for the next restore.
+    let fill = restoring.as_ref().and_then(|r| {
+        let locale = super::resume::locale(|k| Some(std::env::var_os(k)?.to_string_lossy().into_owned()));
+        let fill = super::resume::fill(r, &shell_of(&opts.command), &locale, |d| Path::new(d).is_dir());
+        let resume = r.resume.clone().filter(saved::Resume::ok);
         let prog = resume.as_ref().and_then(|r| r.argv.first()).map(|p| super::fg::prog_name(p));
         // Over the one given: a session is often found only from the directory it was in.
         let dir = fill.as_ref().and_then(|f| f.cwd.clone());
@@ -279,19 +280,22 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
         st.pending = r.cmd.clone().or_else(|| r.prog.clone()).or(prog);
         st.pending_resume = resume;
-        st.prefill = st.pending.is_some();
+        st.prefill = fill.is_some();
         st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
-        fill.map(|f| f.text)
+        fill
     });
+    #[cfg(unix)]
+    let reported = fill.as_ref().is_some_and(|f| f.reported);
+    let prefill_text = fill.map(|f| f.text);
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
 
     #[cfg(unix)]
     {
-        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, started, start_dir, input_rx).await
     }
     #[cfg(windows)]
     {
@@ -299,6 +303,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     }
 }
 
+/// `reported`: `prefill_text` is a command the terminal's program reported.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 async fn run_unix(
@@ -311,6 +316,7 @@ async fn run_unix(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
+    reported: bool,
     started: u64,
     start_dir: Option<PathBuf>,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -347,7 +353,7 @@ async fn run_unix(
         Some(token) => {
             cmd.env(pr::TOKEN_ENV, token.as_str());
             let mut table = pr::Table::new(token, euid);
-            if shared.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.is_some() {
+            if reported {
                 table.restored();
             }
             *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(table);
@@ -2251,7 +2257,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_strange_directory_is_not_kept() {
+    fn a_report_from_a_strange_directory_is_not_kept() {
         let d = tempfile::tempdir().unwrap();
         let odd = d.path().join("a\nb");
         std::fs::create_dir(&odd).unwrap();
@@ -2272,7 +2278,7 @@ mod tests {
         let _ = child.wait();
         assert!(read.is_some_and(|(_, cwd)| cwd.is_some_and(|c| c.ends_with("a\nb"))));
         let got = |r: Option<saved::Resume>| r.map(|r| (r.argv.join(" "), r.cwd.map(|c| c.len())));
-        assert_eq!((got(control), got(long), got(fits)), (Some(("a".into(), None)), Some(("a".into(), None)), Some(("a".into(), Some(4096)))));
+        assert_eq!((got(control), got(long), got(fits)), (None, None, Some(("a".into(), Some(4096)))));
     }
 
     #[cfg(unix)]
