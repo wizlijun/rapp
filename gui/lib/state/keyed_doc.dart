@@ -4,6 +4,16 @@
 import 'dart:convert';
 import 'dart:math';
 
+/// [v] as JSON with every object's keys sorted: the center service gives a document back with its fields in another
+/// order, which is no change.
+String canonJson(Object? v) => jsonEncode(_sorted(v));
+
+Object? _sorted(Object? v) => switch (v) {
+      Map m => {for (final k in m.keys.cast<String>().toList()..sort()) k: _sorted(m[k])},
+      List l => [for (final e in l) _sorted(e)],
+      _ => v,
+    };
+
 class KeyedItem {
   const KeyedItem(this.at, this.v);
   final int at;
@@ -90,7 +100,7 @@ class KeyedDoc {
     for (final e in current) {
       seen.add(e.key);
       final old = items[e.key];
-      if (old == null || jsonEncode(old.v) != jsonEncode(e.value)) {
+      if (old == null || canonJson(old.v) != canonJson(e.value)) {
         items[e.key] = KeyedItem(now, e.value);
         changed = true;
       }
@@ -116,7 +126,7 @@ class KeyedDoc {
 
 /// The later of two values; a tie goes to the larger JSON text, so both sides pick the same one.
 bool _later(int at1, Object? v1, int at2, Object? v2) =>
-    at1 != at2 ? at1 > at2 : jsonEncode(v1).compareTo(jsonEncode(v2)) >= 0;
+    at1 != at2 ? at1 > at2 : canonJson(v1).compareTo(canonJson(v2)) >= 0;
 
 /// The merge of two keyed docs; the same whichever side is [a].
 KeyedDoc mergeKeyed(KeyedDoc a, KeyedDoc b) {

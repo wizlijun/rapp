@@ -9,6 +9,7 @@ import 'dart:math';
 
 import '../quick/quick_prefs.dart' show QuickDoc;
 import 'center_part.dart';
+import 'keyed_doc.dart' show canonJson;
 import 'state_link.dart';
 import 'sync_log.dart';
 
@@ -198,8 +199,6 @@ class DocSync extends CenterPart {
     return QuickDoc(at, j['data']);
   }
 
-  static String _print(Object? data) => jsonEncode(data);
-
   Future<void> _pass(String name, int gen) async {
     final d = _doc(name)!;
     for (var round = 0; round < 4; round++) {
@@ -218,7 +217,7 @@ class DocSync extends CenterPart {
         data = d.data;
       } else if (first || (changedHere && server.at > synced)) {
         final merged = d.merge(d.data, server.data, first: first);
-        if (_print(merged) == _print(server.data)) {
+        if (canonJson(merged) == canonJson(server.data)) {
           _take(d, server, 'merge_same');
           return;
         }
@@ -234,7 +233,7 @@ class DocSync extends CenterPart {
       } else {
         return; // in step
       }
-      if (at != d.at || _print(data) != _print(d.data)) d.adopt(at, data);
+      if (at != d.at || canonJson(data) != canonJson(d.data)) d.adopt(at, data);
       final int status;
       final Object? reply;
       try {
@@ -264,7 +263,7 @@ class DocSync extends CenterPart {
   }
 
   void _take(SyncedDoc d, QuickDoc server, String why) {
-    if (d.at != server.at || _print(d.data) != _print(server.data)) d.adopt(server.at, server.data);
+    if (d.at != server.at || canonJson(d.data) != canonJson(server.data)) d.adopt(server.at, server.data);
     _synced[d.name] = server.at;
     _pendingSince.remove(d.name);
     _save();

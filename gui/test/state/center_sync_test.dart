@@ -29,7 +29,12 @@ class FakeCenter extends StateLink {
   int seq = 0;
   final calls = <String>[];
 
-  Object? _j(Object? o) => jsonDecode(jsonEncode(o));
+  /// As the real one gives it back: every object's keys sorted.
+  Object? _j(Object? o) => switch (o) {
+        Map m => {for (final k in m.keys.cast<String>().toList()..sort()) k: _j(m[k])},
+        List l => [for (final e in l) _j(e)],
+        _ => o,
+      };
 
   @override
   Future<Map<String, Object?>> prefsAll() async => {
@@ -216,6 +221,13 @@ void main() {
       expect(_vals(mergeKeyed(b, late)), {'x': 2});
       expect(_vals(mergeKeyed(b, early)), isEmpty);
     });
+
+    test('the order of the fields is no change', () {
+      final d = KeyedDoc()..stamp([const MapEntry('x', {'b': 1, 'a': {'d': 2, 'c': [{'f': 3, 'e': 4}]}})], 10);
+      expect(d.stamp([const MapEntry('x', {'a': {'c': [{'e': 4, 'f': 3}], 'd': 2}, 'b': 1})], 20), isFalse);
+      expect(d.items['x']!.at, 10);
+      expect(d.stamp([const MapEntry('x', {'a': {'c': [{'e': 4, 'f': 3}], 'd': 5}, 'b': 1})], 30), isTrue);
+    });
   });
 
   group('DocSync', () {
@@ -295,6 +307,45 @@ void main() {
       expect(w.projects.single.id, 't1');
       expect(w.projects.single.members.map((m) => m.key), ['d2/b2', 'd1/b1']);
       expect(merged.alias, {'m1': 't1'});
+    });
+
+    test('two devices each rename another project offline: both names stay', () async {
+      final c = FakeCenter();
+      (WorkspaceDoc, DocSync) dev(String n) {
+        final d = WorkspaceDoc(deviceDir: () => '${tmp.path}/$n/dev', sharedDir: () => '${tmp.path}/$n/shared');
+        return (d, DocSync(localDir: '${tmp.path}/$n/local', docs: [d], debounce: Duration.zero));
+      }
+
+      final (a, sa) = dev('a');
+      final (b, sb) = dev('b');
+      a.saved(ws(['A', 'B']));
+      await sa.attach(c);
+      await sb.attach(c);
+      sa.detach(reachable: false);
+      sb.detach(reachable: false);
+      a.saved(a.workspace..projects[0].name = 'A2');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      b.saved(b.workspace..projects[1].name = 'B2');
+      await sb.attach(c);
+      await sa.attach(c);
+      await sb.attach(c);
+      for (final d in [a, b]) {
+        expect(d.workspace.projects.map((p) => p.name), ['A2', 'B2']);
+      }
+    });
+
+    test('fields of a project this version does not know stay', () {
+      final theirs = Workspace.fromJson({
+        'version': 1,
+        'projects': [{'id': 't1', 'name': 'rapp', 'repo': 'x', 'more': {'a': 1}}],
+      });
+      theirs.projects.single.name = 'new';
+      final v = (theirs.toJson()['projects'] as List).single as Map;
+      expect([v['name'], v['repo'], v['more']], ['new', 'x', {'a': 1}]);
+      final mine = KeyedDoc()..stamp([const MapEntry('p:m1', {'id': 'm1', 'name': 'new', 'mine': 2})], 0);
+      final merged = foldSameNames(mine, KeyedDoc()..stamp(workspaceItems(theirs), 50));
+      final w = merged.items['p:t1']!.v as Map;
+      expect((w['id'], w['repo'], w['mine']), ('t1', 'x', 2));
     });
 
     test('a first join keeps the device tags of both same-named projects', () {

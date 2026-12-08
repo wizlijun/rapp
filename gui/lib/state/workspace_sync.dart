@@ -62,7 +62,7 @@ KeyedDoc foldSameNames(KeyedDoc mine, KeyedDoc theirs) {
     final twin = byName[v['name']];
     if (twin == null) continue;
     final t = theirs.items[twin]!;
-    final tv = Map<String, Object?>.from(t.v as Map);
+    final tv = <String, Object?>{...v.cast<String, Object?>(), ...(t.v as Map).cast<String, Object?>()};
     final members = [...(tv['members'] as List? ?? const [])];
     String keyOf(Object? m) => m is Map ? '${m['device']}/${m['bundle']}' : '';
     final have = {for (final m in members) keyOf(m)};
