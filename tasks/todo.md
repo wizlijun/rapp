@@ -3306,7 +3306,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
+- [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
+- [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
 - [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
 - [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
