@@ -279,6 +279,9 @@ pub struct SavedRow {
     pub saved: u64,
     /// Whether it was saved before this machine last started.
     pub boot: bool,
+    /// Whether a program in it reported a command that takes its session up again; never the command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
 }
 
 /// What every connection shares.
@@ -613,7 +616,14 @@ impl Worker {
         let saved = self
             .restorable(live)
             .into_iter()
-            .map(|s| SavedRow { boot: boot.is_some_and(|b| s.saved < b), key: s.key, name: s.name, prog: s.prog, saved: s.saved })
+            .map(|s| SavedRow {
+                boot: boot.is_some_and(|b| s.saved < b),
+                resume: s.resume.is_some(),
+                key: s.key,
+                name: s.name,
+                prog: s.prog.map(plain),
+                saved: s.saved,
+            })
             .collect();
         let order = self.app_order();
         let launchers = launch::in_order(self.found_launchers().await, &order);
@@ -672,10 +682,14 @@ impl Worker {
                     "saved": s.saved,
                     "boot": boot.is_some_and(|b| s.saved < b),
                 });
-                for (k, x) in [("prog", s.prog), ("cmd", s.cmd), ("cwd", s.cwd)] {
+                // What a program put there may hold control or bidi characters: they are not shown.
+                for (k, x) in [("prog", s.prog.map(plain)), ("cmd", s.cmd.map(plain)), ("cwd", s.cwd)] {
                     if let Some(x) = x {
                         v[k] = json!(x);
                     }
+                }
+                if s.resume.is_some() {
+                    v["resume"] = json!(true);
                 }
                 v
             })
@@ -1573,8 +1587,14 @@ fn status_rows(unread: &Mutex<Unread>, statuses: &[Status], now: u64) -> Vec<Ter
             reply: s.reply,
             by: s.by().cloned(),
             st: s.st(),
+            resume: s.resume(),
         })
         .collect()
+}
+
+/// `text` without control, bidi and invisible characters, as the program's own message is cleaned.
+fn plain(text: String) -> String {
+    text.chars().filter(|&c| !(c.is_control() || crate::pty::ps::invisible(c))).collect()
 }
 
 /// Scan for `run` sessions every `poll`, or at once when `rescan` changes; each answer goes in `rows`, and `changed`
@@ -1846,7 +1866,23 @@ mod tests {
             st: None,
             say: false,
             base: None,
+            #[cfg(unix)]
+            resume: false,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rows_carry_resume_and_a_change_of_it_makes_a_new_row() {
+        let (with, without) = (Status { resume: true, ..status_with(None) }, status_with(None));
+        let u = Mutex::new(Unread::default());
+        let (a, b) = (status_rows(&u, &[with], 1100), status_rows(&u, &[without], 1100));
+        assert!(a[0].resume && !b[0].resume);
+        // The watch pushes rows when they differ: a resume that comes or goes is enough.
+        assert_ne!(a, b);
+        let (a, b) = (serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap());
+        assert_eq!(a[0]["resume"], true);
+        assert!(b[0].get("resume").is_none(), "{b}");
     }
 
     #[test]
@@ -1890,6 +1926,8 @@ mod tests {
             stopped: 0,
             seq: 1,
             ask: None,
+            children: vec![],
+            children_more: 0,
         };
         let unread = Mutex::new(Unread::new(1000));
         // Still moving (activity 1 s ago): the old rule says no, blocked says yes.
@@ -1973,6 +2011,7 @@ mod tests {
             reply: false,
             by: None,
             st: None,
+            resume: false,
         };
         let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
@@ -2070,7 +2109,7 @@ mod tests {
         let back: HostRow = serde_json::from_str(old).unwrap();
         assert!(back.saved.is_empty());
         assert_eq!(back.launchers, ["Terminal"]);
-        let row = SavedRow { key: "0123456789abcdef".into(), name: "t".into(), prog: None, saved: 5, boot: true };
+        let row = SavedRow { key: "0123456789abcdef".into(), name: "t".into(), prog: None, saved: 5, boot: true, resume: false };
         let h = HostRow { saved: vec![row.clone()], ..back };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["saved"], json!([{"key": "0123456789abcdef", "name": "t", "saved": 5, "boot": true}]));
@@ -2198,12 +2237,56 @@ mod tests {
         assert_eq!(hosts.len(), 1);
         assert_eq!(
             hosts[0].saved,
-            [SavedRow { key: dead.into(), name: "n1".into(), prog: Some("vim".into()), saved: now - 60, boot: false }]
+            [SavedRow { key: dead.into(), name: "n1".into(), prog: Some("vim".into()), saved: now - 60, boot: false, resume: false }]
         );
         let json = serde_json::to_string(&hosts).unwrap();
         assert!(!json.contains("secret") && !json.contains("venv") && !json.contains("cmd"), "{json}");
         // The live one's file is still there.
         assert!(crate::pty::saved::read(&w.opts.pty_dir, live).is_some());
+    }
+
+    /// A snapshot that can be taken up again with a command nobody may see.
+    fn snapshot_with_resume(key: &str, saved: u64) -> crate::pty::saved::Snapshot {
+        let argv = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"].map(String::from).to_vec();
+        let resume = crate::pty::saved::Resume::of(&argv, Some("/secret/dir"), 5).expect("a command that may be kept");
+        crate::pty::saved::Snapshot { resume: Some(resume), ..snapshot(key, Some("/secret/dir"), saved) }
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_restorable_terminals_say_whether_one_can_resume() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let now = unix_now();
+        let (with, without) = ("0123456789abcde1", "0123456789abcde2");
+        crate::pty::saved::write(&w.opts.pty_dir, &snapshot_with_resume(with, now - 60)).unwrap();
+        crate::pty::saved::write(&w.opts.pty_dir, &snapshot(without, Some("/secret/dir"), now - 30)).unwrap();
+        let saved = w.hosts(&[]).await.remove(0).saved;
+        assert_eq!(saved.iter().map(|s| (s.key.as_str(), s.resume)).collect::<Vec<_>>(), [(with, true), (without, false)]);
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json[0]["resume"], true);
+        assert!(json[1].get("resume").is_none(), "{json}");
+        let local = w.saved_local().await;
+        assert_eq!(local[0]["resume"], true);
+        assert!(local[1].get("resume").is_none(), "{local:?}");
+        // Whether, never what.
+        for text in [json.to_string(), serde_json::to_string(&local).unwrap()] {
+            assert!(!text.contains("argv") && !text.contains("0b5c1d2e"), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_saved_terminals_drop_control_and_invisible_characters() {
+        let d = tempfile::tempdir().unwrap();
+        let w = worker_in(d.path(), None);
+        let s = crate::pty::saved::Snapshot {
+            cmd: Some("ec\x1b[31mho\u{202e} \u{200b}hi\n".into()),
+            prog: Some("v\u{7}i\u{feff}m".into()),
+            ..snapshot("0123456789abcde1", None, unix_now() - 5)
+        };
+        crate::pty::saved::write(&w.opts.pty_dir, &s).unwrap();
+        let local = w.saved_local().await;
+        assert_eq!((&local[0]["cmd"], &local[0]["prog"]), (&json!("ec[31mho hi"), &json!("vim")), "{local:?}");
+        assert_eq!(w.hosts(&[]).await[0].saved[0].prog.as_deref(), Some("vim"));
     }
 
     #[cfg(unix)]
