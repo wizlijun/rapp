@@ -73,6 +73,8 @@ pub struct State {
     pub bin_dir: Option<PathBuf>,
     pub gui: Option<PathBuf>,
     pub endpoint: quinn::Endpoint,
+    /// What the connection to the relay runs on; a new one for each dial (`relay_link`).
+    pub relay_endpoint: Mutex<Option<quinn::Endpoint>>,
     pub port: u16,
     pub cfg: Mutex<Config>,
     pub sessions: Mutex<(u64, BTreeMap<u64, Session>)>,

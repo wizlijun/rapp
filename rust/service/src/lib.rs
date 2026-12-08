@@ -435,6 +435,7 @@ impl Service {
             bin_dir: opts.bin_dir,
             gui: opts.gui,
             endpoint: endpoint.clone(),
+            relay_endpoint: Mutex::default(),
             port,
             cfg: Mutex::new(cfg),
             sessions: Mutex::default(),
@@ -615,6 +616,7 @@ impl Service {
             bin_dir: None,
             gui: None,
             endpoint: endpoint.clone(),
+            relay_endpoint: Mutex::default(),
             port,
             cfg: Mutex::new(cfg),
             sessions: Mutex::default(),
@@ -723,6 +725,9 @@ impl Service {
         self.state.own.stop();
         self.state.outbound.close();
         self.state.endpoint.close(0u32.into(), b"service stopped");
+        if let Some(ep) = self.state.relay_endpoint.lock().unwrap().take() {
+            ep.close(0u32.into(), b"service stopped");
+        }
         self.state.workers.close_all();
     }
 }
