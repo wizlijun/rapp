@@ -17,8 +17,9 @@ void main() {
     expect(actionFor(const StripCmd('usage'), tool('gemini')), const CmdText('/stats'));
     expect(actionFor(const StripCmd('model'), tool('opencode')), const CmdText('/models'));
     expect(actionFor(const StripCmd('resume'), tool('opencode')), const CmdText('/sessions'));
-    expect(actionFor(const StripCmd('compact'), tool('opencode')), isNull);
-    expect(actionFor(const StripCmd('usage'), tool('opencode')), isNull);
+    expect(actionFor(const StripCmd('compact'), tool('opencode')), const CmdText('/compact'));
+    expect(actionFor(const StripCmd('usage'), tool('opencode')), const CmdText('/usage'));
+    expect(actionFor(const StripCmd('search'), tool('opencode')), isNull);
     expect(builtinCmdOrder.every(builtinCmds.containsKey), isTrue);
   });
 

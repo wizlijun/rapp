@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn recordings_split_as_recorded_match_whole() {
-        for name in ["claude-turns", "claude-children", "claude-error", "codex-turns", "synthetic-split"] {
+        for name in ["claude-turns", "claude-children", "claude-error", "codex-turns", "synthetic-split", "opencode-turns"] {
             let (data, _) = capture(name);
             let split = chunks(name);
             let split: Vec<&[u8]> = split.iter().map(|c| c.as_slice()).collect();
@@ -918,6 +918,7 @@ mod tests {
         let probes = |n| events(&[&capture(n).0]).iter().filter(|e| *e == "probe").count();
         assert_eq!((probes("claude-turns"), probes("claude-error"), probes("codex-turns")), (1, 1, 0));
         assert_eq!((probes("claude-children"), probes("synthetic-split")), (1, 2));
+        assert_eq!(probes("opencode-turns"), 1);
     }
 
     fn set(body: &str) -> Message {
@@ -1110,6 +1111,17 @@ mod tests {
     #[test]
     fn golden_codex_turns() {
         assert_eq!(trace("codex-turns"), ["idle","working","blocked:permission","working","done","idle","-"]);
+    }
+
+    #[test]
+    fn golden_opencode_turns() {
+        let mut t = trace("opencode-turns");
+        t.dedup();
+        assert_eq!(t, ["probe","idle","working","blocked:permission","working","idle","working","blocked:question","working",
+            "idle","-"]);
+        let mut m = blocked_msgs("opencode-turns");
+        m.dedup();
+        assert_eq!(m, ["permission|Permission needs input", "question|Input needs response"]);
     }
 
     #[test]
