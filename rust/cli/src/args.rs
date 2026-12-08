@@ -13,6 +13,7 @@ rapp term read <会话> [--lines N] [--json]   读当前这一屏
 rapp term wait <会话> [--after 状态号] [--timeout 秒] [--json]   等终端不在忙
 rapp term end <会话> [--json]         结束自己开的终端
 （<会话> 是 [<设备>/]<编号或名字>；send 里 -- 之后都当文字）
+（--answer 答复确认框时，文字写选项前面的那个字符，比如 1：当按键送，不带回车；答复提问时，文字就是答案）
 rapp term restore [名字或序号…]
 rapp term restore --list
 rapp term restore --forget

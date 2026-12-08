@@ -15,6 +15,7 @@ import 'session_model.dart';
 import '../hub_client.dart' show TermPs;
 import '../term/term_id.dart' show isTermApp, termDisplayName;
 import '../terminal_apps.dart' show guiAppName;
+import 'card_detail.dart';
 import 'card_lines.dart';
 import 'terms_entry.dart' show termsEntry;
 import 'tokens.dart';
@@ -25,6 +26,10 @@ const sessionBlockHeight = 56.0;
 
 /// A card with a note line (spec §4.6): each card in a list takes the height its content needs.
 const sessionBlockNoteHeight = 72.0;
+
+/// The second line's row when a card has controls at its right end (the verb, the 「#」, 不锁屏): their tap targets
+/// are this tall, the line's text centred in it.
+const accessoryRowHeight = 26.0;
 
 /// What a card's label menu (right-click, long-press) changes, and how. One menu for every card that lists a session.
 class LabelEdit {
@@ -68,6 +73,23 @@ List<RappMenuItem<Object>> labelMenuItems(LabelEdit edit, {List<LabelMenuExtra> 
         RappMenuItem(key: const Key('label-reset'), value: 'reset', label: '还原', enabled: !edit.offline),
       for (final x in extras) RappMenuItem(key: x.key, value: x, label: x.label),
       if (edit.offline) const RappMenuItem.caption(label: '设备离线，连上后再改'),
+    ];
+
+/// The label menu's rows as buttons under a card's long-press detail ([CardDetailAction]), same keys.
+List<CardDetailAction> labelDetailActions(LabelEdit edit) => [
+      CardDetailAction(
+        key: const Key('label-edit'),
+        label: '改标题和备注…',
+        enabled: !edit.offline,
+        onPick: (c, _) => onLabelPick(c, 'edit', edit),
+      ),
+      if (edit.label != null)
+        CardDetailAction(
+          key: const Key('label-reset'),
+          label: '还原',
+          enabled: !edit.offline,
+          onPick: (c, _) => onLabelPick(c, 'reset', edit),
+        ),
     ];
 
 /// Opens the label menu ([labelMenuItems]) at [at] (global).
@@ -226,6 +248,8 @@ class SessionCard extends StatelessWidget {
     this.titleColor,
     this.titleWrap = false,
     this.working,
+    this.detail,
+    this.detailActions = const [],
   });
   final Key frameKey;
   final Lamp lamp;
@@ -259,6 +283,13 @@ class SessionCard extends StatelessWidget {
   /// The program is working: the line along the bottom; null for every other card.
   final WorkingLine? working;
 
+  /// What a long-press shows (card-lines spec, 长按): the card in full, with [detailActions] under it. A right-click
+  /// still opens the menu ([onMenu], [labels]); with no menu it shows the detail too. Null: a long-press is the menu.
+  final CardDetail? detail;
+
+  /// The menu's actions, under the detail (项目…, 改标题和备注…).
+  final List<CardDetailAction> detailActions;
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -269,13 +300,24 @@ class SessionCard extends StatelessWidget {
     final radius = BorderRadius.circular(t.r);
     final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
     const wrapPad = 6.0;
+    // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
+    // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
+    final accessories = [?middle, ?trailing, ?mark];
+    // The text is in the card's own label ([spoken]); the controls keep theirs.
+    final quiet = ExcludeSemantics(child: second);
+    final secondRow = accessories.isEmpty
+        ? quiet
+        : SizedBox(
+            height: accessoryRowHeight,
+            child: Row(children: [Expanded(child: quiet), ...accessories]),
+          );
     final body = ClipRRect(
       borderRadius: radius,
       child: Stack(
       children: [
         if (backdrop != null) Positioned.fill(child: DecoratedBox(decoration: backdrop!)),
         Padding(
-          padding: EdgeInsets.only(left: 10, right: trailing == null && mark == null ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
+          padding: EdgeInsets.only(left: 10, right: accessories.isEmpty ? 10 : 2, top: titleWrap ? wrapPad : 0, bottom: titleWrap ? wrapPad : 0),
           // A wrapping card is at least as tall as the others, its lamp and text centred in it.
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: titleWrap ? height - 2 * wrapPad : 0),
@@ -284,33 +326,37 @@ class SessionCard extends StatelessWidget {
               ExcludeSemantics(child: leading ?? lamp),
               const SizedBox(width: 10),
               Expanded(
-                child: ExcludeSemantics(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: titleWrap ? null : 1,
-                        overflow: titleWrap ? null : TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: titleColor ?? t.text,
-                          fontWeight: dashed ? null : FontWeight.w600,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ExcludeSemantics(
+                      child: Padding(
+                        // Lined up with the second line's text, not the controls' row.
+                        padding: EdgeInsets.only(right: accessories.isEmpty ? 0 : 8),
+                        child: Text(
+                          title,
+                          maxLines: titleWrap ? null : 1,
+                          overflow: titleWrap ? null : TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: titleColor ?? t.text,
+                            fontWeight: dashed ? null : FontWeight.w600,
+                          ),
                         ),
                       ),
-                      second,
-                      if (note.isNotEmpty)
-                        Tooltip(
+                    ),
+                    secondRow,
+                    if (note.isNotEmpty)
+                      ExcludeSemantics(
+                        child: Tooltip(
                           message: note,
+                          triggerMode: TooltipTriggerMode.manual,
                           child: Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
-              ?middle,
-              ?trailing,
-              ?mark,
             ],
           ),
           ),
@@ -328,12 +374,21 @@ class SessionCard extends StatelessWidget {
             ),
             child: body,
           );
+    final d = detail;
+    final show = d == null ? null : (BuildContext c, Offset at) => showCardDetail(c, d, at: at, actions: detailActions);
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
       label: [spoken, if (note.isNotEmpty) note].join('，'),
       container: true,
       onTap: onTap,
+      // A screen reader's long-press opens the detail too, from the card's middle.
+      onLongPress: show == null
+          ? null
+          : () {
+              final box = context.findRenderObject() as RenderBox?;
+              show(context, box == null ? Offset.zero : box.localToGlobal(box.size.center(Offset.zero)));
+            },
       child: Material(
         type: MaterialType.transparency,
         child: onTap == null ? framed : InkWell(onTap: onTap, borderRadius: radius, child: framed),
@@ -341,14 +396,17 @@ class SessionCard extends StatelessWidget {
     );
     final l = labels;
     final menu = onMenu ?? (l == null ? null : (c, at) => showLabelMenu(c, at, l, extras: menuExtras));
-    if (menu != null) {
+    final press = show ?? menu;
+    final secondary = menu ?? show;
+    if (press != null) {
       card = GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapUp: (d) => menu(context, d.globalPosition),
-        onLongPressStart: (d) => menu(context, d.globalPosition),
+        onSecondaryTapUp: secondary == null ? null : (e) => secondary(context, e.globalPosition),
+        onLongPressStart: (e) => press(context, e.globalPosition),
         child: card,
       );
     }
+
     return titleWrap ? card : SizedBox(height: height, child: card);
   }
 }
@@ -436,6 +494,25 @@ class SessionBlock extends StatelessWidget {
     );
   }
 
+  /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
+  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic.
+  CardDetail _detail(CardLines lines, {required bool rate}) {
+    final title = lines.title;
+    final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
+    final ownWord = own?.trim();
+    final named = lines.facts.any((f) => f.value == entry.device);
+    return CardDetail(
+      lines: lines,
+      note: entry.note,
+      facts: [
+        if (ownWord != null && ownWord.isNotEmpty && ownWord != title) CardFact(_cli ? '程序标题' : '窗口标题', ownWord),
+        if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
+        if (!named) CardFact('设备', entry.device),
+        if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
+      ],
+    );
+  }
+
   /// The label menu, where the device's table has come (an older device: none).
   LabelEdit? _labels() {
     if (!state.labelsReady(entry.id)) return null;
@@ -506,9 +583,15 @@ class SessionBlock extends StatelessWidget {
               ),
             ],
     );
+    final detailActions = [
+      if (tagged) CardDetailAction(key: const Key('detail-tags'), label: '项目…', onPick: (c, at) => tagList(c, at)),
+      if (labels != null) ...labelDetailActions(labels),
+    ];
     return KeyedSubtree(
       key: Key('$keyPrefix-${entry.key}'),
       child: SessionCard(
+        detail: _detail(lines, rate: rate),
+        detailActions: detailActions,
         frameKey: Key('frame-$keyPrefix-${entry.key}'),
         lamp: entry.lamp,
         title: lines.title,

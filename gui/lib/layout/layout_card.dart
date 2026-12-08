@@ -125,7 +125,7 @@ class LayoutCard extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => showLabelMenu(context, d.globalPosition, labels, extras: extras),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             child: ExcludeSemantics(child: Text('⋯', style: TextStyle(color: t.muted))),
           ),
         ),
