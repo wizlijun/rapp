@@ -75,10 +75,10 @@ pub fn install(term_dir: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Inline PowerShell / pwsh prompt hook (one line, no double quotes): wraps the existing `prompt` function,
-/// emits OSC 7502 with the UTF-8 base64 current directory plus OSC 133;A before calling the original, prints
+/// emits OSC 7502 with the UTF-8 base64 current directory plus OSC 133;A;rapp=1 before calling the original, prints
 /// nothing else, and defines one function and one variable prefixed `__rapp`.
 pub fn powershell_hook() -> String {
-    "$global:__rapp_orig=(Get-Command prompt -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock;function global:__rapp_emit{try{$p=$PWD.ProviderPath;if($p){[Console]::Write([char]27+']7502;state;cwd='+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p))+[char]7+[char]27+']133;A'+[char]7)}}catch{}};function global:prompt{__rapp_emit;if($global:__rapp_orig){&$global:__rapp_orig}else{'PS '+$PWD.ProviderPath+'> '}}".to_string()
+    "$global:__rapp_orig=(Get-Command prompt -CommandType Function -ErrorAction SilentlyContinue).ScriptBlock;function global:__rapp_emit{try{$p=$PWD.ProviderPath;if($p){[Console]::Write([char]27+']7502;state;cwd='+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p))+[char]7+[char]27+']133;A;rapp=1'+[char]7)}}catch{}};function global:prompt{__rapp_emit;if($global:__rapp_orig){&$global:__rapp_orig}else{'PS '+$PWD.ProviderPath+'> '}}".to_string()
 }
 
 fn is_git_bash(program: &str) -> bool {

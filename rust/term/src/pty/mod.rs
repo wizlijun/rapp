@@ -238,17 +238,13 @@ impl Shared {
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
         // Under both locks, so that `ps`, `prompt` and `st` are of one moment: the pump holds `ps` until a read is in both.
-        #[cfg(unix)]
         let (prompt, st) = {
             let line = self.shell.lock().unwrap_or_else(|e| e.into_inner());
             (self.at_empty_prompt(&line), self.st_with(&held, &line))
         };
         let ps = held.clone();
         drop(held);
-        #[cfg(unix)]
         let (name, base) = self.meta.names();
-        #[cfg(not(unix))]
-        let name = self.meta.name();
         local::Status {
             v: local::LOCAL_V,
             name,
@@ -269,15 +265,10 @@ impl Shared {
             term_program: self.term_program.clone(),
             input: self.input_at.load(Ordering::Relaxed),
             reply: true,
-            #[cfg(unix)]
             prompt: Some(prompt),
-            #[cfg(unix)]
             by: self.meta.by.clone(),
-            #[cfg(unix)]
             st,
-            #[cfg(unix)]
             say: true,
-            #[cfg(unix)]
             base,
         }
     }

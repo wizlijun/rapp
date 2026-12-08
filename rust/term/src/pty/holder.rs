@@ -113,6 +113,8 @@ pub struct RunOpts {
     pub shell_hook: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
     pub restore: Option<String>,
+    /// Who opened this terminal (`--by`), overriding `RAPP_TERM_BY` when given (used on Windows across `rapp-svc`).
+    pub by: Option<crate::by::By>,
 }
 
 /// Standard input is not a terminal.
@@ -210,7 +212,9 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
     let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
-    let by = restoring.as_ref().map_or_else(crate::by::from_env, |r| r.by.clone());
+    let by = restoring
+        .as_ref()
+        .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),

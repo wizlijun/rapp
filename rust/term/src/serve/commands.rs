@@ -2,23 +2,16 @@
 //! own service sends these, never one forwarded from a peer. The terminal is found, and who opened it is checked, here
 //! and nowhere else. What is sent, shown or run is in no event and no error.
 
-use super::{pty_id, Worker, PTY, REPLY_ASKER_GONE, TERM_BUSY};
-#[cfg(unix)]
-use super::{NewTerm, ASKER_GONE, NO_LAUNCHER, NO_SHELL};
-#[cfg(unix)]
-use crate::by::By;
-use crate::by::{self, Caller};
+use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
+use crate::by::{self, By, Caller};
 use crate::id::{is_term, TermId};
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
-use crate::pty::reply::{MAX_KEYS, MAX_TEXT};
-#[cfg(unix)]
-use crate::pty::reply::{When, NOT_AT_PROMPT};
+use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
 use crate::pty::saved::{self, Snapshot};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::future::Future;
-#[cfg(unix)]
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -66,13 +59,10 @@ pub const MAX_CHILDREN: usize = 8;
 /// How long a holder that closed the connection is left alone before it is asked again.
 const CLOSED_AGAIN: Duration = Duration::from_millis(200);
 /// How long an open with nothing to run waits for the new terminal's first state.
-#[cfg(unix)]
 const STATE_WAIT: Duration = Duration::from_secs(5);
 /// How often a new terminal is asked whether its shell is at the prompt.
-#[cfg(unix)]
 const PROMPT_EVERY: Duration = Duration::from_millis(100);
 /// How long a new terminal that did not answer is left alone before it is asked to end again.
-#[cfg(unix)]
 const END_AGAIN: Duration = Duration::from_secs(1);
 
 /// What a `say` sends; with `answer`, as the answer to the question that began the state of that number.
@@ -104,6 +94,47 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
         Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
     };
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
+}
+
+/// Shell-aware command quoting for `open_cmd`: supports PowerShell/pwsh and cmd.exe on Windows
+/// alongside POSIX shells and fish.
+pub fn quote_words_for(argv: &[String], shell_path: &str) -> Option<String> {
+    let base = shell_path.rsplit(['/', '\\']).next().unwrap_or(shell_path);
+    if base.eq_ignore_ascii_case("powershell.exe")
+        || base.eq_ignore_ascii_case("pwsh.exe")
+        || base.eq_ignore_ascii_case("powershell")
+        || base.eq_ignore_ascii_case("pwsh")
+    {
+        let plain = |i: usize, c: char| c.is_ascii_alphanumeric() || "_+:,./\\-".contains(c) || (c == '=' && i > 0);
+        let mut out = Vec::with_capacity(argv.len());
+        for (idx, w) in argv.iter().enumerate() {
+            if w.chars().any(|c| c.is_control() && c != '\n') {
+                return None;
+            }
+            if !w.is_empty() && w.char_indices().all(|(i, c)| plain(i, c)) {
+                out.push(w.clone());
+            } else {
+                let q = format!("'{}'", w.replace('\'', "''"));
+                if idx == 0 {
+                    out.push(format!("& {q}"));
+                } else {
+                    out.push(q);
+                }
+            }
+        }
+        return Some(out.join(" "));
+    }
+    if base.eq_ignore_ascii_case("cmd.exe") || base.eq_ignore_ascii_case("cmd") {
+        let mut out = Vec::with_capacity(argv.len());
+        for w in argv {
+            if w.chars().any(char::is_control) {
+                return None;
+            }
+            out.push(crate::pty::launch_win::quote_arg(w));
+        }
+        return Some(out.join(" "));
+    }
+    quote_words(argv, base.eq_ignore_ascii_case("fish"))
 }
 
 /// The answer for the terminal `st`, with which `code` came of it.
@@ -370,7 +401,6 @@ impl Worker {
     /// front alone. The answer comes once the command is typed, or once the shell has a state for the next command to count
     /// from (or did not get one in [`STATE_WAIT`]). When `gone` completes before its turn, no window is opened; when it does
     /// while the window opens, the terminal is ended again.
-    #[cfg(unix)]
     pub(super) async fn open_cmd(
         &self,
         here: &str,
@@ -392,21 +422,7 @@ impl Worker {
         json!({ "ok": true, "term": pty_id(&st), "name": st.name })
     }
 
-    #[cfg(not(unix))]
-    pub(super) async fn open_cmd(
-        &self,
-        _here: &str,
-        _caller: Option<&Caller>,
-        _name: Option<&str>,
-        _cwd: &str,
-        _argv: &[String],
-        _gone: impl Future<Output = ()>,
-    ) -> Value {
-        json!({ "error": code::UNSUPPORTED })
-    }
-
     /// The window of [`Worker::open_cmd`], and the line to type in it.
-    #[cfg(unix)]
     async fn open_for(
         &self,
         here: &str,
@@ -426,13 +442,17 @@ impl Worker {
         }
         let shells = self.shells();
         let asked = match argv {
-            [one] => shells.iter().find(|s| s.name == *one || s.path == *one),
+            [one] => shells
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(one) || s.path.eq_ignore_ascii_case(one)),
             _ => None,
         };
-        let shell = asked.or_else(|| shells.iter().find(|s| s.default)).ok_or(NO_SHELL)?;
+        let shell = asked
+            .or_else(|| if argv.is_empty() { shells.iter().find(|s| s.default) } else { preferred_hooked_shell(&shells) })
+            .ok_or(NO_SHELL)?;
         let line = match asked.is_some() || argv.is_empty() {
             true => None,
-            false => Some(quote_words(argv, shell.name == "fish").ok_or(code::INVALID_COMMAND)?),
+            false => Some(quote_words_for(argv, &shell.path).ok_or(code::INVALID_COMMAND)?),
         };
         if line.as_ref().is_some_and(|l| l.len() > MAX_TEXT) {
             return Err(code::TOO_LONG.into());
@@ -464,7 +484,6 @@ impl Worker {
 
     /// The terminal `caller` is, when it may open one more, and its status when it answers; none when it is gone. A silent
     /// holder may be one more of the caller's, and counts as one.
-    #[cfg(unix)]
     async fn opener(&self, caller: &Caller) -> Result<Option<(By, Option<Status>)>, &'static str> {
         let scan = self.patient_scan().await;
         let opened = |s: &&Status| s.by().is_some_and(|b| b.dev == caller.dev && b.term == caller.term);
@@ -490,7 +509,6 @@ impl Worker {
     /// Type `line` in the new terminal `st` at its shell's first prompt; with none, only wait for its first state. When that
     /// cannot be done, or `gone` completes first (nobody would be told of the terminal), it is ended, not left with an idle
     /// shell; but not when the line may have gone. The error is the answer.
-    #[cfg(unix)]
     async fn run_first(
         &self,
         st: &Status,
@@ -509,7 +527,6 @@ impl Worker {
     }
 
     /// End the new terminal `st`, asking up to three times; whether it did.
-    #[cfg(unix)]
     async fn end_new(&self, st: &Status) -> bool {
         let mut ended = false;
         for wait in [Duration::ZERO, END_AGAIN, END_AGAIN] {
@@ -524,7 +541,6 @@ impl Worker {
     }
 
     /// Wait until the new terminal `st` has a state. A shell without the hook never has: running out of time is no error.
-    #[cfg(unix)]
     async fn first_state(&self, st: &Status, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
         let Ok((path, token)) = self.reach(st) else { return Ok(()) };
         let end = tokio::time::Instant::now() + STATE_WAIT.min(self.opts.prompt_wait);
@@ -543,7 +559,6 @@ impl Worker {
         }
     }
 
-    #[cfg(unix)]
     async fn type_first(&self, st: &Status, line: &str, mut gone: Pin<&mut impl Future<Output = ()>>) -> Result<(), String> {
         let (path, token) = self.reach(st)?;
         let end = tokio::time::Instant::now() + self.opts.prompt_wait;
@@ -594,6 +609,18 @@ mod tests {
         for bad in ["\x1b[201~", "a\rb", "\t", "\u{7f}", "\u{9b}"] {
             assert_eq!(quote_words(&words(&["echo", bad]), false), None, "{bad:?}");
         }
+        assert_eq!(
+            quote_words_for(&words(&["claude", "it's $x", "a b"]), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").unwrap(),
+            "claude 'it''s $x' 'a b'"
+        );
+        assert_eq!(
+            quote_words_for(&words(&[r"C:\Program Files\tool.exe", "arg"]), "pwsh.exe").unwrap(),
+            r"& 'C:\Program Files\tool.exe' arg"
+        );
+        assert_eq!(
+            quote_words_for(&words(&["echo", "hello world"]), "cmd.exe").unwrap(),
+            r#"echo "hello world""#
+        );
     }
 
     /// Every shell here hands the words on as they were written.

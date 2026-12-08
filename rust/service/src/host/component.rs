@@ -91,7 +91,7 @@ impl Component<State> for HostComponent {
     }
 
     fn supported(&self) -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", windows))
     }
 
     fn check(&self, config: &Value) -> Result<(), String> {

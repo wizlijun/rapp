@@ -57,6 +57,8 @@ struct Args {
     ticket: Option<String>,
     /// The key of the terminal to restore.
     restore: Option<String>,
+    /// Who opened this terminal (`By` JSON, passed when spawning across `rapp-svc`).
+    by: Option<String>,
     /// Hidden: the program `serve` runs to open a window instead of WT/conhost, for tests.
     launch_with: Option<String>,
     /// Arguments that are not options.
@@ -100,6 +102,7 @@ fn parse_args(allowed: &[&str], argv: &[String]) -> Res<Args> {
             "dir" => &mut a.dir,
             "ticket" => &mut a.ticket,
             "restore" => &mut a.restore,
+            "by" => &mut a.by,
             "launch-with" => &mut a.launch_with,
             _ => return Err(usage("unknown option")),
         };
@@ -125,7 +128,7 @@ fn version(a: &Args) {
     }
 }
 
-const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "--"];
+const RUN_ALLOWED: &[&str] = &["name", "cwd", "dir", "ticket", "restore", "by", "--"];
 
 fn run_opts(a: &Args) -> Res<RunOpts> {
     if !a.pos.is_empty() {
@@ -140,6 +143,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
     if a.restore.as_deref().is_some_and(|k| !saved::key_ok(k)) {
         return Err(usage("invalid --restore key"));
     }
+    let by = a.by.as_deref().and_then(|s| serde_json::from_str::<rapp_term::by::By>(s).ok());
     let dir = a.dir.as_ref().map_or_else(local::default_dir, PathBuf::from);
     let cfg = config::load(&config::beside(&dir)).unwrap_or_default();
     Ok(RunOpts {
@@ -151,6 +155,7 @@ fn run_opts(a: &Args) -> Res<RunOpts> {
         program_status: cfg.program_status,
         shell_hook: cfg.shell_hook,
         restore: a.restore.clone(),
+        by,
     })
 }
 
