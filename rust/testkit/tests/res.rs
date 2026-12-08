@@ -163,6 +163,35 @@ fn mode(p: &Path) -> u32 {
     std::fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
+/// The next line of `ipc` (a watch) in which session `t` is listed, skipping those that are not yet as `want` says.
+async fn watched(ipc: &mut common::Ipc, t: &str, want: Option<u64>) -> Value {
+    let end = Instant::now() + WAIT;
+    loop {
+        let v = ipc.next().await;
+        let row = v["terms"].as_array().into_iter().flatten().find(|r| r["id"] == t).cloned();
+        if let Some(r) = row.filter(|r| r["files"].as_u64() == want) {
+            return r;
+        }
+        assert!(Instant::now() < end && !v.is_null(), "no row of {t} with files {want:?}: {v}");
+    }
+}
+
+#[tokio::test]
+async fn a_watch_tells_the_files_a_session_handed_over() {
+    let a = Rig::start().await;
+    let (_win, t) = a.term("res", &[]).await;
+    let mut ipc = common::Ipc::open(&a.svc, &a.home).await;
+    ipc.send(json!({"cmd":"term_watch"})).await;
+    // None handed over: no field.
+    let r = watched(&mut ipc, &t, None).await;
+    assert!(r.get("files").is_none(), "{r}");
+    let f = a.file("x.md", "hi");
+    let put = a.ipc(json!({"cmd":"res_add","term":t,"paths":[f]})).await;
+    assert_eq!(put["ok"], true, "{put}");
+    // The worker said nothing new: the count alone makes the line.
+    assert_eq!(watched(&mut ipc, &t, Some(1)).await["files"], 1);
+}
+
 #[tokio::test]
 async fn add_then_ls_on_this_device() {
     let a = Rig::start().await;

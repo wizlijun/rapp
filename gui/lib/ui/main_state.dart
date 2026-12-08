@@ -703,6 +703,18 @@ class MainState extends ChangeNotifier {
         list: () => files()?.askNow() ?? api.list(id, app));
   }
 
+  /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
+  /// writing on a screen, and live as long as the app.
+  final _listedOpeners = <String, FileOpener>{};
+
+  /// The opener of session [term] of [device], for a list of its files; null when nobody can be asked.
+  FileOpener? fileOpenerFor(String device, String term) {
+    final api = _filesApi;
+    if (api == null || !isPtyTerm(term)) return null;
+    return _listedOpeners['$device/$term'] ??= FileOpener(
+        api: api, device: device, meant: (_) async => null, list: () => api.list(device, term));
+  }
+
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
   void _syncTermFiles() {
     final api = _filesApi, tp = termPort;
@@ -8259,7 +8271,7 @@ class MainState extends ChangeNotifier {
     for (final f in _termFiles.values) {
       f.dispose();
     }
-    for (final o in _fileOpeners.values) {
+    for (final o in _fileOpeners.values.followedBy(_listedOpeners.values)) {
       o.dispose();
     }
     _voice?.dispose();

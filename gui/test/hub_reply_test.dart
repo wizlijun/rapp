@@ -16,6 +16,11 @@ void main() {
     expect(termListFromJson(_list({}), 'm1').terms.single.reply, isFalse);
   });
 
+  test('termListFromJson reads the files a session handed over', () {
+    expect(termListFromJson(_list({'files': 3}), 'm1').terms.single.files, 3);
+    expect(termListFromJson(_list({}), 'm1').terms.single.files, 0);
+  });
+
   group('replyTerm', () {
     late FakeTransport t;
     late HubClient hub;

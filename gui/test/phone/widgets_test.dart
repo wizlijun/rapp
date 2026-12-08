@@ -48,6 +48,20 @@ HomeItem message(DateTime at) => HomeItem(
     );
 
 void main() {
+  testWidgets('a card says how many files its session handed over, and a tap on that line asks for them', (tester) async {
+    var asked = 0;
+    HomeItem withFiles(int n) => HomeItem(
+        kind: HomeKind.done, id: 'term\nm1\nterm:pty:a', lamp: Lamp.idle, what: '做完了', program: 'Claude', device: 'mac2', line: 'ok',
+        since: 1, button: HomeButton.gotIt, sessionKey: 'k', files: n);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(3), onOpen: null, onButton: () {}, onFiles: () => asked++)));
+    expect(find.text('这个会话交出了 3 个文件'), findsOneWidget);
+    expect(tester.getSize(find.byKey(const Key('card-files'))).height, greaterThanOrEqualTo(phoneTap));
+    await tester.tap(find.text('这个会话交出了 3 个文件'));
+    expect(asked, 1);
+    await tester.pumpWidget(wrap(RappTheme.matrix, PhoneCard(item: withFiles(0), onOpen: null, onButton: () {}, onFiles: () {})));
+    expect(find.textContaining('交出了'), findsNothing);
+  });
+
   test('phoneWhen: today the time, yesterday 昨天, earlier the date', () {
     final now = DateTime(2026, 3, 1, 0, 5);
     String when(DateTime d) => phoneWhen(d.millisecondsSinceEpoch ~/ 1000, now);

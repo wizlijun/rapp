@@ -68,7 +68,7 @@ void main() {
           'term': 'term:pty:a',
           'items': [
             {'addr': 'rapp://1', 'path': '/w/a.md', 'how': 'screen', 'size': 5, 'exists': true, 'seen': ['a.md', './a.md']},
-            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'size': null, 'exists': false},
+            {'addr': 'rapp://2', 'path': '/w/b.md', 'how': 'said', 'at': 1700000000000, 'size': null, 'exists': false},
             {'path': '/w/no-address.md'},
             7,
           ],
@@ -77,8 +77,8 @@ void main() {
         final l = (await f)!;
         expect(l.looked, isTrue);
         expect(l.items, const [
-          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md']),
-          TermFile(addr: 'rapp://2', path: '/w/b.md'),
+          TermFile(addr: 'rapp://1', path: '/w/a.md', size: 5, seen: ['a.md', './a.md'], how: 'screen'),
+          TermFile(addr: 'rapp://2', path: '/w/b.md', how: 'said', at: 1700000000000),
         ]);
       });
 

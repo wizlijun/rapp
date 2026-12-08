@@ -67,6 +67,17 @@ pub(super) struct Turns {
     pub sizes: Arc<tokio::sync::Mutex<()>>,
 }
 
+/// Counts the changes after which a session's number of files handed over (`Grants::said`) can be another.
+struct Wake(tokio::sync::watch::Sender<u64>);
+
+impl Default for Wake {
+    fn default() -> Wake { Wake(tokio::sync::watch::channel(0).0) }
+}
+
+impl Wake {
+    fn fire(&self) { self.0.send_modify(|n| *n += 1); }
+}
+
 #[derive(Default)]
 struct Lists {
     /// By session id.
@@ -86,6 +97,8 @@ pub struct Grants {
     writing: Mutex<()>,
     /// The `turn` that is in the file.
     saved: AtomicU64,
+    /// Fired when what `said` counts may have changed; `Put` and `Screen` items never fire it.
+    wake: Wake,
 }
 
 /// What is in the file.
@@ -150,6 +163,7 @@ impl Grants {
     /// A `Screen` item only ever takes the place of an untapped one: false too when a full list has none. An untapped
     /// one that is found again is the last of them to go.
     pub fn add(&self, term: &str, g: Grant) -> bool {
+        let said = g.how == How::Said;
         let Lists { of, turn } = &mut *self.lists.lock().unwrap();
         let v = &mut of.entry(term.to_string()).or_default().items;
         let listed = v.iter().position(|x| x.path == g.path);
@@ -173,6 +187,7 @@ impl Grants {
             let upgrade = x.how == How::Screen;
             if upgrade { (x.how, x.by, x.at) = (g.how, g.by, g.at); }
             v.push(x);
+            if upgrade && said { self.wake.fire(); }
             return upgrade;
         }
         if v.len() >= MAX_GRANTS {
@@ -180,7 +195,20 @@ impl Grants {
             v.remove(i);
         }
         v.push(g);
+        if said { self.wake.fire(); }
         true
+    }
+
+    /// How many files of `term` a program handed over (`Said`), not counting those in the data root `data`: they are
+    /// the service's own, and not for a person to be told about.
+    pub fn said(&self, term: &str, data: &Path) -> usize {
+        let l = self.lists.lock().unwrap();
+        l.of.get(term).map_or(0, |l| l.items.iter().filter(|g| g.how == How::Said && !super::check::under(&g.path, data)).count())
+    }
+
+    /// Changes after each of which `said` may give another number.
+    pub fn said_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.wake.0.subscribe()
     }
 
     /// In the order they would go.
@@ -215,6 +243,7 @@ impl Grants {
             let random = random(id);
             let stays = random && now.saturating_sub(*l.missed.get_or_insert(now)) < MISSING_MS;
             *turn += u64::from(random && !stays && !l.items.iter().all(Grant::untapped));
+            if !stays && l.items.iter().any(|g| g.how == How::Said) { self.wake.fire(); }
             stays
         });
     }
@@ -231,6 +260,37 @@ mod tests {
     use super::*;
 
     fn g(p: &str, how: How, at: u64) -> Grant { Grant { path: PathBuf::from(p), how, by: "t".into(), at, seen: None, ok: false } }
+
+    #[test]
+    fn said_counts_what_programs_handed_over_outside_the_data_root() {
+        let s = Grants::default();
+        for (p, how) in [("/a", How::Said), ("/b", How::Said), ("/c", How::Put), ("/d", How::Screen), ("/data/local/x", How::Said)] {
+            s.add("t", g(p, how, 1));
+        }
+        assert_eq!(s.said("t", Path::new("/data")), 2);
+        assert_eq!(s.said("other", Path::new("/data")), 0);
+    }
+
+    #[test]
+    fn only_a_said_change_wakes() {
+        let s = Grants::default();
+        let mut rx = s.said_changes();
+        s.add("t", g("/p", How::Put, 1));
+        s.add("t", g("/s", How::Screen, 1));
+        assert!(!rx.has_changed().unwrap());
+        s.add("t", g("/a", How::Said, 1));
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        // Said again, nothing new.
+        s.add("t", g("/a", How::Said, 2));
+        assert!(!rx.has_changed().unwrap());
+        // A screen item that a program then hands over counts now.
+        s.add("t", g("/s", How::Said, 3));
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        s.keep_only(&[], 0);
+        assert!(rx.has_changed().unwrap());
+    }
 
     #[test]
     fn add_twice_keeps_the_first() {

@@ -181,7 +181,7 @@ class AppList {
 /// One terminal session of a device (`terms` event, spec §6). [host] is null on the device itself.
 class TermRow {
   const TermRow(this.id, this.name, this.command, this.host, this.panes, this.attached, this.activity, this.dead,
-      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false});
+      this.unread, {this.ps, this.title, this.fg, this.shell, this.reply = false, this.files = 0});
   final String id, name, command;
   final String? host;
   final int panes, attached;
@@ -205,6 +205,9 @@ class TermRow {
 
   /// Whether the device can answer this session without a view (`reply_term`); false from an old device.
   final bool reply;
+
+  /// How many files the session handed over (`rapp res add`); 0 when none, or from a device that does not tell.
+  final int files;
 
   /// What to show for the session: the program's title (without a spinner in front), else its name.
   String get shown {
@@ -379,7 +382,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
             _int(r['attached']), _int(r['activity']), r['dead'] == true, r['unread'] == true,
             ps: termPs(r['ps']), title: switch (r['title']) { String s when s.isNotEmpty => s, _ => null },
             fg: switch (r['fg']) { String s when s.isNotEmpty => s, _ => null }, shell: switch (r['shell']) { bool b => b, _ => null },
-            reply: r['reply'] == true),
+            reply: r['reply'] == true, files: _int(r['files'])),
     ],
     hosts: [
       for (final h in (m['hosts'] as List? ?? const []).whereType<Map>())
