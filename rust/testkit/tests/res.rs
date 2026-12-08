@@ -5,13 +5,13 @@
 
 mod common;
 
+use common::devices::{fake_device_with, Served};
 use common::live_term::{bins_real, Win};
 use common::sharing::visitor;
 use common::*;
 use rapp_conn::dial::Outbound;
 use rapp_conn::Pipe;
 use rapp_net::line::{err, ok, read_json, write_json};
-use rapp_net::quic::bi;
 use rapp_net::res_addr;
 use rapp_wire::{Identity, Key};
 use serde_json::{json, Value};
@@ -122,15 +122,12 @@ impl Rig {
 
     /// Knows `a` as `mini` from now on, at `lan`, and has logged in to it.
     async fn knows(&self, a: &Rig, key: &Key, lan: &[String]) {
-        self.lists(&a.id, lan);
-        let me = Identity::load_or_create(&self.home, "device").unwrap();
-        let r = req2(&dial2(a_addr(&a.svc), &me).await, &me, &a.id, Some(key), json!({"op":"ping"})).await.unwrap();
-        assert_eq!(r["ok"], true, "{r}");
+        devices::knows(&self.home, &a.svc, &a.id, key, lan).await;
     }
 
     /// Its `hosts.json` has the one device `id`, named `mini`, at `lan`.
     fn lists(&self, id: &str, lan: &[String]) {
-        std::fs::write(self.home.join("hosts.json"), json!([{"id": id, "name": "mini", "lan": lan}]).to_string()).unwrap();
+        devices::lists(&self.home, id, lan);
     }
 
     fn file(&self, name: &str, text: &str) -> String {
@@ -482,8 +479,6 @@ async fn list_is_refused_like_terminals() {
     a.log_has_no("a.png");
 }
 
-type Served = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
-
 /// A device `123456789` on 127.0.0.1 that lets everyone with `key` in, answers `ping`, and everything else with `reply`.
 fn fake_device(key: &Key, reply: Value) -> (String, quinn::Endpoint) {
     fake_device_with(key, move |_, mut s, _| {
@@ -493,45 +488,6 @@ fn fake_device(key: &Key, reply: Value) -> (String, quinn::Endpoint) {
             let _ = s.shutdown().await;
         })
     })
-}
-
-/// The same, where `serve` gets each request but `ping`, the stream at its reply, and the connection.
-fn fake_device_with(key: &Key, serve: impl Fn(Value, Pipe, quinn::Connection) -> Served + Send + Sync + 'static) -> (String, quinn::Endpoint) {
-    let me = Arc::new(Identity::generate().unwrap());
-    let cfg = rapp_wire::tls::device_server_config(&me, &[rapp_wire::tls::ALPN_DEVICE]).unwrap();
-    let ep = quinn::Endpoint::server(cfg, "127.0.0.1:0".parse().unwrap()).unwrap();
-    let (server, key, serve) = (ep.clone(), Arc::new(Key { relay: key.relay, root: key.root }), Arc::new(serve));
-    tokio::spawn(async move {
-        while let Some(incoming) = server.accept().await {
-            let (me, key, serve) = (me.clone(), key.clone(), serve.clone());
-            tokio::spawn(async move {
-                let Ok(conn) = incoming.await else { return };
-                let home = tempfile::tempdir().unwrap();
-                let (paired, tries) = (rapp_conn::Paired::broken(home.path()), rapp_conn::Tries::new());
-                let door = rapp_conn::Door { password: "", tries: &tries, wrong_delay: Duration::ZERO, generation: 0 };
-                let mut greeted = false;
-                while let Ok(pair) = conn.accept_bi().await {
-                    let mut s: Pipe = Box::new(bi(pair));
-                    if !greeted {
-                        let facts = rapp_conn::quic_facts(&conn, &me.fp, rapp_conn::Role::Server).unwrap();
-                        let who = rapp_conn::Me { id: "123456789", name: "fake", key: Some(&key) };
-                        if rapp_conn::hello_server(&mut s, &facts, &who, &paired, &door).await.is_err() {
-                            return;
-                        }
-                        greeted = true;
-                    }
-                    let Ok(op) = read_json(&mut s).await else { return };
-                    if op["op"] == "ping" {
-                        let _ = write_json(&mut s, &ok(json!({}))).await;
-                        let _ = s.shutdown().await;
-                    } else {
-                        tokio::spawn(serve(op, s, conn.clone()));
-                    }
-                }
-            });
-        }
-    });
-    (ep.local_addr().unwrap().to_string(), ep)
 }
 
 #[tokio::test]
