@@ -243,8 +243,11 @@ async fn term_restore(list: bool, forget: bool, picks: Vec<String>) {
         if r["ok"] != true {
             fail(&say::forget_error(error_of(&r)));
         }
-        println!("已删掉 {} 份", r["deleted"].as_u64().unwrap_or(0));
-        let left = say::not_deleted(&r);
+        let (n, left) = (r["deleted"].as_u64().unwrap_or(0), say::not_deleted(&r));
+        if n == 0 && left.is_empty() {
+            fail("没有成功：一份也没有删掉");
+        }
+        println!("已删掉 {n} 份");
         if !left.is_empty() {
             fail(&left.join("\n"));
         }

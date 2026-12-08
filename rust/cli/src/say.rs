@@ -161,6 +161,7 @@ pub fn pick_keys(r: &Value, picks: &[String]) -> Result<Vec<String>, String> {
 pub fn forget_error(e: &str) -> String {
     match e {
         "text terminal busy" => "有终端没有回应，什么都没有动；等一会再试".into(),
+        "the records could not be changed" => "没有成功，可能只做了一半；用 rapp term hist 看还有哪些".into(),
         "unknown cmd" => "本机的 rApp 服务版本旧，重开 rApp 再试".into(),
         _ => format!("没有成功：{}", plain(e)),
     }

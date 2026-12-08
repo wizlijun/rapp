@@ -624,18 +624,18 @@ impl Worker {
                 reply(&mut w, &v).await
             }
             Req::Hist => {
-                let v = match cfg {
+                let line = match cfg {
                     Ok(_) => self.hist().await,
-                    Err(e) => json!({ "error": e }),
+                    Err(e) => json!({ "error": e }).to_string(),
                 };
-                reply(&mut w, &v).await
+                reply_line(&mut w, line).await
             }
             Req::Show { term, from } => {
-                let v = match cfg {
+                let line = match cfg {
                     Ok(_) => self.show(&term, from).await,
-                    Err(e) => json!({ "error": e }),
+                    Err(e) => json!({ "error": e }).to_string(),
                 };
-                reply(&mut w, &v).await
+                reply_line(&mut w, line).await
             }
         };
         let _ = w.shutdown().await;
@@ -687,11 +687,12 @@ impl Worker {
 
     /// What `f` makes of the records, given the `term` directory, the boot time and the keys of the terminals alive now: those of
     /// `live`, and those of every holder whose socket a scan saw and is still there (one too slow to answer is not gone).
-    async fn with_records<T: Default + Send + 'static>(
+    /// The error is a panic.
+    async fn with_records<T: Send + 'static>(
         &self,
         live: &[Status],
         f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
-    ) -> T {
+    ) -> Result<T, tokio::task::JoinError> {
         let (records, restoring, seen) = (self.records.clone(), self.restoring.clone(), self.seen.clone());
         let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
         let mut live: HashSet<String> = live.iter().filter_map(|s| s.key.clone()).collect();
@@ -705,12 +706,12 @@ impl Worker {
             lock(&restoring).retain(|k, until| until.is_none() || !live.contains(k));
             f(&mut records, &dir, &live, boot)
         };
-        tokio::task::spawn_blocking(work).await.unwrap_or_default()
+        tokio::task::spawn_blocking(work).await
     }
 
     /// The terminals to offer to be restored, oldest start first ([`Index::restorable`]).
     async fn restorable(&self, live: &[Status]) -> Vec<saved::Snapshot> {
-        self.with_records(live, |r, dir, live, boot| r.restorable(dir, live, boot, unix_now())).await
+        self.with_records(live, |r, dir, live, boot| r.restorable(dir, live, boot, unix_now())).await.unwrap_or_default()
     }
 
     /// The same, freshly scanned.
@@ -723,8 +724,8 @@ impl Worker {
     /// before the scan until `f` is done: a terminal restored by hand has it until its socket is there, so either the scan asks
     /// it or it starts afterwards. One that does not answer the scan is known only if an earlier scan saw it or its snapshot
     /// says so ([`saved::held`]); an `f` that must not miss it runs only when all have answered (`all`). [`TERM_BUSY`] when they
-    /// have not, or when the lock is not to be had in [`NAME_WAIT`].
-    async fn change_records<T: Default + Send + 'static>(
+    /// have not, or when the lock is not to be had in [`NAME_WAIT`]; [`NOT_CHANGED`] when `f` panicked.
+    async fn change_records<T: Send + 'static>(
         &self,
         all: bool,
         f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
@@ -741,7 +742,7 @@ impl Worker {
             drop(names);
             done
         };
-        Ok(self.with_records(&scan.live, work).await)
+        self.with_records(&scan.live, work).await.map_err(|_| NOT_CHANGED)
     }
 
     /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
@@ -1767,6 +1768,9 @@ fn starting(restoring: &mut HashMap<String, Option<Instant>>, now: Instant) -> H
     restoring.iter().map(|(k, until)| (k.clone(), if until.is_some() { Start::MayCome } else { Start::UnderWay })).collect()
 }
 
+/// A change to the records broke off: some of it may be done.
+const NOT_CHANGED: &str = "the records could not be changed";
+
 /// How long a change to the records waits for the name lock. A holder has it for one scan and the binding of its socket.
 const NAME_WAIT: Duration = Duration::from_secs(3);
 
@@ -1892,7 +1896,11 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// One JSON line, flushed.
 async fn reply<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> std::io::Result<()> {
-    let mut line = serde_json::to_string(v).expect("a value always serializes");
+    reply_line(w, serde_json::to_string(v).expect("a value always serializes")).await
+}
+
+/// The JSON `line`, flushed.
+async fn reply_line<W: AsyncWrite + Unpin>(w: &mut W, mut line: String) -> std::io::Result<()> {
     line.push('\n');
     w.write_all(line.as_bytes()).await?;
     w.flush().await
@@ -2434,6 +2442,18 @@ mod tests {
         let local = w.saved_local().await;
         assert_eq!((&local[0]["cmd"], &local[0]["prog"]), (&json!("ec[31mho hi"), &json!("vim")), "{local:?}");
         assert_eq!(w.hosts(&[]).await[0].saved[0].prog.as_deref(), Some("vim"));
+    }
+
+    /// Nobody knows how far it came.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_that_panics_is_not_done() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let w = worker_in(d.path(), None);
+        let r = w.change_records(false, |_, _, _, _| -> usize { panic!("for the test") }).await;
+        assert_eq!(r, Err("the records could not be changed"));
+        // It is in nobody's way afterwards.
+        assert_eq!(w.change_records(true, |_, _, _, _| 7).await, Ok(7));
     }
 
     #[cfg(unix)]

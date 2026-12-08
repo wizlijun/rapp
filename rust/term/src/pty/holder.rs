@@ -1013,7 +1013,7 @@ fn drop_record(shared: &Shared, dir: &Path) {
     let key = &shared.meta.key;
     saved::remove(dir, key);
     if shared.meta.timeline && std::fs::metadata(hist::path(dir, key)).is_ok_and(|m| m.len() == 0) {
-        hist::remove(dir, key);
+        let _ = hist::remove(dir, key);
     }
 }
 

@@ -30,6 +30,8 @@ pub struct Index {
     settled: Option<SystemTime>,
     /// When all was last looked at because of [`AGAIN`].
     looked: Option<Instant>,
+    /// The last cleanup left records it could not delete: they are tried again after [`AGAIN`], not at every look.
+    stuck: bool,
     /// The terminals being restored, by key. No holder answers for them yet, so whoever asks says which they are: they are
     /// offered still, and not deleted.
     pub starting: HashMap<String, Start>,
@@ -171,7 +173,11 @@ impl Index {
         };
         match snap {
             Some(s) => self.remove(term_dir, &s).then_some(()).ok_or(why::FAILED),
-            None => hist::remove(term_dir, key).then_some(()).ok_or(why::NOT_FOUND),
+            None => match hist::remove(term_dir, key) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(why::NOT_FOUND),
+                Err(_) => Err(why::FAILED),
+            },
         }
     }
 
@@ -196,8 +202,8 @@ impl Index {
                 saved::remove(term_dir, &key);
             }
         }
-        if self.files.len() > MAX_RECORDS {
-            self.remove_past(term_dir, live, boot, MAX_RECORDS, |_| true);
+        if self.files.len() > MAX_RECORDS && (again || !self.stuck) {
+            self.stuck = !self.remove_past(term_dir, live, boot, MAX_RECORDS, |_| true);
         }
         true
     }
@@ -208,13 +214,13 @@ impl Index {
     }
 
     /// Deletes the records of terminals neither alive nor being restored, but for the `max` newest of those that `keep` takes.
-    fn remove_past(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, max: usize, keep: impl Fn(&Snapshot) -> bool) {
+    /// Whether all of them went.
+    fn remove_past(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, max: usize, keep: impl Fn(&Snapshot) -> bool) -> bool {
         let dead = self.not_alive(term_dir, live, boot).into_iter().filter(|s| !self.starting.contains_key(&s.key));
         let (kept, mut go): (Vec<&Snapshot>, Vec<&Snapshot>) = dead.partition(|s| keep(s));
         go.extend(kept.into_iter().skip(max));
-        for s in go.into_iter().cloned().collect::<Vec<_>>() {
-            self.remove(term_dir, &s);
-        }
+        let go: Vec<Snapshot> = go.into_iter().cloned().collect();
+        go.iter().filter(|s| !self.remove(term_dir, s)).count() == 0
     }
 
     /// What [`Index::restorable`] gives, the last to end first.
@@ -243,15 +249,19 @@ impl Index {
 
     /// Deletes the record `s` and its timeline, unless a holder has written another snapshot meanwhile; whether it did.
     fn remove(&mut self, term_dir: &Path, s: &Snapshot) -> bool {
-        self.look_again_at(&s.key);
-        saved::if_unchanged(term_dir, s, || {
-            // First: without its snapshot nobody would find it again.
-            hist::remove(term_dir, &s.key);
+        let mut as_it_was = false;
+        let done = saved::if_unchanged(term_dir, s, || {
+            // First, and the snapshot stays when this fails: without it nobody would find the timeline again.
+            hist::remove(term_dir, &s.key).inspect_err(|_| as_it_was = true)?;
             std::fs::remove_file(saved::path(term_dir, &s.key))
-        })
+        });
+        if !as_it_was {
+            self.look_again_at(&s.key);
+        }
+        done
     }
 
-    /// The snapshot of `key` is about to change. It is read again the next time, also if that fails.
+    /// The snapshot of `key` changes, or has. It is read again the next time.
     fn look_again_at(&mut self, key: &str) {
         self.files.remove(key);
         self.settled = None;
@@ -512,6 +522,39 @@ mod tests {
         assert_eq!(plates(d.path()), MAX_RECORDS + 5);
     }
 
+    /// Without its snapshot nobody would find the timeline again. It is not tried at every look, and no other goes in its place.
+    #[cfg(unix)]
+    #[test]
+    fn past_5000_one_whose_timeline_cannot_go_stays() {
+        if is_root() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let dead = MAX_RECORDS as u64 + 3;
+        for n in 1..=dead {
+            put(d.path(), &ended("exited", n, 1000 + n));
+        }
+        let told = timeline(d.path(), 1, "{}\n");
+        lock_out(&d.path().join("hist"), 0o500);
+        let mut i = Index::default();
+        let all = |i: &mut Index| {
+            let all = started(&i.ended(d.path(), &HashSet::new(), None));
+            (all.len(), all[MAX_RECORDS - 1], all.last().copied())
+        };
+        let kept = (MAX_RECORDS + 1, 4, Some(1));
+        assert_eq!((all(&mut i), all(&mut i)), (kept, kept));
+        age(d.path());
+        all(&mut i);
+        let reads = i.reads;
+        assert_eq!((all(&mut i), i.reads), (kept, reads));
+        lock_out(&d.path().join("hist"), 0o700);
+        assert_eq!(all(&mut i), kept);
+        // As after 10 minutes.
+        i.looked = None;
+        all(&mut i);
+        assert_eq!((all(&mut i).0, told.exists(), plates(d.path())), (MAX_RECORDS, false, MAX_RECORDS));
+    }
+
     /// Another terminal has the pid by now.
     #[cfg(unix)]
     #[test]
@@ -725,6 +768,28 @@ mod tests {
         saved::remove(d.path(), &k(STARTS));
         assert_eq!(i.delete(d.path(), &live, None, &[2, 4, LIVE, STARTS].map(k)), deleted(2, &[(LIVE, why::ALIVE), (STARTS, why::RESTORING)]));
         assert_eq!(left(d.path()), (vec![5, BUSY, LATE], vec![5, LIVE, BUSY, STARTS, LATE]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_whose_timeline_cannot_go_is_not_deleted() {
+        if is_root() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), &cut(1, NOW));
+        // Of 2 there is only the timeline.
+        let lines = [1, 2].map(|n| timeline(d.path(), n, "{}\n"));
+        lock_out(&d.path().join("hist"), 0o500);
+        let mut i = Index::default();
+        let keys = [1, 2, 3].map(k);
+        let done = i.delete(d.path(), &HashSet::new(), None, &keys);
+        let all = started(&i.ended(d.path(), &HashSet::new(), None));
+        lock_out(&d.path().join("hist"), 0o700);
+        assert_eq!(done, deleted(0, &[(1, why::FAILED), (2, why::FAILED), (3, why::NOT_FOUND)]));
+        assert!(all == [1] && lines.iter().all(|p| p.exists()) && plates(d.path()) == 1);
+        assert_eq!(i.delete(d.path(), &HashSet::new(), None, &keys), deleted(2, &[(3, why::NOT_FOUND)]));
+        assert!(!lines.iter().any(|p| p.exists()) && plates(d.path()) == 0);
     }
 
     /// The snapshot was no good when it was last looked at, and its holder, which does not answer, has written it again.

@@ -535,6 +535,34 @@ async fn show_prints_one_line_for_each_thing() {
     }
 }
 
+/// They would turn the line around, or hide what is in it.
+#[tokio::test]
+async fn show_prints_no_invisible_characters_in_a_line() {
+    let x = |s: &str| format!("\u{202e}{s}\u{200b}\u{feff}");
+    let by = json!({"dev": x(ID), "term": x(ME), "name": x("boss")});
+    let snap = json!({"key": N, "name": x("w"), "cwd": x("/a"), "first": x("why"), "end": {"how": x("ended"), "at": 1, "state": x("done"), "by": by}});
+    let lines = json!([
+        {"t": "open", "at": 1, "by": by},
+        {"t": "in", "at": 1, "src": "text", "text": x("said")},
+        {"t": "in", "at": 1, "src": "text", "text": x("")},
+        {"t": "prog", "at": 1, "prog": x("claude")},
+        {"t": "stop", "at": 1, "state": "done", "kind": x("k"), "seq": 1, "prog": x("claude"), "text": "\u{1f468}\u{200d}\u{1f469}"},
+        {"t": "end", "at": 1, "how": "ended", "by": by},
+    ]);
+    let f = fake(move |_, _| vec![record(snap.clone(), false, lines.clone(), None)]).await;
+    let r = f.rapp(&["show", "w"]).await;
+    let (screen, rest): (Vec<&str>, Vec<&str>) = r.stdout.lines().partition(|l| l.starts_with("    "));
+    assert!(!rest.concat().contains(['\u{202e}', '\u{200b}', '\u{feff}']), "{:?}", r.stdout);
+    for words in ["名字：w", "目录：/a", "起因：why", " in text said", " in text -", " stop done k claude", "(boss)"] {
+        assert!(rest.iter().any(|l| l.ends_with(words)), "{words}: {:?}", r.stdout);
+    }
+    // A screen is as it was.
+    assert_eq!(screen, ["    \u{1f468}\u{200d}\u{1f469}"]);
+    // A program that takes a directory from `ls` gets the one there is.
+    let f = fake(|_, _| vec![json!({"ok": true, "device": ID, "terms": [{"id": W, "name": "w", "cwd": "/a\u{200c}b"}]})]).await;
+    assert!(f.rapp(&["ls"]).await.stdout.contains("/a\u{200c}b"));
+}
+
 #[tokio::test]
 async fn show_fetches_every_page() {
     const PAGES: u64 = 3;
@@ -625,7 +653,11 @@ async fn what_was_not_deleted_is_told() {
         assert_eq!((r.code, r.stdout.as_str()), (1, "已删掉 1 份\n"), "{why}");
         assert!(r.stderr.contains(N) && r.stderr.contains(words), "{why}: {}", r.stderr);
     }
-    for (error, words) in [("text terminal busy", "有终端没有回应"), ("unknown cmd", "版本旧"), ("x\u{1b}y", "没有成功：xy")] {
+    // Nothing deleted, and nobody says why.
+    let r = fake(|_, _| vec![json!({"ok": true, "deleted": 0, "left": []})]).await.rapp(&["restore", "--forget", N]).await;
+    one_line(&r);
+    assert!(r.code == 1 && r.stdout.is_empty() && r.stderr.contains("没有成功"), "{} {}", r.code, r.stderr);
+    for (error, words) in [("text terminal busy", "有终端没有回应"), ("the records could not be changed", "rapp term hist"), ("unknown cmd", "版本旧"), ("x\u{1b}y", "没有成功：xy")] {
         for args in [&["restore", "--forget"][..], &["restore", "--forget", N]] {
             let r = fake(move |_, _| vec![json!({"ok": false, "error": error})]).await.rapp(args).await;
             one_line(&r);

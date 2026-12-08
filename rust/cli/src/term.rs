@@ -350,8 +350,26 @@ fn cell(v: &Value) -> String {
     }
 }
 
-/// The terminal `by`, whose command did something; `-` for a person.
-fn who(by: &Value) -> String {
+/// What turns the text around it or cannot be seen: as `pty::ps` of rapp-term has it.
+fn invisible(c: char) -> bool {
+    let n = c as u32;
+    n == 0x061c
+        || (0x200b..=0x200f).contains(&n)
+        || (0x202a..=0x202e).contains(&n)
+        || (0x2060..=0x2069).contains(&n)
+        || n == 0xfeff
+}
+
+/// [`cell`] for a person to read, without [`invisible`] characters. Not for `ls`: a program may take a directory from there.
+fn shown(v: &Value) -> String {
+    match v.as_str() {
+        Some(s) => cell(&json!(s.replace(invisible, ""))),
+        None => cell(v),
+    }
+}
+
+/// The terminal `by`, whose command did something, its parts as `cell` makes them; `-` for a person.
+fn who(by: &Value, cell: fn(&Value) -> String) -> String {
     match by {
         Value::Null => "-".into(),
         b => format!("{}/{}({})", cell(&b["dev"]), cell(&b["term"]), cell(&b["name"])),
@@ -361,7 +379,7 @@ fn who(by: &Value) -> String {
 /// The lines of `ls`: id, name, state, its number, program, directory, who opened it.
 fn table(r: &Value) -> String {
     let line = |t: &Value| {
-        let by = who(&t["by"]);
+        let by = who(&t["by"], cell);
         let st = &t["st"];
         let cells = [&t["id"], &t["name"], &st["state"], &st["seq"], &t["fg"], &t["cwd"]].map(cell);
         format!("{}\t{by}\n", cells.join("\t"))
@@ -383,7 +401,7 @@ fn ended_at(s: &Value) -> &Value {
 fn ended_table(r: &Value) -> String {
     let line = |s: &Value| {
         let end = &s["end"];
-        let [key, name, how, state, first] = [&s["key"], &s["name"], &end["how"], &end["state"], &s["first"]].map(cell);
+        let [key, name, how, state, first] = [&s["key"], &s["name"], &end["how"], &end["state"], &s["first"]].map(shown);
         format!("{key}\t{name}\t{how}\t{state}\t{}\t{first}\n", time(ended_at(s)))
     };
     r["hist"].as_array().into_iter().flatten().map(line).collect()
@@ -396,12 +414,12 @@ fn record(r: &Value) -> String {
         (true, _) => "还开着".into(),
         (_, Value::Null) => format!("断掉了，最后一次记下是 {}", time(ended_at(s))),
         _ => {
-            let state = end["state"].as_str().map(|s| format!("，状态 {}", plain(s))).unwrap_or_default();
-            let by = if end["by"].is_null() { String::new() } else { format!("，由 {} 结束", who(&end["by"])) };
-            format!("{}，{}{state}{by}", cell(&end["how"]), time(ended_at(s)))
+            let state = if end["state"].is_null() { String::new() } else { format!("，状态 {}", shown(&end["state"])) };
+            let by = if end["by"].is_null() { String::new() } else { format!("，由 {} 结束", who(&end["by"], shown)) };
+            format!("{}，{}{state}{by}", shown(&end["how"]), time(ended_at(s)))
         }
     };
-    let [key, name, cwd, first] = [&s["key"], &s["name"], &s["cwd"], &s["first"]].map(cell);
+    let [key, name, cwd, first] = [&s["key"], &s["name"], &s["cwd"], &s["first"]].map(shown);
     let mut out = format!("编号：{key}\n名字：{name}\n目录：{cwd}\n起因：{first}\n结束：{last}\n\n");
     let lines = r["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
     if lines.is_empty() {
@@ -416,21 +434,21 @@ fn record(r: &Value) -> String {
 /// One line of a timeline, as `record` has it.
 fn happened(l: &Value) -> String {
     let what = match l["t"].as_str().unwrap_or_default() {
-        "open" | "resume" => who(&l["by"]),
+        "open" | "resume" => who(&l["by"], shown),
         "in" => {
             // All of it on this line.
             let text = l["text"].as_str().map(|t| json!(t.replace(['\n', '\t'], " ")));
-            format!("{} {}", cell(&l["src"]), cell(&text.unwrap_or_default()))
+            format!("{} {}", shown(&l["src"]), shown(&text.unwrap_or_default()))
         }
-        "prog" => cell(&l["prog"]),
-        "stop" => [&l["state"], &l["kind"], &l["prog"]].map(cell).join(" "),
-        "end" => format!("{} {}", cell(&l["how"]), who(&l["by"])),
+        "prog" => shown(&l["prog"]),
+        "stop" => [&l["state"], &l["kind"], &l["prog"]].map(shown).join(" "),
+        "end" => format!("{} {}", shown(&l["how"]), who(&l["by"], shown)),
         "lost" => cell(&l["n"]),
         // `full`, and what a later version has.
         _ => String::new(),
     };
     let cut = if l["cut"] == true { "（截断）" } else { "" };
-    let line = format!("{} {} {what}", time(&l["at"]), cell(&l["t"]));
+    let line = format!("{} {} {what}", time(&l["at"]), shown(&l["t"]));
     let mut out = format!("{}{cut}\n", line.trim_end());
     if l["t"] == "stop" {
         out.extend(l["text"].as_str().unwrap_or_default().lines().map(|t| format!("    {}\n", plain(t))));
@@ -891,6 +909,12 @@ mod tests {
         assert!(include_str!("../../term/src/pty/reply.rs").contains("pub const MAX_KEYS: usize = 100;"));
         assert!(include_str!("../../term/src/serve/commands.rs").contains("pub const MAX_CHILDREN: usize = 8;"));
         assert!(include_str!("../../term/src/wire.rs").contains(&format!("pub const MAX_HISTORY: u32 = {MAX_LINES};")));
+    }
+
+    #[test]
+    fn the_invisible_characters_are_rapp_terms() {
+        let body = |src: &'static str| src.split_once("fn invisible(c: char) -> bool {").unwrap().1.split_once("\n}").unwrap().0;
+        assert_eq!(body(include_str!("term.rs")), body(include_str!("../../term/src/pty/ps.rs")));
     }
 
     #[test]

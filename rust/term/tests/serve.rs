@@ -3105,3 +3105,42 @@ async fn history_is_in_no_event() {
     let (events, err, _) = w.stop().await;
     assert!(!format!("{events:?}{err}").contains("hush"), "{events:?} {err}");
 }
+
+#[tokio::test]
+async fn show_takes_a_name_as_hist_has_it() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_record(&dir, json!({"key": N1, "name": "a\u{202e}b\u{200b}"}), "{}\n");
+    let name = one(&w, json!({"op": "hist"})).await["hist"][0]["name"].clone();
+    assert_eq!(name, "ab");
+    for name in ["ab", "a\u{202e}b\u{200b}"] {
+        assert_eq!(one(&w, show(name)).await["snap"]["key"], N1, "{name:?}");
+    }
+    // Nobody could tell these two apart.
+    write_record(&dir, json!({"key": N2, "name": "ab"}), "{}\n");
+    assert_eq!(one(&w, show("ab")).await["error"], "ambiguous");
+    w.stop().await;
+}
+
+/// One with another token, or of a version not understood here, never will say its name.
+#[tokio::test]
+async fn a_holder_that_refuses_for_good_hides_no_record() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_record(&dir, json!({"key": N1, "name": "a"}), "{}\n");
+    let l = tokio::net::UnixListener::bind(dir.join(format!("pty/{}.sock", std::process::id()))).unwrap();
+    let task = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut r = BufReader::new(&mut s).lines();
+            let _ = (r.next_line().await, r.next_line().await);
+            let _ = s.write_all(b"{\"error\":\"bad token\"}\n").await;
+        }
+    });
+    assert_eq!(one(&w, show("a")).await["term"], json!(format!("term:pty:{N1}")));
+    // It may be called so, and for the others that is as good as before.
+    assert_eq!(one(&w, show("b")).await, json!({"error": "busy"}));
+    assert_eq!(find(&w, "a").await, json!({"error": "busy"}));
+    task.abort();
+    w.stop().await;
+}

@@ -154,9 +154,15 @@ fn note(last: &Path, key: &str) -> std::io::Result<()> {
     f.set_len(key.len() as u64)
 }
 
-/// Deletes the timeline of `key`; whether there was one.
-pub fn remove(term_dir: &Path, key: &str) -> bool {
-    key::ok(key) && std::fs::remove_file(path(term_dir, key)).is_ok()
+/// Deletes the timeline of `key`; whether there was one. An error: it is there still, for all that is known.
+pub fn remove(term_dir: &Path, key: &str) -> std::io::Result<bool> {
+    if !key::ok(key) {
+        return Ok(false);
+    }
+    match std::fs::remove_file(path(term_dir, key)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        r => r.map(|()| true),
+    }
 }
 
 /// Deletes the timelines that nothing was written in for a day, but for those whose key `keep` takes. A terminal that failed
@@ -169,7 +175,7 @@ pub fn sweep(term_dir: &Path, keep: impl Fn(&str) -> bool) {
         let Ok(m) = e.metadata() else { continue };
         let age = m.modified().ok().and_then(|t| t.elapsed().ok());
         if m.is_file() && m.len() == 0 && age.is_some_and(|a| a > EMPTY_KEEP) {
-            remove(term_dir, key);
+            let _ = remove(term_dir, key);
         }
     }
 }

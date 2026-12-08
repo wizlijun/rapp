@@ -173,6 +173,14 @@ fn sent_code(p: Probe) -> String {
     }
 }
 
+/// Why a name gave no live terminal.
+enum Unnamed {
+    /// For this, which is the answer.
+    Told(Value),
+    /// None that gave its status is called so. With `refused` there is one that gives none, and will not the next time either.
+    Nobody { refused: bool },
+}
+
 /// The terminal with the key `key`.
 fn id_of(key: &str) -> String {
     TermId { backend: PTY.into(), host: None, name: key.into() }.to_string()
@@ -264,17 +272,25 @@ impl Worker {
             let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
             return self.by_id(&id.ok_or_else(|| none(false))?.name).await.map_err(none);
         }
+        self.by_name(term).await.map_err(|e| match e {
+            Unnamed::Told(e) => e,
+            Unnamed::Nobody { refused } => none(refused),
+        })
+    }
+
+    /// The live terminal called `name`, as [`Worker::resolve`] says.
+    async fn by_name(&self, name: &str) -> Result<Status, Unnamed> {
         let scan = self.patient_scan().await;
         if scan.silent > 0 {
-            return Err(none(true));
+            return Err(Unnamed::Told(json!({ "error": code::BUSY })));
         }
-        if !scan.live.iter().any(|s| s.name == term) {
-            return Err(none(scan.refused));
+        if !scan.live.iter().any(|s| s.name == name) {
+            return Err(Unnamed::Nobody { refused: scan.refused });
         }
-        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| s.name == term || s.base() == Some(term)).collect();
+        let mut called: Vec<Status> = scan.live.into_iter().filter(|s| s.name == name || s.base() == Some(name)).collect();
         match called.len() {
             1 => Ok(called.remove(0)),
-            _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
+            _ => Err(Unnamed::Told(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() }))),
         }
     }
 
@@ -445,24 +461,30 @@ impl Worker {
         }
     }
 
-    /// The terminals that are not alive, the last to end first. Only snapshots are read, no timeline.
-    pub(super) async fn hist(&self) -> Value {
+    /// The terminals that are not alive, the last to end first, as the line to answer. Only snapshots are read, no timeline. There
+    /// can be thousands: the line is made where they are read, not on the one thread that carries what is typed and shown.
+    pub(super) async fn hist(&self) -> String {
         let live = self.pty_statuses().await;
-        let rows = |r: Vec<Snapshot>| r.into_iter().map(ended_row).collect::<Vec<Value>>();
-        let rows = self.with_records(&live, move |r, dir, live, boot| rows(r.ended(dir, live, boot))).await;
-        json!({ "ok": true, "hist": rows })
+        let line = |all: Vec<Snapshot>| {
+            let mut v = json!({ "ok": true });
+            v["hist"] = all.into_iter().map(ended_row).collect();
+            v.to_string()
+        };
+        let line = self.with_records(&live, move |r, dir, live, boot| line(r.ended(dir, live, boot))).await;
+        line.unwrap_or_else(|_| json!({ "error": code::UNREADABLE }).to_string())
     }
 
     /// The record of the terminal `term`, alive or not, with the page of its timeline that begins at the byte `from`
-    /// ([`hist::page`]). Its lines go out as the JSON they are in the file, so an answer is hardly longer than a page. Neither the
-    /// service nor the CLI limits the length of an answer.
-    pub(super) async fn show(&self, term: &str, from: u64) -> Value {
-        self.find_record(term, from).await.unwrap_or_else(|e| e)
+    /// ([`hist::page`]), as the line to answer. Its lines go out as the JSON they are in the file, so an answer is hardly longer
+    /// than a page. Neither the service nor the CLI limits the length of an answer.
+    pub(super) async fn show(&self, term: &str, from: u64) -> String {
+        self.find_record(term, from).await.unwrap_or_else(|e| e.to_string())
     }
 
     /// [`Worker::show`]; the error is the answer. An id or a key (an old one too) is looked up as it is, whoever else is silent. A
-    /// name is that of a live terminal ([`Worker::resolve`]), and only when there is none that of one that ended.
-    async fn find_record(&self, term: &str, from: u64) -> Result<Value, Value> {
+    /// name is that of a live terminal ([`Worker::by_name`]), and only when there is none that of one that ended. A holder that
+    /// refuses for good may have the name too, but that would keep the one that ended from being shown for as long.
+    async fn find_record(&self, term: &str, from: u64) -> Result<String, Value> {
         if let Some(key) = key::named(term) {
             let st = self.by_id(&key).await;
             match self.record(&key, st.as_ref().ok(), from).await {
@@ -473,28 +495,34 @@ impl Worker {
                 r => return r.map_err(|e| json!({ "error": e, "term": id_of(&key) })),
             }
         }
-        let (key, st) = match self.resolve(term).await {
+        let found = if is_term(term) { self.resolve(term).await.map_err(Unnamed::Told) } else { self.by_name(term).await };
+        let (key, st) = match found {
             Ok(st) => (st.key.clone().ok_or_else(|| refused(code::OLD_WINDOW, &st))?, Some(st)),
-            Err(e) if e["error"] == code::NOT_FOUND && !is_term(term) => (self.ended_called(term).await?, None),
-            Err(e) => return Err(e),
+            Err(Unnamed::Nobody { refused }) => (self.ended_called(term, refused).await?, None),
+            Err(Unnamed::Told(e)) => return Err(e),
         };
         self.record(&key, st.as_ref(), from).await.map_err(|e| json!({ "error": e, "term": id_of(&key) }))
     }
 
-    /// The key of the one terminal called `name` that is not alive; the error is the answer.
-    async fn ended_called(&self, name: &str) -> Result<String, Value> {
+    /// The key of the one terminal called `name` that is not alive, as it is or as `hist` tells it; the error is the answer. With
+    /// `refused` a live one may have the name when none of these has.
+    async fn ended_called(&self, name: &str, refused: bool) -> Result<String, Value> {
         let (live, name) = (self.pty_statuses().await, name.to_string());
-        let called = move |all: Vec<Snapshot>| all.into_iter().filter(|s| s.name == name).map(|s| s.key).collect::<Vec<_>>();
-        let mut keys = self.with_records(&live, move |r, dir, live, boot| called(r.ended(dir, live, boot))).await;
+        let called = move |all: Vec<Snapshot>| {
+            let called = all.into_iter().filter(|s| s.name == name || super::plain(s.name.clone()) == name);
+            called.map(|s| s.key).collect::<Vec<_>>()
+        };
+        let keys = self.with_records(&live, move |r, dir, live, boot| called(r.ended(dir, live, boot))).await;
+        let mut keys = keys.map_err(|_| json!({ "error": code::UNREADABLE }))?;
         match keys.len() {
-            0 => Err(json!({ "error": code::NOT_FOUND })),
+            0 => Err(json!({ "error": if refused { code::BUSY } else { code::NOT_FOUND } })),
             1 => Ok(keys.remove(0)),
             _ => Err(json!({ "error": code::AMBIGUOUS, "ids": keys.iter().map(|k| id_of(k)).collect::<Vec<_>>() })),
         }
     }
 
     /// The answer of [`Worker::show`] for `key`, whose holder gave the status `st`; none when it gave none.
-    async fn record(&self, key: &str, st: Option<&Status>, from: u64) -> Result<Value, &'static str> {
+    async fn record(&self, key: &str, st: Option<&Status>, from: u64) -> Result<String, &'static str> {
         let (dir, boot, key) = (self.opts.pty_dir.clone(), self.boot_time(), key.to_string());
         let called = st.map(|s| s.name.clone());
         let read = move || {
@@ -521,9 +549,9 @@ impl Worker {
             }
             let mut v = json!({ "ok": true, "term": id_of(&key), "live": live, "snap": snap, "next": next });
             v["lines"] = Value::Array(lines);
-            Ok(v)
+            Ok(v.to_string())
         };
-        // Up to 2 MB: not on the thread that carries what is typed and shown.
+        // Up to 2 MB, and the line of it: as in `hist`.
         tokio::task::spawn_blocking(read).await.unwrap_or(Err(code::UNREADABLE))
     }
 
