@@ -205,12 +205,13 @@
   - `close(&self, end: hist::Line, wait: Duration)`：走单独的通道，不受队列满的影响
 - `record::Recorder`：不碰线程和时钟的状态机。`on(&mut self, n: Note, now: Duration) -> Vec<Act>`、`output(&mut self, now: Duration)`（有新输出）、`tick(&mut self, now: Duration) -> Vec<Act>`、`due(&self) -> Option<Duration>`；`Act` 是 `Shoot`、`Write(Line)`、`First(Option<String>)`
 - `record::spawn(shared: Arc<Shared>, dir: PathBuf, start: hist::Line)`
-- `Shared::hides_input(&self) -> bool`：`ECHO` 关而且 `ICANON` 开，加上任务 2 定下来的补法
+- `Shared::hides_input(&self) -> bool`：规格 §5.4 的两条。第 2 条读原子量 `Shared.asks`
+- `grid::asks(before: &str) -> bool`：纯函数，去掉末尾的空格和 `*`，以 `:` 或 `：` 结尾，冒号前至少 2 个字符。`pump_output` 处理完一块输出、还拿着 `emu` 的锁时，用光标那一行光标前面的字算一次，存进 `Shared.asks: AtomicBool`。打字的路上不锁 `emu`
 - `resume::asked(cmd: &str) -> Asked`：`Other` 或 `Program(Option<String>)`（表里的程序，和它带的提示词）
 
 - [ ] **Step 1: 写 `Recorder` 的失败测试**（假时钟）
   - `done` 后输出停了：300 毫秒时取 1 次屏；输出一直不停：1 秒时取；等的时候状态变了：当时就取
-  - 同一个 `seq` 来两次，1 条 `stop`；`working`、`idle` 不产生任何一行
+  - 同一个 `seq` 来两次，1 条 `stop`；`working` 不产生任何一行；`working` → `idle`、`blocked` → `idle` 各 1 条 `stop`（`state` 是 `idle`）；`done` → `idle`、`error` → `idle`、一开始就是 `idle` 都没有
   - 每秒 100 次状态变化、连续 10 秒：`stop` 在 1 到 10 条之间，最后一条是最新的那次
   - 键盘：停下后的第一下记 1 条，再敲 50 下不记，下一次停下后又记 1 条
   - 起因：`claude` 不算，下一条 `text` 算；`claude '修崩溃'` 是「修崩溃」；`cargo test` 算；`/clear`、`/new` 之后换成再下一条；取打码以后的前 80 个字
@@ -218,6 +219,7 @@
 - [ ] **Step 2: 写真 holder 的失败测试** `tests/hist.rs`，程序用 `sh` 脚本按 OSC 7501 报状态
   - 规格 §11 第 1 段第 3 条：查看端分 3 块发一句话，程序 `working`、出 50 行、`done`。时间线是 `open`、1 条 `in`、可有的 `prog`、1 条 `stop`，没有别的；`stop` 里有最后一屏，`in` 是拼齐的整句
   - 第 5 条：`stty -echo; read x` 时发 `hunter2`，再从窗口敲 `hunter3`：`hist/` 和 `saved/` 里搜不到，也没有 `keys`
+  - 规格 §5.4 第 2 条：`stty -echo -icanon; printf "[sudo] password for x: "; …` 时发 `hunter4`，提示后面已经有 `***` 时发 `hunter5`：都搜不到。光标前是 `$ `、`❯ ` 时照常记。`grid::asks` 用实测 3.3 的两张表逐行测
   - 第 6 条：发一段带 `sk-` 长串的话，时间线里是 `‹密钥›`
   - 有钩子的 zsh：从查看端发 `echo hi` 加回车，只有 1 条 `cmd`、没有 `text`；发 `mysql -phunter2`，有一条没有文字的 `cmd`，搜不到 `hunter2`
   - `say`、`reply` 的文字都记 `text`；只有按键的记 `keys`；恢复时预填的命令不记
