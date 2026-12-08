@@ -186,7 +186,7 @@ agent 规则：**不直接改这个文件**。加、删设备走 GUI 的设备�
 | `programStatus` | 布尔 | `true` | `false` 时 `rapp-term run` 不答 OSC 7501 探测、不解析程序状态，伪终端两个方向的字节和以前逐字节相同 | 手改（《程序状态规格》§5.9） |
 | `programResume` | 布尔 | `true` | `false` 时 `rapp-term run` 不给程序发 `OSC7577_TOKEN`（外面带进来的也去掉），不收 OSC 7577 的恢复命令；快照里没有 `resume`，以前存下的也不用。Windows 上还不起作用 | 手改（`2026-12-08-rapp-osc-7501-7577-design.md` §6.10） |
 | `shellHook` | 布尔 | `true` | `false` 时 `rapp-term run` 起 shell 不装钩子 | 手改（`2026-11-26-rapp-term-restore-design.md` §4.2） |
-| `history` | 布尔 | `true` | `false` 时终端不记时间线（你说过的话、程序每次停下的那一屏），也不记起因；编号、门牌和怎么结束的照旧。开着的终端每秒看一次，文件坏了就保持原来的。Windows 上还不起作用 | GUI（IPC `set_term`；`2026-12-08-rapp-session-history-design.md` §5.7） |
+| `history` | 布尔 | `true` | `false` 时终端不记时间线（你说过的话、程序每次停下的那一屏），也不记起因；编号、门牌和怎么结束的照旧。开着的终端每秒看一次，文件坏了就保持原来的；开终端时文件就是坏的，先不记，改好再记。Windows 上还不起作用 | GUI（IPC `set_term`；`2026-12-08-rapp-session-history-design.md` §5.7） |
 | `apps` | 字符串数组 | 没排过 | 终端 app 的先后，排在最前又装着的那个用来新开终端；不是文字的项跳过 | GUI（IPC 或设备请求 `set_term_apps`；`2026-12-08-rapp-term-app-order-design.md`） |
 
 `programStatus`、`programResume`、`shellHook` 只在 `rapp-term run` 启动时读一次，之后改文件对已开的会话不生效，要重开会话；文件坏了（读不出、不是这个格式）时 `run` 按默认 `true` 算（服务那一头对终端请求的处理仍照下面写的）。老版本留下的 `tmux` 和 `targets` 读的时候忽略，不报错（2026-11-16 起，见《终端入口整理》§6）。文件不存在就是默认值（允许）。生效：除了上面三个，每次用时现读，不用重启。坏了的文件（读不出、不是这个格式、超出上面的限制）rapp 不改，所有终端会话请求都回 `term.json is invalid`；改好就恢复。

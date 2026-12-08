@@ -515,7 +515,7 @@ impl Recorder {
 }
 
 /// Starts to keep the timeline of `shared`, which is its own ([`Meta::timeline`](super::Meta::timeline)), with the line `start`.
-/// `on`: whether it is switched on. If not, nothing is written, not even that line, until it is.
+/// `on`: whether it is switched on. If not, nothing is written until it is.
 pub fn spawn(shared: Arc<Shared>, dir: PathBuf, start: Line, on: bool) {
     let (tap, inbox) = Tap::new();
     // Before anybody can tell it anything.
@@ -538,47 +538,60 @@ pub fn spawn(shared: Arc<Shared>, dir: PathBuf, start: Line, on: bool) {
     });
 }
 
+/// The switch in `term.json`, as the thread saw it last.
+struct Switch {
+    config: PathBuf,
+    on: bool,
+    /// When it looked; none before the first time.
+    looked: Option<Instant>,
+    /// When it last began a look that found it on, and the Unix second of that.
+    seen: Option<(Instant, u64)>,
+}
+
+impl Switch {
+    fn due(&self) -> bool {
+        self.looked.is_none_or(|t| t.elapsed() >= LOOK)
+    }
+
+    /// A file that cannot be read leaves it as it was.
+    fn look(&mut self) {
+        let now = (Instant::now(), unix_now());
+        self.on = config::load(&self.config).map_or(self.on, |c| c.history);
+        self.looked = Some(Instant::now());
+        if self.on {
+            self.seen = Some(now);
+        }
+    }
+
+    /// Whether what was told at the Unix second `at` may be written: if it is off now, only up to a second after it was seen on.
+    /// When in between it was switched is not known, and the thread may have been held up for long.
+    fn covers(&self, at: u64) -> bool {
+        self.on || self.seen.is_some_and(|(_, on)| at <= on + LOOK.as_secs())
+    }
+
+    /// The same for the screen as it is now; a bit more, as the look that finds it off comes a second later at best.
+    fn shows(&self) -> bool {
+        self.on || self.seen.is_some_and(|(on, _)| on.elapsed() <= LOOK * 3 / 2)
+    }
+}
+
 /// `shot` is [`hist::shot`]. `on`: as the [`Tap`] is switched.
-async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: Shot, mut on: bool) {
+async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: Shot, on: bool) {
     let mut rec = Recorder::new(shared.first.lock().unwrap_or_else(|e| e.into_inner()).is_none());
-    let mut out = Out { shared, dir, log: None, screen: None, shot, lost: inbox.lost.clone() };
+    let mut out = Out { shared, dir, log: None, screen: None, shot, shows: true, lost: inbox.lost.clone() };
     let mut rev = shared.rev.subscribe();
     let t0 = Instant::now();
-    let config = config::beside(dir);
-    let mut look = tokio::time::interval_at(t0 + LOOK, LOOK);
-    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    if on {
-        out.all(|| vec![Act::Write(start)]);
-    }
+    let mut switch = Switch { config: config::beside(dir), on, looked: None, seen: None };
+    let mut start = Some(start);
+    // What the thread woke up for.
+    let (mut note, mut tick) = (None, false);
     loop {
-        let due = rec.due();
-        rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
-        tokio::select! {
-            biased;
-            end = inbox.end.recv() => {
-                let Some(end) = end else { return };
-                // Not if it was switched off just after the end was told.
-                if on {
-                    while let Ok(n) = inbox.notes.try_recv() {
-                        out.all(|| rec.on(n, t0.elapsed()));
-                    }
-                    // First, so that what is lost of it can still be told.
-                    out.all(|| rec.flush());
-                    rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
-                    out.all(|| rec.finish(end.line));
-                }
-                let _ = end.sync.await;
-                out.sync();
-                let _ = end.done.send(());
-                return;
-            }
-            // Before the notes, which may come without end.
-            _ = look.tick() => {
-                // A file that cannot be read leaves it as it was.
-                let wanted = config::load(&config).map_or(on, |c| c.history);
-                let Some(tap) = shared.tap.get().filter(|_| wanted != on) else { continue };
-                on = wanted;
-                if on {
+        // Before anything is done with that: it may have slept, or waited for the disk, for longer than it was to.
+        if switch.due() {
+            let was = switch.on;
+            switch.look();
+            match shared.tap.get().filter(|_| switch.on != was) {
+                Some(tap) if switch.on => {
                     {
                         // Locked, so that the next status is either in here or told.
                         let ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -587,31 +600,78 @@ async fn keep(shared: &Shared, dir: &Path, start: Line, mut inbox: Inbox, shot: 
                     }
                     let prog = shared.fg.lock().unwrap_or_else(|e| e.into_inner()).prog.clone();
                     tap.prog(prog.as_deref());
-                } else {
+                }
+                Some(tap) => {
                     tap.switch(false);
-                    // What was told until now is written at once, and nothing later.
-                    while let Ok(n) = inbox.notes.try_recv() {
-                        out.all(|| rec.on(n, t0.elapsed()));
-                    }
-                    out.all(|| rec.flush());
+                    // What was told in time is written at once, and nothing later.
+                    drain(note.take(), &mut inbox, &mut rec, &mut out, &mut switch, t0);
                 }
+                None => {}
             }
-            Some(n) = inbox.notes.recv() => {
-                // It was on its way when it was switched off.
-                if !on {
-                    continue;
-                }
+        }
+        if switch.on {
+            // Also when it is switched on only later: a timeline has its beginning.
+            if let Some(l) = start.take() {
+                out.all(|| vec![Act::Write(l)]);
+            }
+            if let Some(n) = note.take() {
                 if !rec.waits() {
                     rev.mark_unchanged();
                 }
                 out.all(|| rec.on(n, t0.elapsed()));
             }
-            _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => out.all(|| rec.tick(t0.elapsed())),
+            if tick {
+                out.all(|| rec.tick(t0.elapsed()));
+            }
+        }
+        // One that was on its way when it was switched off.
+        (note, tick) = (None, false);
+        let due = rec.due();
+        let look = switch.looked.unwrap_or(t0) + LOOK;
+        rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
+        tokio::select! {
+            biased;
+            end = inbox.end.recv() => {
+                let Some(end) = end else { return };
+                // If not, all that was told in time is written already.
+                if switch.on {
+                    drain(None, &mut inbox, &mut rec, &mut out, &mut switch, t0);
+                    rec.lose(inbox.lost.swap(0, Ordering::Relaxed));
+                    if switch.covers(end.line.at()) {
+                        out.all(|| rec.finish(end.line));
+                    }
+                }
+                let _ = end.sync.await;
+                out.sync();
+                let _ = end.done.send(());
+                return;
+            }
+            Some(n) = inbox.notes.recv() => note = Some(n),
+            _ = tokio::time::sleep_until(t0 + due.unwrap_or_default()), if due.is_some() => tick = true,
+            _ = tokio::time::sleep_until(look) => {}
             // Behind the time, which a program that never stops its output must not hold up. And only while a screen is to
             // settle: the output is not to wake this thread for nothing.
             Ok(()) = rev.changed(), if rec.waits() => rec.output(t0.elapsed()),
         }
     }
+}
+
+/// Writes `first`, what else was told until now, and all that waits. While the `switch` is on it is looked at again in between:
+/// each line may have to wait for the disk.
+fn drain(first: Option<Note>, inbox: &mut Inbox, rec: &mut Recorder, out: &mut Out, switch: &mut Switch, t0: Instant) {
+    let mut next = first;
+    loop {
+        if switch.on && switch.due() {
+            switch.look();
+        }
+        out.shows = switch.shows();
+        let Some(n) = next.take().or_else(|| inbox.notes.try_recv().ok()) else { break };
+        if switch.covers(n.at) {
+            out.all(|| rec.on(n, t0.elapsed()));
+        }
+    }
+    out.all(|| rec.flush());
+    out.shows = true;
 }
 
 /// Does what the [`Recorder`] says.
@@ -623,6 +683,8 @@ struct Out<'a> {
     /// The screen taken last, as [`hist::shot`] takes it.
     screen: Option<(Vec<(String, bool)>, usize)>,
     shot: Shot,
+    /// The screen may be taken; if not, a stop is written without it.
+    shows: bool,
     lost: Arc<AtomicU64>,
 }
 
@@ -642,8 +704,8 @@ impl Out<'_> {
         match a {
             Act::Shoot => {
                 // All that is done with the emulator locked.
-                let screen = self.shared.emu.lock().unwrap_or_else(|e| e.into_inner()).plain();
-                self.screen = Some(screen);
+                let shared = self.shared;
+                self.screen = self.shows.then(|| shared.emu.lock().unwrap_or_else(|e| e.into_inner()).plain());
             }
             Act::First(f) => {
                 *self.shared.first.lock().unwrap_or_else(|e| e.into_inner()) = f;
@@ -1144,14 +1206,17 @@ mod tests {
         let ps = |state: &str, seq: u64| sh.set_ps(serde_json::from_value(serde_json::json!({ "state": state, "seq": seq })).unwrap());
         let switch = |on: bool| {
             std::fs::write(&config, format!(r#"{{"history":{on}}}"#)).unwrap();
-            tokio::time::sleep(ms(1001))
+            // A bit more than until the next look.
+            tokio::time::sleep(ms(1010))
         };
         let lines = || {
             let word = |l: &serde_json::Value| ["t", "state", "src", "prog"].iter().filter_map(|k| l[k].as_str()).collect::<Vec<_>>().join(" ");
             hist::page(dir, &sh.meta.key, 0).unwrap().0.iter().map(word).collect::<Vec<_>>()
         };
+        // There before the thread looks for the first time.
+        let off = switch(false);
         let steps = async {
-            switch(false).await;
+            off.await;
             sh.fg.lock().unwrap().prog = Some("opencode".into());
             ps("working", 1);
             tap.text("not this");
@@ -1164,9 +1229,9 @@ mod tests {
             tap.keys();
             tap.text("why");
             tokio::time::sleep(ms(400)).await;
-            let mut want = vec!["in keys", "in text"];
-            assert_eq!(lines()[1..], ["stop idle opencode", "in keys", "in text"]);
-            assert_eq!((lines()[0].as_str(), sh.first.lock().unwrap().as_deref()), ("prog opencode", Some("why")));
+            // It has its beginning all the same.
+            let mut want = vec!["open", "prog opencode", "stop idle opencode", "in keys", "in text"];
+            assert_eq!((lines(), sh.first.lock().unwrap().as_deref()), (want.iter().map(|l| l.to_string()).collect(), Some("why")));
             // Told just before: in the file once it is off, and nothing comes later.
             tokio::time::sleep(ms(3000)).await;
             std::fs::write(&config, r#"{"history":false}"#).unwrap();
@@ -1176,27 +1241,80 @@ mod tests {
                 tokio::time::sleep(ms(10)).await;
             }
             want.extend(["stop blocked opencode", "in keys"]);
-            assert_eq!(lines()[2..], want);
+            assert_eq!(lines(), want);
             ps("working", 4);
             ps("done", 5);
             tap.text("/clear");
             tokio::time::sleep(ms(5000)).await;
-            assert_eq!(lines()[2..], want);
+            assert_eq!(lines(), want);
             // A stop from before is not one of now, and the key after it is told again.
             switch(true).await;
             tap.keys();
             tokio::time::sleep(ms(5000)).await;
             want.push("in keys");
-            assert_eq!(lines()[2..], want);
+            assert_eq!(lines(), want);
             assert_eq!(sh.first.lock().unwrap().as_deref(), Some("why"));
             switch(false).await;
             tap.close(Line::End { at: 1, how: "exited".into(), by: None }, ms(500)).await;
-            assert_eq!(lines()[2..], want);
+            assert_eq!(lines(), want);
         };
         tokio::select! {
             _ = keep(sh, dir, Line::Open { at: 1, by: None }, inbox, hist::shot, false) => panic!("it ended"),
             _ = steps => {}
         }
+    }
+
+    /// What is in the timeline, a stop with its screen, when the thread was held up for 5 seconds, after which the file says `history`.
+    /// A text was sent at the start of them and one at their end; `end`: the terminal ended so many seconds after their start.
+    async fn held_up(history: bool, end: Option<u64>) -> (Vec<String>, Option<String>) {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("t");
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        let (mut sh, _rx) = crate::pty::reply::tests::shared();
+        sh.meta.key = "0123456789abcdef".into();
+        let (tap, inbox) = Tap::new();
+        assert!(sh.tap.set(tap).is_ok());
+        let tap = sh.tap.get().unwrap();
+        let steps = async {
+            tokio::time::sleep(ms(10)).await;
+            sh.emu.lock().unwrap().feed(b"then");
+            sh.set_ps(serde_json::from_value(serde_json::json!({ "state": "done", "seq": 1 })).unwrap());
+            tokio::time::sleep(ms(10)).await;
+            // The thread does not run from here to the next await.
+            std::fs::write(d.path().join("term.json"), format!(r#"{{"history":{history}}}"#)).unwrap();
+            sh.emu.lock().unwrap().feed(b" and later");
+            let now = unix_now();
+            for (at, t) in [(now, "soon"), (now + 5, "late")] {
+                tap.notes.try_send(Note { at, what: What::Text { text: Some(t.into()), cut: false } }).unwrap();
+            }
+            let closing = end.map(|s| tap.close(Line::End { at: now + s, how: "exited".into(), by: None }, Duration::from_secs(9)));
+            tokio::time::advance(ms(5000)).await;
+            match closing {
+                Some(c) => c.await,
+                None => tokio::time::sleep(ms(5000)).await,
+            }
+        };
+        tokio::select! {
+            _ = keep(&sh, &dir, Line::Open { at: 1, by: None }, inbox, hist::shot, true) => {}
+            _ = steps => {}
+        }
+        let word = |l: &serde_json::Value| format!("{} {}", l["t"].as_str().unwrap(), l["text"].as_str().unwrap_or("-"));
+        let lines = hist::page(&dir, &sh.meta.key, 0).unwrap().0.iter().map(word).collect();
+        let first = sh.first.lock().unwrap().clone();
+        (lines, first)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_that_was_held_up_writes_nothing_from_long_after_the_switch() {
+        // The screen is from 5 seconds later as well.
+        for end in [None, Some(5)] {
+            assert_eq!(held_up(false, end).await.0, ["open -", "stop ", "in soon"], "{end:?}");
+        }
+        assert_eq!(held_up(false, Some(0)).await.0, ["open -", "stop ", "in soon", "end -"]);
+        // Still on: all of it is there.
+        let all = ["open -", "stop then and later", "in soon", "in late", "end -"];
+        assert_eq!(held_up(true, None).await, (all[..4].iter().map(|l| l.to_string()).collect(), Some("soon".into())));
+        assert_eq!(held_up(true, Some(5)).await.0, all);
     }
 
     /// The output pump tells the status of a chunk first, wherever in it that was reported.

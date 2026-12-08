@@ -135,6 +135,16 @@ impl Window {
         String::from_utf8_lossy(&self.out.lock().unwrap()).into_owned()
     }
 
+    /// All that `run` wrote, once it has exited: what it wrote last is read a moment later.
+    pub fn last_output(&self) -> String {
+        let end = Instant::now() + WAIT;
+        while self.reader.as_ref().is_some_and(|r| !r.is_finished()) {
+            assert!(Instant::now() < end, "the window is still open: {:?}", self.output());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.output()
+    }
+
     /// Wait until the window shows `text`.
     pub fn wait_output(&self, text: &str) {
         let end = Instant::now() + WAIT;

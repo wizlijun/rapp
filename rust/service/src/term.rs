@@ -547,10 +547,10 @@ pub fn set(state: &State, cmd: &Value) -> Value {
         let _held = lock();
         config(state).and_then(|_| {
             let (allow, history) = (given("allow")?, given("history")?);
-            for (key, on) in [("allow", allow), ("history", history)] {
-                if let Some(on) = on {
-                    save(state, key, json!(on))?;
-                }
+            let fields = [("allow", allow), ("history", history)];
+            let fields: Vec<_> = fields.into_iter().filter_map(|(key, on)| Some((key, json!(on?)))).collect();
+            if !fields.is_empty() {
+                save(state, fields)?;
             }
             Ok(allow)
         })
@@ -593,7 +593,7 @@ fn set_apps(state: &State, apps: &[String]) -> Value {
     }
     let saved = {
         let _held = lock();
-        save(state, "apps", json!(once))
+        save(state, vec![("apps", json!(once))])
     };
     match saved {
         Ok(()) => ok(json!({})),
@@ -605,17 +605,17 @@ fn lock() -> MutexGuard<'static, ()> {
     EDIT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Writes `key` into `term.json` (0600); held under `lock`.
-fn save(state: &State, key: &str, value: Value) -> Result<(), String> {
-    write_field(&path(state), key, value).map_err(|e| {
+/// Writes `fields` into `term.json` (0600), all or none; held under `lock`.
+fn save(state: &State, fields: Vec<(&str, Value)>) -> Result<(), String> {
+    write_fields(&path(state), fields).map_err(|e| {
         state.log.msg(Lvl::Warn, format!("term.json: {e:#}"));
         "could not save term.json".to_string()
     })
 }
 
-/// `key` set in the file at `path`; every other field in it stays as it is (an older version still reads its own).
-/// A file that is missing or is not a JSON object is replaced by one with `key` alone.
-fn write_field(path: &std::path::Path, key: &str, value: Value) -> Result<()> {
+/// `fields` set in the file at `path`; every other field in it stays as it is (an older version still reads its own).
+/// A file that is missing or is not a JSON object is replaced by one with `fields` alone.
+fn write_fields(path: &std::path::Path, fields: Vec<(&str, Value)>) -> Result<()> {
     let mut v = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let obj = match v.as_mut().and_then(Value::as_object_mut) {
         Some(o) => o,
@@ -624,7 +624,7 @@ fn write_field(path: &std::path::Path, key: &str, value: Value) -> Result<()> {
             v.as_mut().and_then(Value::as_object_mut).expect("an object")
         }
     };
-    obj.insert(key.into(), value);
+    obj.extend(fields.into_iter().map(|(key, value)| (key.to_string(), value)));
     rapp_net::config::write_json(path, &v)
 }
 
@@ -637,15 +637,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("term.json");
         std::fs::write(&p, r#"{"allow":true,"targets":[{"host":"h"}],"tmux":"x"}"#).unwrap();
-        write_field(&p, "allow", json!(false)).unwrap();
+        write_fields(&p, vec![("allow", json!(false))]).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v, json!({"allow":false,"targets":[{"host":"h"}],"tmux":"x"}));
         // Missing, or not an object: just `allow`.
         let q = d.path().join("new.json");
-        write_field(&q, "allow", json!(true)).unwrap();
+        write_fields(&q, vec![("allow", json!(true))]).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&q).unwrap()).unwrap(), json!({"allow":true}));
         std::fs::write(&q, "[1]").unwrap();
-        write_field(&q, "allow", json!(false)).unwrap();
+        write_fields(&q, vec![("allow", json!(false))]).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&q).unwrap()).unwrap(), json!({"allow":false}));
     }
 
@@ -677,6 +677,18 @@ mod tests {
         assert!(!answers().await);
         assert_eq!(set(state, &json!({"history": false})), json!({"ok": true}));
         assert_eq!(read(), json!({"allow": false, "history": false}));
+    }
+
+    #[tokio::test]
+    async fn settings_that_cannot_be_saved_change_nothing() {
+        let d = crate::term_cmd::tests::dev(|_| Some(json!({"terms": []}))).await;
+        let state = &d.svc.state;
+        // In the way of the file that is renamed into place.
+        std::fs::create_dir(path(state).with_extension("tmp")).unwrap();
+        let r = set(state, &json!({"allow": false, "history": false}));
+        assert_eq!(r, json!({"ok": false, "error": "could not save term.json"}));
+        assert_eq!(settings(state), json!({"ok": true, "allow": true, "history": true}));
+        assert!(ask_for(state, &json!({"op": "list"}), ASK_WAIT).await.is_ok());
     }
 
     #[test]

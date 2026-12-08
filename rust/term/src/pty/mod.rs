@@ -187,8 +187,9 @@ impl Shared {
                     // hook did not mark as a new line.
                     let (edits, collects) = (in_front && line.running.is_none(), self.collects_lines());
                     if (line.hooked || line.hook) && (collects || edits) {
-                        // Behind what is in the line already, half a command does not look like one with a secret.
-                        let goes_on = if collects { line.half } else { !line.empty };
+                        // Behind what is in the line already, half a command does not look like one with a secret. Where the
+                        // hook marks no line, it is not known whether there is anything.
+                        let goes_on = if collects { line.half } else { line.marked && !line.empty };
                         tap.ahead(if goes_on { "" } else { t });
                     } else {
                         tap.text(t);

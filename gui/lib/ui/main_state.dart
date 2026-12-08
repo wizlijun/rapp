@@ -1697,11 +1697,18 @@ class MainState extends ChangeNotifier {
     try {
       await monitor!.setTermHistory(on);
     } catch (e) {
-      if (!_disposed) hint = '「记录终端历史」没改成：${disconnectWord('$e')}';
+      if (!_disposed) hint = '「记录终端历史」没改成：${_termSettingsWord('$e')}';
     }
     if (tap == _termHistoryTaps) _termHistoryAsked = null;
     notifyListeners();
   }
+
+  /// Why the service did not take a setting of the text terminals.
+  static String _termSettingsWord(String raw) => switch (raw) {
+        'could not save term.json' => '设置文件写不进去，看看磁盘是不是满了',
+        'term.json is invalid' => '终端的设置文件 term.json 坏了，改好再试',
+        _ => disconnectWord(raw),
+      };
 
   // ---- AI 用量 (device-tokens §11-§13) ----
 

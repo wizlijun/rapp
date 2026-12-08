@@ -278,6 +278,14 @@ async fn nor_is_one_that_is_sent_in_two_pieces() {
     say(&mut v, "echo hi", true).await;
     let lines = wait_timeline(&term, &key, |l| l.len() > 6).await;
     assert_eq!(short(&lines)[1..], ["cmd sleep 2", "text mysql -uroot", "text -", "text echo hi", "cmd -", "cmd echo hi"]);
+    // The backslash has the line go on behind the Enter.
+    at_prompt(&term).await;
+    say(&mut v, "sleep 2", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 7).await;
+    say(&mut v, "mysql -uroot \\", true).await;
+    say(&mut v, "-phunter9", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 10).await;
+    assert_eq!(short(&lines)[7..], ["cmd sleep 2", "text mysql -uroot \\", "text -", "cmd -"]);
     drop(w);
     assert_eq!(holding(&term, "hunter"), [""; 0]);
 }
@@ -318,6 +326,12 @@ async fn nor_is_one_at_a_prompt_that_was_not_empty() {
         let lines = wait_timeline(&term, &key, |l| l.len() > 2 * n).await;
         assert_eq!(short(&lines)[2 * n - 1..], ["text -", "cmd -"]);
     }
+    // Others keep their words: that the line is not known to be empty says nothing here.
+    v.wait_text("true;", 3).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    say(&mut v, "echo hi", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 6).await;
+    assert_eq!(short(&lines)[5..], ["text echo hi", "cmd true; echo hi"]);
     drop(w);
     assert_eq!(holding(&term, "hunter"), [""; 0]);
 }
@@ -523,7 +537,7 @@ async fn bytes_of(history: bool) -> (String, String) {
     let (lines, snap) = (std::fs::read_to_string(hist::path(&term, &key)).unwrap(), saved::read(&term, &key).unwrap());
     assert_eq!((snap.end.unwrap().how.as_str(), snap.first.as_deref()), ("exited", history.then_some("hello")));
     assert_eq!(lines.is_empty(), !history, "{lines}");
-    (w.output(), std::fs::read_to_string(got).unwrap())
+    (w.last_output(), std::fs::read_to_string(got).unwrap())
 }
 
 #[tokio::test]
@@ -531,6 +545,27 @@ async fn off_changes_no_byte() {
     let (on, off) = (bytes_of(true).await, bytes_of(false).await);
     assert_eq!(on, off);
     assert_eq!(off.1, "hello\ryhunter2\x1b[Alast\r");
+}
+
+/// It may have said that nothing is to be recorded.
+#[tokio::test]
+async fn with_a_file_that_cannot_be_read_at_the_start_nothing_is_recorded() {
+    let (_d, term, config) = own_config();
+    std::fs::write(&config, r#"{"history":false"#).unwrap();
+    let _w = sh(&term, "printf ready; exec cat");
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "ready").await;
+    for said in ["one", "two"] {
+        say(&mut v, said, true).await;
+        v.wait_text(said, 2).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    assert_eq!(std::fs::read_to_string(hist::path(&term, &key)).unwrap(), "");
+    std::fs::write(&config, r#"{"history":true}"#).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    say(&mut v, "three", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 1).await;
+    assert_eq!(short(&lines), ["open", "text three"]);
 }
 
 #[tokio::test]

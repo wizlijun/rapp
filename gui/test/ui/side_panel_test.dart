@@ -358,7 +358,12 @@ void main() {
         mon.asked.single.$2.completeError(ServiceException('could not save term.json'));
         await tester.pump();
         expect(on(tester), true);
-        expect(s.hint, startsWith('「记录终端历史」没改成：'));
+        expect(s.hint, '「记录终端历史」没改成：设置文件写不进去，看看磁盘是不是满了');
+        await tester.tap(find.byKey(row));
+        await tester.pump();
+        mon.asked.last.$2.completeError(ServiceException('term.json is invalid'));
+        await tester.pump();
+        expect((on(tester), s.hint), (true, '「记录终端历史」没改成：终端的设置文件 term.json 坏了，改好再试'));
       });
     });
 
