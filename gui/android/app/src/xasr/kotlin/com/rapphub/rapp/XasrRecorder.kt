@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  * when the microphone cannot be opened.
  */
 @SuppressLint("MissingPermission")
-class WxRecorder(
+class XasrRecorder(
     private val onPcm: (FloatArray, Int) -> Unit,
     private val onLevel: (Float) -> Unit,
 ) {
@@ -56,7 +56,7 @@ class WxRecorder(
             // The system hands a background app only zeros; a real microphone never does.
             if (!heard && frames < 50) {
                 heard = (0 until n).any { buf[it] != 0f }
-                if (++frames == 50 && !heard) Log.i("rapp", "voice wx: recording is all zeros")
+                if (++frames == 50 && !heard) Log.i("rapp", "voice xasr: recording is all zeros")
             }
         }
     }

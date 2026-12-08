@@ -2,7 +2,7 @@ package com.rapphub.rapp
 
 /**
  * Between presses, while the microphone stays on (voice ready design §6): the last [keep] samples, in whole frames,
- * for the next press to start with. Not thread-safe: [SpeechHostWx] guards it with its own lock.
+ * for the next press to start with. Not thread-safe: [SpeechHostXasr] guards it with its own lock.
  */
 class PreRoll(private val keep: Int) {
     private val frames = ArrayDeque<FloatArray>()

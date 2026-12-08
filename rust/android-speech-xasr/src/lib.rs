@@ -1,11 +1,11 @@
-#![cfg(not(windows))]
+#![cfg(any(target_vendor = "apple", target_os = "android"))]
 // Adapted from voicekey (https://github.com/J3n5en/voicekey), android/rust/src/lib.rs and crates/wtlocal/src/lib.rs at commit 65bb5cff8929b84e45b0dc31d04d105e7c36e64c. Copyright 2026 J3n5en. Licensed under the Apache License, Version 2.0 (licenses/voicekey-APACHE-2.0.txt).
-// Changed: kept only the wetypeoffline path; std thread instead of tokio; JNI names for rapp.
+// Changed: the X-ASR engine instead of the offline one there; std thread instead of tokio; JNI names for rapp.
 
 use jni::objects::{GlobalRef, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM};
-use rapp_speech_wx::{pack, Model, Session};
+use rapp_speech_xasr::{pack, Model, Stream};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -22,38 +22,39 @@ fn to_i16(s: f32) -> i16 {
     (s.clamp(-1.0, 1.0) * 32767.0) as i16
 }
 
-/// What the worker needs from the engine; `Session` is the real one, tests use a fake.
+/// What the worker needs from the engine; `Stream` is the real one, tests use a fake.
 trait Recognizer: Send + 'static {
-    fn push(&mut self, pcm: &[i16]);
+    fn push(&mut self, pcm: &[i16]) -> anyhow::Result<()>;
     fn partial(&mut self) -> Option<String>;
-    fn finish(self) -> String;
+    fn finish(self) -> anyhow::Result<String>;
 }
 
-impl Recognizer for Session {
-    fn push(&mut self, pcm: &[i16]) {
-        Session::push(self, pcm)
+impl Recognizer for Stream {
+    fn push(&mut self, pcm: &[i16]) -> anyhow::Result<()> {
+        Stream::push(self, pcm)
     }
     fn partial(&mut self) -> Option<String> {
-        Session::partial(self)
+        Stream::partial(self)
     }
-    fn finish(self) -> String {
-        Session::finish(self)
+    fn finish(self) -> anyhow::Result<String> {
+        Stream::finish(self)
     }
 }
 
-/// voicekey `LocalEngine::run`: block for a chunk, drain what is queued, push, ask for a partial (the
-/// session paces itself); when the channel closes, emit the one final.
-fn run<R: Recognizer>(mut r: R, audio: mpsc::Receiver<Vec<i16>>, mut emit: impl FnMut(i32, &str)) {
+/// voicekey `LocalEngine::run`: block for a chunk, drain what is queued, push, ask for a partial; when the
+/// channel closes, emit the one final.
+fn run<R: Recognizer>(mut r: R, audio: mpsc::Receiver<Vec<i16>>, mut emit: impl FnMut(i32, &str)) -> anyhow::Result<()> {
     while let Ok(f) = audio.recv() {
-        r.push(&f);
+        r.push(&f)?;
         while let Ok(f) = audio.try_recv() {
-            r.push(&f);
+            r.push(&f)?;
         }
         if let Some(t) = r.partial() {
             emit(PARTIAL, &t);
         }
     }
-    emit(FINAL, &r.finish());
+    emit(FINAL, &r.finish()?);
+    Ok(())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -97,12 +98,11 @@ impl Sink {
 
 /// The worker thread's body: load, then recognize; every failure becomes an ERROR event.
 fn work(dir: PathBuf, rx: mpsc::Receiver<Vec<i16>>, sink: Sink) {
-    let done = catch_unwind(AssertUnwindSafe(|| match load(&dir) {
-        Ok(m) => run(Session::new(m).capture_for(&dir), rx, |k, t| sink.emit(k, t)),
-        Err(e) => sink.emit(ERROR, &format!("{e:#}")),
-    }));
-    if done.is_err() {
-        sink.emit(ERROR, "panic");
+    let done = catch_unwind(AssertUnwindSafe(|| run(Stream::new(load(&dir)?)?, rx, |k, t| sink.emit(k, t))));
+    match done {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => sink.emit(ERROR, &format!("{e:#}")),
+        Err(_) => sink.emit(ERROR, "panic"),
     }
 }
 
@@ -117,7 +117,7 @@ fn jstring_or_throw(env: &mut JNIEnv, s: &str) -> jstring {
         Ok(v) => v.into_raw(),
         Err(_) => {
             if !env.exception_check().unwrap_or(false) {
-                let _ = env.throw_new("java/lang/RuntimeException", "rapp_speech_wx: cannot make a Java string");
+                let _ = env.throw_new("java/lang/RuntimeException", "rapp_speech_xasr: cannot make a Java string");
             }
             std::ptr::null_mut()
         }
@@ -132,7 +132,7 @@ pub extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut c_void) -> jint {
 
 /// Loads the model (cached); null on success, the reason otherwise (or a thrown exception, see `jstring_or_throw`).
 #[no_mangle]
-pub extern "system" fn Java_com_rapphub_rapp_WxNative_prepare(mut env: JNIEnv, _: JClass, dir: JString) -> jstring {
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_prepare(mut env: JNIEnv, _: JClass, dir: JString) -> jstring {
     let r = catch_unwind(AssertUnwindSafe(|| match string(&mut env, &dir) {
         Some(d) => load(Path::new(&d)).err().map(|e| format!("{e:#}")),
         None => Some("bad argument".to_string()),
@@ -143,15 +143,21 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_prepare(mut env: JNIEnv, _
     }
 }
 
+/// Lets go of the loaded model, before its files are deleted; a recording under way keeps its own reference.
+#[no_mangle]
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_unload(_: JNIEnv, _: JClass) {
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(lock(&CACHE).take())));
+}
+
 /// Starts one recording; 0 on failure.
 #[no_mangle]
-pub extern "system" fn Java_com_rapphub_rapp_WxNative_start(mut env: JNIEnv, _: JClass, dir: JString, listener: JObject) -> jlong {
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_start(mut env: JNIEnv, _: JClass, dir: JString, listener: JObject) -> jlong {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(dir) = string(&mut env, &dir) else { return 0 };
         let Ok(cb) = env.new_global_ref(listener) else { return 0 };
         let (tx, rx) = mpsc::channel();
         let sink = Sink(cb);
-        let spawned = std::thread::Builder::new().name("rapp-wx".into()).spawn(move || work(PathBuf::from(dir), rx, sink));
+        let spawned = std::thread::Builder::new().name("rapp-xasr".into()).spawn(move || work(PathBuf::from(dir), rx, sink));
         if spawned.is_err() {
             return 0;
         }
@@ -165,7 +171,7 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_start(mut env: JNIEnv, _: 
 /// # Safety
 /// `h` is 0 or a handle from `start` that `free` has not yet released.
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_rapphub_rapp_WxNative_push(env: JNIEnv, _: JClass, h: jlong, pcm: JFloatArray, n: jint) {
+pub unsafe extern "system" fn Java_com_rapphub_rapp_XasrNative_push(env: JNIEnv, _: JClass, h: jlong, pcm: JFloatArray, n: jint) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let Some(s) = (h as *const Handle).as_ref() else { return };
         let mut buf = vec![0f32; n.max(0) as usize];
@@ -183,7 +189,7 @@ pub unsafe extern "system" fn Java_com_rapphub_rapp_WxNative_push(env: JNIEnv, _
 /// # Safety
 /// `h` is 0 or a handle from `start` that `free` has not yet released.
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_rapphub_rapp_WxNative_finish(_: JNIEnv, _: JClass, h: jlong) {
+pub unsafe extern "system" fn Java_com_rapphub_rapp_XasrNative_finish(_: JNIEnv, _: JClass, h: jlong) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         if let Some(s) = (h as *const Handle).as_ref() {
             lock(&s.0).take();
@@ -196,24 +202,24 @@ pub unsafe extern "system" fn Java_com_rapphub_rapp_WxNative_finish(_: JNIEnv, _
 /// # Safety
 /// `h` is 0 or a handle from `start`; it is released here, once.
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_rapphub_rapp_WxNative_free(env: JNIEnv, c: JClass, h: jlong) {
+pub unsafe extern "system" fn Java_com_rapphub_rapp_XasrNative_free(env: JNIEnv, c: JClass, h: jlong) {
     if h != 0 {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            Java_com_rapphub_rapp_WxNative_finish(env, c, h);
+            Java_com_rapphub_rapp_XasrNative_finish(env, c, h);
             drop(Box::from_raw(h as *mut Handle));
         }));
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_rapphub_rapp_WxNative_ready(mut env: JNIEnv, _: JClass, dir: JString) -> jboolean {
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_ready(mut env: JNIEnv, _: JClass, dir: JString) -> jboolean {
     let ok = catch_unwind(AssertUnwindSafe(|| string(&mut env, &dir).is_some_and(|d| Path::new(&d).is_dir()))).unwrap_or(false);
     if ok { JNI_TRUE } else { JNI_FALSE }
 }
 
 /// Unpacks the speech pack into `dir`; null on success, the reason otherwise (or a thrown exception).
 #[no_mangle]
-pub extern "system" fn Java_com_rapphub_rapp_WxNative_unpack(mut env: JNIEnv, _: JClass, apk: JString, dir: JString) -> jstring {
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_unpack(mut env: JNIEnv, _: JClass, apk: JString, dir: JString) -> jstring {
     let r = catch_unwind(AssertUnwindSafe(|| match (string(&mut env, &apk), string(&mut env, &dir)) {
         (Some(a), Some(d)) => pack::unpack(Path::new(&a), Path::new(&d)).err().map(|e| format!("{e:#}")),
         _ => Some("bad argument".to_string()),
@@ -224,10 +230,10 @@ pub extern "system" fn Java_com_rapphub_rapp_WxNative_unpack(mut env: JNIEnv, _:
     }
 }
 
-/// "{URL}\n{SIZE}\n{MD5}"
+/// "{URL}\n{SIZE}\n{SHA256}"
 #[no_mangle]
-pub extern "system" fn Java_com_rapphub_rapp_WxNative_info(mut env: JNIEnv, _: JClass) -> jstring {
-    let s = format!("{}\n{}\n{}", pack::URL, pack::SIZE, pack::MD5);
+pub extern "system" fn Java_com_rapphub_rapp_XasrNative_info(mut env: JNIEnv, _: JClass) -> jstring {
+    let s = format!("{}\n{}\n{}", pack::URL, pack::SIZE, pack::SHA256);
     jstring_or_throw(&mut env, &s)
 }
 
@@ -242,9 +248,11 @@ mod tests {
         said: bool,
     }
     impl Recognizer for Fake {
-        fn push(&mut self, pcm: &[i16]) {
+        fn push(&mut self, pcm: &[i16]) -> anyhow::Result<()> {
+            anyhow::ensure!(!pcm.is_empty(), "empty");
             self.n += pcm.len();
             self.log.lock().unwrap().push("push".into());
+            Ok(())
         }
         fn partial(&mut self) -> Option<String> {
             self.log.lock().unwrap().push("partial".into());
@@ -255,8 +263,8 @@ mod tests {
                 Some("p".into())
             }
         }
-        fn finish(self) -> String {
-            self.n.to_string()
+        fn finish(self) -> anyhow::Result<String> {
+            Ok(self.n.to_string())
         }
     }
     fn fake() -> (Fake, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -265,7 +273,7 @@ mod tests {
     }
     fn collect(f: Fake, rx: mpsc::Receiver<Vec<i16>>) -> Vec<(i32, String)> {
         let mut out = Vec::new();
-        run(f, rx, |k, t| out.push((k, t.to_string())));
+        run(f, rx, |k, t| out.push((k, t.to_string()))).unwrap();
         out
     }
 
@@ -297,6 +305,17 @@ mod tests {
         collect(f, rx);
         let l = log.lock().unwrap();
         assert_eq!(l[..4], ["push", "push", "push", "partial"]);
+    }
+
+    #[test]
+    fn run_ends_without_a_final_when_decoding_fails() {
+        let (f, _) = fake();
+        let (tx, rx) = mpsc::channel();
+        tx.send(vec![]).unwrap();
+        drop(tx);
+        let mut out = Vec::new();
+        assert!(run(f, rx, |k, t| out.push((k, t.to_string()))).is_err());
+        assert!(out.is_empty());
     }
 
     #[test]

@@ -3,7 +3,6 @@ package com.rapphub.rapp
 import android.Manifest
 import android.app.Activity
 import android.app.Application
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -17,22 +16,15 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-/** Whether a `/proc/cpuinfo` text has `asimddp` (dotprod) among the tokens of any `Features` line. */
-fun hasAsimddp(cpuinfo: String): Boolean = cpuinfo.lineSequence().any { line ->
-    val i = line.indexOf(':')
-    i > 0 && line.substring(0, i).trim() == "Features" &&
-        line.substring(i + 1).split(Regex("\\s+")).contains("asimddp")
-}
-
 /**
- * The `rapp/speech` channel (gui/lib/embed/voice_input.dart) with the WeChat offline model (rust/android-speech-wx),
- * spec 2026-11-30-rapp-android-wx-asr §5.3. The model is downloaded on the first press into filesDir/[DIR] and
- * loaded once on a single-thread executor. Everything here runs on the main thread except [WxRecorder]'s reads, the
+ * The `rapp/speech` channel (gui/lib/embed/voice_input.dart) with the X-ASR offline model (rust/android-speech-xasr),
+ * spec 2026-12-08-rapp-xasr-design. The user downloads the model in 全局设置 → 语音识别 into filesDir/[DIR]; it is
+ * loaded once on a single-thread executor. A press never starts a download. Everything here runs on the main thread except [XasrRecorder]'s reads, the
  * download and the load; their results come back through [main]. Each press is a [Press]; events of any other
  * press (older [gen]) are dropped.
  */
 @Suppress("UNUSED_PARAMETER")
-class SpeechHostWx(
+class SpeechHostXasr(
     private val app: Application,
     messenger: BinaryMessenger,
     host: AndroidHost,
@@ -42,28 +34,28 @@ class SpeechHostWx(
     private val channel = MethodChannel(messenger, "rapp/speech")
     private val main = Handler(Looper.getMainLooper())
     private val dir = File(app.filesDir, DIR).path
-    private val loader = Executors.newSingleThreadExecutor { Thread(it, "rapp-wx-load") }
+    private val loader = Executors.newSingleThreadExecutor { Thread(it, "rapp-xasr-load") }
 
     private var activity: Activity? = null
 
     // Engine state, main thread only.
     private var checked = false
 
-    /** Why this phone cannot run the model at all (no dotprod, library failed); null: it can. */
+    /** Why this phone cannot run the model at all (the library failed to load); null: it can. */
     private var blocked: String? = null
     private var downloading = false
     private var loading = false
     private var loaded = false
 
-    /** The last download or load failed and no retry has started: the next press retries and says `unavailable`. */
+    /** The last download or load failed and no retry has started. */
     private var failed = false
 
-    /** For 「语音识别」: why [failed] (`WxDownload.Failed.code`, or `load`), the running download's bytes, its unpacking. */
+    /** For 「语音识别」: why [failed] (`XasrDownload.Failed.code`, or `load`), the running download's bytes, its unpacking. */
     private var failCode = "other"
     private var received = 0L
     private var unpacking = false
 
-    /** The last space check before a download found too little room ([DISK_SHORT]); every press checks again. */
+    /** The last space check before a download found too little room ([DISK_SHORT]); 下载 checks again. */
     private var diskShort = false
 
     /** The press in progress, if any. Every callback checks it is still this one ([live]). */
@@ -74,14 +66,14 @@ class SpeechHostWx(
      * The microphone (voice ready design §6): opened by a press, kept on [WARM_MS] after the press no longer takes its
      * audio so that the next press records at once, then closed ([cool]); closed at once by [interrupt]. Main thread.
      */
-    private var mic: WxRecorder? = null
+    private var mic: XasrRecorder? = null
 
     /** Guards [sink] and [pre], which the `rapp-mic` thread reads for every frame. */
     private val route = Any()
 
     /** The press the microphone's frames go to; null between presses, when they go to [pre]. */
     private var sink: Press? = null
-    private val pre = PreRoll(PRE_MS * WxRecorder.RATE / 1000)
+    private val pre = PreRoll(PRE_MS * XasrRecorder.RATE / 1000)
     private val cool = Runnable { closeMic("unused for ${WARM_MS / 1000} s") }
 
     init {
@@ -103,24 +95,16 @@ class SpeechHostWx(
     internal fun prepareAtLaunch() {
         check()
         // What a download killed with the app (or a failed one) left behind; nothing is downloading at launch.
-        if (!downloading && !WxDownload.busy) WxDownload.clean(app)
+        if (!downloading && !XasrDownload.busy) XasrDownload.clean(app)
         if (blocked == null) {
-            if (WxNative.ready(dir)) load() else roomShort()
+            if (XasrNative.ready(dir)) load()
         }
     }
 
-    /**
-     * Background model preparation triggered on a press that fell back to the system recogniser (official design
-     * 2026-12-01 §4): at most one background job at a time, never touches UI/reply.
-     */
-    internal fun triggerBackgroundPrepare() {
+    /** A press the system recogniser serves: reads the model files that are there, so that a later press has them. */
+    internal fun loadIfThere() {
         check()
-        if (blocked != null || loaded || loading || downloading) return
-        when {
-            WxNative.ready(dir) -> load()
-            roomShort() -> Unit
-            else -> download()
-        }
+        if (blocked == null && !loaded && !loading && !downloading && XasrNative.ready(dir)) load()
     }
 
     override fun attach(a: Activity) {
@@ -146,6 +130,10 @@ class SpeechHostWx(
                 downloadNow()
                 result.success(null)
             }
+            "delete" -> {
+                deleteModel()
+                result.success(null)
+            }
             "start" -> start(result)
             "stop" -> {
                 stop()
@@ -159,24 +147,14 @@ class SpeechHostWx(
         }
     }
 
-    private fun log(s: String) = Log.i("rapp", "voice wx: $s")
+    private fun log(s: String) = Log.i("rapp", "voice xasr: $s")
 
-    private fun debuggable() = app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-
-    /** Once per process: dotprod, then the library. Sets [blocked]. */
+    /** Once per process: the library. Sets [blocked]. */
     private fun check() {
         if (checked) return
         checked = true
-        val hook = if (debuggable()) try { File(app.filesDir, SpeechHost.TEST).readText().trim() } catch (_: Exception) { "" } else ""
-        val forced = hook == "nodotprod"
-        val cpuinfo = try { File("/proc/cpuinfo").readText() } catch (_: Exception) { "" }
-        if (forced || !hasAsimddp(cpuinfo)) {
-            log(if (forced) "no dotprod (debug hook nodotprod)" else "no dotprod in /proc/cpuinfo")
-            blocked = NO_DOTPROD
-            return
-        }
         try {
-            System.loadLibrary("rapp_speech_wx")
+            System.loadLibrary("rapp_speech_xasr")
         } catch (e: UnsatisfiedLinkError) {
             log("library failed to load: ${e.message}")
             blocked = LIB_FAILED
@@ -189,7 +167,7 @@ class SpeechHostWx(
     private fun engine(result: MethodChannel.Result) {
         prepareAtLaunch()
         result.success(mapOf(
-            "name" to "wx",
+            "name" to "xasr",
             "final_wait_ms" to FINAL_WAIT_MS,
             "denied" to DENIED,
             "unavailable" to unavailableReason(),
@@ -197,11 +175,11 @@ class SpeechHostWx(
     }
 
     /**
-     * Whether filesDir has less than 3 × the pack's size free: the .part file, unpack's copy of the inner zip and
-     * the unpacked model are all on disk at once. Sets [diskShort]. A failed size lookup does not block the download.
+     * Whether filesDir has less than 4 × the pack's size free: the .part file, the unpacked graphs and the ones made
+     * from them are all on disk at once. Sets [diskShort]. A failed size lookup does not block the download.
      */
     private fun roomShort(): Boolean {
-        val need = try { 3 * WxDownload.size() } catch (t: Throwable) { log("size lookup failed: $t"); 0L }
+        val need = try { 4 * XasrDownload.size() } catch (t: Throwable) { log("size lookup failed: $t"); 0L }
         val usable = app.filesDir.usableSpace
         val was = diskShort
         diskShort = usable < need
@@ -212,12 +190,12 @@ class SpeechHostWx(
 
     /**
      * The `rapp/speech` `status` map for 「语音识别」 (voice engine status design 2026-12-01). This build has no
-     * system recogniser to fall back on: the engine is `wx` once the model is loaded or loading, else `none`.
+     * system recogniser to fall back on: the engine is `xasr` once the model is loaded or loading, else `none`.
      */
     internal fun statusMap(): MutableMap<String, Any?> {
         check()
-        val size = if (blocked == null) try { WxDownload.size() } catch (_: Throwable) { 0L } else 0L
-        val m = mutableMapOf<String, Any?>("engine" to if (loaded || loading) "wx" else "none", "size" to size)
+        val size = if (blocked == null) try { XasrDownload.size() } catch (_: Throwable) { 0L } else 0L
+        val m = mutableMapOf<String, Any?>("engine" to if (loaded || loading) "xasr" else "none", "kind" to "xasr", "size" to size)
         m["model"] = when {
             blocked != null -> "unsupported"
             loaded -> "ready"
@@ -233,7 +211,7 @@ class SpeechHostWx(
                 "failed"
             }
             diskShort -> "disk_short"
-            WxNative.ready(dir) -> "loading"
+            XasrNative.ready(dir) -> "loading"
             else -> "missing"
         }
         return m
@@ -246,25 +224,35 @@ class SpeechHostWx(
         if (cb != null) cb() else channel.invokeMethod("status", status())
     }
 
-    /** 下载 / 重试: what a press with no model would start, now; nothing while a download or load runs. */
+    /** 下载 / 重试; nothing while a download or load runs. */
     internal fun downloadNow() {
         check()
         if (blocked != null || loaded || loading || downloading) return
         when {
-            WxNative.ready(dir) -> load()
+            XasrNative.ready(dir) -> load()
             roomShort() -> changed()
             else -> download()
         }
     }
 
-    /** The model download, once at a time; on success the model is loaded. A failure is retried by the next press. */
+    /** 删除: the model's files go; a recording under way keeps its own reference. Nothing while a download or load runs. */
+    internal fun deleteModel() {
+        if (!loaded || loading || downloading) return
+        loaded = false
+        XasrNative.unload()
+        File(dir).deleteRecursively()
+        log("model deleted")
+        changed()
+    }
+
+    /** The model download, once at a time; on success the model is loaded. */
     private fun download() {
         val t0 = SystemClock.uptimeMillis()
         downloading = true
         failed = false
         received = 0
         unpacking = false
-        val started = WxDownload.start(
+        val started = XasrDownload.start(
             app,
             progress = { n -> main.post { if (downloading && !unpacking) { received = n; changed() } } },
             unpacking = { main.post { if (downloading) { unpacking = true; changed() } } },
@@ -288,8 +276,8 @@ class SpeechHostWx(
     }
 
     /**
-     * `prepare` on the single-thread executor, once; a failure is retried by the next press. A press that comes during
-     * the load queues behind it on the same executor ([afterLoad]).
+     * `prepare` on the single-thread executor, once. A press that comes during the load queues behind it on
+     * the same executor ([afterLoad]).
      */
     private fun load() {
         if (loading || loaded) return
@@ -298,9 +286,9 @@ class SpeechHostWx(
         changed()
         val t0 = SystemClock.uptimeMillis()
         loader.execute {
-            val err = try { WxNative.prepare(dir) } catch (t: Throwable) { t.toString() }
-            if (err != null && WxNative.ready(dir)) {
-                // The files are there and do not load: they never will. Gone, the next press downloads them again.
+            val err = try { XasrNative.prepare(dir) } catch (t: Throwable) { t.toString() }
+            if (err != null && XasrNative.ready(dir)) {
+                // The files are there and do not load: they never will. Gone, 重试 downloads them again.
                 File(dir).deleteRecursively()
                 log("model dropped after load failure")
             }
@@ -355,7 +343,7 @@ class SpeechHostWx(
 
     private fun push(p: Press, pcm: FloatArray, n: Int) {
         p.samples.addAndGet(n.toLong())
-        synchronized(p) { if (p.h != 0L) WxNative.push(p.h, pcm, n) }
+        synchronized(p) { if (p.h != 0L) XasrNative.push(p.h, pcm, n) }
     }
 
     /** Levels only while a press takes the audio: Dart's 正在听… and bars follow them. */
@@ -369,7 +357,7 @@ class SpeechHostWx(
         val kept = pre.drain()
         for (f in kept) push(p, f, f.size)
         sink = p
-        kept.sumOf { it.size } * 1000 / WxRecorder.RATE
+        kept.sumOf { it.size } * 1000 / XasrRecorder.RATE
     }
 
     /** [p] takes no more audio: the microphone stays on [WARM_MS] for the next press. Only the first call counts. */
@@ -396,7 +384,7 @@ class SpeechHostWx(
     /** Releases the handle, once per press. Events may still come from the worker; [live] drops them. */
     private fun free(p: Press) {
         val h = synchronized(p) { p.h.also { p.h = 0L } }
-        if (h != 0L) WxNative.free(h)
+        if (h != 0L) XasrNative.free(h)
     }
 
     /** Ends the press on every path: timer off, recorder stopped, handle freed. No event leaves after this. */
@@ -447,24 +435,9 @@ class SpeechHostWx(
             result.success("preparing")
             return
         }
-        val ready = WxNative.ready(dir)
-        if (!ready && roomShort()) {
-            // No download: it would fail on a full disk and leave ~100 MB behind. The next press checks again.
-            log("start: disk short, reply unavailable")
+        if (!XasrNative.ready(dir)) {
+            log("start: no model, reply unavailable")
             result.success("unavailable")
-            return
-        }
-        if (failed && !loading) {
-            // This press says what went wrong; the retry it starts serves the next one.
-            if (ready) load() else download()
-            log("start: last ${if (ready) "load" else "download"} failed, retrying, reply unavailable")
-            result.success("unavailable")
-            return
-        }
-        if (!ready) {
-            download()
-            log("start: no model, reply preparing")
-            result.success("preparing")
             return
         }
         val p = Press(++gen, result)
@@ -480,7 +453,7 @@ class SpeechHostWx(
         record(p)
     }
 
-    /** A press that waited for the load: record if it worked, else `unavailable` (the next press retries). */
+    /** A press that waited for the load: record if it worked, else `unavailable`. */
     private fun afterLoad(p: Press) {
         if (!live(p) || p.answered) return
         if (loaded) return record(p)
@@ -489,7 +462,7 @@ class SpeechHostWx(
     }
 
     private fun record(p: Press) {
-        val h = WxNative.start(dir, WxNative.Listener { kind, text -> main.post { onEvent(p, kind, text) } })
+        val h = XasrNative.start(dir, XasrNative.Listener { kind, text -> main.post { onEvent(p, kind, text) } })
         if (h == 0L) {
             reply(p, "unavailable")
             endPress(p, "native start failed")
@@ -502,7 +475,7 @@ class SpeechHostWx(
             // Off, or failed under us: open it afresh. Until the press attaches, its frames are kept, not lost.
             if (mic != null) closeMic("stopped reading")
             try {
-                mic = WxRecorder(onPcm = ::onPcm, onLevel = ::onLevel)
+                mic = XasrRecorder(onPcm = ::onPcm, onLevel = ::onLevel)
             } catch (e: Exception) {
                 log("start: recorder failed: ${e.message}")
                 reply(p, "unavailable")
@@ -518,14 +491,14 @@ class SpeechHostWx(
     private fun onEvent(p: Press, kind: Int, text: String) {
         if (!live(p)) return
         when (kind) {
-            WxNative.PARTIAL -> {
+            XasrNative.PARTIAL -> {
                 if (p.firstPartialAt == 0L) p.firstPartialAt = SystemClock.uptimeMillis()
                 p.last = text
                 emit(p, "partial", mapOf("text" to text))
             }
-            WxNative.FINAL -> {
+            XasrNative.FINAL -> {
                 val ms = if (p.stoppedAt > 0) SystemClock.uptimeMillis() - p.stoppedAt else 0L
-                log(String.format(Locale.ROOT, "%.1fs of audio, final decoded in %dms", p.samples.get() / WxRecorder.RATE.toDouble(), ms))
+                log(String.format(Locale.ROOT, "%.1fs of audio, final decoded in %dms", p.samples.get() / XasrRecorder.RATE.toDouble(), ms))
                 finish(p, text, "final")
             }
             else -> {
@@ -556,7 +529,7 @@ class SpeechHostWx(
         p.stopped = true
         p.stoppedAt = SystemClock.uptimeMillis()
         park(p)
-        synchronized(p) { if (p.h != 0L) WxNative.finish(p.h) }
+        synchronized(p) { if (p.h != 0L) XasrNative.finish(p.h) }
         val t = Runnable {
             if (!live(p)) return@Runnable
             log("no final in ${FINAL_GRACE_MS / 1000} s, the last partial stands")
@@ -591,11 +564,11 @@ class SpeechHostWx(
     }
 
     companion object {
-        const val DIR = "wx-asr"
-        const val PART = "wx-asr.part"
+        const val DIR = "x-asr"
+        const val PART = "x-asr.part"
 
-        /** unpack's work dir next to [DIR] (rust/speech-wx pack.rs: `dir.with_extension("tmp")`). */
-        const val TMP = "wx-asr.tmp"
+        /** unpack's work dir next to [DIR] (rust/speech-xasr pack.rs: `dir.with_extension("tmp")`). */
+        const val TMP = "x-asr.tmp"
         const val FINAL_GRACE_MS = 5_000L
 
         /** How long the microphone stays on after a press, and how much from before a press the next one gets (design §6). */
@@ -603,9 +576,8 @@ class SpeechHostWx(
         const val PRE_MS = 300
         const val FINAL_WAIT_MS = 5100
         const val DENIED = "需要麦克风权限"
-        const val NO_DOTPROD = "这台手机跑不了离线语音模型"
         const val LIB_FAILED = "离线语音模型加载失败"
-        const val NOT_READY = "离线语音模型没准备好，连上网再按一次"
-        const val DISK_SHORT = "手机空间不够，离线语音模型要约 300 MB"
+        const val NOT_READY = "还没有离线语音模型，到「全局设置」的「语音识别」里点下载"
+        const val DISK_SHORT = "空间不够，下载离线语音模型要约 540 MB 空间"
     }
 }

@@ -7,10 +7,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Default official Android speech host (aligned with iOS/macOS `SpeechEngineAuto`, official design 2026-12-01 §4):
- * uses the WeChat offline model ([SpeechHostWx]) once downloaded and loaded, and falls back to Android's system
- * recogniser ([SpeechHost]) until then or on devices without dotprod. On phones without a Chinese system recogniser
- * (common in mainland China), voice stays available via [SpeechHostWx] whenever dotprod is supported.
+ * Default Android speech host (as iOS/macOS `SpeechEngineAuto`; X-ASR design 2026-12-08): the X-ASR offline model
+ * ([SpeechHostXasr]) once the user has downloaded it in 全局设置, Android's system recogniser ([SpeechHost]) until
+ * then. On phones without a Chinese system recogniser (common in mainland China) the button still shows, and a press
+ * without the model says where to download it.
  */
 class SpeechHostAuto(
     app: Application,
@@ -19,7 +19,7 @@ class SpeechHostAuto(
 ) : Speech {
     private val channel = MethodChannel(messenger, "rapp/speech")
     private val system = SpeechHost(app, messenger, host, registerChannel = false)
-    private val wx = SpeechHostWx(app, messenger, host, registerChannel = false, onStateChanged = ::emitStatus)
+    private val xasr = SpeechHostXasr(app, messenger, host, registerChannel = false, onStateChanged = ::emitStatus)
 
     private var active: String? = null
     private var systemProbed = false
@@ -31,23 +31,23 @@ class SpeechHostAuto(
 
     override fun attach(a: Activity) {
         system.attach(a)
-        wx.attach(a)
+        xasr.attach(a)
     }
 
     override fun detach(a: Activity) {
         system.detach(a)
-        wx.detach(a)
+        xasr.detach(a)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray) {
         system.onRequestPermissionsResult(requestCode, grantResults)
-        wx.onRequestPermissionsResult(requestCode, grantResults)
+        xasr.onRequestPermissionsResult(requestCode, grantResults)
     }
 
     override fun interrupt() {
-        // Always interrupt both engines so wx's 10 s warm microphone is closed immediately when the app pauses,
+        // Always interrupt both engines so xasr's 10 s warm microphone is closed immediately when the app pauses,
         // even if the last press ran on the system recogniser.
-        wx.interrupt()
+        xasr.interrupt()
         system.interrupt()
     }
 
@@ -57,7 +57,11 @@ class SpeechHostAuto(
             "engine" -> engine(result)
             "status" -> result.success(status())
             "download" -> {
-                wx.downloadNow()
+                xasr.downloadNow()
+                result.success(null)
+            }
+            "delete" -> {
+                xasr.deleteModel()
                 result.success(null)
             }
             "start" -> start(call, result)
@@ -74,7 +78,7 @@ class SpeechHostAuto(
     }
 
     private fun available(result: MethodChannel.Result) {
-        if (wx.isSupported) {
+        if (xasr.isSupported) {
             result.success(true)
             if (!systemProbed) {
                 systemProbed = true
@@ -94,31 +98,31 @@ class SpeechHostAuto(
     }
 
     private fun engine(result: MethodChannel.Result) {
-        wx.prepareAtLaunch()
+        xasr.prepareAtLaunch()
         val hasSystem = system.mode != null || systemAvailable
-        val supported = wx.isSupported
+        val supported = xasr.isSupported
         result.success(
             mapOf(
-                "name" to if (wx.isLoaded) "wx" else if (hasSystem) "system" else if (supported) "wx" else "none",
-                "final_wait_ms" to if (supported) SpeechHostWx.FINAL_WAIT_MS else SYSTEM_FINAL_WAIT_MS,
-                "denied" to SpeechHostWx.DENIED,
-                "unavailable" to if (hasSystem) SYSTEM_UNAVAILABLE else wx.unavailableReason(),
+                "name" to if (xasr.isLoaded) "xasr" else if (hasSystem) "system" else if (supported) "xasr" else "none",
+                "final_wait_ms" to if (supported) SpeechHostXasr.FINAL_WAIT_MS else SYSTEM_FINAL_WAIT_MS,
+                "denied" to SpeechHostXasr.DENIED,
+                "unavailable" to if (hasSystem) SYSTEM_UNAVAILABLE else xasr.unavailableReason(),
             ),
         )
     }
 
     private fun status(): Map<String, Any?> {
         val hasSystem = system.mode != null || systemAvailable
-        if (!wx.isSupported) {
+        if (!xasr.isSupported) {
             return if (hasSystem) {
                 mapOf("engine" to "system")
             } else {
                 mapOf("engine" to "none", "model" to "unsupported")
             }
         }
-        val m = wx.statusMap()
+        val m = xasr.statusMap()
         m["engine"] = when {
-            wx.isLoaded -> "wx"
+            xasr.isLoaded -> "xasr"
             hasSystem -> "system"
             else -> "none"
         }
@@ -132,36 +136,36 @@ class SpeechHostAuto(
     private fun start(call: MethodCall, result: MethodChannel.Result) {
         // Cancel any previous press on whichever engine owned it.
         when (active) {
-            "wx" -> wx.cancel()
+            "xasr" -> xasr.cancel()
             "system" -> system.cancel()
         }
-        if (wx.isLoaded) {
-            active = "wx"
-            wx.start(result)
+        if (xasr.isLoaded) {
+            active = "xasr"
+            xasr.start(result)
             return
         }
         if (system.mode != null) {
-            // Release any warm WxRecorder before handing the microphone to SpeechRecognizer.
-            wx.closeMic("switching to system")
-            if (wx.isSupported) wx.triggerBackgroundPrepare()
+            // Release any warm XasrRecorder before handing the microphone to SpeechRecognizer.
+            xasr.closeMic("switching to system")
+            xasr.loadIfThere()
             active = "system"
             system.start(call, result)
             return
         }
-        active = "wx"
-        wx.start(result)
+        active = "xasr"
+        xasr.start(result)
     }
 
     private fun stop() {
         when (active) {
-            "wx" -> wx.stop()
+            "xasr" -> xasr.stop()
             "system" -> system.stop()
         }
     }
 
     private fun cancel() {
         when (active) {
-            "wx" -> wx.cancel()
+            "xasr" -> xasr.cancel()
             "system" -> system.cancel()
         }
     }

@@ -1988,12 +1988,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "rapp-android-speech-wx"
+name = "rapp-android-speech-xasr"
 version = "0.15.147"
 dependencies = [
  "anyhow",
  "jni",
- "rapp-speech-wx",
+ "rapp-speech-xasr",
 ]
 
 [[package]]
