@@ -31,6 +31,14 @@ Linux v0.5.2 无法连接 macOS 0.8+ 被控端。当前 Linux 与 macOS 共用�
 
 Linux 支持内嵌会话、拆分及合回原生窗口、独立 GTK 客户端，以及文本、图片和文件传输。Linux 现在可以作为整桌面被控端：其他同协议版本的 client 可通过现有局域网、直连或中继连接“桌面”，支持多屏、鼠标键盘和文本输入。支持 Omarchy/Hyprland、提供 wlr screencopy 与虚拟输入协议的 Wayland 合成器，以及 X11（文本输入需安装 `xdotool`）。GNOME/KDE Wayland 的 portal 后端、单应用共享、Linux host 的剪贴板/文件传输及自动输入解锁密码尚未实现；锁屏阻止采集时需在本机解锁。安装新版 Linux 包或运行 `scripts/build-linux.sh` 会包含 `rapp-host`；原有安装升级后需重启服务。运行 `rapp-host check --json` 可检查桌面是否可用。文本终端需要已安装的受支持终端、图形登录会话和 systemd 用户管理器。终端独立运行，重启 rApp 服务不会结束它。Linux 更新通过包管理器安装，或替换完整便携包。
 
+### 重启后，接着用原来的文本终端
+
+- 被控端重启后，在原来的目录里重新打开文本终端。能填的，当时在跑的命令已经替你填好。在设备的终端列表里点「恢复…」，或者在被控端运行 `rapp term restore`
+- 回到你离开的那个会话，同一个目录里开着两个也不会弄混：程序要告诉 rApp 怎么接回（被控端是 macOS 或 Linux）。没告诉的，Claude Code、Codex、OpenCode 会填好接着最近一次对话的命令
+- 命令不会自己跑：看清楚，再按回车
+- 只运行你信得过的程序：rApp 信任你这个用户下的所有程序，它们都能改掉填好的命令
+- 不想用程序报的命令，在被控端的 `local/term.json` 里写 `"programResume": false`，对之后新开的终端生效
+
 ### 一台 Mac，几个人同时用
 
 - 给每个人建一个 macOS 账户，各自登录，各自打开 rApp、填自己的中继和 key

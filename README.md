@@ -49,6 +49,7 @@ Upgrades preserve the data directory and saved hosts. The legacy relay configura
 - Return to the exact session you left, even with two open in one directory, when the program tells rApp how to resume it (macOS and Linux hosts). Otherwise, for Claude Code, Codex and OpenCode, rApp fills in the command that continues the latest conversation
 - The command never runs by itself: read it, then press Enter
 - Run only programs you trust: rApp trusts every program under your user account, and any of them can change the command that is filled in
+- Set `"programResume": false` in `local/term.json` on the host to stop using commands that programs report; this applies to terminals opened afterwards
 
 ### One Mac, several people at once
 
