@@ -1315,6 +1315,12 @@ class MainState extends ChangeNotifier {
   /// The last program status seen per text terminal (`device\nterm`): its state, and the ask's seq while blocked.
   final Map<String, (String, int)> _psSeen = {};
 
+  /// The questions whose 「总是允许」 is being looked at, by the same key, with their message: coming back is not news.
+  final Map<String, String?> _psLooked = {};
+
+  /// The message of the last status in [_psSeen].
+  final Map<String, String?> _psMsg = {};
+
   /// Devices whose terminal list was read once: what that first list says is the starting point, not news.
   final Set<String> _psDevices = {};
 
@@ -1336,13 +1342,22 @@ class MainState extends ChangeNotifier {
         final now = (ps.state, ps.state == 'blocked' ? ps.seq : 0);
         final was = _psSeen[k];
         _psSeen[k] = now;
-        if (first || was == now) continue;
+        if (ps.ask?.kind == 'scope' && was?.$1 == 'blocked') {
+          _psLooked.putIfAbsent(k, () => _psMsg[k]);
+          continue;
+        }
+        final back = _psLooked.containsKey(k) && ps.state == 'blocked' && _psLooked[k] == ps.msg;
+        _psLooked.remove(k);
+        _psMsg[k] = ps.msg;
+        if (first || was == now || back) continue;
         final title = termDisplayName(r.shown, r.host);
         if (_fromService) continue;
         _queue(HintRecord('$title @ ${deviceName(device)}：${programWord(ps)}', _now(),
             device: device, app: r.id, title: title, lamp: programLamp(ps), term: true));
       }
-      _psSeen.removeWhere((k, _) => k.startsWith('$device\n') && !live.contains(k));
+      for (final m in [_psSeen, _psLooked, _psMsg]) {
+        m.removeWhere((k, _) => k.startsWith('$device\n') && !live.contains(k));
+      }
     }
   }
 

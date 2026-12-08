@@ -166,7 +166,7 @@ List<_Line> _parse(List<List<TermCell>> rows, List<bool>? wrapped) {
 const _bar = '┃';
 final _inputEnd = RegExp(r'^╹▀{6,}$');
 const _asks = {'△ Permission required', 'Questions'};
-final _buttons = RegExp(r'^Allow once +Always allow +Reject\b');
+final _buttons = RegExp(r'^Allow once  .*\bReject\b');
 final _ownAnswer = RegExp(r'^\d+\. Type your own answer$');
 final _spent = RegExp(r'^\S+ · .+ · (?:\d+h ?)?(?:\d+m ?)?[\d.]+m?s\b');
 final _did = RegExp(r'^\+ \d+ [a-z]+(?:, \d+ [a-z]+)*$');

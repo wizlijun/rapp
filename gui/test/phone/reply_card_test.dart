@@ -120,6 +120,45 @@ void main() {
         expect(r.calls.single.keys, ['Esc']);
       });
 
+      testWidgets('the buttons of the box, in one row, also on a narrow phone', (tester) async {
+        ReplyButton b(String l, {bool primary = false}) => ReplyButton(l, ['k-$l'], 'w-$l', primary: primary);
+        for (final width in [320.0, 390.0]) {
+          await tester.binding.setSurfaceSize(Size(width, 844));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          final c = CardReply(ReplyKind.approve, target: _target, seq: 1, quote: 'ls', buttons: [b('拒绝'), b('总是允许'), b('允许一次', primary: true)]);
+          await tester.pumpWidget(host(th, actions(item(), c)));
+          expect(tester.takeException(), isNull);
+          final at = [for (final l in ['拒绝', '总是允许', '允许一次']) tester.getRect(find.widgetWithText(PhoneHoldButton, l))];
+          expect(at[0].right < at[1].left && at[1].right < at[2].left, isTrue);
+          expect({for (final r in at) (r.top, r.height)}, hasLength(1));
+          expect(find.widgetWithText(PhoneButton, '进去看'), findsNothing);
+        }
+        await tester.tap(find.text('总是允许'));
+        expect(r.calls.map((c) => '${c.keys.join()}/${c.word}/${c.seq}'), ['k-总是允许/w-总是允许/1']);
+      });
+
+      testWidgets('long or many buttons are one below the other, the first one on top', (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const c = CardReply(ReplyKind.approve, target: _target, seq: 1, quote: 'ls', buttons: [
+          ReplyButton('拒绝', ['a'], 'x'),
+          ReplyButton('Allow for the whole session', ['b'], 'x'),
+          ReplyButton('允许一次', ['c'], 'x', primary: true),
+        ]);
+        await tester.pumpWidget(host(th, actions(item(), c)));
+        expect(tester.takeException(), isNull);
+        double top(String l) => tester.getRect(find.widgetWithText(PhoneHoldButton, l)).top;
+        expect(top('允许一次') < top('Allow for the whole session') && top('Allow for the whole session') < top('拒绝'), isTrue);
+      });
+
+      testWidgets('a card that can only be left has 进去看 beside it', (tester) async {
+        const c = CardReply(ReplyKind.approve, target: _target, seq: 1, note: '看不全', buttons: [ReplyButton('返回', ['Back'], '已返回')]);
+        await tester.pumpWidget(host(th, actions(item(), c)));
+        expect(find.widgetWithText(PhoneButton, '进去看'), findsOneWidget);
+        await tester.tap(find.text('返回'));
+        expect(r.calls.single.keys, ['Back']);
+      });
+
       testWidgets('a quote that must be seen whole is not cut', (tester) async {
         final long = List.generate(12, (i) => 'row $i').join('\n');
         await tester.pumpWidget(host(th, actions(item(), CardReply(ReplyKind.approve, target: _target, seq: 1, allow: const ['x'], quote: long, quoteAll: true))));

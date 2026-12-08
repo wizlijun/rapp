@@ -240,20 +240,33 @@ class TermPs {
   final TermAsk? ask;
 }
 
-/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in.
+/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in; or a `scope`: what
+/// 「总是允许」 would allow from now on, a pattern a row.
 class TermAsk {
-  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false});
+  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false, this.buttons = const []});
   final String kind, text;
   final List<String> options;
+
+  /// The buttons of a request, in the words and the order of its box; empty from an older device.
+  final List<String> buttons;
 
   /// Whether [text] is sure to be all of it.
   final bool whole;
 
   static TermAsk? of(Object? v) {
     if (v is! Map) return null;
-    final kind = _str(v['kind']), text = _str(v['text']), o = v['options'];
-    if (kind == null || text == null || text.trim().isEmpty) return null;
-    return TermAsk(kind, text, options: o is List ? [...o.whereType<String>()] : const [], whole: v['whole'] == true);
+    final kind = _str(v['kind']), text = _str(v['text']) ?? '';
+    // A scope may have lost every pattern: there is still the way back from it.
+    if (kind == null || (text.trim().isEmpty && kind != 'scope')) return null;
+    List<String> list(Object? l) => l is List ? [...l.whereType<String>()] : const [];
+    return TermAsk(kind, text, options: list(v['options']), whole: v['whole'] == true, buttons: list(v['buttons']));
+  }
+
+  /// [text] in one row, for where a program's message goes; null when there is nothing to say for sure.
+  String? get line {
+    final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (kind != 'scope') return t;
+    return whole ? '以后都不再问：$t' : null;
   }
 }
 
@@ -273,7 +286,7 @@ TermPs? termPs(Object? v) {
   return TermPs(state,
       kind: _str(v['kind']),
       app: _str(v['app']),
-      msg: ask?.text.trim().replaceAll(RegExp(r'\s+'), ' ') ?? saidMsg(_str(v['app']), _str(v['msg'])),
+      msg: ask?.line ?? saidMsg(_str(v['app']), _str(v['msg'])),
       ask: ask,
       progress: p is int && p >= 0 && p <= 100 ? p : null,
       since: _int(v['since']),

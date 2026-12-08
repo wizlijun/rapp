@@ -22,6 +22,7 @@ class PhoneHoldButton extends StatefulWidget {
     this.primary = false,
     this.risky = false,
     this.leading,
+    this.dense = false,
     this.confirmFor = const Duration(seconds: 3),
   });
   final String label;
@@ -32,6 +33,9 @@ class PhoneHoldButton extends StatefulWidget {
   final bool primary;
   final bool risky;
   final Widget? leading;
+
+  /// Less room beside the label, for three in a row.
+  final bool dense;
   final Duration confirmFor;
 
   @override
@@ -170,7 +174,7 @@ class _PhoneHoldButtonState extends State<PhoneHoldButton> {
           child: Container(
             key: const Key('hold-box'),
             constraints: const BoxConstraints(minHeight: phonePrimaryTap),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: widget.dense ? 4 : 16, vertical: 8),
             decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(t.r), border: Border.all(color: border)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,

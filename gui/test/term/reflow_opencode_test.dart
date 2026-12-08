@@ -71,6 +71,9 @@ void main() {
     final p = _read(_rows('opencode-permission-40'), 40);
     expect((p.last.kind, p.last.speaker, p.last.text), (ReadKind.raw, Speaker.it, '△ Permission required\n\n\$ touch 40.txt'));
     final q = _read(_rows('opencode-question-40'), 40);
+    final two = _read(_rows('opencode-permission-two-120'), 120).last.text;
+    expect(two, startsWith('△ Permission required\n\n\$ echo'));
+    expect(two, isNot(contains('Reject')));
     expect(q.last.speaker, Speaker.it);
     expect(q.last.text, startsWith('Questions\n\n选一个颜色\n\n1. Red\n   红色'));
     expect(q.last.text, isNot(contains('dismiss')));

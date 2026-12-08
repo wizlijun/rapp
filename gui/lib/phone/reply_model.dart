@@ -21,6 +21,16 @@ class ReplyTarget {
   int get hashCode => Object.hash(device, term);
 }
 
+/// One button of a request as the program shows it: the [word] says that its [keys] went.
+class ReplyButton {
+  const ReplyButton(this.label, this.keys, this.word, {this.primary = false, this.risky = false});
+  final String label, word;
+  final List<String> keys;
+
+  /// [risky]: needs a second tap.
+  final bool primary, risky;
+}
+
 /// Which buttons a phone card gets, and the keys behind them.
 class CardReply {
   const CardReply(this.kind,
@@ -28,6 +38,7 @@ class CardReply {
       this.seq,
       this.allow,
       this.deny,
+      this.buttons = const [],
       this.options = const [],
       this.planOk,
       this.planRevise,
@@ -44,6 +55,9 @@ class CardReply {
   final ReplyTarget? target;
   final int? seq;
   final List<String>? allow, deny;
+
+  /// The program's own buttons, left to right, in place of [allow] and [deny].
+  final List<ReplyButton> buttons;
 
   /// Option labels, in the order the program shows them.
   final List<String> options;
@@ -110,7 +124,20 @@ const _allowOnce = ['Opencode-Allow-Once'];
 const _reject = ['Opencode-Reject'];
 const _denyNote = '拒绝的话，这个会话里其他在等的请求也会一起拒绝';
 const _cutNote = '命令在这里显示不全。要允许，进去看完再按。';
+const _scopeNote = '以后不再问的范围在这里显示不全。要总是允许，进去看完再按。';
 const _editNote = '它可能一次改好几个文件，这里只看得到一个。要允许，进去看完再按。';
+
+/// With the button's own label behind it: the device moves the focus there, looks again, and only then presses Enter.
+const _press = 'Opencode-Press:';
+const _always = 'Always allow';
+
+/// A button of the box. One that is not known here has its own words. 「总是允许」 only shows what it would allow.
+ReplyButton _button(String label, {required bool risky}) => switch (label) {
+      'Reject' => const ReplyButton('拒绝', _reject, '已拒绝'),
+      _always => const ReplyButton('总是允许', ['$_press$_always'], '在看范围'),
+      'Allow once' => ReplyButton('允许一次', ['$_press$label'], '已允许', primary: true, risky: risky),
+      _ => ReplyButton(label, ['$_press$label'], '已按 $label', risky: risky),
+    };
 
 /// OpenCode's buttons come from what the device read off its screen, never from its message.
 CardReply _opencode(ReplyTarget target, TermPs ps) {
@@ -120,16 +147,31 @@ CardReply _opencode(ReplyTarget target, TermPs ps) {
     case 'command' || 'edit':
       final command = ask.kind == 'command';
       final sure = command && ask.whole;
+      final risk = command ? _unwrapped(ask.text).map(_risk).nonNulls.firstOrNull : null;
       return CardReply(ReplyKind.approve,
           target: target,
           seq: ps.seq,
+          buttons: sure ? [for (final b in ask.buttons.reversed) _button(b, risky: risk != null)] : const [],
           allow: sure ? _allowOnce : null,
           deny: _reject,
           plain: command ? (ask.text.contains('\n') ? null : plainWords(ask.text)) : plainWordsForTool('Edit'),
-          risk: command ? _unwrapped(ask.text).map(_risk).nonNulls.firstOrNull : null,
+          risk: risk,
           quote: ask.text,
           quoteAll: true,
           note: sure ? _denyNote : '${command ? _cutNote : _editNote}\n$_denyNote');
+    case 'scope':
+      return CardReply(ReplyKind.approve,
+          target: target,
+          seq: ps.seq,
+          buttons: [
+            const ReplyButton('返回', ['Opencode-Back'], '已返回'),
+            if (ask.whole) const ReplyButton('确定总是允许', ['$_press$_always'], '已允许', primary: true),
+          ],
+          plain: ask.whole ? '以后这个项目里都不再问：' : null,
+          risk: ask.whole ? ask.text.split('\n').map(_risk).nonNulls.firstOrNull : null,
+          quote: ask.whole ? ask.text : null,
+          quoteAll: true,
+          note: ask.whole ? null : _scopeNote);
     case 'question' when ask.options.length > 1:
       return CardReply(ReplyKind.options, target: target, seq: ps.seq, options: ask.options);
     default:

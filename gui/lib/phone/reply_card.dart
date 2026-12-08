@@ -107,6 +107,10 @@ class ReplyActions extends StatelessWidget {
 
     switch (reply.kind) {
       case ReplyKind.approve:
+        if (reply.buttons.isNotEmpty) {
+          children.add(_own(reply.buttons));
+          break;
+        }
         final deny = reply.deny;
         final allow = reply.allow;
         if (allow == null && deny != null) {
@@ -158,6 +162,34 @@ class ReplyActions extends StatelessWidget {
         break;
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: children);
+  }
+
+  /// The program's own buttons: in a row as long as they fit, else with the last (the first of the program) on top.
+  Widget _own(List<ReplyButton> buttons) {
+    final row = buttons.length <= 3 && buttons.every((b) => b.label.length <= 6);
+    final all = <Widget>[
+      for (final b in buttons)
+        PhoneHoldButton(
+          key: ValueKey(b.label),
+          label: b.label,
+          armKey: _arm,
+          primary: b.primary,
+          risky: b.risky,
+          dense: buttons.length > 2,
+          onSend: () => _keys(b.keys, b.word),
+        ),
+      if (buttons.length == 1 && onGoLook != null) PhoneButton(label: '进去看', primary: true, tall: true, onPressed: onGoLook),
+    ];
+    if (!row) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        for (final (i, b) in all.reversed.indexed) ...[if (i > 0) const SizedBox(height: 12), b],
+      ]);
+    }
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final (i, b) in all.indexed) ...[if (i > 0) const SizedBox(width: 12), Expanded(child: b)],
+      ]),
+    );
   }
 
   Widget _pair(Widget? left, Widget right) => left == null

@@ -83,6 +83,38 @@ void main() {
       expect(r.deny, ['Opencode-Reject']);
       expect(r.note, startsWith('命令在这里显示不全。要允许，进去看完再按。'));
     });
+    const three = ['Allow once', 'Always allow', 'Reject'];
+    String row(CardReply r) => r.buttons.map((b) => '${b.label}=${b.keys.single}/${b.word}${b.primary ? '*' : ''}${b.risky ? '!' : ''}').join(' ');
+
+    test('the buttons are those of the box, the first one on the right', () {
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: three))),
+          '拒绝=Opencode-Reject/已拒绝 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*');
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 允许一次=Opencode-Press:Allow once/已允许*');
+      expect(row(oc(const TermAsk('command', 'touch a', whole: true, buttons: ['Allow once', 'Allow a day', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day 允许一次=Opencode-Press:Allow once/已允许*');
+    });
+    test('a risky command asks again on what allows it at once, not on what only shows more', () {
+      expect(row(oc(const TermAsk('command', 'git push', whole: true, buttons: ['Allow once', 'Always allow', 'Allow a day', 'Reject']))),
+          '拒绝=Opencode-Reject/已拒绝 Allow a day=Opencode-Press:Allow a day/已按 Allow a day! 总是允许=Opencode-Press:Always allow/在看范围 允许一次=Opencode-Press:Allow once/已允许*!');
+    });
+    test('what cannot be seen whole can only be refused, whatever the buttons', () {
+      for (final a in const [TermAsk('command', 'cat', buttons: three), TermAsk('edit', 'a.dart', buttons: three)]) {
+        final r = oc(a);
+        expect((r.buttons.length, r.allow, r.deny?.single), (0, null, 'Opencode-Reject'), reason: a.kind);
+      }
+    });
+    test('a scope is confirmed or left', () {
+      final r = oc(const TermAsk('scope', 'touch *\ngit push *', whole: true, buttons: three));
+      expect((r.kind, r.plain, r.quote, r.quoteAll, r.note, r.risk?.word), (ReplyKind.approve, '以后这个项目里都不再问：', 'touch *\ngit push *', true, null, '撤不回'));
+      expect(row(r), '返回=Opencode-Back/已返回 确定总是允许=Opencode-Press:Always allow/已允许*');
+    });
+    test('a scope with patterns missing can only be left', () {
+      for (final text in ['', 'touch *']) {
+        final r = oc(TermAsk('scope', text, buttons: three));
+        expect((r.quote, r.plain, r.note, row(r)), (null, null, '以后不再问的范围在这里显示不全。要总是允许，进去看完再按。', '返回=Opencode-Back/已返回'));
+      }
+    });
     test('a risky command is seen across wrapped rows', () {
       for (final c in ['git push origin main', 'git\npush origin main', 'cd a\ngit pu\nsh']) {
         expect(oc(TermAsk('command', c, whole: true)).risk?.word, '撤不回', reason: c);
