@@ -3231,7 +3231,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - 其余几条（2、6、8、9）有自动测试，不用实机
 - 清单跟着会话走：更新、重启服务后，rApp 自己的终端的清单还在（`local/res-lists.json`），重启电脑后恢复出来的终端一般也还是原来的清单（恢复之前有人隔一分钟以上问过两次，就已经清掉了）；tmux 之类的编号会重用，清单只在内存里，服务重启后要重新 `add`
 - 留给第 2 段：
-  - 人在界面上点一下，要写一行 `ok` 的留痕（现在只有命令写）
+  - [x] 人在界面上点一下，要写一行 `ok` 的留痕（feat/term-open-files 做了）
   - `put` 打印的路径，在 Windows 上会是 `\\?\` 开头的，要整理
   - 没取完、没送完又不再有人接着传的 `.rapp-part` 不会被清理
   - 没有本机副本时，钥匙被撤销、中继限流这几种也只说「连不上」；`rapp res ls` 问别的设备时，个别网络错误还是英文
@@ -3270,3 +3270,22 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] 「开源许可」和「许可原文」在手机、平板、电脑上都打得开
 - [ ] Windows 仍用微信模型，要在 Windows 机器上另换
 - 模拟器（2026-12-08）走过一遍：清掉旧 `wx-asr`、真实下载（这里的网络约 17 分钟）、校验、解包、加载、删除；没测说话
+
+## 终端里的文件点一下就打开（feat/term-open-files，2026-12-08）
+
+规格 `docs/superpowers/specs/2026-12-07-rapp-session-resources-design.md` §14；计划 `docs/superpowers/plans/2026-12-08-rapp-term-open-files.md`
+
+- [x] 终端画面和手机阅读视图里，真实存在的文件有下划线，点一下取到本机并打开；网址也不用再按 ⌘
+- 实机检查（A 是文件所在的 Mac，B 是看的那台；两边都装同一个新版本；已经开着的终端不用重开）：
+  - [ ] 1 A 的终端里 `mkdir -p /tmp/t/docs; cd /tmp/t; echo hi > docs/a.md; echo docs/a.md`。B 上一两秒内 `docs/a.md` 有下划线，点一下，默认应用打开，内容是 hi
+  - [ ] 2 `echo docs/none.md ~/.ssh/known_hosts`：两个都没有下划线
+  - [ ] 3 再 `echo x > docs/b.md; echo docs/b.md`。B 上先 `rapp res ls` 找到它的地址，`rapp res get` 回要人点；在画面上点一下之后，命令能取。A 的 `~/rapp/devices/<A 的编号>/res-log/` 当天的文件里有一行 `"op":"ok"`
+  - [ ] 4 双击选词、拖动选字都不打开；分屏时在没选中的那一格里双击也不打开；rApp 在后面时，点画面上的链接只把窗口带到前面，不打开
+  - [ ] 5 `mkfile 6m docs/big.txt; echo docs/big.txt`：先问要不要下载。`echo ls > docs/r.command; echo docs/r.command`：只在 Finder 里显示，不运行
+  - [ ] 6 换个目录，那里也有 `docs/a.md`，内容不同，再 `echo docs/a.md`：点开的是新目录那份
+  - [ ] 7 A 断网后点取过的文件：打开旧的那份，写明是什么时候取的
+  - [ ] 8 iPhone 阅读视图和 iPad 画面：点 `docs/a.md`、一张图、一个 `.rs`。系统预览能关掉，关掉后会话还在；iPad 接键盘，预览开着时打字，终端里不能多出字。记下哪些类型只出分享面板
+  - [ ] 9 安卓平板或手机：点一张图，别的应用能打开
+  - [ ] 10 Claude Code 干活时：它提到的文件能点；终端不卡，不断线
+- 留给以后：5 MB 的设置；「在远端打开」；Markdown 查看页和配图；只有文件名、不带目录的不认；全屏程序自己断开的路径不认；盘卡住时 `rapp res ls` 会把没问到大小的文件说成「文件没了」
+- [ ] 请 Windows 的集成会话留意：`rust/service/src/res/screen.rs` 里 Windows 的断言没有跑过；点后台窗口时按下和得到焦点的先后没有在 Windows 上看过
