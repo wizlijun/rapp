@@ -19,6 +19,13 @@ import 'helpers.dart';
 class _Mon extends ServiceMonitor {
   _Mon() : super(readToken: () async => null);
   final orders = <List<String>>[];
+  final opens = <String>[];
+
+  @override
+  Future<String> termOpen({String? shell, required String app, String? from, void Function(String app)? onInstead}) async {
+    opens.add(app);
+    return 'term:pty:n';
+  }
 
   @override
   Future<void> setTermApps(List<String> apps) async {
@@ -226,6 +233,36 @@ void main() {
       await mon.setTermApps(['Terminal', 'Ghostty']);
       await tester.pumpAndSettle();
       expect(top('Terminal'), lessThan(top('Ghostty')));
+    });
+
+    testWidgets('本机\'s settings order the same list, and 新建 on the 本机 card opens in its first', (tester) async {
+      await tester.pumpWidget(wrap(SizedBox(
+          width: 600, height: 700, child: ListView(children: [LocalTermAppsSection(state: s)]))));
+      expect(find.text('终端 app'), findsOneWidget, reason: 'the card\'s title, not once more in the list');
+      await s.newLocalTerm();
+      expect(mon.opens, ['Terminal']);
+      final g = await tester.startGesture(tester.getCenter(find.byKey(const Key('term-order-handle-Ghostty'))));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await g.moveBy(const Offset(0, -10));
+      }
+      await tester.pump(const Duration(milliseconds: 50));
+      await g.up();
+      await tester.pumpAndSettle();
+      // Kept with ordered: true, as the service lists it from then on.
+      expect(mon.orders, [['Ghostty', 'Terminal']]);
+      await s.newLocalTerm();
+      expect(mon.opens, ['Terminal', 'Ghostty']);
+      // The page behind 「终端 app…」 has the same order.
+      await tester.pumpWidget(wrap(SizedBox(width: 600, height: 700, child: TermAppsPage(state: s))));
+      double top(String a) => tester.getTopLeft(find.byKey(Key('term-order-$a'))).dy;
+      expect(top('Ghostty'), lessThan(top('Terminal')));
+    });
+
+    testWidgets('with nothing to choose 本机\'s settings have no 终端 app', (tester) async {
+      mon.localTerms = null;
+      await tester.pumpWidget(wrap(SizedBox(width: 600, height: 700, child: LocalTermAppsSection(state: s))));
+      expect(find.text('终端 app'), findsNothing);
     });
 
     testWidgets('with terminals off the page says so', (tester) async {
