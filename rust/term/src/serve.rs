@@ -30,7 +30,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedSender;
@@ -126,6 +126,10 @@ pub struct ServeOpts {
     pub launch_with: Option<PathBuf>,
     /// Look up the installed shells with this instead of the machine's own, for tests.
     pub shells_with: Option<Arc<dyn Fn() -> Vec<Shell> + Send + Sync>>,
+    /// Look up the terminal apps with this instead of the machine's own, for tests.
+    pub launchers_with: Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
+    /// How long the terminal apps found are good for: one installed meanwhile shows after it.
+    pub recheck: Duration,
     /// Read the boot time with this instead of the machine's own, for tests.
     pub boot_with: Option<fn() -> Option<u64>>,
     /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
@@ -141,6 +145,9 @@ impl ServeOpts {
             pty_dir,
             launch_with: None,
             shells_with: None,
+            launchers_with: None,
+            // Linux rechecks the desktop on demand.
+            recheck: if cfg!(target_os = "linux") { Duration::ZERO } else { Duration::from_secs(30) },
             boot_with: None,
             prompt_wait: Duration::from_secs(20),
         }
@@ -245,9 +252,12 @@ pub struct TermList {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct HostRow {
     pub host: Option<String>,
-    /// The terminal programs this host offers to start a session with.
+    /// The terminal programs this host offers to start a session with, the one to use first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launchers: Vec<String>,
+    /// Whether a person put `launchers` in order (`set_term_apps`); none from a version that cannot keep an order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordered: Option<bool>,
     /// The shells installed here, the user's own first, looked up on every list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shells: Vec<Shell>,
@@ -277,8 +287,8 @@ pub struct Worker {
     /// The unread state of this machine's sessions.
     unread: Arc<Mutex<Unread>>,
     events: UnboundedSender<Value>,
-    /// macOS launcher discovery is unchanged; Linux rechecks the desktop on demand.
-    launchers: Vec<String>,
+    /// The terminal apps as last found, and when (`ServeOpts::recheck`).
+    launchers: Mutex<Option<(Instant, Vec<String>)>>,
     /// One window opening at a time (an `open`, or one terminal of a `restore`).
     opening: tokio::sync::Mutex<()>,
     /// Bumped when a rename is done, so every watch hears it and a watch does not wait out its `poll` to show the new name.
@@ -328,7 +338,7 @@ impl Worker {
             token,
             unread: Arc::new(Mutex::new(Unread::new(unix_now()))),
             events,
-            launchers: if cfg!(target_os = "linux") { Vec::new() } else { launch::launchers() },
+            launchers: Default::default(),
             opening: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
@@ -578,7 +588,9 @@ impl Worker {
             .into_iter()
             .map(|s| SavedRow { boot: boot.is_some_and(|b| s.saved < b), key: s.key, name: s.name, prog: s.prog, saved: s.saved })
             .collect();
-        vec![HostRow { host: None, launchers: self.available_launchers().await, shells: self.shells(), saved }]
+        let order = self.app_order();
+        let launchers = launch::in_order(self.found_launchers().await, &order);
+        vec![HostRow { host: None, launchers, ordered: Some(!order.is_empty()), shells: self.shells(), saved }]
     }
 
     fn shells(&self) -> Vec<Shell> {
@@ -671,13 +683,28 @@ impl Worker {
         json!({ "ok": true, "busy": busy, "terms": terms })
     }
 
+    /// This machine's terminal apps, the one to use first.
     async fn available_launchers(&self) -> Vec<String> {
-        if cfg!(target_os = "linux") {
-            // The user bus can be unavailable: keep its bounded wait off the I/O runtime.
-            tokio::task::spawn_blocking(launch::launchers).await.unwrap_or_default()
-        } else {
-            self.launchers.clone()
+        launch::in_order(self.found_launchers().await, &self.app_order())
+    }
+
+    /// The order in `term.json`; none when it cannot be read just now.
+    fn app_order(&self) -> Vec<String> {
+        config::load(&self.opts.config).map(|c| c.apps).unwrap_or_default()
+    }
+
+    async fn found_launchers(&self) -> Vec<String> {
+        if let Some((at, found)) = &*lock(&self.launchers) {
+            if at.elapsed() < self.opts.recheck {
+                return found.clone();
+            }
         }
+        let with = self.opts.launchers_with.clone();
+        // It starts programs, and on Linux the user bus can be unavailable: kept off the I/O runtime.
+        let look = move || with.map_or_else(launch::launchers, |f| f());
+        let found = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+        *lock(&self.launchers) = Some((Instant::now(), found.clone()));
+        found
     }
 
     /// Send the session list now and again whenever it changes, until the other end closes; if terminal sessions
@@ -1887,7 +1914,7 @@ mod tests {
             by: None,
             st: None,
         };
-        let hosts = vec![HostRow { host: None, launchers: Vec::new(), shells: installed_shells(), saved: Vec::new() }];
+        let hosts = vec![HostRow { host: None, launchers: Vec::new(), ordered: None, shells: installed_shells(), saved: Vec::new() }];
         let list = TermList { terms: (0..1000).map(row).collect(), hosts };
         let cut = fit(list.clone());
         assert!(!cut.terms.is_empty() && cut.terms.len() < 1000);
@@ -1970,9 +1997,15 @@ mod tests {
 
     #[test]
     fn host_row_saved_is_optional() {
-        let h = HostRow { host: None, launchers: vec!["Terminal".into()], shells: shells_for_test(), saved: Vec::new() };
+        let h = HostRow {
+            host: None,
+            launchers: vec!["Terminal".into()],
+            ordered: None,
+            shells: shells_for_test(),
+            saved: Vec::new(),
+        };
         let v = serde_json::to_value(&h).unwrap();
-        assert!(v.get("saved").is_none(), "{v}");
+        assert!(v.get("saved").is_none() && v.get("ordered").is_none(), "{v}");
         let old = r#"{"host":null,"launchers":["Terminal"],"shells":[{"name":"zsh","path":"/bin/zsh","default":true}]}"#;
         let back: HostRow = serde_json::from_str(old).unwrap();
         assert!(back.saved.is_empty());
@@ -1992,6 +2025,53 @@ mod tests {
         opts.shells_with = Some(Arc::new(shells_for_test));
         opts.boot_with = boot;
         Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0)
+    }
+
+    /// A worker on `dir` that finds the terminal apps `found` holds, and how often it looked.
+    fn worker_finding(dir: &std::path::Path, recheck: Duration, found: Arc<Mutex<Vec<&'static str>>>) -> (Worker, Arc<AtomicU64>) {
+        let looked = Arc::new(AtomicU64::new(0));
+        let mut opts = ServeOpts::new(dir.join("term.json"));
+        opts.shells_with = Some(Arc::new(shells_for_test));
+        opts.recheck = recheck;
+        let n = looked.clone();
+        opts.launchers_with = Some(Arc::new(move || {
+            n.fetch_add(1, Ordering::SeqCst);
+            lock(&found).iter().map(|s| s.to_string()).collect()
+        }));
+        (Worker::new("t".into(), opts, tokio::sync::mpsc::unbounded_channel().0), looked)
+    }
+
+    #[tokio::test]
+    async fn launchers_follow_term_json() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal", "iTerm"]));
+        let (w, _) = worker_finding(d.path(), Duration::from_secs(3600), found);
+        let h = w.hosts(&[]).await.remove(0);
+        assert_eq!((h.ordered, &h.launchers[..]), (Some(false), &["Terminal".to_string(), "iTerm".into()][..]));
+        // Ghostty is not there (any more): the next one is the first.
+        std::fs::write(d.path().join("term.json"), r#"{"apps":["Ghostty","iTerm","Terminal"]}"#).unwrap();
+        let h = w.hosts(&[]).await.remove(0);
+        assert_eq!((h.ordered, &h.launchers[..]), (Some(true), &["iTerm".to_string(), "Terminal".into()][..]));
+        assert_eq!(w.first_app(&w.available_launchers().await).as_deref(), Some("iTerm"));
+        // Halfway through being rewritten: as found, never an error.
+        std::fs::write(d.path().join("term.json"), "{").unwrap();
+        assert_eq!(w.available_launchers().await, ["Terminal", "iTerm"]);
+    }
+
+    #[tokio::test]
+    async fn launchers_are_looked_up_again_after_recheck() {
+        let d = tempfile::tempdir().unwrap();
+        let found = Arc::new(Mutex::new(vec!["Terminal"]));
+        let (w, looked) = worker_finding(d.path(), Duration::from_secs(3600), found.clone());
+        w.available_launchers().await;
+        lock(&found).push("Ghostty");
+        assert_eq!(w.available_launchers().await, ["Terminal"]);
+        assert_eq!(looked.load(Ordering::SeqCst), 1);
+        let (w, looked) = worker_finding(d.path(), Duration::ZERO, found.clone());
+        assert_eq!(w.available_launchers().await, ["Terminal", "Ghostty"]);
+        lock(&found).push("iTerm");
+        assert_eq!(w.available_launchers().await, ["Terminal", "Ghostty", "iTerm"]);
+        assert_eq!(looked.load(Ordering::SeqCst), 2);
     }
 
     fn snapshot(key: &str, cwd: Option<&str>, saved: u64) -> crate::pty::saved::Snapshot {

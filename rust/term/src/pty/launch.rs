@@ -275,6 +275,12 @@ pub fn launchers() -> Vec<String> {
     }
 }
 
+/// `found` as a person ordered it: those in `order` first, in its order, then the rest as found.
+pub fn in_order(mut found: Vec<String>, order: &[String]) -> Vec<String> {
+    found.sort_by_key(|f| order.iter().position(|o| o == f).unwrap_or(usize::MAX));
+    found
+}
+
 /// Keep every path as a separate argument. The launcher never runs a peer's shell expression.
 #[cfg(unix)]
 fn terminal_args(app: &str, file: &Path) -> anyhow::Result<Vec<OsString>> {
@@ -1111,6 +1117,15 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+
+    #[test]
+    fn in_order_puts_the_listed_first_and_the_rest_as_found() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let found = || v(&["Terminal", "iTerm", "Ghostty"]);
+        assert_eq!(in_order(found(), &v(&["Ghostty"])), ["Ghostty", "Terminal", "iTerm"]);
+        assert_eq!(in_order(found(), &v(&["Gone", "iTerm", "Terminal"])), ["iTerm", "Terminal", "Ghostty"]);
+        assert_eq!(in_order(found(), &[]), found());
+    }
 
     #[test]
     fn ghostty_needs_1_4() {

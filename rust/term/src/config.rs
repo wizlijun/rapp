@@ -1,8 +1,8 @@
 //! `term.json`: whether terminal sessions are allowed, whether program status (`programStatus`) is read, and whether
-//! shells start through the shell hook (`shellHook`).
+//! shells start through the shell hook (`shellHook`), and the order of the terminal apps (`apps`).
 //! The `tmux` and `targets` of older versions are ignored.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 
 /// What every request says while terminal sessions are off.
@@ -20,11 +20,20 @@ pub struct TermConfig {
     /// Start zsh, bash and fish through the shell hook, which reports the directory, venv and command.
     #[serde(rename = "shellHook")]
     pub shell_hook: bool,
+    /// The terminal apps in the order a person put them; the first one there is opens new terminals. Empty: never
+    /// ordered. Anything in it that is no name is passed over: an order never makes terminals unusable.
+    #[serde(deserialize_with = "names", skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+}
+
+fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect())
 }
 
 impl Default for TermConfig {
     fn default() -> TermConfig {
-        TermConfig { allow: true, program_status: true, shell_hook: true }
+        TermConfig { allow: true, program_status: true, shell_hook: true, apps: Vec::new() }
     }
 }
 
@@ -71,6 +80,22 @@ mod tests {
     }
 
     #[test]
+    fn apps_are_read_and_a_bad_one_is_no_order() {
+        let apps = |text: &str| {
+            let (_d, p) = write(text);
+            let c = load(&p).expect(text);
+            assert!(c.allow, "{text}");
+            c.apps
+        };
+        assert_eq!(apps(r#"{"apps":["Ghostty","Terminal"]}"#), ["Ghostty", "Terminal"]);
+        assert_eq!(apps(r#"{"apps":[1,"iTerm"]}"#), ["iTerm"]);
+        for none in ["{}", r#"{"apps":5}"#, r#"{"apps":null}"#, r#"{"apps":{"a":1}}"#] {
+            assert!(apps(none).is_empty(), "{none}");
+        }
+        assert!(!serde_json::to_string(&TermConfig::default()).unwrap().contains("apps"));
+    }
+
+    #[test]
     fn beside_is_next_to_the_term_dir() {
         assert_eq!(beside(Path::new("/r/local/term")), PathBuf::from("/r/local/term.json"));
     }
@@ -86,7 +111,7 @@ mod tests {
     fn a_missing_file_is_the_default_and_the_default_allows() {
         let d = tempfile::tempdir().unwrap();
         let c = load(&d.path().join("term.json")).unwrap();
-        assert_eq!(c, TermConfig { allow: true, program_status: true, shell_hook: true });
+        assert_eq!(c, TermConfig { allow: true, program_status: true, shell_hook: true, apps: Vec::new() });
     }
 
     #[test]
