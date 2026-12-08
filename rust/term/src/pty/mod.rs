@@ -74,6 +74,10 @@ pub struct Shared {
     pub fg_rev: watch::Sender<u64>,
     /// What the shell hook reported; kept by the output pump.
     pub shell: Mutex<shell::ShellState>,
+    /// How the programs say their sessions are taken up again (OSC 7577); none when that is off, or failed. No other
+    /// lock is taken while it is held.
+    #[cfg(unix)]
+    pub resumes: Mutex<Option<pr::Table>>,
     /// The Unix second of the last input (keyboard or viewer); 0 for never.
     pub input_at: AtomicU64,
     /// The Unix millisecond of the last input, for `reply`'s typed check (`input_at` is whole seconds).

@@ -280,7 +280,7 @@ fn proc_name(_pid: i32) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn cwd(pid: i32) -> Option<PathBuf> {
+pub(super) fn cwd(pid: i32) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
@@ -294,13 +294,60 @@ fn cwd(pid: i32) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn cwd(pid: i32) -> Option<PathBuf> {
+pub(super) fn cwd(pid: i32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn cwd(_pid: i32) -> Option<PathBuf> {
+pub(super) fn cwd(_pid: i32) -> Option<PathBuf> {
     None
+}
+
+/// Who runs process `pid`, what started it and when; none when there is no such process, when it is a zombie, or when
+/// we may not look at it (on macOS those of another user).
+#[cfg(target_os = "macos")]
+pub fn proc_of(pid: u32) -> Option<super::pr::Proc> {
+    let pid = i32::try_from(pid).ok().filter(|p| *p > 0)?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+    if n < size || info.pbi_status == libc::SZOMB {
+        return None;
+    }
+    // `pbi_uid` is the effective user.
+    let start = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+    Some(super::pr::Proc { uid: info.pbi_uid, ppid: info.pbi_ppid, start })
+}
+
+/// Who runs process `pid`, what started it and when; none when there is no such process, when it is a zombie, or when
+/// we may not look at it.
+#[cfg(target_os = "linux")]
+pub fn proc_of(pid: u32) -> Option<super::pr::Proc> {
+    // The name in `stat` may be any bytes.
+    let read = |name: &str| Some(String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/{name}")).ok()?).into_owned());
+    parse_proc(&read("stat")?, &read("status")?)
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+pub fn proc_of(_pid: u32) -> Option<super::pr::Proc> {
+    None
+}
+
+/// Linux's `/proc/<pid>/stat` and `status` of one process. The name in `stat` is in parentheses and may hold spaces and
+/// parentheses itself: the fields are counted behind the last one.
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_proc(stat: &str, status: &str) -> Option<super::pr::Proc> {
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    if matches!(fields.next()?, "Z" | "X") {
+        return None;
+    }
+    let ppid = fields.next()?.parse().ok()?;
+    // The 22nd field of the line, in clock ticks since the system started.
+    let start = fields.nth(17)?.parse().ok()?;
+    // The real user, then the effective one.
+    let uid = status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().nth(1)?.parse().ok()?;
+    Some(super::pr::Proc { uid, ppid, start })
 }
 
 /// A process's argv, and the `ENV_KEPT` entries of its starting environment.
@@ -447,6 +494,44 @@ mod tests {
         assert!(!fg.update(Some(i32::MAX), 1) || fg.shell != good.shell);
         assert_eq!((fg.prog.clone(), fg.cwd.clone()), (good.prog, good.cwd));
         assert!(!fg.shell);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_process_is_known_until_it_ends() {
+        let pid = std::process::id();
+        let me = proc_of(pid).unwrap();
+        assert_eq!((me.uid, me.ppid), unsafe { (libc::geteuid(), libc::getppid() as u32) });
+        assert_eq!(proc_of(pid), Some(me));
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let of_child = proc_of(child.id());
+        child.kill().unwrap();
+        // Not waited for, so it stays as a zombie: no more a process than one that is gone.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while proc_of(child.id()).is_some() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (zombie, there) = (proc_of(child.id()), unsafe { libc::kill(child.id() as i32, 0) } == 0);
+        child.wait().unwrap();
+        assert_eq!(of_child.map(|p| (p.uid, p.ppid)), Some((me.uid, pid)));
+        assert_eq!((zombie, there), (None, true));
+        assert_eq!(proc_of(child.id()), None);
+        assert_eq!((proc_of(0), proc_of(u32::MAX)), (None, None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_like_the_rest_of_the_line_does_not_mislead() {
+        let stat = |state: &str| format!("42 (a) S 1 (b)) {state} 7 42 40 34816 42 4194560 1 2 3 4 5 6 7 8 20 0 1 0 987654 99 98\n");
+        let status = "Name:\ta) S 1 (b)\nUmask:\t0022\nPPid:\t7\nUid:\t501\t502\t503\t504\nGid:\t20\t20\t20\t20\n";
+        let want = crate::pty::pr::Proc { uid: 502, ppid: 7, start: 987654 };
+        assert_eq!(parse_proc(&stat("S"), status), Some(want));
+        for gone in ["Z", "X"] {
+            assert_eq!(parse_proc(&stat(gone), status), None, "{gone}");
+        }
+        assert_eq!(parse_proc("", status), None);
+        assert_eq!(parse_proc("42 (a) S 7", status), None);
+        assert_eq!(parse_proc(&stat("S"), "Name:\ta\n"), None);
     }
 
     #[cfg(unix)]

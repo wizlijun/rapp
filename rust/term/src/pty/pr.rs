@@ -5,7 +5,7 @@
 //!
 //! Anything that can write to the terminal can send a report. One counts only with a `mac` made from this terminal's
 //! [`Token`], which the programs started in it have in their environment. What is known of the processes comes through
-//! [`Procs`]; the only thing read from the system here is the token's random bytes.
+//! [`Procs`], from `fg`; the only thing read from the system here is the token's random bytes.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,6 +16,9 @@ use base64::alphabet::STANDARD as BASE64_STANDARD_ALPHABET;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD};
 use base64::engine::{DecodePaddingMode, Engine as _};
 use sha2::{Digest, Sha256};
+
+/// The variable a program finds its terminal's token in.
+pub const TOKEN_ENV: &str = "OSC7577_TOKEN";
 
 /// Longest accepted sequence, `ESC ]` and terminator included.
 pub const MAX_SEQUENCE: usize = 8192;
@@ -163,6 +166,19 @@ pub trait Procs {
     /// None when there is no such process, or we may not look at it.
     fn look(&self, pid: u32) -> Option<Proc>;
     fn cwd(&self, pid: u32) -> Option<String>;
+}
+
+/// The processes there are.
+pub struct System;
+
+impl Procs for System {
+    fn look(&self, pid: u32) -> Option<Proc> {
+        super::fg::proc_of(pid)
+    }
+
+    fn cwd(&self, pid: u32) -> Option<String> {
+        super::fg::cwd(i32::try_from(pid).ok()?)?.into_os_string().into_string().ok()
+    }
 }
 
 /// One process, also when its pid is used again.
@@ -432,7 +448,7 @@ impl Table {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::pty) mod tests {
     use super::*;
     use std::collections::HashMap;
 
@@ -474,7 +490,7 @@ mod tests {
     }
 
     /// `body` with its mac.
-    fn signed(body: &str, token: &str) -> String {
+    pub(in crate::pty) fn signed(body: &str, token: &str) -> String {
         format!("{body}:mac={:x}", Sha256::digest(format!("{body}:{token}")))
     }
 

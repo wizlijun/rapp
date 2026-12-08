@@ -15,6 +15,8 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
+#[cfg(unix)]
+use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
@@ -109,6 +111,9 @@ pub struct RunOpts {
     pub command: Vec<String>,
     /// Answer the OSC 7501 probe and track the program's status (`programStatus` in term.json).
     pub program_status: bool,
+    /// Give the program an OSC 7577 token and take its reports (`programResume` in term.json).
+    #[cfg(unix)]
+    pub program_resume: bool,
     /// Start zsh, bash and fish through the shell hook (`shellHook` in term.json).
     pub shell_hook: bool,
     /// The key of the terminal to restore (`saved/<key>.json`): its key, name, directory, environments and command.
@@ -231,6 +236,8 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
         shell: Mutex::default(),
+        #[cfg(unix)]
+        resumes: Mutex::default(),
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
@@ -320,6 +327,15 @@ async fn run_unix(
     cmd.env("RAPP_TERM", TermId { backend: "pty".into(), host: None, name: shared.meta.key.clone() }.to_string());
     // It says who opened this terminal, not one opened from it.
     cmd.env_remove(crate::by::ENV);
+    // Never the token of a terminal that this one runs in: no report made with it would count here.
+    let euid = unsafe { libc::geteuid() };
+    match resume_token(opts.program_resume, euid) {
+        Some(token) => {
+            cmd.env(pr::TOKEN_ENV, token.as_str());
+            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(pr::Table::new(token, euid));
+        }
+        None => cmd.env_remove(pr::TOKEN_ENV),
+    }
     if let Some(d) = opts.cwd.clone().or(start_dir).or_else(home_dir) {
         cmd.cwd(d);
     }
@@ -394,6 +410,7 @@ async fn run_unix(
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 clear_leftovers(&window, &shared, &mut leftover_probes);
                 drop_stale(&shared, &mut stale);
+                sweep_resumes(&shared, Instant::now());
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -742,6 +759,50 @@ fn drop_stale(shared: &Shared, stale: &mut Stale) {
     retrack(shared, &mut ps, &mut tracker, |t| t.shell_is_back(now()));
 }
 
+/// The OSC 7577 token of this terminal; none when that is off, and none for root.
+#[cfg(unix)]
+fn resume_token(on: bool, euid: u32) -> Option<pr::Token> {
+    if on && euid != 0 { pr::Token::new() } else { None }
+}
+
+/// Runs `f` on what the programs reported to be taken up again with; it says whether the choice changed. False when
+/// there is no such table (any more): one that `f` panicked on is dropped, as nothing a program prints may end run.
+#[cfg(unix)]
+fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool {
+    let mut resumes = shared.resumes.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(t) = resumes.as_mut() else { return false };
+    let changed = std::panic::catch_unwind(AssertUnwindSafe(|| f(t)));
+    if changed.is_err() {
+        *resumes = None;
+    }
+    drop(resumes);
+    if *changed.as_ref().unwrap_or(&true) {
+        shared.touch();
+    }
+    changed.is_ok()
+}
+
+/// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too.
+#[cfg(unix)]
+fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], procs: &dyn pr::Procs) {
+    let (Some(sc), Some((_, root))) = (scan.as_mut(), shared.pty.get()) else { return };
+    let on = with_resumes(shared, |t| {
+        let mut changed = false;
+        sc.feed(bytes, |body| changed |= t.report(body, *root, now(), Instant::now(), procs));
+        changed
+    });
+    if !on {
+        *scan = None;
+    }
+}
+
+/// Once a second: the reports of processes that are gone go. Not called any more once run ends: what is there then is
+/// what to restore.
+#[cfg(unix)]
+fn sweep_resumes(shared: &Shared, at: Instant) {
+    with_resumes(shared, |t| !t.is_empty() && t.sweep(at, &pr::System));
+}
+
 /// Why the main loop stopped.
 #[derive(Debug, PartialEq)]
 enum End {
@@ -967,6 +1028,8 @@ pub(super) fn pump_output<W: Write>(
     let mut b = vec![0u8; 64 * 1024];
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
+    #[cfg(unix)]
+    let mut resume_scan = Some(pr::Scanner::default());
     loop {
         let n = match pty.read(&mut b) {
             Ok(0) => break,
@@ -1067,6 +1130,8 @@ pub(super) fn pump_output<W: Write>(
             }
         }
         drop(ps);
+        #[cfg(unix)]
+        feed_resumes(&mut resume_scan, shared, &b[..n], &pr::System);
         // A window that is gone is no reason to stop: viewers still see the screen.
         {
             let mut w = window.lock().unwrap_or_else(|e| e.into_inner());
@@ -1544,6 +1609,8 @@ mod tests {
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
             shell: Mutex::default(),
+            #[cfg(unix)]
+            resumes: Mutex::default(),
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
@@ -2001,6 +2068,142 @@ mod tests {
         pump_output(Chunks(VecDeque::from([bytes])), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
         assert_eq!(window.lock().unwrap().get_ref().as_slice(), bytes);
         assert!(rx.try_recv().is_err() && sh.status().ps.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_gets_no_token() {
+        assert!(resume_token(true, 501).is_some());
+        assert!(resume_token(true, 0).is_none());
+        assert!(resume_token(false, 501).is_none());
+    }
+
+    /// Takes reports of the process `root` and those below it; the token they need.
+    #[cfg(unix)]
+    fn take_resumes(sh: &Shared, root: u32) -> String {
+        let token = pr::Token::new().unwrap();
+        let text = token.as_str().to_string();
+        *sh.resumes.lock().unwrap() = Some(pr::Table::new(token, unsafe { libc::geteuid() }));
+        sh.pty.set((std::fs::File::open("/dev/null").unwrap().into(), root)).unwrap();
+        text
+    }
+
+    /// `pid` says now that `argv` (in base64) takes its session up again.
+    #[cfg(unix)]
+    fn resume_report(pid: u32, argv: &str, token: &str) -> Vec<u8> {
+        let body = pr::tests::signed(&format!("pid={pid}:time={}:argv={argv}", now()), token);
+        format!("\x1b]7577;{body}\x1b\\").into_bytes()
+    }
+
+    #[cfg(unix)]
+    fn pump(sh: &Shared, bytes: &[u8]) -> Vec<u8> {
+        let window = Mutex::new(Window::new(Vec::new()));
+        let (tx, _d) = oneshot::channel();
+        pump_output(bytes, &window, sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
+        let out = window.lock().unwrap().get_ref().clone();
+        out
+    }
+
+    /// The command and the directory of the choice.
+    #[cfg(unix)]
+    fn chosen(sh: &Shared) -> Option<(Vec<String>, Option<String>)> {
+        sh.resumes.lock().unwrap().as_ref().unwrap().choice().map(|r| (r.argv.clone(), r.cwd.clone()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_with_the_token_counts_and_a_forged_one_does_not() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        let dirty = || *sh.dirty.borrow();
+        let before = dirty();
+        pump(&sh, &resume_report(me, "YQ==", "dummy-token-replace-me"));
+        assert_eq!((chosen(&sh), dirty()), (None, before));
+        let report = resume_report(me, "YQ==,LWM=", &token);
+        pump(&sh, &report);
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap().to_str().unwrap().to_string();
+        let want = Some((vec!["a".to_string(), "-c".into()], Some(here)));
+        assert_eq!((chosen(&sh), dirty()), (want.clone(), before + 1));
+        pump(&sh, &report);
+        pump(&sh, &resume_report(me, "Yg==", "dummy-token-replace-me"));
+        assert_eq!((chosen(&sh), dirty()), (want, before + 1), "nothing new to save");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launched_program_counts_until_it_is_gone_and_one_whose_parent_ended_never_does() {
+        use std::io::BufRead;
+        // Each prints the pid of its `sleep`: one below the shell, and one whose own parent ends at once.
+        for (script, below) in [("sleep 30 & echo $!; wait", true), ("sh -c 'sleep 30 >/dev/null & echo $!'; echo; sleep 30", false)] {
+            let mut root = std::process::Command::new("/bin/sh").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let mut lines = std::io::BufReader::new(root.stdout.take().unwrap()).lines();
+            let pid: u32 = lines.next().unwrap().unwrap().parse().unwrap();
+            if !below {
+                // The empty line comes once the inner shell is gone.
+                lines.next().unwrap().unwrap();
+            }
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, root.id());
+            pump(&sh, &resume_report(pid, "YQ==", &token));
+            let got = chosen(&sh).map(|(argv, _)| argv);
+            let t0 = Instant::now();
+            sweep_resumes(&sh, t0);
+            let kept = chosen(&sh).is_some();
+            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            let _ = root.kill();
+            let _ = root.wait();
+            while super::super::fg::proc_of(pid).is_some() && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let dirty = *sh.dirty.borrow();
+            assert_eq!((got, kept), (below.then(|| vec!["a".to_string()]), below), "{script}");
+            sweep_resumes(&sh, t0);
+            assert_eq!((chosen(&sh).is_some(), *sh.dirty.borrow()), (below, dirty), "{script}");
+            sweep_resumes(&sh, t0 + Duration::from_secs(2));
+            assert_eq!((chosen(&sh), *sh.dirty.borrow()), (None, dirty + below as u64), "{script}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_panic_over_a_report_ends_the_reports_and_nothing_else() {
+        struct Broken;
+        impl pr::Procs for Broken {
+            fn look(&self, _: u32) -> Option<pr::Proc> {
+                panic!("the lookup fell over")
+            }
+            fn cwd(&self, _: u32) -> Option<String> {
+                None
+            }
+        }
+        let (sh, _rx) = shared_with_input(30, 4);
+        let token = take_resumes(&sh, 1);
+        let mut scan = Some(pr::Scanner::default());
+        feed_resumes(&mut scan, &sh, b"hi", &Broken);
+        assert!(scan.is_some() && sh.resumes.lock().unwrap().is_some());
+        let report = resume_report(5, "YQ==", &token);
+        feed_resumes(&mut scan, &sh, &report, &Broken);
+        assert!(scan.is_none() && sh.resumes.lock().unwrap().is_none());
+        sweep_resumes(&sh, Instant::now());
+        assert_eq!(pump(&sh, &report), report);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn off_the_bytes_are_the_same() {
+        let me = std::process::id();
+        for on in [true, false] {
+            let (sh, mut rx) = shared_with_input(30, 4);
+            let token = if on { take_resumes(&sh, me) } else { "dummy-token-replace-me".into() };
+            let mut bytes = b"hi \xff\r\n\x1b]7501;?\x07\x1b]7501;state=working\x07".to_vec();
+            bytes.extend(resume_report(me, "YQ==", &token));
+            bytes.extend(b"\x1b]7577;?\x07\x1b]7577;pid=1:mac=0\x07there\x1b]7577;pid=");
+            assert!(pump(&sh, &bytes) == bytes, "{on}");
+            assert_eq!(rx.try_recv().unwrap(), PROBE_REPLY, "{on}");
+            assert!(rx.try_recv().is_err(), "{on}");
+            assert_eq!(sh.resumes.lock().unwrap().as_ref().map(|t| t.choice().is_some()), on.then_some(true));
+        }
     }
 
     #[test]
