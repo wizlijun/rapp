@@ -146,6 +146,13 @@ for pair in $EXPECTED_IDS; do
 done
 "${SIGN[@]}" --preserve-metadata=entitlements "$APP"
 codesign --verify --deep --strict "$APP"
+# Read back from the signed app: missing on any of these, macOS refuses new terminals without ever asking.
+for bin in rapp rapp-service rapp-term; do
+    if ! grants_apple_events "$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$bin" 2>/dev/null)"; then
+        echo "$bin is signed without com.apple.security.automation.apple-events" >&2
+        exit 1
+    fi
+done
 for pair in $EXPECTED_IDS; do
     got=$(identifier_of "$(codesign -d -v "$APP/Contents/MacOS/${pair%%:*}" 2>&1)")
     if [ "$got" != "${pair#*:}" ]; then
