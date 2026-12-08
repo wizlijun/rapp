@@ -57,7 +57,31 @@
   实机（TextEdit，空文档、不打字、最后不存关掉）：右键菜单、格式菜单、字体面板、存储 sheet 在 B 上各是独立窗口且位置对；B 上挪窗口 0.5 秒内 A 跟着挪；B 菜单栏和 A 一致（灰掉、快捷键文字），B 上选"File ▸ New"在 A 上开出第二个窗口，B 上也多一个。
 - 没测：Windows（现在见 Windows 设计）、Omarchy 端（当时仍是 v3，和新 Mac 端连不上）；多块屏；A 上全屏窗口；打开时才填内容的子菜单（Open Recent、Share）在 B 上可能是空的；只有打开面板时按"新建"，2.5 秒内没出新窗口（原因没查）；Safari 读整个菜单栏的耗时只在探查时量过。
 
+## 有期限：2027-01-08 起发的版本，完全去掉 `workspace` 的同步写
+
+用户 2026-12-08 定的，到期就做，不推迟。规格 `docs/superpowers/specs/2026-12-08-rapp-projects-json-design.md` §5。
+
+- [ ] 先列出哪些设备还没升级到带 `projects` 的版本，告诉用户
+- [ ] 中心服务不再应答、推送、存 `workspace`（`services/center/src/prefs/mod.rs` 的 `PROJECTS_BEFORE`），单独读写回 404；`prefs.json` 里只有 `workspace` 时仍当成 `projects` 读一次
+- [ ] app 的 `WorkspaceDoc.wire` 去掉，一律用 `projects`；`shared/projects.json` 写好后，删掉不更晚的旧 `workspace.json`（两处）；没有 `projects.json` 时仍读一次旧文件
+- [ ] `rapp ctx`、`rapp center prefs` 不再看 `workspace`
+- [ ] §8 的 7、8 两条验收
+- [ ] 另写一份：`rapp ctx` 的仓库地址（`context` 文档）并进项目里
+
 ## 未经实机验证（交给用户验收）
+
+### 项目数据统一叫 projects，第一步（feat/projects-json，2026-12-08）
+
+规格同上，§8 的 1–6 用真数据的副本、新旧两版中心服务和新旧两版同步代码走过，没碰在用的数据。下面几条要真设备：
+
+- [ ] ① 这台 Mac 升级后：项目、常用、自由区和顺序都不变，`~/rapp/shared/` 里有 `projects.json`
+- [ ] ② 一台升级、一台没升级：两边各改一个项目的名字，两台都看到两处改动
+- [ ] ③ iPhone 和安卓升级后，项目都在
+- 数据目录里已有的 `README.md` 不会改，里面还写着 `workspace.json`
+- 已知的少见情况（审查 2026-12-08，没修）：
+  - 项目并进了另一个，另一个后来删了；别的设备在那之前给自己的那份改过名、之后才接上：改过名的这份会跟着没掉
+  - 退回老版本，同名项目在那里合成一个，又从里面去掉一个成员；再升级，这个成员会回来
+  - 第一次接上时合并同名项目，另一台正好有没发出的改名或删除：并进去的成员会丢。老版本也这样
 
 ### 项目的上下文：CONTEXT.md 和 `rapp ctx`（feat/project-context，2026-12-08）
 
@@ -3151,7 +3175,7 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] `RAPP_STORE=1 scripts/build-ios.sh ipa`：不带雾凇、微信语音、主题里的电影标志图，编完自动核对；加隐私清单
 - [x] 演示模式：「还没有设备」卡片的「看演示」。iPhone 18 Pro Max 和 iPad Pro 13 模拟器走过进入、打开会话；iPhone 上还走过回答、退出
-- [x] 主题名换成「玻璃蓝」「萤火绿」「黑白」（app 和官网）
+- [x] 主题名换成 Hologram、Terminal、Ink（app 和官网，各语言都用英文）
 - [ ] 真机看一遍演示：切到后台再回来，会话能接上；安卓也看一遍（没在安卓上跑过）
 - [ ] GPLv3 第 7 条的 App Store 附加许可：要 frankdzh 同意，或重写他还留着的 14 行（`gui/lib/service_control.dart` 12 行、它的测试 2 行）。没办妥不能公开分发
 - [ ] 官网和别的安装包里还带着主题的电影标志图，要不要也去掉由用户定

@@ -2,7 +2,7 @@
 
 The settings every app shares (spec `2026-11-27-rapp-quick-row-design.md` §10.2, opened up by
 `2026-12-02-rapp-center-sync-design.md` §6). JSON over HTTP/1.1 under the `/prefs` prefix; listed
-in `GET /v1/routes` as `{"name":"prefs","kind":"builtin","v":1,"open":true}`. An app that does not
+in `GET /v1/routes` as `{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true}`. An app that does not
 find it there (or gets 404 for `/v1/routes`) does not sync. Errors: `{"error": "..."}`.
 
 `v` stays 1: apps from before only sync when it is 1, and the API is the same. `"open": true` says
@@ -20,12 +20,17 @@ any name of the right shape is a document; a service without it takes only `phra
 | `layout` | the keyboard layout, `{"rows": …}` |
 | `stars` | starred item ids, in starring order |
 | `panes` | the screen layouts (layout spec §6.11) |
-| `workspace` | projects and favourites (sync spec §7.3): `{"v":1,"items":{"p:<project id>":{"at","v":{"id","name",…}},…},"order":[key…],"order_at","gone","alias"}` |
+| `projects` | projects and favourites (sync spec §7.3): `{"v":1,"items":{"p:<project id>":{"at","v":{"id","name",…}},…},"order":[key…],"order_at","gone","alias"}` |
 | `apps` | my app settings |
 | `context` | `{"v":1,"projects":{<project id>:{"repo":…}}}`, written by `rapp ctx` |
 | `titles` | frequent titles (later) |
 
 The service takes any other valid name the same way; it does not look inside `data`.
+
+`workspace` is the old name of `projects`: the same document, with the same `at` and `base`. `all` has
+it under both names, and each accepted PUT to either pushes `prefs.projects`, then `prefs.workspace`.
+`"projects": true` on the route says so; an app that does not see it uses `workspace`. Versions
+released from 2027-01-08 drop the old name (spec `2026-12-08-rapp-projects-json-design.md` §5).
 
 `at` is the writer's own time in milliseconds; the service stores it and compares it with `base`
 only, never with its own clock. The service does not look inside `data` (apps check it and treat a
@@ -96,11 +101,12 @@ After a disconnect, fetch `GET /prefs/v1/all` again.
 
 With a data directory: `prefs.json` there (0600, written about a second after a change, via
 `prefs.json.tmp`), `{"store":…,"docs":{"<name>":{at,data}},"usage":{"<device>":{at,data}}}`.
-Files from before carry a `put_at` with each usage; it is ignored. At load a document whose name is
+The projects are saved under both names, so the version before still finds them; at load the later
+`at` counts. Files from before carry a `put_at` with each usage; it is ignored. At load a document whose name is
 not valid is dropped (the rest loads). A file that cannot be read or parsed, or has no valid
 `store`, is moved to `prefs.json.bad` and `prefs` starts empty with a new `store` (log
 `load_failed`); the other builtins' files are not touched. Without a data directory nothing is
 written.
 
-Samples: `api/samples/prefs.ndjson` (a `GET /prefs/v1/all` reply with `panes` and `workspace`,
+Samples: `api/samples/prefs.ndjson` (a `GET /prefs/v1/all` reply with `panes` and `projects`,
 then watch pushes).

@@ -24,6 +24,11 @@ pub const MAX_DATA: usize = 256 * 1024;
 const MAX_BODY: usize = MAX_DATA + 4096;
 const DEVICE_MAX: usize = 128;
 
+/// The projects' document, and the name apps from before 2026-12 use for it: one document under both
+/// (projects spec §4.1). Versions released from 2027-01-08 drop the old name (§5).
+const PROJECTS: &str = "projects";
+const PROJECTS_BEFORE: &str = "workspace";
+
 /// A document name: `[a-z][a-z0-9-]{0,31}`, and not one of [`RESERVED`].
 pub fn is_doc_name(s: &str) -> bool {
     let b = s.as_bytes();
@@ -31,6 +36,11 @@ pub fn is_doc_name(s: &str) -> bool {
         && b[0].is_ascii_lowercase()
         && b.iter().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'))
         && !RESERVED.contains(&s)
+}
+
+/// The name a document is kept under.
+fn kept_as(name: &str) -> &str {
+    if name == PROJECTS_BEFORE { PROJECTS } else { name }
 }
 
 /// One document, or one device's usage, as the apps see it. `at` is the writer's, in
@@ -74,6 +84,7 @@ impl Prefs {
     /// Takes `data` when the stored `at` (0 when there is none) is `base`. Err: the stored one,
     /// as it reads.
     pub fn put(&mut self, name: &str, at: u64, base: u64, data: Value) -> Result<(), Doc> {
+        let name = kept_as(name);
         let current = self.get(name);
         if current.at != base {
             return Err(current);
@@ -89,14 +100,14 @@ impl Prefs {
 
     /// One document; a missing one is `{"at":0,"data":null}`.
     pub fn get(&self, name: &str) -> Doc {
-        self.docs.get(name).cloned().unwrap_or_else(Doc::none)
+        self.docs.get(kept_as(name)).cloned().unwrap_or_else(Doc::none)
     }
 
     /// `GET /prefs/v1/all`: the store, each document there is, and `usage` when any device has one.
     pub fn all(&self) -> Value {
         let mut all = Map::new();
         all.insert("store".into(), json!(self.store));
-        for (name, d) in &self.docs {
+        for (name, d) in &self.with_before().docs {
             all.insert(name.clone(), json!(d));
         }
         if !self.usage.is_empty() {
@@ -105,13 +116,28 @@ impl Prefs {
         Value::Object(all)
     }
 
-    /// Takes a saved file: its store must be valid; a document whose name is not one is dropped.
+    /// With the projects under their old name too: what is sent and saved.
+    fn with_before(&self) -> Prefs {
+        let mut p = self.clone();
+        if let Some(d) = p.docs.get(PROJECTS).cloned() {
+            p.docs.insert(PROJECTS_BEFORE.into(), d);
+        }
+        p
+    }
+
+    /// Takes a saved file: its store must be valid; a document whose name is not one is dropped. Of the
+    /// projects' two names the later `at` counts (a version before this one only changed the old one).
     fn from_file(bytes: &[u8]) -> Result<Prefs, String> {
         let mut p = serde_json::from_slice::<Prefs>(bytes).map_err(|_| "parse".to_string())?;
         if !is_store(&p.store) {
             return Err("parse".to_string());
         }
         p.docs.retain(|n, _| is_doc_name(n));
+        if let Some(before) = p.docs.remove(PROJECTS_BEFORE) {
+            if p.docs.get(PROJECTS).is_none_or(|d| d.at < before.at) {
+                p.docs.insert(PROJECTS.into(), before);
+            }
+        }
         Ok(p)
     }
 }
@@ -135,7 +161,8 @@ impl Builtin for PrefsBlock {
         "prefs"
     }
 
-    /// Stays 1: the apps of before only sync when it is 1. `open` says any name is taken.
+    /// Stays 1: the apps of before only sync when it is 1. `open` says any name is taken, `projects`
+    /// that `projects` and `workspace` are one document.
     fn version(&self) -> u32 {
         1
     }
@@ -143,6 +170,7 @@ impl Builtin for PrefsBlock {
     fn route_extra(&self) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("open".into(), json!(true));
+        m.insert("projects".into(), json!(true));
         m
     }
 
@@ -155,7 +183,7 @@ impl Builtin for PrefsBlock {
     }
 
     fn save(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(&*self.lock())
+        serde_json::to_vec(&self.lock().with_before())
     }
 
     fn load(&self, bytes: &[u8]) -> Result<(), String> {
@@ -211,7 +239,13 @@ impl PrefsBlock {
             let mut p = self.lock();
             let r = p.put(name, at, base, data);
             if r.is_ok() {
-                cx.publish([json!({"what": format!("prefs.{name}"), "doc": p.get(name)})]);
+                let doc = p.get(name);
+                let push = |n: &str| json!({"what": format!("prefs.{n}"), "doc": doc});
+                if kept_as(name) == PROJECTS {
+                    cx.publish([push(PROJECTS), push(PROJECTS_BEFORE)]);
+                } else {
+                    cx.publish([push(name)]);
+                }
             }
             r
         };
@@ -289,6 +323,24 @@ mod tests {
         );
     }
 
+    /// For a service put back to the version before, which only knows `workspace`.
+    #[test]
+    fn both_names_are_saved_and_the_later_one_is_loaded() {
+        let b = PrefsBlock::new();
+        b.lock().put(PROJECTS_BEFORE, 3, 0, json!("a")).unwrap();
+        let v: Value = serde_json::from_slice(&b.save().unwrap()).unwrap();
+        assert_eq!(v["docs"], json!({"projects":{"at":3,"data":"a"},"workspace":{"at":3,"data":"a"}}));
+        for (docs, want) in [
+            (json!({"workspace":{"at":9,"data":"w"},"projects":{"at":5,"data":"p"}}), json!({"at":9,"data":"w"})),
+            (json!({"workspace":{"at":5,"data":"w"},"projects":{"at":9,"data":"p"}}), json!({"at":9,"data":"p"})),
+            (json!({"workspace":{"at":5,"data":"w"}}), json!({"at":5,"data":"w"})),
+            (json!({"projects":{"at":5,"data":"p"}}), json!({"at":5,"data":"p"})),
+        ] {
+            b.load(json!({"store":"0123456789abcdef","docs":docs}).to_string().as_bytes()).unwrap();
+            assert_eq!(b.lock().all(), json!({"store":"0123456789abcdef","projects":want,"workspace":want}), "{docs}");
+        }
+    }
+
     #[test]
     fn a_broken_file_does_not_load() {
         let b = PrefsBlock::new();
@@ -311,14 +363,14 @@ mod tests {
         let mut p = Prefs::new();
         p.store = lines[0]["store"].as_str().unwrap().to_string();
         for (name, d) in lines[0].as_object().unwrap() {
-            if is_doc_name(name) {
+            if is_doc_name(name) && name != PROJECTS_BEFORE {
                 p.put(name, d["at"].as_u64().unwrap(), 0, d["data"].clone()).unwrap();
             }
         }
         for (dev, u) in lines[0]["usage"].as_object().unwrap() {
             p.put_usage(dev, u["at"].as_u64().unwrap(), u["data"].clone());
         }
-        assert!(lines[0].get("panes").is_some() && lines[0].get("workspace").is_some());
+        assert!(lines[0].get("panes").is_some() && lines[0].get("projects").is_some());
         assert_eq!(p.all(), lines[0]);
         assert!(lines[1..].iter().all(|l| l["what"].as_str().is_some_and(|w| w.starts_with("prefs."))));
         assert_eq!(lines[1], json!({"what":"prefs.phrases","doc": p.get("phrases")}));

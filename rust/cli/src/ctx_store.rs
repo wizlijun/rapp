@@ -139,7 +139,7 @@ pub struct Project {
 /// The projects in either shape the app writes; None for any other shape.
 /// - The center service's document (gui/lib/state/keyed_doc.dart): `{"items":{"p:<id>":{"at","v":{"id","name",..}}},"order":[key..]}`,
 ///   in `order`, then any not in it by key.
-/// - `shared/workspace.json`: `{"projects":[{"id","name",..}]}`.
+/// - `shared/workspace.json` of versions up to 0.15.147: `{"projects":[{"id","name",..}]}`.
 pub fn projects_from(workspace: &Value) -> Option<Vec<Project>> {
     let read = |p: &Value| Some(Project { id: p.get("id")?.as_str()?.into(), name: p.get("name")?.as_str()?.into() });
     if let Some(items) = workspace.get("items").and_then(Value::as_object) {
