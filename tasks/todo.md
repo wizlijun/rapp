@@ -3304,6 +3304,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
+- [ ] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁
 - iPhone 后台下载（feat/model-download，`2026-12-08-rapp-resource-links-design.md`）：
   - [x] 模拟器：强行结束后重开接着下；切到后台 9 分钟从 7 MB 到 59 MB；app 不在时下完，再打开自动解压、加载；解压时内存峰值约 906 MB
   - [x] Mac：同一份代码单独跑过完整下载，和「下完没解压」接着解压

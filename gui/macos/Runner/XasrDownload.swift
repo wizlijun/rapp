@@ -89,7 +89,7 @@ final class XasrDownload: NSObject, URLSessionDownloadDelegate {
     try? fm.removeItem(at: paths.whole)
     try? fm.removeItem(at: paths.tmp)
     #if os(iOS)
-    // Versions up to 0.15.155 downloaded in the app: one killed midway left its file here.
+    // Versions up to 0.15.156 downloaded in the app: one killed midway left its file here.
     let temp = fm.temporaryDirectory
     for name in (try? fm.contentsOfDirectory(atPath: temp.path)) ?? [] where name.hasPrefix("CFNetworkDownload_") {
       try? fm.removeItem(at: temp.appendingPathComponent(name))
