@@ -70,10 +70,15 @@ pub fn default_name(command: &str) -> &str {
         Some(n) if !n.is_empty() => n,
         _ => return "shell",
     };
-    if leaf.len() > 4 && leaf[leaf.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &leaf[..leaf.len() - 4]
-    } else {
-        leaf
+    without_exe(leaf)
+}
+
+/// `name` without a trailing `.exe` (case-insensitive), unless that is all of it.
+pub fn without_exe(name: &str) -> &str {
+    // `get`: four bytes from the end may be inside a character.
+    match name.len().checked_sub(4).and_then(|i| Some((name.get(..i)?, name.get(i..)?))) {
+        Some((stem, end)) if !stem.is_empty() && end.eq_ignore_ascii_case(".exe") => stem,
+        _ => name,
     }
 }
 
@@ -123,6 +128,7 @@ mod tests {
         assert_eq!((default_name("/usr/local/bin/claude"), default_name("cat")), ("claude", "cat"));
         assert_eq!(default_name(r"C:\WINDOWS\System32\cmd.exe"), "cmd");
         assert_eq!(default_name(r"C:\PowerShell\pwsh.EXE -NoLogo"), "pwsh");
+        assert_eq!((default_name("/x/中文 -c"), default_name("/x/中文.exe")), ("中文", "中文"));
     }
 
     #[test]
