@@ -3427,6 +3427,7 @@ class MainState extends ChangeNotifier {
       if (p.online) back.add(p.id);
       if (probes[p.id]?.lamp == Lamp.connecting) continue;
       _setOnline(p.id, p.online, error: p.error);
+      if (p.online) _readMissingApps(p.id);
     }
     _trackPrograms();
     _trackLoads();
@@ -6198,13 +6199,35 @@ class MainState extends ChangeNotifier {
   }
 
   // ---- devices ----
-  Future<void> probe(String id) async {
+  /// Devices that [_readMissingApps] is asking.
+  final Set<String> _appsAsked = {};
+
+  /// Asks a device that is online and never said what it can do: its first probe failed, on a weak link say, and
+  /// without its capabilities a phone card has no reply buttons. A failure leaves the lamp to presence, whose next
+  /// round asks again.
+  void _readMissingApps(String id) {
+    if (probes[id]?.apps != null || !hubUsable || !_appsAsked.add(id)) return;
+    hub!.apps(id).then((apps) {
+      final p = probes[id];
+      if (_disposed || p == null) return;
+      for (final a in apps.apps) {
+        _appNames['$id/${a.app}'] = a.name;
+      }
+      p.apps ??= apps;
+      _remap();
+      _openCells();
+      notifyListeners();
+    }, onError: (_) {}).whenComplete(() => _appsAsked.remove(id));
+  }
+
+  /// Reads device [id]; [fresh]: over a new connection ([reconnectDevice]).
+  Future<void> probe(String id, {bool fresh = false}) async {
     if (!hubUsable) return;
     probes[id] = DeviceProbe(Lamp.connecting, lampWord(Lamp.connecting),
         apps: probes[id]?.apps);
     notifyListeners();
     try {
-      final apps = await hub!.apps(id);
+      final apps = await hub!.apps(id, fresh: fresh);
       for (final a in apps.apps) {
         _appNames['$id/${a.app}'] = a.name;
       }
@@ -6215,6 +6238,38 @@ class MainState extends ChangeNotifier {
     }
     _remap();
     _openCells();
+    notifyListeners();
+  }
+
+  /// 「重连」 in a device column's 「⋯」: connects to [id] anew and reads all it says of itself again. Its live sessions go
+  /// on as they are; those the network took down open again (not one the user closed or another device took over).
+  /// The hint says how it went. One at a time per device.
+  Future<void> reconnectDevice(String id) async {
+    if (!hubUsable || probes[id]?.lamp == Lamp.connecting) return;
+    final name = deviceName(id);
+    hint = '正在重连 $name…';
+    await probe(id, fresh: true);
+    if (_disposed) return;
+    final p = probes[id];
+    if (p?.lamp != Lamp.active) {
+      hint = '没连上 $name：${disconnectWord(p?.error)}';
+      notifyListeners();
+      return;
+    }
+    if (installedApps.containsKey(id)) {
+      _installedAt.remove(id);
+      loadInstalled(id);
+    }
+    final down = [
+      for (final r in _records.values)
+        if (r.id == id && r.phase == Phase.disconnected && !r.userDisconnect && autoReconnects(r.reason)) r,
+    ];
+    for (final r in down) {
+      r.retry ??= (0, DateTime.now());
+    }
+    _retryEach(down);
+    final path = pathLabels[p?.apps?.path];
+    hint = path == null ? '已重连 $name' : '已重连 $name · $path';
     notifyListeners();
   }
 

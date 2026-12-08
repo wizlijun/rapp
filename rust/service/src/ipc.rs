@@ -177,6 +177,11 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "hosts" => hosts(state).await,
                     "state" => crate::companion::ipc(state, &cmd).await,
                     "emit" => emit_reply(&state.outbox, &cmd),
+                    "auth_give" => crate::auth::give(state, &cmd).await,
+                    "auth_take" => crate::auth::take(state, &cmd),
+                    "auth_get" => crate::auth::get(state, &cmd).await,
+                    "auth_ls" => crate::auth::list(state),
+                    "auth_log" => crate::auth::log_lines(state),
                     "load" => crate::load::serve::reply(state, cmd["history"] == true, cmd["top"] == true),
                     "load_all" => load_all(state, &cmd).await,
                     "components" if cmd["device"].is_string() => components_at(state, &cmd).await,
@@ -511,7 +516,7 @@ pub(crate) fn device_of(state: &State, name: &str) -> Device {
 }
 
 /// `device_of`, where a device need not be in the list when `name` is its id, which then stands for its name.
-fn device_or_id(state: &State, name: &str) -> Device {
+pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
     match device_of(state, name) {
         Device::Unknown if rapp_net::crypto::is_valid_id(name) => Device::Remote(name.into(), name.into()),
         d => d,

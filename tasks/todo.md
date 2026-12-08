@@ -2654,7 +2654,7 @@ iOS 上短边 <600 用手机外壳（首页 / 会话里面 / 设备 / 设置）�
 
 - [x] 用户报一台 Mac 上某个文本终端滚轮/触控板都翻不了历史，新开的终端正常；`printf '\e[?1049l'` 后恢复。原因：全屏程序没收尾就退出，终端留在备用画面（alt screen），滚轮按 alt 规则发方向键、不翻历史。修法：被控端每秒探前台时，前台是 holder 启动的 shell（且名字在 `SHELLS` 里）而模拟器仍在 alt 或鼠标上报开着，连续两次就往窗口和模拟器同时写关掉它们的序列（`Emu::leftovers`、`clear_leftovers`）；输出泵改为在窗口锁内喂模拟器，保证两边顺序一致。
 - [ ] 实机：① 在终端里 `printf '\e[?1049h'; seq 3000`（或 `kill -9` 一个开着的 vim），2 秒内画面回到普通模式，rApp 里滚轮/触控板能翻历史，本机窗口也回到原来的内容；② vim/less/htop 正常开着时不被打断；③ `exec vim` 不被打断。
-- [ ] Windows：`run_win` 的探测循环还没接 `clear_leftovers`（要过 Windows 门禁），Windows 机器接上后在 `scripts/check-windows.ps1` 跑过再合。
+- [x] Windows：`run_win` 的探测循环已接上 `clear_leftovers` 并过 Windows 门禁。
 
 ## macOS 系统级服务（分支 `feat/macos-daemon`，规格 `docs/superpowers/specs/2026-12-01-rapp-macos-system-service-design.md`，2026-12-01）
 
@@ -3192,6 +3192,9 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
   - 因为某个询问没开成，它还在时 5 分钟内不再开，免得点掉以后一下子出来好几个窗口
   - 真机核对过：系统提示框还在时，读得到它的窗口编号，Terminal 照样开出新窗口。没有用装好的 app 走一遍
 - [ ] 实机 7 装上新版后，屏幕上留一个不相干的系统询问，`rapp term open` 能开出终端
+- [x] 在 Host 的输入框里打了字又删掉、打开菜单又取消，巡检不再一直停着；真有没发出去的字，停 10 分钟后往手机发 1 次提醒（fix/host-unsent，2026-12-09）
+- [ ] 实机 8 装上新版后，在 Host 空闲时输入 `/resume` 再按 Esc，下一次巡检照常到
+- [ ] 实机 9 在 Host 的输入框里留几个字不发：到点后约 10 分钟手机上出现提醒；删掉后巡检恢复，提醒消失
 - [ ] 实机 6 重启电脑，5 分钟内 Host 回到岗位
 - [ ] 没有跑过的：fish 的钩子、bash 4 以上
 
@@ -3287,6 +3290,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 2. 点「总是允许」：卡片换成以后不再问的范围（`touch *`）。点「返回」，又是那条命令。再点一次「总是允许」，点「确定总是允许」，命令跑了，下次不再问。
 - [ ] 2b. 在电脑上把鼠标移过 “Always allow”：手机卡片也换成范围，不多提醒一次。点「返回」，再点「允许一次」，只允许这一次。
 - [ ] 2c. 让它一次跑四种以上的命令（`mkdir … && cp … && mv … && chmod …`），点「总是允许」：只有「返回」和「进去看」。
+- [ ] 2d. 手机用 5G、CC001 的中继断着时打开 app，等它连上：卡片先只有「进去看」，一分钟内出三个按钮，不用重开 app（分支 `fix/relay-rebind`）。
+- [ ] 2e. 中继断了以后，`service.log` 里 `relay` 从 `connecting` 到 `connected` 不再隔几分钟（2026-12-08 晚 CC001 从固定端口 22028 连中继，反复断两三分钟，同时别的端口一直通；是谁卡的没查到）。
 - [ ] 3. 让它用一条很长的命令写文件：卡片没有「允许」，只有「拒绝」和「进去看」。
 - [ ] 3b. 让它改一个文件：卡片写着文件名，同样只有「拒绝」和「进去看」。让子 agent 跑命令，点「拒绝」，它停下。
 - [ ] 3c. 终端窗口拉到 121 列以上（右边出现一栏）再做第 1 条：手机卡片照样有命令和三个按钮；手机打开会话，正文里没有右边那栏的字。
@@ -3306,9 +3311,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
+- [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
+- [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
 - [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
-- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
+- [x] 内存小的 iPhone：12 mini（2026-12-09，main 419087e3 的代码）约 11 秒下完、32 秒解压，峰值 935 MB，离系统上限最少还剩 1264 MB；按住说话能认，最长一段 92.7 秒，松手后 187 ms 出定稿
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
@@ -3326,7 +3332,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] iPhone 只有蜂窝时点「下载」，提示要 Wi-Fi
 - [ ] 安卓平板（没有系统中文识别）：按住提示去「语音识别」下载；下完能用
 - [ ] 「开源许可」和「许可原文」在手机、平板、电脑上都打得开
-- [ ] Windows 仍用微信模型，要在 Windows 机器上另换
+- [x] Windows 已换 X-ASR（`load-dynamic` 官方 `onnxruntime.dll`、`rapphub.com` `?cn=1` 时区选源、HTTP Range 断点续传、WASAPI `AudioCategory_Communications` 语音突显、删除模型与清理旧 `wx-asr`）
 - 模拟器（2026-12-08）走过一遍：清掉旧 `wx-asr`、真实下载（这里的网络约 17 分钟）、校验、解包、加载、删除；没测说话
 
 ## 语音突显：说话时压低旁人的声音（feat/voice-isolation，2026-12-08）
@@ -3406,7 +3412,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] 5 恢复 claude、codex、opencode 的终端，填的和以前一样（`--continue`、`resume --last`）。Mac 0.15.157，强杀终端的进程后恢复，没有重启电脑：`claude --continue`、`codex resume --last`、`opencode --continue`
   - [x] 6 Linux：2026-12-08 在 Debian 13 arm64 的虚拟机里做了 1 到 3，0.15.157，程序是照协议写的模拟程序。bash、zsh、fish 各在同一个目录开两个终端，真重启两次：各自填好自己的命令，没有自己跑；按回车，参数（空格、单引号、反斜杠、中文、`$HOME`、`!x`）和目录都不变。强杀后不到 2 秒清状态。`rapp-term` 的测试也在上面跑过；`restore_never_answers_a_startup_question` 只认 macOS 的回显顺序，已改。没有经过 Linux 的 rApp 界面
   - [x] 7 fish：4.0.2，和 6 一起做的，按回车后参数不变
-- [ ] Windows：强杀后清状态的那一行在分支 `feat/osc-7501-windows`，等 Windows 机器过了 `scripts/check-windows.ps1` 再合并。7577 在 Windows 上还没做，跟 Windows 首发一起
+- [x] Windows：强杀后清状态（原分支 `feat/osc-7501-windows`）已合入并过 `scripts/check-windows.ps1`；7577 在 Windows 上另行跟进
   - 请 Windows 的集成会话顺便看一下恢复终端和程序状态：预填的命令超过 1000 字节就不填、`pump_output` 和主循环共用一个 `Tracker`，这两处是共用代码，在 Windows 上只做过类型检查，没有跑
 - 已知的限制：
   - 同一个目录里开两个 opencode，只给一个发话，两个都显示在干活。是 opencode 自己的：两个报的是同一份状态，rapp 分不出来。等确认时会不会也串，没试
@@ -3434,3 +3440,40 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [x] `cargo test --workspace`（2026-12-09）：3521 过，3 失败。`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 在 `main` 上也失败（这台 Mac 的代理）；`get_through_the_relay_goes_on_after_a_break` 等回答超时，单独重跑 4 遍都过。clippy（workspace）干净；Linux 和 Windows 只做过类型检查
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+  - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
+- 审查后没改的小问题：到期时端口已经被人改成分享给所有设备，`ls` 和 `take` 不提醒；`pack.json` 坏了的通行包 `ls` 看不到；查「别的电脑也连得到」只看 IPv4；`ls --log` 里「来取」多了会把「给」挤出最近 50 条
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
+
+## 总览的设备菜单加「重连」（分支 `feat/column-reconnect`，2026-12-09）
+
+用户：「在总览页中，每个设备顶部菜单增加 重连的功能，点击后手动重新连接主机，且更新服务端信息」。做法：「⋯」第一项「重连」→ `apps` 带 `fresh`：hub 丢掉缓存的连接（不关，上面的会话照常）、重新找路、检查中继，终端、标注、组件、余力、AI 用量的订阅从头来。网络断掉的会话接回来；自己断开的、被别的设备接走的不动。本机没有这一项。
+
+- [x] testkit：`fresh` 换了新连接，旧连接上的会话还在；界面测试：发出的请求、版本更新、只接回网络断掉的、连不上时的提示
+- [ ] 实机 1 被控端升级后点「重连」：版本和应用列表马上更新，正在看的画面不断
+- [ ] 实机 2 被控端睡眠再唤醒、灯还是离线时点「重连」：几秒内变在线，断掉的会话自己回来
+- [ ] 实机 3 关掉被控端点「重连」：提示「没连上 …」和原因
+
+## 本机设置里也能排终端 app（分支 `feat/local-term-order`，2026-12-09）
+
+- 「设备 › 本机」加「终端 app」，和全景「⋯ › 终端 app…」是同一个列表、同一份顺序；没有可选的就不显示。「本机」卡片的「新建」本来就按这份顺序，补了测试
+- [x] 界面测试：在设置里拖动后，「新建」用最前面的，「终端 app…」里顺序一样
+- [ ] 实机 在「设备 › 本机」把 Ghostty 拖到最前，「本机」卡片「新建」开在 Ghostty 里
+
+## Linux 0.15.160 版本跟随对齐与发布（2026-12-09）
+
+- [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.160`（`291aaa31` / `a61debde`，合并覆盖 `0.15.148`–`0.15.160`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.160](https://github.com/wizlijun/rapp/releases/tag/v0.15.160) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
+- [x] 补齐 Linux 入口分发与对齐 `0.15.148`–`0.15.160`（在 `scripts/linux/rapp` 新增 `auth` CLI 子命令分发，在 `scripts/test-linux-launcher.py` 补齐 `rapp auth give/take/ls/run` 检查，先前在 `scripts/test-linux-bundle.py` 补齐 `rapp-center` `/v1/routes` `prefs` `'projects': True`；对齐统一 `shared/projects.json`、终端 app 拖动排序与本机设置排序、总览每设备「重连」、中继断线换新端口、Hologram/Terminal/Ink 主题名、开源许可页 +12 打包许可文件、两行统一卡片与长按任务详情、OpenCode 状态/按钮/宽度适配、终端点击打开文件 `xdg-open`、终端输入框附件 `HostAttachSource(LinuxSessionHost())`、OSC 7501/7577、`rapphub.com/dl/whisper-ggml-base.bin` 按时区/地区选源下载与 `rapp auth` 金库通行包）：通过 25 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`rapp-cli`（195/195）、`rapp-net --lib`、`rapp-service --lib`、`rapp-hub --lib`、`rapp-term --lib --test serve`、`rapp-testkit`（`auth` 18/18、`hub` 62/62、`relay_port` 2/2；此前 `0.15.159` 全量通过 `rapp-conn` 90/90、`res` 89/89 与 Flutter 全量 6,228 项测试 `+6228 ~8`）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告）及 `0.15.160` 变更定向 Flutter 测试（`+626 ~1`）。
+- [x] `v0.15.160`（源码 `24554241`）双格式包逐字节对比（55 文件含 12 个许可文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留及隔离网络命名空间测试全部通过，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.160` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-09-linux-015160-parity.md`。

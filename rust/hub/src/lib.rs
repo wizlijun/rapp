@@ -456,7 +456,18 @@ impl Hub {
             }
             Some("apps") => {
                 let id = s("id")?;
-                let (_, r, path) = self.request(&self.host(id)?, &Op::ListApps).await?;
+                let host = self.host(id)?;
+                // 「重连」: not over the link there is.
+                let fresh = v.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+                if fresh {
+                    self.start_over(id).await;
+                }
+                let answer = self.request(&host, &Op::ListApps).await;
+                if fresh {
+                    // Its watches start again now, not at the next round.
+                    self.presence_now(id);
+                }
+                let (_, r, path) = answer?;
                 // Kept for the host's mark while it is offline; failing to save it never fails the list.
                 if let Some(os) = valid_os(&r["os"]) {
                     if let Err(e) = self.hosts.set_os(id, os) {

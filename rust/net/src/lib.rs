@@ -1,6 +1,7 @@
 //! Shared pieces of rapp-service and rapp-hub (spec §1).
 
 pub mod addr;
+pub mod auth_pack;
 pub mod bins;
 pub mod config;
 pub mod crypto;

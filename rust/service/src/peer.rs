@@ -357,6 +357,7 @@ pub async fn serve_value(state: &Arc<State>, mut s: Pipe, v: Value, peer: Peer) 
         Ok(op @ Op::StateSink { .. }) => crate::sink::serve(state, s, op, peer).await,
         Ok(op @ Op::SetService { .. }) => crate::companion::serve(state, s, op, peer).await,
         Ok(op @ Op::NoLock { .. }) => crate::no_lock::serve(state, s, op, peer).await,
+        Ok(Op::AuthGet) => crate::auth::serve(state, s, peer).await,
         // Components (components spec §8.1): reading and watching like `load`, never logged on success.
         Ok(op @ (Op::Components | Op::WatchComponents | Op::SetComponent { .. })) => {
             crate::components::serve::request(state, s, &peer, op).await

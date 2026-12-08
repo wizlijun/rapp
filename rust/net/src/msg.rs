@@ -178,6 +178,9 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    /// The pass pack this device was given (auth spec §5): `{"ok":true,"env","ca"?,"keys"?,"until","ports":[{"port","local"?}]}`,
+    /// or `no pass`. Who asks is the fingerprint of the connection. An older device answers "unknown op".
+    AuthGet,
     /// The components of the device asked (components spec §8.1): `{"ok":true,"components":[..]}`. An older device
     /// answers "unknown op": it has no components, only the device load.
     Components,
@@ -346,6 +349,12 @@ mod tests {
         assert_eq!(serde_json::to_value(Op::NoLock { on: Some(true) }).unwrap(), json!({"op":"no_lock","on":true}));
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"no_lock"})).unwrap(), Op::NoLock { on: None });
         assert_eq!(serde_json::from_value::<Op>(json!({"op":"no_lock","on":false})).unwrap(), Op::NoLock { on: Some(false) });
+    }
+
+    #[test]
+    fn auth_get_shape() {
+        assert_eq!(serde_json::to_value(Op::AuthGet).unwrap(), json!({"op":"auth_get"}));
+        assert_eq!(serde_json::from_value::<Op>(json!({"op":"auth_get"})).unwrap(), Op::AuthGet);
     }
 
     #[test]
