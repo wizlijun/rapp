@@ -120,16 +120,20 @@ impl Rig {
         self.ls().await.into_iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no {id}"))
     }
 
-    /// Waits for the terminals to have just these names, in any order.
+    /// Waits for the terminals to have just these names, in any order. While one ends, `ls` may say that one does not answer.
     pub async fn until_names(&self, want: &[&str]) {
         let end = Instant::now() + LONG;
         loop {
-            let mut names: Vec<String> = self.ls().await.into_iter().map(|r| r.name).collect();
-            names.sort();
-            if names == want {
-                return;
+            let ls = self.rapp(None, &["ls"]).await;
+            if !ls.err.contains("有终端没有回应") {
+                assert!(ls.code == 0 && ls.err.is_empty(), "{ls:?}");
+                let mut names: Vec<String> = rows(&ls.out).into_iter().map(|r| r.name).collect();
+                names.sort();
+                if names == want {
+                    return;
+                }
             }
-            assert!(Instant::now() < end, "never {want:?}: {names:?}");
+            assert!(Instant::now() < end, "never {want:?}: {ls:?}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }

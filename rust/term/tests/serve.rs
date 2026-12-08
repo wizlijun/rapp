@@ -2442,9 +2442,11 @@ async fn a_far_parent_is_asked_about() {
     }
     assert!(win.alive() && !win.output().contains("hush"), "{:?}", win.output());
     let taken_over = |req| far(req, "dev2", new, "boss", Some(old));
-    let v = one(&w, taken_over(say(None, &kid, "7", Some(seq)))).await;
+    // Not in what ASKS prints.
+    assert!(!win.output().contains('|'), "{:?}", win.output());
+    let v = one(&w, taken_over(say(None, &kid, "|", Some(seq)))).await;
     assert_eq!(v, json!({"ok": true, "term": kid, "seq": seq}));
-    win.wait_output("7");
+    win.wait_output("|");
     assert_eq!(one(&w, taken_over(end_own(None, &kid))).await, json!({"ok": true, "term": kid}));
     win.wait_exit();
     w.stop().await;
