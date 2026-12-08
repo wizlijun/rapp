@@ -179,6 +179,7 @@ pub async fn request<S: AsyncRead + AsyncWrite + Unpin + Send>(
                 ask(state, &json!({"op": "reply", "term": term, "seq": seq, "text": text, "enter": enter, "keys": keys}))
                     .await,
             ),
+            Op::SetTermApps { apps } => set_apps(state, &apps),
             Op::RenameTerm { term, name } => answer(ask(state, &json!({"op": "rename", "term": term, "name": name})).await),
             _ => err("unknown op"),
         },
@@ -216,6 +217,7 @@ fn log_fields(op: &Op) -> Value {
             json!({"op": "reply_term", "seq": seq.is_some(), "text": text.is_some(), "keys": keys.len()})
         }
         Op::RenameTerm { .. } => json!({"op": "rename_term"}),
+        Op::SetTermApps { apps } => json!({"op": "set_term_apps", "apps": apps.len()}),
         _ => json!({}),
     }
 }
@@ -542,7 +544,7 @@ pub fn set(state: &State, cmd: &Value) -> Value {
                 Some(Value::Bool(a)) => c.allow = *a,
                 Some(_) => return Err("allow must be true or false".into()),
             }
-            save(state, c.allow)?;
+            save(state, "allow", json!(c.allow))?;
             Ok(c.allow)
         })
     };
@@ -559,21 +561,54 @@ pub fn set(state: &State, cmd: &Value) -> Value {
     }
 }
 
+/// IPC `set_term_apps {"apps"}`: [`set_apps`] for this machine's own app.
+pub fn set_apps_local(state: &State, cmd: &Value) -> Value {
+    let apps: Option<Vec<String>> =
+        cmd["apps"].as_array().and_then(|a| a.iter().map(|v| v.as_str().map(String::from)).collect());
+    let Some(apps) = apps else { return err("apps must be a list of names") };
+    match allowed(state) {
+        Ok(_) => set_apps(state, &apps),
+        Err(e) => err(&e),
+    }
+}
+
+/// Keeps `apps` in `term.json` as the order of this machine's terminal apps, each once. One this platform does not
+/// know refuses them all. The worker reads the file afresh, so its watches show the new order by themselves.
+fn set_apps(state: &State, apps: &[String]) -> Value {
+    if !apps.iter().all(|a| rapp_term::pty::launch::known(a)) {
+        return err(rapp_term::serve::UNKNOWN_APP);
+    }
+    let mut once: Vec<&String> = Vec::new();
+    for a in apps {
+        if !once.contains(&a) {
+            once.push(a);
+        }
+    }
+    let saved = {
+        let _held = lock();
+        save(state, "apps", json!(once))
+    };
+    match saved {
+        Ok(()) => ok(json!({})),
+        Err(e) => err(&e),
+    }
+}
+
 fn lock() -> MutexGuard<'static, ()> {
     EDIT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Writes `allow` into `term.json` (0600); held under `lock`.
-fn save(state: &State, allow: bool) -> Result<(), String> {
-    write_allow(&path(state), allow).map_err(|e| {
+/// Writes `key` into `term.json` (0600); held under `lock`.
+fn save(state: &State, key: &str, value: Value) -> Result<(), String> {
+    write_field(&path(state), key, value).map_err(|e| {
         state.log.msg(Lvl::Warn, format!("term.json: {e:#}"));
         "could not save term.json".to_string()
     })
 }
 
-/// `allow` set in the file at `path`; every other field in it stays as it is (an older version still reads its own).
-/// A file that is missing or is not a JSON object is replaced by `{"allow":…}`.
-fn write_allow(path: &std::path::Path, allow: bool) -> Result<()> {
+/// `key` set in the file at `path`; every other field in it stays as it is (an older version still reads its own).
+/// A file that is missing or is not a JSON object is replaced by one with `key` alone.
+fn write_field(path: &std::path::Path, key: &str, value: Value) -> Result<()> {
     let mut v = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let obj = match v.as_mut().and_then(Value::as_object_mut) {
         Some(o) => o,
@@ -582,7 +617,7 @@ fn write_allow(path: &std::path::Path, allow: bool) -> Result<()> {
             v.as_mut().and_then(Value::as_object_mut).expect("an object")
         }
     };
-    obj.insert("allow".into(), Value::Bool(allow));
+    obj.insert(key.into(), value);
     rapp_net::config::write_json(path, &v)
 }
 
@@ -595,15 +630,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("term.json");
         std::fs::write(&p, r#"{"allow":true,"targets":[{"host":"h"}],"tmux":"x"}"#).unwrap();
-        write_allow(&p, false).unwrap();
+        write_field(&p, "allow", json!(false)).unwrap();
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v, json!({"allow":false,"targets":[{"host":"h"}],"tmux":"x"}));
         // Missing, or not an object: just `allow`.
         let q = d.path().join("new.json");
-        write_allow(&q, true).unwrap();
+        write_field(&q, "allow", json!(true)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&q).unwrap()).unwrap(), json!({"allow":true}));
         std::fs::write(&q, "[1]").unwrap();
-        write_allow(&q, false).unwrap();
+        write_field(&q, "allow", json!(false)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&q).unwrap()).unwrap(), json!({"allow":false}));
     }
 
