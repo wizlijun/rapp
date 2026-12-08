@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../files/came.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../system_open.dart' show openUrl;
@@ -118,7 +119,7 @@ class _ViewerPageState extends State<ViewerPage> {
     final sep = _file.source.contains('/') ? '/' : r'\';
     final source = _file.source.substring(0, _file.source.length - nameOf(_file.source).length) + to.below.join(sep);
     // It need not be from the same time as this one.
-    final stale = _file.staleLine == null ? null : gotWords(FileStat.statSync(to.path).changed);
+    final stale = _file.staleLine == null ? null : gotWords(cameAt(to.path));
     try {
       await showCopy(ViewFile(path: to.path, source: source, device: _file.device, staleLine: stale), view: (f) async {
         if (mounted) await openViewer(context, f);

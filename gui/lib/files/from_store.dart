@@ -6,6 +6,8 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import 'came.dart';
+
 /// One of them.
 @immutable
 class FromFile {
@@ -80,7 +82,7 @@ List<FromFile> _list(String from) {
     final at = e.path.substring(from.length + 1).split(_sep);
     final s = FileStat.statSync(e.path);
     if (at.length < 2 || s.type != FileSystemEntityType.file) continue;
-    out.add(FromFile(device: at.first, path: e.path, source: _sourceOf(at.sublist(1)), at: s.changed, size: s.size));
+    out.add(FromFile(device: at.first, path: e.path, source: _sourceOf(at.sublist(1)), at: cameAt(e.path, s), size: s.size));
   }
   return out..sort((a, b) => b.at.compareTo(a.at));
 }
@@ -153,7 +155,7 @@ int _clear(String from, DateTime now) {
 
 /// A part that may be being written, or a copy that came since [now].
 bool _isNew(String path, FileStat s, DateTime now) {
-  if (!path.endsWith(_part)) return s.changed.isAfter(now);
+  if (!path.endsWith(_part)) return cameAt(path, s).isAfter(now);
   bool near(DateTime t) => now.difference(t).abs() < _writing;
   // On Windows `changed` is when it was made, and only the modification time follows the writing.
   return near(s.changed) || (Platform.isWindows && near(s.modified));

@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/files/came.dart';
 import 'package:rapp/files/from_store.dart';
 
 void main() {
@@ -49,6 +50,34 @@ void main() {
     final got = (await store.list()).single;
     expect((got.device, got.name, got.size), ('123456789', 'a.md', 5));
     expect(got.at.difference(DateTime.now()).abs(), lessThan(const Duration(minutes: 1)));
+  });
+
+  group('when a copy came', () {
+    Future<void> step() => Future<void>.delayed(const Duration(milliseconds: 30));
+
+    // As the system does with a file it opens.
+    test('stays when an attribute is written', () async {
+      final f = put('123456789/tmp/a.md');
+      f.setLastModifiedSync(DateTime(2020));
+      final came = (await store.list()).single.at;
+      expect(cameAt(f.path), came);
+      await step();
+      expect(Process.runSync('/usr/bin/xattr', ['-w', 'rapp.test', '1', f.path]).exitCode, 0);
+      expect((await store.list()).single.at, came);
+      expect(cameAt(f.path), came);
+    }, skip: !Platform.isMacOS);
+
+    test('is newer for a newer version in its place', () async {
+      final f = put('123456789/tmp/a.md'), came = cameAt(f.path);
+      await step();
+      put('123456789/tmp/a.md.rapp-part', 'new').renameSync(f.path);
+      expect(cameAt(f.path).isAfter(came), isTrue);
+      expect((await store.list()).single.at, cameAt(f.path));
+    });
+
+    test('is the change time where there is no other', () {
+      expect(cameAt('/dev/null'), FileStat.statSync('/dev/null').changed);
+    }, skip: !Platform.isMacOS);
   });
 
   test('no parts, nothing of the Finder, nothing beside the devices', () async {

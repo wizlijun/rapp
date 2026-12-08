@@ -74,15 +74,25 @@ pub struct Held {
 
 fn held(path: &Path) -> Option<Held> {
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-    // The modification time is the source's; the rename sets this one.
+    Some(Held { size: m.len(), mtime: mtime_ms(&m), at: came(path, &m) })
+}
+
+/// When the copy at `path` came (ms): `cameAt` in `gui/lib/files/came.dart` goes by the same times. The modification time is
+/// the source's.
+fn came(path: &Path, m: &Metadata) -> u64 {
+    #[cfg(target_vendor = "apple")]
+    if let Some(at) = rapp_net::added::ms(path) {
+        return at;
+    }
+    let _ = path;
+    // The rename sets this one.
     #[cfg(unix)]
-    let at = {
+    {
         use std::os::unix::fs::MetadataExt;
         (m.ctime().max(0) * 1000 + m.ctime_nsec() / 1_000_000) as u64
-    };
+    }
     #[cfg(not(unix))]
-    let at = m.created().map_or(0, ms);
-    Some(Held { size: m.len(), mtime: mtime_ms(&m), at })
+    m.created().map_or(0, ms)
 }
 
 /// The copy at `dest` and its part.
@@ -168,8 +178,12 @@ fn settle_with<T>(
     let (part, stamp) = (part_of(dest), UNIX_EPOCH + Duration::from_millis(mtime));
     match end {
         Ok(()) => {
+            sync(&f).and_then(|()| f.set_modified(stamp)).map_err(|e| why(&e))?;
+            // A rename inside the directory leaves it at when the part was begun.
+            #[cfg(target_vendor = "apple")]
+            rapp_net::added::set_now(&f);
             // Again behind the time, which has to be there with the name.
-            sync(&f).and_then(|()| f.set_modified(stamp)).and_then(|()| sync(&f)).map_err(|e| why(&e))?;
+            sync(&f).map_err(|e| why(&e))?;
             drop(f);
             place(&part).map_err(|e| why(&e))
         }
@@ -335,6 +349,49 @@ mod tests {
         let mut sizes: Vec<u64> = threads.into_iter().map(|t| std::fs::metadata(t.join().unwrap()).unwrap().len()).collect();
         sizes.sort();
         assert_eq!(sizes, (10..30).collect::<Vec<u64>>());
+    }
+
+    /// A time between what was done and what will be: the clock of the files goes in steps.
+    #[cfg(unix)]
+    fn later() -> u64 {
+        let step = || std::thread::sleep(Duration::from_millis(30));
+        step();
+        let now = now_ms();
+        step();
+        now
+    }
+
+    /// On Windows it came when its part was begun.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_came_when_it_was_complete() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        let came = || look(&dest).0.unwrap().at;
+        // Begun, broken off, and gone on with later.
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Err("broken off")).unwrap_err();
+        let before = later();
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Ok(())).unwrap();
+        let first = came();
+        assert!((before..=now_ms()).contains(&first), "{before} {first}");
+        // A newer version in its place.
+        let f = open_part(t.path(), &dest, 0).unwrap();
+        let before = later();
+        settle(f, &dest, 1_700_000_000_456, Ok(())).unwrap();
+        assert!((before..=now_ms()).contains(&came()), "{before} {}", came());
+    }
+
+    /// As the system does with a file it opens (`com.apple.lastuseddate#PS`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_that_was_opened_is_no_newer() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Ok(())).unwrap();
+        let came = look(&dest).0;
+        later();
+        assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", "rapp.test", "1"]).arg(&dest).status().unwrap().success());
+        assert_eq!(look(&dest).0, came);
     }
 
     #[test]
