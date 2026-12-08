@@ -26,14 +26,17 @@ final class AttachPicker: NSObject {
   private static let picked = FileManager.default.temporaryDirectory.appendingPathComponent("picked")
   private static let work = DispatchQueue(label: "rapp.attach", qos: .userInitiated)
 
+  /// Called when a picker is gone with something picked, which is then copied.
+  var coming: () -> Void = {}
+
   /// The pick under way. `working`: its picker is not up yet, or no longer.
   private var done: Done?
   private var up: UIViewController?
   private var working = false
 
-  /// Deletes the copies that nobody took, when they are older than `age`; by default what an earlier run left.
-  static func sweep(olderThan age: TimeInterval = 0) {
-    let before = Date().addingTimeInterval(-age)
+  /// Deletes the copies that an earlier run left.
+  static func sweep() {
+    let before = Date()
     work.async {
       let all = try? FileManager.default.contentsOfDirectory(at: picked, includingPropertiesForKeys: [.creationDateKey])
       for dir in all ?? [] {
@@ -120,6 +123,7 @@ final class AttachPicker: NSObject {
   /// Off the main thread: `make`, whose answer ends the pick.
   private func take(_ make: @escaping () -> [One]) {
     working = true
+    coming()
     Self.work.async {
       let all = Self.sum(make())
       DispatchQueue.main.async { self.finish(.success(all)) }
@@ -162,8 +166,9 @@ final class AttachPicker: NSObject {
     }
   }
 
-  /// `file` alone in a new directory, as `name`.
+  /// `file` alone in a new directory, as `name`. `move`: it is a copy already, and goes also when it is refused.
   static func copy(_ file: URL, named name: String, move: Bool = false) -> One {
+    defer { if move { try? FileManager.default.removeItem(at: file) } }
     if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > limit { return .tooBig }
     let dir = picked.appendingPathComponent(UUID().uuidString)
     do {
@@ -251,10 +256,15 @@ final class AttachPicker: NSObject {
     }
   }
 
-  /// `image` as a PNG, upright.
-  static func png(from image: Data) -> Data? {
+  /// `image` from the clipboard, upright: a JPEG or a HEIC as a JPEG, any other as a PNG.
+  static func pasted(_ image: Data) -> (Data, UTType)? {
     guard let source = CGImageSourceCreateWithData(image as CFData, nil) else { return nil }
-    return CGImageSourceGetType(source).map { $0 as String } == UTType.png.identifier ? image : encoded(source, as: .png)
+    let type = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
+    if type == .png { return (image, .png) }
+    guard let type, type == .jpeg || isHEIC(type) else { return encoded(source, as: .png).map { ($0, .png) } }
+    let of = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    if type == .jpeg, of?[kCGImagePropertyOrientation] as? Int ?? 1 == 1 { return (image, .jpeg) }
+    return encoded(source, as: .jpeg).map { ($0, .jpeg) }
   }
 
   private static func encoded(_ source: CGImageSource, as type: UTType) -> Data? {
@@ -277,7 +287,7 @@ final class AttachPicker: NSObject {
 
   enum Held { case files, image, text, nothing }
 
-  enum Clip { case files([String]), image(Data?, text: String?), text(String), nothing }
+  enum Clip { case files(Picked), image((Data, UTType)?, text: String?), text(String), nothing }
 
   /// What is taken of a clipboard whose items offer the types `items`, and `text` or not: files, one image (Dart decides
   /// between it and the text beside it), text, then any other data as files.
@@ -291,22 +301,28 @@ final class AttachPicker: NSObject {
     }
   }
 
-  /// Reads `board`; the system may ask the user first. `done` comes on the main thread.
-  static func clipboard(_ board: UIPasteboard, done: @escaping (Clip) -> Void) {
-    func text() -> String? { board.hasStrings ? board.string : board.hasURLs ? board.url?.absoluteString : nil }
-    let providers = board.itemProviders
-    switch held(providers.map(\.registeredTypeIdentifiers), text: board.hasStrings || board.hasURLs) {
+  /// Reads `board`; the system may ask the user first. `coming`: it holds files, which are being copied. `done` comes on the
+  /// main thread.
+  static func clipboard(_ board: UIPasteboard, coming: () -> Void, done: @escaping (Clip) -> Void) {
+    clip(
+      board.itemProviders, hasText: board.hasStrings || board.hasURLs,
+      text: { board.hasStrings ? board.string : board.url?.absoluteString }, coming: coming, done: done)
+  }
+
+  /// `clipboard` of one with these items; `text` is read only when it is needed.
+  static func clip(
+    _ providers: [NSItemProvider], hasText: Bool, text: () -> String?, coming: () -> Void, done: @escaping (Clip) -> Void
+  ) {
+    switch held(providers.map(\.registeredTypeIdentifiers), text: hasText) {
     case .files:
-      sweep(olderThan: 3600)
-      load(providers.filter { representation($0.registeredTypeIdentifiers) != nil }) {
-        done($0.paths.isEmpty ? .nothing : .files($0.paths))
-      }
+      coming()
+      load(providers.filter { representation($0.registeredTypeIdentifiers) != nil }) { done(.files($0)) }
     case .image:
-      let beside = text()
+      let beside = hasText ? text() : nil
       for provider in providers {
         guard let id = imageType(provider.registeredTypeIdentifiers) else { continue }
         provider.loadDataRepresentation(forTypeIdentifier: id) { data, _ in
-          let image = data.flatMap(png)
+          let image = data.flatMap(pasted)
           DispatchQueue.main.async { done(.image(image, text: beside)) }
         }
         return
@@ -327,12 +343,13 @@ extension AttachPicker: PHPickerViewControllerDelegate, UIDocumentPickerDelegate
     picker.dismiss(animated: true)
     guard picker === up, !working else { return }
     working = true
+    if !results.isEmpty { coming() }
     Self.load(results.map(\.itemProvider)) { self.finish(.success($0)) }
   }
 
   func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt files: [URL]) {
-    guard picker === up, !working else { return }
     // They are copies already (asCopy).
+    guard picker === up, !working else { return files.forEach { try? FileManager.default.removeItem(at: $0) } }
     take { files.map { Self.copy($0, named: $0.lastPathComponent, move: true) } }
   }
 

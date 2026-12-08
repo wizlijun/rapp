@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
 import 'term/attach_source.dart';
-import 'term/attach_source_mobile.dart';
 
 /// `files` is the app's private files folder, `cache` its cache folder.
 class AndroidPaths implements MobilePaths {

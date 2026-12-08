@@ -47,9 +47,9 @@ class _Source implements AttachSource {
   @override
   bool get givesCopies => false;
   @override
-  Future<SessionCopy?> clipboard() async => null;
+  Future<SessionCopy?> clipboard({void Function()? coming}) async => null;
   @override
-  Future<List<String>> pick(AttachKind kind) async {
+  Future<List<String>> pick(AttachKind kind, {void Function()? coming}) async {
     asked.add(kind);
     return picked;
   }

@@ -84,7 +84,8 @@ abstract class MobileChannel {
   /// Whether there is a camera to take an attachment with.
   Future<bool> hasCamera();
 
-  /// What a text terminal gets of the system clipboard, read now (only when the user pastes); nothing to paste: null.
+  /// What a text terminal gets of the system clipboard, read now (only when the user pastes); nothing to paste: null. Some of
+  /// its files could not be had: as with [pickAttachments].
   Future<SessionCopy?> readClipboardCopy();
 
   /// Android: moveTaskToBack. iOS: nothing.
@@ -98,7 +99,7 @@ abstract class MobileChannel {
   Future<bool> hardwareKeyboardAttached();
 
   /// `pathChanged` (all platforms), `memoryWarning` (iOS, and Android on TRIM_MEMORY_BACKGROUND and worse),
-  /// `keyboardChanged` (a hardware keyboard attached or detached).
+  /// `keyboardChanged` (a hardware keyboard attached or detached), `attachmentsComing` (attach_channel.dart).
   Stream<String> get events;
 }
 

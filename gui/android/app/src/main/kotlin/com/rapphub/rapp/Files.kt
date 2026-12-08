@@ -26,6 +26,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,7 +98,32 @@ object Files {
 
     const val PICK_FILES = 7101
     private const val MAX_PASTE_PIXELS = 16_000_000L
-    private var picking: MethodChannel.Result? = null
+
+    /** Who waits for a picker's answer: [result], asked for in [activity]'s window. */
+    private open class Asked(val result: MethodChannel.Result, activity: Activity) {
+        private val activity = WeakReference(activity)
+
+        /** The window is gone. One that was only recreated is too, but the new one has the answer. */
+        val gone get() = activity.get()?.isDestroyed != false
+    }
+
+    private var picking: Asked? = null
+
+    /**
+     * From AndroidHost.detach, for a window that is finished for good: the answer to what it asked for will not come. Without
+     * this the next pick would be `busy` for ever. Null is [] in Dart.
+     */
+    fun windowGone() {
+        picking?.takeIf { it.gone }?.let {
+            picking = null
+            it.result.success(null)
+        }
+        attaching?.takeIf { it.gone }?.let {
+            attaching = null
+            it.photo?.parentFile?.deleteRecursively()
+            it.result.success(null)
+        }
+    }
 
     /** The picker for several files; the answer comes back through [onPicked]. One at a time: the second gets `busy`. */
     fun pickFiles(activity: Activity?, result: MethodChannel.Result) {
@@ -105,7 +131,7 @@ object Files {
         if (activity == null) return result.error("no_activity", "no window", null)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        picking = result
+        picking = Asked(result, activity)
         try {
             activity.startActivityForResult(intent, PICK_FILES)
         } catch (e: Exception) {
@@ -117,7 +143,7 @@ object Files {
 
     /** From MainActivity.onActivityResult via AndroidHost; copies each chosen file to cacheDir/picked/<ms>/<name>. */
     fun onPicked(ctx: Context, resultCode: Int, data: Intent?) {
-        val result = picking ?: return
+        val result = picking?.result ?: return
         picking = null
         // Throwable all the way: whatever goes wrong, the caller gets exactly one answer.
         try {
@@ -161,7 +187,8 @@ object Files {
     private const val MAX_ATTACH = 256L * 1024 * 1024
 
     /** [kind]: an AttachKind's name. [photo]: where the camera writes, for that kind. */
-    private class Attaching(val kind: String, val photo: File?, val result: MethodChannel.Result)
+    private class Attaching(val kind: String, val photo: File?, result: MethodChannel.Result, activity: Activity) :
+        Asked(result, activity)
 
     private var attaching: Attaching? = null
 
@@ -184,7 +211,7 @@ object Files {
                 val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
                 photo = File(newPickedDir(activity), "photo-$time.jpg")
             }
-            attaching = Attaching(kind, photo, result)
+            attaching = Attaching(kind, photo, result, activity)
             when (kind) {
                 "photos" -> try {
                     val pick = Intent(MediaStore.ACTION_PICK_IMAGES)
@@ -212,9 +239,10 @@ object Files {
 
     /**
      * From MainActivity.onActivityResult via AndroidHost. Each file is copied to cacheDir/picked/<uuid>/<name>, which Dart
-     * deletes once it was added; one that fails does not keep the others. Nothing of them is logged.
+     * deletes once it was added; one that fails does not keep the others. Nothing of them is logged. [coming] is called when
+     * there is something to copy.
      */
-    fun onAttachments(ctx: Context, resultCode: Int, data: Intent?) {
+    fun onAttachments(ctx: Context, resultCode: Int, data: Intent?, coming: () -> Unit) {
         val a = attaching ?: return
         attaching = null
         val uris = try {
@@ -222,6 +250,7 @@ object Files {
         } catch (e: Throwable) {
             return a.result.error("failed", null, null)
         }
+        if (uris.isNotEmpty() || (a.photo != null && resultCode == Activity.RESULT_OK)) coming()
         io.execute {
             val paths = mutableListOf<String>()
             var failed = 0

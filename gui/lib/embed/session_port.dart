@@ -298,6 +298,11 @@ class TransferStatusEvent extends SessionEvent {
   final String? status;
 }
 
+/// Files for a terminal's writing panel are being got or copied; the picker, if there was one, is gone.
+class AttachComingEvent extends SessionEvent {
+  const AttachComingEvent(super.sid);
+}
+
 enum TransferState { running, done, failed, cancelled }
 
 /// One numbered transfer's progress; `down` is A to B.

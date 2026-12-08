@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'embed/session_copy.dart';
 import 'mobile_channel.dart';
+import 'term/attach_channel.dart';
 import 'term/attach_source.dart';
-import 'term/attach_source_mobile.dart';
 
 /// The app's folders: `support` is Application Support (not backed up), `documents` is what the Files app shows.
 class IosPaths implements MobilePaths {
@@ -82,6 +82,7 @@ class IosChannel with SystemUiScope implements MobileChannel {
   @override
   Future<SessionCopy?> readClipboardCopy() async {
     final m = await _channel.invokeMethod<Object?>('clipboard');
+    if (m is Map && m['kind'] == 'files') gotFiles(m['files'], m); // throws when there were more
     // An image comes with the text beside it.
     return readForTerminal(() async => SessionCopy.fromMap(m), () async => m is Map ? m['text'] as String? : null);
   }

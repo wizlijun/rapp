@@ -511,6 +511,8 @@ class RemoteSession extends ChangeNotifier {
         composer.wantFocus();
       case TransferStatusEvent():
         transferStatus = e.status;
+      case AttachComingEvent():
+        composer.attachmentsComing();
       case TransferProgressEvent():
         break; // MainState's.
       case MenuEvent():

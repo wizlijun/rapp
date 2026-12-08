@@ -151,8 +151,9 @@ class AttachStore {
     return _stage(name, path, image, file.copy);
   }
 
-  /// Adds an image that is no file here (a pasted one).
-  Future<Attachment> addImage(Uint8List png) => _stage('image.png', null, true, (to) => File(to).writeAsBytes(png));
+  /// Adds an image that is no file here (a pasted one), a PNG or a [jpeg].
+  Future<Attachment> addImage(Uint8List bytes, {bool jpeg = false}) =>
+      _stage(jpeg ? 'image.jpg' : 'image.png', null, true, (to) => File(to).writeAsBytes(bytes));
 
   /// Makes the copy with [write]. Disposed meanwhile: the copy goes again, and the attachment is not one of these.
   Future<Attachment> _stage(String name, String? origin, bool image, Future<File> Function(String to) write) async {

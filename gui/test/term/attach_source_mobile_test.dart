@@ -76,6 +76,24 @@ void main() {
         });
       }
 
+      test('native says when the picker is gone and the files are being got', () async {
+        Future<void> native(String method) => messenger.handlePlatformMessage(
+            channel.name, channel.codec.encodeMethodCall(MethodCall(method)), (_) {});
+        answer((c) async {
+          if (c.method == 'hasCamera') return false;
+          await native('pathChanged');
+          await native('attachmentsComing');
+          return {'paths': ['/t/a']};
+        });
+        final source = await MobileAttachSource.on(mobile);
+        var told = 0;
+        expect(await source.pick(AttachKind.photos, coming: () => told++), ['/t/a']);
+        expect(told, 1);
+        await native('attachmentsComing');
+        await pumpEventQueue();
+        expect(told, 1, reason: 'the pick is over');
+      });
+
       test('the camera is there when the device has one', () async {
         Object? has = true;
         answer((c) async => c.method == 'hasCamera' ? has : fail(c.method));
@@ -128,6 +146,26 @@ void main() {
       expect((await read())!.text, '1\t2');
       held = {'kind': 'files', 'files': ['/t/picked/1/a.pdf']};
       expect((await read())!.files, ['/t/picked/1/a.pdf']);
+    });
+
+    test('on iOS keeps a JPEG one', () async {
+      answer((c) async => {'kind': 'image', 'uti': 'public.jpeg', 'bytes': Uint8List(1)});
+      expect((await IosChannel(channel).readClipboardCopy())!.uti, 'public.jpeg');
+    });
+
+    test('on iOS: files there is no copy of are not passed over in silence', () async {
+      Object? held = {'kind': 'files', 'files': <String>[], 'tooBig': 1, 'failed': 0};
+      answer((c) async => held);
+      Matcher partly(List<String> paths, String why) => throwsA(
+          isA<PickedPartly>().having((e) => e.paths, 'paths', paths).having((e) => e.why, 'why', why));
+      Future<SessionCopy?> read() => IosChannel(channel).readClipboardCopy();
+      await expectLater(read(), partly([], '太大了，最多 256 MB'));
+      held = {'kind': 'files', 'files': ['/t/a'], 'tooBig': 0, 'failed': 2};
+      await expectLater(read(), partly(['/t/a'], '有 2 个没能加上'));
+      held = {'kind': 'files', 'files': <String>[], 'tooBig': 0, 'failed': 1};
+      await expectLater(read(), throwsA(isA<PlatformException>()));
+      held = {'kind': 'files', 'files': ['/t/a'], 'tooBig': 0, 'failed': 0};
+      expect((await read())!.files, ['/t/a']);
     });
 
     test('on Android is the image, else the text', () async {

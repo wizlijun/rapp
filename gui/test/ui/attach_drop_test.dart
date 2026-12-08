@@ -1,5 +1,6 @@
 // Files dropped on the Mac's window: the terminal under them takes them as attachments, and nothing else does. And what is
 // pasted on a terminal itself.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -8,12 +9,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/embed/app_profile.dart';
 import 'package:rapp/embed/attach_strip.dart';
+import 'package:rapp/embed/composer_model.dart' show attachComing;
 import 'package:rapp/embed/session_copy.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/term/attach_source.dart' show PickedPartly;
 import 'package:rapp/term/attach_source_mac.dart';
 import 'package:rapp/term/attach_store.dart' show attachTooBig;
 import 'package:rapp/term/term_session_port.dart' show termNoText;
@@ -318,6 +321,59 @@ void main() {
       expect(editor(tester), 'a\nb');
       await paste(tester, const SessionCopy('text', text: '\nc'));
       expect((editor(tester), source.reads), ('a\nb\nc', 3));
+    });
+
+    String copyOf(String name) =>
+        (File('${tmp.path}/picked/$name/$name.pdf')..createSync(recursive: true)).path;
+    bool left() => Directory('${tmp.path}/picked').listSync().isNotEmpty;
+
+    testDrop('files that could not be had: said on the terminal when there is none, else in the panel', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      final c = s.remote[1]!.composer;
+      source
+        ..givesCopies = true
+        ..broken = const PickedPartly([], attachTooBig);
+      await paste(tester, null);
+      expect((find.text(attachTooBig).evaluate().length, c.open), (1, false));
+      source.broken = PickedPartly([copyOf('a')], '有 2 个没能加上');
+      await paste(tester, null);
+      expect((c.open, c.attachments.single.name, c.status, left()), (true, 'a.pdf', '有 2 个没能加上', false));
+    });
+
+    testDrop('copies that the terminal does not take are deleted', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      source.givesCopies = true;
+      s.remote[1]!.setProfile(const ResolvedProfile(name: 'term', composer: false));
+      await paste(tester, SessionCopy('files', files: [copyOf('a')]));
+      expect((find.text(termNoText).evaluate().length, left()), (1, false));
+      s.remote[1]!.setProfile(const ResolvedProfile(name: 'term'));
+      // The link goes while the clipboard is read.
+      source
+        ..reading = Completer()
+        ..copy = SessionCopy('files', files: [copyOf('b')]);
+      final rs = s.remote[1]!, r = s.termPaste(rs);
+      term.play(const DisconnectedEvent(1, 'connection closed'));
+      await work(tester);
+      source.reading!.complete();
+      await work(tester);
+      await r;
+      expect((s.sendBlocked(1), rs.composer.blocks.length, left()), (true, 0, false));
+    });
+
+    testDrop('files that take long open the panel at once, which says so after half a second', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      final c = s.remote[1]!.composer;
+      source.loading = Completer();
+      await paste(tester, SessionCopy('files', files: [copyOf('a')]));
+      expect((c.open, find.text(attachComing).evaluate().length), (true, 0));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text(attachComing), findsOneWidget);
+      source.loading!.complete();
+      await work(tester);
+      expect((find.text(attachComing).evaluate().length, c.attachments.single.name), (0, 'a.pdf'));
     });
 
     testDrop('what cannot be taken is said on the terminal, and no panel opens', (tester) async {

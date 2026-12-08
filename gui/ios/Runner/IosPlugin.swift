@@ -26,6 +26,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
     }
     pathMonitor.start(queue: DispatchQueue(label: "rapp.ios.path"))
     AttachPicker.sweep()
+    attach.coming = { [weak self] in self?.attachmentsComing() }
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -118,7 +119,7 @@ final class IosPlugin: NSObject, FlutterPlugin {
         }
       }
     case "clipboard":
-      AttachPicker.clipboard(.general) { result(Self.map($0)) }
+      AttachPicker.clipboard(.general, coming: attachmentsComing) { result(Self.map($0)) }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -127,10 +128,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
   /// A SessionCopy map; an image has the text beside it as `text`.
   private static func map(_ clip: AttachPicker.Clip) -> [String: Any]? {
     switch clip {
-    case .files(let paths): return ["kind": "files", "files": paths]
-    case .image(let png, let text):
+    case .files(let p): return ["kind": "files", "files": p.paths, "failed": p.failed, "tooBig": p.tooBig]
+    case .image(let image, let text):
       var copy: [String: Any] = ["kind": "image"]
-      copy["bytes"] = png.map { FlutterStandardTypedData(bytes: $0) }
+      copy["bytes"] = image.map { FlutterStandardTypedData(bytes: $0.0) }
+      copy["uti"] = image?.1.identifier
       copy["text"] = text
       return copy
     case .text(let text): return ["kind": "text", "text": text]
@@ -237,6 +239,11 @@ final class IosPlugin: NSObject, FlutterPlugin {
 
   @objc private func keyboardChanged() {
     channel.invokeMethod("keyboardChanged", arguments: nil)
+  }
+
+  /// No picker is up, and files for a terminal are being copied: Dart's writing panel says so when it takes long.
+  private func attachmentsComing() {
+    channel.invokeMethod("attachmentsComing", arguments: nil)
   }
 
   @objc private func memoryWarning() {

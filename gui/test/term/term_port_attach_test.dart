@@ -64,21 +64,37 @@ class FakeSource implements AttachSource {
   final asked = <AttachKind>[];
   Completer<void>? gate;
 
+  /// Reading the clipboard takes until this completes.
+  Completer<void>? reading;
+
+  /// Getting the files takes until this completes, and is told.
+  Completer<void>? loading;
+
   /// What a pick fails with.
   Object? pickFails;
   @override
   bool givesCopies = false;
 
   @override
-  Future<SessionCopy?> clipboard() async {
+  Future<SessionCopy?> clipboard({void Function()? coming}) async {
     reads++;
+    await reading?.future;
+    if (loading case final l?) {
+      await null;
+      coming?.call();
+      await l.future;
+    }
     if (broken case final e?) throw e;
     return copy;
   }
   @override
-  Future<List<String>> pick(AttachKind kind) async {
+  Future<List<String>> pick(AttachKind kind, {void Function()? coming}) async {
     asked.add(kind);
     await gate?.future;
+    if (loading case final l?) {
+      coming?.call();
+      await l.future;
+    }
     if (pickFails case final e?) throw e;
     return picked;
   }
@@ -587,6 +603,93 @@ void main() {
       source.pickFails = PickedPartly([at('a.jpg'), '${tmp.path}/none'], '有 2 个没能加上');
       r = await port.composerAttach(1);
       expect((r.blocks.single.name, r.status), ('a.jpg', '文件已经不在了：none；有 2 个没能加上'));
+    });
+
+    test('of the files on the clipboard some could not be had: the rest are added, and it says so', () async {
+      await start(1);
+      source.broken = const PickedPartly([], '太大了，最多 256 MB');
+      var r = await port.composerPaste(1);
+      expect((r.blocks.length, r.status), (0, '太大了，最多 256 MB'));
+      source
+        ..givesCopies = true
+        ..broken = PickedPartly([at('picked/1/a.pdf')], '有 2 个没能加上');
+      r = await port.composerPaste(1);
+      expect((r.blocks.single.name, r.status), ('a.pdf', '有 2 个没能加上'));
+      expect(Directory('${tmp.path}/picked').listSync(), isEmpty);
+    });
+
+    test('a paste that cannot be taken leaves no copy; a file of the user stays', () async {
+      await start(1);
+      port.files = null;
+      final own = at('a.md');
+      source.copy = SessionCopy('files', files: [own]);
+      expect((await port.composerPaste(1)).status, termNoText);
+      expect(File(own).existsSync(), isTrue);
+      source
+        ..givesCopies = true
+        ..copy = SessionCopy('files', files: [at('picked/1/a.md'), at('picked/2/b.md')]);
+      expect((await port.composerPaste(1)).status, termNoText);
+      expect(Directory('${tmp.path}/picked').listSync(), isEmpty);
+    });
+
+    test('a JPEG on the clipboard is one in the panel', () async {
+      await start(1);
+      source.copy = SessionCopy('image', bytes: Uint8List(1), uti: 'public.jpeg');
+      final b = (await port.composerPaste(1)).blocks.single;
+      expect((b.name, b.kind), ('image.jpg', 'image'));
+    });
+
+    test('it is told that files are on their way: not while the picker is up, nor for text or an image', () async {
+      await start(1);
+      List<Object> told() => [for (final e in events) if (e is AttachComingEvent) e.sid];
+      source
+        ..gate = Completer()
+        ..loading = Completer()
+        ..picked = [at('a.md')];
+      final r = port.composerAttach(1);
+      await pumpEventQueue();
+      expect(told(), isEmpty);
+      // The session was replaced while the picker was up.
+      await start(2);
+      port.close(1);
+      source.gate!.complete();
+      await pumpEventQueue();
+      expect(told(), [2]);
+      source.loading!.complete();
+      expect((await r).blocks, hasLength(1));
+      events.clear();
+
+      source
+        ..gate = null
+        ..loading = null;
+      await port.addDropped(2, [at('b.md')]);
+      await pumpEventQueue();
+      expect(told(), [2], reason: 'the copying itself may take long');
+      events.clear();
+      for (final c in [const SessionCopy('text', text: 'x'), SessionCopy('image', bytes: Uint8List(1))]) {
+        source.copy = c;
+        await port.composerPaste(2);
+      }
+      source.picked = const [];
+      await port.composerAttach(2);
+      await pumpEventQueue();
+      expect(told(), isEmpty);
+    });
+
+    test('a paste that comes after the session was replaced is in the panel that went on', () async {
+      await start(1);
+      source
+        ..loading = Completer()
+        ..copy = SessionCopy('files', files: [at('a.md')]);
+      final r = port.composerPaste(1);
+      await start(2);
+      port.close(1);
+      source.loading!.complete();
+      final n = (await r).blocks.single.n;
+      files.lands = true;
+      send(2, [n]);
+      await over();
+      expect(pastes(), ['/far/a.md']);
     });
 
     test('copies the source made are gone once they were added, refused ones too; a file of the user stays', () async {

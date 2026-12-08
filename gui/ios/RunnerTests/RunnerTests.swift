@@ -105,13 +105,20 @@ class AttachPickerTests: XCTestCase {
     let photo = try look(AttachPicker.jpeg(from: XCTUnwrap(UIImage(data: turned))))
     XCTAssertEqual([photo.w, photo.h], [20, 40])
     XCTAssertTrue(photo.redOnTop)
-    let png = try look(XCTUnwrap(AttachPicker.png(from: turned)))
-    XCTAssertEqual([png.w, png.h], [20, 40])
-    XCTAssertEqual(png.type, UTType.png.identifier)
-    XCTAssertTrue(png.redOnTop)
-    let own = try image(.png, orientation: 1)
-    XCTAssertEqual(AttachPicker.png(from: own), own)
-    XCTAssertNil(AttachPicker.png(from: Data("x".utf8)))
+    // A photo stays a JPEG, or becomes one; what is neither goes as a PNG.
+    for (from, to) in [(UTType.jpeg, UTType.jpeg), (.heic, .jpeg), (.tiff, .png)] {
+      let (data, type) = try XCTUnwrap(AttachPicker.pasted(image(from, orientation: 6)))
+      let now = try look(data)
+      XCTAssertEqual([now.w, now.h], [20, 40], "\(from)")
+      XCTAssertEqual([type.identifier, now.type], [to.identifier, to.identifier])
+      XCTAssertTrue(now.redOnTop, "\(from)")
+    }
+    for type in [UTType.png, .jpeg] {
+      let own = try image(type, orientation: 1)
+      XCTAssertEqual(AttachPicker.pasted(own)?.0, own)
+      XCTAssertEqual(AttachPicker.pasted(own)?.1, type)
+    }
+    XCTAssertNil(AttachPicker.pasted(Data("x".utf8)))
   }
 
   func testNames() {
@@ -150,19 +157,66 @@ class AttachPickerTests: XCTestCase {
     }
   }
 
-  func testWhatWasPickedIsCopiedInOrderAndAFailureLosesNoOther() throws {
-    func provider(_ name: String, _ type: UTType, _ data: Data?) -> NSItemProvider {
-      let p = NSItemProvider()
-      p.suggestedName = name
-      p.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
-        // The first is the last to come.
-        DispatchQueue.global().asyncAfter(deadline: .now() + (name == "1" ? 0.3 : 0)) {
-          done(data, data == nil ? CocoaError(.fileReadUnknown) : nil)
-        }
-        return nil
+  private func provider(_ name: String, _ type: UTType, _ data: Data?) -> NSItemProvider {
+    let p = NSItemProvider()
+    p.suggestedName = name
+    p.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
+      // The first is the last to come.
+      DispatchQueue.global().asyncAfter(deadline: .now() + (name == "1" ? 0.3 : 0)) {
+        done(data, data == nil ? CocoaError(.fileReadUnknown) : nil)
       }
-      return p
+      return nil
     }
+    return p
+  }
+
+  func testACopyOfTheSystemsGoesAlsoWhenItIsRefused() throws {
+    AttachPicker.limit = 4
+    defer { AttachPicker.limit = 256 * 1024 * 1024 }
+    var file: URL { root.appendingPathComponent("a.bin") }  // a URL keeps the size it once read
+    func there() -> Bool { FileManager.default.fileExists(atPath: file.path) }
+    try Data(count: 5).write(to: file)
+    XCTAssertEqual(AttachPicker.copy(file, named: "a.bin"), .tooBig)
+    XCTAssertTrue(there(), "not ours to delete")
+    XCTAssertEqual(AttachPicker.copy(file, named: "a.bin", move: true), .tooBig)
+    XCTAssertFalse(there())
+    try Data(count: 4).write(to: file)
+    XCTAssertEqual(AttachPicker.copy(file, named: "none/a.bin", move: true), .failed)
+    XCTAssertFalse(there())
+    try Data(count: 4).write(to: file)
+    guard case .file(let moved) = AttachPicker.copy(file, named: "a.bin", move: true) else { return XCTFail("not moved") }
+    try FileManager.default.removeItem(at: moved.deletingLastPathComponent())
+    XCTAssertFalse(there())
+  }
+
+  func testFilesOnAClipboardAreCountedAndAnnounced() {
+    AttachPicker.limit = 4
+    defer { AttachPicker.limit = 256 * 1024 * 1024 }
+    for (items, want, names) in [
+      ([provider("a", .pdf, Data(count: 5))], [0, 1], []),
+      ([provider("a", .pdf, Data(count: 4)), provider("b", .pdf, nil)], [1, 0], ["a.pdf"]),
+    ] as [([NSItemProvider], [Int], [String])] {
+      let read = expectation(description: "read")
+      var told = 0
+      AttachPicker.clip(items, hasText: false, text: { nil }, coming: { told += 1 }) {
+        guard case .files(let got) = $0 else { return XCTFail("\($0)") }
+        XCTAssertEqual([got.failed, got.tooBig], want)
+        XCTAssertEqual(got.paths.map { ($0 as NSString).lastPathComponent }, names)
+        got.paths.forEach { try? FileManager.default.removeItem(at: URL(fileURLWithPath: $0).deletingLastPathComponent()) }
+        read.fulfill()
+      }
+      wait(for: [read], timeout: 10)
+      XCTAssertEqual(told, 1)
+    }
+    let read = expectation(description: "text")
+    AttachPicker.clip([provider("", .utf8PlainText, Data("x".utf8))], hasText: true, text: { "x" }, coming: { XCTFail("text") }) {
+      guard case .text("x") = $0 else { return XCTFail("\($0)") }
+      read.fulfill()
+    }
+    wait(for: [read], timeout: 10)
+  }
+
+  func testWhatWasPickedIsCopiedInOrderAndAFailureLosesNoOther() throws {
     AttachPicker.limit = 5000
     defer { AttachPicker.limit = 256 * 1024 * 1024 }
     let heic = try image(.heic, orientation: 1)

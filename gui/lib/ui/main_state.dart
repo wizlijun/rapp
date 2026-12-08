@@ -2224,10 +2224,31 @@ class MainState extends ChangeNotifier {
   Future<TermPasted> termPaste(RemoteSession rs) async {
     final tp = termPort;
     if (tp == null || !tp.owns(rs.sid)) return const TermPasted();
-    final (:copy, :why) = await tp.clipboard();
+    final c = rs.composer;
+    bool takes() => rs.composerAllowed && tp.attachKinds(rs.sid).isNotEmpty;
+    late final Future<ClipboardRead> read;
+    void intoPanel() {
+      c.open = true;
+      c.wantFocus();
+      unawaited(c.applyPending(tp.pasteRead(rs.sid, read)));
+    }
+
+    // Files that are still being got: the panel opens now, and says so.
+    var early = false;
+    read = tp.clipboard(coming: () {
+      if (early || sendBlocked(rs.sid) || !takes()) return;
+      early = true;
+      intoPanel();
+      c.attachmentsComing();
+    });
+    final (:copy, :why) = await read;
+    if (early) return const TermPasted();
     // A drop during the clipboard read: nothing goes out after it.
-    if (sendBlocked(rs.sid)) return const TermPasted();
-    if (why != null) return TermPasted(note: why);
+    if (sendBlocked(rs.sid)) {
+      tp.dropCopies(copy);
+      return const TermPasted();
+    }
+    if (copy == null && why != null) return TermPasted(note: why);
     switch (copy) {
       case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
         if (!rs.composerAllowed || (!text.contains('\n') && !text.contains('\r'))) {
@@ -2235,14 +2256,14 @@ class MainState extends ChangeNotifier {
           return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
         }
       case SessionCopy(kind: 'image') || SessionCopy(kind: 'files', files: [_, ...]):
-        if (!rs.composerAllowed || tp.attachKinds(rs.sid).isEmpty) return const TermPasted(note: termNoText);
+        if (!takes()) {
+          tp.dropCopies(copy);
+          return const TermPasted(note: termNoText);
+        }
       default:
         return const TermPasted();
     }
-    final c = rs.composer;
-    c.open = true;
-    c.wantFocus();
-    unawaited(c.applyPending(tp.pasteCopy(rs.sid, copy)));
+    intoPanel();
     return const TermPasted();
   }
 

@@ -797,6 +797,55 @@ void main() {
       expect(m.open, isTrue);
     });
 
+    test('attachments on their way: said after 0.5 s, until they are in; not before it is told', () => fakeAsync((time) {
+          var pick = Completer<PasteResult>();
+          m.open = false;
+          m.applyPending(pick.future, open: true);
+          time.elapse(const Duration(seconds: 5));
+          expect((m.hint, m.open), (null, false), reason: 'the picker may be up');
+          m.attachmentsComing();
+          time.elapse(const Duration(milliseconds: 499));
+          m.attachmentsComing();
+          expect(m.hint, isNull);
+          time.elapse(const Duration(milliseconds: 1));
+          expect((m.hint, m.open), ('正在准备附件…', true));
+          // A note has the line while it is shown.
+          m.note('x');
+          expect(m.hint, 'x');
+          time.elapse(const Duration(seconds: 4));
+          expect(m.hint, '正在准备附件…');
+          pick.complete(const PasteResult(status: '有 1 个没能加上'));
+          time.flushMicrotasks();
+          expect(m.hint, '有 1 个没能加上');
+          time.elapse(const Duration(seconds: 5));
+          expect(m.hint, isNull);
+
+          // Quick, or nothing on its way: never.
+          pick = Completer();
+          m.applyPending(pick.future);
+          m.attachmentsComing();
+          pick.complete(const PasteResult());
+          time.flushMicrotasks();
+          m.attachmentsComing();
+          time.elapse(const Duration(seconds: 1));
+          expect(m.hint, isNull);
+        }));
+
+    test('attachments on their way, over a reconnect: the one that went on says so', () => fakeAsync((time) {
+          final old = ComposerModel();
+          final pick = Completer<PasteResult>();
+          old.applyPending(pick.future, open: true);
+          old.attachmentsComing();
+          final fresh = ComposerModel()..adoptFrom(old, keepBlocks: true);
+          old.dispose();
+          time.elapse(const Duration(milliseconds: 500));
+          expect((fresh.hint, fresh.open), ('正在准备附件…', true));
+          pick.complete(const PasteResult());
+          time.flushMicrotasks();
+          expect(fresh.hint, isNull);
+          fresh.dispose();
+        }));
+
     test('a pick that opens the panel, over a reconnect: the one that went on opens', () async {
       final old = ComposerModel();
       final picked = Completer<PasteResult>();

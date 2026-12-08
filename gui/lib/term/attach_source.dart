@@ -8,11 +8,13 @@ import '../embed/session_host.dart';
 enum AttachKind { photos, camera, files }
 
 abstract class AttachSource {
-  /// What the clipboard holds: text, an image (PNG) or files; null for nothing that can be pasted.
-  Future<SessionCopy?> clipboard();
+  /// What the clipboard holds: text, an image (a PNG, or a JPEG by its uti) or files; null for nothing that can be pasted.
+  /// [PickedPartly] when some of the files could not be had. [coming]: called when files are being got, which can take long.
+  Future<SessionCopy?> clipboard({void Function()? coming});
 
   /// The files picked, by their paths here; empty when it was cancelled. [PickedPartly] when some could not be had.
-  Future<List<String>> pick(AttachKind kind);
+  /// [coming]: called when the picker is gone and the files are being got.
+  Future<List<String>> pick(AttachKind kind, {void Function()? coming});
 
   /// The files it gives (picked, or from the clipboard) are copies made for this, each alone in a directory of its own.
   /// Whoever adds them deletes those directories.
@@ -22,7 +24,7 @@ abstract class AttachSource {
   List<AttachKind> get kinds;
 }
 
-/// Not all that was picked could be had: [paths] could; [why] says what about the rest, for a person.
+/// Not all that was picked or is on the clipboard could be had: [paths] could; [why] says what about the rest, for a person.
 class PickedPartly implements Exception {
   const PickedPartly(this.paths, this.why);
   final List<String> paths;
@@ -70,9 +72,9 @@ class HostAttachSource implements AttachSource {
   final SessionHost host;
 
   @override
-  Future<SessionCopy?> clipboard() => readForTerminal(host.readClipboard, clipboardText);
+  Future<SessionCopy?> clipboard({void Function()? coming}) => readForTerminal(host.readClipboard, clipboardText);
   @override
-  Future<List<String>> pick(AttachKind kind) => host.chooseFiles();
+  Future<List<String>> pick(AttachKind kind, {void Function()? coming}) => host.chooseFiles();
   @override
   bool get givesCopies => false;
   @override

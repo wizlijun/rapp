@@ -52,6 +52,9 @@ const _keyNames = {
   116: 'PageUp', 121: 'PageDown',
 };
 
+/// What [TermSessionPort.clipboard] found.
+typedef ClipboardRead = ({SessionCopy? copy, String? why});
+
 class _Paste {
   _Paste(this.lines);
   final List<String> lines;
@@ -417,13 +420,16 @@ class TermSessionPort extends SessionPort {
     }
   }
 
-  /// What is on the clipboard, for [pasteCopy]; or [why] it cannot be had.
-  Future<({SessionCopy? copy, String? why})> clipboard() async {
+  /// What is on the clipboard, for [pasteRead]; `why` it cannot be had, or some of its files cannot. [coming]: files are being
+  /// got, which can take long.
+  Future<ClipboardRead> clipboard({void Function()? coming}) async {
     final source = _source;
     try {
-      if (source != null) return (copy: await source.clipboard(), why: null);
+      if (source != null) return (copy: await source.clipboard(coming: coming), why: null);
       final text = await clipboardText();
       return (copy: text == null || text.isEmpty ? null : SessionCopy('text', text: text), why: null);
+    } on PickedPartly catch (e) {
+      return (copy: e.paths.isEmpty ? null : SessionCopy('files', files: e.paths), why: e.why);
     } on CopyTooBig {
       return (copy: null, why: attachTooBig);
     } catch (_) {
@@ -433,26 +439,29 @@ class TermSessionPort extends SessionPort {
 
   /// The writing panel's ⌘V.
   @override
-  Future<PasteResult> composerPaste(Object sid) async {
-    final (:copy, :why) = await clipboard();
-    return why == null ? pasteCopy(sid, copy) : PasteResult(status: why);
+  Future<PasteResult> composerPaste(Object sid) {
+    final h = _heldOf(sid);
+    return pasteRead(sid, clipboard(coming: () => _comes(h)));
   }
 
-  /// [copy] for the writing panel: text by W14, a long one as a block this port keeps until dropped; an image and files as
-  /// attachments.
-  Future<PasteResult> pasteCopy(Object sid, SessionCopy? copy) async {
+  /// What [read] gives, for the writing panel: text by W14, a long one as a block this port keeps until dropped; an image and
+  /// files as attachments. A session that takes the place of [sid] meanwhile has them too.
+  Future<PasteResult> pasteRead(Object sid, Future<ClipboardRead> read) async {
     final h = _heldOf(sid);
+    final (:copy, :why) = await read;
+    if (copy == null && why != null) return PasteResult(status: why);
     try {
       switch (copy) {
         case SessionCopy(kind: 'text', :final text?) when text.isNotEmpty:
           return _pasteText(h, text);
         case SessionCopy(kind: 'image' || 'files') when !_takes(h):
+          dropCopies(copy);
           return const PasteResult(status: termNoText);
         case SessionCopy(kind: 'image', :final bytes?):
           if (bytes.length > maxAttach) return const PasteResult(status: attachTooBig);
-          return _chips(h, [await h.files.addImage(bytes)]);
+          return _chips(h, [await h.files.addImage(bytes, jpeg: copy.uti == 'public.jpeg')]);
         case SessionCopy(kind: 'files', files: final paths) when paths.isNotEmpty:
-          return await _addGiven(h, paths);
+          return await _addGiven(h, paths, why);
         default:
           // Flutter alone reads text only: a clipboard without any is an image or files (or nothing), which the terminal
           // cannot take then. Said, so the paste does not look ignored.
@@ -490,9 +499,11 @@ class TermSessionPort extends SessionPort {
     final h = _held[sid];
     if (h == null || !_takes(h)) return const PasteResult(status: termNoAttach);
     try {
-      return await _addGiven(h, await _source!.pick(kind));
-    } on PickedPartly catch (e) {
-      return _addGiven(h, e.paths, e.why);
+      try {
+        return await _addGiven(h, await _source!.pick(kind, coming: () => _comes(h)));
+      } on PickedPartly catch (e) {
+        return await _addGiven(h, e.paths, e.why);
+      }
     } catch (_) {
       return const PasteResult(status: pickFailed);
     }
@@ -504,7 +515,15 @@ class TermSessionPort extends SessionPort {
     return h != null && _takes(h) ? _add(h, paths) : const PasteResult(status: termNoAttach);
   }
 
+  /// Files for the writing panel [h] are on their way. It may have another session by now than the one that asked.
+  void _comes(_Held h) {
+    for (final e in _held.entries) {
+      if (identical(e.value, h)) emit(AttachComingEvent(e.key));
+    }
+  }
+
   Future<PasteResult> _add(_Held h, List<String> paths) async {
+    if (paths.isNotEmpty) _comes(h); // a big one, or one that is still in a cloud, takes its time
     final (:added, :refusal) = await h.files.addFiles(paths);
     return _chips(h, added, refusal);
   }
@@ -515,17 +534,23 @@ class TermSessionPort extends SessionPort {
     try {
       r = await _add(h, paths);
     } finally {
-      if (_source!.givesCopies) {
-        for (final p in paths) {
-          try {
-            File(p).parent.deleteSync(recursive: true);
-          } on FileSystemException {
-            // gone already
-          }
-        }
-      }
+      _dropGiven(paths);
     }
     return why == null ? r : PasteResult(blocks: r.blocks, status: [?r.status, why].join('；'));
+  }
+
+  /// Deletes the files of [copy], which nobody takes, when the source made them for this.
+  void dropCopies(SessionCopy? copy) => _dropGiven(copy?.files ?? const []);
+
+  void _dropGiven(List<String> paths) {
+    if (_source?.givesCopies != true) return;
+    for (final p in paths) {
+      try {
+        File(p).parent.deleteSync(recursive: true);
+      } on FileSystemException {
+        // gone already
+      }
+    }
   }
 
   /// Those of [added] still held (the terminal may have gone meanwhile) as chips.

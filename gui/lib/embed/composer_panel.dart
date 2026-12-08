@@ -309,7 +309,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
   /// The line above the box (W11): paste and attach notes, an upload with 取消, and A on an
   /// input method. Not there when none of them is.
   Widget? _hint(RappTokens t) {
-    final status = _m.status, transfer = _s.transferStatus, src = _s.inputSource;
+    final status = _m.hint, transfer = _s.transferStatus, src = _s.inputSource;
     final ime = src != null && !src.ascii;
     if (status == null && transfer == null && !ime) return null;
     const gap = SizedBox(width: 8);

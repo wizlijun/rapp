@@ -116,12 +116,15 @@ class AndroidHost(private val app: Application, messenger: BinaryMessenger) {
     /** From MainActivity.onDestroy; a newer Activity that attached already stays. */
     fun detach(a: Activity) {
         if (activity === a) activity = null
+        if (a.isFinishing) Files.windowGone()
     }
 
     /** From MainActivity.onActivityResult. */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == Files.PICK_FILES) Files.onPicked(app, resultCode, data)
-        if (requestCode == Files.PICK_ATTACHMENTS) Files.onAttachments(app, resultCode, data)
+        if (requestCode == Files.PICK_ATTACHMENTS) {
+            Files.onAttachments(app, resultCode, data) { channel.invokeMethod("attachmentsComing", null) }
+        }
     }
 
     /** The system installer's answer (Installer's receiver), as `installResult`. Called on the main thread. */

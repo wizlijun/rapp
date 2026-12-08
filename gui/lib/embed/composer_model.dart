@@ -100,6 +100,9 @@ const returnKeyCode = 36;
 /// macOS virtual key code of Esc.
 const escKeyCode = 53;
 
+/// On the hint line while attachments are being got or copied.
+const attachComing = '正在准备附件…';
+
 class ComposerModel extends ChangeNotifier {
   /// [onDrop]: a block left the composer (removed, or sent); the runner forgets what it held.
   /// [onAllSent]: a send round put every piece into A (not partial, failed or cancelled).
@@ -419,6 +422,9 @@ class ComposerModel extends ChangeNotifier {
   /// A short note on the hint line above the box (W11); clears by itself.
   String? status;
 
+  /// The hint line's words: a note, else that attachments are on their way.
+  String? get hint => status ?? (_comingShown ? attachComing : null);
+
   Outgoing? _inFlight;
   Outgoing? get inFlight => _inFlight;
   final List<Outgoing> _failed = [];
@@ -571,6 +577,7 @@ class ComposerModel extends ChangeNotifier {
   /// [open] as [apply] has it.
   Future<void> applyPending(Future<PasteResult> result, {bool open = false}) {
     final previous = _inserting;
+    _opens |= open;
     return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
       final r = await result;
@@ -584,9 +591,34 @@ class ComposerModel extends ChangeNotifier {
   Future<void> _bring(Future<void> work) {
     late final Future<void> pending;
     pending = work.whenComplete(() {
-      if (identical(_inserting, pending)) _inserting = null;
+      if (!identical(_inserting, pending)) return;
+      _inserting = null;
+      _opens = false;
+      _comingTimer?.cancel();
+      _comingTimer = null;
+      if (_comingShown) {
+        _comingShown = false;
+        if (!_disposed) notifyListeners();
+      }
     });
     return _inserting = pending;
+  }
+
+  Timer? _comingTimer;
+  bool _comingShown = false;
+
+  /// What is on its way opens the panel when it is there ([applyPending]).
+  bool _opens = false;
+
+  /// What is on its way are attachments, and no picker is up (any more): the hint line says so when they take longer than
+  /// 0.5 s, until they are in.
+  void attachmentsComing() {
+    if (_disposed || !bringing) return;
+    _comingTimer ??= Timer(const Duration(milliseconds: 500), () {
+      _comingShown = true;
+      if (_opens) open = true;
+      notifyListeners();
+    });
   }
 
   /// Flush the current editor before handing the draft to a native detached window.
@@ -1170,7 +1202,9 @@ class ComposerModel extends ChangeNotifier {
     draft = behind(old.draft);
     _came.addAll(old._came); // in the old editor's text, not in the copy yet
     if (old._inserting case final coming?) {
+      _opens |= old._opens;
       unawaited(_bring(Future.wait([coming.catchError((Object _) {}), ?_inserting?.catchError((Object _) {})])));
+      if (old._comingTimer != null) attachmentsComing();
     }
     _takeLate(old, behind);
   }
@@ -1305,6 +1339,7 @@ class ComposerModel extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _statusTimer?.cancel();
+    _comingTimer?.cancel();
     _idleTimer?.cancel();
     _lookTimer?.cancel();
     super.dispose();
