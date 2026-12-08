@@ -875,9 +875,10 @@ async fn restore_never_answers_a_startup_question() {
     assert!(!w.output().contains("GOT<"), "the command answered the question: {:?}", w.output());
     w.type_in(b"n");
     w.wait_output("GOT<n>");
-    // Typed at the prompt that follows.
+    // Typed at the prompt that follows. Who echoes it, the terminal at once or zsh once it has drawn its prompt, differs.
     let end = Instant::now() + WAIT;
-    while !w.output().split_once("GOT<n>").is_some_and(|(_, after)| after.contains("133;A;rapp=1\x07echo RAN")) {
+    let typed = |out: &str| Some(out.split_once("GOT<n>")?.1.split_once("133;A;rapp=1\x07")?.1.contains("echo RAN"));
+    while typed(&w.output()) != Some(true) {
         assert!(Instant::now() < end, "never typed at the prompt: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }
