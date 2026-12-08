@@ -96,6 +96,7 @@ import 'tokens.dart';
 import 'working_line.dart' show Strain, strainFor;
 import 'unlock.dart';
 import 'waits.dart';
+import 'window_front.dart';
 import 'workspace_store.dart';
 
 export 'lifecycle.dart' show hubWord, hubWords;
@@ -338,6 +339,7 @@ class MainState extends ChangeNotifier {
     this.quickSync,
     this.names,
     FilesApi? files,
+    this.windowFront,
   })  : _filesApi = files ?? filesApiFor(hub: hub, monitor: monitor),
         quick = quick ?? QuickPrefs.migrate(prefs.phrases),
         localOs = localOs ?? localDeviceOs(),
@@ -669,6 +671,9 @@ class MainState extends ChangeNotifier {
   SessionPort? portOf(Object sid) => termPort?.owns(sid) == true ? termPort : port;
 
   final FilesApi? _filesApi;
+
+  /// Whether a press only brings the app's window to the front; null on a phone or tablet, where none does.
+  final WindowFront? windowFront;
 
   /// The files on the screen of each text terminal, by sid: a reconnect's new session starts anew, the old one keeps
   /// its own while its frozen picture is on show.

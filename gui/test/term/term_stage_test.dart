@@ -26,6 +26,7 @@ import 'package:rapp/term/term_wire.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/tokens.dart';
+import 'package:rapp/ui/window_front.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
@@ -53,7 +54,7 @@ TermScreen scr(List<String> rows,
 
 /// Answers for one session's files what the test says.
 class _FilesState extends MainState {
-  _FilesState(DataDir data) : super(hub: HubClient(FakeTransport()), data: data, prefs: UiPrefs());
+  _FilesState(DataDir data, {super.windowFront}) : super(hub: HubClient(FakeTransport()), data: data, prefs: UiPrefs());
   TermFiles? files;
   FileOpener? opener;
   @override
@@ -1071,6 +1072,130 @@ void main() {
       await click(t, 1, 5);
       await t.pump(wait);
       expect(opened, hasLength(1));
+    });
+
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      testWidgets('a double click on a cell that sleeps wakes it and selects the word (${kind.name})', (t) async {
+        await start(t);
+        var asleep = true;
+        await t.pumpWidget(wrap(StatefulBuilder(
+          builder: (_, set) => SizedBox(
+            width: 800,
+            height: 480,
+            child: TermStage(
+                state: state, session: session, port: port, asleep: asleep, onWake: () => set(() => asleep = false)),
+          ),
+        )));
+        await click(t, 1, 5, kind: kind);
+        expect(asleep, isFalse);
+        expect(painter(t).selection, isNull);
+        await click(t, 1, 5, kind: kind, after: const Duration(milliseconds: 200));
+        expect(selectionText(painter(t).selection!, model.lineAt, model.wrappedAt), 'https://example.com/x');
+        await t.pump(wait);
+        expect(opened, isEmpty);
+      });
+    }
+
+    testWidgets('back to the latest in between cancels', (t) async {
+      // The link stays in view, one row up.
+      await start(t, hist: 50);
+      for (final back in [() => t.tap(find.byKey(const Key('term-latest'))), () async => session.termSent!()]) {
+        await wheel(t, -1);
+        expect(model.offset, 1);
+        await click(t, 2, 5);
+        await back();
+        await t.pump();
+        expect(model.offset, 0);
+        await t.pump(wait);
+        expect(opened, isEmpty);
+      }
+      await click(t, 1, 5);
+      await t.pump(wait);
+      expect(opened, hasLength(1));
+    });
+
+    testWidgets('a trackpad pinch in between cancels', (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await start(t);
+        await click(t, 1, 5);
+        final pad = TestPointer(9, PointerDeviceKind.trackpad);
+        await t.sendEventToBinding(pad.panZoomStart(cell(t, 1, 5)));
+        await t.sendEventToBinding(pad.panZoomUpdate(cell(t, 1, 5), scale: 1.5));
+        await t.sendEventToBinding(pad.panZoomEnd());
+        await t.pump(wait);
+        expect(session.zoomOf(3).z, 1.5);
+        expect(opened, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('a new model in between cancels', (t) async {
+      await start(t);
+      await click(t, 1, 5);
+      final other = TermModel()..expect('%3');
+      other.apply(scr(rows));
+      port.models[1] = other;
+      session.apply(WindowsEvent(1, [pane(3)]));
+      await t.pump(wait);
+      expect(painter(t).model, same(other));
+      expect(opened, isEmpty);
+    });
+
+    group('in a window that was not in front', () {
+      late WindowFront front;
+      setUp(() {
+        state.dispose();
+        state = fs = _FilesState(DataDir(tmp.path), windowFront: front = WindowFront());
+        addTearDown(front.dispose);
+      });
+
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+        testWidgets('a click that brings it there does not open (${kind.name})', (t) async {
+          await start(t);
+          final p = TestPointer(5, kind);
+          // The press first, then the focus.
+          front.onWindowBlur();
+          await down(t, p, cell(t, 1, 5));
+          front.onWindowFocus();
+          await up(t, p);
+          expect(Focus.of(t.element(find.byKey(const Key('term-grid')))).hasFocus, isTrue);
+          await t.pump(wait);
+          expect(opened, isEmpty);
+
+          // The focus first, then the press.
+          front.onWindowBlur();
+          front.onWindowFocus();
+          await click(t, 1, 5, kind: kind);
+          await t.pump(wait);
+          expect(opened, isEmpty);
+
+          // In front, a click opens again.
+          await click(t, 1, 5, kind: kind);
+          await t.pump(wait);
+          expect(opened, hasLength(1));
+        });
+      }
+
+      testWidgets('nor with ⌘, and a double click selects', (t) async {
+        await start(t);
+        final key =
+            defaultTargetPlatform == TargetPlatform.macOS ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
+        front.onWindowBlur();
+        await t.sendKeyDownEvent(key);
+        await click(t, 1, 5);
+        await t.sendKeyUpEvent(key);
+        await t.pump(wait);
+        expect(opened, isEmpty);
+
+        await click(t, 1, 5);
+        front.onWindowFocus();
+        await click(t, 1, 5, after: const Duration(milliseconds: 200));
+        expect(painter(t).selection, isNotNull);
+        await t.pump(wait);
+        expect(opened, isEmpty);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux));
     });
 
     testWidgets('a_finger_tap_opens', (t) async {

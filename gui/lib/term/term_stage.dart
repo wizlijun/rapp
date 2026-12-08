@@ -698,6 +698,11 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return TermPoint(y, x);
   }
 
+  void _toBottom() {
+    _dropOpen();
+    _model?.toBottom();
+  }
+
   /// The key bar's PgUp / PgDn ([RemoteSession.termPage]): the rows seen less one, so a line carries over. The
   /// alternate screen (a full-screen program) has no history here: false, the key is the program's.
   bool _page(bool up) {
@@ -844,8 +849,13 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   int? _wakePointer;
 
   void _onDown(PointerDownEvent e) {
+    _dropOpen();
     if (widget.asleep) {
       _wakePointer = e.pointer;
+      // The first click of a double one: the second selects, it does not open.
+      _clicks = 1;
+      _lastClick = e.timeStamp;
+      _lastClickAt = e.localPosition;
       widget.onWake?.call();
       return;
     }
@@ -853,8 +863,9 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     _takeFocus();
     widget.state.blurPicture();
     _stopFling();
-    _dropOpen();
-    _landed = (pointer: e.pointer, target: _targetAt(e.localPosition));
+    // A press that only brings the window to the front opens nothing; all else it does as ever.
+    final brings = widget.state.windowFront?.pressBrings ?? false;
+    _landed = (pointer: e.pointer, target: brings ? null : _targetAt(e.localPosition));
     // A new gesture: part of a row left by the last one is not this one's.
     _wheelAcc = 0;
     if (e.kind == PointerDeviceKind.touch) return _touch.down(e);
@@ -1212,7 +1223,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   void _sentInput() {
     final m = _model;
     if (m == null) return;
-    if (m.offset > 0) m.toBottom();
+    if (m.offset > 0) _toBottom();
     // Already waiting: the earlier screen and its clock still stand.
     if (_echoFrom != null) return;
     _echoFrom = m.screen;
@@ -1418,7 +1429,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                             : m.newOutput
                                 ? '有新输出 · 回到最新'
                                 : '正在看历史 · 回到最新',
-                        onTap: m.toBottom,
+                        onTap: _toBottom,
                       ),
                     ),
                 ],
