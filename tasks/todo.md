@@ -3196,7 +3196,8 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [x] 演示模式：「还没有设备」卡片的「看演示」。iPhone 18 Pro Max 和 iPad Pro 13 模拟器走过进入、打开会话；iPhone 上还走过回答、退出
 - [x] 主题名换成 Hologram、Terminal、Ink（app 和官网，各语言都用英文）
 - [ ] 真机看一遍演示：切到后台再回来，会话能接上；安卓也看一遍（没在安卓上跑过）
-- [ ] GPLv3 第 7 条的 App Store 附加许可：要 frankdzh 同意，或重写他还留着的 14 行（`gui/lib/service_control.dart` 12 行、它的测试 2 行）。没办妥不能公开分发
+- [x] GPLv3 第 7 条的 App Store 附加许可：`LICENSE-APP-STORE.md`。用户 2026-12-08 转告 frankdzh 同意；商店版链接进去的第三方代码里没有 GPL（Rust 依赖按 cargo metadata 核对，librime 包里没有 octagram 插件）
+- [ ] 请 frankdzh 留一份书面同意（GitHub 评论或邮件），仓库里现在只有用户的转告
 - [ ] 官网和别的安装包里还带着主题的电影标志图，要不要也去掉由用户定
 - [ ] 中国大陆 App 备案；之后填备案号、安全评估、AIGC、销售地区
 - [ ] 审核联系人、连真电脑的录像、加密出口合规的回答
