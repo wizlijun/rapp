@@ -73,7 +73,7 @@ fn watches(b: &Rig) -> usize {
 async fn until_watched(b: &Rig, n: usize) {
     let end = Instant::now() + LONG;
     while watches(b) <= n {
-        assert!(Instant::now() < end, "nobody follows");
+        assert!(Instant::now() < end, "no `wait` got as far as the lists");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -247,7 +247,8 @@ async fn wait_outlives_a_cut() {
     let sent = b.ok(None, &["send", &w, "/bin/bash hold.sh"]).await;
     let seq = sent.trim();
     let n = watches(&b);
-    let (r, ()) = tokio::join!(a.rapp(None, &["wait", "mini/w", "--after", seq]), async {
+    let wait = ["wait", "mini/w", "--after", seq];
+    let (r, ()) = tokio::join!(a.rapp(None, &wait), async {
         until_watched(&b, n).await;
         relay.stop().await;
         // It stops while A cannot see it.
@@ -261,6 +262,8 @@ async fn wait_outlives_a_cut() {
     let sent = b.ok(None, &["send", &w, "/bin/bash hold.sh"]).await;
     let seq = sent.trim();
     let gate = LanGate::start().await;
+    let wait = ["wait", "mini/w", "--after", seq, "--timeout", "8"];
+    let timeout = Duration::from_secs(8);
     for silent in [false, true] {
         if silent {
             gate.forward_to(a_addr(&b.svc));
@@ -270,16 +273,17 @@ async fn wait_outlives_a_cut() {
             assert_eq!(a.ls_on("mini").await.len(), 1);
         }
         let (n, began) = (watches(&b), Instant::now());
-        let (r, ()) = tokio::join!(a.rapp(None, &["wait", "mini/w", "--after", seq, "--timeout", "8"]), async {
+        let (r, ()) = tokio::join!(a.rapp(None, &wait), async {
             until_watched(&b, n).await;
             if silent {
                 gate.close();
             } else {
                 relay.stop().await;
             }
+            assert!(began.elapsed() < timeout, "too slow to test anything: cut after {:?}", began.elapsed());
         });
         // Neither `gone` nor `working`: nobody knows.
         assert_eq!((r.code, &*r.out, &*r.err), (3, "", "mini：连不上，什么都没做\n"), "silent: {silent}");
-        assert!(began.elapsed() >= Duration::from_secs(8), "silent: {silent}: {:?}", began.elapsed());
+        assert!(began.elapsed() >= timeout, "silent: {silent}: {:?}", began.elapsed());
     }
 }
