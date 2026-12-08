@@ -74,6 +74,23 @@ public final class MicTap {
     frames = 0
   }
 
+  /// `format` with its first channel only, as `first` makes it.
+  public static func mono(_ format: AVAudioFormat) -> AVAudioFormat? {
+    AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false)
+  }
+
+  /// The first channel of a float `buffer`, copied into `format` (from `mono`): with voice processing that is the
+  /// processed voice, and the others are not for listening to.
+  public static func first(_ buffer: AVAudioPCMBuffer, as format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    guard buffer.frameLength > 0, let from = buffer.floatChannelData?[0],
+          let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
+          let to = out.floatChannelData?[0] else { return nil }
+    out.frameLength = buffer.frameLength
+    let step = buffer.stride
+    for i in 0..<Int(buffer.frameLength) { to[i] = from[i * step] }
+    return out
+  }
+
   /// A copy of `buffer`: the tap's own may be reused once its block returns.
   public static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
     guard buffer.frameLength > 0,
