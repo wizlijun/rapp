@@ -196,7 +196,7 @@ class ComposerModel extends ChangeNotifier {
   bool _inlineDetachedDraft = false;
 
   List<BlockChip> get nativeBlocks => [for (final b in blocks)
-    BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name)];
+    BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name, path: b.path)];
 
   /// Holds [b] and gives its mark; null (and [b] dropped) when every mark is in use. [beside] is text
   /// going in with it.
@@ -973,23 +973,53 @@ class ComposerModel extends ChangeNotifier {
   /// row's text runs join up, and a row without text does not come. With [old]'s editor still
   /// attached, its text is read for the draft. Returns each of [old]'s rows that came over with the
   /// row made for it, in order.
-  Map<Outgoing, Outgoing> adoptFrom(ComposerModel old) {
+  ///
+  /// [keepBlocks] (a terminal, whose port holds the blocks on): they come too, in the draft and in the rows, and what is
+  /// still being picked or pasted for [old] comes here.
+  Map<Outgoing, Outgoing> adoptFrom(ComposerModel old, {bool keepBlocks = false}) {
+    List<Object> left(Outgoing o) {
+      final parts = o.parts.skip(o.sent);
+      if (keepBlocks) return parts.toList();
+      final t = parts.whereType<String>().join();
+      return [if (t.isNotEmpty) t];
+    }
+
     final made = <Outgoing, Outgoing>{
       for (final o in [...old._failed, ?old._inFlight])
-        if (o.parts.skip(o.sent).whereType<String>().join() case final t when t.isNotEmpty)
-          o: Outgoing([t], voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? '没有发出去',
+        if (left(o) case final parts when parts.isNotEmpty)
+          o: Outgoing(parts, voice: o.voice, phrase: o.phrase, command: o.command)..failure = o.failure ?? '没有发出去',
     };
     _failed.insertAll(0, made.values);
     // The AI mark (or the heard words) goes with the draft it belongs to, not onto a draft of this composer's own.
-    if (draft.isEmpty) {
-      draft = old.draftText;
+    final takes = draft.isEmpty;
+    if (takes) {
+      if (keepBlocks) {
+        blocks.addAll(old.blocks);
+        _marks.addAll(old._marks);
+        if (old._steps == 0) {
+          // A record ↑ brought back is shown: the text being written waits behind it, with its blocks.
+          _round = old._round;
+          _at = old._at;
+          _kept.addAll(old._kept);
+        }
+      }
+      draft = keepBlocks ? old.draft : old.draftText;
       if (draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
         pendingAi = old.pendingAi;
         pendingHeard ??= old.pendingHeard;
       }
     }
     final e = old._editor;
-    if (e != null) {
+    if (keepBlocks) {
+      old._heir = this;
+      if (takes) {
+        _takeLate(old);
+      } else {
+        for (final b in old.blocks) {
+          onDrop?.call(b.n);
+        }
+      }
+    } else if (e != null) {
       final before = draft;
       e.read().then((t) {
         // Only while nothing here moved on (the new panel attaches a frame later).
@@ -999,6 +1029,31 @@ class ComposerModel extends ChangeNotifier {
     notifyListeners();
     return made;
   }
+
+  /// The text of [old]'s editor, which its draft is a copy behind of. The next editor waits for it ([attach]): only with
+  /// it a block deleted from the text is told from one that just came.
+  void _takeLate(ComposerModel old) {
+    final coming = old._editor?.read().timeout(const Duration(seconds: 1)) ?? old._detaching?.then((_) => old._draft);
+    if (coming == null) return;
+    final epoch = _draftEpoch;
+    Future<void> take() async {
+      try {
+        final text = await coming;
+        if (_disposed || _draftEpoch != epoch) return;
+        draft = text;
+        _dropMissing(text);
+      } catch (_) {} // the draft stays the copy
+    }
+
+    late final Future<void> pending;
+    pending = take().whenComplete(() {
+      if (identical(_detaching, pending)) _detaching = null;
+    });
+    _detaching = pending;
+  }
+
+  /// Who went on with this one's blocks ([adoptFrom]).
+  ComposerModel? _heir;
 
   /// [o] goes back into the composer: what did not go, at the caret, in its order.
   void putBack(Outgoing o) {
@@ -1081,9 +1136,12 @@ class ComposerModel extends ChangeNotifier {
   }
 
   /// A paste, attach or insert result at the caret: its text, then its blocks as chips; a status shown.
-  /// Ignored once the session is gone (a runner answer can come after).
+  /// Once the session is gone (an answer can come after) it goes to the one that went on with the blocks, if any.
   void apply(PasteResult r) {
-    if (_disposed) return;
+    if (_disposed) {
+      _heir?.apply(r);
+      return;
+    }
     // Pasted text never carries a held block's mark: it would stand for that block a second time.
     final s = StringBuffer(_plain(r.text ?? ''));
     for (final b in r.blocks) {

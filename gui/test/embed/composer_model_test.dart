@@ -494,6 +494,94 @@ void main() {
     ]);
   });
 
+  group('adoptFrom with keepBlocks (a terminal)', () {
+    late ComposerModel fresh;
+    late List<int> dropped;
+    setUp(() {
+      dropped = [];
+      fresh = ComposerModel(onDrop: dropped.add);
+    });
+    tearDown(() => fresh.dispose());
+
+    test('the draft keeps its marks, the rows their blocks', () async {
+      ed.value = 'x';
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a.png', path: '/p/a.png')]));
+      ed.value += 'w';
+      await m.submit();
+      m.done(0, 'boom');
+      m.apply(const PasteResult(blocks: [BlockChip(2, 'b.png')]));
+      await m.submit(); // in flight: a block only
+      ed.value = '看';
+      m.apply(const PasteResult(blocks: [BlockChip(3, 'c.png')]));
+      ed.value += '改'; // typed after the last idle copy
+      final olds = [...m.failed, m.inFlight!];
+      final made = fresh.adoptFrom(m, keepBlocks: true);
+      m.dispose();
+      m = ComposerModel(); // the tearDown's
+      expect(made.keys, olds);
+      expect(fresh.retry(fresh.failed.first), [
+        {'text': 'x'},
+        {'block': 1},
+        {'text': 'w'},
+      ]);
+      fresh.done(0, 'boom');
+      expect(fresh.failed.map((o) => o.blocks.single.n), [2, 1]);
+      expect(fresh.failed.last.blocks.single.path, '/p/a.png');
+      // The new editor may come before the old one is read: it waits for that.
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, '看[c.png]改');
+      expect(fresh.draftText, '看改');
+      expect(await fresh.submit(), isA<SubmitPieces>().having((s) => s.pieces, 'pieces', [
+        {'text': '看'},
+        {'block': 3},
+        {'text': '改'},
+      ]));
+      expect(dropped, isEmpty);
+    });
+
+    test('one deleted from the text does not come back', () async {
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a'), BlockChip(2, 'b')]));
+      ed.value = ed.value.substring(1);
+      fresh.adoptFrom(m, keepBlocks: true);
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, '[b]');
+      expect(dropped, [1]);
+    });
+
+    test('without an editor too, and the text ↑ stepped away from keeps its own', () async {
+      m.recall = () => ['sent before'];
+      ed.value = 'now';
+      m.apply(const PasteResult(blocks: [BlockChip(1, 'a')]));
+      expect(m.arrow(true), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(ed.value, 'sent before');
+      await m.detach(ed);
+      fresh.adoptFrom(m, keepBlocks: true);
+      final next = FakeEditor();
+      await fresh.attach(next);
+      expect(next.shown, 'sent before');
+      expect(fresh.arrow(false), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(next.shown, 'now[a]');
+      expect(dropped, isEmpty);
+    });
+
+    test('a pick that ends after the swap goes into the new one', () async {
+      final pick = Completer<PasteResult>();
+      final applied = m.applyPending(pick.future);
+      fresh.adoptFrom(m, keepBlocks: true);
+      m.dispose();
+      m = ComposerModel(); // the tearDown's
+      await Future<void>.delayed(Duration.zero);
+      pick.complete(const PasteResult(blocks: [BlockChip(1, 'a')]));
+      await applied;
+      expect(fresh.blocks.single.n, 1);
+      expect(fresh.draft.length, 1);
+    });
+  });
+
   test('adoptFrom keeps the phrase and command flags of the rows it rebuilds', () {
     m.submitText('/clear', command: true);
     m.done(0, 'boom'); // a failed command

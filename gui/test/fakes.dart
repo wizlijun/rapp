@@ -215,6 +215,8 @@ class FakeSessionPort extends SessionPort {
 
 /// A terminal port that never touches the network: records calls, and the test sets the model and panes.
 class FakeTermSessionPort extends TermSessionPort {
+  FakeTermSessionPort({super.source, super.pasted});
+
   final calls = <(String, Map<String, Object?>)>[];
   final models = <Object, TermModel>{};
   final paneLists = <Object, List<TermPane>>{};

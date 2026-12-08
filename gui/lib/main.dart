@@ -55,7 +55,11 @@ import 'voice_ime.dart';
   required PlatformCaps platformCaps,
   required String bin,
   required String os,
+  required DataDir Function() data,
 }) {
+  // The data root can move: asked each time.
+  TermSessionPort termPort() => TermSessionPort(
+      pasted: () => data().pastedDir, denied: () => deniedPlaces(Platform.environment, os, data()));
   if (platformCaps.workerSessions) {
     final shell = DesktopShell.forCaps(platformCaps);
     final sessionExe = findBinary('rapp-session', bin, os) ??
@@ -64,11 +68,11 @@ import 'voice_ime.dart';
         shell is WindowsDesktopShell ? WindowsSessionHost(shell: shell) : LinuxSessionHost();
     return (
       port: WorkerSessionPort(ProcessSessionLinks(sessionExe), host),
-      termPort: TermSessionPort(),
+      termPort: termPort(),
     );
   }
   if (platformCaps.hasService) {
-    return (port: ChannelSessionPort(), termPort: TermSessionPort());
+    return (port: ChannelSessionPort(), termPort: termPort());
   }
   return (port: null, termPort: null);
 }
@@ -136,7 +140,7 @@ Future<void> main(List<String> args) async {
   final prefs = UiPrefs.load(data.prefsDir() ?? data.localDir);
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
-  final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os);
+  final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os, data: () => mainState?.data ?? data);
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (built.port != null) {
@@ -172,7 +176,7 @@ Future<void> main(List<String> args) async {
       quick: quick,
       quickSync: quickSync,
       port: port,
-      termPort: port == null ? null : (built.termPort ?? TermSessionPort()),
+      termPort: port == null ? null : built.termPort,
       doubleClick: doubleClick,
       profiles: AppProfileStore.load(data.sharedDir, builtin),
       stateRules: await StateRulesLibrary.load(data, builtinRules),

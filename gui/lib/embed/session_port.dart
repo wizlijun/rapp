@@ -119,7 +119,7 @@ class MenuEntry {
 
 /// A composer block held by the runner (pasted image, long text, file…), shown as a chip.
 class BlockChip {
-  const BlockChip(this.n, this.label, {this.kind, this.bytes, this.text, this.name, this.mark});
+  const BlockChip(this.n, this.label, {this.kind, this.bytes, this.text, this.name, this.mark, this.path});
   final int n;
   final String label;
   /// A composer's local UTF-16 marker, used only for native editor handoff.
@@ -132,8 +132,11 @@ class BlockChip {
   /// Full pasted text; only for `kind == 'text'`.
   final String? text;
 
-  /// File name; only for `kind == 'file'`.
+  /// File name; only for `kind == 'file'`, and an image of a text terminal.
   final String? name;
+
+  /// The copy here that is sent; only for an image or a file of a text terminal.
+  final String? path;
 }
 
 /// What a composer paste or attach produced: text to insert, blocks to add, a status to show,

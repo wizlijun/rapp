@@ -390,6 +390,7 @@ class MainState extends ChangeNotifier {
     if (saveError != null) hint = '快捷区设置没有保存：${_fsReason(saveError)}';
     _portSub = port?.events.listen(_onPortEvent);
     _termSub = termPort?.events.listen(_onPortEvent);
+    termPort?.files = _filesApi;
     if (defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.windows) {
@@ -4340,6 +4341,7 @@ class MainState extends ChangeNotifier {
         if (sid != null) ?_starts.remove(sid),
     });
     _records.remove(r.key);
+    termPort?.release(r.key);
     _remap();
     if (currentKey == r.key) {
       _currentEnded(() => isDesktopScreen(r.app) && _records.containsKey('${r.id}/desktop:')
@@ -4349,7 +4351,7 @@ class MainState extends ChangeNotifier {
   }
 
   /// The old session [old] of a reconnect goes for good and [fresh] stands for the window now:
-  /// what was written in the old composer carries over (text only).
+  /// what was written in the old composer carries over (text only; a terminal's blocks too, its port holds them on).
   void _dropOld(Object old, Object? fresh) {
     final gone = remote.remove(old);
     _forgetAppRules(old);
@@ -4368,7 +4370,7 @@ class MainState extends ChangeNotifier {
         if (original != null) gone.composer.keepNow(original);
       }
     }
-    final moved = to?.composer.adoptFrom(gone.composer);
+    final moved = to?.composer.adoptFrom(gone.composer, keepBlocks: isTermApp(gone.appId));
     to?.adoptZoom(gone);
     recorder.detach(gone, to: to, moved: moved);
     gone.dispose();
@@ -4485,6 +4487,7 @@ class MainState extends ChangeNotifier {
       r.path = s.path;
     }
     r.sid = s.sid;
+    if (term) termPort!.bind(s.sid, key: r.key, device: r.id, term: r.app, here: r.id == data.deviceId());
     _starts[s.sid] = _Start(s.sid);
     _releaseUnlockBusy(r);
     _unlockSeen.remove(s.sid);
@@ -4496,7 +4499,7 @@ class MainState extends ChangeNotifier {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectWindow(s.sid, w);
         },
         onStream: (choice) => _streamChanged(r, choice),
-        onDropBlock: (n) => portOf(s.sid)!.composerDropBlock(s.sid, n),
+        onDropBlock: (n) => (term ? termPort! : port!).composerDropBlock(s.sid, n),
         appId: r.app,
         onReturn: () {
           if (_liveSid(s.sid)) portOf(s.sid)!.key(s.sid, returnKeyCode, 0);
