@@ -68,6 +68,9 @@ fn unwrap(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     }
 }
 
+/// A row of the box with its colours, and whether a panel beside it was cut off.
+type Raw<'a> = (&'a str, bool);
+
 const BAR: char = '┃';
 const BUTTONS: [&str; 3] = ["Allow once", "Always allow", "Reject"];
 const OWN_ANSWER: &str = "Type your own answer";
@@ -83,17 +86,23 @@ const REJECTION: [&str; 2] = ["△ Reject permission", "Tell OpenCode what to do
 
 /// The box at the bottom of `lines` (a whole screen, colours kept) that is `cols` wide.
 pub fn opencode(lines: &[String], cols: u16) -> Option<Seen> {
-    let (start, plain) = last_box(lines)?;
+    let (raw, plain) = last_box(lines)?;
     let rows: Vec<&str> = plain.iter().map(String::as_str).collect();
     let title = rows.iter().position(|r| !r.trim().is_empty())?;
-    if !drawn_to_its_edge(&lines[start + title]) {
+    if !drawn_to_its_edge(raw[title].0) {
         return None;
     }
-    let (ask, allow_focused) = match rows[title].trim() {
-        PERMISSION => permission(&rows, title, &lines[start..], cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1)?,
+    let cells = |r: &str| width(&crate::screen::strip_escapes(r));
+    let edge = cells(raw[title].0);
+    // Beside a panel the box is narrower than the window.
+    let cols = cols.min(u16::try_from(edge).unwrap_or(u16::MAX));
+    let (mut ask, allow_focused) = match rows[title].trim() {
+        PERMISSION => permission(&rows, title, &raw, cols >= MIN_SIZE.0 && lines.len() >= MIN_SIZE.1)?,
         "Questions" => (question(&rows[title + 1..], usize::from(cols))?, false),
         _ => return None,
     };
+    // A row cut elsewhere than the title was not cut at the panel, and something of it may be missing.
+    ask.whole &= raw.iter().all(|&(r, cut)| !cut || cells(r) == edge);
     Some(Seen { ask, cols, allow_focused })
 }
 
@@ -105,14 +114,40 @@ pub fn confirms_rejection(lines: &[String]) -> bool {
     said.next() == Some(REJECTION[0]) && said.next() == Some(REJECTION[1]) && said.next().is_some_and(|r| r.starts_with("enter "))
 }
 
-/// The rows behind the bar, down to the end of the screen, without it, and where they begin. What the program itself
-/// shows in the box has the bar in front as well, so nothing it shows can begin a box: the title is the first thing
-/// in there.
-fn last_box(lines: &[String]) -> Option<(usize, Vec<String>)> {
+/// The rows behind the bar, down to the end of the screen: with their colours (and whether a panel was cut off), and
+/// as text without the bar. What the program itself shows in the box has the bar in front as well, so nothing it shows
+/// can begin a box: the title is the first thing in there.
+fn last_box(lines: &[String]) -> Option<(Vec<Raw<'_>>, Vec<String>)> {
     let plain: Vec<String> = lines.iter().map(|l| crate::screen::strip_escapes(l).trim_end().to_string()).collect();
     let end = plain.iter().rposition(|l| !l.is_empty())?;
     let start = plain[..=end].iter().rposition(|l| !l.trim_start().starts_with(BAR)).map_or(0, |i| i + 1);
-    Some((start, plain[start..=end].iter().map(|l| l.trim_start().trim_start_matches(BAR).to_string()).collect()))
+    let raw: Vec<Raw> = lines[start..=end].iter().map(|l| without_panel(l)).collect();
+    let text = |r: &str| crate::screen::strip_escapes(r).trim().trim_start_matches(BAR).to_string();
+    let plain = raw.iter().map(|(r, _)| text(r)).collect();
+    Some((raw, plain))
+}
+
+/// A row of a box without the panel that a window of more than 120 columns has on the right, and whether it had one.
+/// Behind the box comes a margin in the colour of the one on its left, which nothing in the box has; then the panel.
+fn without_panel(raw: &str) -> Raw<'_> {
+    let (mut now, mut left) = (None, None);
+    let (mut boxed, mut behind) = (false, false);
+    let mut rest = raw;
+    while let Some(c) = rest.chars().next() {
+        if let Some((sgr, after)) = rest.strip_prefix("\x1b[").and_then(|r| r.split_once('m')) {
+            now = sgr.split_once("48;").map(|(_, bg)| bg);
+            rest = after;
+            continue;
+        }
+        let margin = now == *left.get_or_insert(now);
+        if behind && !margin {
+            return (&raw[..raw.len() - rest.len()], true);
+        }
+        behind |= boxed && margin;
+        boxed |= c == BAR && !margin;
+        rest = &rest[c.len_utf8()..];
+    }
+    (raw, false)
 }
 
 /// Whether the row of a box still has the margin on its right, which looks like the one on its left. A window made
@@ -140,7 +175,7 @@ fn drawn_to_its_edge(raw: &str) -> bool {
     inside.is_some() && left == Some(now.clone()) && inside != Some(now)
 }
 
-fn permission(rows: &[&str], title: usize, raw: &[String], tried: bool) -> Option<(Ask, bool)> {
+fn permission(rows: &[&str], title: usize, raw: &[Raw], tried: bool) -> Option<(Ask, bool)> {
     // The last such row: one that the command shows is above it. OpenCode leaves "Always allow" out for some commands;
     // those were not tried.
     let buttons = rows.iter().rposition(|r| r.trim_start().starts_with(BUTTONS[0]))?;
@@ -165,7 +200,7 @@ fn permission(rows: &[&str], title: usize, raw: &[String], tried: bool) -> Optio
     };
     let (text, all) = clean(&text)?;
     let ask = Ask { kind: kind.into(), text, options: vec![], whole: whole && all && tried };
-    Some((ask, allow_focused(&raw[buttons])))
+    Some((ask, allow_focused(raw[buttons].0)))
 }
 
 /// Characters that are drawn as themselves, one after the other. Others may be drawn as nothing, over their neighbours
@@ -229,7 +264,7 @@ fn clean(text: &str) -> Option<(String, bool)> {
 
 /// Cells, near enough to tell a row that reaches the edge.
 fn width(s: &str) -> usize {
-    s.chars().map(|c| if c as u32 >= 0x1100 && !('─'..='▟').contains(&c) { 2 } else { 1 }).sum()
+    s.chars().map(|c| if matches!(c as u32, 0x1100..=0x115f | 0x2e80..) { 2 } else { 1 }).sum()
 }
 
 #[cfg(test)]
@@ -312,6 +347,58 @@ pub(super) mod tests {
         assert!(opencode(&l[40 - 24..], 120).unwrap().ask.whole);
         assert!(!opencode(&l[40 - 23..], 120).unwrap().ask.whole);
         assert!(!opencode(&l, 39).unwrap().ask.whole);
+    }
+
+    #[test]
+    fn the_side_panel_of_a_wide_window_is_not_part_of_the_box() {
+        let wrapped = "echo w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22\nw23 w24 w25 w26 w27 w28 w29 > long.txt";
+        for (name, cols, want, focused) in [
+            ("permission-121", 79, ask("command", "touch wide.txt", &[], true), true),
+            ("permission-141", 99, ask("command", "touch wide.txt", &[], true), true),
+            ("permission-wrap-141", 99, ask("command", wrapped, &[], true), true),
+            ("edit-141", 99, ask("edit", "note.txt", &[], false), true),
+            ("question-141", 99, ask("question", "选一个颜色", &["Red", "Blue", "Green"], true), false),
+        ] {
+            assert_eq!(seen(name), Some(Seen { ask: want, cols, allow_focused: focused }), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_command_row_that_ends_before_the_box_does_is_not_whole() {
+        let (cols, mut l) = sample("permission-141");
+        let i = l.iter().position(|r| r.contains("$ touch wide.txt")).unwrap();
+        // The colour behind the box, in the middle of the row: what follows would be taken for the panel.
+        l[i] = l[i].replace("$ touch wide.txt     ", "$ touch wide.txt\x1b[0;48;2;8;8;8m  \x1b[0;48;2;20;20;20m; rm");
+        assert_ne!(opencode(&l, cols).map(|s| s.ask.whole), Some(true));
+    }
+
+    #[test]
+    fn a_wide_window_being_resized_never_shows_another_command() {
+        for name in ["permission-141", "permission-wrap-141"] {
+            let (cols, lines) = sample(name);
+            for to in (40..=200).filter(|&c| c != cols) {
+                let mut emu = crate::pty::grid::Emu::new(cols, lines.len() as u16);
+                emu.feed(b"\x1b[?1049h");
+                for (i, l) in lines.iter().enumerate() {
+                    emu.feed(format!("\x1b[{};1H{l}", i + 1).as_bytes());
+                }
+                emu.resize(to, lines.len() as u16);
+                if let Some(s) = opencode(&emu.screen().lines, emu.screen().cols) {
+                    assert_eq!(Some(s.ask), seen(name).map(|s| s.ask), "{name} {to}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_second_step_of_refusing_is_known_beside_the_side_panel() {
+        let (_, mut l) = sample("permission-141");
+        let at = |l: &[String], t: &str| l.iter().position(|r| r.contains(t)).unwrap();
+        let (title, cmd, buttons) = (at(&l, "Permission required"), at(&l, "$ touch wide.txt"), at(&l, "Always allow"));
+        l[title] = l[title].replace("Permission required", "Reject permission  ");
+        l[buttons] = l[cmd].replace("$ touch wide.txt          ", "enter confirm  esc cancel ");
+        l[cmd] = l[cmd].replace("$ touch wide.txt                    ", REJECTION[1]);
+        assert!(confirms_rejection(&l));
     }
 
     #[test]
