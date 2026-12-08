@@ -24,6 +24,7 @@ rApp 的所有数据都在这个目录里。
 - `local/`：本机私有，不同步。口令、密钥、`service.json`、`hosts.json` 等机密只在这里。
   `local/drafts/` 是没发出去的草稿，每个会话一个文件。
   `local/id-changed.json` 记这台设备的编号换过（旧编号、新编号、时间）。`local/relay-registered.json` 记已经在哪个中继登记过这个编号。`local/device-names.json` 是别的设备名字的本机缓存。`local/ctx.json` 记各项目的上下文仓库在这台的哪个目录（`rapp ctx here` 写）。
+  `local/auth/` 是通行包（`rapp auth`）：`out/` 是这台给出去的，`in/` 是这台收到的，`log.jsonl` 记什么时候给了谁、谁来取过。里面有通行证，没有真密钥。
   不要把 `local/` 拷到别的电脑上用：两台设备会用同一个编号，后一台会被改号。
 
 ## 同步
