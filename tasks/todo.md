@@ -3320,6 +3320,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] iPhone：改回「标准」，再按住说话，和以前一样
 - [ ] Mac：同样点「麦克风模式」选语音突显，按住说话能认；正在放的音乐没有明显变小
 - [ ] 戴蓝牙耳机时按住说话
+- 开麦克风更快、按下不卡（feat/mic-fast，`2026-12-02-rapp-voice-ready-design.md` §7）：
+  - [x] iPhone Duo 程序自动按：界面不冻，冷启动约 300 ms（语音突显），待命时 1 ms
+  - [ ] iPhone 正在放音乐时说一句，松手约 10 秒后音乐接着放；没放音乐时，橙点约 1 分钟后灭；切走 app 立刻灭
+  - [ ] Mac：按住说话、连着按、换耳机后再按
 - 另外看到的旧问题：iPhone 上 rApp 偶尔崩在 `rapp-hub` 线程（`Callback invoked after it has been deleted`，`gui/lib/hub_ffi.dart` 的回调关掉后又被调用）。0.15.115、0.15.133 就有，像是退出 app 时；没修
 
 ## 终端里的文件点一下就打开（feat/term-open-files，2026-12-08）
