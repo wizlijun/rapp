@@ -102,7 +102,7 @@ void main() {
   test('a companion is no document that has one', () {
     expect(isCompanion('/d/files/cards/t/a.md.card.md'), isTrue);
     expect(isCompanion(r'C:\d\files\cards\C\t\a.md.toc.md'), isTrue);
-    for (final p in ['/d/files/cards/t/a.md', '/t/a.card.md', '/t/a.md']) {
+    for (final p in ['/d/files/cards/t/a.md', '/d/myfiles/cards/a.toc.md', '/t/a.card.md', '/t/a.md']) {
       expect(isCompanion(p), isFalse, reason: p);
     }
   });
@@ -172,6 +172,16 @@ void main() {
       t.emit({'event': 'terms', 'id': 'm1', 'error': 'offline'});
       await pumpEventQueue();
       expect(b.whyNotAsk(), '连不上对方');
+    });
+
+    test('a document on a network share of Windows can have no card', () async {
+      await list({'ps': ps, 'shell': false, 'reply': true});
+      for (final source in [r'\\?\UNC\server\share\a.md', r'\\server\share\a.md']) {
+        expect(of(source).whyNotAsk(), '这个位置的文件不能有卡片', reason: source);
+      }
+      for (final source in [r'\\?\C:\t\a.md', r'C:\t\a.md', r'/t/\\a.md']) {
+        expect(of(source).whyNotAsk(), isNull, reason: source);
+      }
     });
 
     test('askForCard sends once, for the state that was seen', () async {

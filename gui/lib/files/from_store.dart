@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import '../view/beside.dart' show isCompanion;
 import 'came.dart';
 
 /// One of them.
@@ -68,10 +69,6 @@ String? _sourceOf(List<String> at) {
   return '/${at.join('/')}';
 }
 
-/// Whether [source] is a card or an outline that `rapp res card` or `toc` wrote there (`place` in rust/cli/src/res_beside.rs):
-/// it came with its document, and is shown with that.
-bool _isCompanion(String? source) => source != null && RegExp(r'([/\\])files\1cards\1.+\.(card|toc)\.md$').hasMatch(source);
-
 bool _isDay(String name) {
   if (!RegExp(r'^\d{8}$').hasMatch(name)) return false;
   final month = int.parse(name.substring(4, 6)), day = int.parse(name.substring(6));
@@ -87,7 +84,8 @@ List<FromFile> _list(String from) {
     final s = FileStat.statSync(e.path);
     if (at.length < 2 || s.type != FileSystemEntityType.file) continue;
     final source = _sourceOf(at.sublist(1));
-    if (_isCompanion(source)) continue;
+    // It came with its document, and is shown with that.
+    if (source != null && isCompanion(source)) continue;
     out.add(FromFile(device: at.first, path: e.path, source: source, at: cameAt(e.path, s), size: s.size));
   }
   return out..sort((a, b) => b.at.compareTo(a.at));

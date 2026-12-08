@@ -26,11 +26,12 @@ Future<void> openViewer(BuildContext context, ViewFile f) =>
 /// How often a card that was asked for is looked for, and how long.
 const _lookEvery = Duration(seconds: 5), _lookFor = Duration(minutes: 3);
 
-Future<List<MdBlock>> _read(String path, ViewKind kind) async {
+/// The copy [path]. [card]: it is one, and keeps its lines.
+Future<List<MdBlock>> _read(String path, ViewKind kind, {required bool card}) async {
   // A byte order mark is dropped.
   final text = const Utf8Decoder(allowMalformed: true).convert(await File(path).readAsBytes()).replaceAll(RegExp(r'\r\n?'), '\n');
   if (kind != ViewKind.markdown) return parsePlain(text);
-  return parseApart(text, parse: path.endsWith('.card.md') ? parseCard : parseMarkdown);
+  return parseApart(text, parse: card ? parseCard : parseMarkdown);
 }
 
 /// A card or an outline that is here. [old]: the document was changed after it was written.
@@ -104,7 +105,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Future<void> _load() async {
     List<MdBlock>? blocks;
     try {
-      blocks = await _read(_file.path, _kind);
+      blocks = await _read(_file.path, _kind, card: isCard(_file.source));
     } catch (_) {}
     if (!mounted) return;
     setState(() {
@@ -150,7 +151,7 @@ class _ViewerPageState extends State<ViewerPage> {
         final path = await beside.fetch(f);
         // A copy has the time of its source.
         DateTime changed(String path) => FileStat.statSync(path).modified;
-        c = (blocks: await _read(path, ViewKind.markdown), old: changed(path).isBefore(changed(_file.path)));
+        c = (blocks: await _read(path, ViewKind.markdown, card: isCard(f.path)), old: changed(path).isBefore(changed(_file.path)));
       }
     } on FileError catch (e) {
       if (e is! FileTooBig && e.why != 'gone') rethrow;

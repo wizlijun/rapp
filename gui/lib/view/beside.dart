@@ -28,6 +28,9 @@ class NotAsked implements Exception {
   String toString() => words;
 }
 
+/// What the name of a companion has behind that of its document.
+const _card = '.card.md', _toc = '.toc.md';
+
 final _drive = RegExp(r'^[A-Za-z]:[\\/]');
 
 /// [path] as programs take it: on Windows one on a drive is listed as `\\?\C:\…`, which many do not.
@@ -42,17 +45,21 @@ String _slashed(String path) {
   return _drive.hasMatch(told) ? told.replaceAll(r'\', '/') : path;
 }
 
-/// How the path of a companion of the document [source] ends, but for `.card.md` or `.toc.md`: `place` in
+/// How the path of a companion of the document [source] ends, but for [_card] or [_toc]: `place` in
 /// `rust/cli/src/res_beside.rs` puts it there.
 String _placeOf(String source) {
   final path = _slashed(source);
   return '/files/cards/${_drive.hasMatch(path) ? path.replaceFirst(':', '') : path.replaceFirst('/', '')}';
 }
 
-final _companion = RegExp(r'/files/cards/.+\.(card|toc)\.md$');
+final _companion = RegExp(r'([/\\])files\1cards\1.+\.(card|toc)\.md$');
 
-/// Whether [path] is itself a card or an outline: it has none.
-bool isCompanion(String path) => _companion.hasMatch(_slashed(path));
+/// Whether the file with this [path] on its device is itself a card or an outline, by its place: a project may have files with
+/// such names.
+bool isCompanion(String path) => _companion.hasMatch(path);
+
+/// Whether the file with this [path] on its device is a card, in the same way.
+bool isCard(String path) => isCompanion(path) && path.endsWith(_card);
 
 /// Most bytes a reply takes (`MAX_TEXT` in `rust/term/src/pty/reply.rs`).
 const _maxRequest = 3000;
@@ -99,7 +106,7 @@ class SessionBeside implements Beside {
     final list = await api.list(device, term) ?? (throw const FileError('old version'));
     final place = _placeOf(source);
     TermFile? of(String end) => list.items.where((f) => f.own && _slashed(f.path).endsWith('$place$end')).firstOrNull;
-    return (card: of('.card.md'), toc: of('.toc.md'));
+    return (card: of(_card), toc: of(_toc));
   }
 
   @override
@@ -115,6 +122,8 @@ class SessionBeside implements Beside {
 
   @override
   String? whyNotAsk() {
+    // On a network share of Windows: `store::below` in `rust/conn/src/res/store.rs` has no place for its companions.
+    if (_told(source).startsWith(r'\\')) return '这个位置的文件不能有卡片';
     final list = hub.termLists[device], row = _row, ps = row?.ps;
     if (list == null || list.error != null) return '连不上对方';
     if (row == null) return '那个会话已经结束';

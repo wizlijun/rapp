@@ -482,7 +482,9 @@ void main() {
 
     /// A companion's copy, written [after] the document.
     String companion(String end, String text, {Duration after = const Duration(minutes: 1)}) {
-      final f = File('${tmp.path}/a.md.$end')..writeAsStringSync(text);
+      final f = File('${tmp.path}/files/cards/w/docs/a.md.$end')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
       f.setLastModifiedSync(DateTime.now().add(after));
       return f.path;
     }
@@ -512,6 +514,19 @@ void main() {
       await t.pumpAndSettle();
       expect(sheet, findsNothing);
       expect((b.looks, b.fetched.length), (1, 1));
+    });
+
+    testWidgets('opened by itself it keeps its lines too; a project\'s own file of such a name is Markdown', (t) async {
+      Directory('$dir/files/cards/t').createSync(recursive: true);
+      for (final (name, words) in [
+        ('files/cards/t/a.md.card.md', 'one\ntwo'),
+        ('files/cards/t/a.md.toc.md', 'one two'),
+        ('x.card.md', 'one two'),
+      ]) {
+        File('$dir/$name').writeAsStringSync('one\ntwo');
+        await open(t, name);
+        expect(has(words), findsWidgets, reason: name);
+      }
     });
 
     testWidgets('one that is older than the document says so', (t) async {
