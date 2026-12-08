@@ -142,6 +142,30 @@ pub struct Shared {
     pub allow_changed: bool,
 }
 
+/// Why `let_in` shared nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LetIn {
+    /// This port is shared with every device: one more on its list would shut the others out.
+    Open(u16),
+    Other(String),
+}
+
+/// What `let_out` did with a port.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LetOut {
+    /// The device was the last one: the port is not shared any more.
+    Gone,
+    /// Others still have it.
+    Less,
+    /// It is shared with every device, so with this one too; left as it is.
+    Open,
+    /// The device did not have it.
+    Not,
+}
+
+/// The note of a share `let_in` makes.
+const VAULT_NOTE: &str = "金库";
+
 /// The shares of this device, kept in `local/shares.json` as a JSON array.
 pub struct Shares {
     /// None: `load_readonly`, nothing is ever written.
@@ -234,6 +258,57 @@ impl Shares {
             done.push(Shared { share, allow_changed });
         }
         self.put(&mut items, done.iter().map(|d| d.share.clone()).collect())?;
+        Ok(done)
+    }
+
+    /// Adds `fp` to the devices that may use each of `ports`, saved as one write: all of them or none. A port not shared yet is
+    /// shared with `fp` alone. The shares, in the order of `ports`.
+    pub fn let_in(&self, ports: &[u16], fp: &Fp, pick: Pick) -> Result<Vec<Share>, LetIn> {
+        let mut items = self.items.lock().unwrap();
+        let mut done: Vec<Share> = Vec::new();
+        for &port in ports {
+            let mut share = match items.0.iter().find(|s| s.port == port) {
+                Some(s) if s.allow.is_empty() => return Err(LetIn::Open(port)),
+                Some(s) => s.clone(),
+                None => Share { note: VAULT_NOTE.into(), proto: Some(Proto::Tcp), proto_auto: false, ..Share::new(port) },
+            };
+            if !share.allow.contains(fp) {
+                share.allow.push(*fp);
+            }
+            if share.local.is_none() {
+                let used: Vec<u16> = items.0.iter().chain(&done).filter(|s| s.port != port).filter_map(|s| s.local).collect();
+                share.local = pick(&used);
+            }
+            done.push(share);
+        }
+        self.put(&mut items, done.clone()).map_err(|e| LetIn::Other(format!("{e:#}")))?;
+        Ok(done)
+    }
+
+    /// Takes `fp` off the devices that may use each of `ports`, saved as one write. A list that would be left empty takes its
+    /// share along: an empty one means every device.
+    pub fn let_out(&self, ports: &[u16], fp: &Fp) -> Result<Vec<(u16, LetOut)>> {
+        let mut items = self.items.lock().unwrap();
+        let mut next = items.0.clone();
+        let mut done = Vec::new();
+        for &port in ports {
+            let at = next.iter().position(|s| s.port == port);
+            done.push((port, match at {
+                Some(i) if next[i].allow.is_empty() => LetOut::Open,
+                Some(i) if next[i].allow.iter().all(|f| f == fp) => {
+                    next.remove(i);
+                    LetOut::Gone
+                }
+                Some(i) if next[i].allow.contains(fp) => {
+                    next[i].allow.retain(|f| f != fp);
+                    LetOut::Less
+                }
+                _ => LetOut::Not,
+            }));
+        }
+        if done.iter().any(|(_, d)| matches!(d, LetOut::Gone | LetOut::Less)) {
+            self.save(&mut items, next)?;
+        }
         Ok(done)
     }
 
@@ -369,6 +444,57 @@ pub fn sensitive(port: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const X: Fp = Fp([1; 32]);
+    const Y: Fp = Fp([2; 32]);
+
+    fn table(shares: Vec<Share>) -> (tempfile::TempDir, Shares) {
+        let d = tempfile::tempdir().unwrap();
+        let s = Shares::load(d.path()).0;
+        s.add_all(shares).unwrap();
+        (d, s)
+    }
+
+    /// The table as a restart finds it.
+    fn kept(d: &tempfile::TempDir) -> Vec<(u16, Vec<Fp>)> {
+        Shares::load(d.path()).0.list().into_iter().map(|s| (s.port, s.allow)).collect()
+    }
+
+    #[test]
+    fn one_device_is_let_in() {
+        let (d, s) = table(vec![Share { allow: vec![Y], note: "mine".into(), local: Some(28001), ..Share::new(2) }]);
+        let got = s.let_in(&[1, 2], &X, &|used| Some(used.iter().max().unwrap() + 1)).unwrap();
+        assert_eq!(got.iter().map(|s| (s.port, s.local)).collect::<Vec<_>>(), [(1, Some(28002)), (2, Some(28001))]);
+        assert_eq!((got[0].note.as_str(), got[0].proto, got[0].proto_auto), ("金库", Some(Proto::Tcp), false));
+        assert_eq!(got[1].note, "mine");
+        assert_eq!(kept(&d), [(1, vec![X]), (2, vec![Y, X])]);
+        // Once more changes nothing.
+        s.let_in(&[1, 2], &X, &|_| None).unwrap();
+        assert_eq!(kept(&d), [(1, vec![X]), (2, vec![Y, X])]);
+    }
+
+    #[test]
+    fn a_port_everyone_has_is_not_narrowed_and_then_none_is_shared() {
+        let (d, s) = table(vec![Share::new(2)]);
+        assert_eq!(s.let_in(&[1, 2], &X, &|_| None), Err(LetIn::Open(2)));
+        assert_eq!(kept(&d), [(2, vec![])]);
+    }
+
+    #[test]
+    fn a_full_table_lets_nobody_in() {
+        let (_d, s) = table((1..=MAX_SHARES as u16).map(Share::new).collect());
+        assert_eq!(s.let_in(&[9000], &X, &|_| None), Err(LetIn::Other("limit".into())));
+        assert!(s.get(9000).is_none());
+    }
+
+    /// An empty list would mean every device: the last one out takes the share along.
+    #[test]
+    fn one_device_is_let_out() {
+        let (d, s) = table(vec![Share { allow: vec![X, Y], ..Share::new(1) }, Share { allow: vec![X], ..Share::new(2) }, Share::new(3), Share { allow: vec![Y], ..Share::new(4) }]);
+        let got = s.let_out(&[1, 2, 3, 4, 5], &X).unwrap();
+        assert_eq!(got, [(1, LetOut::Less), (2, LetOut::Gone), (3, LetOut::Open), (4, LetOut::Not), (5, LetOut::Not)]);
+        assert_eq!(kept(&d), [(1, vec![Y]), (3, vec![]), (4, vec![Y])]);
+    }
 
     fn fp(b: u8) -> Fp { Fp([b; 32]) }
     fn share(port: u16) -> Share { Share::new(port) }

@@ -3287,6 +3287,8 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 2. 点「总是允许」：卡片换成以后不再问的范围（`touch *`）。点「返回」，又是那条命令。再点一次「总是允许」，点「确定总是允许」，命令跑了，下次不再问。
 - [ ] 2b. 在电脑上把鼠标移过 “Always allow”：手机卡片也换成范围，不多提醒一次。点「返回」，再点「允许一次」，只允许这一次。
 - [ ] 2c. 让它一次跑四种以上的命令（`mkdir … && cp … && mv … && chmod …`），点「总是允许」：只有「返回」和「进去看」。
+- [ ] 2d. 手机用 5G、CC001 的中继断着时打开 app，等它连上：卡片先只有「进去看」，一分钟内出三个按钮，不用重开 app（分支 `fix/relay-rebind`）。
+- [ ] 2e. 中继断了以后，`service.log` 里 `relay` 从 `connecting` 到 `connected` 不再隔几分钟（2026-12-08 晚 CC001 从固定端口 22028 连中继，反复断两三分钟，同时别的端口一直通；是谁卡的没查到）。
 - [ ] 3. 让它用一条很长的命令写文件：卡片没有「允许」，只有「拒绝」和「进去看」。
 - [ ] 3b. 让它改一个文件：卡片写着文件名，同样只有「拒绝」和「进去看」。让子 agent 跑命令，点「拒绝」，它停下。
 - [ ] 3c. 终端窗口拉到 121 列以上（右边出现一栏）再做第 1 条：手机卡片照样有命令和三个按钮；手机打开会话，正文里没有右边那栏的字。
@@ -3306,8 +3308,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
-- [ ] 解压少占内存（本机分支 `feat/xasr-unpack-memory`，**没合并**）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变；`rapp-speech-xasr` 的测试和 clippy、安卓调试包都过了。2026-12-09 用户要求先降这台 Mac 的负载，停在完整门禁之前；等用户发话再跑、再合
+- [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
+- [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
+- [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
+- [x] 内存小的 iPhone：12 mini（2026-12-09，main 419087e3 的代码）约 11 秒下完、32 秒解压，峰值 935 MB，离系统上限最少还剩 1264 MB；按住说话能认，最长一段 92.7 秒，松手后 187 ms 出定稿
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
@@ -3433,6 +3437,22 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
 - [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
 - 没做：「恢复」改开在「终端」里时没有说明
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [x] `cargo test --workspace`（2026-12-09）：3521 过，3 失败。`bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 在 `main` 上也失败（这台 Mac 的代理）；`get_through_the_relay_goes_on_after_a_break` 等回答超时，单独重跑 4 遍都过。clippy（workspace）干净；Linux 和 Windows 只做过类型检查
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+  - [ ] 5 没有界面的 Linux 主机怎么用密码登录金库那台：命令行里没有「添加设备」，现在要先用有界面的 rApp 连一次
+- 审查后没改的小问题：到期时端口已经被人改成分享给所有设备，`ls` 和 `take` 不提醒；`pack.json` 坏了的通行包 `ls` 看不到；查「别的电脑也连得到」只看 IPv4；`ls --log` 里「来取」多了会把「给」挤出最近 50 条
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁
 
 ## 总览的设备菜单加「重连」（分支 `feat/column-reconnect`，2026-12-09）
 

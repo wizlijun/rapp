@@ -330,7 +330,7 @@ where
     FU: FnMut(),
 {
     let _ = fs::remove_file(&paths.part);
-    let url = pack.url_for_attempt(attempt);
+    let url = pack.url_for_attempt(attempt, super::plan::on_china_time());
     let res = (|| -> std::result::Result<(), DownloadError> {
         let bytes = fetch_url_to_file(&url, pack.size, &paths.part, on_progress)?;
         on_unpacking();
