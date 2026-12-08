@@ -26,6 +26,13 @@ public struct XasrPack: Equatable {
     (self.url, self.size, self.sha256) = (url, size, sha256)
   }
 
+  /// Where the `attempt`th try downloads from: after a failure our site starts from another source (`?n=`).
+  public func url(attempt: Int) -> URL {
+    guard attempt > 0, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+    c.queryItems = [URLQueryItem(name: "n", value: String(attempt % 1000))]
+    return c.url ?? url
+  }
+
   /// Free space a download needs first: the `.part` file, the unpacked graphs and the ones made from them are all on
   /// disk at once, 3.6 times the download (Dart's voiceModelNote says the same number).
   public var roomNeeded: Int64 { 4 * size }

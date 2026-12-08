@@ -57,9 +57,8 @@ class LinuxSpeechModel {
   }) : file = file ?? File(defaultSpeechModelPath(Platform.environment, Platform.operatingSystem)),
        source =
            source ??
-           Uri.parse(
-             'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
-           ),
+           // Our site redirects to whisper.cpp's own copy or to one that is fast here (website/resources.mjs).
+           Uri.parse('https://rapphub.com/dl/whisper-ggml-base.bin'),
        _client = client ?? HttpClient.new;
 
   final File file;
@@ -71,6 +70,8 @@ class LinuxSpeechModel {
   HttpClient? _activeClient;
   bool _valid = false, _failed = false, _disposed = false;
   int received = 0;
+  // Failed tries so far: the next one starts from another source.
+  int _attempt = 0;
 
   /// 「语音识别」 follows the model: called when a download starts, moves (at most 4 times a second) and ends.
   void Function()? onChange;
@@ -150,7 +151,9 @@ class LinuxSpeechModel {
       await file.parent.create(recursive: true);
       stage = await file.parent.createTemp('.download-');
       final part = File('${stage.path}/model');
-      final request = await client.getUrl(source);
+      final request = await client.getUrl(
+        _attempt == 0 ? source : source.replace(queryParameters: {'n': '${_attempt % 1000}'}),
+      );
       final response = await request.close().timeout(
         const Duration(seconds: 30),
       );
@@ -185,6 +188,7 @@ class LinuxSpeechModel {
     } catch (e) {
       if (!_disposed) {
         _failed = true;
+        _attempt++;
         _failure ??= e is FileSystemException ? 'disk' : 'network';
       }
     } finally {

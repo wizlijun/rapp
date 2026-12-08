@@ -1,12 +1,13 @@
-//! The model's download: sherpa-onnx's int8 export of X-ASR-zh-en (Apache-2.0), from that project's own release. It
-//! is never in the app, the repository or on our servers; the user starts the download.
+//! The model's download: sherpa-onnx's int8 export of X-ASR-zh-en (Apache-2.0). `URL` is our site's, which redirects to
+//! that project's own release or to a copy that is fast where the user is (website/resources.mjs). The model is never in
+//! the app, the repository or on our servers; the user starts the download, and only a file with `SHA256` is used.
 use crate::model::{install, Model, TOKENS};
 use anyhow::{bail, Result};
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::Path;
 
-pub const URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2";
+pub const URL: &str = "https://rapphub.com/dl/x-asr-zh-en-480ms-int8-2026-06-05.tar.bz2";
 pub const SIZE: u64 = 133_895_136;
 pub const SHA256: &str = "fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74";
 

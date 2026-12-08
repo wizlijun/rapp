@@ -13,7 +13,7 @@
 - Windows 仍是微信模型（`rust/speech-wx`、`rust/speech-linux/src/win`），这次没动。Linux 仍是 Whisper。
 
 ## 模型
-- X-ASR-zh-en，480 ms 流式，int8，带标点。从 sherpa-onnx 的 GitHub release 下载，133,895,136 字节，sha256 写死在 app 里，对不上就不用。
+- X-ASR-zh-en，480 ms 流式，int8，带标点。文件是 sherpa-onnx 在 GitHub release 上的那一份，经 rapphub.com 选路下载（`2026-12-08-rapp-resource-links-design.md`），133,895,136 字节，sha256 写死在 app 里，对不上就不用。
 - 许可：Apache-2.0。**剩下的风险**：训练数据里的 WenetSpeech、GigaSpeech 只许非商业使用，模型作者的许可能不能覆盖它，没有定论。不打包模型只是减轻我们的责任，不等于没有。
 
 ## 引擎（`rust/speech-xasr`）
