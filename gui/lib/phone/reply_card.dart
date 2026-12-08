@@ -68,11 +68,15 @@ class ReplyActions extends StatelessWidget {
           children.add(const SizedBox(height: 8));
         }
         if (reply.quote != null) {
-          children.add(Text(reply.quote!, style: mono.copyWith(fontSize: style.fontSize), maxLines: 6, overflow: TextOverflow.ellipsis));
+          children.add(Text(reply.quote!, style: mono.copyWith(fontSize: style.fontSize), maxLines: reply.quoteAll ? null : 6, overflow: reply.quoteAll ? null : TextOverflow.ellipsis));
           children.add(const SizedBox(height: 12));
         }
         if (reply.risk != null) {
           children.add(_Stripe(word: reply.risk!.word, why: reply.risk!.why));
+          children.add(const SizedBox(height: 12));
+        }
+        if (reply.note != null) {
+          children.add(Text(reply.note!, style: style.copyWith(color: t.muted)));
           children.add(const SizedBox(height: 12));
         }
       case ReplyKind.review:
@@ -105,6 +109,11 @@ class ReplyActions extends StatelessWidget {
       case ReplyKind.approve:
         final deny = reply.deny;
         final allow = reply.allow;
+        if (allow == null && deny != null) {
+          final refuse = PhoneHoldButton(label: '拒绝', armKey: _arm, onSend: () => _keys(deny, '已拒绝'));
+          children.add(onGoLook == null ? refuse : _pair(refuse, PhoneButton(label: '进去看', primary: true, tall: true, onPressed: onGoLook)));
+          break;
+        }
         children.add(_pair(
           deny == null
               ? null

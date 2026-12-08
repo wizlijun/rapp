@@ -1857,6 +1857,7 @@ mod tests {
             since: 0,
             stopped: 0,
             seq: 1,
+            ask: None,
         };
         let unread = Mutex::new(Unread::new(1000));
         // Still moving (activity 1 s ago): the old rule says no, blocked says yes.

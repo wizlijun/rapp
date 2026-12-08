@@ -233,6 +233,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         input_at: AtomicU64::new(0),
         input_ms: AtomicU64::new(0),
         seq_ms: AtomicU64::new(0),
+        refusing: AtomicU64::new(0),
         ps_seq: AtomicU64::new(0),
         shell_last: AtomicBool::new(false),
         dirty: watch::channel(0).0,
@@ -1030,6 +1031,13 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
+        if let Some(t) = tracker.as_mut().filter(|t| t.ps().is_some_and(|p| p.reads_screen())) {
+            if shared.asks().is_some_and(|s| t.saw(s.ask, s.cols)) {
+                let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+                shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
+            }
+            super::reply::finish_refusal(shared);
+        }
         shared.activity.store(now(), Ordering::Relaxed);
         shared.rev.send_modify(|r| *r += 1);
     }
@@ -1474,6 +1482,7 @@ mod tests {
             input_at: AtomicU64::new(0),
             input_ms: AtomicU64::new(0),
             seq_ms: AtomicU64::new(0),
+            refusing: AtomicU64::new(0),
             ps_seq: AtomicU64::new(0),
             shell_last: AtomicBool::new(false),
             dirty: watch::channel(0).0,
@@ -1626,6 +1635,34 @@ mod tests {
         pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
         let ps = sh.status().ps.unwrap();
         assert_eq!((ps.state.as_str(), ps.kind.as_deref()), ("blocked", Some("permission")));
+    }
+
+    #[test]
+    fn what_opencode_asks_is_read_once_the_screen_has_it() {
+        let (cols, lines) = crate::pty::ask::tests::sample("permission-120");
+        let draw = |from: &str, to: &str| -> Vec<u8> {
+            let rows = lines.iter().enumerate().map(|(i, l)| format!("\x1b[{};1H{}", i + 1, l.replace(from, to)));
+            format!("\x1b[?2026h{}\x1b[?2026l", rows.collect::<String>()).into_bytes()
+        };
+        let (first, second) = (draw("", ""), draw("touch", "rm -f"));
+        // The last box is cut short inside its redraw.
+        let part = &draw("touch", "mv")[..9000];
+        let report = &b"\x1b]7501;state=blocked:kind=permission:app=opencode\x07"[..];
+        let run = |chunks: Vec<&[u8]>| {
+            let (sh, _rx) = shared_with_input(cols, lines.len() as u16);
+            let window = Mutex::new(Window::new(Vec::new()));
+            let (tx, _d) = oneshot::channel();
+            let pty = Chunks(chunks.into_iter().map(|c| c.to_vec()).collect::<Vec<_>>().leak().iter().map(|c| &c[..]).collect());
+            pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
+            let ps = sh.status().ps.unwrap();
+            (ps.seq, ps.ask.map(|a| a.text))
+        };
+        assert_eq!(run(vec![report]), (1, None));
+        assert_eq!(run(vec![report, &first]), (1, Some("touch 120.txt".into())));
+        assert_eq!(run(vec![report, &first, &second]), (2, Some("rm -f 120.txt".into())));
+        assert_eq!(run(vec![report, &first, part]), (1, Some("touch 120.txt".into())));
+        let other = &b"\x1b]7501;state=blocked:kind=permission:app=codex\x07"[..];
+        assert_eq!(run(vec![other, &first]), (1, None));
     }
 
     #[test]
