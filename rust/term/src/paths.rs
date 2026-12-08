@@ -161,7 +161,7 @@ fn keep(s: &str, windows: bool) -> bool {
 }
 
 /// The columns `s` takes on a screen.
-fn width(s: &str) -> usize {
+pub(crate) fn width(s: &str) -> usize {
     s.chars().map(cell_width).sum()
 }
 

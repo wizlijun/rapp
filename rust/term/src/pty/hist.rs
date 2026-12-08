@@ -620,6 +620,100 @@ mod tests {
         assert_eq!(seen(40, &text.replace("\x1b[A", "\x1b[3A")), ("one\n$".into(), false));
     }
 
+    /// Of 108 characters, as Anthropic's are. No 8 of them are twice in it.
+    fn api_key() -> String {
+        let mut n = 7_u32;
+        let mut next = || {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"[(n >> 16) as usize % 64])
+        };
+        format!("sk-ant-api03-{}", (0..95).map(|_| next()).collect::<String>())
+    }
+
+    /// The first 8 characters of `key` in a row that are in `text`.
+    fn piece<'a>(key: &'a str, text: &str) -> Option<&'a str> {
+        (0..=key.len() - 8).map(|i| &key[i..i + 8]).find(|p| text.contains(p))
+    }
+
+    /// A program that breaks lines itself leaves no mark that a row goes on.
+    #[test]
+    fn a_secret_the_program_broke_leaves_no_piece() {
+        let key = api_key();
+        assert_eq!(key.len(), 108);
+        for (left, right) in [("", ""), ("  ", ""), ("│ ", " │"), ("┃  ", "  ┃"), ("| ", " |"), ("▌ ", "")] {
+            // Over 2 rows, and over 3; with words before it one more.
+            for width in [60, 54, 40, 36] {
+                for (name, kind) in [("", ""), ("Authorization: ", "Bearer "), ("Authorization: ", "Basic ")] {
+                    for before in 0..width {
+                        // The key begins anywhere in the row; the names before it are in one piece.
+                        let text = format!("{}{name}{kind}{key}", "x ".repeat(before / 2) + &" ".repeat(before % 2));
+                        if (text.len() - key.len()) / width != before / width {
+                            continue;
+                        }
+                        let rows: Vec<&str> = (0..text.len()).step_by(width).map(|i| &text[i..text.len().min(i + width)]).collect();
+                        let drawn: String = rows.iter().map(|r| format!("{left}{r:width$}{right}\r\n")).collect();
+                        // The widest text there is, and not nearly.
+                        for other in ["", &"wide ".repeat(19)] {
+                            let (seen, _) = seen(100, &format!("{other}\r\n{drawn}\r\nthe end"));
+                            assert_eq!(piece(&key, &seen), None, "{left} {width} {before}\n{seen}");
+                            assert!(seen.contains("‹密钥›") && seen.ends_with("\nthe end"), "{seen}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rows_of_a_broken_secret_stay() {
+        let key = api_key();
+        let box_of = |a: &str, b: &str, c: &str| format!("╭────╮\n│ > {a} │\n│   {b} │\n│   {c} │\n╰────╯\nnext");
+        let rows = |s: String| s.split('\n').map(|r| (r.to_string(), false)).collect::<Vec<_>>();
+        let (text, _) = shot(rows(box_of(&key[..50], &key[50..100], &format!("{} is it", &key[100..]))));
+        assert_eq!(text, box_of("‹密钥›", "‹密钥›", "‹密钥› is it"));
+        // The last row of the terminal's own width, whose rest is a single character.
+        let mut e = Emu::new(107, 5);
+        e.feed(format!("{}\r\n{}\r\n\r\nnext", &key[..107], &key[107..]).as_bytes());
+        assert_eq!(shot(e.plain()).0, "‹密钥›\n‹密钥›\n\nnext");
+    }
+
+    #[test]
+    fn a_list_of_settings_keeps_its_names() {
+        let key = api_key();
+        for above in ["above".into(), "wide".repeat(50)] {
+            let list = |a: &str, b: &str| format!("{above}\nA={a}\nOPENAI_ORG=org-x1\nB2_Key_Name={b}\nDEBUG=true\nURL=\"http://h\"");
+            let rows = list(&key, &key).split('\n').map(|r| (r.to_string(), false)).collect();
+            assert_eq!(shot(rows).0, list("‹密钥›", "‹密钥›"));
+        }
+    }
+
+    #[test]
+    fn prose_behind_a_secret_stays() {
+        let text = |key: &str, next: &str| format!("{}end\nSet it to {key}\n{next}", "wide ".repeat(10));
+        let kept = |next: &str| {
+            let rows = text("sk-0123456789ab", next).split('\n').map(|r| (r.to_string(), false)).collect();
+            shot(rows).0 == text("‹密钥›", next)
+        };
+        assert!(kept("and restart the service afterwards."));
+        assert!(kept("afterwards restart it"));
+        assert!(kept("Port8080: the one it listens on"));
+        assert!(kept("重启服务"));
+        // This could be the rest of it.
+        assert!(!kept("Ab3dEf9hIj"));
+    }
+
+    #[test]
+    fn a_secret_at_the_end_of_a_full_row_goes_on() {
+        let row = |s: &str, on: bool| (s.to_string(), on);
+        for (before, full) in [(26, true), (22, true), (21, false), (5, false)] {
+            let before = "y".repeat(before);
+            // A line of two rows is not as wide as both.
+            let rows = vec![row(&"x".repeat(40), true), row("xx", false), row(&format!("{before} sk-0123456789"), false), row("ab it is", false)];
+            let want = format!("{}\n{before} ‹密钥›\n{} it is", "x".repeat(42), if full { "‹密钥›" } else { "ab" });
+            assert_eq!(shot(rows), (want, false));
+        }
+    }
+
     /// The row was wrapped, and then the program wrote something else into the next one.
     #[test]
     fn a_secret_behind_a_row_that_is_not_its_own_is_masked() {
