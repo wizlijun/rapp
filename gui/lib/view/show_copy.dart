@@ -8,6 +8,7 @@ import '../mobile_channel.dart';
 import '../platform_caps.dart';
 import '../system_open.dart';
 import '../ui/resources_state.dart' show hhmm;
+import 'beside.dart';
 import 'md_view.dart' show isTooHigh;
 
 /// The last name in [path], of any system.
@@ -64,7 +65,7 @@ ViewKind viewKindOf(String path, int size) {
 
 /// A copy here of a file of another device.
 class ViewFile {
-  const ViewFile({required this.path, required this.source, required this.device, this.staleLine});
+  const ViewFile({required this.path, required this.source, required this.device, this.staleLine, this.beside});
   final String path;
 
   /// Its path on [device] (an id).
@@ -72,6 +73,9 @@ class ViewFile {
 
   /// Says that it is a copy from before; null: it is as new as can be.
   final String? staleLine;
+
+  /// Its card and outline; null: there is no session to ask.
+  final Beside? beside;
 }
 
 /// So much of a text is looked at for a NUL, which no text has.

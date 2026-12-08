@@ -124,12 +124,14 @@ class MdController extends ChangeNotifier {
 }
 
 class MdView extends StatefulWidget {
-  const MdView({super.key, required this.blocks, required this.dir, required this.controller, required this.onLink});
+  const MdView({super.key, required this.blocks, required this.dir, this.controller, required this.onLink});
   final List<MdBlock> blocks;
 
   /// Where the document is: its pictures are here or below.
   final String dir;
-  final MdController controller;
+
+  /// Null: nobody jumps, and it is no higher than its blocks.
+  final MdController? controller;
 
   /// A tap on a link, or on a picture that is none: where it leads, as it is written.
   final void Function(String ref) onLink;
@@ -147,34 +149,35 @@ class _MdViewState extends State<MdView> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_jump);
+    widget.controller?.addListener(_jump);
   }
 
   @override
   void didUpdateWidget(MdView old) {
     super.didUpdateWidget(old);
     if (old.controller != widget.controller) {
-      old.controller.removeListener(_jump);
-      widget.controller.addListener(_jump);
+      old.controller?.removeListener(_jump);
+      widget.controller?.addListener(_jump);
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_jump);
+    widget.controller?.removeListener(_jump);
     _scroll.dispose();
     _whole.dispose();
     super.dispose();
   }
 
   void _jump() {
-    setState(() => _from = widget.controller._block.clamp(0, math.max(0, widget.blocks.length - 1)));
+    setState(() => _from = widget.controller!._block.clamp(0, math.max(0, widget.blocks.length - 1)));
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   @override
   Widget build(BuildContext context) {
     final blocks = widget.blocks, from = math.min(_from, blocks.length);
+    final low = widget.controller == null;
     const start = ValueKey('start');
     return LayoutBuilder(builder: (context, c) {
       final width = c.maxWidth - 2 * _inset;
@@ -189,9 +192,10 @@ class _MdViewState extends State<MdView> {
           delegate: _whole,
           child: CustomScrollView(
             controller: _scroll,
-            center: start,
+            shrinkWrap: low,
+            center: low ? null : start,
             slivers: [
-              part(count: from, at: (i) => from - 1 - i),
+              if (!low) part(count: from, at: (i) => from - 1 - i),
               part(key: start, count: blocks.length - from, at: (i) => from + i),
               const SliverToBoxAdapter(child: SizedBox(height: _inset)),
             ],

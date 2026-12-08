@@ -63,6 +63,7 @@ import '../term/term_files.dart';
 import '../term/term_id.dart';
 import '../term/term_session_port.dart';
 import '../term/term_wire.dart' show TermPane, noSuchTextTerminal;
+import '../view/beside.dart';
 import 'app_opens.dart';
 import 'card_memory.dart';
 import 'app_profile_store.dart';
@@ -704,6 +705,7 @@ class MainState extends ChangeNotifier {
         list: () => files()?.askNow() ?? api.list(id, app),
         askOver: _askOver,
         opens: () => id == data.deviceId() ? false : files()?.opens,
+        beside: (source) => _besideOf(api, id, app, source),
         openApp: (app, name) {
           if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
             unawaited(openOrSwitch(id, app, name));
@@ -726,6 +728,13 @@ class MainState extends ChangeNotifier {
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// The card and outline of the file [source] of session [term] of [device]; null: it can have none.
+  Beside? _besideOf(FilesApi api, String device, String term, String source) {
+    final h = hub;
+    if (h == null || isCompanion(source)) return null;
+    return SessionBeside(api: api, hub: h, device: device, term: term, source: source, askOver: _askOver, ended: copiesChanged);
+  }
 
   /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
   /// writing on a screen, and live as long as the app.
@@ -756,6 +765,7 @@ class MainState extends ChangeNotifier {
         },
         askOver: _askOver,
         opens: () => device == data.deviceId() ? false : opens,
+        beside: (source) => _besideOf(api, device, term, source),
         // Who closes the list stops its opener.
         openApp: (app, name) {
           unawaited(openOrSwitch(device, app, name));

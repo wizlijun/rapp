@@ -102,7 +102,12 @@ class MdPlain extends MdBlock {
 
 List<MdBlock> parsePlain(String text) => [for (final p in _pieces(text)) MdPlain(p)];
 
-List<MdBlock> parseMarkdown(String text) {
+List<MdBlock> parseMarkdown(String text) => _parse(text, _Walk());
+
+/// A card has one thing a line and no blank lines between: each line of the source is one here too.
+List<MdBlock> parseCard(String text) => _parse(text, _Walk(keepLines: true));
+
+List<MdBlock> _parse(String text, _Walk walk) {
   final doc = md.Document(
     encodeHtml: false,
     blockSyntaxes: const [_HtmlBlock()],
@@ -116,7 +121,7 @@ List<MdBlock> parseMarkdown(String text) {
       [md.InlineHtmlSyntax(), md.StrikethroughSyntax()],
     ),
   );
-  return (_Walk()..blocks(doc.parse(text))).out;
+  return (walk..blocks(doc.parse(text))).out;
 }
 
 /// [parseMarkdown] in an isolate of its own, which is stopped after [limit]. What is too much for the parser comes as it is
@@ -265,6 +270,11 @@ final _urlEnd = RegExp('[，。；：！？、（）《》「」【】“”]');
 final _scheme = RegExp(r'^([A-Za-z0-9+.-]+):');
 
 class _Walk {
+  _Walk({this.keepLines = false});
+
+  /// The end of a line in the source is one on the page.
+  final bool keepLines;
+
   final out = <MdBlock>[];
   final _leads = <MdLead>[];
 
@@ -393,7 +403,7 @@ class _Walk {
     } while (at < rows.length);
   }
 
-  static List<MdRun> _runs(List<md.Node> nodes) {
+  List<MdRun> _runs(List<md.Node> nodes) {
     final out = <MdRun>[];
     void walk(List<md.Node> nodes, MdRun look) {
       for (final n in nodes) {
@@ -449,8 +459,8 @@ class _Walk {
     return switch (_scheme.firstMatch(href)?[1]?.toLowerCase()) { null || 'http' || 'https' => href, _ => null };
   }
 
-  static String _joined(String text) =>
-      text.replaceAllMapped(_lineEnd, (m) => '${m[1] ?? ''}${m[1] != null && m[2] != null ? '' : ' '}');
+  String _joined(String text) => text.replaceAllMapped(
+      _lineEnd, (m) => '${m[1] ?? ''}${keepLines ? '\n' : m[1] != null && m[2] != null ? '' : ' '}');
 
   /// Adds [text], with the web addresses in it as links.
   static void _linked(String text, MdRun look, List<MdRun> out) {

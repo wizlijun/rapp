@@ -9,6 +9,7 @@ import '../system_open.dart' show openUrl;
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
 import '../ui/tokens.dart' show ControlMetrics;
+import '../view/beside.dart';
 import '../view/show_copy.dart';
 import '../view/viewer_page.dart';
 import 'files_api.dart';
@@ -71,6 +72,7 @@ class FileOpener {
     required this.openApp,
     required this.tell,
     this.ended,
+    this.beside,
     this.os,
     this.openLocal,
     this.reveal,
@@ -103,6 +105,9 @@ class FileOpener {
 
   /// Told when a get has ended, however it did: what is kept here may be different now.
   final void Function()? ended;
+
+  /// The card and outline of the file that has this path on [device]; null: it can have none.
+  final Beside? Function(String source)? beside;
 
   /// For tests: as in [openCopy].
   final String? os;
@@ -179,7 +184,8 @@ class FileOpener {
     // Said before it opens: that can take as long as the app is up (xdg-open).
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
-    final more = await openCopy(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale),
+    final more = await openCopy(
+        ViewFile(path: got.path, source: f.path, device: device, staleLine: stale, beside: beside?.call(f.path)),
         os: os, openLocal: openLocal, reveal: reveal, executable: executable, view: (f) async {
       if (await view(f)) return;
       final told = '${nameOf(f.source)} 取到了，再点一次就打开';

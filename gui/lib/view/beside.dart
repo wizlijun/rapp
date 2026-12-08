@@ -1,0 +1,145 @@
+// What a device keeps beside a document: the card and the outline that `rapp res card` and `rapp res toc` wrote about it there,
+// and how the session it came from is asked for a card (session-resources spec §7, §17).
+import 'dart:convert';
+
+import '../hub_client.dart';
+import '../term/files_api.dart';
+
+/// The companions of one document, for the page that shows it.
+abstract class Beside {
+  /// Those there are now. Throws when that is not known.
+  Future<({TermFile? card, TermFile? toc})> look();
+
+  /// Gets one of them, as part of the person's opening the document: the path of the copy. Fails with a [FileError].
+  Future<String> fetch(TermFile f);
+
+  /// Why the session cannot be asked for a card now, in the app's words; null: it can.
+  String? whyNotAsk();
+
+  /// Asks for one, when [whyNotAsk] has nothing against it. It is written later, if at all. Fails with [NotAsked].
+  Future<void> askForCard();
+}
+
+/// The session did not take the request: [words] tell the person why.
+class NotAsked implements Exception {
+  const NotAsked(this.words);
+  final String words;
+  @override
+  String toString() => words;
+}
+
+final _drive = RegExp(r'^[A-Za-z]:[\\/]');
+
+/// [path] as programs take it: on Windows one on a drive is listed as `\\?\C:\…`, which many do not.
+String _told(String path) {
+  final bare = path.startsWith(r'\\?\') ? path.substring(4) : path;
+  return _drive.hasMatch(bare) ? bare : path;
+}
+
+/// [path] with `/` when it is one of Windows. Elsewhere a backslash is a letter of a name.
+String _slashed(String path) {
+  final told = _told(path);
+  return _drive.hasMatch(told) ? told.replaceAll(r'\', '/') : path;
+}
+
+/// How the path of a companion of the document [source] ends, but for `.card.md` or `.toc.md`: `place` in
+/// `rust/cli/src/res_beside.rs` puts it there.
+String _placeOf(String source) {
+  final path = _slashed(source);
+  return '/files/cards/${_drive.hasMatch(path) ? path.replaceFirst(':', '') : path.replaceFirst('/', '')}';
+}
+
+final _companion = RegExp(r'/files/cards/.+\.(card|toc)\.md$');
+
+/// Whether [path] is itself a card or an outline: it has none.
+bool isCompanion(String path) => _companion.hasMatch(_slashed(path));
+
+/// Most bytes a reply takes (`MAX_TEXT` in `rust/term/src/pty/reply.rs`).
+const _maxRequest = 3000;
+
+/// To a terminal these are keys, or the end of the line.
+final _control = RegExp('[\x00-\x1f\x7f-\x9f\u{2028}\u{2029}]');
+
+/// What an AI tool is told, in one line, to write a card about the document [source]. Throws a [FormatException] when that
+/// path cannot be written there.
+String cardRequest(String source) {
+  final path = "'${_told(source).replaceAll("'", r"'\''")}'";
+  final text = '请给 $path 写一张卡片：第一行写结论，全文不超过 100 字、6 行。写好后把卡片内容从标准输入传给这条命令：rapp res card $path';
+  if (_control.hasMatch(text) || utf8.encode(text).length > _maxRequest) throw const FormatException();
+  return text;
+}
+
+/// The companions of the document [source] that session [term] of [device] handed over.
+class SessionBeside implements Beside {
+  SessionBeside({
+    required this.api,
+    required this.hub,
+    required this.device,
+    required this.term,
+    required this.source,
+    required this.askOver,
+    required this.ended,
+  });
+
+  final FilesApi api;
+  final HubClient hub;
+  final String device, term;
+
+  /// Its path on [device], as that lists it: links followed.
+  final String source;
+
+  /// More bytes than this do not come.
+  final int Function() askOver;
+
+  /// Told when a get has ended, however it did.
+  final void Function() ended;
+
+  @override
+  Future<({TermFile? card, TermFile? toc})> look() async {
+    final list = await api.list(device, term) ?? (throw const FileError('old version'));
+    final place = _placeOf(source);
+    TermFile? of(String end) => list.items.where((f) => f.own && _slashed(f.path).endsWith('$place$end')).firstOrNull;
+    return (card: of('.card.md'), toc: of('.toc.md'));
+  }
+
+  @override
+  Future<String> fetch(TermFile f) async {
+    try {
+      return (await api.get(device, f.addr, askOver: askOver()).done).path;
+    } finally {
+      ended();
+    }
+  }
+
+  TermRow? get _row => hub.termLists[device]?.terms.where((r) => r.id == term && !r.dead).firstOrNull;
+
+  @override
+  String? whyNotAsk() {
+    final list = hub.termLists[device], row = _row, ps = row?.ps;
+    if (list == null || list.error != null) return '连不上对方';
+    if (row == null) return '那个会话已经结束';
+    // A shell would run it.
+    if (ps == null || row.shell != false || !row.reply) return '那个会话里没有能写卡片的 AI 工具';
+    // It would be taken for the answer.
+    if (ps.state == 'blocked') return '它在等你回答，先去回答';
+    try {
+      cardRequest(source);
+    } on FormatException {
+      return '这个文件名没法写进命令';
+    }
+    return null;
+  }
+
+  @override
+  Future<void> askForCard() async {
+    try {
+      await hub.replyTerm(device, term, seq: _row!.ps!.seq, text: cardRequest(source), enter: true);
+    } on HubException catch (e) {
+      throw NotAsked(switch (e.message) {
+        'changed' => '那个会话正忙，等一下再试',
+        'typed' => '那个会话里有人打过字，去那里说吧',
+        _ => '没成功，去那个会话看看',
+      });
+    }
+  }
+}

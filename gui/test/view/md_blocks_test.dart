@@ -108,6 +108,12 @@ void main() {
     expect(names('# a\n\n# A\n\n# a-1\n\n# a\n\n# ![](p.png)'), {'a': 0, 'a-1': 1, 'a-1-1': 2, 'a-2': 3});
   });
 
+  test('in a card each line of the source is one', () {
+    List<String> card(String text) => [for (final b in parseCard(text)) line(b)];
+    expect(card('结论\n· 一 https://h.com/x\n  ⚠ **二\n三**\n\n- a\n  b'), ['结论\n· 一 https://h.com/x\n⚠ 二\n三', '• a\nb']);
+    expect(lines('结论\n· 一'), ['结论 · 一']);
+  });
+
   test('parsed apart from the app: what breaks or never ends is shown as it is written', () async {
     expect(line((await parseApart('# a')).single), 'h1 a');
     expect([for (final b in await parseApart('# a\nb', parse: _breaks)) line(b)], ['# a\nb']);
