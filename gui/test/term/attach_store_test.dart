@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -5,6 +6,17 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/paths.dart';
 import 'package:rapp/term/attach_store.dart';
+
+/// No two paths can be told to be the same file.
+final class _NoIdentity extends IOOverrides {
+  // The default finds nothing.
+  @override
+  Future<FileSystemEntityType> fseGetType(String path, bool followLinks) =>
+      Zone.root.run(() => FileSystemEntity.type(path, followLinks: followLinks));
+
+  @override
+  bool fseIdenticalSync(String path1, String path2) => throw FileSystemException('cannot look', path1);
+}
 
 void main() {
   late Directory tmp;
@@ -103,6 +115,42 @@ void main() {
     expect(left().length, 3);
   }, testOn: '!windows');
 
+  test('a directory above that cannot be looked at refuses no file, and hides no denied place', () async {
+    final key = put('home/.ssh/id', 'k'), ok = put('share/a.md');
+    denied = ['${tmp.path}/home/.ssh'];
+    // A share's server on Windows, what is above a phone's sandbox.
+    await IOOverrides.runWithIOOverrides(() async {
+      final r = await store.addFiles([ok, key]);
+      expect([for (final a in r.added) a.origin], [ok]);
+      expect(r.refusal, '这个位置的文件不能送');
+    }, _NoIdentity());
+    denied = ['${tmp.path}/not there'];
+    expect((await store.addFiles([ok])).refusal, isNull);
+  });
+
+  test('isUnder', () {
+    const table = [
+      ('/h/.ssh/id', '/h/.ssh', 'linux', true),
+      ('/h/.ssh', '/h/.ssh/', 'linux', true),
+      ('/h/.sshx/id', '/h/.ssh', 'linux', false),
+      ('/h', '/h/.ssh', 'linux', false),
+      ('/x/h/.ssh/id', '/h/.ssh', 'linux', false),
+      ('/h//.ssh/./id', '/h/.ssh', 'linux', true),
+      ('/h/.SSH/id', '/h/.ssh', 'linux', false),
+      ('/h/.SSH/id', '/H/.ssh', 'macos', true),
+      (r'/h/.ssh\id', '/h/.ssh', 'macos', false),
+      (r'c:\Users\A\.SSH\id', r'C:\users\a\.ssh', 'windows', true),
+      (r'C:\Users\A\.ssh\id', 'C:/Users/A/.ssh', 'windows', true),
+      (r'D:\Users\A\.ssh\id', r'C:\Users\A\.ssh', 'windows', false),
+      (r'\\?\C:\Users\A\.ssh\id', r'C:\Users\A\.ssh', 'windows', true),
+      (r'\\?\UNC\nas\home\.ssh\id', r'\\nas\home\.ssh', 'windows', true),
+      (r'\\nas\share\a.md', r'C:\Users\A\.ssh', 'windows', false),
+    ];
+    for (final (path, place, os, yes) in table) {
+      expect(isUnder(path, place, os), yes, reason: '$path in $place on $os');
+    }
+  });
+
   test('the denied places are the five of the service', () {
     expect(deniedPlaces({'HOME': '/h'}, 'macos', const DataDir('/d')), ['/d/local', '/h/.ssh', '/h/.gnupg', '/h/.aws', '/h/.rapp']);
     expect(deniedPlaces({'USERPROFILE': r'C:\u'}, 'windows', const DataDir(r'D:\d', os: 'windows')),
@@ -156,6 +204,11 @@ void main() {
       r'C:\Users\A B\c.png': r'"C:\Users\A B\c.png"',
       r'C:\a\x&y.png': r'"C:\a\x&y.png"',
       r'\\nas\A B\c.png': r'"\\nas\A B\c.png"',
+      r"C:\a\it's.md": r'"C:\a\it' "'" r's.md"',
+      // PowerShell reads these two in double quotes as well.
+      r'C:\a\$env.md': r"'C:\a\$env.md'",
+      r'C:\a\b`n.md': r"'C:\a\b`n.md'",
+      r"C:\a b\it's $5.md": r"'C:\a b\it''s $5.md'",
     };
     table.forEach((p, q) => expect(quotedPath(p), q));
   });

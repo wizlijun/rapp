@@ -494,6 +494,57 @@ void main() {
     ]);
   });
 
+  group('holdsAttachments (a terminal)', () {
+    const image = BlockChip(1, 'a.png', kind: 'image', path: '/p/a.png');
+
+    test('from the moment one is put in, with an editor or without', () async {
+      expect(m.holdsAttachments, isFalse);
+      m.apply(const PasteResult(text: 'x', blocks: [BlockChip(2, 't', kind: 'text', text: 'long')]));
+      expect(m.holdsAttachments, isFalse, reason: 'a long pasted text is none');
+      m.apply(const PasteResult(blocks: [image]));
+      expect(m.holdsAttachments, isTrue, reason: 'before the next copy of the text');
+      await m.readDraft();
+      expect(m.holdsAttachments, isTrue);
+      await m.detach(ed);
+      expect(m.holdsAttachments, isTrue);
+      m.setDraft('');
+      m.apply(const PasteResult(blocks: [image]));
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one deleted from the text, until an undo brings it back', () async {
+      m.apply(const PasteResult(blocks: [image]));
+      final mark = ed.value;
+      ed.value = 'x';
+      await m.readDraft(); // as the copy 1 s after the last change
+      expect((m.holdsAttachments, m.blocks.length), (false, 1));
+      ed.value = 'x$mark';
+      await m.readDraft();
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one on its way or in a row that did not go, until that is put back', () async {
+      m.apply(const PasteResult(blocks: [image]));
+      await m.submit();
+      expect(m.holdsAttachments, isFalse);
+      m.done(0, 'boom');
+      expect(m.holdsAttachments, isFalse);
+      m.putBack(m.failed.single);
+      expect(m.holdsAttachments, isTrue);
+    });
+
+    test('not one that waits behind a record ↑ shows', () async {
+      m.recall = () => ['sent before'];
+      m.apply(const PasteResult(blocks: [image]));
+      m.arrow(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(m.holdsAttachments, isFalse);
+      m.arrow(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(m.holdsAttachments, isTrue);
+    });
+  });
+
   group('adoptFrom with keepBlocks (a terminal)', () {
     late ComposerModel fresh;
     late List<int> dropped;
@@ -566,6 +617,80 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(next.shown, 'now[a]');
       expect(dropped, isEmpty);
+    });
+
+    group('and a draft of its own', () {
+      Future<FakeEditor> shown() async {
+        final next = FakeEditor();
+        await fresh.attach(next);
+        return next;
+      }
+
+      test('the old one goes behind it, each block under a mark that is free', () async {
+        fresh.apply(const PasteResult(text: '新', blocks: [BlockChip(7, 'n')]));
+        ed.value = '看';
+        m.apply(const PasteResult(blocks: [BlockChip(1, 'a'), BlockChip(2, 'b')]));
+        expect(ed.value.codeUnitAt(1), fresh.draft.codeUnitAt(1), reason: 'both begin with the first mark');
+        ed.value += '改'; // typed after the last idle copy
+        fresh.adoptFrom(m, keepBlocks: true);
+        expect((await shown()).shown, '新[n]\n看[a][b]改');
+        expect((await fresh.submit() as SubmitPieces).pieces, [
+          {'text': '新'},
+          {'block': 7},
+          {'text': '\n看'},
+          {'block': 1},
+          {'block': 2},
+          {'text': '改'},
+        ]);
+        expect(dropped, isEmpty);
+      });
+
+      test('without an editor too; one deleted from the old text goes', () async {
+        m.apply(const PasteResult(text: 'x', blocks: [BlockChip(1, 'a')]));
+        await m.detach(ed);
+        fresh
+          ..draft = 'y'
+          ..adoptFrom(m, keepBlocks: true);
+        expect(fresh.draftText, 'y\nx');
+        expect((await shown()).shown, 'y\nx[a]');
+        final third = ComposerModel(onDrop: dropped.add)..draft = 'z';
+        addTearDown(third.dispose);
+        final e = FakeEditor();
+        await fresh.attach(e);
+        e.value = 'y';
+        third.adoptFrom(fresh, keepBlocks: true);
+        final last = FakeEditor();
+        await third.attach(last);
+        expect(last.shown, 'z\ny');
+        expect(dropped, [1]);
+      });
+
+      test('an empty old one adds nothing', () async {
+        fresh
+          ..draft = 'y'
+          ..adoptFrom(m, keepBlocks: true);
+        expect((await shown()).shown, 'y');
+      });
+
+      test('a record ↑ shows stays behind, the text being written comes; an edited record comes too', () async {
+        for (final (typed, want) in [('', 'y\nnow[a]'), ('!', 'y\nnow[a]\nsent before!')]) {
+          final old = ComposerModel()..recall = () => ['sent before'];
+          final to = ComposerModel(onDrop: dropped.add)..draft = 'y';
+          addTearDown(old.dispose);
+          addTearDown(to.dispose);
+          final e = FakeEditor(), next = FakeEditor();
+          await old.attach(e);
+          e.value = 'now';
+          old.apply(const PasteResult(blocks: [BlockChip(1, 'a')]));
+          old.arrow(true);
+          await Future<void>.delayed(Duration.zero);
+          e.value += typed;
+          to.adoptFrom(old, keepBlocks: true);
+          await to.attach(next);
+          expect(next.shown, want);
+        }
+        expect(dropped, isEmpty);
+      });
     });
 
     test('a pick that ends after the swap goes into the new one', () async {

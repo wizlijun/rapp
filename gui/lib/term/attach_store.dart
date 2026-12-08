@@ -3,6 +3,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 /// The most one attachment may be, in bytes.
 const maxAttach = 256 * 1024 * 1024;
 
@@ -12,25 +14,56 @@ const attachDenied = '这个位置的文件不能送';
 final _plainPosix = RegExp(r'^(?:[A-Za-z0-9_@%+=:,./-]|[^\x00-\x7f\s])+$');
 final _plainWindows = RegExp(r'^(?:[A-Za-z0-9_.:\\/~+-]|[^\x00-\x7f\s])+$');
 
+final _expands = RegExp(r'[$`]');
+
 /// [path] as it is typed into a shell: in quotes when it has whitespace or a character a shell reads. Single ones for a
-/// path that starts with `/`, double ones for a Windows path.
+/// path that starts with `/`, double ones for a Windows path, unless PowerShell would expand something in those.
 String quotedPath(String path) {
   if (path.startsWith('/')) return _plainPosix.hasMatch(path) ? path : "'${path.replaceAll("'", r"'\''")}'";
+  if (_expands.hasMatch(path)) return "'${path.replaceAll("'", "''")}'";
   return _plainWindows.hasMatch(path) ? path : '"$path"';
 }
 
-/// Whether [file] (links followed) is in one of [places]: `denied` in rust/service/src/res/check.rs, by identity alone, as a
-/// file that exists is only in places that do.
+/// Whether [path] is [place] or under it, by path components; case-blind where the file system of [os] is.
+bool isUnder(String path, String place, String os) {
+  final windows = os == 'windows';
+  List<String> parts(String p) {
+    if (windows || os == 'macos') p = p.toLowerCase();
+    if (windows) p = p.replaceAll('/', r'\').replaceFirst(RegExp(r'^\\\\\?\\(unc\\)?'), ''); // as links are resolved to
+    return [for (final s in p.split(windows ? r'\' : '/')) if (s.isNotEmpty && s != '.') s];
+  }
+
+  final a = parts(path), b = parts(place);
+  return a.length >= b.length && listEquals(a.sublist(0, b.length), b);
+}
+
+/// Whether [file] (links followed) is in one of [places]: `denied` in rust/service/src/res/check.rs. By the paths, with the
+/// links in a place followed or not, and by identity, which finds the aliases that differ only in text.
 bool _inAny(List<String> places, String file) {
-  for (final p in places) {
-    final String place;
+  String? real(Directory d) {
     try {
-      place = Directory(p).resolveSymbolicLinksSync();
+      return d.resolveSymbolicLinksSync();
     } on FileSystemException {
-      continue; // not there
+      return null; // not there
     }
+  }
+
+  // A directory above may be out of reach (a share's server, what is outside a phone's sandbox): the others tell.
+  bool same(String a, String b) {
+    try {
+      return FileSystemEntity.identicalSync(a, b);
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  for (final p in places) {
+    final place = real(Directory(p)), above = real(Directory(p).parent);
+    final forms = [p, if (above != null) '$above${Platform.pathSeparator}${_nameOf(p)}', ?place];
+    if (forms.any((f) => isUnder(file, f, Platform.operatingSystem))) return true;
+    if (place == null) continue;
     for (var d = File(file).parent; ; d = d.parent) {
-      if (FileSystemEntity.identicalSync(d.path, place)) return true;
+      if (same(d.path, place)) return true;
       if (d.parent.path == d.path) break;
     }
   }
@@ -59,10 +92,7 @@ class Attachment {
   /// Its path on the terminal's device, once it is there.
   String? remote;
 
-  /// The last put of it ended without an answer: it may be there.
-  bool unsure = false;
-
-  /// The put on its way, or the last one; never fails.
+  /// The put on its way, or the last one; never fails. Null: none was asked for yet.
   Future<void>? putting;
 
   /// The terminal was given the path of the copy itself: it stays.
@@ -83,7 +113,6 @@ class AttachStore {
   bool _disposed = false;
 
   Attachment? operator [](int n) => _all[n];
-  bool get isEmpty => _all.isEmpty;
 
   /// Adds the files at [paths]. Those that cannot be are left out, and the refusal says why.
   Future<({List<Attachment> added, String? refusal})> addFiles(List<String> paths) async {

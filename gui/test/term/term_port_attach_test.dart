@@ -83,8 +83,8 @@ void main() {
   late TermSessionPort port;
   late List<SessionEvent> events;
 
-  /// What the terminal answers a paste with.
-  late Map<String, Object?> answer;
+  /// What the terminal answers a paste with; null: the link goes instead.
+  late Map<String, Object?>? answer;
 
   String at(String name, [String text = 'x']) {
     final f = File('${tmp.path}/$name')..createSync(recursive: true);
@@ -93,7 +93,7 @@ void main() {
   }
 
   Directory staged() => Directory('${tmp.path}/pasted');
-  int copies() => staged().existsSync() ? staged().listSync().length : 0;
+  int copies() => staged().existsSync() ? staged().listSync(recursive: true).whereType<File>().length : 0;
 
   Future<void> start(Object sid, {bool here = false, String term = 'term:pty:a', String k = key}) async {
     port.bind(sid, key: k, device: '111', term: term, here: here);
@@ -107,7 +107,9 @@ void main() {
     answer = {'t': 'pasted', 'ok': true};
     w = await Worker.start(
         (s) => s.write(line({'t': 'panes', 'panes': [pane('%3', '@1', 'claude', active: true)]})), (s, l) {
-      if (l.contains('"text"') && l.contains('"more":false')) s.write(line(answer));
+      if (!l.contains('"text"') || !l.contains('"more":false')) return;
+      final a = answer;
+      a == null ? s.destroy() : s.write(line(a));
     });
     files = FakeFiles();
     source = FakeSource();
@@ -246,10 +248,10 @@ void main() {
       expect(pastes(), ['/far/a.md /far/b.md']);
     });
 
-    test('without an answer may have landed: only then the next put says again', () async {
+    test('may have landed all the same: from then on each put says again, whatever the last one ended as', () async {
       await start(1);
       final [a] = await picked(1, ['a.md']);
-      for (final why in ['broken off', 'no answer', 'broken off', 'no answer']) {
+      for (final why in ['broken off', 'no answer', 'offline', 'busy']) {
         final n = files.puts.length + 1;
         send(1, [a]);
         await pumpUntil(() => files.puts.length == n);
@@ -260,8 +262,11 @@ void main() {
       files.lands = true;
       send(1, [a]);
       await over(5);
-      expect([for (final p in files.puts) p.again], [false, false, true, false, true]);
+      expect([for (final p in files.puts) p.again], [false, true, true, true, true]);
       expect(pastes(), ['/far/a.md']);
+      send(1, [...await picked(1, ['b.md']), a]);
+      await over(6);
+      expect((files.puts.length, files.puts.last.again), (6, false), reason: 'each attachment for itself');
     });
 
     test('is told in words', () async {
@@ -320,6 +325,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect((pastes().length, dones().length, statuses().last), (0, 1, null));
       port.cancelTransfer(1); // nothing is on its way
+      files.lands = true;
+      send(1, [a]);
+      await over(2);
+      expect(files.puts.last.again, isTrue);
     });
 
     test('a cancelled one that lands after all is not put again', () async {
@@ -396,6 +405,30 @@ void main() {
       expect(copies(), 2, reason: 'the copy of a.md went');
     });
 
+    test('a refused paste leaves no copy, unless an earlier one may have got in', () async {
+      await start(1, here: true);
+      answer = {'t': 'pasted', 'ok': false, 'error': 'busy'};
+      final a = await image(1);
+      send(1, [a]);
+      expect((await over()).failure, 'busy');
+      port.composerDropBlock(1, a);
+      expect(copies(), 0);
+      final b = await image(1);
+      answer = null;
+      send(1, [b]);
+      expect((await over(2)).failure, linkGone);
+      await start(2, here: true);
+      final c = await image(2);
+      answer = {'t': 'pasted', 'ok': false, 'error': 'busy'};
+      send(2, [b, c]);
+      expect((await over(3)).failure, 'busy');
+      port
+        ..composerDropBlock(2, b)
+        ..composerDropBlock(2, c);
+      expect(File(pastes()[1]).existsSync(), isTrue, reason: 'the terminal may have this path');
+      expect(copies(), 1);
+    });
+
     test('an image taken out before it was sent leaves no copy', () async {
       await start(1, here: true);
       port.composerDropBlock(1, await image(1));
@@ -415,12 +448,13 @@ void main() {
       await over();
       await start(2);
       port.close(1);
-      expect((port.holdsAttachments(2), copies()), (true, 2));
+      expect(copies(), 2);
       expect(await image(2), 3);
       files.lands = true;
       send(2, [a, b, 3]);
       expect((await over(2)).failure, isNull);
-      expect([for (final p in files.puts) p.name], ['a.md', 'b.md', 'b.md', 'image.png']);
+      expect([for (final p in files.puts) (p.name, p.again)],
+          [('a.md', false), ('b.md', false), ('b.md', true), ('image.png', false)]);
       expect(pastes(), ['/far/a.md /far/b.md /far/image.png']);
     });
 
@@ -444,7 +478,7 @@ void main() {
       port.release(key);
       expect((files.puts.single.stopped, copies()), (true, 0));
       await over();
-      expect((pastes().length, port.holdsAttachments(1)), (0, false));
+      expect(pastes(), isEmpty);
       port.release(key);
     });
 
@@ -461,6 +495,29 @@ void main() {
     });
   });
 
+  group('the copies', () {
+    String dirOf(BlockChip b) => File(b.path!).parent.parent.path;
+
+    test('for another device are in a directory of their own', () async {
+      await start(1);
+      await start(2, here: true, k: 'here');
+      source.picked = [at('a.md')];
+      expect(dirOf((await port.composerAttach(1)).blocks.single), '${staged().path}/sending');
+      expect(dirOf((await port.composerAttach(2)).blocks.single), staged().path);
+    });
+
+    test('of those an earlier run left only that directory is emptied', () async {
+      port.emptySending(); // nothing is there yet
+      final kept = at('pasted/x/image.png');
+      at('pasted/sending/y/a.md');
+      at('pasted/sending/z/b.md');
+      port.emptySending();
+      expect((copies(), File(kept).existsSync()), (1, true));
+      await start(1);
+      expect(await picked(1, ['a.md']), [1]);
+    });
+  });
+
   group('adding', () {
     test('the chips say what they are', () async {
       await start(1);
@@ -469,10 +526,10 @@ void main() {
       expect([for (final b in r.blocks) (b.n, b.kind, b.label, b.name, b.bytes)],
           [(1, 'file', '[报价.pdf]', '报价.pdf', 4), (2, 'image', '[图片 #2]', 'a.png', 1)]);
       expect(File(r.blocks.first.path!).readAsStringSync(), 'four');
-      expect((r.text, r.status, port.holdsAttachments(1)), (null, null, true));
+      expect((r.text, r.status), (null, null));
       port.composerDropBlock(1, 1);
       port.composerDropBlock(1, 2);
-      expect((port.holdsAttachments(1), copies()), (false, 0));
+      expect(copies(), 0);
     });
 
     test('from the clipboard: an image, files, text, or nothing to paste', () async {
@@ -508,7 +565,20 @@ void main() {
       expect((r.blocks.single.label, r.status), ('[b.md]', '不支持文件夹：d'));
     });
 
-    test('not where there is no source, nobody to put it, or no text terminal', () async {
+    test('to any text terminal, a tmux one too', () async {
+      await start(1, term: 'term:tmux:w');
+      files.lands = true;
+      expect(port.attachKinds(1), [AttachKind.files]);
+      final n = await image(1);
+      final [a] = await picked(1, ['a.md']);
+      final [b] = [for (final b in (await port.addDropped(1, [at('b.md')])).blocks) b.n];
+      send(1, [n, a, b]);
+      await over();
+      expect(pastes(), ['/far/image.png /far/a.md /far/b.md']);
+      expect({for (final p in files.puts) p.term}, {'term:tmux:w'});
+    });
+
+    test('not where there is no source, or nobody to put it', () async {
       Future<void> refused(TermSessionPort port, Object sid) async {
         expect(port.attachKinds(sid), isEmpty);
         source.picked = [at('a.md')];
@@ -518,13 +588,11 @@ void main() {
       }
 
       await refused(port, 9); // not bound
-      await start(1, term: 'term:tmux:w');
-      await refused(port, 1);
-      source.copy = SessionCopy('image', bytes: Uint8List(1));
-      expect((await port.composerPaste(1)).status, termNoText);
       await start(2, k: 'other');
       port.files = null;
       await refused(port, 2);
+      source.copy = SessionCopy('image', bytes: Uint8List(1));
+      expect((await port.composerPaste(2)).status, termNoText);
       await start(3, here: true, k: 'here');
       expect(port.attachKinds(3), [AttachKind.files], reason: 'nothing is put there');
       final bare = TermSessionPort(pasted: () => staged().path)..files = files;

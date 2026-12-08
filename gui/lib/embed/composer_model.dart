@@ -143,6 +143,7 @@ class ComposerModel extends ChangeNotifier {
   int _draftEpoch = 0;
   set draft(String v) {
     _draftEpoch++;
+    _came.clear();
     if (v.isEmpty) _clearPending();
     if (_draft == v) return;
     _undoTo = null;
@@ -195,6 +196,14 @@ class ComposerModel extends ChangeNotifier {
   final Map<int, int> _marks = {};
   bool _inlineDetachedDraft = false;
 
+  /// The blocks that came since the last copy of the text: [_draft] need not have their marks yet.
+  final Set<int> _came = {};
+
+  /// Attachments of a text terminal are in the text now; one just deleted or brought back counts with the next copy of
+  /// the text (1 s after the last change). Those of a row, or of the text ↑ stepped away from, do not. False in an app session.
+  bool get holdsAttachments =>
+      blocks.any((b) => b.path != null && (_came.contains(b.n) || _draft.codeUnits.contains(_marks[b.n])));
+
   List<BlockChip> get nativeBlocks => [for (final b in blocks)
     BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name, path: b.path)];
 
@@ -208,6 +217,7 @@ class ComposerModel extends ChangeNotifier {
     for (final u in blockMarks) {
       if (used.contains(u)) continue;
       blocks.add(b);
+      _came.add(b.n);
       return _marks[b.n] = u;
     }
     onDrop?.call(b.n);
@@ -975,7 +985,7 @@ class ComposerModel extends ChangeNotifier {
   /// row made for it, in order.
   ///
   /// [keepBlocks] (a terminal, whose port holds the blocks on): they come too, in the draft and in the rows, and what is
-  /// still being picked or pasted for [old] comes here.
+  /// still being picked or pasted for [old] comes here. A draft of its own stays in front.
   Map<Outgoing, Outgoing> adoptFrom(ComposerModel old, {bool keepBlocks = false}) {
     List<Object> left(Outgoing o) {
       final parts = o.parts.skip(o.sent);
@@ -992,34 +1002,17 @@ class ComposerModel extends ChangeNotifier {
     _failed.insertAll(0, made.values);
     // The AI mark (or the heard words) goes with the draft it belongs to, not onto a draft of this composer's own.
     final takes = draft.isEmpty;
-    if (takes) {
-      if (keepBlocks) {
-        blocks.addAll(old.blocks);
-        _marks.addAll(old._marks);
-        if (old._steps == 0) {
-          // A record ↑ brought back is shown: the text being written waits behind it, with its blocks.
-          _round = old._round;
-          _at = old._at;
-          _kept.addAll(old._kept);
-        }
-      }
-      draft = keepBlocks ? old.draft : old.draftText;
-      if (draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
-        pendingAi = old.pendingAi;
-        pendingHeard ??= old.pendingHeard;
-      }
+    if (keepBlocks) {
+      _takeDraft(old);
+    } else if (takes) {
+      draft = old.draftText;
+    }
+    if (takes && draft.isNotEmpty && pendingAi == null && pendingHeard == null) {
+      pendingAi = old.pendingAi;
+      pendingHeard ??= old.pendingHeard;
     }
     final e = old._editor;
-    if (keepBlocks) {
-      old._heir = this;
-      if (takes) {
-        _takeLate(old);
-      } else {
-        for (final b in old.blocks) {
-          onDrop?.call(b.n);
-        }
-      }
-    } else if (e != null) {
+    if (e != null && !keepBlocks) {
       final before = draft;
       e.read().then((t) {
         // Only while nothing here moved on (the new panel attaches a frame later).
@@ -1030,15 +1023,52 @@ class ComposerModel extends ChangeNotifier {
     return made;
   }
 
-  /// The text of [old]'s editor, which its draft is a copy behind of. The next editor waits for it ([attach]): only with
-  /// it a block deleted from the text is told from one that just came.
-  void _takeLate(ComposerModel old) {
+  /// The draft of [old] with its blocks; behind this composer's own, if it has one.
+  void _takeDraft(ComposerModel old) {
+    old._heir = this;
+    final own = draft;
+    final used = {...own.codeUnits, ..._marks.values};
+    // Its marks → those here: another one where that is in use here. Null: left out.
+    final marks = <int, int?>{for (final m in _marks.values) m: null};
+    final beside = [...old._marks.values, ...old._draft.codeUnits, for (final t in old._kept.values) ...t.codeUnits];
+    for (final b in old.blocks) {
+      final m = old._marks[b.n]!;
+      if (used.contains(m)) {
+        marks[m] = _hold(b, String.fromCharCodes(beside));
+      } else {
+        blocks.add(b);
+        _marks[b.n] = m;
+      }
+    }
+    String here(String s) =>
+        String.fromCharCodes([for (final u in s.codeUnits) if (marks.containsKey(u)) ?marks[u] else u]);
+
+    // A record ↑ brought back is shown: the text being written waits behind it, with its blocks.
+    final live = old._kept[-1], round = old._round;
+    String behind(String shown) {
+      if (own.isEmpty) return here(shown);
+      final texts = [?live, if (live == null || !round.contains(shown)) shown]; // a record as it was is no draft
+      return [own, for (final t in texts) if (t.isNotEmpty) here(t)].join('\n');
+    }
+
+    if (own.isEmpty && old._steps == 0) {
+      _round = round;
+      _at = old._at;
+      _kept.addAll(old._kept.map((i, t) => MapEntry(i, here(t))));
+    }
+    draft = behind(old.draft);
+    _takeLate(old, behind);
+  }
+
+  /// The text of [old]'s editor, which its draft is a copy behind of, as [behind] makes it. The next editor waits for it
+  /// ([attach]): only with it a block deleted from the text is told from one that just came.
+  void _takeLate(ComposerModel old, String Function(String text) behind) {
     final coming = old._editor?.read().timeout(const Duration(seconds: 1)) ?? old._detaching?.then((_) => old._draft);
-    if (coming == null) return;
+    if (coming == null) return _dropMissing(draft);
     final epoch = _draftEpoch;
     Future<void> take() async {
       try {
-        final text = await coming;
+        final text = behind(await coming);
         if (_disposed || _draftEpoch != epoch) return;
         draft = text;
         _dropMissing(text);

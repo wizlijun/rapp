@@ -141,6 +141,7 @@ Future<void> main(List<String> args) async {
   // The 快捷区 docs: quick.json, built from gui.json's phrases the first time; memory only without a device id.
   final quick = QuickPrefs.load(data.prefsDir(), legacy: prefs.phrases);
   final built = buildSessionPorts(platformCaps: caps, bin: bin, os: os, data: () => mainState?.data ?? data);
+  built.termPort?.emptySending();
   SessionPort? port;
   var doubleClick = const Duration(milliseconds: 500);
   if (built.port != null) {

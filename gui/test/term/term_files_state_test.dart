@@ -211,7 +211,7 @@ void main() {
   });
 
   group('attachments', () {
-    int copies() => Directory('${tmp.path}/pasted').listSync().length;
+    int copies() => Directory('${tmp.path}/pasted').listSync(recursive: true).whereType<File>().length;
     List<Object?> pastes() => [for (final c in term.calls) if (c.$1 == 'paste') c.$2['data']];
 
     Future<void> pasteImage(Object sid) async {

@@ -146,7 +146,7 @@ Future<void> mainMobile({
       quick: quick,
       quickSync: quickSync,
       port: sessionPort,
-      termPort: TermSessionPort(denied: () => [data.localDir]),
+      termPort: TermSessionPort(denied: () => [data.localDir])..emptySending(),
       doubleClick: doubleClick,
       profiles: AppProfileStore.load(data.sharedDir, builtin),
       stateRules: await StateRulesLibrary.load(data, builtinRules),

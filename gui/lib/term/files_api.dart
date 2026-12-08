@@ -135,6 +135,6 @@ abstract class FilesApi {
   FileGet get(String device, String addr, {int? askOver});
 
   /// Puts [file] of this device into session [term] of [device], for a person who sends it. [onProgress] is told at most 4
-  /// times a second, or never (an older service). [again]: the last put of it ended as [noAnswer], so it may be there.
+  /// times a second, or never (an older service). [again]: it was put before and did not succeed, so it may be there.
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false});
 }

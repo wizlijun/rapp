@@ -13,7 +13,6 @@ import '../embed/session_port.dart';
 import 'attach_source.dart';
 import 'attach_store.dart';
 import 'files_api.dart';
-import 'term_id.dart';
 import 'term_link.dart';
 import 'term_model.dart';
 import 'term_wire.dart';
@@ -62,10 +61,14 @@ class _Paste {
 /// A terminal: session `term` of `device`; `here`: that is this one.
 typedef _At = ({String device, String term, bool here});
 
+/// Where in the directory [pasted] the copies for other devices are: none of them is wanted after the run.
+String _sending(String pasted) => '$pasted${Platform.pathSeparator}sending';
+
 /// What the writing panel of one terminal holds. Of a bound one it outlives the session: a reconnect goes on with it.
 class _Held {
-  _Held({required String Function() root, required List<String> Function() denied}) {
-    files = AttachStore(root: root, denied: denied, number: next);
+  _Held({required String Function() pasted, required List<String> Function() denied}) {
+    files = AttachStore(
+        root: () => at?.here == true ? pasted() : _sending(pasted()), denied: denied, number: next);
   }
 
   /// The long pasted texts, by block number.
@@ -154,7 +157,16 @@ class TermSessionPort extends SessionPort {
   final _bound = <String, _Held>{};
   final _rounds = <Object, _Round>{};
 
-  _Held _newHeld() => _Held(root: _pasted, denied: _denied);
+  /// Deletes the copies for other devices that an earlier run left. Once, when the app starts.
+  void emptySending() {
+    try {
+      Directory(_sending(_pasted())).deleteSync(recursive: true);
+    } on FileSystemException {
+      // none, or one that Windows still has open: the next start
+    }
+  }
+
+  _Held _newHeld() => _Held(pasted: _pasted, denied: _denied);
   _Held _heldOf(Object sid) => _held[sid] ??= _newHeld();
 
   /// [sid] is session [term] of [device] ([here]: this one), of the record [key]: it goes on with what an earlier session of
@@ -450,17 +462,14 @@ class TermSessionPort extends SessionPort {
     ]);
   }
 
-  /// A text terminal (the device takes files for no other) that attachments can get to. On this device nothing is put.
+  /// Attachments can be had, and get to the terminal. On this device nothing is put.
   bool _takes(_Held? h) {
     final at = h?.at;
-    return _source != null && at != null && isPtyTerm(at.term) && (at.here || files != null);
+    return _source != null && at != null && (at.here || files != null);
   }
 
   /// What attachments can be picked from for [sid]; empty when it cannot take any.
   List<AttachKind> attachKinds(Object sid) => _takes(_held[sid]) ? _source!.kinds : const [];
-
-  /// Whether the writing panel of [sid] holds attachments: in its text, or in a row that did not go.
-  bool holdsAttachments(Object sid) => _held[sid]?.files.isEmpty == false;
 
   @override
   Future<PasteResult> composerAttach(Object sid) => composerAttachKind(sid, AttachKind.files);
@@ -554,12 +563,13 @@ class TermSessionPort extends SessionPort {
       _tell(r, null);
       if (why != null) return done(why);
     }
+    final kept = {for (final a in attached) if (a.kept) a};
     final data = _joined([for (final p in parts) p is Attachment ? (path: quotedPath(at.here ? _pathHere(p) : p.remote!)) : p]);
     final why = await paste(sid, data).onError((_, _) => pasteFailed);
-    // Refused: the copies are not in the terminal after all. A lost link does not tell.
+    // Refused: the copies are not in the terminal after all, but for those of an earlier paste. A lost link does not tell.
     if (why != null && why != linkGone) {
       for (final a in attached) {
-        a.kept = false;
+        a.kept = kept.contains(a);
       }
     }
     done(why);
@@ -572,7 +582,8 @@ class TermSessionPort extends SessionPort {
     // One that was given up may still get there: only its end tells.
     if (a.putting case final last?) await Future.any([last, r.ended.future]);
     if (a.remote != null || r.ended.isCompleted) return null;
-    final p = r.put = files!.put(at.device, at.term, a.staged, again: a.unsure, onProgress: (sent, size) {
+    // However the last one ended, it may have got there.
+    final p = r.put = files!.put(at.device, at.term, a.staged, again: a.putting != null, onProgress: (sent, size) {
       if (size > 0 && !r.ended.isCompleted) _tell(r, '$label ${sent * 100 ~/ size}%');
     });
     String? why;
@@ -583,7 +594,6 @@ class TermSessionPort extends SessionPort {
       } catch (e) {
         why = e is FileError ? e.why : '';
       }
-      a.unsure = why == noAnswer;
     }
 
     await Future.any([a.putting = end(), r.ended.future]);
