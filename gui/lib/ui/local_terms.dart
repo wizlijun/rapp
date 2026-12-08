@@ -7,6 +7,7 @@ import '../term/term_id.dart' show termDisplayName;
 import 'controls.dart' show RappButton;
 import 'fold_more.dart';
 import 'main_state.dart' show MainState;
+import 'card_detail.dart';
 import 'card_lines.dart';
 import 'session_block.dart' show SessionCard;
 import 'tokens.dart';
@@ -130,6 +131,7 @@ class LocalTerms extends StatelessWidget {
       spoken: lines.spoken,
       onTap: front == null ? null : () => front(r.id),
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
+      detail: CardDetail(lines: lines),
     );
   }
 }

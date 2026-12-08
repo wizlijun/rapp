@@ -12,7 +12,8 @@ import '../term/term_id.dart';
 import 'card_lines.dart';
 import 'controls.dart';
 import 'lamp.dart';
-import 'session_block.dart' show LabelEdit, SessionCard;
+import 'card_detail.dart';
+import 'session_block.dart' show LabelEdit, SessionCard, labelDetailActions;
 import 'tokens.dart';
 
 /// The card's first line with no label: a text terminal by its name, as it is titled everywhere else; the desktop
@@ -203,6 +204,11 @@ class _InboundGroupState extends State<InboundGroup> {
               spoken: '有标注，${inboundLines(app, _titled(labels, app)).spoken}',
               dashed: true,
               labels: labels.edit(app),
+              detail: CardDetail(
+                lines: inboundLines(app, _titled(labels, app)),
+                note: labels.table.labels[app]?.note ?? '',
+              ),
+              detailActions: labelDetailActions(labels.edit(app)),
             ),
           ),
         ],
@@ -258,6 +264,14 @@ class _InboundCard extends StatelessWidget {
         border: t.muted,
         trailing: RappButton.quiet(key: Key('inbound-kick-${session.sid}'), label: '断开', onPressed: onKick),
         labels: labels?.edit(session.app),
+        detail: CardDetail(
+          lines: inboundLines(session.app, shown, others: others),
+          note: labels?.table.labels[session.app]?.note ?? '',
+        ),
+        detailActions: [
+          CardDetailAction(key: const Key('detail-kick'), label: '断开', onPick: (_, _) async => onKick()),
+          if (labels != null) ...labelDetailActions(labels!.edit(session.app)),
+        ],
       ),
     );
   }

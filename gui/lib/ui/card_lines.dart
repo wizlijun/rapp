@@ -37,11 +37,15 @@ String cardKindWord(CardKind k) => switch (k) {
 /// A card's two lines. [parts] follow the glyph, joined by ` · `; [message] is the program's own words, for the
 /// tooltip and the screen reader only, so the short status and the terminal's name always fit.
 class CardLines {
-  const CardLines({required this.title, required this.kind, required this.parts, this.message});
+  const CardLines({required this.title, required this.kind, required this.parts, this.message, this.facts = const []});
   final String title;
   final CardKind? kind;
   final List<CardPart> parts;
   final String? message;
+
+  /// The same parts, each in full and named where a name helps (程序, 状态, 终端): the long-press detail's rows.
+  /// Unlike [parts], none is dropped for repeating the title.
+  final List<CardFact> facts;
 
   /// The second line as plain text, without the glyph.
   String get second => parts.map((p) => p.text).join(' · ');
@@ -78,7 +82,34 @@ CardLines cardLines({
       if (o.isNotEmpty) CardPart(o),
   ];
   final msg = message == null || message.trim().isEmpty ? null : message.trim();
-  return CardLines(title: title, kind: kind, parts: parts, message: msg);
+  bool some(String? s) => s != null && s.trim().isNotEmpty;
+  final said = [?status, ...extraStatus];
+  final facts = <CardFact>[
+    if (some(program)) CardFact('程序', program!.trim()),
+    if (said.isNotEmpty) CardFact('状态', said.map((p) => p.text).join(' · '), said.first.tone),
+    if (some(where) && where != program) CardFact(kind == CardKind.cli ? '终端' : null, where!.trim()),
+    for (final o in others)
+      if (some(o)) CardFact(null, o.trim()),
+  ];
+  return CardLines(title: title, kind: kind, parts: parts, message: msg, facts: facts);
+}
+
+/// A row of the long-press detail: [label] in grey on the left (none: the value alone), [value] in full.
+class CardFact {
+  const CardFact(this.label, this.value, [this.tone = CardTone.plain]);
+  final String? label;
+  final String value;
+  final CardTone tone;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CardFact && other.label == label && other.value == value && other.tone == tone;
+
+  @override
+  int get hashCode => Object.hash(label, value, tone);
+
+  @override
+  String toString() => label == null ? value : '$label: $value';
 }
 
 /// The first of [candidates] that is not empty after trimming; [fallback] when none is.
@@ -160,7 +191,8 @@ class CardSecondLine extends StatelessWidget {
       ]);
     }
     final msg = lines.message;
-    if (msg != null) line = Tooltip(message: msg, child: line);
+    // Hover only: on a touch screen a long-press belongs to the card, whose detail holds the message in full.
+    if (msg != null) line = Tooltip(message: msg, triggerMode: TooltipTriggerMode.manual, child: line);
     return line;
   }
 }
