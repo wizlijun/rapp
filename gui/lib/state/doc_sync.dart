@@ -207,7 +207,6 @@ class DocSync extends CenterPart {
   }
 
   void _changed(String name) {
-    _doubt();
     _pendingSince.putIfAbsent(name, clock);
     _notify();
     if (_link == null) return; // goes with the next attach

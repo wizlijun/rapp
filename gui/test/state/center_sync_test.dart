@@ -513,6 +513,7 @@ void main() {
       final c = holding(joined, 130);
       File('$local/center-sync.json')..createSync(recursive: true)..writeAsStringSync('{"store":"s1","synced":{"workspace":130}}');
       final up = open();
+      expect(names(up)..sort(), ['M', 'rapp'], reason: 'before any service is met');
       await sync(up).attach(c);
       expect(at(c).toSet(), {'t:rapp[z,a]', 'm:M[]'});
       final order = KeyedDoc.fromJson(c.docs['projects']!.data)!.order;
