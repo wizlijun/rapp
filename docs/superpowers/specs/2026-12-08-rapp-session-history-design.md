@@ -254,6 +254,11 @@
 | P6 | claude、codex、opencode 停在 `blocked`、`done`、`error` 时，那一屏里有没有它问的问题或结论 | 不填表；没有的话回来改 §5.3 |
 | P7 | `sudo`、`ssh` 输密码时，「`ECHO` 关而且 `ICANON` 开」判得准不准 | 不填表；不准的话回来改 §5.4 |
 
+P6、P7 的结果（2026-12-09，`docs/superpowers/measurements/2026-12-09-rapp-session-history-p1.md` 第 2、3 节）：
+
+- **P6：屏幕过了，§5.3 的触发条件要改。** 到得了的每种停法，屏上都有问题或结论的最后一段。但 opencode 答完和出错都报 `idle`，不报 `done`、`error`，照现在的 §5.3 一条都记不到。codex 断网时 7 分钟没有停。回答超过一屏时，claude 和 opencode 的屏上没有用户刚说的话。
+- **P7：没过，§5.4 要补一条。** 不该判的没有判错，本机的密码提示都判对。ssh 那一头的密码提示和打星号的 sudo 漏了（两种都是用替身看的；真的 ssh、Linux 的 sudo、`pwfeedback`、fish 没试）。建议再加一条看光标前面是不是冒号的规则，见实测 3.3。
+
 文档里看到的（2026-12-08）：Claude Code 的 `--session-id` 要一个 UUID；`--resume` 认编号或名字；会话里用 `/rename` 改名。Codex 的 `codex resume` 认编号或名字，名字在会话里用 `/rename` 起。
 
 ## 8. 性能（U12）

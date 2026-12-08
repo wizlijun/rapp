@@ -96,3 +96,148 @@
 | `fn random` | `rust/service/src/res/grants.rs:225` 见 1.2；`rust/net/src/crypto.rs:16-35` 和 `rust/wire/src/key.rs:36` 生成口令、密码、设备编号、密钥，和终端编号无关 |
 
 `Sources/` 里没有一处用到终端编号。
+
+## 2 探查 P6：停下的那一屏里有没有问题或结论（规格 §7.3）
+
+2026-12-09，macOS 27.0.1，装着的 rApp 0.15.159，窗口 120×30。没有编译。
+
+### 结论
+
+1. **屏幕这一头过了。** 到得了的每一种停法，那一屏里都有它问的问题，或者结论的最后一段。
+2. **触发这一头有一个洞：opencode 停下时从来不报 `done` 和 `error`，报的是 `idle`。** 照 §5.3 现在的写法（只在 `blocked`、`done`、`error` 记），opencode 的回答和出错一条都记不到。要改 §5.3。
+3. **用户刚说的话不一定在屏上。** 回答超过一屏时，claude 和 opencode 的屏上都没有了；codex 把它钉在第 1 行，还在。
+
+### 2.1 怎么做的
+
+- `rapp term open --name p6-… -- <程序>`，`send` 一句，`wait --after <状态号>`，返回以后在 0、300、1000 毫秒各 `read --json` 一次。0 毫秒从 `wait` 返回算起，不是从状态变化算起。每格 1 次。
+- 启动参数只管这一次，不改各家的设置：
+
+| 程序 | 怎么启动 |
+| --- | --- |
+| claude 2.1.339 | `--model haiku --permission-mode manual` |
+| codex 0.172.0 | `-a on-request -s read-only -m gpt-6-luna`，目录信任和思考力度用 `-c` 给。「断网」和「模型不能用」两行没带 `-m`，用的是用户设置里的模型 |
+| opencode 2.4.5 | `--standalone`；4 个 XDG 目录指到草稿目录，在那里把 `shell`、`edit` 设成 `ask` |
+
+- 断网是带 `HTTPS_PROXY=http://127.0.0.1:9` 启动，再发一句。
+- **opencode 有一部分用的是假模型。** 免费模型 Big Pickle 答了 1 次，第 2 次就到了当天的上限。长回答、确认框和接口出错，换成本机一个照着接口回话的小程序。界面是真的 opencode，话是假的。
+
+### 2.2 结果
+
+「一样」指 300 毫秒和 1000 毫秒的文字一样不一样。
+
+| 程序 | 停法 | 报的状态 | 屏上的问题或结论 | 一样 | 用户刚说的话 |
+| --- | --- | --- | --- | --- | --- |
+| claude | 确认 `touch x` | `blocked` | 有：命令、`Do you want to proceed?`、4 个选项 | 不一样：`⏺` 在闪 | 在 |
+| claude | 短回答 | `done` | 有 | 一样 | 在 |
+| claude | 长回答（60 行） | `done` | 有最后一段 | 一样 | **不在** |
+| claude | 断网 | `error`，约 3 分钟以后 | 有：`API Error: Connection refused …` | 一样 | 在 |
+| codex | 确认 `touch x` | `blocked` | 有：命令、理由、3 个选项 | 一样 | 在 |
+| codex | 短回答 | `done` | 有 | 一样 | 在 |
+| codex | 长回答（60 行） | `done` | 有最后一段 | 一样 | 在，钉在第 1 行 |
+| codex | 断网 | **一直 `working`**，看了 7 分钟 | 没有停，不算一格。屏上是 `Reconnecting... waiting for network` | － | 在 |
+| codex | 模型不能用（用户设置里的那个，3 次） | `error` | 有：`The '…' model is not supported …` | 一样 | 在 |
+| opencode | 确认 `touch x`（假模型） | `blocked` | 有：`Permission required`、命令、3 个按钮 | 不一样：转圈 | 在 |
+| opencode | 短回答（Big Pickle 1 次，假模型 1 次） | **`idle`** | 有 | 一样 | 在 |
+| opencode | 长回答（60 行，假模型） | **`idle`** | 有最后一段 | 一样 | **不在** |
+| opencode | 断网 | **`idle`**，约 1 分半以后 | 有：`Error: ECONNREFUSED: Unable to connect. …` | 一样 | 在 |
+| opencode | 接口回 400（假模型） | **`idle`** | 有：`Error: mock refused this request` | 一样 | 在 |
+| opencode | 免费次数用完（Big Pickle） | **`idle`** | 有：`Free limit reached` 弹框 | 一样 | 不在：弹框出来以后，底下的汉字都成了空白 |
+
+- 报不出 `error` 的：opencode 全部情形；codex 断网（这次看到的 7 分钟里）。按计划不算不过。
+- 两处「不一样」只差一个动画字符，问题本身 0 毫秒就在。claude 的确认框里还有一个一直走的秒数。所以「等安静 300 毫秒」在确认框上可能等不到，要靠「最多 1 秒」那个上限，不能去掉。
+- 拒绝确认以后（Esc），claude、codex、opencode 都报 `idle`。`touch x` 都没有执行。
+
+### 2.3 顺带看到的
+
+- **opencode 弹框时报的是 `idle`，`rapp term send` 照送。** 免费次数用完的弹框开着时，脚本送了下一句，回车按在了 `subscribe` 上，打开了 opencode 的登录页（等人在网页上确认）。脚本没有再按键，没有登录，看到以后结束了那个终端。`send` 挡得住 `blocked`，挡不住这一种。
+- claude 第一次进一个目录要问信不信任。答了「信任」，`~/.claude.json` 里会多一条草稿目录 `p6/claude` 的记录。codex 的 `config.toml` 前后一致。
+
+## 3 探查 P7：「`ECHO` 关而且 `ICANON` 开」判得准不准（规格 §7.3）
+
+### 结论
+
+1. **不该判成密码的，一格都没判错。**
+2. **本机的密码提示都判对了。**
+3. **没过：ssh 那一头的密码提示全漏，自己打星号的也漏。** 这两种在本机这一侧是 `ECHO` 关、`ICANON` 也关，和普通的 shell 提示符一模一样。这两种看的都是替身。
+4. **计划里建议的补法不够。** 它漏掉 `[sudo] password for bruce: `，这是 Linux 上 sudo 的字样。3.3 有一条更准的。
+
+### 3.1 怎么做的
+
+- `scripts/probe-session-history/termios.py` 开一个 pty，每 100 毫秒从主端看一次。
+- 同样的命令又在一个 rApp 终端里各跑 1 次：用 `stty -a -f` 看里面那个 tty，用 `rapp term read --json` 取光标那一行和光标的位置。两边都看过的，结果一致。
+- 没有在任何密码提示下输入过东西，看完就按 Ctrl-C。
+- **「ssh 那一头」是替身。** `ssh -o BatchMode=yes 127.0.0.1 true` 没有现成的钥匙能登录，所以用 `script -q /dev/null <命令>`：它和 ssh 一样，把外面的 tty 设成原样透传，命令跑在里面另一个 pty 上。
+
+### 3.2 计划里的表
+
+| 应该判成密码 | `ECHO` / `ICANON` | 判成密码 | 光标那一行 |
+| --- | --- | --- | --- |
+| macOS `sudo -v` | 关 / 开 | 是 | `Password:` |
+| Linux `sudo -v` | 没试：手边没有不用登录就能用的 Linux | － | － |
+| `pwfeedback` 的 sudo | 没试真的：要改 `sudoers` | － | － |
+| 　替身：关掉两项、自己打星号的小程序 | 关 / 关 | **否，漏** | `Password:****` |
+| `ssh` 问登录密码 | 关 / 开 | 是 | `(bruce@127.0.0.1) Password:`；只用 password 方式时 `bruce@127.0.0.1's password: ` |
+| `ssh-keygen -y` | 关 / 开 | 是 | `Enter passphrase for "k": ` |
+| zsh `read -s`、bash `read -s` | 关 / 开 | 是 | 空的 |
+| Python `getpass` | 关 / 开 | 是 | `Password: ` |
+| **ssh 到另一台以后 `sudo`** | 没试真的：本机登不进，别的机器不登 | － | － |
+| 　替身：`script` 里 `sudo -v` | 关 / 关 | **否，漏** | `Password:` |
+
+| 不该判成密码 | `ECHO` / `ICANON` | 判成密码 | 光标前面的字 |
+| --- | --- | --- | --- |
+| zsh 提示符 | 关 / 关 | 否 | `➜  p7 ` |
+| bash 提示符 | 关 / 关 | 否 | `bash-3.2$ ` |
+| fish 提示符 | 没试：没装 | － | － |
+| `cat` | 开 / 开 | 否 | 空的 |
+| claude、codex、opencode 的输入框 | 关 / 关 | 否 | `❯`、`›`、`┃` |
+| `vim`、`less` | 关 / 关 | 否 | 空的；`/etc/services` |
+| ssh 到另一台以后的提示符 | 没试真的，原因同上 | － | － |
+| 　替身：`script` 里的 zsh、bash | 关 / 关 | 否 | `主机名% `、`bash-3.2$ ` |
+
+另外看过的本机提示，都是关 / 开，都判对：`curl -u`（`Enter host password for user 'bruce':`）、`git` 走 http（`Password for 'http://bruce@127.0.0.1:47613': `）、`openssl enc`（`enter aes-256-cbc encryption password:`）、`openssl genrsa`（`Enter pass phrase:`）、`zip -e`（`Enter password: `）。
+
+### 3.3 加一条看文字的规则
+
+三种写法，用同一批观察来判。每一种都和上面的 termios 规则合用，有一条成立就算在输密码。
+
+- **甲（计划里的）：** 光标那一行以 password、passphrase、密码、口令、PIN 加冒号结尾。
+- **乙：** 光标前面的字，去掉末尾的空格和星号以后，以冒号结尾，而且含有甲的词或 pass phrase。
+- **丙：** `ECHO` 和 `ICANON` 都关，而且光标前面的字，去掉末尾的空格和星号以后，以 `:` 或 `：` 结尾，冒号前面至少 2 个字符。**不看词。**
+
+termios 规则漏掉的这些：
+
+| 光标那一行 | 来源 | 甲 | 乙 | 丙 |
+| --- | --- | --- | --- | --- |
+| `Password:` | 替身里真的 sudo | 是 | 是 | 是 |
+| `(bruce@127.0.0.1) Password:` | 替身里真的 ssh | 是 | 是 | 是 |
+| `[sudo] password for bruce: ` | 替身，字样用 `sudo -p` 给的 | **漏** | 是 | 是 |
+| `Password for bruce:` | 同上 | **漏** | 是 | 是 |
+| `Enter PIN: ` | 同上 | 是 | 是 | 是 |
+| `Enter passphrase for "k": ` | 替身里真的 ssh-keygen | **漏** | 是 | 是 |
+| 同上，路径长，折成 2 行，光标那一行只剩 `…/k": ` | 同上 | **漏** | **漏** | 是 |
+| `Enter pass phrase:` | 替身里真的 openssl | **漏** | 是 | 是 |
+| `Password:****`、`[sudo] password for bruce: ****` | 打星号的替身 | **漏** | 是 | 是 |
+| `[sudo] bruce 的密码：` | 字样用 `sudo -p` 给的，没见过真的 | 是 | 是 | 是 |
+| `[sudo] bruce のパスワード: `，德、法、俄语各 1 条 | 同上 | **漏** | **漏** | 是 |
+| `Token: ` | 替身里 `read -s -p` | **漏** | **漏** | 是 |
+| 空的 | 替身里 `read -s` | **漏** | **漏** | **漏** |
+
+不该判成密码的：
+
+| 情形 | 甲 | 乙 | 丙 |
+| --- | --- | --- | --- |
+| 3.2 右边那张表里看过的每一格 | 否 | 否 | 否 |
+| `man ls`，光标那一行是 `:` | 否 | 否 | 否 |
+| `vim` 里光标停在 `password:` 这一行（行首、行尾） | **误判** | 否 | 否 |
+| claude、codex、opencode 的输入框里已经有草稿 `reset the password:` | **误判** | **误判** | **误判** |
+
+**建议用丙。** 判漏了，密码会进文件；判多了，只是少记一条输入。丙漏得最少，不用维护各种语言的词，折行也不怕。
+
+丙仍然漏：
+
+1. ssh 那一头没有提示字的 `read -s`（上表最后一行，替身里看到）。
+2. 下面几种没有试，是从规则推出来的：提示不以冒号结尾；全屏程序自己画的密码框；打的不是星号；提示还没出来就先送了密码；命令和密码写在同一段 `Text` 里一起送。
+
+丙会多判（推出来的）：全屏程序的输入框里，草稿正好以冒号结尾，这时再送一段就不记；ssh 那一头问 `Username:` 之类，答的字也不记。
+
+真的 ssh、Linux 的 sudo 和 `pwfeedback` 都还没看过，有条件时要补。
