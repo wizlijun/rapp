@@ -32,3 +32,4 @@ flutter:
     - assets/app_profiles.json
     - assets/state_rules.json
     - assets/themes/
+    - assets/licenses/

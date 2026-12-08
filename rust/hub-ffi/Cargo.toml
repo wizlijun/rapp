@@ -13,13 +13,13 @@ rapp-hub.workspace = true
 rapp-net.workspace = true
 rapp-ports.workspace = true
 tokio.workspace = true
-# The wx speech engine (wx offline ASR design §5.6): iOS can link only one Rust static library, so
-# scripts/build-ios.sh builds this one with the engine inside (always, unless RAPP_SPEECH=apple; official design
-# 2026-12-01). Off by default here: Android's librapp_android.so (android-ffi) must not carry it.
-rapp-speech-wx = { path = "../speech-wx", optional = true, default-features = false, features = ["pack"] }
+# The speech engine (X-ASR design 2026-12-08): iOS can link only one Rust static library, so scripts/build-ios.sh
+# builds this one with the engine inside (always, unless RAPP_SPEECH=apple). Off by default here: Android's
+# librapp_android.so (android-ffi) must not carry it.
+rapp-speech-xasr = { path = "../speech-xasr", optional = true }
 
 [features]
-speech-wx = ["dep:rapp-speech-wx"]
+speech-xasr = ["dep:rapp-speech-xasr"]
 
 [dev-dependencies]
 tempfile.workspace = true

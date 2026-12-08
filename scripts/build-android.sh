@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Android build. Usage: [RAPP_SPEECH=wx|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
+# Android build. Usage: [RAPP_SPEECH=xasr|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]
 #   debug    debug-signed  -> gui/build/app/outputs/flutter-apk/app-debug.apk (last line: its path)
 #   release  release-signed -> dist/rapp-<version>-android-arm64.apk (last lines: sha256, size, path); key from scripts/android-keygen.sh
-#   RAPP_SPEECH=wx (default, official build, aligned with macOS/iOS official design 2026-12-01): carries
-#     librapp_speech_wx.so and SpeechHostAuto (WeChat offline model once downloaded + automatic fallback to
-#     Android's system recognizer), never bundles any model files (.xnet / dict.decoder.utf8.txt).
-#   RAPP_SPEECH=system: system recognizer only (escape hatch; no librapp_speech_wx.so, no wx Kotlin classes).
+#   RAPP_SPEECH=xasr (default; X-ASR design 2026-12-08): carries librapp_speech_xasr.so and SpeechHostAuto (the X-ASR
+#     offline model once the user has downloaded it, Android's system recognizer until then), never any model files.
+#   RAPP_SPEECH=system: system recognizer only (no librapp_speech_xasr.so, none of its Kotlin classes).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 usage() {
-  echo "usage: [RAPP_SPEECH=wx|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]" >&2
+  echo "usage: [RAPP_SPEECH=xasr|system] build-android.sh [debug|release] [--install <serial>] [--build-name <x.y.z> --build-number <N>]" >&2
   exit 2
 }
 mode="${1:-debug}"
@@ -26,12 +25,12 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-speech_mode="${RAPP_SPEECH:-wx}"
+speech_mode="${RAPP_SPEECH:-xasr}"
 case "$speech_mode" in
-wx) wx=1 ;;
-system) wx=0 ;;
+xasr) xasr=1 ;;
+system) xasr=0 ;;
 *)
-  echo "RAPP_SPEECH is wx or system, not '$speech_mode'" >&2
+  echo "RAPP_SPEECH is xasr or system, not '$speech_mode'" >&2
   exit 2
   ;;
 esac
@@ -129,40 +128,40 @@ if [ "$bad" != 0 ]; then
   exit 1
 fi
 
-# A stale wx library from an earlier build must never leak into a system-only APK.
-rm -f "$dst/librapp_speech_wx.so"
+# A stale speech library from an earlier build must never leak into an APK (librapp_speech_wx.so: up to 0.15.147).
+rm -f "$dst/librapp_speech_xasr.so" "$dst/librapp_speech_wx.so"
 speech=(--android-project-arg rapp.speech=system --dart-define=RAPP_SPEECH=system)
-if [ "$wx" = 1 ]; then
-  # +dotprod only here: the model's int8 kernels need it, librapp_android.so must run on every arm64 phone.
-  (cd "$repo/rust" && CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+dotprod" \
-    "$cargo" ndk -t arm64-v8a -P 34 build --release -p rapp-android-speech-wx)
-  # the crate's lib is rapp_android_speech_wx; its SONAME (and the name Kotlin loads) is librapp_speech_wx.so
-  wso="$dst/librapp_speech_wx.so"
-  cp "$repo/rust/target/aarch64-linux-android/release/librapp_android_speech_wx.so" "$wso"
+if [ "$xasr" = 1 ]; then
+  # ONNX Runtime is C++: its runtime library goes inside (ort-sys reads CXXSTDLIB), as no libc++_shared.so is packed.
+  (cd "$repo/rust" && CXXSTDLIB=c++_static "$cargo" ndk -t arm64-v8a -P 34 build --release -p rapp-android-speech-xasr)
+  # the crate's lib is rapp_android_speech_xasr; its SONAME (and the name Kotlin loads) is librapp_speech_xasr.so
+  wso="$dst/librapp_speech_xasr.so"
+  cp "$repo/rust/target/aarch64-linux-android/release/librapp_android_speech_xasr.so" "$wso"
   ls -l "$wso"
   wsyms="$("$llvm/llvm-nm" -D --defined-only "$wso" | awk '{print $3}')"
-  jni="$(printf '%s\n' "$wsyms" | /usr/bin/grep -c '^Java_com_rapphub_rapp_WxNative_' || true)"
+  jni="$(printf '%s\n' "$wsyms" | /usr/bin/grep -c '^Java_com_rapphub_rapp_XasrNative_' || true)"
   onload="$(printf '%s\n' "$wsyms" | /usr/bin/grep -cx 'JNI_OnLoad' || true)"
-  echo "wx exports: $jni Java_com_rapphub_rapp_WxNative_*, JNI_OnLoad $onload"
-  if [ "$jni" != 8 ] || [ "$onload" != 1 ]; then
-    echo "FAIL: expected 8 Java_com_rapphub_rapp_WxNative_* exports and JNI_OnLoad" >&2
+  echo "xasr exports: $jni Java_com_rapphub_rapp_XasrNative_*, JNI_OnLoad $onload"
+  if [ "$jni" != 9 ] || [ "$onload" != 1 ]; then
+    echo "FAIL: expected 9 Java_com_rapphub_rapp_XasrNative_* exports and JNI_OnLoad" >&2
     printf '%s\n' "$wsyms" | /usr/bin/grep -E '^(Java_|JNI_)' >&2 || true
     exit 1
   fi
-  sdot="$("$llvm/llvm-objdump" -d "$wso" | /usr/bin/grep -c 'sdot' || true)"
-  echo "wx sdot: $sdot"
-  if [ "$sdot" = 0 ]; then
-    echo "FAIL: no sdot in librapp_speech_wx.so (built without +dotprod?)" >&2
+  # Everything it links must be on every phone: the C++ runtime is inside, not a libc++_shared.so nobody packs.
+  needed="$("$llvm/llvm-readelf" -dW "$wso" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+  echo "xasr needs: $(printf '%s ' $needed)"
+  if printf '%s\n' "$needed" | /usr/bin/grep -q 'libc++_shared\|onnxruntime'; then
+    echo "FAIL: librapp_speech_xasr.so needs a library the APK does not carry" >&2
     exit 1
   fi
   wloads="$("$llvm/llvm-readelf" -lW "$wso" | /usr/bin/grep -E '^ +LOAD')"
   wbad="$(printf '%s\n' "$wloads" | awk '$NF != "0x4000"' | /usr/bin/grep -c . || true)"
-  echo "wx LOAD alignment: $(printf '%s\n' "$wloads" | /usr/bin/grep -c .) segments, $wbad not 0x4000"
+  echo "xasr LOAD alignment: $(printf '%s\n' "$wloads" | /usr/bin/grep -c .) segments, $wbad not 0x4000"
   if [ "$wbad" != 0 ]; then
-    echo "FAIL: librapp_speech_wx.so LOAD segment alignment is not 0x4000" >&2
+    echo "FAIL: librapp_speech_xasr.so LOAD segment alignment is not 0x4000" >&2
     exit 1
   fi
-  speech=(--android-project-arg rapp.speech=wx --dart-define=RAPP_SPEECH=wx)
+  speech=(--android-project-arg rapp.speech=xasr --dart-define=RAPP_SPEECH=xasr)
 fi
 
 status=0
@@ -173,19 +172,19 @@ apk="$repo/gui/build/app/outputs/flutter-apk/app-$mode.apk"
 
 # what went into the APK matches the switch, and no speech model files are ever bundled
 listing="$(unzip -l "$apk")"
-if printf '%s\n' "$listing" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt'; then
-  echo "FAIL: the APK carries speech model files (.xnet or dict.decoder.utf8.txt)" >&2
+if printf '%s\n' "$listing" | /usr/bin/grep -qE '\.xnet|dict\.decoder\.utf8\.txt|\.onnx|\.ort$'; then
+  echo "FAIL: the APK carries speech model files (.onnx, .ort, .xnet or dict.decoder.utf8.txt)" >&2
   exit 1
 fi
-if [ "$wx" = 1 ]; then
-  if ! printf '%s\n' "$listing" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_wx\.so'; then
-    echo "FAIL: the wx APK has no lib/arm64-v8a/librapp_speech_wx.so" >&2
+if [ "$xasr" = 1 ]; then
+  if ! printf '%s\n' "$listing" | /usr/bin/grep -q 'lib/arm64-v8a/librapp_speech_xasr\.so'; then
+    echo "FAIL: the APK has no lib/arm64-v8a/librapp_speech_xasr.so" >&2
     exit 1
   fi
-  echo "speech: wx"
+  echo "speech: xasr"
 else
-  if printf '%s\n' "$listing" | /usr/bin/grep -q 'librapp_speech_wx\.so'; then
-    echo "FAIL: the system-only APK carries librapp_speech_wx.so" >&2
+  if printf '%s\n' "$listing" | /usr/bin/grep -q 'librapp_speech_xasr\.so'; then
+    echo "FAIL: the system-only APK carries librapp_speech_xasr.so" >&2
     exit 1
   fi
   [ -x "$bt/dexdump" ] || { echo "找不到 dexdump：${bt}/dexdump（装 build-tools;36.0.0）" >&2; exit 1; }
@@ -194,8 +193,8 @@ else
     printf '%s\n' "$dex" | tail -5 >&2
     exit 1
   }
-  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'WxNative|SpeechHostWx|SpeechHostAuto'; then
-    echo "FAIL: the system-only APK's dex has wx classes (WxNative|SpeechHostWx|SpeechHostAuto)" >&2
+  if printf '%s\n' "$dex" | /usr/bin/grep -qE 'XasrNative|SpeechHostXasr|SpeechHostAuto'; then
+    echo "FAIL: the system-only APK's dex has offline speech classes (XasrNative|SpeechHostXasr|SpeechHostAuto)" >&2
     exit 1
   fi
   echo "speech: system"
