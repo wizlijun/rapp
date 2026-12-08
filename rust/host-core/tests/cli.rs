@@ -50,6 +50,7 @@ enum JCommand {
     Serve { app: Option<String>, token: String, port: u16, bind: Option<String>, json: bool },
     ListApps { json: bool },
     ListInstalled { json: bool },
+    OpenFile { path: String, json: bool },
     /// Swift's `prompt` is read and not compared: Windows drops it (spec §6.1).
     Check { json: bool, #[allow(dead_code)] prompt: bool },
     Version { json: bool },
@@ -69,6 +70,7 @@ fn same_command(got: &HostCommand, want: &JCommand) -> bool {
         (HostCommand::Serve(o), JCommand::Serve { app, token, port, bind, json }) => {
             o == &HostServeOptions { app: app.clone(), token: token.clone(), port: *port, bind: bind.clone(), json: *json }
         }
+        (HostCommand::OpenFile { path: p, json: a }, JCommand::OpenFile { path: q, json: b }) => (p, a) == (q, b),
         (HostCommand::ListApps { json: a }, JCommand::ListApps { json: b })
         | (HostCommand::ListInstalled { json: a }, JCommand::ListInstalled { json: b })
         | (HostCommand::Check { json: a }, JCommand::Check { json: b, .. })

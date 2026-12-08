@@ -1087,7 +1087,21 @@ class ServiceFiles implements FilesApi {
 
   /// The address names the device.
   @override
-  FileGet get(String device, String addr, {int? askOver}) => _ServiceGet(monitor, addr, askOver);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _ServiceGet(monitor, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    ServiceConnection? c;
+    try {
+      c = await monitor.ownConnection();
+      return openedIn(await c.request({'cmd': 'res_open', 'addr': addr}));
+    } on ServiceException catch (e) {
+      // Only this computer's own service answers `unknown cmd`.
+      throw FileError(e.message == 'unknown cmd' ? oldService : e.message);
+    } finally {
+      c?.close();
+    }
+  }
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
@@ -1147,8 +1161,8 @@ class _ServicePut implements FilePut {
 }
 
 class _ServiceGet implements FileGet {
-  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver) {
-    done = _run(monitor, addr, askOver);
+  _ServiceGet(ServiceMonitor monitor, String addr, int? askOver, bool refs) {
+    done = _run(monitor, addr, askOver, refs);
   }
 
   ServiceConnection? _c;
@@ -1157,12 +1171,12 @@ class _ServiceGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver) async {
+  Future<GotFile> _run(ServiceMonitor monitor, String addr, int? askOver, bool refs) async {
     ServiceConnection? c;
     try {
       c = _c = await monitor.ownConnection();
       if (_stopped) throw const FileError(brokenOff);
-      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver});
+      final r = await c.requestRaw({'cmd': 'res_get', 'addr': addr, 'ui': true, 'ask_over': ?askOver, if (refs) 'refs': true});
       if (r case {'error': 'big', 'size': final int size}) throw FileTooBig(size);
       if (r['ok'] != true) throw FileError('${r['error']}');
       return GotFile.fromJson(r);

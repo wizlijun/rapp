@@ -23,6 +23,7 @@ import '../embed/touch_gestures.dart';
 import '../embed/voice_key_gate.dart';
 import '../embed/zoom_view.dart';
 import '../layout/layout_keys.dart';
+import '../phone/widgets.dart' show phoneTap;
 import '../platform_caps.dart';
 import '../ui/keep_focus.dart';
 import '../ui/main_state.dart';
@@ -80,6 +81,7 @@ class TermStage extends StatefulWidget {
     this.onWake,
     this.widthFit = false,
     this.cover = 0,
+    this.phoneEnter,
   });
 
   final MainState state;
@@ -108,6 +110,9 @@ class TermStage extends StatefulWidget {
   /// The phone (8d): how far up from the stage's bottom its own controls cover (the reply stack, the text area); the
   /// cursor row is kept above it as it is kept above the soft keyboard.
   final double cover;
+
+  /// The phone: see [openTarget].
+  final void Function(String key)? phoneEnter;
 
   @override
   State<TermStage> createState() => _TermStageState();
@@ -822,7 +827,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
-  void _open(TermTarget target) => openTarget(context, target, _opener);
+  void _open(TermTarget target) => openTarget(context, target, _opener, phoneEnter: widget.phoneEnter);
 
   /// The click, down or just lifted, opens nothing any more.
   void _dropOpen() {
@@ -1426,7 +1431,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 6,
                 children: [
-                  if (opener != null) FileNote(opener),
+                  if (opener != null) FileNote(opener, phone: widget.phoneEnter != null),
                   if (note != null) _Pill(key: const Key('term-note'), tokens: t, text: note),
                   if (m != null && m.offset > 0)
                     Center(
@@ -1464,17 +1469,32 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 }
 
-/// What [opener] tells the person; a tap breaks off the get. Over the grid, and over the phone's reading view.
+/// What [opener] tells the person; a tap is its [FileOpener.stop]. Over the grid, and over the phone's reading view.
 class FileNote extends StatelessWidget {
-  const FileNote(this.opener, {super.key});
+  const FileNote(this.opener, {super.key, this.phone = false});
   final FileOpener opener;
+
+  /// A tap just above it counts too, as far as a finger needs on the phone.
+  final bool phone;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
         valueListenable: opener.note,
-        builder: (context, text, _) => text == null
-            ? const SizedBox.shrink()
-            : _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop),
+        builder: (context, text, _) {
+          if (text == null) return const SizedBox.shrink();
+          final pill = _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop);
+          if (!phone) return pill;
+          return GestureDetector(
+            key: const Key('term-file-note-tap'),
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: opener.stop,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: phoneTap),
+              child: Align(alignment: Alignment.bottomLeft, widthFactor: 1, heightFactor: 1, child: pill),
+            ),
+          );
+        },
       );
 }
 

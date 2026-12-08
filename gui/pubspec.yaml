@@ -13,6 +13,7 @@ dependencies:
   ffi: ^2.2.0
   flutter:
     sdk: flutter
+  markdown: ^7.3.0
   rapp_rime:
     path: packages/rapp_rime
   tray_manager: ^0.5.3

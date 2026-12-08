@@ -11,6 +11,7 @@ import '../ui/tokens.dart';
 import '../embed/voice_button.dart' show voiceBlank;
 import 'devices_page.dart';
 import 'enter_when_open.dart';
+import 'files_sheet.dart';
 import 'form_button.dart';
 import 'home_model.dart';
 import 'phone_nav.dart';
@@ -364,9 +365,12 @@ class _HomeScreenState extends State<HomeScreen> {
   /// The focus card: with reply buttons when it has any, else today's single button.
   Widget _focusCard(HomeItem card) {
     final reply = _replyOf(card);
-    if (reply.kind == ReplyKind.none) return PhoneCard(item: card, onOpen: null, onButton: _buttonOf(card));
+    if (reply.kind == ReplyKind.none) {
+      return PhoneCard(item: card, onOpen: null, onButton: _buttonOf(card), onFiles: _filesOf(card));
+    }
     return PhoneCard(
       item: card,
+      onFiles: _filesOf(card),
       // The review points are cut short: the text opens the session for the full plan.
       onOpen: reply.kind == ReplyKind.review ? () => _goLook(card) : null,
       onButton: _buttonOf(card),
@@ -381,6 +385,20 @@ class _HomeScreenState extends State<HomeScreen> {
         onGoLook: () => _goLook(card),
       ),
     );
+  }
+
+  /// What a tap on the files line does; null for a card of no terminal.
+  VoidCallback? _filesOf(HomeItem card) {
+    final at = card.termAt;
+    if (at == null) return null;
+    return () => showFilesSheet(context, state: _s, device: at.device, term: at.term, enter: _enterApp);
+  }
+
+  /// Into the app a file was opened with on its device, unless the person left this page meanwhile.
+  void _enterApp(String key) {
+    if (!mounted) return;
+    setState(() => _nav.cameFrom = null);
+    _enter.follow(key);
   }
 
   void _editIn(HomeItem item, String text) {

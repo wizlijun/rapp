@@ -10,6 +10,7 @@ import '../ui/main_state.dart';
 import '../ui/stage.dart' show UnlockAsks;
 import 'assistant_page.dart';
 import 'devices_page.dart';
+import 'files_page.dart';
 import 'form.dart';
 import 'home_model.dart';
 import 'home_screen.dart';
@@ -116,6 +117,7 @@ class _PhoneShellState extends State<PhoneShell> with UnlockAsks<PhoneShell> {
         PhoneView.devices => _page(DevicesPage(state: _s, nav: widget.nav)),
         PhoneView.settings => _page(SettingsPage(state: _s, nav: widget.nav)),
         PhoneView.assistant => _page(AssistantPage(store: widget.nav.assistant, nav: widget.nav)),
+        PhoneView.files => _page(FilesPage(state: _s, nav: widget.nav)),
       },
     );
   }

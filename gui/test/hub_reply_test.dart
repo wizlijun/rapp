@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
+import 'package:rapp/term/files_api.dart';
 
 import 'fakes.dart';
 
@@ -14,6 +15,16 @@ void main() {
   test('termListFromJson reads reply', () {
     expect(termListFromJson(_list({'reply': true}), 'm1').terms.single.reply, isTrue);
     expect(termListFromJson(_list({}), 'm1').terms.single.reply, isFalse);
+  });
+
+  test('termListFromJson reads the files a session handed over', () {
+    expect(termListFromJson(_list({'files': 3}), 'm1').terms.single.files, 3);
+    expect(termListFromJson(_list({}), 'm1').terms.single.files, 0);
+  });
+
+  test('a listed file says whether it is the service\'s own', () {
+    expect(TermFile.fromJson({'addr': 'a', 'path': '/p', 'own': true})!.own, isTrue);
+    expect(TermFile.fromJson({'addr': 'a', 'path': '/p'})!.own, isFalse);
   });
 
   group('replyTerm', () {

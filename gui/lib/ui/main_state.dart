@@ -566,6 +566,7 @@ class MainState extends ChangeNotifier {
       final p = e.path;
       if (p != null && p.startsWith(old)) e.path = '${d.root}/${p.substring(old.length)}';
     }
+    copiesChanged();
     notifyListeners();
   }
 
@@ -700,7 +701,68 @@ class MainState extends ChangeNotifier {
         api: api,
         device: id,
         meant: (written) async => files()?.meant(written),
-        list: () => files()?.askNow() ?? api.list(id, app));
+        list: () => files()?.askNow() ?? api.list(id, app),
+        askOver: _askOver,
+        opens: () => id == data.deviceId() ? false : files()?.opens,
+        openApp: (app, name) {
+          if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
+            unawaited(openOrSwitch(id, app, name));
+            return null;
+          }
+          final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
+          say(told);
+          return told;
+        },
+        tell: say,
+        ended: copiesChanged);
+  }
+
+  /// Counts how often the files of other devices that are kept here (`files/from/` in [data]) may have changed, as far as
+  /// this app knows: who shows them reads them again.
+  final copies = ValueNotifier(0);
+
+  void copiesChanged() {
+    if (!_disposed) copies.value++;
+  }
+
+  int _askOver() => prefs.askOverMb * 1024 * 1024;
+
+  /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
+  /// writing on a screen, and live as long as the app.
+  final _listedOpeners = <String, FileOpener>{};
+
+  /// The opener of session [term] of [device], for a list of its files; null when nobody can be asked.
+  FileOpener? fileOpenerFor(String device, String term) {
+    final api = _filesApi;
+    if (api == null || !isPtyTerm(term)) return null;
+    // Those of sessions that are gone, when nothing is on its way in them; a device that is not listed may only be out of reach.
+    _listedOpeners.removeWhere((key, o) {
+      if (key == '$device/$term' || o.fetching) return false;
+      final at = key.indexOf('/');
+      final rows = hub?.termLists[key.substring(0, at)]?.terms;
+      if (rows == null || rows.any((r) => r.id == key.substring(at + 1) && !r.dead)) return false;
+      o.dispose();
+      return true;
+    });
+    bool? opens;
+    return _listedOpeners['$device/$term'] ??= FileOpener(
+        api: api,
+        device: device,
+        meant: (_) async => null,
+        list: () async {
+          final l = await api.list(device, term);
+          opens = l?.opens ?? opens;
+          return l;
+        },
+        askOver: _askOver,
+        opens: () => device == data.deviceId() ? false : opens,
+        // Who closes the list stops its opener.
+        openApp: (app, name) {
+          unawaited(openOrSwitch(device, app, name));
+          return null;
+        },
+        tell: say,
+        ended: copiesChanged);
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
@@ -6365,6 +6427,12 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
+  /// 「超过多大先问」: saved; a tap on a file reads it.
+  void setAskOverMb(int v) {
+    prefs.askOverMb = v;
+    _save();
+  }
+
   /// The side panel's 全局设置 folded or open: saved.
   void setSettingsFolded(bool v) {
     prefs.settingsFolded = v;
@@ -8314,9 +8382,10 @@ class MainState extends ChangeNotifier {
     for (final f in _termFiles.values) {
       f.dispose();
     }
-    for (final o in _fileOpeners.values) {
+    for (final o in _fileOpeners.values.followedBy(_listedOpeners.values)) {
       o.dispose();
     }
+    copies.dispose();
     _voice?.dispose();
     dictation?.dispose();
     _imeResume?.dispose();

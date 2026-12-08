@@ -100,6 +100,15 @@ final class IosPlugin: NSObject, FlutterPlugin {
       if Self.preview(file) || Self.share(file.path) { result(true) } else {
         result(FlutterError(code: "openFile", message: "no view controller to present from", details: nil))
       }
+    case "openHtml":
+      guard let path = args["path"] as? String, let from = Self.fromOthers, let file = Self.fetched(path, in: from),
+        let top = Self.root
+      else {
+        return result(FlutterError(code: "openHtml", message: "not a file from another device, or no view controller", details: nil))
+      }
+      WebPreview.show(file, note: args["note"] as? String, over: top) {
+        result($0 ? true : FlutterError(code: "openHtml", message: "not presented", details: nil))
+      }
     case "openUrl":
       guard let text = args["url"] as? String, let url = URL(string: text) else {
         return result(FlutterError(code: "openUrl", message: "bad url", details: nil))

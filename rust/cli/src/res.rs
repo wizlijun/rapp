@@ -6,6 +6,7 @@
 use crate::ipc::{self, Gone};
 use crate::out::{error_json, exit_code, Out};
 use crate::say::{columns, plain};
+use rapp_conn::res::refs::refs;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -343,95 +344,9 @@ async fn add(out: Out, files: Vec<String>) {
     std::process::exit(if skipped.is_empty() { 0 } else { exit_code("skipped") });
 }
 
-/// Most files `refs` gives.
-const MAX_REFS: usize = 200;
-/// A file longer than this is not looked through.
-const MAX_SCAN: u64 = 16 << 20;
-/// Longest reference looked at, in characters.
-const MAX_REF: usize = 4096;
-
-/// The regular files a `.md` or `.html` refers to that are, links followed, in its directory or below: canonical,
-/// in the order they are named, at most `MAX_REFS`. Known are `](path)`, `src="path"` and `href="path"`.
-pub fn refs(file: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    let known = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("html"));
-    // Only a regular file is opened: a pipe would never end.
-    let Some(file) = std::fs::canonicalize(file).ok().filter(|f| known && std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_SCAN)) else { return out };
-    let (Some(dir), Ok(bytes)) = (file.parent(), std::fs::read(&file)) else { return out };
-    let text = String::from_utf8_lossy(&bytes);
-    let mut seen = HashSet::new();
-    for (i, open) in text.match_indices(['(', '"']) {
-        let (head, rest) = text.split_at(i + open.len());
-        let raw = if head.ends_with("](") {
-            markdown_target(rest)
-        } else if head.ends_with("src=\"") || head.ends_with("href=\"") {
-            until(rest, |c| c == '"')
-        } else {
-            continue;
-        };
-        let Some(path) = raw.filter(|r| seen.insert(*r)).and_then(relative) else { continue };
-        let Ok(path) = std::fs::canonicalize(dir.join(path)) else { continue };
-        if path.starts_with(dir) && path != file && path.is_file() && !out.contains(&path) {
-            out.push(path);
-            if out.len() == MAX_REFS {
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// `s` up to the first character `end` takes; None when there is none within `MAX_REF`.
-fn until(s: &str, mut end: impl FnMut(char) -> bool) -> Option<&str> {
-    s.char_indices().take(MAX_REF).find(|&(_, c)| end(c)).map(|(i, _)| &s[..i])
-}
-
-/// The target right after `](`: `<in angle brackets>`, else up to a blank (a title follows) or the closing `)`.
-fn markdown_target(s: &str) -> Option<&str> {
-    let s = s.trim_start_matches(' ');
-    if let Some(s) = s.strip_prefix('<') {
-        return until(s, |c| c == '>');
-    }
-    let mut depth = 0;
-    until(s, |c| {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => return true,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        c.is_whitespace()
-    })
-}
-
-/// The relative path a reference names, without `#…` and `?…`; None for one with a scheme, an absolute one, or none.
-fn relative(raw: &str) -> Option<String> {
-    let path = raw.split(['#', '?']).next()?;
-    let scheme = path.split_once(':').is_some_and(|(s, _)| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)));
-    // A stray `%` is part of the name.
-    let path = rapp_net::res_addr::decode(path).unwrap_or_else(|| path.to_string());
-    (!scheme && !path.is_empty() && !path.starts_with(['/', '\\'])).then_some(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-
-    /// `<tmp>/d` with `img/1.png` in it and `up.png` beside it; `d` is canonical.
-    fn dirs() -> (tempfile::TempDir, PathBuf) {
-        let t = tempfile::tempdir().unwrap();
-        let d = fs::canonicalize(t.path()).unwrap().join("d");
-        fs::create_dir_all(d.join("img")).unwrap();
-        fs::write(d.join("img/1.png"), "1").unwrap();
-        fs::write(d.join("../up.png"), "u").unwrap();
-        (t, d)
-    }
-
-    fn refs_in(d: &Path, name: &str, text: &str) -> Vec<PathBuf> {
-        fs::write(d.join(name), text).unwrap();
-        refs(&d.join(name))
-    }
 
     fn p(s: &str) -> Result<(What, bool), String> {
         parse(&s.split_whitespace().map(String::from).collect::<Vec<_>>())
@@ -574,47 +489,5 @@ mod tests {
         assert_eq!(line("offline"), "连不上对方，这是 <5> 取的");
         assert_eq!(line("gone"), "对方那边已经没有这个文件，这是 <5> 取的");
         assert_eq!(line("no session"), "那个终端已经结束，这是 <5> 取的");
-    }
-
-    #[test]
-    fn refs_stay_under_the_file() {
-        let (_t, d) = dirs();
-        let text = "![](img/1.png) ![](../up.png) ![](https://x/y.png)\n[h](/etc/hosts) ![](missing.png) ![](img/1.png) [d](img) [me](a.md)";
-        assert_eq!(refs_in(&d, "a.md", text), [d.join("img/1.png")]);
-        assert_eq!(refs_in(&d, "a.txt", text), Vec::<PathBuf>::new());
-    }
-
-    #[test]
-    fn refs_know_the_ways_to_write_one() {
-        let (_t, d) = dirs();
-        for f in ["a b.png", "t.png", "p(1).png", "x.html", "图.png", "c#.png"] {
-            fs::write(d.join(f), "x").unwrap();
-        }
-        let md = "![](t.png \"title\") ![](<a b.png>) ![](p(1).png) [x](x.html#top) ![](%E5%9B%BE.png?v=1) ![](c%23.png) ](";
-        assert_eq!(refs_in(&d, "a.md", md), ["t.png", "a b.png", "p(1).png", "x.html", "图.png", "c#.png"].map(|f| d.join(f)));
-        let html = "<img src=\"./img/1.png\"><a href=\"a%20b.png\"> <img src=\"data:image/png;base64,AA\"> <a href=\"%2Fetc/hosts\"> src=\"t.png";
-        assert_eq!(refs_in(&d, "A.HTML", html), [d.join("img/1.png"), d.join("a b.png")]);
-    }
-
-    #[test]
-    fn refs_are_at_most_200_and_a_huge_file_is_not_scanned() {
-        let (_t, d) = dirs();
-        let mut text = String::new();
-        for i in 0..MAX_REFS + 5 {
-            fs::write(d.join(format!("{i}.png")), "x").unwrap();
-            text += &format!("![]({i}.png)\n");
-        }
-        assert_eq!(refs_in(&d, "a.md", &text).len(), 200);
-        fs::File::options().write(true).open(d.join("a.md")).unwrap().set_len(MAX_SCAN + 1).unwrap();
-        assert!(refs(&d.join("a.md")).is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_that_leaves_the_directory_does_not_count() {
-        let (_t, d) = dirs();
-        std::os::unix::fs::symlink(d.join("../up.png"), d.join("out.png")).unwrap();
-        std::os::unix::fs::symlink(d.join("img/1.png"), d.join("in.png")).unwrap();
-        assert_eq!(refs_in(&d, "a.md", "![](out.png) ![](in.png)"), [d.join("img/1.png")]);
     }
 }

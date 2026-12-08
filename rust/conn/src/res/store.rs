@@ -57,6 +57,11 @@ fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Milliseconds since the Unix epoch.
+pub(super) fn now_ms() -> u64 {
+    ms(SystemTime::now())
+}
+
 /// A copy, or the part of one, as it is on the disk.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Held {
@@ -69,15 +74,25 @@ pub struct Held {
 
 fn held(path: &Path) -> Option<Held> {
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-    // The modification time is the source's; the rename sets this one.
+    Some(Held { size: m.len(), mtime: mtime_ms(&m), at: came(path, &m) })
+}
+
+/// When the copy at `path` came (ms): `cameAt` in `gui/lib/files/came.dart` goes by the same times. The modification time is
+/// the source's.
+fn came(path: &Path, m: &Metadata) -> u64 {
+    #[cfg(target_vendor = "apple")]
+    if let Some(at) = rapp_net::added::ms(path) {
+        return at;
+    }
+    let _ = path;
+    // The rename sets this one.
     #[cfg(unix)]
-    let at = {
+    {
         use std::os::unix::fs::MetadataExt;
         (m.ctime().max(0) * 1000 + m.ctime_nsec() / 1_000_000) as u64
-    };
+    }
     #[cfg(not(unix))]
-    let at = m.created().map_or(0, ms);
-    Some(Held { size: m.len(), mtime: mtime_ms(&m), at })
+    m.created().map_or(0, ms)
 }
 
 /// The copy at `dest` and its part.
@@ -110,13 +125,18 @@ pub(super) fn private_dir(dir: &Path) -> Result<()> {
     })
 }
 
-/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only.
+/// The part of `dest`, cut to its first `have` bytes and open behind them. `files/from` is this user's only. A part that
+/// has less, or is gone, is an error: a person can clear `files/from` while the other device is asked, and there would be
+/// zeros for what was there.
 pub fn open_part(data: &Path, dest: &Path, have: u64) -> Result<File> {
     private_dir(&data.join("files").join("from"))?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut f = OpenOptions::new().create(true).truncate(false).write(true).open(part_of(dest))?;
+    let mut f = OpenOptions::new().create(have == 0).truncate(false).write(true).open(part_of(dest))?;
+    if f.metadata()?.len() < have {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
     f.set_len(have)?;
     f.seek(SeekFrom::Start(have))?;
     Ok(f)
@@ -137,7 +157,7 @@ static NAMING: Mutex<()> = Mutex::new(());
 /// `unique` makes of `name`, and never another's place: its path, links followed. `mtime` 0: none is known, and it keeps
 /// the time it came.
 pub fn settle_new(f: File, at: &Path, name: &str, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<PathBuf, &'static str> {
-    let mtime = if mtime == 0 && end.is_ok() { ms(SystemTime::now()) } else { mtime };
+    let mtime = if mtime == 0 && end.is_ok() { now_ms() } else { mtime };
     settle_with(File::sync_all, f, at, mtime, end, |part| {
         let _one = NAMING.lock().unwrap();
         let dest = at.with_file_name(super::name::unique(name, &|n| at.with_file_name(n).symlink_metadata().is_ok()));
@@ -158,8 +178,12 @@ fn settle_with<T>(
     let (part, stamp) = (part_of(dest), UNIX_EPOCH + Duration::from_millis(mtime));
     match end {
         Ok(()) => {
+            sync(&f).and_then(|()| f.set_modified(stamp)).map_err(|e| why(&e))?;
+            // A rename inside the directory leaves it at when the part was begun.
+            #[cfg(target_vendor = "apple")]
+            rapp_net::added::set_now(&f);
             // Again behind the time, which has to be there with the name.
-            sync(&f).and_then(|()| f.set_modified(stamp)).and_then(|()| sync(&f)).map_err(|e| why(&e))?;
+            sync(&f).map_err(|e| why(&e))?;
             drop(f);
             place(&part).map_err(|e| why(&e))
         }
@@ -316,13 +340,71 @@ mod tests {
         let ready: Vec<_> = (10..30)
             .map(|n| {
                 let at = sent_path(t.path(), "123456789", "20261207", "b", n, 0);
-                (open_part(t.path(), &at, n).unwrap(), at)
+                let f = open_part(t.path(), &at, 0).unwrap();
+                f.set_len(n).unwrap();
+                (f, at)
             })
             .collect();
         let threads: Vec<_> = ready.into_iter().map(|(f, at)| std::thread::spawn(move || settle_new(f, &at, "b", 0, Ok(())).unwrap())).collect();
         let mut sizes: Vec<u64> = threads.into_iter().map(|t| std::fs::metadata(t.join().unwrap()).unwrap().len()).collect();
         sizes.sort();
         assert_eq!(sizes, (10..30).collect::<Vec<u64>>());
+    }
+
+    /// A time between what was done and what will be: the clock of the files goes in steps.
+    #[cfg(unix)]
+    fn later() -> u64 {
+        let step = || std::thread::sleep(Duration::from_millis(30));
+        step();
+        let now = now_ms();
+        step();
+        now
+    }
+
+    /// On Windows it came when its part was begun.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_came_when_it_was_complete() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        let came = || look(&dest).0.unwrap().at;
+        // Begun, broken off, and gone on with later.
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Err("broken off")).unwrap_err();
+        let before = later();
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Ok(())).unwrap();
+        let first = came();
+        assert!((before..=now_ms()).contains(&first), "{before} {first}");
+        // A newer version in its place.
+        let f = open_part(t.path(), &dest, 0).unwrap();
+        let before = later();
+        settle(f, &dest, 1_700_000_000_456, Ok(())).unwrap();
+        assert!((before..=now_ms()).contains(&came()), "{before} {}", came());
+    }
+
+    /// As the system does with a file it opens (`com.apple.lastuseddate#PS`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_that_was_opened_is_no_newer() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        settle(open_part(t.path(), &dest, 0).unwrap(), &dest, 1_700_000_000_123, Ok(())).unwrap();
+        let came = look(&dest).0;
+        later();
+        assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", "rapp.test", "1"]).arg(&dest).status().unwrap().success());
+        assert_eq!(look(&dest).0, came);
+    }
+
+    #[test]
+    fn a_part_that_is_gone_is_not_gone_on_with() {
+        let t = tempfile::tempdir().unwrap();
+        let dest = local_path(t.path(), "123456789", "/d/a").unwrap();
+        open_part(t.path(), &dest, 0).unwrap().set_len(10).unwrap();
+        assert!(open_part(t.path(), &dest, 10).is_ok());
+        assert!(open_part(t.path(), &dest, 11).is_err(), "nor is one that has less");
+        assert_eq!(look(&dest).1.map(|p| p.size), Some(10));
+        std::fs::remove_file(part_of(&dest)).unwrap();
+        assert!(open_part(t.path(), &dest, 10).is_err());
+        assert_eq!(look(&dest), (None, None));
     }
 
     #[cfg(unix)]

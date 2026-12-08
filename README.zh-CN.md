@@ -126,5 +126,6 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 - [voicekey](https://github.com/J3n5en/voicekey)（Apache-2.0，Copyright 2026 J3n5en）：安卓的录音和识别接口、Windows 的离线识别，改自它。
 - [OpenASR](https://github.com/QuintinShaw/openasr)：选语音模型时的参考。
 - [Fcitx5](https://github.com/fcitx/fcitx5)：输入法，带来输入板流畅的输入体验。
+- [markdown](https://github.com/dart-lang/tools/tree/main/pkgs/markdown)（BSD-3-Clause，the Dart project authors）：解析手机和平板上查看的 Markdown 文档。
 - [Flutter](https://github.com/flutter/flutter)、[GTK](https://www.gtk.org/)：用户界面。
 - [Tokio](https://github.com/tokio-rs/tokio)、[Quinn](https://github.com/quinn-rs/quinn)、[rustls](https://github.com/rustls/rustls)：网络基础。

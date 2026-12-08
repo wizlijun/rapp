@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 /// One file of a session's list.
 @immutable
 class TermFile {
-  const TermFile({required this.addr, required this.path, this.size, this.seen = const []});
+  const TermFile({required this.addr, required this.path, this.size, this.seen = const [], this.how = '', this.at, this.own = false});
 
   /// `rapp://device/session/path`: what it is got by.
   final String addr;
@@ -19,11 +19,20 @@ class TermFile {
   /// How it is written on the terminal's screen, in every way it is; empty when it is not there.
   final List<String> seen;
 
+  /// How it got on the list: `said` (a program handed it over), `put`, `screen`; empty when the device did not tell.
+  final String how;
+
+  /// When it was handed over (Unix ms); null when the device did not tell.
+  final int? at;
+
+  /// It is in the service's own data (a program handed over one of the service's files): not for a person to be shown.
+  final bool own;
+
   static TermFile? fromJson(Object? v) {
     if (v is! Map) return null;
-    final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'];
+    final addr = v['addr'], path = v['path'], size = v['size'], seen = v['seen'], how = v['how'], at = v['at'], own = v['own'];
     if (addr is! String || path is! String) return null;
-    return TermFile(addr: addr, path: path, size: size is int ? size : null, seen: [
+    return TermFile(addr: addr, path: path, size: size is int ? size : null, how: how is String ? how : '', at: at is int ? at : null, own: own == true, seen: [
       if (seen is List)
         for (final s in seen)
           if (s is String && s.isNotEmpty) s,
@@ -38,25 +47,28 @@ class TermFile {
 
   @override
   bool operator ==(Object other) =>
-      other is TermFile && other.addr == addr && other.path == path && other.size == size && listEquals(other.seen, seen);
+      other is TermFile && other.addr == addr && other.path == path && other.size == size && other.how == how && other.at == at && other.own == own && listEquals(other.seen, seen);
 
   @override
-  int get hashCode => Object.hash(addr, path, size, Object.hashAll(seen));
+  int get hashCode => Object.hash(addr, path, size, how, at, own, Object.hashAll(seen));
 }
 
 /// The files of a session, as one answer told them.
 @immutable
 class FileList {
-  const FileList(this.items, {this.looked = true});
+  const FileList(this.items, {this.looked = true, this.opens = false});
 
   final List<TermFile> items;
 
   /// The device read its screen for this. Else it could not just now, and nothing is known of what is written there.
   final bool looked;
 
+  /// The device can open a file of the session itself ([FilesApi.openThere]).
+  final bool opens;
+
   /// Of a reply; null when that does not say whether the screen was looked at: the device is from before it did.
   static FileList? from(Map<String, dynamic> m) => switch (m['looked']) {
-        final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked),
+        final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked, opens: m['opens'] == true),
         _ => null,
       };
 }
@@ -107,6 +119,12 @@ const oldService = 'old service';
 /// How a put ended that nobody answered, by how much of it had gone as last told (null: nothing was).
 String unanswered((int sent, int size)? far) => far == null || far.$1 == far.$2 ? noAnswer : brokenOff;
 
+/// The app of a `res_open` reply, and what it is called. Fails with a [FileError] when it names none.
+({String app, String name}) openedIn(Map<String, dynamic> m) => switch (m) {
+      {'app': final String app, 'name': final String name} when app.isNotEmpty => (app: app, name: name),
+      _ => throw const FileError('bad reply'),
+    };
+
 /// One file on its way here.
 abstract class FileGet {
   /// Fails with a [FileError].
@@ -131,8 +149,13 @@ abstract class FilesApi {
   Future<FileList?> list(String device, String term);
 
   /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4). When more than [askOver] bytes must
-  /// come, it fails with [FileTooBig] instead; null: however many.
-  FileGet get(String device, String addr, {int? askOver});
+  /// come, it fails with [FileTooBig] instead; null: however many. [refs]: what a document refers to comes too, as far as
+  /// it does in about 15 s, before it is done.
+  FileGet get(String device, String addr, {int? askOver, bool refs = false});
+
+  /// Opens a file with the default app of its own device, for a person who asked for that; nothing comes here. That app,
+  /// as a session of [device] is opened by. It can take the device 45 s. Fails with a [FileError].
+  Future<({String app, String name})> openThere(String device, String addr);
 
   /// Puts [file] of this device into session [term] of [device], for a person who sends it. [onProgress] is told at most 4
   /// times a second, or never (an older service). [again]: it was put before and did not succeed, so it may be there.
