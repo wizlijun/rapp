@@ -218,8 +218,9 @@ impl<W: AsyncWrite + Unpin> Viewer<'_, W> {
             return Ok(true);
         }
         let sent = {
-            let line = self.shared.fill_line(&bytes);
+            let mut line = self.shared.shell.lock().unwrap_or_else(|e| e.into_inner());
             self.shared.hear(&line, what);
+            self.shared.typed(&mut line, &bytes);
             let sent = self.shared.input.send(bytes).is_ok();
             if sent {
                 self.shared.note_input();

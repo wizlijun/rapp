@@ -42,8 +42,9 @@ pub struct Note {
 pub enum What {
     /// A text was sent; none when nothing of it can be kept. `cut`: that is not all of it.
     Text { text: Option<String>, cut: bool },
-    /// So was this one, which may be a command for the shell, and hold a secret.
-    Ahead(String),
+    /// So was this one, which may be a command for the shell, and hold a secret. Empty when nothing of it is to be kept; `cut`: as
+    /// it is too long.
+    Ahead { line: String, cut: bool },
     /// The shell runs this line, which may hold a secret. `before`: it did so before the status told last.
     Cmd { line: String, before: bool },
     /// Something was typed.
@@ -125,10 +126,11 @@ impl Tap {
         }
     }
 
-    /// [`Tap::text`] for what may be the shell's next command: of one that may hold a secret no words are kept.
+    /// [`Tap::text`] for what may be the shell's next command: of one that may hold a secret no words are kept. Nor of an empty one,
+    /// which stands for a text that cannot be looked at alone.
     pub fn ahead(&self, t: &str) {
         if self.is_on() {
-            self.put(What::Ahead(short(t)));
+            self.put(What::Ahead { line: short(t), cut: t.len() > MAX_TEXT });
         }
     }
 
@@ -209,6 +211,11 @@ fn short(line: &str) -> String {
     if line.len() > MAX_TEXT { String::new() } else { line.into() }
 }
 
+/// What is kept of the command line `raw`: nothing if it may hold a secret.
+fn clean(raw: &str) -> Option<String> {
+    saved::clean_cmd(raw).0.map(|c| mask::mask(&c))
+}
+
 /// What is kept of the text `t`: a longer one up to its last blank in [`MAX_TEXT`], as half a word may be half a secret,
 /// which could not be told any more. None when there is no blank.
 fn head(t: &str) -> Option<&str> {
@@ -286,18 +293,16 @@ impl Recorder {
             What::Text { text, cut } => {
                 let text = text.map(|t| mask::mask(&t));
                 if let Some(t) = &text {
-                    if matches!(t.split_whitespace().next(), Some("/clear" | "/new")) {
-                        self.wants_first = true;
-                        acts.push(Act::First(None));
-                    } else {
+                    if !self.starts_over(t, &mut acts) {
                         self.first(t, &mut acts);
                     }
                 }
                 self.line(Line::In { at, src: Src::Text, text, cut }, now, &mut acts);
             }
-            What::Ahead(raw) => {
-                let text = self.command(raw.trim_end(), &mut acts);
-                self.line(Line::In { at, src: Src::Text, text, cut: false }, now, &mut acts);
+            What::Ahead { line, cut } => {
+                let line = line.trim_end();
+                let text = if self.starts_over(line, &mut acts) { clean(line) } else { self.command(line, &mut acts) };
+                self.line(Line::In { at, src: Src::Text, text, cut }, now, &mut acts);
             }
             What::Cmd { line, before } => {
                 let text = self.command(&line, &mut acts);
@@ -474,6 +479,16 @@ impl Recorder {
             acts.push(Act::Write(Line::Lost { at: l.at(), n: std::mem::take(&mut self.lost) }));
         }
         acts.push(Act::Write(l));
+    }
+
+    /// Whether `t` has the program begin a new conversation: what the terminal is for is then said by the next input.
+    fn starts_over(&mut self, t: &str, acts: &mut Vec<Act>) -> bool {
+        let new = matches!(t.split_whitespace().next(), Some("/clear" | "/new"));
+        if new {
+            self.wants_first = true;
+            acts.push(Act::First(None));
+        }
+        new
     }
 
     /// `t`, already masked, is what the terminal is for if that is not known yet. One line of it, without what a terminal would
@@ -862,7 +877,7 @@ mod tests {
 
     #[test]
     fn what_may_be_the_next_command_is_looked_at_like_one() {
-        let ahead = |t: &str| Is(What::Ahead(t.into()));
+        let ahead = |t: &str| Is(What::Ahead { line: t.into(), cut: false });
         let of = |t: &str| said(&played([(0, ahead(t))])).remove(0);
         assert_eq!(of("yes\n"), "Text yes");
         assert_eq!(of("K=hunter2 cargo test"), "Text cargo test");
@@ -870,6 +885,11 @@ mod tests {
             assert_eq!(of(t), "Text -", "{t}");
         }
         assert_eq!(firsts([ahead("mysql -phunter2"), ahead("claude"), ahead("修崩溃")]), [Some("修崩溃".to_string())]);
+        for new in ["/clear", "/new\n", " /clear \n"] {
+            let some = |s: &str| Some(s.to_string());
+            assert_eq!(firsts([ahead("a"), ahead("b"), ahead(new), ahead("c"), ahead("d")]), [some("a"), None, some("c")], "{new}");
+            assert_eq!(of(new), format!("Text {}", new.trim()));
+        }
     }
 
     #[test]
@@ -944,6 +964,22 @@ mod tests {
         assert_eq!(sent(&t), (Some(t[..t.len() - 25].trim_end().into()), true));
         // Within a character.
         assert_eq!(sent(&format!("a\n{}", "修".repeat(MAX_TEXT))), (Some("a".into()), true));
+    }
+
+    #[test]
+    fn a_long_one_that_may_be_the_next_command_is_cut_as_well() {
+        let (tap, mut inbox) = Tap::new();
+        let mut kept = |t: &str| {
+            tap.ahead(t);
+            let what = got(&mut inbox).remove(0);
+            match Recorder::new(false).on(Note { at: 1, what }, ms(0)).remove(0) {
+                Act::Write(Line::In { text, cut, .. }) => (text, cut),
+                a => panic!("{a:?}"),
+            }
+        };
+        assert_eq!(kept(&"x ".repeat(MAX_TEXT)), (None, true));
+        assert_eq!(kept("mysql -phunter2"), (None, false));
+        assert_eq!(kept("ls"), (Some("ls".into()), false));
     }
 
     #[test]

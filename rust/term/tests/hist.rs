@@ -262,6 +262,46 @@ async fn a_password_in_a_command_typed_ahead_is_nowhere() {
     assert_eq!(saved::read(&term, &key).unwrap().first.as_deref(), Some("sleep 1"));
 }
 
+/// The second half of a line does not look like one with a password.
+#[tokio::test]
+async fn nor_is_one_that_is_sent_in_two_pieces() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let w = zsh_window(&term, home.path(), &["--name", "t"]);
+    let key = key_of(&term, "t").await;
+    let mut v = viewer(&term, "%").await;
+    at_prompt(&term).await;
+    say(&mut v, "sleep 2", true).await;
+    wait_timeline(&term, &key, |l| l.len() > 1).await;
+    say(&mut v, "mysql -uroot ", false).await;
+    say(&mut v, "-phunter9", true).await;
+    // That line has its end.
+    say(&mut v, "echo hi", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 6).await;
+    assert_eq!(short(&lines)[1..], ["cmd sleep 2", "text mysql -uroot", "text -", "text echo hi", "cmd -", "cmd echo hi"]);
+    drop(w);
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+}
+
+/// With a `DEBUG` trap of the user's bash's hook reports no runs, and what is sent at the prompt is all there is.
+#[tokio::test]
+async fn nor_is_one_in_two_pieces_at_a_prompt_that_reports_no_runs() {
+    let Some((_d, term, _home, w)) = bash_window("PS1='$ '\ntrap 'X=1' DEBUG\n") else { return };
+    let key = key_of(&term, "t").await;
+    let mut v = Viewer::connect(&term, "t").await;
+    v.open().await;
+    at_prompt(&term).await;
+    // Line by line until bash has set up its editor.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    say(&mut v, "true -uroot ", false).await;
+    say(&mut v, "-phunter9", true).await;
+    at_prompt(&term).await;
+    say(&mut v, "echo hi", true).await;
+    let lines = wait_timeline(&term, &key, |l| l.len() > 3).await;
+    assert_eq!(short(&lines), ["open", "text true -uroot", "text -", "text echo hi"]);
+    drop(w);
+    assert_eq!(holding(&term, "hunter"), [""; 0]);
+}
+
 /// The hook does not mark a line that zsh filled itself as a new one, so the last run seems to go on.
 #[tokio::test]
 async fn nor_is_one_at_a_prompt_that_was_not_empty() {

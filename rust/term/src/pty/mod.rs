@@ -167,8 +167,8 @@ impl Shared {
         self.input_ms.store(d.as_millis() as u64, Ordering::Relaxed);
     }
 
-    /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds. Not after it was sent: a program that
-    /// has its password may show its input again at once.
+    /// Tells the timeline what is about to be sent to `input`; `line` is what `shell` holds, for a text before that is noted there
+    /// ([`Shared::typed`]). Not after it was sent: a program that has its password may show its input again at once.
     pub fn hear(&self, line: &shell::ShellState, what: Heard) {
         #[cfg(unix)]
         if let Some(tap) = self.tap.get() {
@@ -185,9 +185,11 @@ impl Shared {
                     }
                     // Typed ahead, the next command looks like an answer to the one that runs. So does one at a prompt that the
                     // hook did not mark as a new line.
-                    let edits = in_front && line.running.is_none();
-                    if (line.hooked || line.hook) && (self.collects_lines() || edits) {
-                        tap.ahead(t);
+                    let (edits, collects) = (in_front && line.running.is_none(), self.collects_lines());
+                    if (line.hooked || line.hook) && (collects || edits) {
+                        // Behind what is in the line already, half a command does not look like one with a secret.
+                        let goes_on = if collects { line.half } else { !line.empty };
+                        tap.ahead(if goes_on { "" } else { t });
                     } else {
                         tap.text(t);
                     }
