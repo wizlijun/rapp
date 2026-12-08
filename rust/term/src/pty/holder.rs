@@ -15,7 +15,7 @@ use super::console::{self, ConsoleEvent};
 use super::fg::LaunchInfo;
 use super::fit::Window;
 use super::grid::Emu;
-use super::ps::{Fed, Tracker, MAX_REPLIES, PROBE_REPLY};
+use super::ps::{Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{local, view, Meta, Shared};
 use crate::id::{clean_name, default_name, session_name, TermId};
@@ -226,6 +226,7 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
         activity: AtomicU64::new(now()),
         fit: Mutex::default(),
         ps: Mutex::new(None),
+        tracker: Mutex::new(None),
         title: Mutex::new(None),
         fg: Mutex::default(),
         fg_rev: watch::channel(0).0,
@@ -377,6 +378,7 @@ async fn run_unix(
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut leftover_probes = 0;
+    let mut stale_probes = 0;
     let end = loop {
         tokio::select! {
             // A signal first: a shutdown that stops everything ends the program too, and the snapshot is kept then.
@@ -391,6 +393,7 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 clear_leftovers(&window, &shared, &mut leftover_probes);
+                drop_stale(&shared, &mut stale_probes);
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -693,6 +696,41 @@ fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes:
     shared.rev.send_modify(|r| *r += 1);
 }
 
+/// Probes in a row that must see the shell in front before a program's status is dropped: one could be the moment the
+/// program exits, its last report still on the way.
+#[cfg_attr(not(unix), allow(dead_code))]
+const STALE_PROBES: u8 = 2;
+
+/// A program killed while it worked or waited for an answer never says it is gone, and a shell without prompt marks does
+/// not either. Once `STALE_PROBES` probes in a row saw the shell in front, what only a running program can be (idle,
+/// working, blocked) is dropped; done and error stay. The tracker drops it, not `ps` alone: below a child that asks
+/// there may be a root that is done. Not on Windows yet: it waits for that machine's gate.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn drop_stale(shared: &Shared, probes: &mut u8) {
+    if !own_shell(&shared.fg.lock().unwrap_or_else(|e| e.into_inner())) {
+        *probes = 0;
+        return;
+    }
+    let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+    if !tracker.as_ref().is_some_and(|t| t.has_transient()) {
+        *probes = 0;
+        return;
+    }
+    *probes += 1;
+    if *probes < STALE_PROBES {
+        return;
+    }
+    *probes = 0;
+    let changed = track(&mut tracker, |t| t.shell_is_back(now()));
+    match tracker.as_ref() {
+        Some(t) if changed == Some(true) => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
+        Some(_) => {}
+        // It panicked and is gone, as in `pump_output`.
+        None => shared.put_ps(&mut ps, None, false),
+    }
+}
+
 /// Why the main loop stopped.
 #[derive(Debug, PartialEq)]
 enum End {
@@ -910,9 +948,11 @@ pub(super) fn pump_output<W: Write>(
     shared: &Shared,
     drained: oneshot::Sender<()>,
     feed: impl Fn(&mut Emu, &[u8]),
-    mut tracker: Option<Tracker>,
+    tracker: Option<Tracker>,
     fresh_fg: impl Fn(&Shared),
 ) {
+    // Shared with the main loop (`drop_stale`).
+    *shared.tracker.lock().unwrap_or_else(|e| e.into_inner()) = tracker;
     let mut b = vec![0u8; 64 * 1024];
     let mut titles = Some(super::title::Titles::default());
     let mut shell_scan = Some(super::ps::Scanner::default());
@@ -929,23 +969,22 @@ pub(super) fn pump_output<W: Write>(
         // The probe's answer is queued before the window sees the chunk, so the window's own answers to whatever
         // the program sent after the probe come behind it. The tracker is outside `guarded`: an emulator panic
         // cannot stop it. At most MAX_REPLIES answers per chunk keeps an unread input queue bounded by the output.
-        if tracker.is_some() {
-            let at = now();
-            match track(&mut tracker, |t| t.feed(&b[..n], at)) {
-                Some(fed) => {
-                    if fed.probes > 0 {
-                        let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
-                        let _line = shared.fill_line(&answer);
-                        let _ = shared.input.send(answer);
-                    }
-                    if let Some(t) = tracker.as_ref().filter(|_| fed.changed || fed.turned) {
-                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
-                    }
-                }
-                // The tracker panicked and is gone: the status stops, the output keeps flowing.
-                None if tracker.is_none() => shared.put_ps(&mut ps, None, false),
-                None => {}
-            }
+        let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        let on = tracker.is_some();
+        let at = now();
+        let fed = track(&mut tracker, |t| t.feed(&b[..n], at));
+        match (&fed, tracker.as_ref()) {
+            (Some(fed), Some(t)) if fed.changed || fed.turned => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
+            // The tracker panicked and is gone: the status stops, the output keeps flowing.
+            (None, None) if on => shared.put_ps(&mut ps, None, false),
+            _ => {}
+        }
+        // Not held while the answer takes `shell` and looks up who is in front, nor while the window is written.
+        drop(tracker);
+        if let Some(fed) = fed.filter(|f| f.probes > 0) {
+            let answer = PROBE_REPLY.repeat(fed.probes.min(MAX_REPLIES));
+            let _line = shared.fill_line(&answer);
+            let _ = shared.input.send(answer);
         }
         // Titles are kept whether or not the tracker runs. A panic there only ends the titles.
         if let Some(t) = titles.as_mut() {
@@ -1031,10 +1070,17 @@ pub(super) fn pump_output<W: Write>(
             // Under the window's lock, so bytes of our own (`clear_leftovers`) reach both in the same order.
             guarded(shared, None, |emu| feed(emu, &b[..n]));
         }
-        if let Some(t) = tracker.as_mut().filter(|t| t.ps().is_some_and(|p| p.reads_screen())) {
-            if shared.asks().is_some_and(|s| t.saw(s.ask, s.cols)) {
+        let reads = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.reads_screen());
+        if reads {
+            // The screen first, with neither lock held. If the main loop dropped the question since, `saw` takes nothing.
+            if let Some(s) = shared.asks() {
                 let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
-                shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
+                let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(t) = tracker.as_mut() {
+                    if t.saw(s.ask, s.cols) {
+                        shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last());
+                    }
+                }
             }
             super::reply::finish_refusal(shared);
         }
@@ -1046,7 +1092,7 @@ pub(super) fn pump_output<W: Write>(
 
 /// Runs `f` on the tracker; if it panics the tracker is dropped (None) and so is the result. Nothing the program
 /// prints may stop `pump_output`, the only thread draining the pty.
-fn track(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> Fed) -> Option<Fed> {
+fn track<T>(tracker: &mut Option<Tracker>, f: impl FnOnce(&mut Tracker) -> T) -> Option<T> {
     let t = tracker.as_mut()?;
     match std::panic::catch_unwind(AssertUnwindSafe(|| f(t))) {
         Ok(v) => Some(v),
@@ -1475,6 +1521,7 @@ mod tests {
             activity: AtomicU64::new(0),
             fit: Mutex::default(),
             ps: Mutex::new(None),
+            tracker: Mutex::new(None),
             title: Mutex::new(None),
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,
@@ -1635,6 +1682,105 @@ mod tests {
         pump_output(pty, &window, &sh, tx, Emu::feed, Some(Tracker::default()), |_: &Shared| {});
         let ps = sh.status().ps.unwrap();
         assert_eq!((ps.state.as_str(), ps.kind.as_deref()), ("blocked", Some("permission")));
+    }
+
+    const ASKING: &[u8] = b"\x1b]7501;state=blocked:kind=permission:app=claude-code\x07";
+
+    /// More output through the pump, to the tracker the output before it left.
+    fn print(sh: &Shared, b: &'static [u8]) {
+        let t = sh.tracker.lock().unwrap().take().unwrap_or_default();
+        let (tx, _d) = oneshot::channel();
+        pump_output(Chunks(VecDeque::from([b])), &Mutex::new(Window::new(Vec::new())), sh, tx, Emu::feed, Some(t), |_: &Shared| {});
+    }
+
+    #[test]
+    fn the_shell_back_in_front_twice_ends_a_question() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, ASKING);
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        let (mut streak, seq) = (0, sh.st().unwrap().seq);
+        drop_stale(&sh, &mut streak);
+        assert_eq!(sh.status().ps.unwrap().state, "blocked", "one probe could be the moment the program exits");
+        drop_stale(&sh, &mut streak);
+        assert_eq!((sh.status().ps, sh.st()), (None, None));
+        let after = sh.ps_seq.load(Ordering::Relaxed);
+        assert!(after > seq);
+        // Nothing left to drop.
+        drop_stale(&sh, &mut streak);
+        drop_stale(&sh, &mut streak);
+        assert_eq!((sh.ps_seq.load(Ordering::Relaxed), streak), (after, 0));
+    }
+
+    #[test]
+    fn done_and_error_outlive_the_program() {
+        for (root, state) in [(&b"\x1b]7501;state=done:app=codex\x07"[..], "done"), (b"\x1b]7501;state=error:app=codex\x07", "error")] {
+            let (sh, _rx) = super::super::reply::tests::shared();
+            print(&sh, root);
+            print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
+            let was = sh.status().ps.unwrap();
+            assert_eq!((was.state.as_str(), was.children.len()), ("blocked", 1));
+            *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+            let mut streak = 0;
+            for _ in 0..4 {
+                drop_stale(&sh, &mut streak);
+            }
+            let ps = sh.status().ps.unwrap();
+            assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), (state, 0, was.seq + 1));
+            assert_ne!(ps.stopped, 0);
+        }
+    }
+
+    #[test]
+    fn another_program_in_front_keeps_the_status() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, ASKING);
+        let was = sh.status().ps;
+        let mut streak = 0;
+        let mut probe = |fg: super::super::fg::Fg| {
+            *sh.fg.lock().unwrap() = fg;
+            drop_stale(&sh, &mut streak);
+            sh.status().ps
+        };
+        for _ in 0..5 {
+            assert_eq!(probe(fg_of("claude", "/h", false, 9)), was);
+        }
+        // Seen between two looks at the shell, it starts the count again.
+        for (prog, shell) in [("zsh", true), ("claude", false), ("zsh", true)] {
+            assert_eq!(probe(fg_of(prog, "/h", shell, 5)), was);
+        }
+        assert_eq!(probe(fg_of("zsh", "/h", true, 5)), None);
+    }
+
+    #[test]
+    fn a_report_after_the_clean_up_counts_again() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        let mut streak = 0;
+        drop_stale(&sh, &mut streak);
+        drop_stale(&sh, &mut streak);
+        let seq = sh.ps_seq.load(Ordering::Relaxed);
+        assert_eq!(sh.status().ps, None);
+        print(&sh, b"\x1b]7501;state=working\x07");
+        let ps = sh.status().ps.unwrap();
+        assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), ("working", 0, seq + 1));
+        assert_eq!(sh.st().unwrap().seq, seq + 1);
+    }
+
+    #[test]
+    fn with_the_question_gone_the_hooks_word_is_the_state() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        let st = || sh.st().map(|s| (s.state, s.seq)).unwrap();
+        print(&sh, b"\x1b]7502;state;cwd=L3Q=\x07\x1b]133;A;rapp=1\x07\x1b]7502;run;bHM=\x07");
+        print(&sh, ASKING);
+        assert_eq!(st(), ("blocked".into(), 3));
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        let mut streak = 0;
+        drop_stale(&sh, &mut streak);
+        drop_stale(&sh, &mut streak);
+        assert_eq!(st(), ("working".into(), 4), "no new prompt yet");
+        print(&sh, b"\x1b]133;A;rapp=1\x07");
+        assert_eq!(st(), ("done".into(), 5));
     }
 
     #[test]

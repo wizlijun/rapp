@@ -60,8 +60,10 @@ pub struct Shared {
     pub activity: AtomicU64,
     /// Which viewer's size the host window follows.
     pub fit: Mutex<fit::Fit>,
-    /// The program's own status, kept by the output pump.
+    /// The program's own status, kept by the output pump; the main loop takes away what a killed program left.
     pub ps: Mutex<Option<ps::Ps>>,
+    /// What `ps` is made from; none when the program's status is off, or failed. Locked after `ps`, before `shell`.
+    pub tracker: Mutex<Option<ps::Tracker>>,
     /// The title the program set (OSC 0/1/2), cleaned; kept by the output pump.
     pub title: Mutex<Option<String>>,
     /// The foreground program and its directory, probed once a second by the holder.

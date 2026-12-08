@@ -362,6 +362,7 @@ mod tests {
             activity: AtomicU64::new(0),
             fit: Mutex::default(),
             ps: Mutex::new(None),
+            tracker: Mutex::new(None),
             title: Mutex::new(None),
             fg: Mutex::default(),
             fg_rev: watch::channel(0).0,

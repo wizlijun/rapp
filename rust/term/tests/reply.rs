@@ -62,6 +62,14 @@ async fn reply_with_no_viewer_never_resizes() {
 /// A program that asks once (OSC 7501 blocked), reads one line, says it is working, then echoes.
 const ASKS: &str = r#"printf '\033]7501;state=blocked:kind=permission\007'; read a; printf 'got[%s]\n' "$a"; printf '\033]7501;state=working\007'; exec cat"#;
 
+/// `run` named `t` with `script`, in a shell by another name: what is taken for the terminal's own shell, back in front,
+/// loses its question after two probes.
+fn asking(dir: &std::path::Path, script: &str) -> Window {
+    let sh = dir.join("asks");
+    std::os::unix::fs::symlink("/bin/sh", &sh).unwrap();
+    Window::start(dir, &["--name", "t", "--", sh.to_str().unwrap(), "-c", script])
+}
+
 async fn wait_ps(dir: &std::path::Path, state: &str) -> u64 {
     let end = Instant::now() + WAIT;
     loop {
@@ -76,7 +84,7 @@ async fn wait_ps(dir: &std::path::Path, state: &str) -> u64 {
 #[tokio::test]
 async fn reply_refuses_changed_seq() {
     let d = short_dir();
-    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+    let w = asking(d.path(), ASKS);
     let seq = wait_ps(d.path(), "blocked").await;
     let pid = w.pid();
     assert_eq!(reply(d.path(), pid, json!({"seq": seq + 7, "keys":["y","Enter"]})).await, Err(Probe::Refused("changed".into())));
@@ -93,7 +101,7 @@ async fn reply_refuses_changed_seq() {
 #[tokio::test]
 async fn reply_refuses_after_typing() {
     let d = short_dir();
-    let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+    let mut w = asking(d.path(), ASKS);
     let seq = wait_ps(d.path(), "blocked").await;
     // Typed but not yet sent: the program has not moved on, its status has not changed.
     w.type_in(b"n");
@@ -110,7 +118,7 @@ async fn reply_refuses_after_typing() {
 async fn a_windows_own_reports_are_not_typing() {
     for (then, want) in [("", Ok(())), ("n", Err(Probe::Refused("typed".into())))] {
         let d = short_dir();
-        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+        let mut w = asking(d.path(), ASKS);
         let seq = wait_ps(d.path(), "blocked").await;
         for (report, echo) in [("\x1b[I", "^[[I"), ("\x1b[<0;12;3M\x1b[<0;12;3m", "3m")] {
             w.type_in(report.as_bytes());
@@ -216,7 +224,7 @@ async fn a_read_is_no_viewer_and_resizes_nothing() {
 #[tokio::test]
 async fn say_answers_a_question_only_when_told_to() {
     let d = short_dir();
-    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS]);
+    let w = asking(d.path(), ASKS);
     wait_ps(d.path(), "blocked").await;
     let pid = w.pid();
     let seq = wait_status(d.path(), "t").await.st().unwrap().seq;
@@ -260,7 +268,7 @@ const ASKS_TWICE: &str = r#"printf '\033]7501;state=blocked:kind=permission:msg=
 #[tokio::test]
 async fn a_second_blocked_question_takes_a_reply_after_the_first_was_answered() {
     let d = short_dir();
-    let w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", ASKS_TWICE]);
+    let w = asking(d.path(), ASKS_TWICE);
     let seq1 = wait_ps(d.path(), "blocked").await;
     let pid = w.pid();
     reply(d.path(), pid, json!({"seq": seq1, "keys":["y","Enter"]})).await.unwrap();

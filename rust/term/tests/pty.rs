@@ -664,6 +664,43 @@ async fn a_child_killed_by_a_signal_keeps_the_snapshot() {
     assert!(saved::path(d.path(), &key).exists());
 }
 
+/// Waits until `ok` takes the state the program in `t` reported, none when it has no status.
+async fn wait_ps(term: &Path, ok: impl Fn(Option<&str>) -> bool) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let ps = wait_status(term, "t").await.ps;
+        if ok(ps.as_ref().map(|p| p.state.as_str())) {
+            return;
+        }
+        assert!(Instant::now() < end, "still {ps:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_killed_program_leaves_no_question() {
+    let d = short_dir();
+    // A shell the hook is not for: no prompt mark ends the question.
+    let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh"]);
+    wait_status(d.path(), "t").await;
+    w.type_in(b"/bin/sh -c 'printf \"\\033]7501;state=blocked:kind=permission\\007\"; exec sleep 30'\r");
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    let end = Instant::now() + WAIT;
+    while wait_status(d.path(), "t").await.fg.as_deref() != Some("sleep") {
+        assert!(Instant::now() < end, "sleep never came to the front");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let shell = w.children()[0];
+    let out = Command::new("pgrep").args(["-P", &shell.to_string()]).output().unwrap();
+    let sleep: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("one child");
+    // Two probes with it in front change nothing.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    unsafe { libc::kill(sleep, libc::SIGKILL) };
+    wait_ps(d.path(), |s| s.is_none()).await;
+    assert!(w.alive());
+}
+
 fn by(name: &str) -> By {
     By { dev: "d1".into(), term: "term:pty:00000000000000c0".into(), name: name.into() }
 }

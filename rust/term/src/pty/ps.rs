@@ -450,6 +450,11 @@ impl Records {
         before != self.records.len()
     }
 
+    /// Whether `drop_transient` would drop any.
+    pub fn has_transient(&self) -> bool {
+        self.records.values().any(|(_, r)| r.state.is_transient())
+    }
+
     /// The root record, raised by a blocked or error child; `app` is inherited
     /// from the nearest ancestor when empty.
     pub fn deciding(&self) -> Option<Record> {
@@ -667,15 +672,42 @@ impl Tracker {
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
-            if matches!(prev, Some(State::Working | State::Blocked))
-                && matches!(cur, Some(State::Done | State::Error | State::Idle))
-            {
-                self.stopped = now;
-                stopped_changed = true;
-            }
+            stopped_changed |= self.note_stop(prev, cur, now);
             asked |= cur == Some(State::Blocked) && prev != cur;
             prev = cur;
         }
+        let changed = self.snapshot(now, stopped_changed, asked);
+        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// Whether any record is of a program that must still be there: idle, working or blocked.
+    pub fn has_transient(&self) -> bool {
+        self.records.has_transient()
+    }
+
+    /// The program is gone and the shell is back, seen without a prompt mark: drops what a mark would, but does not
+    /// count as the hook's word. Whether the snapshot changed.
+    pub fn shell_is_back(&mut self, now: u64) -> bool {
+        let prev = self.records.deciding().map(|r| r.state);
+        self.records.drop_transient();
+        let cur = self.records.deciding().map(|r| r.state);
+        let stopped_changed = self.note_stop(prev, cur, now);
+        self.snapshot(now, stopped_changed, false)
+    }
+
+    /// Notes when the deciding state went from `prev` to `cur` by the program stopping; whether it did.
+    fn note_stop(&mut self, prev: Option<State>, cur: Option<State>, now: u64) -> bool {
+        let stopped = matches!(prev, Some(State::Working | State::Blocked))
+            && matches!(cur, Some(State::Done | State::Error | State::Idle));
+        if stopped {
+            self.stopped = now;
+        }
+        stopped
+    }
+
+    /// Makes `ps` anew from the records; whether it changed. `stopped_changed`: `stopped` was just set. `asked`: a
+    /// question began.
+    fn snapshot(&mut self, now: u64, stopped_changed: bool, asked: bool) -> bool {
         let (children, children_more) = self.records.listed();
         let next = self.records.deciding().map(|r| Ps {
             state: r.state.as_str().to_string(),
@@ -736,7 +768,7 @@ impl Tracker {
             }
         };
         self.ps = next;
-        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+        changed
     }
 
     /// What the program has on its screen while it waits; whether the snapshot changed.
