@@ -1,5 +1,5 @@
 // Keeps whole documents in the center service's `prefs` (open names; sync spec §6, §7.1): 布局 (panes), 项目和常用
-// (workspace), 我的 app 配置 (apps). Same table as the quick area (quick-row spec §10.3) except that when both sides
+// (projects), 我的 app 配置 (apps). Same table as the quick area (quick-row spec §10.3) except that when both sides
 // changed, or on a first join, the document's own merge runs (a keyed merge: nothing either side has is lost).
 // Bookkeeping in `local/center-sync.json`: the service's store id and each document's `synced`.
 import 'dart:async';
@@ -9,13 +9,24 @@ import 'dart:math';
 
 import '../quick/quick_prefs.dart' show QuickDoc;
 import 'center_part.dart';
+import 'keyed_doc.dart' show canonJson;
 import 'state_link.dart';
 import 'sync_log.dart';
 
 /// One document as this device holds it.
 abstract class SyncedDoc {
-  /// Its name in `prefs` (`panes`, `workspace`, `apps`).
+  /// Its name in `prefs` (`panes`, `projects`, `apps`) and in the bookkeeping.
   String get name;
+
+  /// The name [link]'s service knows it by.
+  String wire(StateLink link) => name;
+
+  /// Its key in the bookkeeping of versions before, when it had another name.
+  String? get before => null;
+
+  /// What is held here may be older than what was last synced (another copy was read): the next meeting merges the
+  /// two. [DocSync] sets it back once it has noted that.
+  bool rejoin = false;
 
   /// What the user calls it.
   String get label;
@@ -50,6 +61,7 @@ class DocSync extends CenterPart {
       d.onChange = () => _changed(d.name);
       d.stamp = () => _stampFor(d);
     }
+    _doubt(start: true);
   }
 
   final String localDir;
@@ -61,6 +73,7 @@ class DocSync extends CenterPart {
   String? _store;
   final Map<String, int> _synced = {};
   final Map<String, QuickDoc?> _server = {};
+  final Map<String, String> _wire = {};
   final Map<String, DateTime> _pendingSince = {};
   StateLink? _link;
   bool _open = false;
@@ -75,6 +88,25 @@ class DocSync extends CenterPart {
   int _now() => clock().millisecondsSinceEpoch;
 
   SyncedDoc? _doc(String name) => docs.where((d) => d.name == name).firstOrNull;
+
+  /// `synced` of a document this service has met, held here in a copy that may be older: below every `at`, so both
+  /// sides count as changed and are merged. Not 0: that is a first join, which also folds same-named projects.
+  static const _met = -1;
+
+  /// Notes [_met] for each [SyncedDoc.rejoin], and at [start] for a file older than the last sync (it could not be
+  /// saved then).
+  void _doubt({bool start = false}) {
+    var noted = false;
+    for (final d in docs) {
+      final synced = _synced[d.name] ?? _synced[d.before] ?? 0;
+      if (!d.rejoin && !(start && d.at > 0 && d.at < synced)) continue;
+      d.rejoin = false;
+      if (synced == 0 || _synced[d.name] == _met) continue;
+      _synced[d.name] = _met;
+      noted = true;
+    }
+    if (noted) _save();
+  }
 
   int _stampFor(SyncedDoc d) {
     final s = _server[d.name]?.at ?? 0;
@@ -130,7 +162,8 @@ class DocSync extends CenterPart {
       _synced.clear();
     }
     for (final d in docs) {
-      _server[d.name] = _docFrom(all[d.name]);
+      _wire[d.name] = d.wire(link);
+      _server[d.name] = _docFrom(all[_wire[d.name]]);
     }
     _link = link;
     _save();
@@ -163,7 +196,7 @@ class DocSync extends CenterPart {
   void onPush(Map<String, Object?> e) {
     final what = e['what'];
     if (what is! String || !what.startsWith('prefs.')) return;
-    final d = _doc(what.substring(6));
+    final d = docs.where((d) => _wire[d.name] == what.substring(6)).firstOrNull;
     if (d == null || _link == null) return;
     final doc = _docFrom(e['doc']);
     if (doc == null) return;
@@ -198,12 +231,11 @@ class DocSync extends CenterPart {
     return QuickDoc(at, j['data']);
   }
 
-  static String _print(Object? data) => jsonEncode(data);
-
   Future<void> _pass(String name, int gen) async {
     final d = _doc(name)!;
     for (var round = 0; round < 4; round++) {
       if (gen != _gen || _link == null) return;
+      _doubt();
       final synced = _synced[name] ?? 0;
       final server = _server[name];
       final serverOk = server != null && d.readable(server.data);
@@ -218,7 +250,7 @@ class DocSync extends CenterPart {
         data = d.data;
       } else if (first || (changedHere && server.at > synced)) {
         final merged = d.merge(d.data, server.data, first: first);
-        if (_print(merged) == _print(server.data)) {
+        if (canonJson(merged) == canonJson(server.data)) {
           _take(d, server, 'merge_same');
           return;
         }
@@ -234,11 +266,11 @@ class DocSync extends CenterPart {
       } else {
         return; // in step
       }
-      if (at != d.at || _print(data) != _print(d.data)) d.adopt(at, data);
+      if (at != d.at || canonJson(data) != canonJson(d.data)) d.adopt(at, data);
       final int status;
       final Object? reply;
       try {
-        (status, reply) = await _link!.call('PUT', '/prefs/v1/$name', body: {'at': at, 'base': base, 'data': data});
+        (status, reply) = await _link!.call('PUT', '/prefs/v1/${_wire[name]}', body: {'at': at, 'base': base, 'data': data});
       } catch (e) {
         log('docs_put_failed', {'doc': name, 'at': at, 'error': '$e'});
         return;
@@ -251,7 +283,7 @@ class DocSync extends CenterPart {
         if (d.at == at) _pendingSince.remove(name);
         _save();
         _notify();
-        if (d.at > at) continue; // changed again while out
+        if (d.rejoin || d.at > at) continue; // changed again, or another copy was read, while out
         return;
       }
       if (status == 409) {
@@ -264,7 +296,7 @@ class DocSync extends CenterPart {
   }
 
   void _take(SyncedDoc d, QuickDoc server, String why) {
-    if (d.at != server.at || _print(d.data) != _print(server.data)) d.adopt(server.at, server.data);
+    if (d.at != server.at || canonJson(d.data) != canonJson(server.data)) d.adopt(server.at, server.data);
     _synced[d.name] = server.at;
     _pendingSince.remove(d.name);
     _save();

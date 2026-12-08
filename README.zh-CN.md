@@ -112,6 +112,11 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 - [zellij](https://github.com/zellij-org/zellij)：程序状态报告的解析、限制常量和记录表移植自它的 OSC 7501 实现（MIT，Copyright (c) 2020 Zellij contributors）。
 - [hurryvc](https://github.com/swigger/hurryvc)：macOS、Windows 上文本终端（伪终端加屏幕状态同步）的设计参考。
 - [ConPTY](https://github.com/microsoft/terminal)（MIT，Microsoft）：Windows 文本终端随包使用的伪终端运行时（`conpty.dll` 与 `OpenConsole.exe`）。
+- [X-ASR](https://github.com/Gilgamesh-J/X-ASR)（Apache-2.0）：macOS、iPhone、iPad、安卓上的离线中英文语音识别模型。安装包里没有模型；你在设置的「语音识别」里点「下载」，才会下载到自己的设备上。
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0，k2-fsa）：提供转换好的 X-ASR 模型下载，识别的解码方法也参考了它。
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT，Microsoft）和 [ort](https://github.com/pykeio/ort)（MIT / Apache-2.0，pyke）：在本机运行语音模型。
+- [voicekey](https://github.com/J3n5en/voicekey)（Apache-2.0，Copyright 2026 J3n5en）：安卓的录音和识别接口、Windows 的离线识别，改自它。
+- [OpenASR](https://github.com/QuintinShaw/openasr)：选语音模型时的参考。
 - [Fcitx5](https://github.com/fcitx/fcitx5)：输入法，带来输入板流畅的输入体验。
 - [Flutter](https://github.com/flutter/flutter)、[GTK](https://www.gtk.org/)：用户界面。
 - [Tokio](https://github.com/tokio-rs/tokio)、[Quinn](https://github.com/quinn-rs/quinn)、[rustls](https://github.com/rustls/rustls)：网络基础。

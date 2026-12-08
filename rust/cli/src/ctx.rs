@@ -133,26 +133,34 @@ pub fn context_from(data: &Value) -> BTreeMap<String, String> {
     out
 }
 
-/// The project table: the center service's `workspace` document when it can be read and is an
-/// object, otherwise `<root>/shared/workspace.json`. With it, why the center service could not be
-/// asked (None: it answered).
+/// The center service's projects, None when it has none in a shape this version knows. Its document is
+/// `projects`, `workspace` before (dropped from 2027-01-08, projects spec §5): the later one counts.
+async fn center_projects(url: &str) -> Result<Option<Vec<Project>>, Why> {
+    let now = crate::center::get_doc(url, "projects").await?;
+    let before = crate::center::get_doc(url, "workspace").await.unwrap_or_default();
+    let (first, second) = if before.0 > now.0 { (before, now) } else { (now, before) };
+    Ok(projects_from(&first.1).or_else(|| projects_from(&second.1)))
+}
+
+/// This device's own copy: `shared/projects.json`, or the `shared/workspace.json` of versions before.
+fn own_projects(root: &Path) -> Vec<Project> {
+    let read = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(rapp_net::config::shared(root).join(name)).ok()?).ok();
+    let now = read("projects.json").and_then(|v| projects_from(&v["doc"]));
+    now.or_else(|| projects_from(&read("workspace.json")?)).unwrap_or_default()
+}
+
+/// The project table: the center service's when it has one, otherwise this device's copy. With it, why the
+/// center service could not be asked (None: it answered).
 pub(crate) async fn known_projects(root: &Path, center: &Result<String, Why>) -> (Vec<Project>, Option<Why>) {
     let asked = match center {
-        Ok(url) => crate::center::get_doc(url, "workspace").await,
+        Ok(url) => center_projects(url).await,
         Err(why) => Err(why.clone()),
     };
-    let why = match asked {
-        Ok((_, data)) if data.is_object() => return (projects_from(&data), None),
-        Ok(_) => None,
-        Err(why) => Some(why),
-    };
-    let file = rapp_net::config::shared(root).join("workspace.json");
-    let own = std::fs::read(file)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .map(|v| projects_from(&v))
-        .unwrap_or_default();
-    (own, why)
+    match asked {
+        Ok(Some(all)) => (all, None),
+        Ok(None) => (own_projects(root), None),
+        Err(why) => (own_projects(root), Some(why)),
+    }
 }
 
 /// The `context` document's addresses. `before` is why asking for the projects failed: a center
@@ -1055,6 +1063,72 @@ mod tests {
         assert_eq!(projects(t.path(), Some(&url)).await, local);
         let (url, _) = serve(vec![ok_json(r#"{"at":0,"data":null}"#)]).await;
         assert_eq!(projects(t.path(), Some(&url)).await, local);
+    }
+
+    /// What the app really writes there (gui/lib/state/workspace_sync.dart): items under keys.
+    #[tokio::test]
+    async fn the_centers_projects_are_items_under_keys() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("shared")).unwrap();
+        fs::write(t.path().join("shared/workspace.json"), r#"{"projects":[{"id":"local0001","name":"local"}]}"#).unwrap();
+        let doc = r#"{"at":3,"data":{"v":1,"items":{
+            "f:1/desktop:":{"at":1,"v":{"device":"1","bundle":"desktop:","name":"桌面"}},
+            "p:aaaa":{"at":1,"v":{"id":"aaaa","name":"hemory","members":[]}},
+            "p:bbbb":{"at":1,"v":{"id":"bbbb","name":"rapp","members":[]}},
+            "p:cccc":{"at":1,"v":{"id":"cccc","name":"new"}},
+            "p:dddd":{"at":1,"v":null},
+            "z:1":{"at":1,"v":{"device":"1"}}},
+            "order":["p:bbbb","p:aaaa","f:1/desktop:","z:1"],"order_at":2,"gone":{"p:eeee":1},"alias":{"old":"aaaa"}}}"#;
+        let (url, _) = serve(vec![ok_json(doc)]).await;
+        let names: Vec<String> = projects(t.path(), Some(&url)).await.into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["rapp", "hemory", "new"]);
+        // No projects there is an answer; a shape this version cannot read is not.
+        let (url, _) = serve(vec![ok_json(r#"{"at":3,"data":{"v":1,"items":{},"order":[]}}"#)]).await;
+        assert!(projects(t.path(), Some(&url)).await.is_empty());
+        let (url, _) = serve(vec![ok_json(r#"{"at":3,"data":{"v":9}}"#)]).await;
+        assert_eq!(projects(t.path(), Some(&url)).await[0].name, "local");
+    }
+
+    /// `projects` and its old name `workspace` (projects spec §4.3): the later one counts. A center service put
+    /// back to the version before only changes the old one.
+    #[tokio::test]
+    async fn of_the_two_names_the_later_one_counts() {
+        let t = tempfile::tempdir().unwrap();
+        let doc = |at: u64, name: &str| ok_json(&json!({"at":at,"data":{"v":1,"items":{"p:a":{"at":1,"v":{"id":"a","name":name}}},"order":[]}}).to_string());
+        let none = || ok_json(r#"{"at":0,"data":null}"#);
+        for (now, before, want) in [
+            (doc(5, "now"), doc(5, "before"), "now"),
+            (doc(9, "now"), doc(5, "before"), "now"),
+            (doc(5, "now"), doc(9, "before"), "before"),
+            (none(), doc(9, "before"), "before"),
+            (doc(5, "now"), none(), "now"),
+            (doc(5, "now"), reply("500 Oops", "{}"), "now"),
+        ] {
+            let (url, seen) = serve(vec![now, before]).await;
+            assert_eq!(projects(t.path(), Some(&url)).await, vec![Project { id: "a".into(), name: want.into() }]);
+            let seen = seen.lock().unwrap();
+            assert!(seen[0].starts_with("GET /prefs/v1/projects ") && seen[1].starts_with("GET /prefs/v1/workspace "), "{seen:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn this_devices_copy_is_projects_json_then_the_old_one() {
+        let t = tempfile::tempdir().unwrap();
+        let shared = t.path().join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("workspace.json"), r#"{"version":1,"projects":[{"id":"o","name":"old"}]}"#).unwrap();
+        assert_eq!(projects(t.path(), None).await[0].name, "old");
+        fs::write(shared.join("projects.json"), r#"{"at":3,"by":"1","doc":{"v":1,"items":{"p:n":{"at":1,"v":{"id":"n","name":"new"}}},"order":["p:n"]}}"#).unwrap();
+        assert_eq!(projects(t.path(), None).await, vec![Project { id: "n".into(), name: "new".into() }]);
+        fs::write(shared.join("projects.json"), "{x").unwrap();
+        assert_eq!(projects(t.path(), None).await[0].name, "old");
+    }
+
+    #[test]
+    fn the_documented_sample_has_its_project() {
+        let first = include_str!("../../../services/center/api/samples/prefs.ndjson").lines().next().unwrap();
+        let all: Value = serde_json::from_str(first).unwrap();
+        assert_eq!(projects_from(&all["projects"]["data"]), Some(vec![Project { id: "pj1".into(), name: "rapp".into() }]));
     }
 
     #[tokio::test]

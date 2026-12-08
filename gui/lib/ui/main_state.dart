@@ -396,7 +396,7 @@ class MainState extends ChangeNotifier {
     syncLog = SyncLog(Platform.isIOS || Platform.isAndroid
         ? '${data.localDir}/logs'
         : logDir(Platform.environment, Platform.operatingSystem));
-    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, onAdopt: _onWorkspaceAdopt);
+    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, device: () => data.deviceId(), onAdopt: _onWorkspaceAdopt);
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
@@ -500,7 +500,7 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// Switches to a moved data root: later reads and writes go there and `workspace.json` is reread.
+  /// Switches to a moved data root: later reads and writes go there and `projects.json` is reread.
   /// Pinned entries saved under the old root follow to the new one.
   void relocate(DataDir d) {
     _flushPositions();
@@ -678,7 +678,7 @@ class MainState extends ChangeNotifier {
   /// Clipboard entries and transfers of every session.
   final ResourcesState resources;
 
-  /// Favourites and projects, loaded from `workspace.json` in `shared/`.
+  /// Favourites and projects, loaded from `projects.json` in `shared/`.
   late Workspace workspace;
 
   /// The double-click interval the runner reported (`init`), for counting clicks (R14).
@@ -3132,10 +3132,9 @@ class MainState extends ChangeNotifier {
     if (!hubUsable) return;
     final project = currentProject;
     try {
-      final launchers = hub?.termLists[e.id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-      if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
+      final launcher = _launcherOf(e.id);
       final term = await _waitTerm(e.id, into == null ? '正在新建终端…' : '正在重开终端…',
-          () => hub!.openTerm(e.id, app: prefs.termAppFor(e.id, launchers), labelFrom: e.app));
+          () => hub!.openTerm(e.id, app: launcher, labelFrom: e.app));
       try {
         await hub?.terms(e.id);
       } catch (_) {}
@@ -4993,9 +4992,9 @@ class MainState extends ChangeNotifier {
 
   /// The terminal app a new or restored text terminal of [id] opens in; throws when the device has none.
   String _launcherOf(String id) {
-    final launchers = hub?.termLists[id]?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-    if (launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
-    return prefs.termAppFor(id, launchers);
+    final own = hub?.termLists[id]?.own;
+    if (own == null || own.launchers.isEmpty) throw StateError('这台设备没有可用的终端窗口');
+    return prefs.termAppFor(id, own.launchers, ordered: own.ordered);
   }
 
   /// 恢复所选: reopens the saved terminals [keys] of [id] (always explicit keys), the first one current. One hint with
@@ -5255,9 +5254,9 @@ class MainState extends ChangeNotifier {
   Future<void> newLocalTerm() async {
     final m = monitor;
     if (m == null || _newingLocal) return;
-    final launchers = m.localTerms?.hosts.where((h) => h.host == null).firstOrNull?.launchers ?? const <String>[];
-    if (launchers.isEmpty) return say('这台设备没有可用的终端窗口');
-    final app = prefs.termAppFor(localTermsPref, launchers);
+    final own = m.localTerms?.own;
+    if (own == null || own.launchers.isEmpty) return say('这台设备没有可用的终端窗口');
+    final app = prefs.termAppFor(localTermsPref, own.launchers, ordered: own.ordered);
     _newingLocal = true;
     notifyListeners();
     try {

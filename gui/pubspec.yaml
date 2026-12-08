@@ -2,7 +2,7 @@ name: rapp
 description: "rapp desktop GUI: client manager, and the connection manager with --cm."
 publish_to: 'none'
 
-version: 0.15.147+203
+version: 0.15.148+204
 
 environment:
   sdk: ^3.12.1
@@ -32,3 +32,4 @@ flutter:
     - assets/app_profiles.json
     - assets/state_rules.json
     - assets/themes/
+    - assets/licenses/

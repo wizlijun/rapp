@@ -36,6 +36,7 @@ import 'package:rapp/ui/unlock.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
 import '../fakes.dart';
+import '../old_workspace.dart';
 
 /// flutter_test's default target is Android, a touch platform; tests that mean the desktop pin one.
 void pinDesktop() {
@@ -137,7 +138,8 @@ void main() {
     expect(s.data.root, other.path);
     expect(s.favorites.map((f) => f.key), ['111/b']);
     expect(n, greaterThan(0));
-    File('${d.sharedDir}/workspace.json').writeAsStringSync('nope');
+    File('${d.sharedDir}/workspace.json').deleteSync();
+    File('${d.sharedDir}/projects.json').writeAsStringSync('nope');
     s.relocate(d);
     expect(s.hint, loadProblem);
     expect(s.favorites, isEmpty);
@@ -198,11 +200,15 @@ void main() {
     Directory('${root.path}/shared').createSync();
     File('${root.path}/shared/workspace.json').writeAsStringSync(
         '{"version":1,"favorites":[{"device":"1","bundle":"b","name":"n"}],"projects":[]}');
+    Directory('${root.path}/local').createSync();
+    File('${root.path}/local/service.json').writeAsStringSync('{"id":"123456789"}');
     final s2 = MainState(hub: hub, data: DataDir(root.path), prefs: UiPrefs());
     expect(s2.workspace.favorites.single.bundle, 'b');
     s2.toggleFavorite('2', 'c', 'C');
-    final saved = File('${root.path}/shared/workspace.json').readAsStringSync();
+    final saved = File('${root.path}/shared/projects.json').readAsStringSync();
+    expect((jsonDecode(saved) as Map)['by'], '123456789');
     expect('"bundle"'.allMatches(saved).length, 2);
+    expect(File('${root.path}/shared/workspace.json').readAsStringSync(), isNot(contains('"C"')));
     expect(File('${root.path}/workspace.json').existsSync(), false);
   });
 
@@ -771,7 +777,7 @@ void main() {
       s.toggleFavorite('111', 'x', 'X');
       expect(s.isFavorite('111', 'x'), true);
       expect(s.hint, startsWith('项目和常用没有保存：'));
-      if (!Platform.isWindows) expect(File('${tmp.path}/shared/workspace.json').existsSync(), false);
+      if (!Platform.isWindows) expect(File('${tmp.path}/shared/projects.json').existsSync(), false);
     });
   });
 
@@ -6166,7 +6172,7 @@ void main() {
         expect(p.members.map((m) => m.key), ['111/a', '111/b']);
         expect(p.members.every((m) => m.task.isEmpty), isTrue);
         expect(st.currentProject, p.id);
-        expect(File('${tmp.path}/shared/workspace.json').readAsStringSync(), contains('写周报'));
+        expect(File('${tmp.path}/shared/projects.json').readAsStringSync(), contains('写周报'));
       });
 
       test('nothing open: cannot save, returns null, creates nothing', () {
@@ -6211,7 +6217,7 @@ void main() {
           final r = st.projects[1];
           expect((r.members.single.key, r.members.single.task, r.pinned), ('111/x', '整理', true));
           expect(st.undoableDelete, isNull);
-          expect(File('${tmp.path}/shared/workspace.json').readAsStringSync(), contains('"B"'));
+          expect(File('${tmp.path}/shared/projects.json').readAsStringSync(), contains('"B"'));
         });
       });
 

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build the iOS app. Usage: [RAPP_SPEECH=apple|wx] build-ios.sh [sim|device|ipa] [--install <udid>]
-#   RAPP_SPEECH picks the speech engines built in (official design 2026-12-01): wx (default: WeChat IME's offline
-#   model, downloaded by the app at the first voice press, with the system's recognisers until then and on
-#   iPhones without dotprod) or apple (the system's only). The model files are never bundled.
+# Build the iOS app. Usage: [RAPP_SPEECH=apple|xasr] build-ios.sh [sim|device|ipa] [--install <udid>]
+#   RAPP_SPEECH picks the speech engines built in (X-ASR design 2026-12-08): xasr (default: the X-ASR offline model,
+#   which the user downloads in 全局设置, with the system's recognisers until then) or apple (the system's only).
+#   The model files are never bundled.
 #   sim     arm64 simulator app            -> gui/build/ios/iphonesimulator/Runner.app
 #   device  development-signed ipa         -> gui/build/ios/ipa/ (with --install: installed and launched on <udid>)
 #   ipa     app-store ipa for TestFlight   -> gui/build/ios/ipa/
-# RAPP_STORE=1 makes the App Store variant of any mode: system speech only, no 雾凇 data (GPL-3.0) and none of the
+# RAPP_STORE=1 makes the App Store variant of any mode: no 雾凇 data (GPL-3.0) and none of the
 #   built-in input method's settings, no theme pictures (films' logos). The built app is checked for leftovers. A TestFlight or App Store upload uses
 #   RAPP_STORE=1 build-ios.sh ipa.
 # Needs no key and passes none as a --dart-define: the key and relay address are typed into the app at run time.
@@ -24,31 +24,24 @@ export PATH=$HOME/.cargo/bin:$PATH
 store=${RAPP_STORE:-}
 defines=()
 if [ -n "$store" ]; then
-  if [ "${RAPP_SPEECH:-apple}" != apple ]; then
-    echo "RAPP_STORE=1 ships the system's speech only, not RAPP_SPEECH=$RAPP_SPEECH" >&2
-    exit 2
-  fi
-  RAPP_SPEECH=apple
   defines=(--dart-define=RAPP_STORE=true)
 fi
-speech=${RAPP_SPEECH:-wx}
+speech=${RAPP_SPEECH:-xasr}
 case $speech in
-apple | wx) ;;
+apple | xasr) ;;
 *)
-  echo "RAPP_SPEECH is apple or wx, not '$speech'" >&2
+  echo "RAPP_SPEECH is apple or xasr, not '$speech'" >&2
   exit 2
   ;;
 esac
 # Flutter hands FLUTTER_XCODE_<name> to xcodebuild as the build setting <name> (gui/Speech.xcconfig).
 export FLUTTER_XCODE_RAPP_SPEECH=$speech
 
-# wx (the default): WeChat's offline speech engine rides inside the hub's library (its speech-wx feature; iOS
-# links one Rust static library). No +dotprod for the crate: only the model's `sdot` kernel is compiled with it
-# and it runs only where the CPU has it, so A12 and older iPhones keep the system's recogniser (official design
-# 2026-12-01 §3). The model itself is downloaded by the app, never bundled.
+# xasr (the default): the speech engine rides inside the hub's library (its speech-xasr feature; iOS links one Rust
+# static library). The model itself is downloaded by the user, never bundled.
 hub_args=()
-if [ "$speech" = wx ]; then
-  hub_args=(--features speech-wx)
+if [ "$speech" = xasr ]; then
+  hub_args=(--features speech-xasr)
 fi
 hub() { (cd "$repo/rust" && cargo build --release -p rapp-hub-ffi --target "$1" ${hub_args[@]+"${hub_args[@]}"}); }
 
@@ -88,12 +81,12 @@ rime_data() {
   echo "App Store build: no input method data" >"$data/README"
 }
 
-# The store variant must hold neither 雾凇's data, nor the themes' pictures, nor the WeChat engine.
+# The store variant must hold neither 雾凇's data, nor the themes' pictures, nor any speech model, nor the WeChat engine.
 store_check() { # app
   [ -n "$store" ] || return 0
   local bad
   bad=$(find "$1" \( -name '*.dict.yaml' -o -name '*.schema.yaml' -o -name '*.lua' -o -name 'rapp_rime_data_version' \
-    -o -name '*.xnet' -o -name 'dict.decoder.utf8.txt' -o -name 'overview_*.png' \) -print)
+    -o -name '*.xnet' -o -name 'dict.decoder.utf8.txt' -o -name '*.onnx' -o -name '*.ort' -o -name 'overview_*.png' \) -print)
   if [ -n "$bad" ]; then
     echo "not fit for the App Store, the app holds:" >&2
     echo "$bad" >&2

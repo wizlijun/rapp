@@ -1,0 +1,36 @@
+[package]
+name = "rapp-speech-xasr"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rapp_speech_xasr"
+# staticlib: linked into the macOS Runner (gui/Speech.xcconfig). iOS takes it inside rapp-hub-ffi instead (its
+# `speech-xasr` feature): two Rust static libraries in one app clash.
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# The command-line tool: reads wav files. Never in the app.
+tool = ["dep:hound"]
+
+[dependencies]
+anyhow.workspace = true
+bzip2 = "0.6"
+tar = { version = "0.4", default-features = false }
+memmap2 = "0.9"
+hound = { version = "3", optional = true }
+
+# Only where the apps use it, so the Linux and Windows builds fetch nothing.
+[target.'cfg(any(target_vendor = "apple", target_os = "android"))'.dependencies]
+# ONNX Runtime 1.31 (MIT) as a static library. The crate's build script downloads pyke's build of it and checks the
+# sha256 written in the crate, which Cargo.lock pins in turn; the app downloads no code. CPU only.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-31", "download-binaries", "lax-feature-matching", "tls-rustls"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[bin]]
+name = "xasr"
+path = "src/bin/xasr.rs"
+required-features = ["tool"]

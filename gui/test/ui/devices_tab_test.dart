@@ -1081,6 +1081,24 @@ void main() {
     expect(find.byKey(const Key('term-app-iTerm')), findsOneWidget);
   });
 
+  testWidgets('a device that keeps an order shows the list, and a new terminal opens in its first', (tester) async {
+    appsOs = 'macos';
+    s.prefs.termApp['111'] = 'iTerm';
+    await pumpTab(tester);
+    await selectMini(tester);
+    await emitTerms(tester, [], hosts: [
+      {'host': null, 'launchers': ['Ghostty', 'Terminal'], 'ordered': true, 'shells': shellsZshBash}
+    ]);
+    expect(find.byKey(const Key('term-app-Terminal')), findsNothing);
+    expect(find.byKey(const Key('term-order-Ghostty')), findsOneWidget);
+    expect(find.text('还可以装（装在「mini」上）'), findsOneWidget);
+    expect(find.byKey(const Key('term-install-iTerm')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('new-shell-bash')));
+    await tester.tap(find.byKey(const Key('new-shell-bash')));
+    await tester.pumpAndSettle();
+    expect(t.sent.firstWhere((m) => m['cmd'] == 'open_term')['app'], 'Ghostty');
+  });
+
   testWidgets('new_term_from_devices_tab_keeps_button_shell', (tester) async {
     termRows = [{'id': 'term:pty:k', 'name': 'k', 'command': 'zsh', 'activity': 0}];
     await pumpTab(tester);

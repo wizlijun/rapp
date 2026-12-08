@@ -1,4 +1,5 @@
-// workspace.json: favourites and projects, kept in the data root's shared/ dir. Pure Dart.
+// Favourites and projects as the app holds them (saved by state/workspace_sync.dart), and reading the version 1 file
+// (`shared/workspace.json`) of versions before. Pure Dart.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -6,6 +7,7 @@ import 'dart:math';
 const workspaceVersion = 1;
 const workspaceFile = 'workspace.json';
 const loadProblem = '项目和常用没有读到，已从空白开始';
+const loadOldProblem = '项目和常用没有读到，先用升级前存的';
 
 /// An app on a device, with the display name it had when it was saved.
 class AppRef {
@@ -25,9 +27,10 @@ class Member {
 }
 
 class Project {
-  Project(this.id, this.name, [List<Member>? members, this.pinned = false, List<String>? devices])
+  Project(this.id, this.name, [List<Member>? members, this.pinned = false, List<String>? devices, Map<String, Object?>? extra])
       : members = members ?? [],
-        devices = devices ?? [];
+        devices = devices ?? [],
+        extra = extra ?? const {};
   final String id;
   String name;
   final List<Member> members;
@@ -36,6 +39,10 @@ class Project {
   /// The devices (9-digit ids) tagged with this project: their columns stay on its 全景 even with none of its
   /// sessions (project-devices spec). Order means nothing.
   final List<String> devices;
+
+  /// The fields this version does not know, kept as they came (projects spec §4.2).
+  final Map<String, Object?> extra;
+  static const _known = {'id', 'name', 'pinned', 'devices', 'members'};
 }
 
 /// Folds `\r` and `\n` into spaces and trims.
@@ -99,6 +106,7 @@ class Workspace {
                     if (m.free) 'freeZone': true,
                   },
               ],
+              ...p.extra,
             },
         ],
         if (freeZoneDevices.isNotEmpty) 'freeZoneDevices': [...freeZoneDevices],
@@ -134,7 +142,8 @@ class Workspace {
           if (!devices.contains(s)) devices.add(s);
         }
       }
-      if (seenIds.add(id)) projects.add(Project(id, name, members, pinned, devices));
+      final extra = {for (final e in p.entries) if (!Project._known.contains(e.key)) e.key as String: e.value as Object?};
+      if (seenIds.add(id)) projects.add(Project(id, name, members, pinned, devices, extra));
     }
     final freeZoneDevices = <String>[];
     for (final d in _list(json['freeZoneDevices'])) {
@@ -161,21 +170,6 @@ class Workspace {
       f.renameSync('$dir/$workspaceFile.bad');
     } catch (_) {}
     return (workspace: Workspace(), problem: loadProblem);
-  }
-}
-
-/// Writes through a temp file and a rename so a failed write leaves the old file whole.
-void saveWorkspace(String dir, Workspace w) {
-  Directory(dir).createSync(recursive: true);
-  final tmp = File('$dir/$workspaceFile.tmp');
-  try {
-    tmp.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(w.toJson()), flush: true);
-    tmp.renameSync('$dir/$workspaceFile');
-  } catch (_) {
-    try {
-      if (tmp.existsSync()) tmp.deleteSync();
-    } catch (_) {}
-    rethrow;
   }
 }
 

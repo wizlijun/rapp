@@ -135,6 +135,11 @@ Thanks to the open-source projects that informed or support rApp:
 - [ConPTY](https://github.com/microsoft/terminal) (MIT, Microsoft) — bundled pseudo-console runtime (`conpty.dll` and `OpenConsole.exe`) used by Windows text terminals.
 - [gascity](https://github.com/gastownhall/gascity) — the OSC 7501 probe answer and stream scanner in `rapp-term` are ported from its program-status relay, along with its recorded test captures (MIT, Copyright (c) 2026 Gas City Contributors).
 - [zellij](https://github.com/zellij-org/zellij) — the program-status report parser, limits and record table in `rapp-term` are ported from its OSC 7501 implementation (MIT, Copyright (c) 2020 Zellij contributors).
+- [X-ASR](https://github.com/Gilgamesh-J/X-ASR) (Apache-2.0) — the offline Chinese and English speech model on macOS, iPhone, iPad and Android. No rApp package contains it; it is downloaded to your device only when you tap Download (下载) under Speech recognition (语音识别) in settings.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0, k2-fsa) — hosts the converted X-ASR model, and is the reference for how rApp decodes it.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT, Microsoft) and [ort](https://github.com/pykeio/ort) (MIT / Apache-2.0, pyke) — run the speech model on your device.
+- [voicekey](https://github.com/J3n5en/voicekey) (Apache-2.0, Copyright 2026 J3n5en) — Android's recording and recognition interface and Windows' offline recognition are adapted from it.
+- [OpenASR](https://github.com/QuintinShaw/openasr) — a reference when choosing the speech model.
 - [Fcitx5](https://github.com/fcitx/fcitx5) — the input method behind rApp's smooth writing-panel input.
 - [Flutter](https://github.com/flutter/flutter) and [GTK](https://www.gtk.org/) — user interfaces.
 - [Tokio](https://github.com/tokio-rs/tokio), [Quinn](https://github.com/quinn-rs/quinn), and [rustls](https://github.com/rustls/rustls) — networking foundations.

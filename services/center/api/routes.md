@@ -5,7 +5,7 @@
 200:
 
 ```
-{"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1,"open":true},
+{"routes":[{"name":"state","kind":"builtin","v":1},{"name":"prefs","kind":"builtin","v":1,"open":true,"projects":true},
   {"name":"devices","kind":"builtin","v":1},{"name":"inputs","kind":"builtin","v":1},
   {"name":"pins","kind":"builtin","v":1},{"name":"rules","kind":"builtin","v":1}]}
 ```
@@ -18,7 +18,8 @@
 - `kind`: `builtin`, a part of `rapp-center` itself (the only kind for now).
 - `v`: the version of that builtin's API.
 - A builtin may add fields of its own, which apps that do not know them ignore: `prefs` has
-  `"open": true` (any document name is taken, `api/prefs.md`).
+  `"open": true` (any document name is taken, `api/prefs.md`) and `"projects": true` (`projects` and
+  `workspace` are one document, same file).
 
 Another method: 405 `{"error":"method not allowed"}`.
 
