@@ -2141,6 +2141,53 @@ void main() {
     expect(s.projectsOfDevice('m2'), [p.a]);
   });
 
+  testWidgets('a device column\'s 「⋯」 → 重连 connects anew, reads the device again and brings back what the network took down',
+      (tester) async {
+    versions = {'m1': '0.15.1'};
+    await boot(tester, apps: ['m1/a', 'm1/b', 'm1/c']);
+    frame(1);
+    port.emit(const DisconnectedEvent(2, 'connection closed'));
+    port.emit(const DisconnectedEvent(3, 'user'));
+    s.stopReconnect('m1/b');
+    await show(tester);
+    Future<void> tapReconnect() async {
+      // Not pumpAndSettle: the lamp of what is connecting never settles.
+      await tester.tap(find.byKey(const Key('column-m1-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byKey(const Key('column-menu-reconnect-m1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 6; i++) {
+          await flush();
+        }
+      });
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    expect(t.sent.where((m) => m['cmd'] == 'apps' && m['fresh'] == true), isEmpty);
+    t.sent.clear();
+    versions = {'m1': '0.15.2'};
+    await tapReconnect();
+    expect(t.sent.where((m) => m['cmd'] == 'apps').map((m) => (m['id'], m['fresh'])), [('m1', true)]);
+    expect(s.probes['m1']?.apps?.version, '0.15.2');
+    expect(s.hint, '已重连 mini · 局域网');
+    expect(t.sent.where((m) => m['cmd'] == 'open').map((m) => m['app']), ['b'],
+        reason: 'not the live one, nor the one the user closed');
+
+    offline = {'m1'};
+    await tapReconnect();
+    expect(s.hint, '没连上 mini：连接超时');
+  });
+
+  testWidgets('本机 has no 重连', (tester) async {
+    await boot(tester, apps: ['m1/a']);
+    await show(tester);
+    expect(find.byKey(const Key('column-m1-menu')), findsOneWidget);
+    expect(find.byKey(const Key('column-menu-reconnect-local')), findsNothing);
+  });
+
   testWidgets('no project: no 项目 in the device column\'s 「⋯」', (tester) async {
     await boot(tester, apps: ['m1/a1']);
     await show(tester);
