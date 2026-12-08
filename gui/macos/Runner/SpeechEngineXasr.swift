@@ -1,15 +1,14 @@
-#if RAPP_SPEECH_WX
+#if RAPP_SPEECH_XASR
 import AVFoundation
 
-/// WeChat IME's offline model through rust/speech-wx (wx offline ASR design §5.3), used by SpeechEngineAuto once
-/// the model is loaded (official design §4). The microphone is converted to 16 kHz mono 16-bit and handed to one
-/// serial queue, which pushes it, asks for partials after each push (the library paces them, §5.2) and decodes
-/// the final; nothing is recognised on the audio thread. The model lives in `<data root>/local/wx-asr` on this
-/// machine only; SpeechEngineAuto says when to load it (`load`). Hotwords are taken and not used: the model is
-/// plain CTC.
-final class SpeechEngineWx: SpeechEngine {
+/// The X-ASR offline model through rust/speech-xasr (X-ASR design 2026-12-08), used by SpeechEngineAuto once the
+/// user has downloaded it. The microphone is converted to 16 kHz mono 16-bit and handed to one serial queue, which
+/// pushes it, asks for partials after each push and decodes the final; nothing is recognised on the audio thread.
+/// The model lives in `<data root>/local/x-asr` on this machine only; SpeechEngineAuto says when to load it
+/// (`load`). Hotwords are taken and not used: the model was not trained for them.
+final class SpeechEngineXasr: SpeechEngine {
   weak var plugin: SpeechPlugin?
-  let name = "wx"
+  let name = "xasr"
   /// The final can take longer than the system's, more so on a phone (design §5.4).
   let finalGrace: TimeInterval = 5
   let dartWait: TimeInterval = 5.1
@@ -17,7 +16,7 @@ final class SpeechEngineWx: SpeechEngine {
   let unavailableText = "没有离线语音模型"
 
   /// Everything that touches the library: loading, pushing, partials, finals and frees, in order.
-  private let queue = DispatchQueue(label: "rapp.speech.wx", qos: .userInitiated)
+  private let queue = DispatchQueue(label: "rapp.speech.xasr", qos: .userInitiated)
   /// The model directory, once Dart has said where the data lives.
   private var dir: String?
   private var model: OpaquePointer?
@@ -32,11 +31,20 @@ final class SpeechEngineWx: SpeechEngine {
   /// Only says where the model is: SpeechEngineAuto decides when it is read.
   func prepare(localDir: String?) {
     guard let localDir, dir == nil else { return }
-    dir = (localDir as NSString).appendingPathComponent("wx-asr")
+    dir = (localDir as NSString).appendingPathComponent("x-asr")
   }
 
   /// Reads the model in the background unless it is loaded or loading.
   func load() { withModel { _ in } }
+
+  /// Lets go of the model and deletes its files; a recording under way keeps its own reference. Not while loading.
+  func unload() {
+    guard !isLoading, let dir else { return }
+    let old = model
+    model = nil
+    queue.async { xasr_model_free(old) }
+    try? FileManager.default.removeItem(atPath: dir)
+  }
 
   /// The microphone is the plugin's; this engine needs nothing else.
   func access() -> SpeechAccess { .granted }
@@ -51,8 +59,7 @@ final class SpeechEngineWx: SpeechEngine {
   }
 
   /// Calls `use` on the main thread with the model, loading it first if needed; nil when there is none. Files
-  /// that are there and do not load never will: they are deleted, so the next press downloads them again (as on
-  /// Android).
+  /// that are there and do not load never will: they are deleted, and 重试 downloads them again (as on Android).
   private func withModel(_ use: @escaping (OpaquePointer?) -> Void) {
     if let model { return use(model) }
     if waiting != nil {
@@ -64,19 +71,19 @@ final class SpeechEngineWx: SpeechEngine {
     queue.async { [weak self] in
       let t0 = ProcessInfo.processInfo.systemUptime
       var err: UnsafeMutablePointer<CChar>?
-      let loaded = wx_load(dir, &err)
+      let loaded = xasr_load(dir, &err)
       let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
       let why = err.map { String(cString: $0) } ?? ""
-      wx_string_free(err)
-      let dropped = loaded == nil && wx_supported() && FileManager.default.fileExists(atPath: dir)
+      xasr_string_free(err)
+      let dropped = loaded == nil && FileManager.default.fileExists(atPath: dir)
       if dropped { try? FileManager.default.removeItem(atPath: dir) }
       DispatchQueue.main.async {
-        guard let self else { return wx_model_free(loaded) }
+        guard let self else { return xasr_model_free(loaded) }
         if let loaded {
           self.model = loaded
-          self.plugin?.log("voice wx: model loaded in \(ms)ms from \(dir)")
+          self.plugin?.log("voice xasr: model loaded in \(ms)ms from \(dir)")
         } else {
-          self.plugin?.log("voice wx: no model in \(dir) (\(ms)ms): \(why)\(dropped ? "; files deleted" : "")")
+          self.plugin?.log("voice xasr: no model in \(dir) (\(ms)ms): \(why)\(dropped ? "; files deleted" : "")")
         }
         let waiters = self.waiting ?? []
         self.waiting = nil
@@ -89,8 +96,8 @@ final class SpeechEngineWx: SpeechEngine {
   /// Starts the microphone into a new recording; `start`'s reply.
   private func record(_ model: OpaquePointer, pressedAt: TimeInterval) -> String {
     guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
-          let handle = wx_stream_new(model) else { return "unavailable" }
-    let stream = WxRecording(handle)
+          let handle = xasr_stream_new(model) else { return "unavailable" }
+    let stream = XasrRecording(handle)
     let run = SpeechRun(startedAt: pressedAt)
     let queue = self.queue
     let started = plugin?.startAudio { mic in
@@ -103,8 +110,16 @@ final class SpeechEngineWx: SpeechEngine {
         queue.async {
           guard let handle = stream.handle else { return }
           stream.samples += pcm.count
-          pcm.withUnsafeBufferPointer { wx_push(handle, $0.baseAddress, $0.count) }
-          guard let text = Self.take(wx_partial(handle)) else { return }
+          guard pcm.withUnsafeBufferPointer({ xasr_push(handle, $0.baseAddress, $0.count) }) else {
+            stream.free()
+            DispatchQueue.main.async {
+              guard let self, let run else { return }
+              self.plugin?.log("voice xasr: decoding failed")
+              self.plugin?.failed(run)
+            }
+            return
+          }
+          guard let text = Self.take(xasr_partial(handle)) else { return }
           DispatchQueue.main.async {
             guard let self, let run else { return }
             self.plugin?.partial(run, text)
@@ -123,11 +138,11 @@ final class SpeechEngineWx: SpeechEngine {
         stream.handle = nil
         let seconds = Double(stream.samples) / 16000
         let t0 = ProcessInfo.processInfo.systemUptime
-        let text = Self.take(wx_finish(handle))
+        let text = Self.take(xasr_finish(handle))
         let ms = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
         DispatchQueue.main.async {
           guard let self, let run, let plugin = self.plugin else { return }
-          plugin.log(String(format: "voice wx: %.1fs of audio, final decoded in %dms", seconds, ms))
+          plugin.log(String(format: "voice xasr: %.1fs of audio, final decoded in %dms", seconds, ms))
           if let text { plugin.final(run, text) } else { plugin.failed(run) }
         }
       }
@@ -140,13 +155,13 @@ final class SpeechEngineWx: SpeechEngine {
   /// The library's string as a Swift one, freeing it; nil for NULL.
   static func take(_ s: UnsafeMutablePointer<CChar>?) -> String? {
     guard let s else { return nil }
-    defer { wx_string_free(s) }
+    defer { xasr_string_free(s) }
     return String(cString: s)
   }
 }
 
 /// One recording's library handle; touched on the engine's queue only. Nil once finished or freed.
-private final class WxRecording {
+private final class XasrRecording {
   var handle: OpaquePointer?
   /// 16 kHz samples pushed so far, for the log.
   var samples = 0
@@ -155,7 +170,7 @@ private final class WxRecording {
   func free() {
     guard let handle else { return }
     self.handle = nil
-    wx_stream_free(handle)
+    xasr_stream_free(handle)
   }
 }
 #endif

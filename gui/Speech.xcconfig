@@ -1,26 +1,28 @@
-// Which speech engines the app is built with (official design 2026-12-01, superseding the wx offline ASR
-// design's one-engine switch). `wx`, the default: both, WeChat IME's offline model (rust/speech-wx) once the app
-// has downloaded it from WeChat, the system's recognisers until then and on devices without dotprod. `apple`:
-// the system's recognisers only, no Rust speech library. The model files are never in the app. Scripts take
+// Which speech engines the app is built with (docs/superpowers/specs/2026-12-08-rapp-xasr-design.md). `xasr`, the
+// default: the X-ASR offline model (rust/speech-xasr, ONNX Runtime inside) once the user has downloaded it, the
+// system's recognisers until then. `apple`: the system's recognisers only, no Rust speech library; the only choice
+// on Intel Macs, for which there is no ONNX Runtime build. The model files are never in the app. Scripts take
 // RAPP_SPEECH and hand it to Xcode (FLUTTER_XCODE_RAPP_SPEECH). A plain `flutter build macos` / Xcode build
-// with the default links rust/target/release/librapp_speech_wx.a, so build it first
-// (`cd rust && cargo build --release -p rapp-speech-wx`) or pass FLUTTER_XCODE_RAPP_SPEECH=apple.
+// with the default links rust/target/release/librapp_speech_xasr.a, so build it first
+// (`cd rust && cargo build --release -p rapp-speech-xasr`) or pass FLUTTER_XCODE_RAPP_SPEECH=apple.
 // Included by gui/macos/Runner/Configs/AppInfo.xcconfig and gui/ios/Flutter/Rapp.xcconfig.
-RAPP_SPEECH = wx
+RAPP_SPEECH = xasr
 
 RAPP_SPEECH_SWIFT_apple =
-RAPP_SPEECH_SWIFT_wx = RAPP_SPEECH_WX
+RAPP_SPEECH_SWIFT_xasr = RAPP_SPEECH_XASR
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(RAPP_SPEECH_SWIFT_$(RAPP_SPEECH))
 
-// wx: the bridging headers' C declarations (Runner/SpeechWx.h) are seen only with this define.
+// xasr: the bridging headers' C declarations (Runner/SpeechXasr.h) are seen only with this define.
 RAPP_SPEECH_SWIFT_FLAGS_apple =
-RAPP_SPEECH_SWIFT_FLAGS_wx = -Xcc -DRAPP_SPEECH_WX
+RAPP_SPEECH_SWIFT_FLAGS_xasr = -Xcc -DRAPP_SPEECH_XASR
 OTHER_SWIFT_FLAGS = $(inherited) $(RAPP_SPEECH_SWIFT_FLAGS_$(RAPP_SPEECH))
-// wx on macOS links rust/speech-wx's static library (`cargo build --release -p rapp-speech-wx`, which
-// scripts/package-macos.sh runs). iOS takes the engine inside rapp-hub-ffi's library instead (its speech-wx
-// feature, which scripts/build-ios.sh turns on): two Rust static libraries in one app clash (design §5.6).
+// xasr on macOS links rust/speech-xasr's static library (`cargo build --release -p rapp-speech-xasr`, which
+// scripts/package-macos.sh runs). iOS takes the engine inside rapp-hub-ffi's library instead (its speech-xasr
+// feature, which scripts/build-ios.sh turns on): two Rust static libraries in one app clash.
+// ONNX Runtime is C++ and has CoreML code in it (not used: the model runs on the CPU).
 // Cross-arch builds override RAPP_RUST_RELEASE_DIR via FLUTTER_XCODE_RAPP_RUST_RELEASE_DIR.
 RAPP_RUST_RELEASE_DIR = $(SRCROOT)/../../rust/target/release
 RAPP_SPEECH_LD_apple =
-RAPP_SPEECH_LD_wx[sdk=macosx*] = $(RAPP_RUST_RELEASE_DIR)/librapp_speech_wx.a -liconv
+RAPP_SPEECH_LD_xasr[sdk=macosx*] = $(RAPP_RUST_RELEASE_DIR)/librapp_speech_xasr.a -liconv -lc++ -framework CoreML -framework Foundation
+RAPP_SPEECH_LD_xasr[sdk=iphone*] = -lc++ -framework CoreML -framework Foundation
 OTHER_LDFLAGS = $(inherited) $(RAPP_SPEECH_LD_$(RAPP_SPEECH))

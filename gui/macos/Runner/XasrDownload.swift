@@ -1,23 +1,25 @@
-#if RAPP_SPEECH_WX
+#if RAPP_SPEECH_XASR
 import Foundation
 #if canImport(RappSession)
 import RappSession
 #endif
 
-/// Downloads WeChat's official speech pack from its own address (`wx_pack_info`), checks its size and MD5, and has
-/// rust/speech-wx unpack it into the model directory (official design §5). Ported from Android's WxDownload.kt:
-/// one attempt, no resume; the `.part` file is deleted on every path and unpack's `.tmp` directory on every
-/// failure; a body longer than the pack fails at once. iOS downloads only over Wi-Fi or wired networks (not
-/// cellular, not Low Data Mode); there a cellular attempt fails and the next press tries again. macOS has no limit.
-final class WxDownload: NSObject, URLSessionDownloadDelegate {
-  /// Why an attempt failed: `code` for 「语音识别」 (`WxStatus.Model.failed`), `detail` for the log.
+/// Downloads the X-ASR model from sherpa-onnx's release on GitHub (`xasr_pack_info`), checks its size and SHA-256,
+/// and has rust/speech-xasr unpack it into the model directory (X-ASR design 2026-12-08). Only the user starts one.
+/// The `.part` file is deleted on every path and unpack's `.tmp` directory on every failure; a body longer than the
+/// pack fails at once. GitHub can be slow: what a broken attempt got is handed on (`Failure.resume`) for 重试 to go
+/// on from. iOS downloads only over Wi-Fi or wired networks (not cellular, not Low Data Mode). macOS has no limit.
+final class XasrDownload: NSObject, URLSessionDownloadDelegate {
+  /// Why an attempt failed: `code` for 「语音识别」 (`XasrStatus.Model.failed`), `detail` for the log.
   struct Failure {
     let code: String
     let detail: String
+    /// URLSession's data to go on from, when the connection broke midway.
+    var resume: Data?
   }
 
-  private let pack: WxPack
-  private let paths: WxPaths
+  private let pack: XasrPack
+  private let paths: XasrPaths
   /// Main thread, once: nil when the model is unpacked, else why not.
   private let done: (Failure?) -> Void
   /// Main thread: bytes so far, at most 4 times a second, then `unpacking` once the body is in.
@@ -30,10 +32,12 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
   private var tooBig = false
   private var failure: Failure?
   private var moved = false
+  private let resume: Data?
 
-  init(pack: WxPack, paths: WxPaths, done: @escaping (Failure?) -> Void) {
+  init(pack: XasrPack, paths: XasrPaths, resume: Data?, done: @escaping (Failure?) -> Void) {
     self.pack = pack
     self.paths = paths
+    self.resume = resume
     self.done = done
   }
 
@@ -44,7 +48,7 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
     c.urlCache = nil
     c.waitsForConnectivity = false
     c.timeoutIntervalForRequest = 30
-    c.timeoutIntervalForResource = 60 * 60
+    c.timeoutIntervalForResource = 3 * 60 * 60
     #if os(iOS)
     c.allowsExpensiveNetworkAccess = false
     c.allowsConstrainedNetworkAccess = false
@@ -53,7 +57,7 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
   }
 
   /// Deletes what a failed or killed download leaves: the `.part` file and unpack's `.tmp` directory.
-  static func clean(_ paths: WxPaths) {
+  static func clean(_ paths: XasrPaths) {
     try? FileManager.default.removeItem(at: paths.part)
     try? FileManager.default.removeItem(at: paths.tmp)
   }
@@ -61,11 +65,11 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
   func start() {
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
-    queue.name = "rapp.speech.wx.download"
+    queue.name = "rapp.speech.xasr.download"
     // The session keeps this object alive until it is invalidated (didCompleteWithError).
     let session = URLSession(configuration: Self.configuration(), delegate: self, delegateQueue: queue)
     self.session = session
-    session.downloadTask(with: pack.url).resume()
+    (resume.map { session.downloadTask(withResumeData: $0) } ?? session.downloadTask(with: pack.url)).resume()
   }
 
   func urlSession(
@@ -85,7 +89,8 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
   /// The file at `location` is gone when this returns, so it moves to `.part` here.
   func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
     let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-    guard status == 200 else {
+    // 206: the rest of a resumed one; URLSession hands over the whole file.
+    guard status == 200 || status == 206 else {
       failure = Failure(code: "network", detail: "HTTP \(status)")
       return
     }
@@ -104,10 +109,13 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
     session.finishTasksAndInvalidate()
     if tooBig { return finish(Failure(code: "check", detail: "more than \(pack.size) bytes")) }
     if let failure { return finish(failure) }
-    if let error { return finish(Failure(code: wxFailureCode(error), detail: error.localizedDescription)) }
+    if let error {
+      let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+      return finish(Failure(code: xasrFailureCode(error), detail: error.localizedDescription, resume: resume))
+    }
     guard moved else { return finish(Failure(code: "other", detail: "no file downloaded")) }
     DispatchQueue.main.async { [self] in unpacking() }
-    // Hashing ~100 MB and unpacking take seconds: off the delegate queue, at low priority.
+    // Hashing ~130 MB and unpacking take seconds: off the delegate queue, at low priority.
     DispatchQueue.global(qos: .utility).async { [self] in
       do {
         try pack.verify(paths.part)
@@ -115,7 +123,7 @@ final class WxDownload: NSObject, URLSessionDownloadDelegate {
         return finish(Failure(code: "check", detail: "\(error)"))
       }
       let why = paths.part.path.withCString { p in
-        paths.model.path.withCString { d in SpeechEngineWx.take(wx_unpack(p, d)) }
+        paths.model.path.withCString { d in SpeechEngineXasr.take(xasr_unpack(p, d)) }
       }
       finish(why.map { Failure(code: "unpack", detail: "unpack: \($0)") })
     }
