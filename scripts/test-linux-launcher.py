@@ -60,6 +60,8 @@ with tempfile.TemporaryDirectory(prefix='rapp launcher ') as root:
                          (['emit', 'info', 'check', '--strict'], 'rapp-cli'),
                          (['emit', 'clear', '', '--key', 'k1', '--json'], 'rapp-cli'),
                          (['res', 'add', 'a b.md'], 'rapp-cli'),
+                         (['res', 'card', 'a b.md', '--json'], 'rapp-cli'),
+                         (['res', 'toc', 'a b.md'], 'rapp-cli'),
                          (['res', 'ls', 'mac/term:pty:0123456789abcdef', '--json'], 'rapp-cli'),
                          (['res', 'get', 'rapp://123456789/term%3Apty%3Aa/tmp/a.md'], 'rapp-cli'),
                          (['res', 'put', 'a.png', '--to', 'mac/term:pty:a'], 'rapp-cli'),
