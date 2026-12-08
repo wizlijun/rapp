@@ -29,8 +29,6 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/term/attach_source.dart';
 import 'package:rapp/term/files_api.dart';
-import 'package:rapp/term/open_file.dart' show openTarget;
-import 'package:rapp/term/term_select.dart' show FileTarget;
 import 'package:rapp/term/term_painter.dart';
 import 'package:rapp/term/term_session_port.dart' show putWord;
 import 'package:rapp/term/term_stage.dart';
@@ -610,10 +608,14 @@ void main() {
       mobileChannel = savedChannel;
     });
 
-    Future<void> start(WidgetTester tester) async {
+    /// [above]: empty rows over the words.
+    Future<void> start(WidgetTester tester, {int above = 0}) async {
       await boot(tester);
       files.listed = const [docs, big];
-      const rows = ['⏺ 写好了 docs/a.md，', '', '  还有 docs/b.pdf，', '', '  和 https://example.com/x 。'];
+      final rows = [
+        for (var i = 0; i < above; i++) '',
+        ...['⏺ 写好了 docs/a.md，', '', '  还有 docs/b.pdf，', '', '  和 https://example.com/x 。'], //
+      ];
       term.model(s.currentRemote!.sid)!
         ..expect('%3')
         ..apply(TermScreen(
@@ -672,13 +674,20 @@ void main() {
 
     for (final raw in [false, true]) {
       testWidgets('opens a big one on its device, and goes into the app there${raw ? ', from 看原样 too' : ''}', (tester) async {
-        await start(tester);
+        // 看原样 draws small rows from the top, where 返回 lies over the first ones.
+        await start(tester, above: raw ? 12 : 0);
         if (raw) {
           await tester.tap(find.byKey(const Key('raw-toggle')));
           await tester.pump();
-          openTarget(tester.element(find.byType(TermStage)), const FileTarget(big, 'docs/b.pdf'), s.fileOpenerOf(1),
-              phoneEnter: tester.widget<TermStage>(find.byType(TermStage)).phoneEnter);
+          final grid = find.byKey(const Key('term-grid'));
+          final p = tester.widget<CustomPaint>(grid).painter! as TermPainter;
+          final link = p.links.singleWhere((l) => l.y == 14);
+          await tester.tapAt(tester.getTopLeft(grid) + Offset((link.x0 + 1.5) * p.metrics.cellW, 14.5 * p.metrics.cellH));
+          // A second tap would select instead.
+          await tester.pump(const Duration(milliseconds: 310));
           await tester.runAsync(flush);
+          await tester.pump();
+          expect(files.asked, [('m1', big.addr)]);
         } else {
           await tap(tester, 'docs/b.pdf');
         }
@@ -688,7 +697,11 @@ void main() {
         await tester.tap(find.text('在远端打开'));
         await tester.runAsync(flush);
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('正在那台设备上打开…'), findsOneWidget);
+        expect(find.text('正在那台设备上打开…（点这里不等了）'), findsOneWidget);
+        // The pill stays small; what takes the tap reaches above it.
+        final target = find.byKey(const Key('term-file-note-tap')).hitTestable();
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(phoneTap));
+        expect(tester.getSize(note.hitTestable()).height, lessThan(phoneTap));
         files.theres.single.$2.complete((app: 'com.x', name: 'X'));
         await tester.runAsync(() async {
           for (var i = 0; i < 4; i++) {
@@ -702,6 +715,36 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
     }
+
+    testWidgets('a tap above the pill, in its tap target, stops too', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/a.md');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tapAt(tester.getTopLeft(find.byKey(const Key('term-file-note-tap')).hitTestable()) + const Offset(20, 3));
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect(files.gets.single.stopped, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('gone home when the device answers: they stay there', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/b.pdf');
+      files.gets.single.big(6 * 1024 * 1024);
+      await tester.runAsync(flush);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('在远端打开'));
+      await tester.runAsync(flush);
+      await tester.pump(const Duration(milliseconds: 400));
+      nav.home();
+      await tester.pump();
+      files.theres.single.$2.complete((app: 'com.x', name: 'X'));
+      await tester.runAsync(flush);
+      await tester.pump();
+      expect((nav.now, s.entryFor('m1/com.x')), (PhoneView.home, null));
+      expect(find.text('已在 mini 上用 X 打开'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
 
     testWidgets('asks before a big one', (tester) async {
       await start(tester);

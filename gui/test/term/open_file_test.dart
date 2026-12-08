@@ -87,6 +87,9 @@ void main() {
   BigFile? answer;
   late List<(String, String)> apps;
 
+  /// What the person, who is elsewhere, is told instead of the app being opened here.
+  String? away;
+
   /// What a writing means now, when a tap asks.
   late Future<TermFile?> Function(String written) meant;
   late List<TermFile>? listed;
@@ -108,7 +111,10 @@ void main() {
         },
         askOver: () => over,
         opens: () => canThere,
-        openApp: (app, name) => apps.add((app, name)),
+        openApp: (app, name) {
+          if (away == null) apps.add((app, name));
+          return away;
+        },
         os: os,
         openLocal: (p) async {
           opened.add(p);
@@ -134,6 +140,7 @@ void main() {
     over = askOver;
     answer = null;
     apps = [];
+    away = null;
     listHeld = null;
     openHeld = null;
     meant = (_) async => null;
@@ -268,6 +275,18 @@ void main() {
     expect(api.gets, hasLength(2), reason: 'only the two that asked');
     expect(apps, hasLength(2));
     expect(entered, ['111/com.apple.QuickTimePlayerX']);
+    // Elsewhere by then: not entered; a phone has no hint line, so it is told there too.
+    away = '已在 mini 上用 X 打开';
+    openTarget(context, f, o, phoneEnter: entered.add);
+    await t.pump();
+    api.gets.last.big(6 * 1024 * 1024);
+    await t.pumpAndSettle();
+    await t.tap(find.text('在远端打开'));
+    await t.pumpAndSettle();
+    api.theres.last.$2.complete((app: 'com.x', name: 'X'));
+    await t.pumpAndSettle();
+    expect(find.text('已在 mini 上用 X 打开'), findsOneWidget);
+    expect(entered, hasLength(1));
   });
 
   group('open it there', () {
@@ -309,10 +328,10 @@ void main() {
           answer = BigFile.there;
           big(a);
           expect((api.theres.single.$1, api.gets.length), ('rapp://111/t/w/a.mov', 1));
-          expect((o.note.value, o.fetching), ('正在那台设备上打开…', true));
+          expect((o.note.value, o.fetching), ('正在那台设备上打开…（点这里不等了）', true));
           // Its app can be slow to start.
           a.elapse(const Duration(seconds: 44));
-          expect((o.note.value, apps.length), ('正在那台设备上打开…', 0));
+          expect((o.note.value, apps.length), ('正在那台设备上打开…（点这里不等了）', 0));
           api.theres.single.$2.complete((app: 'com.x', name: 'X'));
           a.flushMicrotasks();
           expect((o.note.value, o.fetching, api.gets.length), (null, false, 1));
@@ -351,7 +370,7 @@ void main() {
             'offline': '连不上对方',
             'no session': '那个终端已经结束',
             'not handed over': '这个文件不在清单里了，等一下再点',
-            'whatever': '那台设备上的应用没有打开，再试一次',
+            'whatever': '没有在远端打开',
           };
           for (final MapEntry(:key, :value) in words.entries) {
             big(a);

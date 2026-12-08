@@ -812,7 +812,7 @@ void main() {
           list: () async => null,
           askOver: () => 5 * 1024 * 1024,
           opens: () => false,
-          openApp: (_, _) {});
+          openApp: (_, _) => null);
       await show(t);
       await t.pump();
     }

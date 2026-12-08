@@ -13,15 +13,17 @@ import 'widgets.dart';
 
 /// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it. [enter] goes into
 /// the session with this key, which is being opened for a file that the device opened itself; the sheet is gone then.
+/// Closing the sheet stops what it still waits for, a file or the device.
 Future<void> showFilesSheet(BuildContext context,
-    {required MainState state, required String device, required String term, required void Function(String key) enter}) {
-  return showModalBottomSheet<void>(
+    {required MainState state, required String device, required String term, required void Function(String key) enter}) async {
+  await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).float.first,
     elevation: 0,
     builder: (_) => _FilesSheet(state: state, device: device, term: term, enter: enter),
   );
+  state.fileOpenerFor(device, term)?.stop();
 }
 
 class _FilesSheet extends StatefulWidget {
@@ -64,14 +66,11 @@ class _FilesSheetState extends State<_FilesSheet> {
     }
   }
 
-  void _open(TermFile f, FileOpener opener) {
-    // Read now: the sheet may be closed before the device answers.
-    final enter = widget.enter;
-    openTarget(context, FileTarget(f, f.path), opener, phoneEnter: (key) {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
-      enter(key);
-    });
-  }
+  void _open(TermFile f, FileOpener opener) => openTarget(context, FileTarget(f, f.path), opener, phoneEnter: (key) {
+        if (!mounted) return;
+        Navigator.pop(context);
+        widget.enter(key);
+      });
 
   @override
   Widget build(BuildContext context) {

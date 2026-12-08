@@ -376,7 +376,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
           left: 12,
           right: 12,
           bottom: 14 + cover,
-          child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: FileNote(opener)),
+          child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: FileNote(opener, phone: true)),
         ),
     ]);
   }

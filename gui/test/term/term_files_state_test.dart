@@ -59,9 +59,13 @@ class _Files implements FilesApi {
     return gets.last;
   }
 
+
+  /// Run before the device answers.
+  void Function()? meanwhile;
   @override
   Future<({String app, String name})> openThere(String device, String addr) async {
     theres.add((device, addr));
+    meanwhile?.call();
     return (app: 'com.x', name: 'X');
   }
 
@@ -222,9 +226,9 @@ void main() {
   });
 
   /// Taps the file on the screen, which turns out big; whether 「在远端打开」 was offered, which is the answer then.
-  Future<bool> tapBig(FileOpener o) async {
+  Future<bool> tapBig(FileOpener o, {int sid = 1}) async {
     bool? offered;
-    final done = o.open(FileTarget(s.termFilesOf(1)!.files.single, 'docs/a.md'), confirm: (_, {required there}) async {
+    final done = o.open(FileTarget(s.termFilesOf(sid)!.files.single, 'docs/a.md'), confirm: (_, {required there}) async {
       offered = there;
       return there ? BigFile.there : BigFile.cancel;
     });
@@ -245,6 +249,28 @@ void main() {
     expect(files.gets, hasLength(1));
     expect((s.currentKey, s.entryFor('111/com.x')?.appName), ('111/com.x', 'X'));
     expect(t.sent.where((m) => m['cmd'] == 'open').last['app'], 'com.x');
+  });
+
+  test('the person is elsewhere when the device answers: they stay there and are told', () async {
+    files.opens = true;
+    await open('term:pty:other');
+    await open(app);
+    final o = s.fileOpenerOf(2)!;
+    for (final (what, leave) in [
+      ('another session', () => s.select('111/term:pty:other')),
+      ('the overview', () => s.toggleOverview()),
+      ('the home page of the phone', () => s.setPhone(form: true)),
+    ]) {
+      s.select('111/$app');
+      if (s.overview) s.toggleOverview();
+      s.hint = '';
+      files.meanwhile = leave;
+      await tapBig(o, sid: 2);
+      expect(s.hint, '已在 mini 上用 X 打开', reason: what);
+      expect(s.entryFor('111/com.x'), isNull, reason: what);
+      expect(s.currentKey, what == 'another session' ? '111/term:pty:other' : '111/$app', reason: what);
+      expect(s.overview, what == 'the overview');
+    }
   });
 
   test('so is one from a list of a session; that list is enough to know', () async {

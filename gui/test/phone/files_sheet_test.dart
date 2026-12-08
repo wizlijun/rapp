@@ -135,7 +135,7 @@ void main() {
   testWidgets('a big one opened on its device: the sheet says so, then goes, and the session is entered', (tester) async {
     await openThere(tester);
     expect((api.lists, api.got.length), (1, 1));
-    expect(find.text('正在那台设备上打开…'), findsOneWidget);
+    expect(find.text('正在那台设备上打开…（点这里不等了）'), findsOneWidget);
     api.there.complete((app: 'com.x', name: 'X'));
     await tester.pumpAndSettle();
     expect(find.text('a.mov'), findsNothing);
@@ -149,7 +149,7 @@ void main() {
     expect(tester.getSize(note).height, greaterThanOrEqualTo(phoneTap));
     await tester.tap(note);
     await tester.pumpAndSettle();
-    expect(find.text('正在那台设备上打开…'), findsNothing);
+    expect(find.text('正在那台设备上打开…（点这里不等了）'), findsNothing);
     api.there.complete((app: 'com.x', name: 'X'));
     await tester.pumpAndSettle();
     expect(entered, isEmpty);
@@ -166,15 +166,27 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('closed while it waits: the session is entered all the same', (tester) async {
+  testWidgets('closed while it waits for the device: nothing is opened or entered afterwards', (tester) async {
     await openThere(tester);
     await tester.tapAt(const Offset(195, 20));
-    await tester.pumpAndSettle();
-    expect(find.text('a.mov'), findsNothing);
+    await tester.pump();
+    // At once, not when the sheet has slid away.
     api.there.complete((app: 'com.x', name: 'X'));
     await tester.pumpAndSettle();
-    expect(entered, ['m1/com.x']);
-    expect(find.text('go'), findsOneWidget);
+    expect(find.text('a.mov'), findsNothing);
+    expect(entered, isEmpty);
+    expect(s.currentKey, isNull);
+    expect(s.fileOpenerFor('m1', 'term:pty:a')!.fetching, isFalse);
+  });
+
+  testWidgets('closed while a file is on its way: the get is stopped', (tester) async {
+    api.listing = () async => FileList([_f('a.md', 'said', base)]);
+    await show(tester);
+    await tester.tap(find.text('a.md'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tapAt(const Offset(195, 20));
+    await tester.pumpAndSettle();
+    expect(api.gets.single.stopped, isTrue);
   });
 
   testWidgets('the opener of a session that is gone is dropped, when nothing runs in it', (tester) async {

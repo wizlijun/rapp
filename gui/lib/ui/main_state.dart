@@ -703,7 +703,15 @@ class MainState extends ChangeNotifier {
         list: () => files()?.askNow() ?? api.list(id, app),
         askOver: _askOver,
         opens: () => id == data.deviceId() ? false : files()?.opens,
-        openApp: (app, name) => unawaited(openOrSwitch(id, app, name)));
+        openApp: (app, name) {
+          if (currentKey == key && !overview && !logs && !(phoneForm && !phoneInSession)) {
+            unawaited(openOrSwitch(id, app, name));
+            return null;
+          }
+          final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
+          say(told);
+          return told;
+        });
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
@@ -737,7 +745,11 @@ class MainState extends ChangeNotifier {
         },
         askOver: _askOver,
         opens: () => device == data.deviceId() ? false : opens,
-        openApp: (app, name) => unawaited(openOrSwitch(device, app, name)));
+        // Who closes the list stops its opener.
+        openApp: (app, name) {
+          unawaited(openOrSwitch(device, app, name));
+          return null;
+        });
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.

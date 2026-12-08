@@ -83,7 +83,8 @@ String _thereWords(String? why) => switch (why) {
       'not supported' => '那台设备不能打开文件',
       'denied' => '这个位置的文件不能打开',
       'needs a person' || _notHanded || 'gone' || 'offline' || 'no session' => _words(why),
-      _ => '那台设备上的应用没有打开，再试一次',
+      'failed' => '那台设备上的应用没有打开，再试一次',
+      _ => '没有在远端打开',
     };
 
 String _staleWords(GotFile f) {
@@ -129,8 +130,9 @@ class FileOpener {
   /// The device can open a file itself, as the last list said; null: there was none. False for this very computer.
   final bool? Function() opens;
 
-  /// Opens the session of [app] on [device], which has just opened a file there.
-  final void Function(String app, String name) openApp;
+  /// Opens the session of `app` on [device], which has just opened a file there. Not when the person is no longer where they
+  /// tapped: then it gives what they were told instead.
+  final String? Function(String app, String name) openApp;
   final String _os;
   final Future<bool> Function(String path) _openLocal, _reveal, _executable;
 
@@ -155,10 +157,11 @@ class FileOpener {
 
   /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
   /// When more than [askOver] must come, [confirm] is asked first, with the size the device tells now, and `there`: the
-  /// device can open it. [entering] is told the key of the session that is opened then.
+  /// device can open it. Then [entering] is told the key of the session that is opened, or [away] what [openApp] gave.
   Future<void> open(FileTarget t,
       {required Future<BigFile> Function(TermFile f, {required bool there}) confirm,
-      void Function(String key)? entering}) async {
+      void Function(String key)? entering,
+      void Function(String told)? away}) async {
     if (_busy || _disposed) return;
     final n = ++_opens, over = askOver();
     _busy = true;
@@ -184,7 +187,7 @@ class FileOpener {
         _say(null);
         final want = await confirm(TermFile(addr: f.addr, path: f.path, size: e.size), there: there);
         if (_stopped || want == BigFile.cancel) return;
-        if (want == BigFile.there) return await _openThere(f, entering);
+        if (want == BigFile.there) return await _openThere(f, entering, away);
         sayIfSlow();
         got = await _fetch(f, null);
       }
@@ -205,8 +208,8 @@ class FileOpener {
   }
 
   /// Has the device open [f], then opens the session of the app that it did with.
-  Future<void> _openThere(TermFile f, void Function(String key)? entering) async {
-    _say('正在那台设备上打开…', stays: true);
+  Future<void> _openThere(TermFile f, void Function(String key)? entering, void Function(String told)? away) async {
+    _say('正在那台设备上打开…（点这里不等了）', stays: true);
     final ({String app, String name})? by;
     try {
       by = await _unlessStopped(api.openThere(device, f.addr));
@@ -216,8 +219,8 @@ class FileOpener {
     }
     if (_stopped || by == null) return;
     _say(null);
-    openApp(by.app, by.name);
-    entering?.call('$device/${by.app}');
+    final told = openApp(by.app, by.name);
+    told == null ? entering?.call('$device/${by.app}') : away?.call(told);
   }
 
   /// Asks the device whether it can open a file; false when it does not say so in time.
@@ -309,8 +312,16 @@ void openTarget(BuildContext context, TermTarget target, FileOpener? opener, {vo
   }
 }
 
-Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, void Function(String key)? phoneEnter) =>
-    opener.open(t, entering: phoneEnter, confirm: (f, {required there}) async {
+Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, void Function(String key)? phoneEnter) {
+  // The phone has no hint line. Found now: the page that was tapped on is gone when it is needed.
+  final bar = phoneEnter == null ? null : ScaffoldMessenger.maybeOf(context);
+  return opener.open(
+    t,
+    entering: phoneEnter,
+    away: (told) {
+      if (bar != null && bar.mounted) bar.showSnackBar(SnackBar(content: Text(told)));
+    },
+    confirm: (f, {required there}) async {
       if (!context.mounted) return BigFile.cancel;
       return await showDialog<BigFile>(
             context: context,
@@ -338,4 +349,6 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
             },
           ) ??
           BigFile.cancel;
-    });
+    },
+  );
+}
