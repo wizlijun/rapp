@@ -236,15 +236,18 @@ TermPs? termPs(Object? v) {
 /// The place sessions are listed from: the device itself (`host` null). An old device may also list SSH hosts; those
 /// rows are dropped.
 class TermHost {
-  const TermHost(this.host, {this.launchers = const [], this.shells, this.saved = const []});
+  const TermHost(this.host, {this.launchers = const [], this.ordered, this.shells, this.saved = const []});
   final String? host;
 
   /// The local host row only: text terminals saved from an earlier run that are not alive now, in the order the
   /// device sent them. An old device sends none. No directory or command ever comes with them.
   final List<TermSaved> saved;
 
-  /// The local host row only: the terminal apps the device can open a text terminal in.
+  /// The local host row only: the terminal apps the device can open a text terminal in, the one to use first.
   final List<String> launchers;
+
+  /// Whether a person put [launchers] in order on the device ([HubClient.setTermApps]); null: too old to keep one.
+  final bool? ordered;
 
   /// The shells the device can open, the default marked; null when the row has no `shells` (an old device).
   final List<TermShell>? shells;
@@ -275,6 +278,15 @@ class TermList {
   final bool off;
   final List<TermRow> terms;
   final List<TermHost> hosts;
+
+  /// The device's own row.
+  TermHost? get own => hosts.where((h) => h.host == null).firstOrNull;
+
+  /// This list once its device keeps its terminal apps as [apps].
+  TermList withApps(List<String> apps) => TermList(id, path: path, error: error, off: off, terms: terms, hosts: [
+        for (final h in hosts)
+          h.host == null ? TermHost(null, launchers: apps, ordered: true, shells: h.shells, saved: h.saved) : h,
+      ]);
 }
 
 int _int(Object? v) => v is num ? v.toInt() : 0;
@@ -302,6 +314,7 @@ TermList termListFromJson(Map<String, dynamic> m, String fallbackId) {
         if (h['host'] == null)
           TermHost(null,
               launchers: [for (final l in (h['launchers'] as List? ?? const [])) if (l is String) l],
+              ordered: h['ordered'] is bool ? h['ordered'] as bool : null,
               shells: h['shells'] is List
                   ? [
                       for (final x in (h['shells'] as List).whereType<Map>())
@@ -761,6 +774,19 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
   /// its words. Refreshes the device's list afterwards so the new name shows.
   Future<void> renameTerm(String id, String term, String name) async {
     await _request({'cmd': 'rename_term', 'id': id, 'term': term, 'name': name}, 'term_renamed');
+    try {
+      await terms(id);
+    } catch (_) {}
+  }
+
+  /// Keeps the terminal apps of device [id] in the order [apps]: every new text terminal there opens in the first. The
+  /// device's refusal is thrown with its words. Refreshes the device's list afterwards.
+  Future<void> setTermApps(String id, List<String> apps) async {
+    await _request({'cmd': 'set_term_apps', 'id': id, 'apps': apps}, 'term_apps_set');
+    if (termLists[id] case final l?) {
+      termLists[id] = l.withApps(apps);
+      notifyListeners();
+    }
     try {
       await terms(id);
     } catch (_) {}

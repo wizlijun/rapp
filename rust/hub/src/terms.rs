@@ -82,7 +82,7 @@ pub(crate) fn due(w: Option<&Watch>, now: Instant) -> Option<Option<Duration>> {
 }
 
 /// The terminal commands; `cmd` is one of `terms`, `open_term`, `rename_term`, `end_term`, `reply_term`, `restore_terms`,
-/// `forget_terms`, whose fields (other than `cmd`, `id`, `req`) are the device request's.
+/// `forget_terms`, `set_term_apps`, whose fields (other than `cmd`, `id`, `req`) are the device request's.
 pub(crate) async fn command(hub: &Arc<Hub>, cmd: &str, v: &Value) -> Result<Value> {
     let id = v.get("id").and_then(Value::as_str).context("missing id")?;
     let host = hub.host(id)?;
@@ -120,6 +120,7 @@ fn event(op: &Op, id: &str, r: &Value) -> Value {
         Op::ReplyTerm { term, .. } => json!({"event":"term_replied","id":id,"term":term}),
         Op::RestoreTerms { .. } => json!({"event":"terms_restored","id":id,"terms":r["ids"]}),
         Op::ForgetTerms { .. } => json!({"event":"terms_forgotten","id":id}),
+        Op::SetTermApps { .. } => json!({"event":"term_apps_set","id":id}),
         _ => json!({"event":"term_created","id":id,"term":r["id"]}),
     }
 }

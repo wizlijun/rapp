@@ -225,17 +225,40 @@ fn ghostty_new_enough(version: &str) -> bool {
     }
 }
 
-/// The installed Ghostty.app, when it is new enough.
+/// What a probe found out: its output, `Some(None)` for a plain no, None when it was cut off and says nothing.
 #[cfg(unix)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn ghostty_app() -> Option<PathBuf> {
+fn answer_of(r: Result<Vec<u8>, CommandFailure>) -> Option<Option<Vec<u8>>> {
+    match r {
+        Ok(out) => Some(Some(out)),
+        Err(CommandFailure::Failed) => Some(None),
+        Err(CommandFailure::TimedOut) => None,
+    }
+}
+
+/// Whether `app` is here: as its probe says, or, when that says nothing (a busy Mac), as in `last`.
+#[cfg(unix)]
+fn here(seen: Option<bool>, app: &str, last: &[String]) -> bool {
+    seen.unwrap_or_else(|| last.iter().any(|l| l == app))
+}
+
+/// Whether iTerm is installed; None when that cannot be told now.
+#[cfg(unix)]
+fn iterm_here() -> Option<bool> {
+    let mut c = Command::new("open");
+    c.args(["-Ra", "iTerm"]);
+    answer_of(bounded_command(&mut c, Duration::from_secs(2))).map(|o| o.is_some())
+}
+
+/// Whether a Ghostty.app new enough is installed; None when that cannot be told now.
+#[cfg(unix)]
+fn ghostty_here() -> Option<bool> {
     let mut dirs = vec![PathBuf::from("/Applications/Ghostty.app")];
     if let Some(home) = std::env::var_os("HOME") { dirs.push(Path::new(&home).join("Applications/Ghostty.app")); }
-    let app = dirs.into_iter().find(|p| p.is_dir())?;
+    let Some(app) = dirs.into_iter().find(|p| p.is_dir()) else { return Some(false) };
     let mut c = Command::new("plutil");
     c.args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"]).arg(app.join("Contents/Info.plist"));
-    let out = bounded_command(&mut c, Duration::from_secs(2)).ok()?;
-    ghostty_new_enough(&String::from_utf8_lossy(&out)).then_some(app)
+    let out = answer_of(bounded_command(&mut c, Duration::from_secs(2)))?;
+    Some(out.is_some_and(|o| ghostty_new_enough(&String::from_utf8_lossy(&o))))
 }
 
 /// Known IDs are a platform allowlist, never an executable supplied by a peer.
@@ -248,8 +271,10 @@ pub fn known(app: &str) -> bool {
     if cfg!(target_os = "linux") { LINUX_APPS.contains(&app) } else { ["Terminal", "iTerm", GHOSTTY].contains(&app) }
 }
 
-/// The terminal programs this machine can open a window with right now.
-pub fn launchers() -> Vec<String> {
+/// The terminal programs this machine can open a window with right now; `last` is what the last look found, for an
+/// app that cannot be told now.
+#[cfg_attr(windows, allow(unused_variables))]
+pub fn launchers(last: &[String]) -> Vec<String> {
     #[cfg(windows)]
     {
         match super::launch_win::host_here() {
@@ -267,12 +292,16 @@ pub fn launchers() -> Vec<String> {
         }
         if !cfg!(target_os = "macos") { return Vec::new(); }
         let mut v = vec!["Terminal".to_string()];
-        let iterm = Command::new("open").args(["-Ra", "iTerm"])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        if iterm.is_ok_and(|s| s.success()) { v.push("iTerm".into()); }
-        if ghostty_app().is_some() { v.push(GHOSTTY.into()); }
+        if here(iterm_here(), "iTerm", last) { v.push("iTerm".into()); }
+        if here(ghostty_here(), GHOSTTY, last) { v.push(GHOSTTY.into()); }
         v
     }
+}
+
+/// `found` as a person ordered it: those in `order` first, in its order, then the rest as found.
+pub fn in_order(mut found: Vec<String>, order: &[String]) -> Vec<String> {
+    found.sort_by_key(|f| order.iter().position(|o| o == f).unwrap_or(usize::MAX));
+    found
 }
 
 /// Keep every path as a separate argument. The launcher never runs a peer's shell expression.
@@ -1110,7 +1139,33 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_always_has_terminal() { assert_eq!(launchers()[0], "Terminal"); }
+    fn macos_always_has_terminal() { assert_eq!(launchers(&[])[0], "Terminal"); }
+
+    /// A probe cut off says nothing: the app stays as it was last seen, neither gone nor new.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_cut_off_keeps_the_last_answer() {
+        let sh = |s: &str, ms| {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", s]);
+            answer_of(bounded_command(&mut c, Duration::from_millis(ms)))
+        };
+        assert_eq!(sh("echo 1.4.0", 5000).map(|o| o.is_some()), Some(true));
+        assert_eq!(sh("exit 1", 5000), Some(None));
+        assert_eq!(sh("sleep 5", 50), None);
+        let last = ["Terminal".to_string(), "Ghostty".into()];
+        assert!(here(None, "Ghostty", &last) && !here(None, "iTerm", &last));
+        assert!(here(Some(true), "iTerm", &last) && !here(Some(false), "Ghostty", &last));
+    }
+
+    #[test]
+    fn in_order_puts_the_listed_first_and_the_rest_as_found() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let found = || v(&["Terminal", "iTerm", "Ghostty"]);
+        assert_eq!(in_order(found(), &v(&["Ghostty"])), ["Ghostty", "Terminal", "iTerm"]);
+        assert_eq!(in_order(found(), &v(&["Gone", "iTerm", "Terminal"])), ["iTerm", "Terminal", "Ghostty"]);
+        assert_eq!(in_order(found(), &[]), found());
+    }
 
     #[test]
     fn ghostty_needs_1_4() {
@@ -1135,7 +1190,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[ignore]
     #[test]
-    fn this_mac_lists_ghostty() { assert!(launchers().contains(&"Ghostty".into())); }
+    fn this_mac_lists_ghostty() { assert!(launchers(&[]).contains(&"Ghostty".into())); }
 }
 
 #[cfg(all(test, windows))]

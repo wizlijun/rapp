@@ -88,6 +88,9 @@ pub enum Op {
     },
     /// Give terminal session `term` the name `name`.
     RenameTerm { term: String, name: String },
+    /// Keep the terminal apps of the device asked in this order: new terminals open in the first one it has. A device
+    /// whose terminal list has no `ordered` is older and answers "unknown op".
+    SetTermApps { apps: Vec<String> },
     /// What terminal session `term` has handed over.
     ResList { term: String },
     /// The bytes of `path`, which `term` has handed over, from `offset` on. `ui`: a person tapped it.
@@ -305,6 +308,15 @@ mod tests {
         assert_eq!(serde_json::to_value(&resumed).unwrap(), v);
         assert_eq!(serde_json::from_value::<Op>(v).unwrap(), resumed);
         assert!(serde_json::from_value::<Op>(json!({"op":"res_put","term":"t","name":"a.png"})).is_err()); // size is required
+    }
+
+    #[test]
+    fn set_term_apps_wire() {
+        let op = Op::SetTermApps { apps: vec!["Ghostty".into(), "Terminal".into()] };
+        let v = json!({"op":"set_term_apps","apps":["Ghostty","Terminal"]});
+        assert_eq!(serde_json::to_value(&op).unwrap(), v);
+        assert_eq!(serde_json::from_value::<Op>(v).unwrap(), op);
+        assert!(serde_json::from_value::<Op>(json!({"op":"set_term_apps"})).is_err());
     }
 
     #[test]
