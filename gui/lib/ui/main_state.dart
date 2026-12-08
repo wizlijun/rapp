@@ -711,7 +711,8 @@ class MainState extends ChangeNotifier {
           final told = '已在 ${deviceName(id)} 上用 ${appNameOf(id, app, name)} 打开';
           say(told);
           return told;
-        });
+        },
+        tell: say);
   }
 
   int _askOver() => prefs.askOverMb * 1024 * 1024;
@@ -749,7 +750,8 @@ class MainState extends ChangeNotifier {
         openApp: (app, name) {
           unawaited(openOrSwitch(device, app, name));
           return null;
-        });
+        },
+        tell: say);
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.

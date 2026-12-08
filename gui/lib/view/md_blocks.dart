@@ -1,5 +1,7 @@
 // Markdown and plain text as a flat list of blocks, each small enough to be laid out at once (session-resources spec §16): the
 // viewer builds only those on the screen. No widgets: it runs in an isolate too.
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:markdown/markdown.dart' as md;
@@ -115,6 +117,46 @@ List<MdBlock> parseMarkdown(String text) {
     ),
   );
   return (_Walk()..blocks(doc.parse(text))).out;
+}
+
+/// [parseMarkdown] in an isolate of its own, which is stopped after [limit]. What is too much for the parser comes as it is
+/// written.
+Future<List<MdBlock>> parseApart(String text,
+    {Duration limit = const Duration(seconds: 10), List<MdBlock> Function(String text) parse = parseMarkdown}) async {
+  final port = ReceivePort();
+  Isolate? isolate;
+  try {
+    isolate = await Isolate.spawn(_answer, (port.sendPort, text, parse), onError: port.sendPort, onExit: port.sendPort);
+    final blocks = await port.first.timeout(limit);
+    // Else an error, or nothing.
+    if (blocks is List<MdBlock>) return blocks;
+  } on TimeoutException {
+    // Stopped below.
+  } finally {
+    isolate?.kill(priority: Isolate.immediate);
+    port.close();
+  }
+  return parsePlain(text);
+}
+
+void _answer((SendPort, String, List<MdBlock> Function(String)) ask) => Isolate.exit(ask.$1, ask.$3(ask.$2));
+
+final _notInName = RegExp(r'[^\p{L}\p{M}\p{N}\p{Pc}\- ]', unicode: true);
+
+/// The number of each heading's block, by what a link calls it (`#name`), as on GitHub: small letters, `-` for a blank, no
+/// other signs, and `-1`, `-2` after a name that was there before.
+Map<String, int> headingNames(List<MdBlock> blocks) {
+  final out = <String, int>{}, again = <String, int>{};
+  for (final (i, b) in blocks.indexed) {
+    if (b is! MdHeading || b.title.isEmpty) continue;
+    final name = b.title.toLowerCase().replaceAll(_notInName, '').replaceAll(' ', '-');
+    var free = name;
+    while (out.containsKey(free)) {
+      free = '$name-${again[name] = (again[name] ?? 0) + 1}';
+    }
+    out[free] = i;
+  }
+  return out;
 }
 
 /// [text] in pieces of whole lines; only a line that is too long is cut.
@@ -331,12 +373,16 @@ class _Walk {
   void _table(List<md.Node> parts) {
     final lines = [for (final p in parts) ...(p as md.Element).children!.cast<md.Element>()];
     final aligns = [for (final c in lines.first.children!) (c as md.Element).attributes['align']];
-    if (aligns.length > _maxColumns) {
-      return _code([for (final l in lines) l.children!.map((c) => c.textContent).join(' | ')].join('\n'));
+    final cells = [
+      for (final l in lines) [for (final c in l.children!) _parts(_runs((c as md.Element).children!))],
+    ];
+    // Too much for a table: its words, a row in a line.
+    if (aligns.length > _maxColumns || cells.any((row) => row.any((c) => c.length > 1))) {
+      String words(List<List<MdRun>> cell) => [for (final p in cell) for (final r in p) r.text].join().replaceAll('\n', ' ');
+      return _code([for (final row in cells) row.map(words).join(' | ')].join('\n'));
     }
     final rows = [
-      for (final l in lines)
-        [for (final c in l.children!) _parts(_runs((c as md.Element).children!)).firstOrNull ?? const <MdRun>[]],
+      for (final row in cells) [for (final c in row) c.firstOrNull ?? const <MdRun>[]],
     ];
     // Each part has the head: they do not scroll sideways together.
     var at = 1;
@@ -397,9 +443,9 @@ class _Walk {
     return _trimmed(out);
   }
 
-  /// [href] when the viewer can go there: to the web, or to a file beside the document.
+  /// [href] when the viewer can go there: to the web, to a file beside the document, or to a heading.
   static String? _reachable(String? href) {
-    if (href == null || href.isEmpty || href.startsWith('#')) return null;
+    if (href == null || href.isEmpty) return null;
     return switch (_scheme.firstMatch(href)?[1]?.toLowerCase()) { null || 'http' || 'https' => href, _ => null };
   }
 

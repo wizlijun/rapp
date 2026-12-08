@@ -4,16 +4,14 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
 
-import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../platform_caps.dart';
 import '../system_open.dart';
 import '../ui/controls.dart';
 import '../ui/load_row.dart' show memBytes;
-import '../ui/resources_state.dart' show hhmm;
 import '../ui/tokens.dart' show ControlMetrics;
+import '../view/show_copy.dart';
 import '../view/viewer_page.dart';
 import 'files_api.dart';
 import 'term_select.dart' show FileTarget, TermTarget, UrlTarget;
@@ -29,34 +27,6 @@ const _listWait = Duration(seconds: 2);
 
 /// What a person wants with a big file: have it opened on its own device, get it all the same, or neither.
 enum BigFile { there, download, cancel }
-
-/// The service has the same list for files opened on the other device (`RUNS` in `rust/service/src/res/there.rs`): it must
-/// follow a change here, and the other way round.
-const _runs = {
-  'command', 'tool', 'sh', 'bash', 'zsh', 'fish', 'csh', 'ksh', 'app', 'pkg', 'mpkg', 'dmg', 'jar', 'apk', 'exe', 'msi',
-  'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'url', 'reg', 'cpl', 'pif', 'desktop',
-  'appimage', 'run', 'deb', 'rpm', 'scpt', 'scptd', 'applescript', 'workflow', 'terminal', 'webloc', 'inetloc',
-  'fileloc', 'action', 'prefpane', 'mobileconfig', 'pl', 'iso', 'sparseimage', 'sparsebundle', 'afploc', 'ftploc',
-  'vncloc', 'jnlp', 'webarchive', 'application', 'appref-ms', 'msix', 'msixbundle', 'appx', 'appxbundle', 'appinstaller',
-  'msp', 'sct', 'wsc', 'scf', 'settingcontent-ms', 'library-ms', 'search-ms', 'diagcab', 'rdp', 'xll', 'pyc',
-  'osascript', 'ipa', 'xpi', 'crx', 'vsix', 'img', 'cdr', 'vhd', 'vhdx', //
-};
-
-/// Windows runs these on a double click; elsewhere they open in an editor.
-const _runsOnWindows = {'js', 'jse', 'py', 'pyw', 'pyz', 'rb', 'php', 'lua', 'msc', 'chm'};
-
-String _nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
-
-/// Opening [path] on [os] could run something: it is only shown. [executable]: the file itself says so.
-bool runnable(String path, String os, {bool executable = false}) {
-  if (executable) return true;
-  // Windows takes no dot or blank at the end of a name.
-  final name = _nameOf(path).replaceFirst(RegExp(r'[. ]+$'), '').toLowerCase();
-  final dot = name.lastIndexOf('.');
-  if (dot < 0) return false;
-  final ext = name.substring(dot + 1);
-  return _runs.contains(ext) || (os == 'windows' && _runsOnWindows.contains(ext));
-}
 
 Future<bool> _hasRunBit(String path) async => (await FileStat.stat(path)).mode & 0x49 != 0;
 
@@ -88,39 +58,9 @@ String _thereWords(String? why) => switch (why) {
       _ => '没有在远端打开',
     };
 
-/// Says from when a copy is.
-String gotWords(DateTime at) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
-
 String _staleWords(GotFile f) {
   final ms = f.at;
   return '${_words(f.why)}，${ms == null ? '这是以前取的' : gotWords(DateTime.fromMillisecondsSinceEpoch(ms))}';
-}
-
-/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
-/// by the system. What could run is only shared.
-Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
-  if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
-  switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
-    case ViewKind.markdown || ViewKind.image || ViewKind.text:
-      await view(f);
-    case ViewKind.html:
-      try {
-        await mobileChannel.openHtml(f.path);
-      } on PlatformException {
-        await _openBySystem(f.path);
-      }
-    case ViewKind.system:
-      await _openBySystem(f.path);
-  }
-}
-
-Future<void> _openBySystem(String path) async {
-  try {
-    await mobileChannel.openFile(path);
-  } on PlatformException catch (e) {
-    if (e.code != 'no_app') rethrow;
-    await mobileChannel.share(path);
-  }
 }
 
 /// Gets and opens the files of one session, one at a time.
@@ -133,6 +73,7 @@ class FileOpener {
     required this.askOver,
     required this.opens,
     required this.openApp,
+    required this.tell,
     String? os,
     Future<bool> Function(String path)? openLocal,
     Future<bool> Function(String path)? reveal,
@@ -162,6 +103,9 @@ class FileOpener {
   /// Opens the session of `app` on [device], which has just opened a file there. Not when the person is no longer where they
   /// tapped: then it gives what they were told instead.
   final String? Function(String app, String name) openApp;
+
+  /// Puts a word where the app speaks to the person wherever they are.
+  final void Function(String words) tell;
   final String _os;
   final Future<bool> Function(String path) _openLocal, _reveal, _executable;
 
@@ -187,10 +131,11 @@ class FileOpener {
   /// Gets the file of [t] and opens it, for a person who tapped it. While one is on its way, another tap does nothing.
   /// When more than [askOver] must come, [confirm] is asked first, with the size the device tells now, and `there`: the
   /// device can open it. Then [entering] is told the key of the session that is opened, or [away] what [openApp] gave.
-  /// [view] shows what the app has a page for, on a phone or tablet.
+  /// [view] shows what the app has a page for, on a phone or tablet; false: where it was tapped is gone. Then nothing
+  /// opens, and the person is told that the file is here, through [tell] and [away].
   Future<void> open(FileTarget t,
       {required Future<BigFile> Function(TermFile f, {required bool there}) confirm,
-      required Future<void> Function(ViewFile f) view,
+      required Future<bool> Function(ViewFile f) view,
       void Function(String key)? entering,
       void Function(String told)? away}) async {
     if (_busy || _disposed) return;
@@ -200,7 +145,7 @@ class FileOpener {
     _say(null);
     Timer? slow;
     void sayIfSlow() => slow = Timer(_quietFor, () {
-          if (!_stopped) _say('正在取 ${_nameOf(t.file.path)}…（点这里取消）', stays: true);
+          if (!_stopped) _say('正在取 ${nameOf(t.file.path)}…（点这里取消）', stays: true);
         });
     GotFile got;
     var f = t.file;
@@ -235,7 +180,12 @@ class FileOpener {
     // Said before it opens: that can take as long as the app is up (xdg-open).
     final stale = got.stale ? _staleWords(got) : null;
     _say(stale);
-    final more = await _show(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale), view);
+    final more = await _show(ViewFile(path: got.path, source: f.path, device: device, staleLine: stale), (f) async {
+      if (await view(f)) return;
+      final told = '${nameOf(f.source)} 取到了，再点一次就打开';
+      tell(told);
+      away?.call(told);
+    });
     if (more != null && n == _opens) _say(stale == null ? more : '$stale；$more');
   }
 
@@ -343,7 +293,9 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
     t,
     entering: phoneEnter,
     view: (f) async {
-      if (context.mounted) await openViewer(context, f);
+      if (!context.mounted) return false;
+      await openViewer(context, f);
+      return true;
     },
     away: (told) {
       if (bar != null && bar.mounted) bar.showSnackBar(SnackBar(content: Text(told)));
@@ -357,7 +309,7 @@ Future<void> _openFile(BuildContext context, FileOpener opener, FileTarget t, vo
               return ControlMetrics(
                 minHeight: phoneEnter == null ? null : phoneTap,
                 child: AlertDialog(
-                  title: Text('${_nameOf(f.path)} 有 ${memBytes(f.size ?? 0)}'),
+                  title: Text('${nameOf(f.path)} 有 ${memBytes(f.size ?? 0)}'),
                   // Where they do not fit side by side, the first choice is at the top.
                   actionsOverflowDirection: VerticalDirection.up,
                   actions: [

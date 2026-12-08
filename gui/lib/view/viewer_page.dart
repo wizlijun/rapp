@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,68 +10,19 @@ import 'package:flutter/material.dart';
 import '../mobile_channel.dart';
 import '../phone/widgets.dart' show phoneTap;
 import '../system_open.dart' show openUrl;
-import '../term/open_file.dart' show gotWords, showCopy;
 import '../ui/tokens.dart';
 import 'md_blocks.dart';
 import 'md_view.dart';
-
-/// Where a file is shown: on this page in one of three ways, as a web page, or by the system.
-enum ViewKind { markdown, image, text, html, system }
-
-/// Markdown or text of more bytes than this is the system's.
-const _maxText = 2 * 1024 * 1024;
-
-const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
-const _texts = {
-  'txt', 'log', 'json', 'yaml', 'yml', 'toml', 'csv', 'rs', 'dart', 'swift', 'kt', 'py', 'js', 'ts', 'go', 'c', 'h', 'cpp',
-  'java', 'sh', 'css', 'xml', 'ini', 'conf', 'diff', 'patch', //
-};
-
-String _nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
-
-/// By the name of [path] and its [size] in bytes. What could run (`runnable`) is nobody's to show: ask that first.
-ViewKind viewKindOf(String path, int size) {
-  final name = _nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
-  final ext = dot <= 0 ? null : name.substring(dot + 1);
-  if (_images.contains(ext)) return ViewKind.image;
-  if (ext == 'html' || ext == 'htm') return ViewKind.html;
-  if (size > _maxText) return ViewKind.system;
-  if (ext == 'md' || ext == 'markdown') return ViewKind.markdown;
-  return ext == null || _texts.contains(ext) ? ViewKind.text : ViewKind.system;
-}
-
-/// A copy here of a file of another device.
-class ViewFile {
-  const ViewFile({required this.path, required this.source, required this.device, this.staleLine});
-  final String path;
-
-  /// Its path on [device] (an id).
-  final String source, device;
-
-  /// Says that it is a copy from before; null: it is as new as can be.
-  final String? staleLine;
-}
+import 'show_copy.dart';
 
 /// Shows [f], which is Markdown, a picture or text ([viewKindOf]), over everything; done when the person leaves it.
 Future<void> openViewer(BuildContext context, ViewFile f) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ViewerPage(f)));
 
-/// Longer Markdown is parsed beside the app, for at most [_parseFor].
-const _parseHere = 200 * 1024;
-const _parseFor = Duration(seconds: 10);
-
 Future<List<MdBlock>> _read(ViewFile f, ViewKind kind) async {
   // A byte order mark is dropped.
   final text = const Utf8Decoder(allowMalformed: true).convert(await File(f.path).readAsBytes()).replaceAll(RegExp(r'\r\n?'), '\n');
-  if (kind == ViewKind.markdown) {
-    try {
-      if (text.length <= _parseHere) return parseMarkdown(text);
-      return await Isolate.run(() => parseMarkdown(text)).timeout(_parseFor);
-    } catch (_) {
-      // Too much for the parser: as it is written, then.
-    }
-  }
-  return parsePlain(text);
+  return kind == ViewKind.markdown ? parseApart(text) : parsePlain(text);
 }
 
 class ViewerPage extends StatefulWidget {
@@ -92,7 +42,11 @@ class _ViewerPageState extends State<ViewerPage> {
 
   /// The headings, by the number of their block.
   var _outline = const <(int, MdHeading)>[];
-  var _failed = false;
+
+  /// Why there is nothing to see.
+  String? _failure;
+
+  static const _gone = '文件已经不在了';
 
   ViewFile get _file => widget.file;
   String get _dir => File(_file.path).parent.path;
@@ -102,8 +56,11 @@ class _ViewerPageState extends State<ViewerPage> {
     super.initState();
     // Who opened it has looked at its size.
     _kind = viewKindOf(_file.path, 0);
-    _failed = !FileSystemEntity.isFileSync(_file.path);
-    if (!_failed && _kind != ViewKind.image) unawaited(_load());
+    if (!FileSystemEntity.isFileSync(_file.path)) {
+      _failure = _gone;
+    } else if (_kind != ViewKind.image) {
+      unawaited(_load());
+    }
   }
 
   @override
@@ -120,7 +77,7 @@ class _ViewerPageState extends State<ViewerPage> {
     if (!mounted) return;
     setState(() {
       _blocks = blocks;
-      _failed = blocks == null;
+      if (blocks == null) _failure = FileSystemEntity.isFileSync(_file.path) ? '没有打开' : _gone;
       _outline = [
         for (final (i, b) in (blocks ?? const <MdBlock>[]).indexed)
           if (b is MdHeading && b.title.isNotEmpty) (i, b),
@@ -140,13 +97,26 @@ class _ViewerPageState extends State<ViewerPage> {
     }
   }
 
-  /// To the web, or to a copy beside this one.
+  /// The block of the heading that `#name` means; null: there is none.
+  int? _headingAt(String ref) {
+    var name = ref.substring(1);
+    try {
+      name = Uri.decodeComponent(name);
+    } catch (_) {
+      // A stray % is part of the name.
+    }
+    return headingNames(_blocks ?? const [])[name.toLowerCase()];
+  }
+
+  /// To the web, to a heading, or to a copy beside this one.
   Future<void> _follow(String ref) async {
     if (RegExp('^https?:', caseSensitive: false).hasMatch(ref)) return openUrl(ref);
+    final heading = ref.startsWith('#') ? _headingAt(ref) : null;
+    if (heading != null) return _at.jumpTo(heading);
     final to = copyAt(_dir, ref);
-    if (to == null) return _tell('这个文件没有取来');
+    if (to == null) return _tell(leadsOut(_dir, ref) ? '这里打不开这个链接' : '这个文件没有取来');
     final sep = _file.source.contains('/') ? '/' : r'\';
-    final source = _file.source.substring(0, _file.source.length - _nameOf(_file.source).length) + to.below.join(sep);
+    final source = _file.source.substring(0, _file.source.length - nameOf(_file.source).length) + to.below.join(sep);
     // It need not be from the same time as this one.
     final stale = _file.staleLine == null ? null : gotWords(FileStat.statSync(to.path).changed);
     try {
@@ -184,7 +154,7 @@ class _ViewerPageState extends State<ViewerPage> {
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
     final style = Theme.of(context).textTheme.bodyMedium?.copyWith(color: t.text);
-    final blocks = _blocks, stale = _file.staleLine;
+    final blocks = _blocks, stale = _file.staleLine, failure = _failure;
     return Scaffold(
       backgroundColor: t.bg,
       body: KeepKeys(
@@ -196,7 +166,7 @@ class _ViewerPageState extends State<ViewerPage> {
               child: Row(children: [
                 _button('back', '返回', () => Navigator.of(context).maybePop(), style),
                 Expanded(
-                  child: Text(_nameOf(_file.source),
+                  child: Text(nameOf(_file.source),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: style?.copyWith(fontWeight: FontWeight.w600)),
                 ),
                 if (_outline.length > 1) _button('outline', '大纲', _showOutline, style),
@@ -210,8 +180,8 @@ class _ViewerPageState extends State<ViewerPage> {
               ),
             Divider(height: 1, color: t.line),
             Expanded(
-              child: _failed
-                  ? Center(child: Text('文件已经不在了', style: style))
+              child: failure != null
+                  ? Center(child: Text(failure, style: style))
                   : _kind == ViewKind.image
                       ? _PicturePage(_file.path)
                       : blocks == null

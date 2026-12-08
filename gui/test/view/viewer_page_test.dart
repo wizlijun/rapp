@@ -11,6 +11,7 @@ import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/view/md_view.dart';
+import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
 
 class _Net extends HttpOverrides {
@@ -78,9 +79,11 @@ void main() {
 
   /// Files are read and pictures decoded outside the test's own time.
   Future<void> settle(WidgetTester t) async {
-    for (var i = 0; i < 16; i++) {
+    for (var i = 0, waits = 0; i < 16 && waits < 1000; waits++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
       await t.pump(const Duration(milliseconds: 50));
+      // Markdown is parsed in an isolate, which takes as long as it takes.
+      if (find.text('正在打开…').evaluate().isEmpty) i++;
     }
   }
 
@@ -230,6 +233,17 @@ void main() {
       expect(net.clients, 0);
     }, skip: Platform.isWindows);
 
+    testWidgets('a very tall one is decoded smaller', (t) async {
+      await png(t, '$dir/tall.png', width: 200, height: 12000);
+      await show(t, '![](tall.png)');
+      for (final page in [false, true]) {
+        if (page) await open(t, 'tall.png');
+        final image = t.widget<RawImage>(find.byType(RawImage)).image!;
+        expect(image.height, inInclusiveRange(4000, 8192));
+        expect(image.width / image.height, closeTo(200 / 12000, 0.001));
+      }
+    });
+
     testWidgets('one that cannot be decoded is missing', (t) async {
       File('$dir/bad.png').writeAsStringSync('no picture');
       await show(t, '![](bad.png)');
@@ -299,6 +313,27 @@ void main() {
       await tap('to e');
       expect(find.text('这个文件没有取来'), findsOneWidget);
       expect(calls, hasLength(2));
+    });
+
+    testWidgets('one that leads out of the directory says that it cannot be opened here', (t) async {
+      File('${tmp.path}/w/up.md').writeAsStringSync('x');
+      for (final ref in ['../up.md', '/w/docs/a.md', r'..\up.md', 'img/../../up.md', '#nowhere']) {
+        await show(t, '[there]($ref)');
+        await t.tapOnText(find.textRange.ofSubstring('there'));
+        await settle(t);
+        expect(find.text('这里打不开这个链接'), findsOneWidget, reason: ref);
+      }
+      expect(calls, isEmpty);
+    });
+
+    testWidgets('one to a heading jumps there', (t) async {
+      await show(t, '[go on](#第-2-节-1)\n\n[back](#Top)\n\n# Top\n\n${[for (var i = 0; i < 300; i++) '## 第 ${i % 100} 节\n\nword $i'].join('\n\n')}');
+      final top = t.getTopLeft(find.byType(MdView)).dy;
+      await t.tapOnText(find.textRange.ofSubstring('go on'));
+      await t.pumpAndSettle();
+      expect(t.getTopLeft(has('第 2 节').first).dy - top, inInclusiveRange(0, 30));
+      expect(has('word 102'), findsWidgets);
+      expect(calls, isEmpty);
     });
   });
 
@@ -423,6 +458,14 @@ void main() {
     await t.pump();
     expect(calls, [('share', '$dir/a.md')]);
   });
+
+  testWidgets('a file that is there but cannot be read does not say that it is gone', (t) async {
+    File('$dir/a.md').writeAsStringSync('x');
+    Process.runSync('chmod', ['000', '$dir/a.md']);
+    await open(t, 'a.md');
+    expect(find.text('没有打开'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  }, skip: Platform.isWindows);
 
   testWidgets('a file that went meanwhile says so', (t) async {
     await open(t, 'gone.md');

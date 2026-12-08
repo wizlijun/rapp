@@ -24,18 +24,45 @@ const _maxLeads = 6;
 /// The copy that [ref], written in a document of the directory [dir], means, and the way there from [dir]. Null when there is
 /// none: what is outside [dir] counts as none, by its text (then the disk is not asked at all) or by where a link leads.
 ({String path, List<String> below})? copyAt(String dir, String ref) {
-  var path = ref.split(RegExp('[#?]')).first;
-  if (path.contains(RegExp(r'^[A-Za-z0-9+.-]+:'))) return null;
-  try {
-    path = Uri.decodeComponent(path);
-  } catch (_) {
-    // A stray % is part of the name.
+  final sep = Platform.pathSeparator;
+  for (final below in _waysBelow(dir, ref)) {
+    try {
+      final real = File([dir, ...below].join(sep)).resolveSymbolicLinksSync();
+      final inside = real.startsWith('${Directory(dir).resolveSymbolicLinksSync()}$sep');
+      if (inside && FileSystemEntity.isFileSync(real)) return (path: real, below: below);
+    } on FileSystemException {
+      // Not there.
+    }
   }
-  // A document from Windows may write `\`, which elsewhere is a letter of a name.
-  return _copyAt(dir, path) ?? (path.contains(r'\') ? _copyAt(dir, path.replaceAll(r'\', '/')) : null);
+  return null;
 }
 
-({String path, List<String> below})? _copyAt(String dir, String path) {
+/// Whether [ref] means something outside [dir], by its text: no copy of it can ever be there.
+bool leadsOut(String dir, String ref) {
+  final path = _pathIn(ref);
+  return path == null || _wayBelow(dir, path.replaceAll(r'\', '/')) == null;
+}
+
+/// The ways from [dir] down to what [ref] can mean, by its text alone.
+List<List<String>> _waysBelow(String dir, String ref) {
+  final path = _pathIn(ref);
+  if (path == null) return const [];
+  // A document from Windows may write `\`, which elsewhere is a letter of a name.
+  return [?_wayBelow(dir, path), if (path.contains(r'\')) ?_wayBelow(dir, path.replaceAll(r'\', '/'))];
+}
+
+/// The path that [ref] names, without `#…` and `?…`; null for one with a scheme.
+String? _pathIn(String ref) {
+  final path = ref.split(RegExp('[#?]')).first;
+  if (path.contains(RegExp(r'^[A-Za-z0-9+.-]+:'))) return null;
+  try {
+    return Uri.decodeComponent(path);
+  } catch (_) {
+    return path; // a stray % is part of the name
+  }
+}
+
+List<String>? _wayBelow(String dir, String path) {
   if (path.isEmpty || path.startsWith('/') || path.contains('\x00')) return null;
   final top = dir.split(RegExp(Platform.isWindows ? r'[/\\]' : '/')), at = List.of(top);
   for (final p in path.split('/')) {
@@ -45,20 +72,15 @@ const _maxLeads = 6;
       at.add(p);
     }
   }
-  if (at.length <= top.length || !listEquals(at.sublist(0, top.length), top)) return null;
-  final below = at.sublist(top.length), sep = Platform.pathSeparator;
-  try {
-    final real = File([dir, ...below].join(sep)).resolveSymbolicLinksSync();
-    final inside = real.startsWith('${Directory(dir).resolveSymbolicLinksSync()}$sep');
-    return inside && FileSystemEntity.isFileSync(real) ? (path: real, below: below) : null;
-  } on FileSystemException {
-    return null;
-  }
+  return at.length > top.length && listEquals(at.sublist(0, top.length), top) ? at.sublist(top.length) : null;
 }
 
+/// A picture is decoded no higher than this: a long screenshot would take hundreds of MB, and no graphics chip takes it whole.
+const _maxHeight = 8192;
+
 /// The picture in the copy [path], decoded at most [width] pixels wide.
-ImageProvider copyPicture(String path, double width) =>
-    ResizeImage(_CopyImage(File(path)), width: math.max(1, width.ceil()), policy: ResizeImagePolicy.fit);
+ImageProvider copyPicture(String path, double width) => ResizeImage(_CopyImage(File(path)),
+    width: math.max(1, width.ceil()), height: _maxHeight, policy: ResizeImagePolicy.fit);
 
 /// A newer copy has the path of the one before: without its time, the old picture would still be shown.
 class _CopyImage extends FileImage {

@@ -25,6 +25,7 @@ import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/stage.dart';
 import 'package:rapp/ui/tokens.dart';
 import 'package:rapp/ui/top_bar.dart';
+import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
 
 import '../fakes.dart';
@@ -198,7 +199,7 @@ void main() {
 
       await t.pump();
       await type();
-      for (var i = 0; i < 8; i++) {
+      for (var i = 0; i < 500 && (i < 8 || find.text('大纲').evaluate().isEmpty); i++) {
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
         await t.pump(const Duration(milliseconds: 100));
       }

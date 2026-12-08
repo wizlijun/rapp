@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
-/// What opening could run, by extension: `_runs` in `gui/lib/term/open_file.dart`, which must follow a change here, and
+/// What opening could run, by extension: `_runs` in `gui/lib/view/show_copy.dart`, which must follow a change here, and
 /// the other way round.
 const RUNS: &[&str] = &[
     "command", "tool", "sh", "bash", "zsh", "fish", "csh", "ksh", "app", "pkg", "mpkg", "dmg", "jar", "apk", "exe",
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn the_list_is_the_app_s() {
-        let dart = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../gui/lib/term/open_file.dart")).unwrap();
+        let dart = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../gui/lib/view/show_copy.dart")).unwrap();
         let list = dart.split_once("const _runs = {").unwrap().1.split_once('}').unwrap().0;
         assert_eq!(list.split('\'').skip(1).step_by(2).collect::<Vec<_>>(), RUNS);
     }

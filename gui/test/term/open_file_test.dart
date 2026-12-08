@@ -13,6 +13,7 @@ import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
 import 'package:rapp/ui/controls.dart' show RappButton;
+import 'package:rapp/view/show_copy.dart';
 import 'package:rapp/view/viewer_page.dart';
 
 import '../ui/helpers.dart';
@@ -79,6 +80,10 @@ void main() {
 
   /// What the app's own page was asked to show.
   late List<ViewFile> viewed;
+
+  /// Whether it can be shown where it was tapped, and what the person is told wherever they are.
+  late bool viewable;
+  late List<String> told;
   late List<TermFile> confirms;
   late bool yes, opens, listFails;
 
@@ -119,6 +124,7 @@ void main() {
           if (away == null) apps.add((app, name));
           return away;
         },
+        tell: told.add,
         os: os,
         openLocal: (p) async {
           opened.add(p);
@@ -137,6 +143,8 @@ void main() {
     opened = [];
     shown = [];
     viewed = [];
+    viewable = true;
+    told = [];
     confirms = [];
     yes = opens = true;
     listFails = false;
@@ -158,7 +166,10 @@ void main() {
     mobileChannel = savedChannel;
   });
 
-  Future<void> view(ViewFile f) async => viewed.add(f);
+  Future<bool> view(ViewFile f) async {
+    viewed.add(f);
+    return viewable;
+  }
 
   Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), view: view, confirm: (f, {required there}) async {
         confirms.add(f);
@@ -742,6 +753,35 @@ void main() {
       expect(viewed, isEmpty);
     });
 
+    test('text with a NUL at its start is no text: the system has it', () async {
+      final dir = Directory.systemTemp.createTempSync('open_file_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (final (name, nul, system) in [('tool', 0, true), ('a.log', 8191, true), ('b.log', 8192, false), ('a.md', 0, false), ('c.log', -1, false)]) {
+        calls.clear();
+        viewed.clear();
+        final path = '${dir.path}/$name';
+        final bytes = List.filled(9000, 0x61);
+        if (nul >= 0) bytes[nul] = 0;
+        File(path).writeAsBytesSync(bytes);
+        await get(name, got: GotFile(path));
+        expect((calls.length, viewed.length), system ? (1, 0) : (0, 1), reason: name);
+      }
+    });
+
+    test('it cannot be shown where it was tapped: the person is told that it is here', () async {
+      await get('a.md');
+      expect(told, isEmpty);
+      viewable = false;
+      final away = <String>[];
+      final f = o.open(FileTarget(file('a.md'), 'a.md'),
+          view: view, away: away.add, confirm: (_, {required there}) async => BigFile.cancel);
+      await Future<void>.delayed(Duration.zero);
+      api.gets.last.got(const GotFile('/c/a.md'));
+      await f;
+      expect((told.join(), away.join()), ('a.md 取到了，再点一次就打开', 'a.md 取到了，再点一次就打开'));
+      expect(o.note.value, isNull);
+    });
+
     testWidgets('where it was tapped is gone: nothing opens', (t) async {
       for (final there in [true, false]) {
         late BuildContext context;
@@ -755,6 +795,7 @@ void main() {
         api.gets.last.got(const GotFile('/c/a.md'));
         await t.pumpAndSettle();
         expect(find.byType(ViewerPage), there ? findsOneWidget : findsNothing);
+        expect(told, there ? isEmpty : ['a.md 取到了，再点一次就打开']);
         await t.pumpWidget(const SizedBox());
       }
       expect(calls, isEmpty);

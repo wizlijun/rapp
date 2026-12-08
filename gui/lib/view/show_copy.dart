@@ -1,0 +1,120 @@
+// How a file that is here now is shown: what it is, what could run, and who shows it on a phone or tablet
+// (session-resources spec §6.2, §14, §16).
+import 'dart:io';
+
+import 'package:flutter/services.dart' show PlatformException;
+
+import '../mobile_channel.dart';
+import '../ui/resources_state.dart' show hhmm;
+
+/// The last name in [path], of any system.
+String nameOf(String path) => path.split(RegExp(r'[/\\]')).last;
+
+/// The service has the same list for files opened on the other device (`RUNS` in `rust/service/src/res/there.rs`): it must
+/// follow a change here, and the other way round.
+const _runs = {
+  'command', 'tool', 'sh', 'bash', 'zsh', 'fish', 'csh', 'ksh', 'app', 'pkg', 'mpkg', 'dmg', 'jar', 'apk', 'exe', 'msi',
+  'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'url', 'reg', 'cpl', 'pif', 'desktop',
+  'appimage', 'run', 'deb', 'rpm', 'scpt', 'scptd', 'applescript', 'workflow', 'terminal', 'webloc', 'inetloc',
+  'fileloc', 'action', 'prefpane', 'mobileconfig', 'pl', 'iso', 'sparseimage', 'sparsebundle', 'afploc', 'ftploc',
+  'vncloc', 'jnlp', 'webarchive', 'application', 'appref-ms', 'msix', 'msixbundle', 'appx', 'appxbundle', 'appinstaller',
+  'msp', 'sct', 'wsc', 'scf', 'settingcontent-ms', 'library-ms', 'search-ms', 'diagcab', 'rdp', 'xll', 'pyc',
+  'osascript', 'ipa', 'xpi', 'crx', 'vsix', 'img', 'cdr', 'vhd', 'vhdx', //
+};
+
+/// Windows runs these on a double click; elsewhere they open in an editor.
+const _runsOnWindows = {'js', 'jse', 'py', 'pyw', 'pyz', 'rb', 'php', 'lua', 'msc', 'chm'};
+
+/// Opening [path] on [os] could run something: it is only shown. [executable]: the file itself says so.
+bool runnable(String path, String os, {bool executable = false}) {
+  if (executable) return true;
+  // Windows takes no dot or blank at the end of a name.
+  final name = nameOf(path).replaceFirst(RegExp(r'[. ]+$'), '').toLowerCase();
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  final ext = name.substring(dot + 1);
+  return _runs.contains(ext) || (os == 'windows' && _runsOnWindows.contains(ext));
+}
+
+/// Where a file is shown: on the viewer's page in one of three ways, as a web page, or by the system.
+enum ViewKind { markdown, image, text, html, system }
+
+/// Markdown or text of more bytes than this is the system's.
+const _maxText = 2 * 1024 * 1024;
+
+const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+const _texts = {
+  'txt', 'log', 'json', 'yaml', 'yml', 'toml', 'csv', 'rs', 'dart', 'swift', 'kt', 'py', 'js', 'ts', 'go', 'c', 'h', 'cpp',
+  'java', 'sh', 'css', 'xml', 'ini', 'conf', 'diff', 'patch', //
+};
+
+/// By the name of [path] and its [size] in bytes. What could run ([runnable]) is nobody's to show: ask that first.
+ViewKind viewKindOf(String path, int size) {
+  final name = nameOf(path).toLowerCase(), dot = name.lastIndexOf('.');
+  final ext = dot <= 0 ? null : name.substring(dot + 1);
+  if (_images.contains(ext)) return ViewKind.image;
+  if (ext == 'html' || ext == 'htm') return ViewKind.html;
+  if (size > _maxText) return ViewKind.system;
+  if (ext == 'md' || ext == 'markdown') return ViewKind.markdown;
+  return ext == null || _texts.contains(ext) ? ViewKind.text : ViewKind.system;
+}
+
+/// A copy here of a file of another device.
+class ViewFile {
+  const ViewFile({required this.path, required this.source, required this.device, this.staleLine});
+  final String path;
+
+  /// Its path on [device] (an id).
+  final String source, device;
+
+  /// Says that it is a copy from before; null: it is as new as can be.
+  final String? staleLine;
+}
+
+/// So much of a text is looked at for a NUL, which no text has.
+const _looked = 8 * 1024;
+
+bool _hasNul(String path) {
+  try {
+    final f = File(path).openSync();
+    try {
+      return f.readSync(_looked).contains(0);
+    } finally {
+      f.closeSync();
+    }
+  } on FileSystemException {
+    return false; // who shows it says what is wrong
+  }
+}
+
+/// Says from when a copy is.
+String gotWords(DateTime at) => '这是 ${at.month}月${at.day}日 ${hhmm(at)} 取的';
+
+/// Shows the copy [f] on this phone or tablet: Markdown, a picture or text with [view], a web page in the app, anything else
+/// by the system. What could run is only shared.
+Future<void> showCopy(ViewFile f, {required Future<void> Function(ViewFile f) view, String? os}) async {
+  if (runnable(f.path, os ?? Platform.operatingSystem)) return mobileChannel.share(f.path);
+  switch (viewKindOf(f.path, FileStat.statSync(f.path).size)) {
+    case ViewKind.text when _hasNul(f.path):
+      await _openBySystem(f.path);
+    case ViewKind.markdown || ViewKind.image || ViewKind.text:
+      await view(f);
+    case ViewKind.html:
+      try {
+        await mobileChannel.openHtml(f.path);
+      } on PlatformException {
+        await _openBySystem(f.path);
+      }
+    case ViewKind.system:
+      await _openBySystem(f.path);
+  }
+}
+
+Future<void> _openBySystem(String path) async {
+  try {
+    await mobileChannel.openFile(path);
+  } on PlatformException catch (e) {
+    if (e.code != 'no_app') rethrow;
+    await mobileChannel.share(path);
+  }
+}

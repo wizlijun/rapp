@@ -1,4 +1,6 @@
 // Markdown and plain text as blocks (session-resources spec §16).
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/view/md_blocks.dart';
 
@@ -25,6 +27,15 @@ String line(MdBlock b) => [
 List<String> lines(String text) => [for (final b in parseMarkdown(text)) line(b)];
 
 List<MdRun> runs(String text) => (parseMarkdown(text).single as MdPara).runs;
+
+List<MdBlock> _breaks(String text) => throw StateError('too much');
+
+/// Never ends; the file named [path] grows as long as it goes on.
+List<MdBlock> _endless(String path) {
+  for (;;) {
+    File(path).writeAsStringSync('x', mode: FileMode.append);
+  }
+}
 
 void main() {
   test('headings have a level and a title', () {
@@ -84,10 +95,31 @@ void main() {
   test('links lead to the web or to a file', () {
     List<String?> links(String text) => [for (final r in runs(text)) if (r.link != null) r.link];
     expect(links('[a](https://h/x) [b](sub/b.md#top) [c](HTTP://h/) <https://h/y>'), ['https://h/x', 'sub/b.md#top', 'HTTP://h/', 'https://h/y']);
-    expect(links('[a](javascript:x) [b](mailto:a@b.c) [c](#top) [d](tel:1) [e]() [f](file:///etc/hosts)'), isEmpty);
+    expect(links('[a](javascript:x) [b](mailto:a@b.c) [d](tel:1) [e]() [f](file:///etc/hosts)'), isEmpty);
+    expect(links('[a](#top) [b](#第-1-节)').map((l) => Uri.decodeComponent(l!)), ['#top', '#第-1-节']);
     expect(links('看https://h.com/x，然后 (https://h.com/y). `https://h.com/z`'), ['https://h.com/x', 'https://h.com/y']);
     final r = runs('[![p](p.png)](https://h/)').single;
     expect((r.picture, r.text, r.link), ('p.png', 'p', 'https://h/'));
+  });
+
+  test('headings are called as GitHub does', () {
+    Map<String, int> names(String text) => headingNames(parseMarkdown(text));
+    expect(names('# Hello, World!\n\ntext\n\n## 第 1 节：开始（上）\n\n### a_b `c.d` - **E**'), {'hello-world': 0, '第-1-节开始上': 2, 'a_b-cd---e': 3});
+    expect(names('# a\n\n# A\n\n# a-1\n\n# a\n\n# ![](p.png)'), {'a': 0, 'a-1': 1, 'a-1-1': 2, 'a-2': 3});
+  });
+
+  test('parsed apart from the app: what breaks or never ends is shown as it is written', () async {
+    expect(line((await parseApart('# a')).single), 'h1 a');
+    expect([for (final b in await parseApart('# a\nb', parse: _breaks)) line(b)], ['# a\nb']);
+    final dir = Directory.systemTemp.createTempSync('md_blocks_test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/grows';
+    expect(line((await parseApart(path, parse: _endless, limit: const Duration(seconds: 1))).single), path);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final size = File(path).lengthSync();
+    expect(size, greaterThan(0));
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(File(path).lengthSync(), size, reason: 'it has been stopped');
   });
 
   test('CRLF', () {
@@ -110,6 +142,11 @@ void main() {
     expect(table, hasLength(3));
     expect([for (final t in table) words(t.rows.first.single)], ['n', 'n', 'n']);
     expect([for (final t in table) for (final r in t.rows.skip(1)) words(r.single)], [for (var i = 0; i < 100; i++) '$i']);
+
+    // A cell that is too long for one: nothing of it is left out.
+    final cell = 'word ' * 1500;
+    final parted = parseMarkdown('|a|b|\n|-|-|\n|${cell}end|x<br>y ![pic](p.png)|').cast<MdCode>();
+    expect(parted.map((b) => b.text).join().replaceAll('\n', ''), 'a | b${cell}end | x y pic');
 
     // Wider than anyone can read: its words, in lines.
     expect(parseMarkdown('${'|a' * 200}|\n${'|-' * 200}|\n${'|1' * 200}|').first, isA<MdCode>());

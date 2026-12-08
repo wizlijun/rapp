@@ -749,6 +749,21 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('gone home when the file comes: it does not open, they are told', (tester) async {
+      await start(tester);
+      await tap(tester, 'docs/a.md');
+      nav.home();
+      // The shell has another page in the view's place then.
+      await tester.pumpWidget(MaterialApp(theme: themeDataFor(RappTheme.matrix), home: const Scaffold()));
+      files.gets.single.got(const GotFile('/here/a.md'));
+      await tester.runAsync(flush);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(ViewerPage), findsNothing);
+      expect(find.text('a.md 取到了，再点一次就打开'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('asks before a big one', (tester) async {
       await start(tester);
       await tap(tester, 'docs/b.pdf');

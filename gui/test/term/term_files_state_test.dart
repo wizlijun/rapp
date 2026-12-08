@@ -31,6 +31,7 @@ class _Get implements FileGet {
   @override
   Future<GotFile> get done => _done.future;
   void big() => _done.completeError(const FileTooBig(6 * 1024 * 1024));
+  void got(String path) => _done.complete(GotFile(path));
   @override
   void stop() {
     if (stopped) return;
@@ -202,7 +203,7 @@ void main() {
     await open(app);
     final o = s.fileOpenerOf(1)!, f = s.termFilesOf(1)!;
     unawaited(o.open(FileTarget(f.files.single, 'docs/a.md'),
-        view: (_) async {}, confirm: (_, {required there}) async => BigFile.download));
+        view: (_) async => true, confirm: (_, {required there}) async => BigFile.download));
     await flush();
     term.play(const DisconnectedEvent(1, 'connection closed'));
     await flush();
@@ -229,7 +230,7 @@ void main() {
   /// Taps the file on the screen, which turns out big; whether 「在远端打开」 was offered, which is the answer then.
   Future<bool> tapBig(FileOpener o, {int sid = 1}) async {
     bool? offered;
-    final done = o.open(FileTarget(s.termFilesOf(sid)!.files.single, 'docs/a.md'), view: (_) async {}, confirm: (_, {required there}) async {
+    final done = o.open(FileTarget(s.termFilesOf(sid)!.files.single, 'docs/a.md'), view: (_) async => true, confirm: (_, {required there}) async {
       offered = there;
       return there ? BigFile.there : BigFile.cancel;
     });
@@ -271,6 +272,22 @@ void main() {
       expect(s.entryFor('111/com.x'), isNull, reason: what);
       expect(s.currentKey, what == 'another session' ? '111/term:pty:other' : '111/$app', reason: what);
       expect(s.overview, what == 'the overview');
+    }
+  });
+
+  test('a file that comes when it can no longer be shown is spoken of on the hint line', () async {
+    final saved = caps;
+    caps = PlatformCaps.forOs('ios');
+    addTearDown(() => caps = saved);
+    await open(app);
+    for (final o in [s.fileOpenerOf(1)!, s.fileOpenerFor('111', app)!]) {
+      s.hint = '';
+      final done = o.open(FileTarget(s.termFilesOf(1)!.files.single, 'docs/a.md'),
+          view: (_) async => false, confirm: (_, {required there}) async => BigFile.cancel);
+      await flush();
+      files.gets.last.got('/c/a.md');
+      await done;
+      expect(s.hint, 'a.md 取到了，再点一次就打开');
     }
   });
 
