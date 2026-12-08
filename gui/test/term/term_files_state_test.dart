@@ -130,6 +130,37 @@ void main() {
     expect(f.files, isNotEmpty, reason: 'the frozen picture keeps its links');
   });
 
+  test('on a phone while it is in the session: the reading view over the stage reads it too', () async {
+    await open(app);
+    final f = s.termFilesOf(1)!;
+    s.setPhone(form: true, inSession: true);
+    expect(f.active, isTrue);
+    s.setPhone(form: true);
+    expect(f.active, isFalse);
+    s.setPhone(form: true, inSession: true);
+    expect(f.active, isTrue);
+  });
+
+  test('not while another session is on the stage', () async {
+    await open(app);
+    await open('term:pty:other');
+    expect((s.termFilesOf(1)!.active, s.termFilesOf(2)!.active), (false, true));
+  });
+
+  test('not in the background, from its first moment', () async {
+    await open(app);
+    final f = s.termFilesOf(1)!;
+    final begun = Completer<void>();
+    final away = s.enterBackground(begin: () => begun.future);
+    expect(f.active, isFalse);
+    // Back before anything was closed.
+    await s.enterForeground();
+    expect(f.active, isTrue);
+    begun.complete();
+    await away;
+    expect(f.active, isTrue);
+  });
+
   test('other sessions have none', () async {
     await open('term:tmux:work');
     expect((s.termFilesOf(1), s.fileOpenerOf(1)), (null, null));

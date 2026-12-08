@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -14,6 +15,8 @@ import 'package:rapp/embed/remote_session.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/term/open_file.dart';
+import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_layout.dart';
 import 'package:rapp/term/term_model.dart';
 import 'package:rapp/term/term_painter.dart';
@@ -26,6 +29,7 @@ import 'package:rapp/ui/tokens.dart';
 
 import '../fakes.dart';
 import '../ui/helpers.dart';
+import 'open_file_test.dart' show FakeFiles;
 
 TermScreen scr(List<String> rows,
         {int rev = 1, int? hist, int? hgen, int? limit, bool alt = false, int? cols, Set<int> wrapped = const {}}) =>
@@ -46,6 +50,18 @@ TermScreen scr(List<String> rows,
       limit: limit,
       wrapped: wrapped,
     );
+
+/// Answers for one session's files what the test says.
+class _FilesState extends MainState {
+  _FilesState(DataDir data) : super(hub: HubClient(FakeTransport()), data: data, prefs: UiPrefs());
+  TermFiles? files;
+  FileOpener? opener;
+  @override
+  TermFiles? termFilesOf(Object sid) => sid == 1 ? files : null;
+  @override
+  FileOpener? fileOpenerOf(Object sid) => sid == 1 ? opener : null;
+  void changed() => notifyListeners();
+}
 
 RemoteWindow pane(int id) => RemoteWindow(
       id: id,
@@ -743,6 +759,434 @@ void main() {
     await g.up();
     await t.pump();
     expect(model.offset, 10);
+  });
+
+  group('a click opens', () {
+    late _FilesState fs;
+    late FakeFiles api;
+    late List<TermFile> listed;
+
+    /// What was opened: urls, and the local paths of files.
+    late List<String> opened;
+    final savedCaps = caps, savedChannel = mobileChannel;
+    const docs = TermFile(addr: 'rapp://d/t/w/docs/a.md', path: '/w/docs/a.md', size: 10, seen: ['docs/a.md']);
+
+    // The file's path is at columns 4 to 12 of row 0, the url at 3 to 23 of row 1.
+    const rows = ['see docs/a.md now', 'or https://example.com/x here', 'plain words', 'tail'];
+
+    setUp(() {
+      const channel = MethodChannel('rapp/android');
+      final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      opened = [];
+      m.setMockMethodCallHandler(channel, (c) async {
+        final a = c.arguments as Map;
+        if (c.method == 'openUrl') opened.add(a['url'] as String);
+        if (c.method == 'openFile') opened.add(a['path'] as String);
+        return null;
+      });
+      addTearDown(() => m.setMockMethodCallHandler(channel, null));
+      caps = PlatformCaps.forOs('android');
+      mobileChannel = AndroidChannel();
+      state.dispose();
+      state = fs = _FilesState(DataDir(tmp.path));
+      api = FakeFiles();
+      listed = const [docs];
+    });
+    tearDown(() {
+      caps = savedCaps;
+      mobileChannel = savedChannel;
+      fs.files?.dispose();
+      fs.opener?.dispose();
+    });
+
+    /// The stage over [screen], its files asked for and answered.
+    Future<void> start(WidgetTester t, {List<String> screen = rows, int? hist}) async {
+      model.apply(scr(screen, hist: hist, limit: hist == null ? null : 2000));
+      fs.files = TermFiles(model: model, ask: () async => listed)..active = true;
+      fs.opener = FileOpener(api: api, device: 'd', meant: (_) async => null, list: () async => null);
+      await show(t);
+      await t.pump();
+    }
+
+    /// The gets there are come back at once, each with its own path.
+    Future<void> land(WidgetTester t) async {
+      await t.pump();
+      for (final (i, g) in api.gets.indexed) {
+        if (!g.stopped) g.got(GotFile('/here${api.asked[i].$2.substring('rapp://d/t'.length)}'));
+      }
+      await t.pump();
+      await t.pump();
+    }
+
+    var at = const Duration(seconds: 10);
+    Future<void> down(WidgetTester t, TestPointer p, Offset where, {Duration after = const Duration(seconds: 2)}) async {
+      at += after;
+      await t.sendEventToBinding(p.down(where, timeStamp: at));
+      await t.pump();
+    }
+
+    Future<void> up(WidgetTester t, TestPointer p, {Duration held = const Duration(milliseconds: 20)}) async {
+      at += held;
+      await t.sendEventToBinding(p.up(timeStamp: at));
+      await t.pump();
+    }
+
+    Future<void> click(WidgetTester t, int y, int x,
+        {PointerDeviceKind kind = PointerDeviceKind.mouse, Duration after = const Duration(seconds: 2)}) async {
+      final p = TestPointer(5, kind);
+      await down(t, p, cell(t, y, x), after: after);
+      await up(t, p);
+    }
+
+    const wait = Duration(milliseconds: 310);
+    List<(int, int, int)> spans(WidgetTester t) => [for (final l in painter(t).links) (l.y, l.x0, l.x1)];
+
+    testWidgets('files are underlined when the answer comes, and in the history too', (t) async {
+      final answer = Completer<List<TermFile>?>();
+      model.apply(scr(rows, hist: 2, limit: 2000));
+      model.applyHistory(const TermHistory(pane: '%3', before: 0, lines: ['old docs/a.md', 'x'], hist: 2));
+      fs.files = TermFiles(model: model, ask: () => answer.future)..active = true;
+      await show(t);
+      expect(spans(t), [(1, 3, 24)]);
+      answer.complete(listed);
+      await t.pump();
+      await t.pump();
+      expect(spans(t), [(0, 4, 13), (1, 3, 24)]);
+      await wheel(t, -2);
+      expect(spans(t).first, (-2, 4, 13));
+    });
+
+    testWidgets('files that MainState has only later are taken up', (t) async {
+      model.apply(scr(rows));
+      await show(t);
+      expect(spans(t), [(1, 3, 24)]);
+      fs.files = TermFiles(model: model, ask: () async => listed)..active = true;
+      fs.changed();
+      await t.pump();
+      await t.pump();
+      expect(spans(t), [(0, 4, 13), (1, 3, 24)]);
+    });
+
+    testWidgets('a_click_opens_after_300_ms', (t) async {
+      await start(t);
+      await click(t, 1, 5);
+      await t.pump(const Duration(milliseconds: 280));
+      expect(opened, isEmpty);
+      await t.pump(const Duration(milliseconds: 30));
+      expect(opened, ['https://example.com/x']);
+
+      await click(t, 0, 5);
+      await t.pump(const Duration(milliseconds: 280));
+      expect(api.asked, isEmpty);
+      await t.pump(const Duration(milliseconds: 30));
+      await land(t);
+      expect(api.asked, [('d', docs.addr)]);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+      // What a click does besides; and the program hears nothing of it.
+      expect(Focus.of(t.element(find.byKey(const Key('term-grid')))).hasFocus, isTrue);
+      expect(port.calls.map((c) => c.$1).toSet().difference({'view', 'fetchHistory'}), isEmpty);
+    });
+
+    testWidgets('a click beside the words, or off the grid, opens nothing', (t) async {
+      await start(t, screen: ['plain words', 'docs/a.md']);
+      await click(t, 0, 3);
+      await click(t, 1, 12);
+      // Below the last row, under the path.
+      await click(t, 5, 3);
+      await t.pump(wait);
+      expect([...api.asked, ...opened], isEmpty);
+    });
+
+    testWidgets('a_double_click_selects_and_does_not_open', (t) async {
+      // Low enough to be clear of the copy pill.
+      await start(t, screen: ['', '', '', '', 'or https://example.com/x here']);
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+        await click(t, 4, 5, kind: kind);
+        await click(t, 4, 5, kind: kind, after: const Duration(milliseconds: 200));
+        expect(selectionText(painter(t).selection!, model.lineAt, model.wrappedAt), 'https://example.com/x');
+        await t.pump(wait);
+        expect(opened, isEmpty, reason: '$kind');
+        // A click with a selection present only clears it.
+        await click(t, 4, 5, kind: kind);
+        expect(painter(t).selection, isNull);
+        await t.pump(wait);
+        expect(opened, isEmpty, reason: '$kind');
+      }
+      await click(t, 4, 5);
+      await t.pump(wait);
+      expect(opened, hasLength(1));
+    });
+
+    testWidgets('a double tap whose second one lands a little off selects too', (t) async {
+      await start(t);
+      final p = TestPointer(5, PointerDeviceKind.touch);
+      await down(t, p, cell(t, 1, 8));
+      await up(t, p);
+      await down(t, p, cell(t, 1, 8) + const Offset(12, 3), after: const Duration(milliseconds: 150));
+      await up(t, p);
+      expect(painter(t).selection, isNotNull);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('a_drag_selects_and_does_not_open', (t) async {
+      await start(t, screen: [...rows.take(3), 'at https://example.com/z']);
+      final p = TestPointer(5, PointerDeviceKind.mouse);
+      await down(t, p, cell(t, 1, 5));
+      await t.sendEventToBinding(p.move(cell(t, 1, 9)));
+      await up(t, p);
+      expect(painter(t).selection, isNotNull);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+
+      // A few pixels into the next cell select two characters.
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      await down(t, p, cell(t, 3, 10) + Offset(painter(t).metrics.cellW * .4, 0));
+      await t.sendEventToBinding(p.move(cell(t, 3, 10) + Offset(painter(t).metrics.cellW * .7, 0)));
+      await up(t, p);
+      expect(painter(t).selection, isNotNull);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+
+      // Off the grid and up again selects nothing, and is no click either.
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      await down(t, p, cell(t, 3, 10));
+      await t.sendEventToBinding(p.move(cell(t, 7, 10)));
+      await up(t, p);
+      expect(painter(t).selection, isNull);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+
+      // Also when the screen changed under the drag and took the selection away.
+      await down(t, p, cell(t, 1, 5));
+      await t.sendEventToBinding(p.move(cell(t, 1, 9)));
+      model.apply(scr(['a', 'b', 'c', 'd'], rev: 2));
+      await t.pump();
+      expect(painter(t).selection, isNull);
+      await up(t, p);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('command_click_opens_at_once', (t) async {
+      await start(t);
+      final key = defaultTargetPlatform == TargetPlatform.macOS ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
+      await t.sendKeyDownEvent(key);
+      await click(t, 1, 5);
+      expect(opened, ['https://example.com/x']);
+      await click(t, 0, 5);
+      await land(t);
+      await t.sendKeyUpEvent(key);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+      await t.pump(wait);
+      expect(opened, hasLength(2), reason: 'once each');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS)..values.add(TargetPlatform.linux));
+
+    testWidgets('with shift or alt a click does not open', (t) async {
+      await start(t);
+      for (final key in [LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.altLeft]) {
+        await t.sendKeyDownEvent(key);
+        await click(t, 1, 5);
+        await t.sendKeyUpEvent(key);
+        await t.pump(wait);
+        expect(opened, isEmpty, reason: key.debugName);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape); // what shift may have selected
+        await t.pump();
+      }
+    });
+
+    testWidgets('opens_what_was_pressed', (t) async {
+      await start(t);
+      var rev = 1;
+      for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+        opened.clear();
+        model.apply(scr(rows, rev: ++rev));
+        await t.pump();
+        final p = TestPointer(5, kind);
+        await down(t, p, cell(t, 1, 5));
+        model.apply(scr(['x', 'or https://example.com/other', 'y', 'z'], rev: ++rev));
+        await t.pump();
+        await up(t, p);
+        model.apply(scr(['x', 'nothing', 'y', 'z'], rev: ++rev));
+        await t.pump(wait);
+        expect(opened, ['https://example.com/x'], reason: '$kind');
+      }
+    });
+
+    testWidgets('a_scroll_in_between_cancels', (t) async {
+      await start(t, hist: 50);
+      await click(t, 1, 5);
+      await t.pump(const Duration(milliseconds: 100));
+      await wheel(t, -1);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('another press, another pane, or the stage gone in between cancels', (t) async {
+      await start(t);
+      await click(t, 1, 5);
+      await click(t, 2, 2, after: const Duration(milliseconds: 100));
+      await t.pump(wait);
+      expect(opened, isEmpty);
+
+      await click(t, 1, 5);
+      session.apply(WindowsEvent(1, [pane(4)]));
+      await t.pump(wait);
+      expect(session.currentWindow, 4);
+      expect(opened, isEmpty);
+
+      await click(t, 1, 5);
+      final first = session;
+      session = RemoteSession(2, 'term')..apply(WindowsEvent(2, [pane(3)]));
+      port.seed(2, model: model);
+      await show(t);
+      await t.pump(wait);
+      expect(opened, isEmpty);
+      session = first;
+      await show(t);
+
+      await click(t, 1, 5);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(wait);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('the_waking_click_does_not_open', (t) async {
+      await start(t);
+      var asleep = true;
+      await t.pumpWidget(wrap(StatefulBuilder(
+        builder: (_, set) => SizedBox(
+          width: 800,
+          height: 480,
+          child: TermStage(
+              state: state, session: session, port: port, asleep: asleep, onWake: () => set(() => asleep = false)),
+        ),
+      )));
+      await click(t, 1, 5);
+      await t.pump(wait);
+      expect(asleep, isFalse);
+      expect(opened, isEmpty);
+      await click(t, 1, 5);
+      await t.pump(wait);
+      expect(opened, hasLength(1));
+    });
+
+    testWidgets('a_finger_tap_opens', (t) async {
+      await start(t);
+      await click(t, 1, 5, kind: PointerDeviceKind.touch);
+      expect(opened, isEmpty);
+      await t.pump(wait);
+      await click(t, 0, 5, kind: PointerDeviceKind.touch);
+      await t.pump(wait);
+      await land(t);
+      expect(opened, ['https://example.com/x', '/here/w/docs/a.md']);
+    });
+
+    testWidgets('a finger held long, cancelled, or joined by a second one does not open', (t) async {
+      await start(t);
+      final p = TestPointer(5, PointerDeviceKind.touch), q = TestPointer(6, PointerDeviceKind.touch);
+      await down(t, p, cell(t, 1, 5));
+      await t.pump(const Duration(milliseconds: 600));
+      await up(t, p, held: const Duration(milliseconds: 600));
+      await t.pump(wait);
+      expect(opened, isEmpty, reason: 'held');
+
+      await down(t, p, cell(t, 1, 5));
+      await t.pump(const Duration(milliseconds: 160));
+      await t.sendEventToBinding(p.cancel(timeStamp: at + const Duration(milliseconds: 160)));
+      await t.pump(wait);
+      expect(opened, isEmpty, reason: 'cancelled');
+
+      for (final rest in [Duration.zero, const Duration(milliseconds: 160)]) {
+        await down(t, p, cell(t, 1, 5));
+        await t.pump(rest);
+        await down(t, q, cell(t, 1, 15), after: const Duration(milliseconds: 50));
+        await up(t, q);
+        await up(t, p);
+        await t.pump(wait);
+        expect(opened, isEmpty, reason: 'two fingers, the second after $rest');
+      }
+    });
+
+    testWidgets('zoomed: a pan does not open, a tap does', (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await start(t);
+        session.zoomOf(3).zoomTo(2, Offset.zero, Rect.fromLTWH(0, 0, 40 * cw, 4 * ch), const Size(800, 480));
+        await t.pump();
+        final p = TestPointer(5, PointerDeviceKind.touch);
+        await down(t, p, cell(t, 1, 5));
+        await t.sendEventToBinding(p.move(cell(t, 1, 5) + const Offset(0, 30)));
+        await up(t, p);
+        await t.pump(wait);
+        expect(opened, isEmpty);
+        await click(t, 1, 5, kind: PointerDeviceKind.touch);
+        await t.pump(wait);
+        expect(opened, ['https://example.com/x']);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('the_hand_shows_without_a_key', (t) async {
+      await start(t);
+      MouseCursor cursor() => t
+          .widget<MouseRegion>(find
+              .ancestor(of: find.byKey(const Key('term-grid')), matching: find.byType(MouseRegion))
+              .first)
+          .cursor;
+      final p = TestPointer(5, PointerDeviceKind.mouse);
+      for (final (y, x, hand) in [(0, 5, true), (0, 1, false), (1, 5, true), (2, 5, false), (9, 5, false)]) {
+        await t.sendEventToBinding(p.hover(cell(t, y, x)));
+        await t.pump();
+        expect(cursor(), hand ? SystemMouseCursors.click : SystemMouseCursors.text, reason: '$y $x');
+      }
+      // The mouse rests, and the words come under it.
+      await t.sendEventToBinding(p.hover(cell(t, 2, 5)));
+      model.apply(scr(['a', 'b', 'https://example.com/y', 'd'], rev: 2));
+      await t.pump();
+      expect(cursor(), SystemMouseCursors.click);
+    });
+
+    testWidgets('a_tap_on_the_note_stops_the_get', (t) async {
+      await start(t, hist: 50);
+      await wheel(t, -1);
+      await click(t, 1, 5);
+      await t.pump(wait);
+      await t.pump(wait);
+      final note = find.byKey(const Key('term-file-note'));
+      expect(find.descendant(of: note, matching: find.text('正在取 a.md…（点这里取消）')), findsOneWidget);
+      // With the other notes there too, none lies over another.
+      model.fail('history read failed');
+      await t.pump();
+      final boxes = [for (final k in ['term-file-note', 'term-note', 'term-latest']) t.getRect(find.byKey(Key(k)))];
+      for (final (i, a) in boxes.indexed) {
+        for (final b in boxes.skip(i + 1)) {
+          expect(a.overlaps(b), isFalse, reason: '$a $b');
+        }
+      }
+      await t.tap(note);
+      await t.pump();
+      expect(api.gets.single.stopped, isTrue);
+      expect(note, findsNothing);
+      expect(opened, isEmpty);
+      await t.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('the note stays above what covers the bottom', (t) async {
+      await start(t);
+      await click(t, 0, 5);
+      await t.pump(wait);
+      await t.pump(wait);
+      await show(t, keyboard: 200);
+      final note = find.byKey(const Key('term-file-note'));
+      expect(t.getRect(note).bottom, lessThanOrEqualTo(t.getRect(find.byType(TermStage)).bottom - 200));
+      await t.tap(note);
+      await t.pump();
+      expect(api.gets.single.stopped, isTrue);
+    });
   });
 
   group('touch (iOS)', () {

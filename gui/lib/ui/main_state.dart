@@ -4659,6 +4659,7 @@ class MainState extends ChangeNotifier {
   Future<void> enterBackground({Future<void> Function()? begin, Future<void> Function()? end}) async {
     if (backgrounded) return;
     backgrounded = true;
+    _syncTermFiles(); // not only once the background time is granted
     stateSync?.pause();
     final epoch = ++_backgroundEpoch;
     try {
