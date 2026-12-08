@@ -19,7 +19,7 @@ mod imp;
 pub(crate) mod imp;
 
 pub use imp::{
-    connect, endpoint_path, endpoints, ensure_dirs, gone, listen, name_lock, token, Listener, Stream,
+    connect, endpoint_path, endpoints, ensure_dirs, gone, listen, name_lock, name_lock_within, token, Listener, Stream,
 };
 #[cfg(unix)]
 pub use imp::socket_path;

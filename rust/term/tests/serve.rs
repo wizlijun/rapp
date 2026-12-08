@@ -1163,6 +1163,42 @@ async fn forgetting_a_stale_key_leaves_what_became_of_it() {
     w.stop().await;
 }
 
+/// One restored by hand has the name lock until its socket answers, and writes its snapshot only then. `forget` waits for it
+/// and looks afterwards; nothing else waits.
+#[tokio::test]
+async fn forget_waits_for_a_terminal_that_is_starting() {
+    use rapp_term::pty::{local, saved};
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    for (k, name) in [(K1, "r1"), (K2, "r2")] {
+        write_snap(&dir, k, name, "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+    }
+    let lock = local::name_lock(&dir).unwrap();
+    let mut c = w.connect(&json!({"op": "forget"}), TOKEN).await;
+    assert!(timeout(Duration::from_millis(500), c.lines.next_line()).await.is_err(), "it did not wait");
+    let t = Instant::now();
+    assert_eq!(w.ask(json!({"op": "list"})).await[0]["hosts"][0]["saved"].as_array().unwrap().len(), 2);
+    assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    let (_task, _asked) = fake_holder(&w, json!({"key": K1}), |_| None);
+    drop(lock);
+    assert_eq!(c.line(WAIT).await, Some(json!({"ok": true, "forgot": 1})));
+    assert!(!saved::read(&dir, K1).unwrap().cleared && saved::read(&dir, K2).unwrap().cleared);
+    w.stop().await;
+}
+
+/// Whoever has the lock is stuck.
+#[tokio::test]
+async fn forget_gives_up_on_a_stuck_lock() {
+    use rapp_term::pty::{local, saved};
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_snap(&dir, K1, "r1", "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+    let _lock = local::name_lock(&dir).unwrap();
+    assert_eq!(one(&w, json!({"op": "forget"})).await, json!({"error": "text terminal busy"}));
+    assert!(!saved::read(&dir, K1).unwrap().cleared);
+    w.stop().await;
+}
+
 /// Its window is on the way: until its holder answers, only the worker knows.
 #[tokio::test]
 async fn forget_leaves_one_that_is_being_restored() {

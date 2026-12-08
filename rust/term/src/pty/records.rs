@@ -139,11 +139,17 @@ impl Index {
             return false;
         }
         let in_use = |k: &str| live.contains(k) || self.starting.contains_key(k);
-        let bad = self.files.iter().filter(|(k, f)| f.got == Loaded::Bad && !in_use(k));
-        bad.for_each(|(k, _)| saved::remove(term_dir, k));
         if again {
             hist::sweep(term_dir, |k| in_use(k) || self.files.contains_key(k));
             self.looked = Some(Instant::now());
+        }
+        let bad = self.files.iter().filter(|(k, f)| f.got == Loaded::Bad && !in_use(k));
+        for key in bad.map(|(k, _)| k.clone()).collect::<Vec<_>>() {
+            self.look_again_at(&key);
+            // Perhaps it has been written again since.
+            if saved::load(term_dir, &key) == Loaded::Bad {
+                saved::remove(term_dir, &key);
+            }
         }
         if self.files.len() > MAX_RECORDS {
             self.remove_past(term_dir, live, boot, MAX_RECORDS, |_| true);
@@ -361,6 +367,7 @@ mod tests {
         assert_eq!(plates(d.path()), 5);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_newest_50_are_offered_and_all_stay() {
         let d = tempfile::tempdir().unwrap();
@@ -377,6 +384,7 @@ mod tests {
         assert_eq!(both(&mut Index::default(), d.path()).0, offered);
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_of_31_days_ago_is_not_offered_and_stays() {
         let d = tempfile::tempdir().unwrap();
@@ -532,6 +540,25 @@ mod tests {
         assert_eq!(both(&mut i, d.path()), (vec![], vec![1]));
     }
 
+    /// It was no good while its terminal was alive, and has been written again since.
+    #[cfg(unix)]
+    #[test]
+    fn a_bad_file_is_read_again_before_it_goes() {
+        let d = tempfile::tempdir().unwrap();
+        for n in [1, 2] {
+            put(d.path(), &cut(n, NOW));
+            std::fs::write(saved::path(d.path(), &k(n)), "{").unwrap();
+        }
+        age(d.path());
+        let mut i = Index::default();
+        assert!(i.ended(d.path(), &[k(1), k(2)].into(), None).is_empty());
+        // In place: the directory does not tell.
+        put(d.path(), &cut(1, NOW));
+        both(&mut i, d.path());
+        assert!(saved::read(d.path(), &k(1)).is_some() && !saved::path(d.path(), &k(2)).exists());
+        assert_eq!(both(&mut i, d.path()), (vec![1], vec![1]));
+    }
+
     #[cfg(unix)]
     #[test]
     fn one_that_cannot_be_read_stays_and_is_tried_again() {
@@ -580,17 +607,23 @@ mod tests {
         (Index { starting, ..Default::default() }, [k(LIVE)].into())
     }
 
+    #[cfg(unix)]
     const LIVE: u64 = 6;
+    #[cfg(unix)]
     const BUSY: u64 = 7;
+    #[cfg(unix)]
     const STARTS: u64 = 8;
+    #[cfg(unix)]
     const LATE: u64 = 9;
 
     /// Which of them have a snapshot, and which a timeline.
+    #[cfg(unix)]
     fn left(d: &Path) -> (Vec<u64>, Vec<u64>) {
         let there = |p: fn(&Path, &str) -> std::path::PathBuf| (1..=9).filter(|n| p(d, &k(*n)).exists()).collect();
         (there(saved::path), there(hist::path))
     }
 
+    #[cfg(unix)]
     fn all() -> (Vec<u64>, Vec<u64>) {
         ((1..=9).collect(), (1..=9).collect())
     }

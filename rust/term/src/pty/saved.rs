@@ -340,8 +340,6 @@ pub(super) fn sync(term_dir: &Path, key: &str) {
 
 fn replace(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<()> {
     let tmp = prepare(term_dir, s, sync)?;
-    // Without a turn it goes on all the same: a terminal must not wait for another process that is stuck.
-    let _turn = turn(term_dir);
     put(&tmp, &path(term_dir, &s.key))
 }
 
@@ -355,36 +353,11 @@ pub(super) fn mark_cleared(term_dir: &Path, was: &Snapshot) -> bool {
     done
 }
 
-/// Does `f`, which replaces or deletes the snapshot `was`, unless a holder has written another meanwhile. Whether it was done.
+/// Does `f`, which replaces or deletes the snapshot `was`, unless a holder has written another since it was read. Whether it
+/// was done. Holders take no lock to write, so this is for a terminal that has none, and gets none meanwhile: whoever does it
+/// for the user holds the [`name_lock`](super::local::name_lock).
 pub(super) fn if_unchanged(term_dir: &Path, was: &Snapshot, f: impl FnOnce() -> std::io::Result<()>) -> bool {
-    let Ok(_turn) = turn(term_dir) else { return false };
     read(term_dir, &was.key).as_ref() == Some(was) && f().is_ok()
-}
-
-/// How long a turn is waited for. One takes no longer than a small file's read and a rename.
-#[cfg(unix)]
-const TURN_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
-
-/// The turn to change what is in `saved/`, until it is dropped: a lock on the directory, none where there are no locks. An
-/// error when another process does not give it back in time.
-#[cfg(unix)]
-fn turn(term_dir: &Path) -> Result<Option<std::fs::File>, ()> {
-    let Ok(d) = std::fs::File::open(dir(term_dir)) else { return Ok(None) };
-    let end = std::time::Instant::now() + TURN_WAIT;
-    loop {
-        match d.try_lock() {
-            Ok(()) => return Ok(Some(d)),
-            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
-            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() >= end => return Err(()),
-            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(1)),
-        }
-    }
-}
-
-/// A directory cannot be locked there.
-#[cfg(not(unix))]
-fn turn(_term_dir: &Path) -> Result<Option<std::fs::File>, ()> {
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -857,27 +830,11 @@ mod tests {
         }
     }
 
-    /// What is done to a snapshot is done to the one that was looked at: no holder's write goes under.
-    #[cfg(unix)]
     #[test]
     fn a_snapshot_written_meanwhile_is_left_alone() {
         let d = tempfile::tempdir().unwrap();
         let (was, new) = (snap(&k(1), 1, 100), snap(&k(1), 1, 200));
-        write(d.path(), &was).unwrap();
-        // A write that comes while it is done waits, and is there afterwards.
-        std::thread::scope(|on| {
-            let mut writer = None;
-            let done = if_unchanged(d.path(), &was, || {
-                writer = Some(on.spawn(|| write_unsynced(d.path(), &new).unwrap()));
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&was));
-                std::fs::remove_file(path(d.path(), &k(1)))
-            });
-            writer.unwrap().join().unwrap();
-            assert!(done);
-        });
-        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&new));
-        // One that came before.
+        write(d.path(), &new).unwrap();
         assert!(!if_unchanged(d.path(), &was, || panic!("it is another one by now")));
         assert!(!mark_cleared(d.path(), &was));
         assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&new));
@@ -888,19 +845,21 @@ mod tests {
         assert_eq!(std::fs::read_dir(d.path().join("saved")).unwrap().count(), 0, "nothing left over");
     }
 
-    /// A process that is stopped just then: the holder must not stop with it.
+    /// A holder writes on the thread that answers its viewers.
     #[cfg(unix)]
     #[test]
-    fn a_write_never_waits_long_for_its_turn() {
+    fn a_write_waits_for_no_lock() {
         let d = tempfile::tempdir().unwrap();
-        write(d.path(), &snap(&k(1), 1, 100)).unwrap();
-        let held = std::fs::File::open(d.path().join("saved")).unwrap();
-        held.lock().unwrap();
+        crate::pty::local::ensure_dirs(d.path()).unwrap();
+        let _name = crate::pty::local::name_lock(d.path()).unwrap();
+        let dir = std::fs::File::open(d.path().join("saved")).unwrap();
+        dir.lock().unwrap();
         let t = std::time::Instant::now();
-        write_unsynced(d.path(), &snap(&k(1), 1, 200)).unwrap();
-        assert!(t.elapsed() < std::time::Duration::from_millis(500), "{:?}", t.elapsed());
-        assert_eq!(read(d.path(), &k(1)).unwrap().saved, 200);
-        assert!(!mark_cleared(d.path(), &snap(&k(1), 1, 200)));
+        for n in 1..=20 {
+            write_unsynced(d.path(), &snap(&k(1), 1, n)).unwrap();
+        }
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(read(d.path(), &k(1)).unwrap().saved, 20);
     }
 
     #[test]

@@ -509,7 +509,10 @@ impl Worker {
             }
             Req::Forget { keys } => {
                 let v = match cfg {
-                    Ok(_) => json!({ "ok": true, "forgot": self.forget(keys).await }),
+                    Ok(_) => match self.forget(keys).await {
+                        Ok(n) => json!({ "ok": true, "forgot": n }),
+                        Err(e) => json!({ "error": e }),
+                    },
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -681,10 +684,28 @@ impl Worker {
         self.restorable(&live).await
     }
 
-    /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
-    async fn forget(&self, keys: Vec<String>) -> usize {
+    /// [`Worker::with_records`], freshly scanned, for an `f` that marks or deletes what the user says. The name lock is held from
+    /// before the scan until `f` is done: a terminal restored by hand has it until its socket answers, so it is either seen or
+    /// starts afterwards. [`TERM_BUSY`] when the lock is not to be had in [`NAME_WAIT`].
+    async fn change_records<T: Default + Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
+    ) -> Result<T, &'static str> {
+        let dir = self.opts.pty_dir.clone();
+        let get = move || local::ensure_dirs(&dir).and_then(|()| local::name_lock_within(&dir, NAME_WAIT));
+        let Ok(Ok(names)) = tokio::task::spawn_blocking(get).await else { return Err(TERM_BUSY) };
         let live = self.pty_statuses().await;
-        self.with_records(&live, move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
+        let work = move |r: &mut Index, dir: &std::path::Path, live: &HashSet<String>, boot: Option<u64>| {
+            let done = f(r, dir, live, boot);
+            drop(names);
+            done
+        };
+        Ok(self.with_records(&live, work).await)
+    }
+
+    /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
+    async fn forget(&self, keys: Vec<String>) -> Result<usize, &'static str> {
+        self.change_records(move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
     }
 
     /// The saved terminals not alive, with their directory and command: only for this machine's own CLI.
@@ -1697,6 +1718,9 @@ fn starting(restoring: &mut HashMap<String, Option<Instant>>, now: Instant) -> H
     restoring.retain(|_, until| until.is_none_or(|t| now < t));
     restoring.iter().map(|(k, until)| (k.clone(), if until.is_some() { Start::MayCome } else { Start::UnderWay })).collect()
 }
+
+/// How long a change to the records waits for the name lock. A holder has it for one scan and the binding of its socket.
+const NAME_WAIT: Duration = Duration::from_secs(3);
 
 /// How long `open` waits for the window's `run` to appear.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
