@@ -5,7 +5,8 @@
 mod pty;
 
 use pty::{process_exists, reporter, short_dir, socket_of, wait_status, Viewer, Window, BIN, STAY, WAIT};
-use rapp_term::pty::local;
+use rapp_term::key;
+use rapp_term::pty::{hist, local};
 use serde_json::json;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -322,7 +323,7 @@ async fn two_runs_with_the_same_name_after_a_rename_stay_apart() {
     let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/sh", "-c", "echo bee; cat"]);
     let (sa, sb) = (wait_status(d.path(), "a").await, wait_status(d.path(), "b").await);
     let (ka, kb) = (sa.key.clone().unwrap(), sb.key.clone().unwrap());
-    assert!(ka != kb && ka.len() == 16 && ka.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')), "{ka} {kb}");
+    assert!(ka != kb && key::ok(&ka), "{ka} {kb}");
     let token = local::token(d.path()).unwrap();
     local::rename(&socket_of(d.path(), sb.pid), &token, "a").await.unwrap();
     // Both are called `a` now; each id still reaches its own program.
@@ -882,6 +883,67 @@ async fn restore_never_answers_a_startup_question() {
         assert!(Instant::now() < end, "never typed at the prompt: {:?}", w.output());
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// A key as new terminals get them.
+fn timed(key: &str) -> bool {
+    key::ok(key) && key.as_bytes().get(10) == Some(&b'T')
+}
+
+#[tokio::test]
+async fn new_terminals_get_keys_with_the_time() {
+    let d = short_dir();
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let before = secs();
+    let out = d.path().join("out");
+    let script = format!("printf %s \"$RAPP_TERM\" > {}; sleep 30", out.display());
+    let _a = Window::start(d.path(), &["--name", "a", "--", "/bin/sh", "-c", &script]);
+    // Started together, most likely in one second.
+    let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/cat"]);
+    let _c = Window::start(d.path(), &["--name", "c", "--", "/bin/cat"]);
+    let keys = [key_of(d.path(), "a").await, key_of(d.path(), "b").await, key_of(d.path(), "c").await];
+    assert_eq!(keys.iter().collect::<std::collections::HashSet<_>>().len(), 3, "{keys:?}");
+    for k in &keys {
+        assert!(timed(k) && (before..=secs() + 1).contains(&k[..10].parse().unwrap()), "{k}");
+        assert!(hist::path(d.path(), k).is_file(), "{k}");
+    }
+    let end = Instant::now() + WAIT;
+    while std::fs::read_to_string(&out).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < end, "the program never wrote");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("term:pty:{}", keys[0]));
+}
+
+#[tokio::test]
+async fn a_restored_terminal_keeps_its_key_old_or_new() {
+    let d = short_dir();
+    for (k, name) in [("00000000000000b5", "old"), ("1796734500T0A", "new")] {
+        saved::write(d.path(), &Snapshot { v: 1, key: k.into(), name: name.into(), started: 1, saved: 2, ..Default::default() }).unwrap();
+        let _w = Window::start(d.path(), &["--restore", k, "--", "/bin/cat"]);
+        assert_eq!(key_of(d.path(), name).await, k);
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_opens_though_hist_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    // Without the permission to write there, which run may give itself again.
+    let d = short_dir();
+    std::fs::create_dir(d.path().join("hist")).unwrap();
+    std::fs::set_permissions(d.path().join("hist"), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let _w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
+    let key = key_of(d.path(), "t").await;
+    assert!(timed(&key), "{key}");
+    // And where nothing helps.
+    let d = short_dir();
+    std::fs::write(d.path().join("hist"), "").unwrap();
+    let mut a = Window::start(d.path(), &["--name", "a", "--", "/bin/cat"]);
+    let _b = Window::start(d.path(), &["--name", "b", "--", "/bin/cat"]);
+    let (ka, kb) = (key_of(d.path(), "a").await, key_of(d.path(), "b").await);
+    assert!(timed(&ka) && timed(&kb) && ka != kb, "{ka} {kb}");
+    a.type_in(b"still here\r");
+    a.wait_output("still here");
 }
 
 #[tokio::test]

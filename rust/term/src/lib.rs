@@ -1,6 +1,7 @@
 pub mod by;
 pub mod config;
 pub mod id;
+pub mod key;
 pub mod keys;
 pub mod list;
 pub mod paths;

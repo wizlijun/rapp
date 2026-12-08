@@ -5,6 +5,7 @@
 use super::{preferred_hooked_shell, pty_id, NewTerm, Worker, ASKER_GONE, NO_LAUNCHER, NO_SHELL, PTY, REPLY_ASKER_GONE, TERM_BUSY};
 use crate::by::{self, By, Caller};
 use crate::id::{is_term, TermId};
+use crate::key;
 use crate::pty::launch;
 use crate::pty::local::{self, Probe, Status};
 use crate::pty::reply::{When, MAX_KEYS, MAX_TEXT, NOT_AT_PROMPT};
@@ -221,19 +222,22 @@ impl Worker {
         scan
     }
 
-    /// The live terminal `term`: its id, or its name. Whose a name is can be told only once every holder has answered; one
-    /// that is still silent may have it. A copy ([`Status::base`]) makes the name ambiguous, and is never meant by it alone:
-    /// the one that was may have ended just now. The error is the answer.
+    /// The live terminal `term`: its id, its key alone (a new one in either case, [`key::typed`]), or its name. Whose a name
+    /// is can be told only once every holder has answered; one that is still silent may have it. A copy ([`Status::base`])
+    /// makes the name ambiguous, and is never meant by it alone: the one that was may have ended just now. The error is the
+    /// answer.
     async fn resolve(&self, term: &str) -> Result<Status, Value> {
         let none = |busy: bool| json!({ "error": if busy { code::BUSY } else { code::NOT_FOUND } });
+        if let Some(key) = key::typed(term) {
+            match self.by_id(&key).await {
+                // A name can be written like a key.
+                Err(false) if !is_term(term) => {}
+                found => return found.map_err(none),
+            }
+        }
         if is_term(term) {
             let id = TermId::parse(term).ok().filter(|id| id.backend == PTY && id.host.is_none());
-            let id = id.ok_or_else(|| none(false))?;
-            return match self.find_pty(&id.name).await {
-                Ok(st) => Ok(st),
-                Err(e) if e == TERM_BUSY => Err(none(true)),
-                Err(_) => self.find_again(&id.name).await.map_err(none),
-            };
+            return self.by_id(&id.ok_or_else(|| none(false))?.name).await.map_err(none);
         }
         let scan = self.patient_scan().await;
         if scan.silent > 0 {
@@ -246,6 +250,15 @@ impl Worker {
         match called.len() {
             1 => Ok(called.remove(0)),
             _ => Err(json!({ "error": code::AMBIGUOUS, "ids": called.iter().map(pty_id).collect::<Vec<_>>() })),
+        }
+    }
+
+    /// The live session whose id ends in `name`; else whether it may live all the same.
+    async fn by_id(&self, name: &str) -> Result<Status, bool> {
+        match self.find_pty(name).await {
+            Ok(st) => Ok(st),
+            Err(e) if e == TERM_BUSY => Err(true),
+            Err(_) => self.find_again(name).await,
         }
     }
 
@@ -747,6 +760,22 @@ mod tests {
             }
         });
         (st, ops)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_is_found_in_either_case_and_before_a_name() {
+        let d = tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap();
+        let w = Worker::new("t".into(), super::super::ServeOpts::new(d.path().join("term.json")), tokio::sync::mpsc::unbounded_channel().0);
+        let (st, _ops) = fake(&w, json!({"key": "1796734500T0A", "name": "1796734500t0b"}), None, 0);
+        for t in ["1796734500T0A", "1796734500t0a", "term:pty:1796734500T0A", "term:pty:1796734500t0a"] {
+            assert_eq!(w.resolve(t).await, Ok(st.clone()), "{t}");
+        }
+        // No terminal has the key, and one has the name.
+        assert_eq!(w.resolve("1796734500t0b").await, Ok(st));
+        for t in ["1796734500T0B", "term:pty:1796734500t0b", "1796734500t0c"] {
+            assert_eq!(w.resolve(t).await, Err(json!({"error": code::NOT_FOUND})), "{t}");
+        }
     }
 
     /// What `run_first` answers with such a holder, and what that was asked.

@@ -187,7 +187,7 @@ impl Rig {
 /// The terminal's id in what `open` printed, `<device>/<id>`.
 fn opened(out: &str) -> String {
     let id = out.strip_prefix(&format!("{ID}/")).and_then(|s| s.strip_suffix('\n'));
-    let id = id.filter(|s| s.len() == "term:pty:".len() + 16 && s.starts_with("term:pty:"));
+    let id = id.filter(|s| s.strip_prefix("term:pty:").is_some_and(|k| [13, 16].contains(&k.len())));
     id.unwrap_or_else(|| panic!("{out:?}")).into()
 }
 

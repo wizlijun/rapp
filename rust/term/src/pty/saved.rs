@@ -93,9 +93,9 @@ fn resume_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Resum
     Ok(serde_json::from_value::<Resume>(v).ok().filter(|r| !r.argv.is_empty()))
 }
 
-/// A terminal key: 16 lowercase hex characters. Guards file names against `../x`.
+/// Whether `key` is a terminal's ([`crate::key::ok`]). Guards file names against `../x`.
 pub fn key_ok(key: &str) -> bool {
-    key.len() == 16 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::key::ok(key)
 }
 
 /// Option-name parts that mark the value as a secret.
@@ -269,21 +269,28 @@ pub fn path(term_dir: &Path, key: &str) -> PathBuf {
     dir(term_dir).join(format!("{key}.json"))
 }
 
+/// Makes the directory `d` unless it is there, and lets only this user in: 0700, or a private ACL on Windows. A link to one
+/// is refused.
+pub fn private_dir(d: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)?;
+    let meta = std::fs::symlink_metadata(d)?;
+    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a real directory"));
+    }
+    #[cfg(unix)]
+    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
+    #[cfg(windows)]
+    rapp_net::private::dir(d)?;
+    Ok(())
+}
+
 /// Writes the snapshot to a 0600 (or private ACL on Windows) temporary file in `saved/` and renames it over `saved/<key>.json`.
 pub fn write(term_dir: &Path, s: &Snapshot) -> std::io::Result<()> {
     if !key_ok(&s.key) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad key"));
     }
     let d = dir(term_dir);
-    std::fs::create_dir_all(&d)?;
-    let meta = std::fs::symlink_metadata(&d)?;
-    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "saved/ is not a real directory"));
-    }
-    #[cfg(unix)]
-    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700))?;
-    #[cfg(windows)]
-    rapp_net::private::dir(&d)?;
+    private_dir(&d)?;
     let tmp = d.join(format!(".{}.{}.tmp", s.key, std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let res = (|| {
@@ -956,8 +963,8 @@ mod tests {
 
     #[test]
     fn key_ok_rejects_paths() {
-        assert!(key_ok("0123456789abcdef"));
-        for b in ["../../etc", "ABCDEF0123456789", "0123456789abcde", "0123456789abcdeg"] {
+        assert!(key_ok("0123456789abcdef") && key_ok("1796734500T0A"));
+        for b in ["../x", "../../etc", "1796734500t0a", "ABCDEF0123456789", "0123456789abcde", "0123456789abcdeg"] {
             assert!(!key_ok(b), "{b}");
         }
     }

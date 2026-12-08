@@ -6,6 +6,7 @@ pub mod console;
 pub mod fg;
 pub mod fit;
 pub mod grid;
+pub mod hist;
 pub mod holder;
 pub mod input_box;
 pub mod launch;

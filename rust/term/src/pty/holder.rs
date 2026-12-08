@@ -19,8 +19,9 @@ use super::grid::Emu;
 use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
-use super::{local, view, Meta, Shared};
+use super::{hist, local, view, Meta, Shared};
 use crate::id::{clean_name, default_name, session_name, TermId};
+use crate::key;
 use anyhow::anyhow;
 #[cfg(unix)]
 use anyhow::Context;
@@ -161,6 +162,17 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
     }
 }
 
+/// The key of a new terminal when none can be claimed, as `hist/` cannot be written: the next one that no live terminal has,
+/// no snapshot and no timeline. Called with the name lock held. This terminal has no timeline.
+fn spare_key(dir: &Path, live: &[local::Status], now: u64) -> String {
+    let taken = |k: &str| live.iter().any(|s| s.key.as_deref() == Some(k)) || saved::path(dir, k).exists() || hist::path(dir, k).exists();
+    let mut key = key::after(None, now);
+    while taken(&key) {
+        key = key::after(Some(&key), now);
+    }
+    key
+}
+
 /// Run the program until it exits or the window goes; its exit code.
 pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // Windows: refuse to start rather than silently falling back to the system ConPTY.
@@ -215,12 +227,15 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
         r.resume = None;
     }
+    let key = match &restoring {
+        Some(r) => r.key.clone(),
+        None => hist::claim(&opts.dir, now()).unwrap_or_else(|_| spare_key(&opts.dir, &live, now())),
+    };
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
     let name = local::pick_name(&base, &taken);
     // One restored under its own name is the copy it was.
     let base = if name == base { restoring.as_ref().and_then(|r| r.base.clone()) } else { Some(base) };
-    let key = restoring.as_ref().map_or_else(local::new_key, |r| r.key.clone());
     let named = restoring.as_ref().map_or(opts.name.is_some(), |r| r.named);
     let by = restoring
         .as_ref()
@@ -1413,6 +1428,22 @@ mod tests {
         let t = tokio::time::Instant::now();
         assert!(prefill_due(&n, true).await);
         assert_eq!(t.elapsed(), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_claimed_is_still_nobody_elses() {
+        let d = tempfile::tempdir().unwrap();
+        let live: Vec<local::Status> = vec![serde_json::from_value(serde_json::json!({"v": 2, "name": "n", "command": "", "cols": 80, "rows": 24,
+            "activity": 0, "viewers": 0, "pid": 9, "key": "1796734500T00"}))
+        .unwrap()];
+        assert_eq!(spare_key(d.path(), &[], 1_796_734_500), "1796734500T00");
+        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T01");
+        saved::write(d.path(), &Snapshot { key: "1796734500T01".into(), ..Default::default() }).unwrap();
+        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T02");
+        // Claimed while that still worked: its timeline is another terminal's.
+        std::fs::create_dir(d.path().join("hist")).unwrap();
+        std::fs::write(hist::path(d.path(), "1796734500T02"), "").unwrap();
+        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T03");
     }
 
     /// Hands out one chunk per read.

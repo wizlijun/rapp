@@ -602,11 +602,6 @@ async fn this_machine_lists_its_launchers() {
     w.stop().await;
 }
 
-/// 16 lowercase hex characters.
-fn is_key(s: &str) -> bool {
-    s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn rename_req(id: &str, name: &str) -> Value {
     json!({"op": "rename", "term": id, "name": name})
 }
@@ -627,7 +622,7 @@ async fn a_pty_row_is_keyed_not_named() {
     let v = w.ask(json!({"op": "list"})).await;
     let t = &v[0]["terms"][0];
     let id = t["id"].as_str().unwrap();
-    assert!(id.strip_prefix("term:pty:").is_some_and(is_key), "{id}");
+    assert!(id.strip_prefix("term:pty:").is_some_and(rapp_term::key::ok), "{id}");
     assert_eq!(t["name"], "t");
     let mut c = w.connect(&json!({"op": "view", "term": id}), TOKEN).await;
     assert_eq!(c.next().await["t"], "hello");
