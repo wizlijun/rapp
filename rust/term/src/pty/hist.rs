@@ -217,8 +217,14 @@ impl Log {
         if size < MAX_LOG && size + buf.len() as u64 >= MAX_LOG {
             put(&mut buf, &Line::Full { at: l.at() })?;
         }
-        let done = self.file.write_all(&buf);
-        self.torn = done.is_err();
+        self.append(size, &buf, |f, b| f.write_all(b))
+    }
+
+    /// Adds `buf` to a file of `size` bytes with `write`. A part that was written before it failed is taken back, or `size` would
+    /// tell that the timeline is full.
+    fn append(&mut self, size: u64, buf: &[u8], write: impl Fn(&mut File, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+        let done = write(&mut self.file, buf);
+        self.torn = done.is_err() && (self.torn || self.file.set_len(size).is_err());
         done
     }
 
@@ -261,7 +267,6 @@ fn open_plain(o: &mut std::fs::OpenOptions, p: &Path) -> std::io::Result<File> {
 pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value>, Option<u64>)> {
     key_only(key)?;
     let mut f = open_plain(std::fs::OpenOptions::new().read(true), &path(term_dir, key))?;
-    let size = f.metadata()?.len();
     // With the byte before, which tells whether a line begins at `from`. If not, the rest of that line is passed over.
     let start = from.saturating_sub(1);
     f.seek(SeekFrom::Start(start))?;
@@ -271,7 +276,8 @@ pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value
     let skip = if from == 0 { 0 } else { buf.iter().position(|&b| b == b'\n').map_or(buf.len(), |n| n + 1) };
     let (mut lines, first) = (&buf[skip..], start + skip as u64);
     let mut next = None;
-    if end < size {
+    // A page that is not full has the end of the file, which may have grown since it was opened.
+    if buf.len() as u64 == PAGE {
         let whole = lines.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
         lines = &lines[..whole];
         // A line that is longer than a page is none of ours: on to its end.
@@ -283,18 +289,21 @@ pub fn page(term_dir: &Path, key: &str, from: u64) -> std::io::Result<(Vec<Value
 
 /// What a timeline keeps of a screen ([`Emu::plain`](super::grid::Emu::plain)), and whether something is missing at its
 /// beginning. Wrapped rows become one line again and secrets are masked before anything is cut: a piece of a secret could not be
-/// told from other text.
-pub fn shot(rows: Vec<(String, bool)>) -> (String, bool) {
-    let (mut text, mut seams) = (String::new(), Vec::new());
-    for (row, goes_on) in rows {
+/// told from other text. For the same reason there are rows from `above` the screen, so many, which are not kept.
+pub fn shot(rows: Vec<(String, bool)>, above: usize) -> (String, bool) {
+    let (mut text, mut seams, mut keep) = (String::new(), Vec::new(), 0);
+    for (n, (row, goes_on)) in rows.into_iter().enumerate() {
         text.push_str(&row);
         if goes_on {
             seams.push(text.len());
         } else {
             text.push('\n');
         }
+        if n < above {
+            keep = text.len();
+        }
     }
-    let text = mask::mask_joined(&text, &seams);
+    let text = mask::mask_joined(&text, &seams, keep);
     let lines: Vec<&str> = text.trim_end().split('\n').map(str::trim_end).collect();
     let over = lines.len().saturating_sub(MAX_LINES);
     let mut text = lines[over..].join("\n");
@@ -470,6 +479,20 @@ mod tests {
         assert_eq!(read(d.path(), &key), [json(&said(2))]);
     }
 
+    /// Half of the line that fills the timeline was written: the next one fills it.
+    #[test]
+    fn a_failed_line_does_not_count() {
+        let d = tempfile::tempdir().unwrap();
+        let before = MAX_LOG - 20;
+        let key = long(d.path(), before);
+        let mut log = Log::open(d.path(), &key).unwrap();
+        let half = |f: &mut File, b: &[u8]| f.write_all(&b[..30]).and(Err(std::io::ErrorKind::StorageFull.into()));
+        assert!(log.append(before, &[b'x'; 50], half).is_err());
+        log.add(&said(1)).unwrap();
+        log.add(&said(2)).unwrap();
+        assert_eq!(page(d.path(), &key, before).unwrap().0, [&said(1), &Line::Full { at: NOW }].map(json));
+    }
+
     /// A timeline of `size` bytes, all but empty on the disk.
     fn long(d: &Path, size: u64) -> String {
         let key = claim(d, NOW).unwrap();
@@ -578,7 +601,13 @@ mod tests {
     fn seen(cols: u16, bytes: &str) -> (String, bool) {
         let mut e = Emu::new(cols, 24);
         e.feed(bytes.as_bytes());
-        shot(e.plain())
+        let (rows, above) = e.plain();
+        shot(rows, above)
+    }
+
+    /// [`shot`] of rows that no emulator wrapped.
+    fn kept(rows: &str) -> String {
+        shot(rows.split('\n').map(|r| (r.to_string(), false)).collect(), 0).0
     }
 
     /// Of 120 characters. No other text in the tests has a Q.
@@ -608,8 +637,14 @@ mod tests {
     /// Its first row is above the screen, and the rest has nothing a secret can be told by.
     #[test]
     fn a_secret_half_scrolled_off_leaves_no_piece() {
-        let text = format!("one\r\nKEY={}\r\n{}end", secret(), "x\r\n".repeat(22));
-        assert_eq!(seen(80, &text), (format!("KEY=‹密钥›\n{}end", "x\n".repeat(22)), false));
+        let behind = |n| format!("{}end", "x\r\n".repeat(n));
+        let want = |first: &str, n| (format!("{first}\n{}end", "x\n".repeat(n)), false);
+        // Wrapped by the emulator, and broken by the program.
+        assert_eq!(seen(80, &format!("one\r\nKEY={}\r\n{}", secret(), behind(22))), want("‹密钥›", 22));
+        let key = api_key();
+        let (a, b) = key.split_at(70);
+        assert_eq!(seen(80, &format!("one\r\n  KEY={a}\r\n  {b} it is\r\n{}", behind(22))), want("  ‹密钥› it is", 22));
+        assert_eq!(seen(80, &format!("one\r\n  KEY={a}\r\n  {b}\r\n{}", behind(23))), want("x", 22));
     }
 
     /// Dim text from the cursor on is left out, and so is what it wrapped to.
@@ -620,14 +655,18 @@ mod tests {
         assert_eq!(seen(40, &text.replace("\x1b[A", "\x1b[3A")), ("one\n$".into(), false));
     }
 
-    /// Of 108 characters, as Anthropic's are. No 8 of them are twice in it.
-    fn api_key() -> String {
-        let mut n = 7_u32;
+    /// Letters and digits, no 8 of them twice.
+    fn random(len: usize, mut n: u32) -> String {
         let mut next = || {
             n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"[(n >> 16) as usize % 64])
+            char::from(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[(n >> 16) as usize % 62])
         };
-        format!("sk-ant-api03-{}", (0..95).map(|_| next()).collect::<String>())
+        (0..len).map(|_| next()).collect()
+    }
+
+    /// Of 108 characters, as Anthropic's are.
+    fn api_key() -> String {
+        format!("sk-ant-api03-{}", random(95, 7))
     }
 
     /// The first 8 characters of `key` in a row that are in `text`.
@@ -635,31 +674,71 @@ mod tests {
         (0..=key.len() - 8).map(|i| &key[i..i + 8]).find(|p| text.contains(p))
     }
 
+    /// How programs draw the row `n` of a text.
+    type Layout = fn(usize, &str) -> String;
+    const LAYOUTS: [(&str, Layout); 17] = [
+        ("bare", |_, s| s.into()),
+        ("indented", |_, s| format!("  {s}")),
+        ("box", |_, s| format!("│ {s} │")),
+        ("heavy box", |_, s| format!("┃  {s}  ┃")),
+        ("ASCII box", |_, s| format!("| {s} |")),
+        ("bar", |_, s| format!("▌ {s}")),
+        ("added", |_, s| format!("+ {s}")),
+        ("removed", |_, s| format!("- {s}")),
+        ("quoted", |_, s| format!("> {s}")),
+        ("prompt", |n, s| format!("│ {} {s} │", if n == 0 { '>' } else { ' ' })),
+        ("numbers", |n, s| format!("{:>4} {s}", n + 8)),
+        ("numbers of lines", |n, s| if n == 0 { format!("{:>4} {s}", 8) } else { format!("     {s}") }),
+        ("diff", |n, s| format!("{:>4} │ + {s}", n + 8)),
+        ("pane to the right", |n, s| format!("{s} │ src/file{n}.rs")),
+        ("column to the right", |n, s| format!("  {s}  Some1 of {n} files")),
+        ("pane to the left", |n, s| format!("src/file{n}.rs   │ {s}")),
+        ("panes on both sides", |n, s| format!("│ file{n} │ + {s} │ x{n}  Other2 text │")),
+    ];
+
     /// A program that breaks lines itself leaves no mark that a row goes on.
     #[test]
-    fn a_secret_the_program_broke_leaves_no_piece() {
-        let key = api_key();
-        assert_eq!(key.len(), 108);
-        for (left, right) in [("", ""), ("  ", ""), ("│ ", " │"), ("┃  ", "  ┃"), ("| ", " |"), ("▌ ", "")] {
-            // Over 2 rows, and over 3; with words before it one more.
-            for width in [60, 54, 40, 36] {
-                for (name, kind) in [("", ""), ("Authorization: ", "Bearer "), ("Authorization: ", "Basic ")] {
+    fn a_broken_secret_leaves_no_piece_in_any_layout() {
+        let password = format!("p{}/{}#{}", random(20, 3), random(20, 4), random(20, 5));
+        let secrets = [
+            ("KEY=", api_key(), " it is"),
+            ("-H 'Authorization: Bearer ", random(70, 1), "' it is"),
+            ("Authorization: Basic ", random(70, 2) + "==", ""),
+            ("{\"authorization\":\"", random(70, 6), "\"}"),
+            ("git clone https://someone:", random(60, 8), "@h.example/x.git it is"),
+            ("URL=postgres://someone:", password, "@db:5432/x"),
+        ];
+        for (layout, draw) in LAYOUTS {
+            for (name, secret, behind) in &secrets {
+                for width in [37, 58] {
+                    // So every place in it is at the end of a row once.
                     for before in 0..width {
-                        // The key begins anywhere in the row; the names before it are in one piece.
-                        let text = format!("{}{name}{kind}{key}", "x ".repeat(before / 2) + &" ".repeat(before % 2));
-                        if (text.len() - key.len()) / width != before / width {
-                            continue;
-                        }
-                        let rows: Vec<&str> = (0..text.len()).step_by(width).map(|i| &text[i..text.len().min(i + width)]).collect();
-                        let drawn: String = rows.iter().map(|r| format!("{left}{r:width$}{right}\r\n")).collect();
+                        let text = format!("{}{name}{secret}{behind}", "x".repeat(before.max(1) - 1) + &" ".repeat(before.min(1)));
+                        let rows = (0..text.len()).step_by(width).map(|i| &text[i..text.len().min(i + width)]);
+                        let drawn: Vec<String> = rows.enumerate().map(|(n, r)| draw(n, &format!("{r:width$}"))).collect();
                         // The widest text there is, and not nearly.
-                        for other in ["", &"wide ".repeat(19)] {
-                            let (seen, _) = seen(100, &format!("{other}\r\n{drawn}\r\nthe end"));
-                            assert_eq!(piece(&key, &seen), None, "{left} {width} {before}\n{seen}");
-                            assert!(seen.contains("‹密钥›") && seen.ends_with("\nthe end"), "{seen}");
+                        for other in ["above", &"wide ".repeat(30)] {
+                            let text = kept(&format!("{other}\n\n{}\n\nthe end", drawn.join("\n")));
+                            assert_eq!(piece(secret, &text), None, "{layout}, {width}, {before}:\n{text}");
+                            assert!(text.contains("‹密钥›") && text.ends_with("\n\nthe end"), "{text}");
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// As vim does with `set number`: it fills the row, and the next one begins with the blanks below the number.
+    #[test]
+    fn a_wrapped_row_may_have_an_edge() {
+        let key = api_key();
+        for edge in ["    ", "  │ ", "│", "  "] {
+            for before in 1..70 {
+                let text = format!("  1 {} {key}", "x".repeat(before));
+                let (first, rest) = text.split_at(80);
+                let (text, _) = seen(80, &format!("{first}{edge}{rest} it is\r\nnext"));
+                assert_eq!(piece(&key, &text), None, "{before} {text}");
+                assert!(text.ends_with(" it is\nnext"), "{text}");
             }
         }
     }
@@ -668,13 +747,23 @@ mod tests {
     fn the_rows_of_a_broken_secret_stay() {
         let key = api_key();
         let box_of = |a: &str, b: &str, c: &str| format!("╭────╮\n│ > {a} │\n│   {b} │\n│   {c} │\n╰────╯\nnext");
-        let rows = |s: String| s.split('\n').map(|r| (r.to_string(), false)).collect::<Vec<_>>();
-        let (text, _) = shot(rows(box_of(&key[..50], &key[50..100], &format!("{} is it", &key[100..]))));
+        let text = kept(&box_of(&key[..50], &key[50..100], &format!("{} is it", &key[100..])));
         assert_eq!(text, box_of("‹密钥›", "‹密钥›", "‹密钥› is it"));
         // The last row of the terminal's own width, whose rest is a single character.
         let mut e = Emu::new(107, 5);
         e.feed(format!("{}\r\n{}\r\n\r\nnext", &key[..107], &key[107..]).as_bytes());
-        assert_eq!(shot(e.plain()).0, "‹密钥›\n‹密钥›\n\nnext");
+        assert_eq!(shot(e.plain().0, 0).0, "‹密钥›\n‹密钥›\n\nnext");
+        // Beside other text.
+        let panes = |a: &str, b: &str, c: &str| format!("a.rs  │ KEY={a} │ 1 Open1234\nb.rs  │ {b} │ 2 Shut1234\nc.rs  │ {c} it is │ 3");
+        assert_eq!(kept(&panes(&key[..46], &key[46..96], &key[96..])), panes("‹密钥›", "‹密钥›", "‹密钥›"));
+    }
+
+    /// The names are not as wide as the secret above them, so at most one is taken for its rest.
+    #[test]
+    fn a_list_behind_a_secret_stays() {
+        let list = "src/Main2.java\nsrc/Other3.java\nREADME2.md\nCargo123.toml\n";
+        let text = kept(&format!("{}\nKEY={}\n{list}", "wide ".repeat(30), api_key()));
+        assert!(text.ends_with(list.split_once('\n').unwrap().1.trim_end()), "{text}");
     }
 
     #[test]
@@ -682,24 +771,21 @@ mod tests {
         let key = api_key();
         for above in ["above".into(), "wide".repeat(50)] {
             let list = |a: &str, b: &str| format!("{above}\nA={a}\nOPENAI_ORG=org-x1\nB2_Key_Name={b}\nDEBUG=true\nURL=\"http://h\"");
-            let rows = list(&key, &key).split('\n').map(|r| (r.to_string(), false)).collect();
-            assert_eq!(shot(rows).0, list("‹密钥›", "‹密钥›"));
+            assert_eq!(kept(&list(&key, &key)), list("‹密钥›", "‹密钥›"));
         }
     }
 
     #[test]
     fn prose_behind_a_secret_stays() {
         let text = |key: &str, next: &str| format!("{}end\nSet it to {key}\n{next}", "wide ".repeat(10));
-        let kept = |next: &str| {
-            let rows = text("sk-0123456789ab", next).split('\n').map(|r| (r.to_string(), false)).collect();
-            shot(rows).0 == text("‹密钥›", next)
-        };
-        assert!(kept("and restart the service afterwards."));
-        assert!(kept("afterwards restart it"));
-        assert!(kept("Port8080: the one it listens on"));
-        assert!(kept("重启服务"));
+        let stays = |next: &str| kept(&text("sk-0123456789ab", next)) == text("‹密钥›", next);
+        assert!(stays("and restart the service afterwards."));
+        assert!(stays("afterwards restart it"));
+        assert!(stays("Port8080: the one it listens on"));
+        assert!(stays("- restart the service"));
+        assert!(stays("重启服务"));
         // This could be the rest of it.
-        assert!(!kept("Ab3dEf9hIj"));
+        assert!(!stays("Ab3dEf9hIj"));
     }
 
     #[test]
@@ -710,7 +796,7 @@ mod tests {
             // A line of two rows is not as wide as both.
             let rows = vec![row(&"x".repeat(40), true), row("xx", false), row(&format!("{before} sk-0123456789"), false), row("ab it is", false)];
             let want = format!("{}\n{before} ‹密钥›\n{} it is", "x".repeat(42), if full { "‹密钥›" } else { "ab" });
-            assert_eq!(shot(rows), (want, false));
+            assert_eq!(shot(rows, 0), (want, false));
         }
     }
 
@@ -724,7 +810,7 @@ mod tests {
     #[test]
     fn a_secret_at_the_16_kb_cut_leaves_no_piece() {
         for behind in MAX_TEXT - 150..MAX_TEXT + 30 {
-            let (text, cut) = shot(vec![("x".repeat(500), false), (format!("{} {}", secret(), "y".repeat(behind)), false)]);
+            let (text, cut) = shot(vec![("x".repeat(500), false), (format!("{} {}", secret(), "y".repeat(behind)), false)], 0);
             assert!(cut && text.len() <= MAX_TEXT && !text.contains('Q') && !text.contains("sk-"), "{behind}");
         }
     }
@@ -733,27 +819,31 @@ mod tests {
     fn a_character_at_the_16_kb_cut_is_whole() {
         for end in ["", "a", "ab"] {
             let all = format!("{}{end}", "中".repeat(MAX_TEXT));
-            let (text, cut) = shot(vec![(all.clone(), false)]);
+            let (text, cut) = shot(vec![(all.clone(), false)], 0);
             assert!(cut && all.ends_with(&text) && (MAX_TEXT - 2..=MAX_TEXT).contains(&text.len()), "{}", text.len());
         }
         let all = "x".repeat(MAX_TEXT);
-        assert_eq!(shot(vec![(all.clone(), false)]), (all, false));
+        assert_eq!(shot(vec![(all.clone(), false)], 0), (all, false));
     }
 
     #[test]
     fn the_last_200_lines_are_kept() {
         let rows = |n: usize| (0..n).map(|i| (i.to_string(), false)).collect::<Vec<_>>();
-        let (text, cut) = shot(rows(250));
+        let (text, cut) = shot(rows(250), 0);
         assert_eq!(text.lines().collect::<Vec<_>>(), (50..250).map(|i| i.to_string()).collect::<Vec<_>>());
         assert!(cut);
         // Blank ones at the end do not count.
         let blank = [(String::new(), false), ("  ".into(), true), (String::new(), false)];
-        let (text, cut) = shot(rows(200).into_iter().chain(blank.clone()).collect());
+        let (text, cut) = shot(rows(200).into_iter().chain(blank.clone()).collect(), 0);
         assert!(text.starts_with("0\n1\n") && text.ends_with("\n199") && !cut);
         // Nor does a wrapped one count twice.
-        let (text, cut) = shot((0..400).map(|i| ("x".into(), i % 2 == 0)).collect());
+        let (text, cut) = shot((0..400).map(|i| ("x".into(), i % 2 == 0)).collect(), 0);
         assert_eq!((text, cut), (vec!["xx"; 200].join("\n"), false));
-        assert_eq!(shot(blank.to_vec()), (String::new(), false));
-        assert_eq!(shot(vec![]), (String::new(), false));
+        assert_eq!(shot(blank.to_vec(), 0), (String::new(), false));
+        assert_eq!(shot(vec![], 0), (String::new(), false));
+        // Those above the screen are not kept, nor missed.
+        let (text, cut) = shot(rows(250), 50);
+        assert!(text.starts_with("50\n51\n") && text.ends_with("\n249") && !cut);
+        assert_eq!(shot(rows(5), 5), (String::new(), false));
     }
 }

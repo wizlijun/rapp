@@ -1,195 +1,99 @@
-//! Takes the secrets that can be told by their looks out of what goes into a timeline. It is the best that can be done without
-//! knowing them, and it rather takes too much than too little.
+//! Takes the secrets that can be told by their looks out of what goes into a timeline: words with a well-known prefix, what
+//! follows `Authorization:` and `Bearer`, and the user and password in a URL. They are looked for in the [flows](flow) of the
+//! text, so a secret may be broken over rows.
+//!
+//! It is the best that can be done without knowing the secrets, and it rather takes a word too much than leaves a secret. What it
+//! does not find:
+//! - the rest of a secret whose beginning is gone: scrolled off the alternate screen, which has no scrollback, or erased;
+//! - a last piece of fewer than 8 characters when the row before is not full, or has other text to its right;
+//! - pieces that do not begin in the same pane or column, or have other marks before them than `+`, `-`, `>` and line numbers;
+//! - the rest of a URL's password when a row ends behind a `:` and up to 5 digits, which is a port, or behind an `@` in it;
+//! - a kind of `Authorization` other than `Basic`, `Bearer` and `Token` that is itself broken beside other text.
+
+mod flow;
 
 use super::saved::SECRET_PREFIXES;
-use crate::paths::width;
+use flow::{edge, flows, key_char, Flow, Joint};
 
 const MASK: &str = "‹密钥›";
 /// A word that begins like a secret and is shorter than this is none.
 const MIN_LEN: usize = 12;
-/// A word that has a digit, or capitals and small letters, may be a piece of a secret when it is at least this long.
-const MIN_PIECE: usize = 8;
-/// A row that ends at most this many columns before the widest one is full.
-const NEARLY: usize = 4;
 
-/// `s` with every secret that is known by its looks replaced: words with a well-known prefix, what follows
-/// `Authorization:` and `Bearer`, and the user and password in a URL. Of one at the end of a line, what looks like the rest of it
-/// on the next line is replaced too.
+/// `s`, a text that was sent, with every secret replaced.
 pub fn mask(s: &str) -> String {
-    replace(s, &[], false)
+    replace(s, &[], false, 0)
 }
 
-/// [`mask`] for a screen whose wrapped rows were joined. `seams` are the bytes where a row begins, in order: a secret may begin
-/// there whatever is before it, as the emulator can be wrong about a row going on. When a secret ends a full row, whatever the
-/// next one begins with is the rest of it: programs that break lines themselves leave no mark.
-pub(super) fn mask_joined(s: &str, seams: &[usize]) -> String {
-    replace(s, seams, true)
+/// [`mask`] for a screen whose wrapped rows were joined: `seams` are the bytes where a row begins, in order. What is before the
+/// byte `keep` only helps to find secrets, and is left out.
+pub(super) fn mask_joined(s: &str, seams: &[usize], keep: usize) -> String {
+    replace(s, seams, true, keep)
 }
 
-fn replace(s: &str, seams: &[usize], screen: bool) -> String {
-    let b = s.as_bytes();
-    let begins = |i: usize| {
-        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
-        // The letter of a `\n` is not a part of the word behind it.
-        i == 0 || !word(b[i - 1]) || i >= 2 && b[i - 2] == b'\\' || seams.binary_search(&i).is_ok()
-    };
-    // Each kind is looked for on its own: a secret that begins in another one may end behind it.
-    let mut found: Vec<(usize, usize)> = Vec::new();
-    let mut key_end = 0;
-    let (mut first, mut bearer) = (Ends { s, end: 0 }, Ends { s, end: 0 });
-    // Where the first word behind `Authorization:` ends, and the second one.
-    let mut second = (0, 0);
-    let mut urls = Urls { s, end: 0, at: None };
-    for i in 0..b.len() {
-        match b[i] {
-            b':' if b[i..].starts_with(b"://") => found.extend(urls.login(i + 3)),
-            b'a' | b'A' if named(b, i, b"authorization") => {
-                let Some(from) = value(s, i + 13, |c| c == ':') else { continue };
-                let to = first.of(from);
-                // `Bearer` has its own rule. Another word may be just the kind (`Basic`), so the next goes too.
-                if !s[from..to].eq_ignore_ascii_case("bearer") {
-                    if second.0 != to {
-                        second = (to, next_word(s, to).map_or(to, |next| word_end(s, next)));
-                    }
-                    found.push((from, second.1));
-                }
-            }
-            b'b' | b'B' if named(b, i, b"bearer") && begins(i) => {
-                if let Some(from) = value(s, i + 6, |c| c.is_whitespace() || c == ':' || c == '=') {
-                    let to = bearer.of(from);
-                    if !s[from..to].eq_ignore_ascii_case("bearer") {
-                        found.push((from, to));
-                    }
-                }
-            }
-            _ => {}
-        }
-        if i >= key_end && SECRET_PREFIXES.iter().any(|p| b[i..].starts_with(p.as_bytes())) && begins(i) {
-            let len = key_len(&b[i..]);
-            if len >= MIN_LEN {
-                key_end = i + len;
-                found.push((i, key_end));
-            }
-        }
-    }
-    found.retain(|(from, to)| from < to);
-    let rows = rows(s, seams);
-    let full = rows.iter().map(|r| r.widest).max().filter(|_| screen);
-    // Whether a secret is the last thing in the row.
-    let mut open = vec![false; rows.len()];
-    for &(from, to) in &found {
-        let n = rows.partition_point(|r| r.start <= from) - 1;
-        open[n] |= to >= rows[n].end;
-    }
-    for n in 1..rows.len() {
-        let (row, next) = (&rows[n - 1], &rows[n]);
-        let Some((from, to)) = rest(s, next, full.is_some_and(|w| row.width + NEARLY >= w)) else { continue };
-        if !open[n - 1] {
-            // So little of it may be in the row that it was not found.
-            let begin = |i: &usize| begins(*i) && begins_key(&s[*i..row.end], &s[from..to]);
-            let key = row.end - key_len_back(&b[row.start..row.end]).min(MIN_LEN - 1);
-            let Some(i) = (key..row.end).find(begin) else { continue };
-            found.push((i, row.end));
-        }
-        found.push((from, to));
-        open[n] |= to >= next.end;
-    }
-    found.sort_unstable();
-    let mut out = String::with_capacity(s.len());
-    let mut done = 0;
-    for (from, to) in found {
-        if from >= done {
-            out.push_str(&s[done..from]);
-            out.push_str(MASK);
-        }
-        done = done.max(to);
+fn replace(s: &str, seams: &[usize], screen: bool, keep: usize) -> String {
+    let found = flows(s, seams, screen).iter().flat_map(|f| f.back(merged(secrets(f)))).collect();
+    let mut out = String::with_capacity(s.len() - keep);
+    let mut done = keep;
+    for (from, to) in merged(found).into_iter().filter(|&(_, to)| to > keep) {
+        out.push_str(&s[done..from.max(keep)]);
+        out.push_str(MASK);
+        done = to;
     }
     out.push_str(&s[done..]);
     out
 }
 
-/// One line of the text.
-struct Row {
-    start: usize,
-    /// Behind its last character that is no blank or border.
-    end: usize,
-    /// The column of `end`, in the last of the rows the line was joined from.
-    width: usize,
-    /// The widest of those rows.
-    widest: usize,
-}
-
-fn rows(s: &str, mut seams: &[usize]) -> Vec<Row> {
-    let mut start = 0;
-    let row = |line: &str| {
-        let end = start + line.trim_end_matches(edge).len();
-        let (mut from, mut widest) = (start, 0);
-        while let Some((&seam, others)) = seams.split_first().filter(|(&seam, _)| seam <= start + line.len()) {
-            if seam < end {
-                widest = widest.max(width(s[from..seam].trim_end_matches(edge)));
-                from = seam;
-            }
-            seams = others;
+/// `spans` in order, with those that overlap or touch made one.
+fn merged(mut spans: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    spans.retain(|(from, to)| from < to);
+    spans.sort_unstable();
+    spans.dedup_by(|b, a| {
+        let one = b.0 <= a.1;
+        if one {
+            a.1 = a.1.max(b.1);
         }
-        let width = width(&s[from..end]);
-        let row = Row { start, end, width, widest: widest.max(width) };
-        start += line.len() + 1;
-        row
+        one
+    });
+    spans
+}
+
+/// Where the secrets are in `f`. Each kind is looked for on its own: one that begins in another may end behind it.
+fn secrets(f: &Flow) -> Vec<(usize, usize)> {
+    let b = f.text.as_bytes();
+    let begins = |i: usize| {
+        let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
+        // The letter of a `\n` is not a part of the word behind it. And the emulator can be wrong about a row going on.
+        i == 0 || !word(b[i - 1]) || i >= 2 && b[i - 2] == b'\\' || f.breaks(i)
     };
-    s.split('\n').map(row).collect()
+    let mut found = Vec::new();
+    let mut key_end = 0;
+    let mut urls = Urls { f, end: 0, at: None };
+    let (mut headers, mut bearer) = (Headers::new(f), Words { f, end: 0 });
+    for i in 0..b.len() {
+        match b[i] {
+            b':' if named(f, i, "://") => found.extend(urls.login(i + 3)),
+            b'a' | b'A' if named(f, i, "authorization") => found.extend(headers.value(i + 13)),
+            b'b' | b'B' if named(f, i, "bearer") && begins(i) => {
+                let value = value(f, i + 6, false).filter(|v| v.joint >= Joint::Value);
+                let span = value.map(|v| (v.from, bearer.end(v.from)));
+                found.extend(span.filter(|&(from, to)| !f.text[from..to].eq_ignore_ascii_case("bearer")));
+            }
+            _ => {}
+        }
+        if i >= key_end && SECRET_PREFIXES.iter().any(|p| b[i..].starts_with(p.as_bytes())) && begins(i) {
+            let end = f.end(i, Joint::Word, |s| !s.bytes().next().is_some_and(key_char));
+            if end - i >= MIN_LEN {
+                key_end = end;
+                found.push((i, end));
+            }
+        }
+    }
+    found
 }
 
-/// A blank, or a piece of the border that a program draws around text.
-fn edge(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '|' | '\u{2500}'..='\u{259f}')
-}
-
-fn key_char(c: &u8) -> bool {
-    c.is_ascii_alphanumeric() || b"_.+/=-".contains(c)
-}
-
-/// How many characters that can be in a key `b` begins with.
-fn key_len(b: &[u8]) -> usize {
-    b.iter().take_while(|c| key_char(c)).count()
-}
-
-/// How many of them it ends with.
-fn key_len_back(b: &[u8]) -> usize {
-    b.iter().rev().take_while(|c| key_char(c)).count()
-}
-
-/// What in `row` is the rest of a secret that ends the row before. Any word it begins with, when that one is `full`; else one that
-/// looks like a piece of a secret. Never the name of a setting.
-fn rest(s: &str, row: &Row, full: bool) -> Option<(usize, usize)> {
-    let text = s[row.start..row.end].trim_start_matches(edge);
-    let (word, behind) = text.split_at(key_len(text.as_bytes()));
-    let has = |f: fn(&u8) -> bool| word.as_bytes().iter().any(f);
-    let mixed = has(u8::is_ascii_digit) || has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase);
-    let piece = word.len() >= MIN_PIECE && mixed && !behind.starts_with(':');
-    let from = row.end - text.len();
-    (!word.is_empty() && (full || piece) && !setting(text)).then_some((from, from + word.len()))
-}
-
-/// Whether `text` begins with a name, `=` and a value. A `=` with no value behind it ends many a secret.
-fn setting(text: &str) -> bool {
-    let Some((name, value)) = text.split_once('=') else { return false };
-    let value = value.trim_start_matches(quote);
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && key_len(name.as_bytes()) == name.len()
-        && value.starts_with(|c: char| c.is_alphanumeric() || "/~.$<*-".contains(c))
-}
-
-/// Whether `head`, the end of a row, and `rest` make a word with a known prefix, which may itself be broken.
-fn begins_key(head: &str, rest: &str) -> bool {
-    let known = |p: &&str| match p.strip_prefix(head) {
-        Some(more) => rest.starts_with(more),
-        None => head.starts_with(*p),
-    };
-    head.len() + rest.len() >= MIN_LEN && SECRET_PREFIXES.iter().any(known)
-}
-
-fn named(b: &[u8], i: usize, name: &[u8]) -> bool {
-    b.get(i..i + name.len()).is_some_and(|w| w.eq_ignore_ascii_case(name))
+/// Whether `name` is at `i`, in capitals or not.
+fn named(f: &Flow, i: usize, name: &str) -> bool {
+    f.text.as_bytes().get(i..i + name.len()).is_some_and(|w| w.eq_ignore_ascii_case(name.as_bytes()))
 }
 
 /// The quotes around a value, and the backslash before them or before a blank.
@@ -197,46 +101,93 @@ fn quote(c: char) -> bool {
     matches!(c, '"' | '\'' | '`' | '\\')
 }
 
-/// Where the value of the name that ends at `end` begins: behind what `between` takes, of which there must be some, and quotes,
-/// blanks and borders around it.
-fn value(s: &str, end: usize, between: impl Fn(char) -> bool) -> Option<usize> {
-    let rest = s[end..].trim_start_matches(quote);
-    let value = rest.trim_start_matches(between);
-    (value.len() < rest.len()).then(|| s.len() - value.trim_start_matches(|c| quote(c) || edge(c)).len())
+/// The value of a name.
+struct Found {
+    from: usize,
+    /// The weakest between it and what parts it from its name.
+    joint: Joint,
 }
 
-/// Where the next word of a value begins whose first one ends at `end`; none when the value or the line ends there.
-fn next_word(s: &str, end: usize) -> Option<usize> {
-    let rest = &s[end..];
-    let blank = |c: char| c == ' ' || c == '\t';
-    rest.trim_start_matches('\\').starts_with(blank).then(|| s.len() - rest.trim_start_matches(|c| blank(c) || quote(c)).len())
+/// The value of the name that ends at `end`: behind a `:`, or unless there must be a `colon` a blank, a `=` or a new row. Quotes,
+/// blanks and borders around that are passed over.
+fn value(f: &Flow, end: usize, colon: bool) -> Option<Found> {
+    let at = |rest: &str| f.text.len() - rest.len();
+    let rest = f.text[end..].trim_start_matches(quote);
+    let behind = rest.trim_start_matches(|c: char| c == ':' || !colon && (c.is_whitespace() || c == '='));
+    if behind.len() == rest.len() && (colon || !f.breaks(at(rest))) {
+        return None;
+    }
+    let from = at(behind.trim_start_matches(|c| quote(c) || edge(c)));
+    (from < f.text.len()).then(|| Found { from, joint: f.weakest(at(behind) - 1, from) })
 }
 
 /// Where the word at `from` ends: at a blank or a quote, without the backslashes before it.
-fn word_end(s: &str, from: usize) -> usize {
-    let rest = &s[from..];
-    let end = rest.find(|c: char| c.is_whitespace() || quote(c) && c != '\\').unwrap_or(rest.len());
-    from + rest[..end].trim_end_matches('\\').len()
+fn word_end(f: &Flow, from: usize) -> usize {
+    let end = f.end(from, Joint::Word, |s| s.starts_with(|c: char| c.is_whitespace() || quote(c) && c != '\\'));
+    from + f.text[from..end].trim_end_matches('\\').len()
 }
 
 /// [`word_end`] for places one behind the other: it goes over each byte once, however many of them are in one word.
-struct Ends<'a> {
-    s: &'a str,
+struct Words<'a> {
+    f: &'a Flow,
     end: usize,
 }
 
-impl Ends<'_> {
-    fn of(&mut self, from: usize) -> usize {
+impl Words<'_> {
+    fn end(&mut self, from: usize) -> usize {
         if from >= self.end {
-            self.end = word_end(self.s, from);
+            self.end = word_end(self.f, from);
         }
         self.end
     }
 }
 
-/// Finds the user and password in URLs, going over each byte once like [`Ends`].
+/// Finds the values of `Authorization:`, going over each byte once like [`Words`].
+struct Headers<'a> {
+    f: &'a Flow,
+    known: Words<'a>,
+    first: Words<'a>,
+    /// Where the first word of the last value ends, and the second.
+    second: (usize, usize),
+}
+
+impl Headers<'_> {
+    fn new(f: &Flow) -> Headers<'_> {
+        Headers { f, known: Words { f, end: 0 }, first: Words { f, end: 0 }, second: (0, 0) }
+    }
+
+    /// The value of the name that ends at `end`.
+    fn value(&mut self, end: usize) -> Option<(usize, usize)> {
+        let Found { from, joint } = value(self.f, end, true)?;
+        // Its first word may say what kind of secret follows. [`secrets`] looks for `Bearer` itself.
+        for kind in ["bearer", "basic", "token"].into_iter().filter(|kind| named(self.f, from, kind)) {
+            if let Some(v) = value(self.f, from + kind.len(), false).filter(|v| v.joint >= Joint::Value) {
+                return (kind != "bearer").then(|| (from, self.known.end(v.from)));
+            }
+        }
+        if joint < Joint::Value {
+            return None;
+        }
+        // There are other kinds, so the next word goes too.
+        let first = self.first.end(from);
+        if self.second.0 != first {
+            self.second = (first, next_word(self.f, first).map_or(first, |next| word_end(self.f, next)));
+        }
+        Some((from, self.second.1))
+    }
+}
+
+/// Where the next word of a value begins whose first one ends at `end`; none when the value or the row ends there.
+fn next_word(f: &Flow, end: usize) -> Option<usize> {
+    let rest = &f.text[end..];
+    let blank = |c: char| c == ' ' || c == '\t';
+    let goes_on = !f.breaks(end) && rest.trim_start_matches('\\').starts_with(blank);
+    goes_on.then(|| f.text.len() - rest.trim_start_matches(|c| blank(c) || quote(c)).len())
+}
+
+/// Finds the user and password in URLs, going over each byte once like [`Words`].
 struct Urls<'a> {
-    s: &'a str,
+    f: &'a Flow,
     /// Where the word ends that was looked at last, and its last `@`.
     end: usize,
     at: Option<usize>,
@@ -245,23 +196,45 @@ struct Urls<'a> {
 impl Urls<'_> {
     /// Where they are in the URL whose host should begin at `from`; none when there is no password.
     fn login(&mut self, from: usize) -> Option<(usize, usize)> {
-        let rest = &self.s[from..];
-        let host = &rest[..rest.find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#')).unwrap_or(rest.len())];
+        let text = &self.f.text;
+        let host = &text[from..self.reach(from, &['/', '?', '#'])];
         if let Some(at) = host.rfind('@') {
             return host[..at].contains(':').then_some((from, from + at));
         }
         // What is behind the colon is a port, or the beginning of a password with a `/`, `?` or `#` in it.
-        let (_, port) = host.rsplit_once(':')?;
-        if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) {
+        let (name, port) = host.rsplit_once(':')?;
+        if is_port(port) && (name.contains('.') || name.ends_with(']') || name.eq_ignore_ascii_case("localhost")) {
             return None;
         }
         if from >= self.end {
-            let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
-            self.end = from + word.len();
-            self.at = word.rfind('@').map(|at| from + at);
+            self.end = self.reach(from, &[]);
+            self.at = text[from..self.end].rfind('@').map(|at| from + at);
         }
         self.at.filter(|&at| at > from).map(|at| (from, at))
     }
+
+    /// How far the URL goes on from `from`, at most to one of `stops`. While there is no `@` yet it goes on with the next row, unless it
+    /// ends with a port, or before the end of the row.
+    fn reach(&self, from: usize, stops: &[char]) -> usize {
+        let text = &self.f.text;
+        let stop = |s: &str| {
+            // A quote can be in a password, but not where a JSON string ends.
+            let ends = |rest: &str| rest.starts_with([',', '}', ']']);
+            s.starts_with(char::is_whitespace) || s.starts_with(stops) || s.strip_prefix(['"', '\'']).is_some_and(ends)
+        };
+        let (mut login, mut colon) = (false, None);
+        self.f.end_if(from, stop, |joint, start, end| {
+            let row = &text[start..end];
+            login |= row.contains('@');
+            colon = row.rfind(':').map(|n| start + n + 1).or(colon);
+            let port = colon.is_some_and(|colon| is_port(&text[colon..end]));
+            joint == Joint::Same || !login && !port && (start == from || !self.f.has_place(start))
+        })
+    }
+}
+
+fn is_port(s: &str) -> bool {
+    (1..=5).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -347,6 +320,14 @@ mod tests {
             ("https://u:/p@h/x", "https://‹密钥›@h/x"),
             ("https://u:p'q\"r@h/x", "https://‹密钥›@h/x"),
             ("https://a/x https://u:p@h", "https://a/x https://‹密钥›@h"),
+            ("https://u:123/p@h/x https://u:1234567/p@h", "https://‹密钥›@h/x https://‹密钥›@h"),
+            // Broken by a program.
+            ("https://u:pa\nss@h/x", "https://‹密钥›\n‹密钥›@h/x"),
+            ("│ https://u:pass │\n│ @h/x          │", "│ https://‹密钥› │\n│ @h/x          │"),
+            ("https:\n//u:pass@h/x", "https:\n//‹密钥›@h/x"),
+            ("https://u\n:pass@h/x", "https://‹密钥›\n‹密钥›@h/x"),
+            ("https://u:pa  one\n  ss@h/x  two", "https://‹密钥›  one\n  ‹密钥›@h/x  two"),
+            ("https://u:p@h\nme@x: hi", "https://‹密钥›@h\nme@x: hi"),
         ] {
             assert_eq!(mask(text), want, "{text}");
         }
@@ -371,6 +352,10 @@ mod tests {
             "forbearer of news",
             "https://h/x https://h:80/x http://localhost:5173/@vite/client",
             "ssh://git@h:22/x me@h a://",
+            "http://h:8080\nme@h:~ $ http://h.example\nme@h:~ $",
+            "https://h.example:443/x@y http://[::1]:80/@x",
+            "{\"homepage\":\"https://github.com\",\"email\":\"a@b.c\"}",
+            "['https://h:x','a@b.c'] [\"https://h:x\"],a@b.c",
             "中文，没有密钥 😀",
         ] {
             assert_eq!(mask(text), text);
@@ -381,7 +366,14 @@ mod tests {
     #[test]
     fn the_rest_of_a_secret_on_the_next_line() {
         for (text, want) in [
-            ("sk-0123456789\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
+            ("sk-0123456789\nAb3dEf9h01\n0123abcd x", "‹密钥›\n‹密钥›\n‹密钥› x"),
+            // The second row would have had place for more.
+            ("sk-0123456789\nAb3dEf9h\n0123abcd x", "‹密钥›\n‹密钥›\n0123abcd x"),
+            ("+ sk-0123456789\n+ Ab3dEf9h01", "+ ‹密钥›\n+ ‹密钥›"),
+            ("sk-0123456789  two\nAb3dEf9h01  Three333", "‹密钥›  two\n‹密钥›  Three333"),
+            ("Authoriz\nation: Bea\nrer abc", "Authoriz\nation: Bea\nrer ‹密钥›"),
+            ("Authorization: Ba\nsic abc x", "Authorization: ‹密钥›\n‹密钥› x"),
+            ("Bearer\nDEBUG=true", "Bearer\nDEBUG=true"),
             ("sk-0123456789 │  \n│  Ab3dEf9h", "‹密钥› │  \n│  ‹密钥›"),
             ("sk-0123\n456789Ab", "‹密钥›\n‹密钥›"),
             ("s\nk-0123456789", "‹密钥›\n‹密钥›"),
@@ -404,19 +396,30 @@ mod tests {
     fn a_secret_may_begin_at_a_seam() {
         let text = "wordsk-0123456789 wordBearer abc";
         assert_eq!(mask(text), text);
-        assert_eq!(mask_joined(text, &[4, 22]), "word‹密钥› wordBearer ‹密钥›");
+        assert_eq!(mask_joined(text, &[4, 22], 0), "word‹密钥› wordBearer ‹密钥›");
     }
 
-    /// Each of these takes minutes when every match looks through the rest of its word again.
+    /// Four times the text takes four times as long, and not sixteen.
     #[test]
     fn long_words_take_linear_time() {
-        let started = std::time::Instant::now();
-        for piece in ["Authorization:", "Bearer:", "Authorization:Bearer=", "://a:b/", "://a:b@", "sk-", "sk-a ", "eyJ=", "a", "\\", "\"", "中", "│", "sk-0123456789\n", "sk-\n", "Bearer\n│ ", "Bearer "] {
-            let text = piece.repeat((1 << 19) / piece.len());
-            mask(&text);
-            mask(&format!("Authorization: {text} {text}"));
-            mask(&format!("{text}a{}", " ".repeat(1 << 19)));
+        let pieces = [
+            "Authorization:", "Bearer:", "Authorization:Bearer=", "Authorization:Basic:", "://a:b/", "://a:b@", "://a", "sk-", "sk-a ", "eyJ=",
+            "a", "\\", "\"", "中", "│", "a│", "a  ", "sk-0123456789\n", "sk-\n", "Bearer\n│ ", "Bearer ", "://a:b\n", "a1B2c3D4:\n", "a1B2c3D4  b\n",
+        ];
+        for piece in pieces {
+            let time = |size: usize| {
+                let text = piece.repeat(size / piece.len());
+                let texts = [format!("Authorization: {text} {text}"), format!("{text}a{}", " ".repeat(size)), format!("://a:{text}")];
+                let once = |_| {
+                    let started = std::time::Instant::now();
+                    texts.iter().for_each(|t| drop(mask_joined(t, &[], 0)));
+                    started.elapsed()
+                };
+                (0..3).map(once).min().unwrap()
+            };
+            // Something else may have had the processor.
+            let fits = (0..5).any(|_| time(1 << 14) < 9 * time(1 << 12));
+            assert!(fits, "{piece:?}");
         }
-        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     }
 }

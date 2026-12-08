@@ -12,8 +12,8 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 
 /// Rows of scrollback the emulator keeps.
 const HISTORY: usize = 10_000;
-/// The most rows of scrollback that [`Emu::plain`] goes back to the beginning of the line at the top of the screen.
-const MAX_ABOVE: usize = 200;
+/// The rows of scrollback that [`Emu::plain`] has before the screen: enough for a token of 4 KB in 80 columns.
+const ABOVE: usize = 50;
 
 /// What the program asked of the keyboard.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -237,25 +237,25 @@ impl Emu {
     }
 
     /// The rows of [`page(0)`](Emu::page), each with whether the next one goes on with its line. One that does keeps the blanks
-    /// at its end, so that joined rows are the text as it was written. A line that begins above the screen is there from its
-    /// beginning: its rest alone could be that of a secret.
-    pub fn plain(&self) -> Vec<(String, bool)> {
+    /// at its end, so that joined rows are the text as it was written. Before them are rows of scrollback, and how many is told:
+    /// the screen may begin with the rest of a secret. The alternate screen has none.
+    pub fn plain(&self) -> (Vec<(String, bool)>, usize) {
         let g = self.term.grid();
         let goes_on = |r: i32| g[Line(r)][Column(g.columns() - 1)].flags.contains(Flags::WRAPLINE);
-        let most = g.history_size().min(MAX_ABOVE) as i32;
-        let above = (1..=most).take_while(|&n| goes_on(-n)).count() as i32;
-        // A suggestion is left out to its end, for the same reason.
+        let above = g.history_size().min(ABOVE);
+        // A suggestion is left out to its end: that could be the rest of a secret too.
         let (at, bottom) = (g.cursor.point.line.0, g.screen_lines() as i32 - 1);
-        let (mut rows, _) = self.plain_rows(above, (at..bottom).find(|&r| !goes_on(r)).unwrap_or(bottom));
-        while rows.last().is_some_and(|r| r.trim_end().is_empty()) {
+        let (mut rows, _) = self.plain_rows(above as i32, (at..bottom).find(|&r| !goes_on(r)).unwrap_or(bottom));
+        while rows.len() > above && rows.last().is_some_and(|r| r.trim_end().is_empty()) {
             rows.pop();
         }
-        let last = rows.len() as i32 - above - 1;
+        let first = -(above as i32);
+        let last = first + rows.len() as i32 - 1;
         let with = |(r, text): (i32, String)| match r < last && goes_on(r) {
             true => (text, true),
             false => (text.trim_end().to_string(), false),
         };
-        (-above..).zip(rows).map(with).collect()
+        ((first..).zip(rows).map(with).collect(), above)
     }
 
     /// The screen's rows and `above` rows of scrollback before them as plain text, and the dim text that is not in it
@@ -852,10 +852,12 @@ mod tests {
         assert_eq!((p.text.as_str(), p.cut.as_str()), ("中     |", "试试"));
     }
 
+    /// The rows of the screen. Those above it are looked at in `plain_rows_have_some_above_them`.
     fn plain(cols: u16, rows: u16, bytes: &str) -> Vec<(String, bool)> {
         let mut e = Emu::new(cols, rows);
         e.feed(bytes.as_bytes());
-        e.plain()
+        let (rows, above) = e.plain();
+        rows[above..].to_vec()
     }
 
     fn rows(want: &[(&str, bool)]) -> Vec<(String, bool)> {
@@ -884,10 +886,19 @@ mod tests {
     }
 
     #[test]
-    fn plain_rows_begin_where_the_top_line_does() {
-        assert_eq!(plain(4, 2, "one\r\nabcdefghij\r\nk"), rows(&[("abcd", true), ("efgh", true), ("ij", false), ("k", false)]));
-        // Not at any price.
-        assert_eq!(plain(4, 2, &"x".repeat(4000)).len(), 2 + MAX_ABOVE);
+    fn plain_rows_have_some_above_them() {
+        let mut e = Emu::new(4, 2);
+        e.feed(b"one\r\n\r\nabcdefghij\r\nk");
+        let want = [("one", false), ("", false), ("abcd", true), ("efgh", true), ("ij", false), ("k", false)];
+        assert_eq!(e.plain(), (rows(&want), 4));
+        // Nothing on the screen: its rows went into the scrollback.
+        e.feed(b"\x1b[2J");
+        assert_eq!(e.plain(), (rows(&want), 6));
+        // Not at any price, and the alternate screen has none.
+        e.feed("x".repeat(4000).as_bytes());
+        assert_eq!((e.plain().0.len(), e.plain().1), (2 + ABOVE, ABOVE));
+        e.feed(b"\x1b[?1049h\x1b[Ha");
+        assert_eq!(e.plain(), (rows(&[("a", false)]), 0));
     }
 
     #[test]
