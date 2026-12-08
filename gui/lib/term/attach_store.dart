@@ -1,6 +1,7 @@
 // The attachments of one text terminal's writing panel (session-resources spec §15): each is copied when it is added, and
 // that copy is what is sent.
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -14,13 +15,15 @@ const attachDenied = '这个位置的文件不能送';
 final _plainPosix = RegExp(r'^(?:[A-Za-z0-9_@%+=:,./-]|[^\x00-\x7f\s])+$');
 final _plainWindows = RegExp(r'^(?:[A-Za-z0-9_.:\\/~+-]|[^\x00-\x7f\s])+$');
 
-final _expands = RegExp(r'[$`]');
+/// What PowerShell reads in double quotes: what it expands, and the curly quotes, which are quotes to it.
+final _notInDouble = RegExp(r'[$`‘’‚‛“”„]');
+final _singleQuote = RegExp("['‘’‚‛]");
 
 /// [path] as it is typed into a shell: in quotes when it has whitespace or a character a shell reads. Single ones for a
-/// path that starts with `/`, double ones for a Windows path, unless PowerShell would expand something in those.
+/// path that starts with `/`, double ones for a Windows path, unless PowerShell would read something in those.
 String quotedPath(String path) {
   if (path.startsWith('/')) return _plainPosix.hasMatch(path) ? path : "'${path.replaceAll("'", r"'\''")}'";
-  if (_expands.hasMatch(path)) return "'${path.replaceAll("'", "''")}'";
+  if (_notInDouble.hasMatch(path)) return "'${path.replaceAllMapped(_singleQuote, (m) => '${m[0]}${m[0]}')}'";
   return _plainWindows.hasMatch(path) ? path : '"$path"';
 }
 
@@ -161,6 +164,7 @@ class AttachStore {
     final dir = await at.createTemp(); // mode 700
     try {
       final copy = await write('${dir.path}${Platform.pathSeparator}$name');
+      await _timed(copy);
       final bytes = await copy.length();
       if (bytes > maxAttach) throw const _Refused(attachTooBig); // it grew
       final a = Attachment._(number(), name, copy.path, origin, bytes, image);
@@ -169,6 +173,20 @@ class AttachStore {
     } catch (_) {
       dir.deleteSync(recursive: true);
       rethrow;
+    }
+  }
+
+  /// The time of the last copy made in this run, in seconds: that is as fine as Dart sets it.
+  static int _last = 0;
+
+  /// Gives [copy] a time of its own, later than that of every copy before it. A file that is put again is known by its name,
+  /// size and time, and a plain copy can have the time of its original.
+  static Future<void> _timed(File copy) async {
+    _last = math.max(_last + 1, DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    try {
+      await copy.setLastModified(DateTime.fromMillisecondsSinceEpoch(_last * 1000));
+    } on FileSystemException {
+      // not where the copy of a read-only file is read-only too (Windows): it can be sent all the same
     }
   }
 

@@ -278,8 +278,13 @@ class FakeTermSessionPort extends TermSessionPort {
   /// What [paste] answers (null: it went in).
   String? pasteReply;
 
+  /// The pane in view; null: it is not told.
+  String? inView;
   @override
-  void sendKeys(Object sid, List<String> keys) => calls.add(('keys', {'sid': sid, 'keys': keys}));
+  String? paneInView(Object sid) => inView;
+
+  @override
+  void sendKeys(Object sid, List<String> keys, {String? pane}) => calls.add(('keys', {'sid': sid, 'keys': keys}));
   @override
   void type(Object sid, String text) => calls.add(('type', {'sid': sid, 'text': text}));
   @override
@@ -289,8 +294,8 @@ class FakeTermSessionPort extends TermSessionPort {
   Completer<String?>? pasteWait;
 
   @override
-  Future<String?> paste(Object sid, String data, {bool enter = false}) async {
-    calls.add(('paste', {'sid': sid, 'data': data, 'enter': enter}));
+  Future<String?> paste(Object sid, String data, {bool enter = false, String? pane}) async {
+    calls.add(('paste', {'sid': sid, 'data': data, 'enter': enter, 'pane': ?pane}));
     final w = pasteWait;
     return w == null ? pasteReply : w.future;
   }

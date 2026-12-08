@@ -193,8 +193,8 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
 }
 
 /// Sends a file the app has picked or made, for a person (`ui`), with one line in the trace:
-/// `{"event":"res_put","id","tag","path","addr"}` with its path there. `again`: the last one of it ended as `no answer`, so it may
-/// be there. Only where there is no service: on a computer every file that leaves passes that one's check.
+/// `{"event":"res_put","id","tag","path","addr"}` with its path there. `again`: not the first one of it, and none
+/// before succeeded, however it ended: it may be there. Only where there is no service: on a computer every file that leaves passes that one's check.
 pub(crate) async fn put(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     hub.check_owns_access()?;
     let s = |k: &str| v[k].as_str().with_context(|| format!("missing {k}"));

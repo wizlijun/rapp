@@ -885,6 +885,156 @@ void main() {
     });
   });
 
+  group('发送 while attachments are on their way', () {
+    const a = BlockChip(1, '[a]', kind: 'file', bytes: 1, name: 'a', path: '/a');
+    late Completer<PasteResult> coming;
+    late List<Submit> answers;
+    void press() => m.submit().then(answers.add);
+    setUp(() {
+      answers = [];
+      coming = Completer();
+      ed.value = '看';
+    });
+    void bring() {
+      m.applyPending(coming.future).ignore();
+      m.attachmentsComing();
+    }
+
+    test('it waits, and says so at once; then all goes together, and once', () async {
+      bring();
+      m.note('别的');
+      press();
+      await pumpEventQueue();
+      expect((answers.length, m.hint, m.busy, ed.value), (0, '正在准备附件…', true, '看'));
+      press();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      expect(m.submitText('话'), isA<SubmitNothing>());
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.last as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+      expect((answers.length, ed.value, m.sending), (2, '', true));
+      m.done(2, null);
+      expect(dropped, [1]);
+      expect(m.busy, isFalse);
+    });
+
+    test('an empty box: the attachments alone, not a bare Return', () async {
+      ed.value = '';
+      bring();
+      press();
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'block': 1},
+      ]);
+    });
+
+    for (final (what, r, held) in [
+      ('none could be had', const PasteResult(status: '太大了'), 0),
+      ('only some could be had', const PasteResult(blocks: [a], status: '太大了'), 1),
+    ]) {
+      test('$what: nothing is sent, all of it stays in the panel with the reason', () async {
+        m.open = true;
+        bring();
+        press();
+        await pumpEventQueue();
+        m.open = false;
+        coming.complete(r);
+        await pumpEventQueue();
+        expect(answers.single, isA<SubmitNothing>());
+        expect((m.hint, m.open, m.busy), ('太大了；还没有发', true, false));
+        expect((m.plainText(ed.value), m.attachments.length, dropped.length), ('看', held, 0));
+        // The next press is an ordinary one.
+        press();
+        await pumpEventQueue();
+        expect((answers.last as SubmitPieces).pieces.length, 1 + held);
+      });
+    }
+
+    test('it fails, or nothing comes of it: it ends all the same, and nothing is sent', () async {
+      for (final fails in [true, false]) {
+        coming = Completer();
+        bring();
+        press();
+        await pumpEventQueue();
+        fails ? coming.completeError(StateError('x')) : coming.complete(const PasteResult());
+        await pumpEventQueue();
+        expect(answers.last, isA<SubmitNothing>());
+        expect((m.busy, m.hint, ed.value), (false, '附件没能加上；还没有发', '看'));
+      }
+    });
+
+    test('a picker that is merely open holds nothing up', () async {
+      m.applyPending(coming.future).ignore();
+      press();
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'text': '看'},
+      ]);
+      coming.complete(const PasteResult());
+      await pumpEventQueue();
+    });
+
+    test('nor does one that is open beside files that are in already', () async {
+      final one = Object(), files = Completer<PasteResult>();
+      m.applyPending(files.future).ignore();
+      m.applyPending(coming.future).ignore(); // the picker
+      m.attachmentsComing(one);
+      press();
+      await pumpEventQueue();
+      expect(answers, isEmpty);
+      files.complete(PasteResult(blocks: const [a], of: one));
+      await pumpEventQueue();
+      expect((answers.single as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+      expect((m.bringing, m.hint), (true, null));
+      coming.complete(const PasteResult());
+      await pumpEventQueue();
+    });
+
+    test('the session is closed: it ends', () async {
+      final own = ComposerModel()..draft = '看';
+      own.applyPending(coming.future).ignore();
+      own.attachmentsComing();
+      unawaited(own.submit().then(answers.add));
+      await pumpEventQueue();
+      expect(answers, isEmpty);
+      own.dispose();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+    });
+
+    test('a reconnect: it ends, and the one that goes on has it all and says that it was not sent', () async {
+      final old = ComposerModel()..draft = '看';
+      old.applyPending(coming.future).ignore();
+      old.attachmentsComing();
+      unawaited(old.submit().then(answers.add));
+      final fresh = ComposerModel()..adoptFrom(old, keepBlocks: true);
+      addTearDown(fresh.dispose);
+      old.dispose();
+      await pumpEventQueue();
+      expect(answers.single, isA<SubmitNothing>());
+      expect(fresh.status, '连接断过，还没有发，再按一次「发送」');
+      unawaited(fresh.submit().then(answers.add));
+      await pumpEventQueue();
+      expect(answers.length, 1, reason: 'they are still on their way');
+      coming.complete(const PasteResult(blocks: [a]));
+      await pumpEventQueue();
+      expect((answers.last as SubmitPieces).pieces, [
+        {'text': '看'},
+        {'block': 1},
+      ]);
+    });
+  });
+
   group('adoptFrom with keepBlocks (a terminal)', () {
     late ComposerModel fresh;
     late List<int> dropped;

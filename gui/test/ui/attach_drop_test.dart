@@ -362,6 +362,41 @@ void main() {
       expect((s.sendBlocked(1), rs.composer.blocks.length, left()), (true, 0, false));
     });
 
+    testDrop('what cannot be taken as an attachment is pasted as the text that came with it', (tester) async {
+      await show(tester);
+      await open(tester, 'term:pty:a');
+      String? text;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (call) async => call.method == 'Clipboard.getData' && text != null ? {'text': text} : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final rs = s.remote[1]!, c = rs.composer;
+      final image = SessionCopy('image', bytes: Uint8List(1));
+      source.givesCopies = true;
+
+      // No panel: one line or several, straight in.
+      rs.setProfile(const ResolvedProfile(name: 'term', composer: false));
+      text = 'https://a.b/c.png';
+      await paste(tester, image);
+      text = 'a.pdf\rb.pdf';
+      await paste(tester, SessionCopy('files', files: [copyOf('a'), copyOf('b')]));
+      expect(pastes(), ['https://a.b/c.png', 'a.pdf\rb.pdf']);
+      expect((c.open, left(), find.text(termNoText).evaluate().length), (false, false, 0));
+      source.broken = CopyTooBig();
+      await paste(tester, image);
+      source.broken = null;
+      expect(pastes().length, 3);
+
+      // Nobody to put it: several lines go into the panel.
+      rs.setProfile(const ResolvedProfile(name: 'term'));
+      term.files = null;
+      text = 'x.png';
+      await paste(tester, image);
+      expect((pastes().last, pastes().length, c.open), ('x.png', 4, false));
+      text = 'a\nb';
+      await paste(tester, image);
+      expect((pastes().length, c.open, editor(tester), c.blocks.length), (4, true, 'a\nb', 0));
+    });
+
     testDrop('files that take long open the panel at once, which says so after half a second', (tester) async {
       await show(tester);
       await open(tester, 'term:pty:a');

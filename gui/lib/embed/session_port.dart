@@ -142,10 +142,13 @@ class BlockChip {
 /// What a composer paste or attach produced: text to insert, blocks to add, a status to show,
 /// or nothing.
 class PasteResult {
-  const PasteResult({this.text, this.blocks = const [], this.status});
+  const PasteResult({this.text, this.blocks = const [], this.status, this.of});
   final String? text;
   final List<BlockChip> blocks;
   final String? status;
+
+  /// The paste, pick or drop it is the result of, as [AttachComingEvent.of] names it; null: it has no name.
+  final Object? of;
 }
 
 /// A composer send finished: `sent` pieces went out, then `failure` if one failed.
@@ -300,7 +303,10 @@ class TransferStatusEvent extends SessionEvent {
 
 /// Files for a terminal's writing panel are being got or copied; the picker, if there was one, is gone.
 class AttachComingEvent extends SessionEvent {
-  const AttachComingEvent(super.sid);
+  const AttachComingEvent(super.sid, [this.of]);
+
+  /// Which paste, pick or drop: its result has the same ([PasteResult.of]).
+  final Object? of;
 }
 
 enum TransferState { running, done, failed, cancelled }

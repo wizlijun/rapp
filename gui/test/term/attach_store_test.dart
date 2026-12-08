@@ -60,6 +60,25 @@ void main() {
     expect(store[1], same(r.added.first));
   }, testOn: '!windows');
 
+  test('each copy has a time of its own, later than the one before it, whatever the file has', () async {
+    final a = put('a/x.md'), b = put('b/x.md', 'again');
+    for (final f in [a, b]) {
+      File(f).setLastModifiedSync(DateTime(2020));
+    }
+    final r = await store.addFiles([a, b, a]);
+    final all = [...r.added, await store.addImage(Uint8List(1)), await store.addImage(Uint8List(1))];
+    int time(Attachment x) => File(x.staged).lastModifiedSync().millisecondsSinceEpoch;
+    final times = all.map(time).toList();
+    for (var i = 1; i < times.length; i++) {
+      expect(times[i], greaterThan(times[i - 1]));
+    }
+    expect(times.first, greaterThan(DateTime(2021).millisecondsSinceEpoch));
+    // Another terminal's is no exception. And a copy keeps its time: a put that broke off goes on by it.
+    final other = AttachStore(root: () => root, denied: () => denied, number: () => ++last);
+    expect(time((await other.addFiles([a])).added.single), greaterThan(times.last));
+    expect(all.map(time), times);
+  });
+
   test('a moved data root is followed', () async {
     final a = put('a.txt');
     await store.addFiles([a]);
@@ -209,6 +228,13 @@ void main() {
       r'C:\a\$env.md': r"'C:\a\$env.md'",
       r'C:\a\b`n.md': r"'C:\a\b`n.md'",
       r"C:\a b\it's $5.md": r"'C:\a b\it''s $5.md'",
+      // It takes the curly ones for quotes too: three double ones, four single ones.
+      r'C:\a”;calc;“.png': r"'C:\a”;calc;“.png'",
+      r'C:\a„ b.png': r"'C:\a„ b.png'",
+      r'C:\it’s $5.md': r"'C:\it’’s $5.md'",
+      r"C:\it’s '5'.md": r"'C:\it’’s ''5''.md'",
+      r'C:\‘a‚b‛.md': r"'C:\‘‘a‚‚b‛‛.md'",
+      '/a/it’s.md': '/a/it’s.md',
     };
     table.forEach((p, q) => expect(quotedPath(p), q));
   });

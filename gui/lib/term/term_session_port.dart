@@ -28,6 +28,7 @@ const nothingToPaste = '剪贴板里没有能贴的东西';
 const attachFailed = '附件没能加上';
 const pickFailed = '没有加上，再试一次';
 const termOver = '那个终端已经结束';
+const termTabOver = '那个标签已经结束，没有贴进去';
 const sendCancelled = '已取消';
 
 /// Why an attachment did not get to the device, for a person; [why] is a [FileError]'s.
@@ -88,8 +89,11 @@ class _Held {
 
 /// A send whose attachments are on their way.
 class _Round {
-  _Round(this.sid, this.done);
+  _Round(this.sid, this.pane, this.done);
   final Object sid;
+
+  /// Where the sentence goes; null: nobody knows ([TermSessionPort.composerSend]).
+  final String? pane;
   final void Function(String? why) done;
   FilePut? put;
 
@@ -121,6 +125,9 @@ class _Term {
   /// The latest view asked for, and whether this connection has been sent it.
   ({String pane, int cols, int rows, bool fit})? view;
   bool viewSent = false;
+
+  /// The pane the last send of the writing panel went into.
+  String? sentTo;
 }
 
 class TermSessionPort extends SessionPort {
@@ -314,6 +321,7 @@ class TermSessionPort extends SessionPort {
     switch (m) {
       case TermPanes():
         t.panes = m.panes;
+        if (_rounds[t.sid]?.pane case final to? when _over(t, to)) _breakRound(t.sid, termTabOver);
         final labels = tabLabels(m.panes);
         emit(WindowsEvent(t.sid, [
           for (final p in m.panes)
@@ -368,13 +376,23 @@ class TermSessionPort extends SessionPort {
     return id;
   }
 
-  /// Sends key names to the pane being viewed; nothing (and nothing kept) when it has exited or the link is down.
-  void sendKeys(Object sid, List<String> keys) {
+  /// [pane] has exited, or is not there (any more).
+  bool _over(_Term t, String pane) => t.ready ? !t.panes.any((p) => p.id == pane && !p.dead) : false;
+
+  /// The pane being viewed, whatever its state; null before there is one.
+  String? paneInView(Object sid) => _terms[sid]?.view?.pane;
+
+  /// Sends key names to [pane], by default the one being viewed; nothing (and nothing kept) when it has exited or the link
+  /// is down.
+  void sendKeys(Object sid, List<String> keys, {String? pane}) {
     final t = _terms[sid];
-    final pane = t == null ? null : _target(t);
-    if (pane == null || keys.isEmpty) return;
-    t!.link!.sendLine(keysMsg(pane, keys));
+    if (t == null || keys.isEmpty) return;
+    final to = pane == null ? _target(t) : (_live(t) && !_over(t, pane) ? pane : null);
+    if (to != null) t.link!.sendLine(keysMsg(to, keys));
   }
+
+  /// The Return after what the writing panel sent: into the pane that has the text, though another is in view by now.
+  void returnAfterSend(Object sid) => sendKeys(sid, const ['Enter'], pane: _terms[sid]?.sentTo);
 
   /// Types literal [text] into the pane being viewed, like [sendKeys].
   void type(Object sid, String text) {
@@ -400,15 +418,16 @@ class TermSessionPort extends SessionPort {
     if (name != null) sendKeys(sid, [name]);
   }
 
-  /// Pastes [data] into the pane being viewed now, even if another is viewed before it goes out. Null when it is
-  /// in; otherwise why not. Pastes on one connection go one at a time, in order.
-  Future<String?> paste(Object sid, String data, {bool enter = false}) {
+  /// Pastes [data] into [pane], by default the one being viewed now, even if another is viewed before it goes out. Null
+  /// when it is in; otherwise why not. Pastes on one connection go one at a time, in order.
+  Future<String?> paste(Object sid, String data, {bool enter = false, String? pane}) {
     if (utf8.encode(data).length > maxPaste) return Future.value(pasteTooLong);
     final t = _terms[sid];
     if (t == null || !_live(t)) return Future.value(linkGone);
-    final pane = _target(t);
-    if (pane == null) return Future.value(pasteFailed);
-    final p = _Paste(textMsgs(pane, data, enter: enter));
+    if (pane != null && _over(t, pane)) return Future.value(termTabOver);
+    final to = pane ?? _target(t);
+    if (to == null) return Future.value(pasteFailed);
+    final p = _Paste(textMsgs(to, data, enter: enter));
     t.pastes.add(p);
     if (t.pastes.length == 1) _sendPaste(t, p);
     return p.done.future;
@@ -440,14 +459,20 @@ class TermSessionPort extends SessionPort {
   /// The writing panel's ⌘V.
   @override
   Future<PasteResult> composerPaste(Object sid) {
-    final h = _heldOf(sid);
-    return pasteRead(sid, clipboard(coming: () => _comes(h)));
+    final h = _heldOf(sid), of = Object();
+    return pasteRead(sid, clipboard(coming: () => _comes(h, of)), of: of);
   }
 
   /// What [read] gives, for the writing panel: text by W14, a long one as a block this port keeps until dropped; an image and
-  /// files as attachments. A session that takes the place of [sid] meanwhile has them too.
-  Future<PasteResult> pasteRead(Object sid, Future<ClipboardRead> read) async {
-    final h = _heldOf(sid);
+  /// files as attachments. A session that takes the place of [sid] meanwhile has them too. [of]: what it is called
+  /// ([PasteResult.of]).
+  Future<PasteResult> pasteRead(Object sid, Future<ClipboardRead> read, {Object? of}) async =>
+      _called(of, await _pasteRead(_heldOf(sid), read, of));
+
+  static PasteResult _called(Object? of, PasteResult r) =>
+      PasteResult(text: r.text, blocks: r.blocks, status: r.status, of: of);
+
+  Future<PasteResult> _pasteRead(_Held h, Future<ClipboardRead> read, Object? of) async {
     final (:copy, :why) = await read;
     if (copy == null && why != null) return PasteResult(status: why);
     try {
@@ -461,7 +486,7 @@ class TermSessionPort extends SessionPort {
           if (bytes.length > maxAttach) return const PasteResult(status: attachTooBig);
           return _chips(h, [await h.files.addImage(bytes, jpeg: copy.uti == 'public.jpeg')]);
         case SessionCopy(kind: 'files', files: final paths) when paths.isNotEmpty:
-          return await _addGiven(h, paths, why);
+          return await _addGiven(h, paths, of, why);
         default:
           // Flutter alone reads text only: a clipboard without any is an image or files (or nothing), which the terminal
           // cannot take then. Said, so the paste does not look ignored.
@@ -496,43 +521,44 @@ class TermSessionPort extends SessionPort {
 
   /// Lets the user pick attachments from [kind].
   Future<PasteResult> composerAttachKind(Object sid, AttachKind kind) async {
-    final h = _held[sid];
+    final h = _held[sid], of = Object();
     if (h == null || !_takes(h)) return const PasteResult(status: termNoAttach);
     try {
       try {
-        return await _addGiven(h, await _source!.pick(kind, coming: () => _comes(h)));
+        return _called(of, await _addGiven(h, await _source!.pick(kind, coming: () => _comes(h, of)), of));
       } on PickedPartly catch (e) {
-        return await _addGiven(h, e.paths, e.why);
+        return _called(of, await _addGiven(h, e.paths, of, e.why));
       }
     } catch (_) {
-      return const PasteResult(status: pickFailed);
+      return PasteResult(status: pickFailed, of: of);
     }
   }
 
   /// Files dropped on the terminal.
   Future<PasteResult> addDropped(Object sid, List<String> paths) async {
-    final h = _held[sid];
-    return h != null && _takes(h) ? _add(h, paths) : const PasteResult(status: termNoAttach);
+    final h = _held[sid], of = Object();
+    return h != null && _takes(h) ? _called(of, await _add(h, paths, of)) : const PasteResult(status: termNoAttach);
   }
 
-  /// Files for the writing panel [h] are on their way. It may have another session by now than the one that asked.
-  void _comes(_Held h) {
+  /// Files for the writing panel [h] are on their way, those of the paste, pick or drop [of]. It may have another session by
+  /// now than the one that asked.
+  void _comes(_Held h, Object? of) {
     for (final e in _held.entries) {
-      if (identical(e.value, h)) emit(AttachComingEvent(e.key));
+      if (identical(e.value, h)) emit(AttachComingEvent(e.key, of));
     }
   }
 
-  Future<PasteResult> _add(_Held h, List<String> paths) async {
-    if (paths.isNotEmpty) _comes(h); // a big one, or one that is still in a cloud, takes its time
+  Future<PasteResult> _add(_Held h, List<String> paths, Object? of) async {
+    if (paths.isNotEmpty) _comes(h, of); // a big one, or one that is still in a cloud, takes its time
     final (:added, :refusal) = await h.files.addFiles(paths);
     return _chips(h, added, refusal);
   }
 
   /// Adds what the source gave; [why]: what it said about the rest.
-  Future<PasteResult> _addGiven(_Held h, List<String> paths, [String? why]) async {
+  Future<PasteResult> _addGiven(_Held h, List<String> paths, Object? of, [String? why]) async {
     final PasteResult r;
     try {
-      r = await _add(h, paths);
+      r = await _add(h, paths, of);
     } finally {
       _dropGiven(paths);
     }
@@ -571,9 +597,13 @@ class TermSessionPort extends SessionPort {
   /// The writing panel's send: its pieces joined in order into one paste (no Return: the after-send step is
   /// the session's). `sending` goes first; `done` when the paste is answered, all of it or none. Attachments are put on the
   /// device first, and the paste has their paths there.
+  ///
+  /// It goes into [pane], by default the one in view now, and so does the Return after it ([returnAfterSend]), whatever is
+  /// looked at meanwhile. When that one is gone, nothing is pasted.
   @override
-  void composerSend(Object sid, List<Map<String, Object>> pieces) {
+  void composerSend(Object sid, List<Map<String, Object>> pieces, {String? pane}) {
     emit(ComposerStateEvent(sid, sending: true));
+    final t = _terms[sid], to = pane ?? (t == null ? null : _target(t));
     final h = _held[sid];
     final parts = <Object>[]; // texts and attachments
     String? missing;
@@ -586,30 +616,34 @@ class TermSessionPort extends SessionPort {
         parts.add(part);
       }
     }
-    void done(String? why) =>
-        emit(ComposerStateEvent(sid, sending: false, done: ComposerDone(why == null ? pieces.length : 0, why)));
+    void done(String? why) {
+      if (why == null) t?.sentTo = to;
+      emit(ComposerStateEvent(sid, sending: false, done: ComposerDone(why == null ? pieces.length : 0, why)));
+    }
+
     if (missing != null) {
       done(missing);
       return;
     }
     if (parts.any((p) => p is Attachment)) {
-      unawaited(_sendWith(sid, h!.at!, parts, done));
+      unawaited(_sendWith(sid, h!.at!, to, parts, done));
     } else {
-      paste(sid, parts.join()).then(done, onError: (Object _) => done(pasteFailed));
+      paste(sid, parts.join(), pane: to).then(done, onError: (Object _) => done(pasteFailed));
     }
   }
 
-  /// Puts the attachments of [parts] that are not there yet, one after the other, then pastes it all. [done] hears once: null
-  /// when it is in, otherwise why not, and then nothing was pasted.
-  Future<void> _sendWith(Object sid, _At at, List<Object> parts, void Function(String? why) done) async {
+  /// Puts the attachments of [parts] that are not there yet, one after the other, then pastes it all into the pane [to].
+  /// [done] hears once: null when it is in, otherwise why not, and then nothing was pasted.
+  Future<void> _sendWith(Object sid, _At at, String? to, List<Object> parts, void Function(String? why) done) async {
     final t = _terms[sid];
     // What is already known to fail is not worth a transfer.
     if (!owns(sid) || (t != null && !_live(t))) return done(linkGone);
-    if (t != null && _target(t) == null) return done(pasteFailed);
+    if (t != null && to == null) return done(pasteFailed);
+    if (t != null && _over(t, to!)) return done(termTabOver);
     if (utf8.encode(parts.whereType<String>().join()).length > maxPaste) return done(pasteTooLong);
     final attached = parts.whereType<Attachment>().toList();
     if (!at.here) {
-      final r = _rounds[sid] = _Round(sid, done);
+      final r = _rounds[sid] = _Round(sid, to, done);
       String? why;
       for (final (i, a) in attached.indexed) {
         why = await _put(r, at, a, '正在送 ${i + 1}/${attached.length} ${a.name}');
@@ -622,7 +656,7 @@ class TermSessionPort extends SessionPort {
     }
     final kept = {for (final a in attached) if (a.kept) a};
     final data = _joined([for (final p in parts) p is Attachment ? (path: quotedPath(at.here ? _pathHere(p) : p.remote!)) : p]);
-    final why = await paste(sid, data).onError((_, _) => pasteFailed);
+    final why = await paste(sid, data, pane: to).onError((_, _) => pasteFailed);
     // Refused: the copies are not in the terminal after all, but for those of an earlier paste. A lost link does not tell.
     if (why != null && why != linkGone) {
       for (final a in attached) {

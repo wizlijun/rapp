@@ -85,6 +85,10 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   /// How far up from the body's bottom the reply stack reaches (measured after each layout, 8c, 8d).
   final _stackCover = ValueNotifier<double>(0);
 
+  /// What was on show when the recogniser was last idle: the reply stack, and the pinned card (by its key; null: none).
+  bool _stackShown = true;
+  String? _cardShown;
+
   @override
   void initState() {
     super.initState();
@@ -467,12 +471,14 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
         // Less than the 64 the bar needs: with the composer open (a short landscape stage) the stack stands down
         // rather than overflow. Closed, it never hides (a hold in progress must not be lost) and keeps one widget
         // shape: [bottom] is clamped so the bar always has its 64 inside the box, and what is drawn is what is hit.
-        // A pick can open the composer during a hold: nothing stands down until its words are handed on.
+        // A pick can open the composer during a hold: what was on show at the press stays until its words are handed on.
+        // The pinned card only goes out of sight: the AI may still have words said on it, which are its answer.
         child: _Talking(voice: _s.voice, builder: (context, talking) => LayoutBuilder(
           builder: (context, box) {
-            final room = box.maxHeight - 8 - bottom;
-            final gives = open && !talking;
-            if (gives && room < phonePrimaryTap) return const SizedBox.shrink();
+            final tight = open && box.maxHeight - 8 - bottom < phonePrimaryTap;
+            if (!talking) _stackShown = !tight;
+            if (!talking && pinned == null) _cardShown = null;
+            final down = tight && !_stackShown;
             final lift = math.max(0.0, math.min(bottom, box.maxHeight - 8 - phonePrimaryTap));
             final column = Column(
             mainAxisSize: MainAxisSize.min,
@@ -484,18 +490,23 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                   child: LayoutBuilder(
                     // With the composer open on a short stage the card would scroll under the composer's own
                     // controls; it waits until the composer closes.
-                    builder: (context, room) => gives && room.maxHeight < _pinnedMinRoom
-                        ? const SizedBox.shrink()
-                        : Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            // A new question is a new card: a press or hold on the old one goes with it (C6).
-                            child: SingleChildScrollView(
-                                child: KeyedSubtree(key: ValueKey(pinned.gotItKey), child: _pinnedCard(rs, pinned))),
-                          ),
+                    builder: (context, room) {
+                      final none = down || (open && room.maxHeight < _pinnedMinRoom);
+                      if (!talking) _cardShown = none ? null : pinned.gotItKey;
+                      return Offstage(
+                        offstage: none && _cardShown != pinned.gotItKey,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          // A new question is a new card: a press or hold on the old one goes with it (C6).
+                          child: SingleChildScrollView(
+                              child: KeyedSubtree(key: ValueKey(pinned.gotItKey), child: _pinnedCard(rs, pinned))),
+                        ),
+                      );
+                    },
                   ),
                 ),
               // A picture's zoom goes back by a double tap (7b); a raw terminal's keeps 还原.
-              if (!reading && isTerm && rs.currentZoomed) ...[
+              if (!down && !reading && isTerm && rs.currentZoomed) ...[
                 Align(
                   alignment: Alignment.centerRight,
                   child: RappButton.stage(
@@ -508,11 +519,12 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                 ),
                 const SizedBox(height: 12),
               ],
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: math.max(phonePrimaryTap, box.maxHeight - 8 - lift)),
-                // Up under the floating 返回 (a long text on a small phone) there is no ＋: the panel has its own.
-                child: barWidget(box.maxHeight - lift - phonePrimaryTap >= phoneTap),
-              ),
+              if (!down)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: math.max(phonePrimaryTap, box.maxHeight - 8 - lift)),
+                  // Up under the floating 返回 (a long text on a small phone) there is no ＋: the panel has its own.
+                  child: barWidget(box.maxHeight - lift - phonePrimaryTap >= phoneTap),
+                ),
             ],
           );
             // Its height is how far up it reaches: the reading view and the raw terminal keep clear of it (8c, 8d).
@@ -520,7 +532,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
               onHeight: (h) {
                 if (mounted) _stackCover.value = math.max(0.0, h - 8);
               },
-              child: Padding(padding: EdgeInsets.fromLTRB(12, 8, 12, lift), child: column),
+              child: Padding(padding: down ? EdgeInsets.zero : EdgeInsets.fromLTRB(12, 8, 12, lift), child: column),
             );
           },
         )),

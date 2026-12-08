@@ -258,9 +258,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
   // Text goes after A is set for it (English input, the marked box clicked); an empty send is
   // a Return for A's app. The session outlives the panel: a take that ends after the panel is
   // gone still sends.
+  // What a terminal gets goes into the tab of the press: the take and the attachments it waits for have their time.
   Future<void> _submit() async {
     if (_blocked) return;
     final port = widget.port;
+    final pane = port is TermSessionPort ? port.paneInView(_s.sid) : null;
     switch (await _m.submit()) {
       case SubmitPieces(:final pieces):
         if (_blocked) {
@@ -268,7 +270,11 @@ class _ComposerPanelState extends State<ComposerPanel> {
           return;
         }
         _s.prepareInput();
-        port.composerSend(_s.sid, pieces);
+        if (port is TermSessionPort) {
+          port.composerSend(_s.sid, pieces, pane: pane);
+        } else {
+          port.composerSend(_s.sid, pieces);
+        }
       case SubmitReturn():
         if (!_blocked) _s.pressReturn();
       case SubmitNothing():

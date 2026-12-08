@@ -414,6 +414,50 @@ void main() {
     });
   });
 
+  group('another tab is looked at while it is on its way', () {
+    void tabs(List<Map<String, Object?>> panes) => w.sockets.last.write(line({'t': 'panes', 'panes': panes}));
+    final from = pane('%3', '@1', 'claude', active: true), other = pane('%4', '@2', 'zsh');
+    List<(Object?, Object?)> into() => [
+          for (final l in w.got)
+            if (l.contains('"text"'))
+              if (jsonDecode(l) case {'pane': final p, 'data': final d}) (p, d),
+        ];
+
+    /// a.md is being put, and the other tab is in view.
+    Future<int> leave() async {
+      await start(1);
+      tabs([from, other]);
+      await pumpUntil(() => port.panes(1).length == 2);
+      final [a] = await picked(1, ['a.md']);
+      send(1, ['看', a]);
+      await pumpUntil(() => files.puts.length == 1);
+      port.view(1, 4, 80, 24);
+      return a;
+    }
+
+    test('the sentence goes into the one it was sent from', () async {
+      await leave();
+      files.puts[0].land();
+      expect((await over()).failure, isNull);
+      expect(into(), [('%3', '看 /far/a.md')]);
+    });
+
+    for (final (what, left) in [('is closed', [other]), ('has ended', [{...from, 'dead': true}, other])]) {
+      test('that one $what: nothing is pasted anywhere; a retry goes into the one in view', () async {
+        final a = await leave();
+        tabs(left);
+        final d = await over();
+        expect((d.sent, d.failure), (0, '那个标签已经结束，没有贴进去'));
+        expect(files.puts[0].stopped, isTrue, reason: 'nobody waits for it');
+        expect((pastes().length, statuses().last), (0, null));
+        files.lands = true;
+        send(1, ['看', a]);
+        expect((await over(2)).failure, isNull);
+        expect(into(), [('%4', '看 /far/a.md')]);
+      });
+    }
+  });
+
   group('on this device', () {
     test('nothing is put: a picked file by its own path, a pasted image by its copy, which stays', () async {
       await start(1, here: true);
@@ -637,6 +681,20 @@ void main() {
       source.copy = SessionCopy('image', bytes: Uint8List(1), uti: 'public.jpeg');
       final b = (await port.composerPaste(1)).blocks.single;
       expect((b.name, b.kind), ('image.jpg', 'image'));
+    });
+
+    test('what is told to be on its way and what comes of it have the same name, each request its own', () async {
+      await start(1);
+      source.picked = [at('a.md')];
+      final results = [
+        await port.composerAttach(1),
+        await port.addDropped(1, [at('b.md')]),
+        await port.pasteRead(1, Future.value((copy: SessionCopy('files', files: [at('c.md')]), why: null)), of: 'p'),
+      ];
+      final told = [for (final e in events) if (e is AttachComingEvent) e.of];
+      expect(told.toSet(), {for (final r in results) r.of});
+      expect(told.toSet().length, 3);
+      expect(told, isNot(contains(null)));
     });
 
     test('it is told that files are on their way: not while the picker is up, nor for text or an image', () async {

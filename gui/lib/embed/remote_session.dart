@@ -38,6 +38,7 @@ class RemoteSession extends ChangeNotifier {
       void Function(int n)? onDropBlock,
       this.appId = '',
       this.onReturn,
+      this.onSentReturn,
       this.onSelectInput,
       this.onAutoEnglish,
       this.onClick,
@@ -119,6 +120,10 @@ class RemoteSession extends ChangeNotifier {
   /// Where the after-send Return goes (the runner presses key [returnKeyCode]).
   final VoidCallback? onReturn;
 
+  /// Where the Return goes that follows what the composer sent; null: [onReturn]. A terminal's goes into the tab that has the
+  /// text, which need not be the one in view.
+  final VoidCallback? onSentReturn;
+
   /// A letter on the picture is about to open the panel (type-to-compose): a voice tidy stops first, so its
   /// original is in the draft before the letter (spec 2026-11-20-rapp-voice-ai-tidy-design.md §8.2).
   final VoidCallback? onComposeKey;
@@ -184,14 +189,15 @@ class RemoteSession extends ChangeNotifier {
   /// the keyboard goes down and the panel with it; a hardware keyboard keeps typing.
   /// 「直接回车且隐藏」: then the Return goes and the panel hides (the text stays, W6; the picture takes the keys back).
   void _allSent() {
+    final pressReturn = onSentReturn ?? onReturn;
     // A 常用语 always ends with Return and leaves the panel and the keyboard as they were (phrases spec §4).
     if (composer.lastDone?.phrase == true || composer.lastDone?.command == true) {
-      onReturn?.call();
+      pressReturn?.call();
       return;
     }
     if (!hardwareKeyboard()) composer.releaseFocus();
     if (profile.afterSend != AfterSend.pressReturn) return;
-    onReturn?.call();
+    pressReturn?.call();
     composer.collapse();
   }
 
@@ -512,7 +518,7 @@ class RemoteSession extends ChangeNotifier {
       case TransferStatusEvent():
         transferStatus = e.status;
       case AttachComingEvent():
-        composer.attachmentsComing();
+        composer.attachmentsComing(e.of);
       case TransferProgressEvent():
         break; // MainState's.
       case MenuEvent():

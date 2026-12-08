@@ -104,8 +104,8 @@ pub enum Op {
     },
     /// A file for `term`: `size` bytes follow the reply, from `offset` on. `mtime` (ms) is the source file's
     /// modification time, so a resumed upload never continues a different file of the same name and size.
-    /// `again`: the sender got no answer to the last one of this file. When that was taken, the reply has all of it and its
-    /// path follows; an older device does not know the field, and takes the file once more.
+    /// `again`: not the first one of this file, and none before succeeded for the sender. When one was taken, the reply has
+    /// all of it and its path follows; an older device does not know the field, and takes the file once more.
     ResPut {
         term: String,
         name: String,

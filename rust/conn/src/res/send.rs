@@ -48,7 +48,8 @@ pub struct Source {
 
 /// Sends `src` into session `term` of `device`, which `taker` is: `{"ok":true,"path","addr"}` with its path there. `moved` counts
 /// the bytes that went. Nothing the other device says is taken at its word, and its path is one that can be pasted into a
-/// terminal. `again`: the last put of it ended as `NO_ANSWER`, so when it is there, that one's path is wanted and no second copy.
+/// terminal. `again`: not the first put of it, and none before has succeeded as far as the sender knows. When it is there all
+/// the same, that one's path is wanted and no second copy.
 pub async fn put(taker: &impl Taker, device: &str, term: &str, src: Source, again: bool, moved: &mut u64) -> Result<Value, String> {
     let Source { file, size, mtime, name } = src;
     let (s, head) = taker.ask(&Op::ResPut { term: term.into(), name, size, offset: 0, mtime, again }).await?;

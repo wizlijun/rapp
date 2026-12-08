@@ -539,8 +539,8 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
 }
 
 /// `res_put` `{"to":"<device>/<session>","file","ui"?,"again"?,"progress"?}`: sends a file of this device into a session of
-/// another, named as for `res_ls`. `ui`: a person did. `again`: the last one of it ended as `no answer`, so it may be there.
-/// With `progress`, lines `{"sent","size"}` come before the reply.
+/// another, named as for `res_ls`. `ui`: a person did. `again`: not the first one of it, and none before
+/// succeeded, however it ended: it may be there. With `progress`, lines `{"sent","size"}` come before the reply.
 async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };

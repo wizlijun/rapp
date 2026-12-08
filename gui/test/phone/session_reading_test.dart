@@ -65,6 +65,20 @@ class _Source extends FakeSource {
   List<AttachKind> get kinds => AttachKind.values;
 }
 
+/// Its answers come when the test gives them.
+class _Llm extends LlmApi {
+  final calls = <LlmCall>[];
+  @override
+  LlmCall run(LlmEndpoint e, String app, String input,
+      {Map<String, String>? vars,
+      void Function(String text)? onText,
+      Duration firstByte = const Duration(seconds: 10),
+      bool think = false}) {
+    calls.add(LlmCall.manual());
+    return calls.last;
+  }
+}
+
 class _Sync extends FakeStateSync {
   _Sync(super.localDir);
 }
@@ -81,6 +95,7 @@ void main() {
   late List<Map<String, Object?>> sent;
   late _Files files;
   late _Source source;
+  late _Llm llm;
   var failSend = false;
   // Set: a send waits on it, so a test can land a push before the answer.
   Completer<void>? hang;
@@ -144,6 +159,7 @@ void main() {
         port: port,
         termPort: term,
         files: files,
+        llmApi: llm = _Llm(),
         voice: withVoice ? voice : null,
         stateSync: sync,
         unlockStore: UnlockStore(supported: false, memory: false));
@@ -1032,6 +1048,102 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(sent, isNotEmpty);
       expect(find.text('要改'), findsNothing, reason: 'the card waits again until the panel closes');
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    for (final (size, keyboard) in const [(Size(375, 667), 300.0), (Size(667, 375), 200.0)]) {
+      for (final released in [false, true]) {
+        final n = '${size.width.toInt()}x${size.height.toInt()}';
+        testWidgets('$n: the same while the AI has the words (the pick lands ${released ? 'then' : 'during the hold'})', (tester) async {
+          await boot(tester, attach: true, card: true, size: size);
+          s.setLlm(const LlmEndpoint(url: 'localhost:1', key: 'k'));
+          final gate = source.gate = Completer<void>();
+          source.picked = [made('a.txt')];
+          await tester.tap(plus);
+          await settle(tester);
+          await tester.tap(find.text('照片'));
+          await settle(tester);
+          Future<void> lands() async {
+            gate.complete();
+            tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+            await work(tester);
+            expect(s.currentRemote!.composer.open, isTrue);
+          }
+
+          voice.stopResult = _long;
+          await tester.ensureVisible(find.text('要改'));
+          await tester.pump();
+          final g = await tester.startGesture(tester.getCenter(find.text('要改')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 240));
+          expect(voice.phase, VoicePhase.listening);
+          if (!released) await lands();
+          await g.up();
+          await settle(tester);
+          if (released) await lands();
+          expect(find.text('要改'), findsNothing, reason: 'the card waits until the panel closes');
+          expect(llm.calls.single.cancelled, isFalse);
+          llm.calls.single.complete(const LlmDone('整理过的一段中性文字'));
+          await settle(tester);
+          await tester.pump(const Duration(seconds: 3));
+          await settle(tester);
+          expect(tester.takeException(), isNull);
+          expect([for (final m in sent) m['text']], contains('整理过的一段中性文字'));
+          await tester.pump(const Duration(seconds: 4));
+        });
+      }
+    }
+
+    testWidgets('a pinned card that has no room beside the panel stays away during a hold on the bar', (tester) async {
+      await boot(tester, attach: true, card: true, size: const Size(375, 667));
+      s.currentRemote!.composer.open = true;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await settle(tester);
+      expect(find.text('要改'), findsNothing);
+      final was = tester.getRect(bar);
+      final g = await tester.startGesture(tester.getCenter(bar));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(voice.phase, VoicePhase.listening);
+      await tester.pump();
+      expect(find.text('要改'), findsNothing);
+      expect(tester.getRect(bar), was);
+      voice.stopResult = ' ';
+      await g.up();
+      await settle(tester);
+      s.currentRemote!.composer.open = false;
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await settle(tester);
+      expect(find.text('要改'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('landscape: once the bar stands down after a hold, the newest line is right over the panel again', (tester) async {
+      await boot(tester, attach: true, size: const Size(667, 375));
+      final c = s.currentRemote!.composer;
+      double cover() => tester.widget<PhoneReadingView>(find.byType(PhoneReadingView)).bottom;
+      Future<void> opened(bool on) async {
+        c.open = on;
+        tester.view.viewInsets = on ? const FakeViewPadding(bottom: 200) : FakeViewPadding.zero;
+        await settle(tester);
+        await settle(tester);
+      }
+
+      await opened(true);
+      expect(bar, findsNothing);
+      final right = cover();
+      await opened(false);
+      final g = await tester.startGesture(tester.getCenter(bar));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      await opened(true);
+      expect(bar, findsOneWidget);
+      voice.stopResult = ' ';
+      await g.up();
+      await settle(tester);
+      await settle(tester);
+      expect(bar, findsNothing);
+      expect(cover(), right);
       await tester.pump(const Duration(seconds: 4));
     });
 

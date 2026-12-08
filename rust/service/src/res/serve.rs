@@ -160,12 +160,13 @@ async fn place(state: &Arc<State>, from: Option<&str>, (term, name): (&str, &str
     opened.map_err(err)
 }
 
-/// The file that the device `from` has put into the session of `grants` as `name` (`safe_name`), the last when there are more,
-/// if it is still there as it came: of this size and time, as a part is compared by.
+/// The file that the device `from` has put into the session of `grants` as `name` (`safe_name`), if it is still there as it came:
+/// of this size and time, as a part is compared by. When there are more, the one of that very name, else the last.
 fn taken_before(grants: &[Grant], from: &str, name: &str, size: u64, mtime: u64) -> Option<PathBuf> {
-    let named = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| name::made_of(n, name));
+    let named = |p: &Path, exact| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| if exact { n == name } else { name::made_of(n, name) });
     let same = |p: &Path| size_of(p) == Some(size) && store::look(p).0.is_some_and(|h| h.mtime == mtime);
-    grants.iter().rev().find(|g| g.how == How::Put && g.by == from && named(&g.path) && same(&g.path)).map(|g| g.path.clone())
+    let find = |exact| grants.iter().rev().find(|g| g.how == How::Put && g.by == from && named(&g.path, exact) && same(&g.path));
+    find(true).or_else(|| find(false)).map(|g| g.path.clone())
 }
 
 /// `res_put`: `{"ok":true,"have"}`, then the bytes from `have` to `size` come, and `{"ok":true,"path","addr"}` once the file
@@ -399,14 +400,14 @@ mod tests {
         let find = |g: &[Grant], from, size, mtime| taken_before(g, from, "a.md", size, mtime).map(|p| p.file_name().unwrap().to_str().unwrap().to_string());
         let put = [grant("a.md", How::Put), grant("a-2.md", How::Put), grant("b.md", How::Put)];
         let ask = |g: &[Grant]| find(g, "123456789", 5, 1_700_000_000_123);
-        assert_eq!(ask(&put).as_deref(), Some("a-2.md"), "the last");
-        assert_eq!(ask(&put[..1]).as_deref(), Some("a.md"));
+        assert_eq!(ask(&put).as_deref(), Some("a.md"), "its very name, though the other came later");
+        assert_eq!(ask(&[grant("a-2.md", How::Put), grant("a-3.md", How::Put)]).as_deref(), Some("a-3.md"), "the last");
         assert_eq!(ask(&put[2..]), None);
         assert_eq!(ask(&[grant("a.md", How::Said)]), None);
         for (from, size, mtime) in [("234567891", 5, 1_700_000_000_123), ("123456789", 6, 1_700_000_000_123), ("123456789", 5, 1_700_000_000_124), ("123456789", 5, 0)] {
             assert_eq!(find(&put, from, size, mtime), None, "{from} {size} {mtime}");
         }
-        std::fs::remove_file(dir.join("a-2.md")).unwrap();
-        assert_eq!(ask(&put).as_deref(), Some("a.md"), "the other is gone");
+        std::fs::remove_file(dir.join("a.md")).unwrap();
+        assert_eq!(ask(&put).as_deref(), Some("a-2.md"), "the other is gone");
     }
 }

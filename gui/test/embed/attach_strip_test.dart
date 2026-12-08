@@ -23,6 +23,7 @@ import 'package:rapp/paths.dart';
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/attach_source.dart';
 import 'package:rapp/term/term_session_port.dart';
+import 'package:rapp/ui/controls.dart' show RappButton;
 import 'package:rapp/ui/lamp.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
@@ -41,6 +42,9 @@ final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAEklEQ
 
 class _Source implements AttachSource {
   List<String> picked = const [];
+
+  /// They are on their way until it completes.
+  Completer<void>? gate;
   final asked = <AttachKind>[];
   @override
   List<AttachKind> kinds = const [AttachKind.files];
@@ -51,6 +55,10 @@ class _Source implements AttachSource {
   @override
   Future<List<String>> pick(AttachKind kind, {void Function()? coming}) async {
     asked.add(kind);
+    if (gate case final g?) {
+      coming?.call();
+      await g.future;
+    }
     return picked;
   }
 }
@@ -319,6 +327,29 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('发送 while a pick is on its way: all of it goes when it is in, into the tab of the press', (tester) async {
+    await open(tester);
+    await tester.enterText(fieldFinder, '看');
+    source
+      ..picked = [at('a.txt')]
+      ..gate = Completer();
+    term.inView = '%3';
+    unawaited(m().applyPending(term.composerAttachKind(1, AttachKind.files)));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('composer-send')));
+    await tester.pump();
+    expect((pasted().length, field(tester).text), (0, '看'));
+    expect(find.text('正在准备附件…'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('composer-send')));
+    term.inView = '%4';
+    source.gate!.complete();
+    for (var i = 0; i < 20 && pasted().isEmpty; i++) {
+      await settle(tester);
+    }
+    expect([for (final c in term.calls) if (c.$1 == 'paste') (c.$2['data'], c.$2['pane'])], [('看 /far/a.txt', '%3')]);
+    await tester.pump(const Duration(seconds: 2));
+  }, variant: TargetPlatformVariant.all(excluding: {TargetPlatform.fuchsia, TargetPlatform.macOS}));
+
   testWidgets('a file picked in ＋ is sent alone, not a bare Return; what did not go comes back into the row', (tester) async {
     await open(tester);
     source.picked = [at('a b.txt')];
@@ -551,6 +582,39 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(find.byType(AttachStrip), findsNothing);
     }, variant: const TargetPlatformVariant(others));
+
+    for (final fold in [false, true]) {
+      testWidgets('one that comes while a send waits for the commit is there for the next${fold ? ', also with the panel folded' : ''}',
+          (tester) async {
+        await open(tester);
+        await type(tester, 'ni', 2);
+        // Not a tap: on a computer that takes the focus, and the composition ends as typed.
+        tester.widget<RappButton>(find.byKey(const Key('composer-send'))).onPressed!();
+        await tester.pump();
+        expect(m().taking, isTrue);
+        source.picked = [at('b.txt')];
+        await tester.runAsync(() => m().applyPending(term.composerAttachKind(1, AttachKind.files)));
+        await tester.pump();
+        await type(tester, 'nih', 3);
+        await tester.pump(const Duration(seconds: 2));
+        if (fold) m().open = false;
+        await type(tester, '你');
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 2));
+        expect(pasted(), ['你']);
+        m().open = true;
+        await tester.pump();
+        await tester.pump(dockMove);
+        await settle(tester);
+        expect(m().attachments.map((b) => b.name), ['b.txt']);
+        expect(File(m().attachments.single.path!).existsSync(), isTrue);
+        expect(m().draft, field(tester).text);
+        await tester.tap(find.byKey(const Key('composer-send')));
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 2));
+        expect(pasted(), ['你', '/far/b.txt']);
+      }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.linux, TargetPlatform.windows}));
+    }
 
     testWidgets('the panel goes away or the session is swapped: the one that came is kept, the one taken off is not',
         (tester) async {

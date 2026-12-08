@@ -106,6 +106,11 @@ const escKeyCode = 53;
 /// On the hint line while attachments are being got or copied.
 const attachComing = '正在准备附件…';
 
+/// Why a send that waited for attachments did not go, when nobody says more.
+const attachNone = '附件没能加上';
+const notSentYet = '还没有发';
+const waitCutOff = '连接断过，还没有发，再按一次「发送」';
+
 class ComposerModel extends ChangeNotifier {
   /// [onDrop]: a block left the composer (removed, or sent); the runner forgets what it held.
   /// [onAllSent]: a send round put every piece into A (not partial, failed or cancelled).
@@ -425,8 +430,8 @@ class ComposerModel extends ChangeNotifier {
   /// A short note on the hint line above the box (W11); clears by itself.
   String? status;
 
-  /// The hint line's words: a note, else that attachments are on their way.
-  String? get hint => status ?? (_comingShown ? attachComing : null);
+  /// The hint line's words: a note, else that attachments are on their way; this first while a send waits for them.
+  String? get hint => _wait != null ? attachComing : status ?? (_comingShown ? attachComing : null);
 
   Outgoing? _inFlight;
   Outgoing? get inFlight => _inFlight;
@@ -438,13 +443,26 @@ class ComposerModel extends ChangeNotifier {
   bool _disposed = false;
   bool _taking = false;
 
-  /// A send is waiting for the editor's text (an input method still composing).
-  bool get taking => _taking;
+  /// A send is waiting: for attachments on their way, or for the editor's text (an input method still composing).
+  bool get taking => _taking || _wait != null;
   DateTime? _lastSend;
 
+  /// While the text is being taken no copy of it is made: it would count what comes meanwhile as taken too.
   void _setTaking(bool on) {
     _taking = on;
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    if (!on && _copyDue) editorChanged();
+    _copyDue = false;
+    notifyListeners();
+  }
+
+  /// A copy of the text was left out while [_taking].
+  bool _copyDue = false;
+
+  /// Whether a copy has to wait until the text is taken.
+  bool _copyLater() {
+    _copyDue |= _taking;
+    return _taking;
   }
 
   /// Type-to-compose letters that came before an editor did: the next one takes them ([typeLetters]).
@@ -583,7 +601,13 @@ class ComposerModel extends ChangeNotifier {
     _opens |= open;
     return _bring(() async {
       if (previous != null) await previous.catchError((Object _) {});
-      final r = await result;
+      final PasteResult r;
+      try {
+        r = await result;
+      } catch (_) {
+        _lack = attachNone;
+        rethrow;
+      }
       // Text of the last editor still on its way into the draft, or from there into the next one, goes first.
       await _detaching?.catchError((Object _) {});
       await _attached?.catchError((Object _) {});
@@ -597,26 +621,60 @@ class ComposerModel extends ChangeNotifier {
       if (!identical(_inserting, pending)) return;
       _inserting = null;
       _opens = false;
-      _comingTimer?.cancel();
-      _comingTimer = null;
-      if (_comingShown) {
-        _comingShown = false;
-        if (!_disposed) notifyListeners();
-      }
+      _coming.clear();
+      _noneComing();
     });
     return _inserting = pending;
   }
 
+  /// The pastes, picks and drops whose attachments are on their way ([PasteResult.of]); not those with a picker still up.
+  final _coming = <Object?>{};
   Timer? _comingTimer;
   bool _comingShown = false;
+
+  void _noneComing() {
+    _comingTimer?.cancel();
+    _comingTimer = null;
+    if (_wait case final w? when !w.isCompleted) w.complete();
+    if (!_comingShown) return;
+    _comingShown = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// A send waits until this completes: [_noneComing], or the session is gone.
+  Completer<void>? _wait;
+
+  /// Since it waits: why some attachment could not be had; whether any came.
+  String? _lack;
+  bool _got = false;
+
+  /// Waits for the attachments on their way; whether they are all in, so that the send can go on. Else it says why not, and
+  /// what is there stays.
+  Future<bool> _allIn() async {
+    final w = _wait = Completer<void>();
+    _lack = null;
+    _got = false;
+    notifyListeners();
+    await w.future;
+    _wait = null;
+    if (_disposed) return false;
+    final why = _lack ?? (_got || holdsAttachments ? null : attachNone);
+    if (why != null) {
+      _show('$why；$notSentYet', const Duration(seconds: 5));
+      open = true;
+    }
+    notifyListeners();
+    return why == null;
+  }
 
   /// What is on its way opens the panel when it is there ([applyPending]).
   bool _opens = false;
 
   /// What is on its way are attachments, and no picker is up (any more): the hint line says so when they take longer than
-  /// 0.5 s, until they are in.
-  void attachmentsComing() {
+  /// 0.5 s, until they are in, and a send waits for them. [of]: the paste, pick or drop they are from ([PasteResult.of]).
+  void attachmentsComing([Object? of]) {
     if (_disposed || !bringing) return;
+    _coming.add(of);
     _comingTimer ??= Timer(const Duration(milliseconds: 500), () {
       _comingShown = true;
       if (_opens) open = true;
@@ -712,11 +770,11 @@ class ComposerModel extends ChangeNotifier {
     _idleTimer?.cancel();
     _idleTimer = Timer(const Duration(seconds: 1), () async {
       final e = _editor;
-      if (e == null || _disposed) return;
+      if (e == null || _disposed || _copyLater()) return;
       final epoch = _draftEpoch, asked = {..._came};
       final t = await e.read();
       // Written since (✕, a send): the editor tells of that change too, and the next copy has it.
-      if (!identical(_editor, e) || _disposed || _draftEpoch != epoch) return;
+      if (!identical(_editor, e) || _disposed || _draftEpoch != epoch || _copyLater()) return;
       final before = attachments;
       _copied(t, asked);
       _rowAfter(before);
@@ -743,11 +801,14 @@ class ComposerModel extends ChangeNotifier {
       final e = _editor;
       final epoch = _draftEpoch, asked = {..._came};
       String? t;
-      try {
-        t = await e?.read();
-      } catch (_) {} // the idle copy is still to come
-      if (!identical(_editor, e) || _disposed) return; // [detach] ended this look
+      if (!_taking) {
+        try {
+          t = await e?.read();
+        } catch (_) {} // the idle copy is still to come
+        if (!identical(_editor, e) || _disposed) return; // [detach] ended this look
+      }
       _looking = false;
+      if (_copyLater()) return;
       final before = attachments;
       if (t != null && _draftEpoch == epoch && !listEquals(before, _attachmentsIn(t))) {
         _copied(t, asked);
@@ -896,19 +957,21 @@ class ComposerModel extends ChangeNotifier {
 
   /// The user pressed send (or Enter): takes the text with its blocks out of the composer. Sent from
   /// a record ↑ brought back, the text being written comes back into the editor afterwards.
+  /// Attachments on their way ([attachmentsComing]) are waited for, and go with it; if one of them cannot be had, nothing does.
   Future<Submit> submit() async {
-    if (sending || _taking) return SubmitNothing();
+    if (sending || taking) return SubmitNothing();
     _letterOpenAt = null; // sent: the panel was wanted
     _toCheck = null;
+    if (_coming.isNotEmpty && !await _allIn()) return SubmitNothing();
     _idleTimer?.cancel();
     _setTaking(true);
     final ai = pendingAi, heard = pendingHeard; // before the take: an editor emptied by it clears them
-    final Set<int> asked;
+    final Set<int> held;
     final String text;
     try {
       if (_steps > 0) await _stepping; // a ↑ still putting its record in: that is what is sent
       final e = _editor;
-      asked = {..._came};
+      held = {for (final b in blocks) b.n};
       if (e != null) {
         text = await e.take();
       } else {
@@ -928,11 +991,18 @@ class ComposerModel extends ChangeNotifier {
     final parts = _parts(text);
     final live = _endRound();
     final liveMarks = live == null ? const <int>{} : live.codeUnits.toSet();
-    final later = _came.difference(asked); // behind the take in the editor's line: for the next send
+    // Behind the take in the editor's line: for the next send. The panel folding meanwhile made a copy that has their marks.
+    final later = {for (final b in blocks) if (!held.contains(b.n)) b.n};
+    final shown = {for (final b in attachments) if (later.contains(b.n)) b.n, ..._came.intersection(later)};
+    void emptied() {
+      draft = '';
+      _came.addAll(shown);
+    }
+
     final liveBlocks = {...later, for (final b in blocks) if (liveMarks.contains(_marks[b.n])) b.n};
     if (parts.isEmpty) {
       _releaseBut(const {}, liveBlocks);
-      _copied('', asked);
+      emptied();
       _restoreLive(live);
       final last = _lastSend;
       if (last != null && now.difference(last) < const Duration(seconds: 1)) return SubmitNothing();
@@ -953,7 +1023,7 @@ class ComposerModel extends ChangeNotifier {
     } else if (heard != null) {
       onHeardSent?.call(heard, o.text);
     }
-    _copied('', asked);
+    emptied();
     // The row holds them now; the ones deleted from the text leave the runner.
     final liveBack = live == null ? null : _withoutMarksOf(live, o.blocks);
     _releaseBut({for (final b in o.blocks) b.n}, liveBlocks);
@@ -996,7 +1066,7 @@ class ComposerModel extends ChangeNotifier {
   }
 
   /// A round is running or a take is waiting: nothing else may start.
-  bool get busy => sending || _taking || _inFlight != null;
+  bool get busy => sending || taking || _inFlight != null;
 
   /// Sends [text] alone, as its own round: the draft, the editor and the held blocks stay as they
   /// are. Nothing happens while [busy] or when [text] is blank.
@@ -1113,7 +1183,7 @@ class ComposerModel extends ChangeNotifier {
   /// Sends what is left of [o] again: the pieces for the runner, or null while sending or while a
   /// send waits for its take.
   List<Map<String, Object>>? retry(Outgoing o) {
-    if (sending || _taking || !_failed.remove(o)) return null;
+    if (sending || taking || !_failed.remove(o)) return null;
     o.failure = null;
     o.at = _clock();
     _inFlight = o;
@@ -1207,8 +1277,9 @@ class ComposerModel extends ChangeNotifier {
     if (old._inserting case final coming?) {
       _opens |= old._opens;
       unawaited(_bring(Future.wait([coming.catchError((Object _) {}), ?_inserting?.catchError((Object _) {})])));
-      if (old._comingTimer != null) attachmentsComing();
+      old._coming.forEach(attachmentsComing);
     }
+    if (old._wait != null) note(waitCutOff);
     _takeLate(old, behind);
   }
 
@@ -1314,12 +1385,21 @@ class ComposerModel extends ChangeNotifier {
     for (final b in r.blocks) {
       final m = _hold(b, s.toString());
       if (m != null) s.writeCharCode(m);
+      if (m == null) {
+        _lack = status;
+      } else {
+        _got = true;
+      }
     }
     if (s.isNotEmpty) insert(s.toString());
-    final status = r.status;
-    if (status != null) _show(status, const Duration(seconds: 5));
-    if (open && (s.isNotEmpty || status != null)) this.open = true;
+    final why = r.status;
+    if (why != null) {
+      _show(why, const Duration(seconds: 5));
+      _lack = why;
+    }
+    if (open && (s.isNotEmpty || why != null)) this.open = true;
     notifyListeners();
+    if (_coming.remove(r.of) && _coming.isEmpty) _noneComing();
   }
 
   /// A short note on the hint line above the box for a few seconds.
@@ -1341,8 +1421,8 @@ class ComposerModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _noneComing();
     _statusTimer?.cancel();
-    _comingTimer?.cancel();
     _idleTimer?.cancel();
     _lookTimer?.cancel();
     super.dispose();

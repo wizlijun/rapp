@@ -57,6 +57,7 @@ import '../embed/state_rules.dart';
 import '../embed/strip_tools.dart';
 import '../embed/composer_model.dart';
 import '../embed/modifier_latch.dart';
+import '../term/attach_source.dart' show clipboardText;
 import '../term/open_file.dart';
 import '../term/term_files.dart';
 import '../term/term_id.dart';
@@ -2119,7 +2120,8 @@ class MainState extends ChangeNotifier {
   /// ⌘V / Ctrl+Shift+V on [rs]'s terminal stage (K4): one line of clipboard text goes in as a paste (no Return);
   /// text with line breaks, an image and files open the writing panel, which gets them by its own rules and takes the
   /// caret. With the writing panel off for this session ([RemoteSession.composerAllowed]) there is no panel to open, so
-  /// text with line breaks goes in as one paste too.
+  /// text with line breaks goes in as one paste too. Where no attachment can be taken, an image and files are the text that
+  /// came with them.
   /// [TermPasted.sent] when the text went to the terminal itself (input, as a key is: H3, K6);
   /// [TermPasted.note] says why a paste did not go in.
   Future<TermPasted> termPaste(RemoteSession rs) async {
@@ -2128,10 +2130,11 @@ class MainState extends ChangeNotifier {
     final c = rs.composer;
     bool takes() => rs.composerAllowed && tp.attachKinds(rs.sid).isNotEmpty;
     late final Future<ClipboardRead> read;
-    void intoPanel() {
+    final of = Object();
+    void intoPanel(Future<ClipboardRead> read) {
       c.open = true;
       c.wantFocus();
-      unawaited(c.applyPending(tp.pasteRead(rs.sid, read)));
+      unawaited(c.applyPending(tp.pasteRead(rs.sid, read, of: of)));
     }
 
     // Files that are still being got: the panel opens now, and says so.
@@ -2139,15 +2142,24 @@ class MainState extends ChangeNotifier {
     read = tp.clipboard(coming: () {
       if (early || sendBlocked(rs.sid) || !takes()) return;
       early = true;
-      intoPanel();
-      c.attachmentsComing();
+      intoPanel(read);
+      c.attachmentsComing(of);
     });
-    final (:copy, :why) = await read;
+    var (:copy, :why) = await read;
     if (early) return const TermPasted();
     // A drop during the clipboard read: nothing goes out after it.
     if (sendBlocked(rs.sid)) {
       tp.dropCopies(copy);
       return const TermPasted();
+    }
+    final attaches = copy != null && (copy.kind == 'image' || copy.files.isNotEmpty);
+    if ((attaches || (copy == null && why != null)) && !takes()) {
+      tp.dropCopies(copy);
+      final text = await clipboardText();
+      if (sendBlocked(rs.sid)) return const TermPasted();
+      if (text == null || text.isEmpty) return TermPasted(note: why ?? termNoText);
+      copy = SessionCopy('text', text: text);
+      why = null;
     }
     if (copy == null && why != null) return TermPasted(note: why);
     switch (copy) {
@@ -2157,14 +2169,11 @@ class MainState extends ChangeNotifier {
           return why == null ? const TermPasted(sent: true) : TermPasted(note: why);
         }
       case SessionCopy(kind: 'image') || SessionCopy(kind: 'files', files: [_, ...]):
-        if (!takes()) {
-          tp.dropCopies(copy);
-          return const TermPasted(note: termNoText);
-        }
+        break;
       default:
         return const TermPasted();
     }
-    intoPanel();
+    intoPanel(Future.value((copy: copy, why: why)));
     return const TermPasted();
   }
 
@@ -3523,7 +3532,8 @@ class MainState extends ChangeNotifier {
       final moving = _recordOfLastSid(e.sid);
       // A reconnect keeps the old native editor visible until the first new frame.
       // Local edits still belong to that draft; they must never be sent to a dead link.
-      if (moving?.frozen == true && (e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent)) {
+      final local = e is ComposerDraftEvent || e is ComposerInsertEvent || e is ComposerStateEvent || e is AttachComingEvent;
+      if (moving?.frozen == true && local) {
         _applyPortEvent(rs, e);
         if (e is ComposerDraftEvent && e.action != null) _nativeAction(rs, e.action!);
         notifyListeners();
@@ -4437,6 +4447,11 @@ class MainState extends ChangeNotifier {
         onReturn: () {
           if (_liveSid(s.sid)) portOf(s.sid)!.key(s.sid, returnKeyCode, 0);
         },
+        onSentReturn: term
+            ? () {
+                if (_liveSid(s.sid)) termPort!.returnAfterSend(s.sid);
+              }
+            : null,
         onSelectInput: (id) {
           if (_liveSid(s.sid)) portOf(s.sid)!.selectInput(s.sid, id);
         },
