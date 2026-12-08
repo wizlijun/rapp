@@ -30,6 +30,27 @@ void main() {
     });
   }
 
+  test('the side panel of a wide window is left out', () {
+    final b = _read(_rows('opencode-answer-141'), 141);
+    final all = b.map((x) => x.text).join('\n');
+    for (final gone in ['Getting started', 'free models', 'Connect', 'Context', 'tokens', '% used', 'wide.txt', 'ctrl+p', '┃']) {
+      expect(all, isNot(contains(gone)));
+    }
+    expect(b.first.text, '用提问工具问我一个单选题：选一个颜色，选项 Red（红色）、Blue（蓝色）、Green（绿色）');
+    expect(b.first.speaker, Speaker.me);
+    expect(b.last.text, 'Build · Big Pickle · 12.8s · 63.5 tok/s');
+    expect(b.where((x) => x.text.startsWith('┌')).single.text, contains('│ 稳定性                              │ 稳定                                               │\n'));
+
+    for (final n in ['permission-141', 'permission-121']) {
+      expect(isOpencode(_rows('opencode-$n'), 0), isTrue, reason: n);
+      final p = _read(_rows('opencode-$n'), 141).last;
+      expect((p.kind, p.speaker, p.text), (ReadKind.raw, Speaker.it, '△ Permission required\n\n\$ touch wide.txt'), reason: n);
+    }
+    final q = _read(_rows('opencode-question-141'), 141).last.text;
+    expect(q, startsWith('Questions\n\n选一个颜色\n\n1. Red\n   红色'));
+    expect(q, isNot(contains('Connect')));
+  });
+
   test('what I said is mine, the answer after it is not', () {
     final b = _read(['  tab   +', '', '  ┃', '  ┃  先看 stats.py', '  ┃', '  ┃  再说说', '  ┃', '', '     好的，看完了。', '', ..._footer], 60);
     expect(b.map((x) => '${x.speaker.name}:${x.text}'), ['me:先看 stats.py', 'me:再说说', 'it:好的，看完了。']);
