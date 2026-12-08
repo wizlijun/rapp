@@ -129,6 +129,9 @@ class NativeEditor implements ComposerEditor {
   }
 
   @override
+  void removeMark(int mark) => unawaited(_text<void>('removeMark', String.fromCharCode(mark)));
+
+  @override
   bool get isEmpty => _empty;
   @override
   Future<String> read() async => (await _text<String>('read'))!;

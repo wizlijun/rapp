@@ -459,6 +459,20 @@ static NSColor *ComposerColor(NSNumber *argb) {
                 [view.text didChangeText];view.text.editingIME=wasEditing;
                 view.text.typingAttributes=view.attributes;
             }
+        }else if([method isEqual:@"removeMark"]){
+            // One chip, by its mark, as one undoable edit; the caret or selection keeps its place in the text.
+            NSRange at=value.length?[[view marked] rangeOfString:value options:NSLiteralSearch]:NSMakeRange(NSNotFound,0);
+            NSRange caret=view.text.selectedRange;
+            [view.text breakUndoCoalescing];
+            if(at.location!=NSNotFound && [view.text shouldChangeTextInRange:at replacementString:@""]){
+                BOOL wasEditing=view.text.editingIME;view.text.editingIME=YES;
+                [view.text.textStorage deleteCharactersInRange:at];
+                if(caret.location>at.location)caret.location--;
+                else if(NSMaxRange(caret)>at.location)caret.length--;
+                [view.text setSelectedRange:caret];
+                [view.text didChangeText];view.text.editingIME=wasEditing;
+                view.text.typingAttributes=view.attributes;
+            }
         }else if([method isEqual:@"insert"]){
             // Straight into the storage (insertText: would flatten a chip), as one undoable edit.
             NSAttributedString *add=[view chipped:value?:@""];NSRange at=view.text.selectedRange;

@@ -1,6 +1,6 @@
 // The 「＋」 button of the writing panel and the menu above it (spec W13, input dock §5.3): 附件…, 在远端复制,
 // 输入历史, 直接回车且隐藏, 大小, the 快捷区 settings, 收起. The same on every platform.
-// A terminal's menu: 附件… greyed, no 在远端复制.
+// A terminal's menu: a row for each place attachments can come from (附件… greyed when there is none), no 在远端复制.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +10,8 @@ import '../history/history_list.dart';
 import '../keyboard_attached.dart';
 import '../history/input_history.dart';
 import '../pages/phrases_page.dart';
-import '../term/term_session_port.dart' show termNoAttach;
+import '../term/attach_source.dart';
+import '../term/term_session_port.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
 import '../ui/prefs.dart' show composerZoomMax, composerZoomScales;
@@ -38,6 +39,7 @@ class ComposerPlus extends StatefulWidget {
       required this.session,
       required this.port,
       required this.onAttach,
+      this.onAttachKind,
       this.onPress,
       this.history,
       this.historyKey,
@@ -64,6 +66,9 @@ class ComposerPlus extends StatefulWidget {
 
   /// 「附件…」: the panel asks the runner and applies the result.
   final VoidCallback onAttach;
+
+  /// The same in a terminal's menu, from the place pressed.
+  final ValueChanged<AttachKind>? onAttachKind;
 
   /// Any press in the menu (it sits in the overlay, outside the panel's own listener).
   final VoidCallback? onPress;
@@ -205,6 +210,40 @@ class _ComposerPlusState extends State<ComposerPlus> {
     ),
   );
 
+  /// A terminal's rows for attachments: what its port can take them from, greyed when the device is too old for them.
+  Widget _termAttach(RappTokens t, Widget gap) => ListenableBuilder(
+    listenable: widget.state,
+    builder: (context, _) {
+      final kinds = (widget.port as TermSessionPort).attachKinds(widget.session.sid);
+      if (kinds.isEmpty) return _row(t, '附件…', termNoAttach, null);
+      final touch = touchPlatform(defaultTargetPlatform);
+      final old = widget.state.tooOldForFiles(widget.session);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, kind) in kinds.indexed) ...[
+            if (i > 0) gap,
+            _row(
+                t,
+                switch (kind) {
+                  AttachKind.photos => '照片',
+                  AttachKind.camera => '拍照',
+                  AttachKind.files => touch ? '文件' : '附件…',
+                },
+                old ? '对方版本太旧' : (touch ? null : '也可以直接粘贴'),
+                old
+                    ? null
+                    : () {
+                        _close();
+                        widget.onAttachKind?.call(kind);
+                      }),
+          ],
+        ],
+      );
+    },
+  );
+
   /// A check row; the menu stays open so the new state shows. Follows the session's profile.
   Widget _returnAfter(RappTokens t) => ListenableBuilder(
     listenable: widget.session,
@@ -334,7 +373,7 @@ class _ComposerPlusState extends State<ComposerPlus> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (term)
-                      _row(t, '附件…', termNoAttach, null)
+                      _termAttach(t, rowGap)
                     else
                       _row(t, '附件…', '也可以直接粘贴', () {
                         _close();

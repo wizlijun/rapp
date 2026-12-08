@@ -1,6 +1,6 @@
 // The writing panel (spec §3, W1–W16): a 720-wide box at the bottom of the stage, one line to
 // start, growing upward to half the stage. From the top: the outgoing items, the hint line,
-// the box with [＋] [editor] [发送]. The editor owns the text; the model copies it out
+// a terminal's attachments, the box with [＋] [editor] [发送]. The editor owns the text; the model copies it out
 // at send, session switch, 1 s idle and collapse (spec §5). The draft is the session's (R18).
 import 'dart:async';
 import 'dart:math' as math;
@@ -9,7 +9,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../keyboard_attached.dart';
+import '../term/attach_source.dart';
 import '../term/term_session_port.dart';
+import 'attach_strip.dart';
 import 'input_metrics.dart';
 import '../ui/controls.dart';
 import '../ui/main_state.dart';
@@ -302,6 +304,10 @@ class _ComposerPanelState extends State<ComposerPanel> {
     await _m.applyPending(port.composerAttach(_s.sid));
   }
 
+  /// A terminal's attachments from [kind].
+  Future<void> _attachKind(AttachKind kind) =>
+      _m.applyPending((widget.port as TermSessionPort).composerAttachKind(_s.sid, kind));
+
   /// The line above the box (W11): paste and attach notes, an upload with 取消, and A on an
   /// input method. Not there when none of them is.
   Widget? _hint(RappTokens t) {
@@ -410,7 +416,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
     return Listener(
       key: const Key('composer-panel'),
       onPointerDown: (_) => widget.state.holdForPanel(_s),
-      child: ListenableBuilder(
+      child: LayoutBuilder(builder: (context, room) => ListenableBuilder(
         listenable: Listenable.merge([_s, _m, widget.state.history, widget.state.composerZoom]),
         builder: (context, _) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(_k)),
@@ -431,6 +437,15 @@ class _ComposerPanelState extends State<ComposerPanel> {
           // Inside the border; the editor never gets less than one line.
           final inner = math.max(line + 2 * pad, widget.maxHeight - _border);
           final inFlight = _m.inFlight;
+          final hint = _hint(t);
+          // A terminal's attachments stand over the box in the same room: the box gets what they and the hint line (at most
+          // a button and its margins) leave, and they give way to its one line. The chips in the text still show them.
+          final held = _terminal && _m.attachments.isNotEmpty;
+          final one = line + 2 * pad + _border, left = room.maxHeight - (hint == null ? 0 : _line + 2 * _edge);
+          final strip = held && left - attachStripHeight >= one;
+          final most = held
+              ? math.max(one, math.min(inner + _border, strip ? left - attachStripHeight : left))
+              : inner + _border;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -450,7 +465,8 @@ class _ComposerPanelState extends State<ComposerPanel> {
                     ),
                   ),
                 ),
-              ?_hint(t), // W11
+              ?hint, // W11
+              if (strip) AttachStrip(model: _m),
               LayoutBuilder(builder: (context, c) {
               // The keys zoom with the text, but give way on a narrow panel so the text keeps [_minText] wide
               // (never under their default 40); the text itself keeps the zoom.
@@ -459,7 +475,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
               return Container(
                 key: const Key('composer-box'),
                 decoration: seeThroughBox(t),
-                constraints: BoxConstraints(maxHeight: inner + _border),
+                constraints: BoxConstraints(maxHeight: most),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -473,6 +489,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
                         session: _s,
                         port: widget.port,
                         onAttach: _attach,
+                        onAttachKind: _attachKind,
                         history: widget.state.history,
                         historyKey: widget.state.historyKeyOf(_s),
                         onAddPhrase: widget.state.addPhrase,
@@ -547,7 +564,7 @@ class _ComposerPanelState extends State<ComposerPanel> {
           );
           }),
         ),
-      ),
+      )),
     );
   }
 }

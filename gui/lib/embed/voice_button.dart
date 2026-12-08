@@ -34,6 +34,7 @@ const voiceTooEarly = '等出现「正在听…」再说';
 String voiceWaiting(VoiceInput voice) => voice.ready ? '正在听…' : '准备中…';
 const voiceBlocked = '连接已断开或正在移动，内容尚未发送';
 const voiceBusy = '上一段还在发送，已放进输入板';
+const voiceWithAttachments = '已放进输入框，和附件一起发';
 const voiceDenied = '需要麦克风和语音识别权限';
 const voicePreparing = '正在准备语音识别，请稍后再试';
 const voiceUnavailable = '这种系统语言暂不支持语音识别，可以在系统设置里换一种';
@@ -79,7 +80,8 @@ Future<void> openVoiceSettings(
 bool get _touch => touchPlatform(defaultTargetPlatform);
 
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
-/// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is.
+/// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is. A terminal whose
+/// panel holds attachments keeps it there too, and the panel opens: they go together (session-resources spec §15).
 String? sendVoice({
   required MainState state,
   required RemoteSession session,
@@ -103,6 +105,10 @@ String? sendVoice({
 
   if (state.isDetaching(session.sid) || state.sendBlocked(session.sid)) return keep(voiceBlocked);
   if (c.busy) return keep(voiceBusy);
+  if (c.holdsAttachments) {
+    c.open = true;
+    return keep(voiceWithAttachments);
+  }
   switch (c.submitText(t, voice: voice)) {
     case SubmitPieces(:final pieces):
       session.prepareInput();

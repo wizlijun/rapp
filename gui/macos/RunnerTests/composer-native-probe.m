@@ -141,6 +141,33 @@ int main(void) {@autoreleasepool {
         check(!u.text.undoManager.canUndo,@"set leaves nothing to undo before it");
         [u close];[w close];
     }
+    {   // ✕ on an attachment: its chip goes as one undoable edit, the caret keeps its place in the text.
+        NSWindow *w=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,500,48) styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered defer:YES];
+        w.releasedWhenClosed=NO;
+        RappComposerView *u=[[RappComposerView alloc]initWithFrame:NSMakeRect(0,0,500,48)];
+        [u configure:style(@0xff7dff9e)];[w.contentView addSubview:u];[w makeFirstResponder:u.text];
+        unichar mark=0xFDD0;NSString *m=[NSString stringWithCharacters:&mark length:1];
+        [u setChips:@{@(mark):@"[a.txt]"}];
+        NSString *full=[NSString stringWithFormat:@"看%@的",m];
+        __block NSString *now=nil;
+        [u perform:@"set" text:full reply:^(id _){}];
+        NSUInteger from[]={1,2,3},to[]={1,1,2};
+        for(int i=0;i<3;i++){
+            [u.text setSelectedRange:NSMakeRange(from[i],0)];
+            [u perform:@"removeMark" text:m reply:^(id _){}];
+            check([u.text.string isEqual:@"看的"] && u.text.selectedRange.location==to[i],@"removeMark: the chip is out, the caret stays");
+            [u.text.undoManager undo];
+            [u perform:@"read" text:nil reply:^(id text){now=text;}];
+            check([now isEqual:full],@"one undo after removeMark gives the chip back");
+        }
+        [u.text setSelectedRange:NSMakeRange(3,0)];
+        [u.text setMarkedText:@"ni" selectedRange:NSMakeRange(2,0) replacementRange:NSMakeRange(NSNotFound,0)];
+        [u perform:@"removeMark" text:m reply:^(id _){}];
+        [u.text insertText:@"你" replacementRange:NSMakeRange(NSNotFound,0)];
+        check([u.text.string isEqual:@"看的你"],@"removeMark waits for the IME commit");
+        [u close];[w close];
+    }
     {   // Zoomed (+1 is 22 × 1.15 = 25.3 per line): whole-point heights, and a pixel-snapped frame never scrolls.
         for(NSNumber *kn in @[@1.15,@1.3,@1.75])for(int reserve=0;reserve<2;reserve++){
             double k=kn.doubleValue;

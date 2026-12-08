@@ -199,10 +199,25 @@ class ComposerModel extends ChangeNotifier {
   /// The blocks that came since the last copy of the text: [_draft] need not have their marks yet.
   final Set<int> _came = {};
 
-  /// Attachments of a text terminal are in the text now; one just deleted or brought back counts with the next copy of
-  /// the text (1 s after the last change). Those of a row, or of the text ↑ stepped away from, do not. False in an app session.
-  bool get holdsAttachments =>
-      blocks.any((b) => b.path != null && (_came.contains(b.n) || _draft.codeUnits.contains(_marks[b.n])));
+  /// The attachments of a text terminal in the text now, in its order: what the row above the box shows. One that just came
+  /// is last until the next copy of the text ([_look]); one just deleted or brought back counts with that. Those of a failed
+  /// or sending row, or of the text ↑ stepped away from, are not in it. Empty in an app session.
+  List<BlockChip> get attachments {
+    final there = _attachmentsIn(_draft);
+    return [...there, for (final b in blocks) if (b.path != null && _came.contains(b.n) && !there.contains(b)) b];
+  }
+
+  bool get holdsAttachments => attachments.isNotEmpty;
+
+  List<BlockChip> _attachmentsIn(String text) {
+    final held = {for (final b in blocks) if (b.path != null) _marks[b.n]!: b};
+    return held.isEmpty ? const [] : [for (final u in text.codeUnits) ?held.remove(u)];
+  }
+
+  /// Tells the listeners when [attachments] are no longer [before]: a copy of the text alone tells nobody.
+  void _rowAfter(List<BlockChip> before) {
+    if (!_disposed && !listEquals(before, attachments)) notifyListeners();
+  }
 
   List<BlockChip> get nativeBlocks => [for (final b in blocks)
     BlockChip(b.n, b.label, mark: _marks[b.n], kind: b.kind, bytes: b.bytes, text: b.text, name: b.name, path: b.path)];
@@ -319,11 +334,13 @@ class ComposerModel extends ChangeNotifier {
         _idleTimer?.cancel();
         // A read that throws (the native view already gone) gives null: the copy is dropped and the [detach]
         // at the fold's end reads again (or keeps the draft); the check waits for that read.
+        final before = attachments;
         final copy = _closeCopy = _readInto(e).then<bool?>((mine) => mine, onError: (Object _) => null);
         copy.then((mine) {
           if (mine == null) {
             if (identical(_closeCopy, copy)) _closeCopy = null;
           } else if (!_disposed) {
+            _rowAfter(before);
             _checkDeclined();
           }
         });
@@ -502,6 +519,9 @@ class ComposerModel extends ChangeNotifier {
     editorFocused = false;
     if (had) onBlur?.call();
     _idleTimer?.cancel();
+    _lookTimer?.cancel();
+    _looking = false;
+    final before = attachments;
     final closed = _open ? null : _closeCopy;
     _closeCopy = null;
     Future<void> copy() async {
@@ -516,6 +536,7 @@ class ComposerModel extends ChangeNotifier {
       }
       if (_disposed) return;
       if (mine) _dropMissing(draft); // the editor's undo goes with it
+      _rowAfter(before);
       _checkDeclined();
     }
     final work = copy();
@@ -596,14 +617,26 @@ class ComposerModel extends ChangeNotifier {
   /// A chip tapped away in a native or detached composer (a draft event's `drop`): that block goes, and
   /// its mark leaves the text. Only that block — [draft] can be a copy behind the attached editor's text,
   /// so the other blocks' marks are never judged by it here (that is [_dropMissing]'s job, on a read).
+  ///
+  /// An attachment of a text terminal (the row's ✕) goes out of the editor here as with Backspace: it stays held while an
+  /// undo can bring it back.
   void removeBlock(int n) {
-    final mark = _marks.remove(n);
+    final mark = _marks[n];
     if (mark == null) return;
+    final e = _editor;
+    final s = String.fromCharCode(mark);
+    if (e != null && blocks.any((b) => b.n == n && b.path != null)) {
+      final came = {..._came}..remove(n);
+      draft = _draft.replaceAll(s, ''); // also when it has none yet: a copy on its way is older than this
+      _came.addAll(came);
+      e.removeMark(mark);
+      notifyListeners();
+      return;
+    }
+    _marks.remove(n);
     blocks.removeWhere((b) => b.n == n);
     onDrop?.call(n); // the other window has no undo: the runner can forget it now
-    final s = String.fromCharCode(mark);
     if (_draft.contains(s)) draft = _draft.replaceAll(s, '');
-    final e = _editor;
     if (e != null) unawaited(_stripMark(e, s));
     notifyListeners();
   }
@@ -625,7 +658,44 @@ class ComposerModel extends ChangeNotifier {
       final e = _editor;
       if (e == null || _disposed) return;
       final t = await e.read();
-      if (identical(_editor, e) && !_disposed) draft = t;
+      if (!identical(_editor, e) || _disposed) return;
+      final before = attachments;
+      draft = t;
+      _rowAfter(before);
+    });
+    if (blocks.any((b) => b.path != null)) _look();
+  }
+
+  Timer? _lookTimer;
+
+  /// A look at the text is due or waits for its answer; [_lookAgain]: the text changed since it was asked for.
+  bool _looking = false, _lookAgain = false;
+
+  /// While attachments are held (one deleted from the text too: an undo brings it back) the row above the box follows the
+  /// text sooner than the idle copy does: 0.2 s after the first change, also while typing goes on. The text is copied only
+  /// when the row changed. One look at a time: the Mac's editor answers when a composition is over.
+  void _look() {
+    if (_looking) {
+      _lookAgain = true;
+      return;
+    }
+    _looking = true;
+    _lookTimer = Timer(const Duration(milliseconds: 200), () async {
+      _lookAgain = false;
+      final e = _editor;
+      final epoch = _draftEpoch;
+      String? t;
+      try {
+        t = await e?.read();
+      } catch (_) {} // the idle copy is still to come
+      if (!identical(_editor, e) || _disposed) return; // [detach] ended this look
+      _looking = false;
+      final before = attachments;
+      if (t != null && _draftEpoch == epoch && !listEquals(before, _attachmentsIn(t))) {
+        draft = t;
+        _rowAfter(before);
+      }
+      if (_lookAgain) _look();
     });
   }
 
@@ -742,7 +812,9 @@ class ComposerModel extends ChangeNotifier {
       onRecalled?.call(to < 0 ? null : round[to], _plain(_kept[-1] ?? ''));
       _idleTimer?.cancel();
       _clearPending();
+      final before = attachments;
       draft = next;
+      _rowAfter(before);
       if (show != null) {
         show(next);
       } else {
@@ -1070,8 +1142,10 @@ class ComposerModel extends ChangeNotifier {
       try {
         final text = behind(await coming);
         if (_disposed || _draftEpoch != epoch) return;
+        final before = attachments;
         draft = text;
         _dropMissing(text);
+        _rowAfter(before);
       } catch (_) {} // the draft stays the copy
     }
 
@@ -1205,6 +1279,7 @@ class ComposerModel extends ChangeNotifier {
     _disposed = true;
     _statusTimer?.cancel();
     _idleTimer?.cancel();
+    _lookTimer?.cancel();
     super.dispose();
   }
 }

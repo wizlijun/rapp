@@ -297,6 +297,47 @@ void main() {
     }, variant: TargetPlatformVariant.only(platform));
   }
 
+  testWidgets('removeMark takes one chip out; the caret and a selection keep their place', (tester) async {
+    await tester.pumpWidget(_host(ed));
+    final c = tester.widget<TextField>(find.byKey(const Key('composer-field'))).controller!;
+    final mark = blockMarks[0], m = String.fromCharCode(mark);
+    ed.chips({mark: 'a'});
+    for (final (sel, want) in [
+      (const TextSelection.collapsed(offset: 1), const TextSelection.collapsed(offset: 1)),
+      (const TextSelection.collapsed(offset: 2), const TextSelection.collapsed(offset: 2)),
+      (const TextSelection.collapsed(offset: 4), const TextSelection.collapsed(offset: 3)),
+      (const TextSelection(baseOffset: 4, extentOffset: 1), const TextSelection(baseOffset: 3, extentOffset: 1)),
+    ]) {
+      ed.setText('一二$m三四');
+      ed.selection = sel;
+      final changed = log.changed;
+      ed.removeMark(mark);
+      expect(await ed.read(), '一二三四');
+      expect(c.selection, want);
+      expect(log.changed, changed + 1);
+    }
+    final changed = log.changed;
+    ed.removeMark(mark); // not there
+    expect(log.changed, changed);
+  });
+
+  testWidgets('removeMark while composing: after the commit, and the committed text stays', (tester) async {
+    await tester.pumpWidget(_host(ed));
+    final mark = blockMarks[0], m = String.fromCharCode(mark);
+    ed.chips({mark: 'a'});
+    ed.setText('$m看');
+    ed.focus();
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(TextEditingValue(
+        text: '$m看ni', selection: const TextSelection.collapsed(offset: 4), composing: const TextRange(start: 2, end: 4)));
+    ed.removeMark(mark);
+    expect(ed.text, '$m看ni');
+    tester.testTextInput
+        .updateEditingValue(TextEditingValue(text: '$m看你', selection: const TextSelection.collapsed(offset: 3)));
+    expect(ed.text, '看你');
+    expect(ed.selection, const TextSelection.collapsed(offset: 2));
+  });
+
   testWidgets('⌘V reports a paste and inserts nothing itself', (tester) async {
     await tester.pumpWidget(_host(ed));
     ed.focus();

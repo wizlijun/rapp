@@ -50,7 +50,7 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
   /// See the constructor: a send takes a system composition as typed (Android).
   final bool _takeComposing;
 
-  /// What one undo after [replaceAll] gives back, while the text is still the one it put in ([_undoAfter]).
+  /// What one undo after [replaceAll] or [removeMark] gives back, while the text is still the one it put in ([_undoAfter]).
   TextEditingValue? _undoBefore;
   String? _undoAfter;
 
@@ -469,7 +469,21 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
     _undoAfter = text;
   }
 
-  /// The undo after [replaceAll], if it is still due: false leaves the key to the field's own history.
+  void _removeMarkNow(int mark) {
+    final before = _controller.value, s = before.selection;
+    final at = before.text.indexOf(String.fromCharCode(mark));
+    if (at < 0) return;
+    int moved(int offset) => offset > at ? offset - 1 : offset;
+    final text = before.text.replaceRange(at, at + 1, '');
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: s.copyWith(baseOffset: moved(s.baseOffset), extentOffset: moved(s.extentOffset)),
+    );
+    _undoBefore = before.copyWith(composing: TextRange.empty);
+    _undoAfter = text;
+  }
+
+  /// The undo after [replaceAll] or [removeMark], if it is still due: false leaves the key to the field's own history.
   bool _undoAll() {
     final b = _undoBefore;
     if (b == null || _composing || _controller.text != _undoAfter) return false;
@@ -546,6 +560,15 @@ class FlutterEditor implements ComposerEditor, HandoffEditor, SelectionEditor, L
       _queue(() => _insertNow(text));
     } else {
       _insertNow(text);
+    }
+  }
+
+  @override
+  void removeMark(int mark) {
+    if (_composing) {
+      _queue(() => _removeMarkNow(mark));
+    } else {
+      _removeMarkNow(mark);
     }
   }
 
@@ -730,8 +753,8 @@ class _Chip extends StatelessWidget {
   );
 }
 
-/// ⌘Z (Ctrl+Z off macOS) right after [FlutterEditor.replaceAll] gives back the text before it; otherwise the
-/// field's own undo.
+/// ⌘Z (Ctrl+Z off macOS) right after [FlutterEditor.replaceAll] or [FlutterEditor.removeMark] gives back the text
+/// before it; otherwise the field's own undo.
 class _UndoAll extends Action<UndoTextIntent> {
   _UndoAll(this.editor);
 

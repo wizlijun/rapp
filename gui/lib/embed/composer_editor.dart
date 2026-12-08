@@ -94,6 +94,10 @@ abstract class ComposerEditor {
   /// voice tidy's result over its original. While composing: applied after the commit.
   void replaceAll(String text);
 
+  /// Takes the chip of [mark] out, wherever it stands, in one step that one undo takes back; the caret keeps its place in
+  /// the text. While composing: applied after the commit.
+  void removeMark(int mark);
+
   /// A copy of the whole text.
   Future<String> read();
 

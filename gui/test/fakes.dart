@@ -75,6 +75,15 @@ class FakeEditor implements ComposerEditor {
     }
   }
 
+  @override
+  void removeMark(int mark) {
+    final at = value.indexOf(String.fromCharCode(mark));
+    if (at < 0) return;
+    undoTo = value;
+    value = value.replaceRange(at, at + 1, '');
+    if (caret case final c? when c > at) caret = c - 1;
+  }
+
   /// [value] with each labelled mark shown as `[label]`.
   String get shown => String.fromCharCodes(value.codeUnits.expand((u) {
         final l = labels[u];

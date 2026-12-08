@@ -18,7 +18,7 @@ import '../embed/remote_session.dart';
 import '../embed/session_port.dart';
 import '../embed/stream_choice.dart';
 import '../embed/voice_input.dart';
-import '../embed/voice_button.dart' show sendVoice, voiceBlocked;
+import '../embed/voice_button.dart' show sendVoice, voiceBlocked, voiceWithAttachments;
 import '../embed/tidy_held.dart';
 import '../embed/voice_tidy.dart';
 import '../embed/linux_speech.dart';
@@ -496,6 +496,13 @@ class MainState extends ChangeNotifier {
   /// The record key (`host/app`) of [rs]'s session, null when no record claims it.
   String? historyKeyOf(RemoteSession rs) => (_recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid))?.key;
 
+  /// The device of the terminal [rs] is known not to take files. This very device needs no such thing: nothing is put.
+  bool tooOldForFiles(RemoteSession rs) {
+    final r = _recordOfSid(rs.sid) ?? _recordOfLastSid(rs.sid);
+    final caps = probes[r?.id]?.apps?.capabilities;
+    return caps != null && caps['res'] != true && r!.id != data.deviceId();
+  }
+
   /// What ↑ brings back in [rs]'s writing panel, newest first (R2); empty for a session no
   /// record claims. 常用语 sends are left out (phrases spec §4.8).
   List<InputEntry> recallOf(RemoteSession rs) {
@@ -864,6 +871,7 @@ class MainState extends ChangeNotifier {
           }
           final hint = sendVoice(state: this, session: rs, port: p, text: text, voice: voice);
           if (hint == null && voice.ai != null) _tidyAside(s, '已用 AI 整理并发出');
+          if (hint == voiceWithAttachments) _tidyAside(s, voiceWithAttachments);
           return hint;
         },
         edit: (s, text, ai) {

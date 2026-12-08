@@ -69,6 +69,19 @@ class _GatedFailEditor extends FakeEditor {
   }
 }
 
+/// Counts its reads; each gives the text as it was asked for, once [gate] opens.
+class _GatedReadEditor extends FakeEditor {
+  int reads = 0;
+  Completer<void>? gate;
+  @override
+  Future<String> read() async {
+    reads++;
+    final t = value;
+    await gate?.future;
+    return t;
+  }
+}
+
 class _LetterEditor extends FakeEditor implements LetterEditor {
   final typed = <String>[];
   @override
@@ -542,6 +555,154 @@ void main() {
       m.arrow(false);
       await Future<void>.delayed(Duration.zero);
       expect(m.holdsAttachments, isTrue);
+    });
+  });
+
+  group('attachments (a terminal)', () {
+    const a = BlockChip(1, '[a]', kind: 'file', name: 'a', path: '/p/a');
+    const b = BlockChip(2, '[b]', kind: 'image', name: 'b', path: '/p/b');
+    const long = BlockChip(3, '[t]', kind: 'text', text: 'long');
+    List<String> row() => [for (final x in m.attachments) x.name!];
+    var told = 0;
+    setUp(() {
+      told = 0;
+      m.addListener(() => told++);
+    });
+
+    test('in the order of the text, those just put in last until the next copy; no text, none of an app', () async {
+      m.apply(const PasteResult(blocks: [a, long, BlockChip(4, '[app]', kind: 'image')]));
+      expect(row(), ['a']);
+      await m.readDraft();
+      ed.caret = 0;
+      m.apply(const PasteResult(blocks: [b]));
+      expect(row(), ['a', 'b']);
+      await m.readDraft();
+      expect(row(), ['b', 'a']);
+    });
+
+    test('a deletion is followed 0.2 s after the first edit, and said once; typing alone says nothing', () {
+      fakeAsync((t) {
+        m.apply(const PasteResult(text: 'x', blocks: [a, b]));
+        m.editorChanged();
+        t.elapse(const Duration(seconds: 2));
+        final full = ed.value;
+        told = 0;
+        ed.value = full.replaceRange(1, 2, '');
+        for (var i = 0; i < 4; i++) {
+          m.editorChanged(); // goes on typing
+          t.elapse(const Duration(milliseconds: 70));
+          ed.value += 'y';
+        }
+        expect(row(), ['b']);
+        expect(told, 1);
+        m.editorChanged();
+        t.elapse(const Duration(seconds: 2));
+        expect(told, 1);
+        ed.value = full; // an undo
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 300));
+        expect(row(), ['a', 'b']);
+      });
+    });
+
+    test('an app session is read 1 s after the last change only', () {
+      fakeAsync((t) {
+        final counting = _CountingEditor();
+        m.attach(counting);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [BlockChip(4, '[app]', kind: 'image')]));
+        final before = counting.reads;
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 990));
+        expect(counting.reads, before);
+        t.elapse(const Duration(milliseconds: 20));
+        expect(counting.reads, before + 1);
+      });
+    });
+
+    test('while a read waits (a composition) no other is asked for; what changed meanwhile is looked at after it', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(blocks: [a]));
+        gated.gate = Completer<void>();
+        final before = gated.reads;
+        for (var i = 0; i < 4; i++) {
+          m.editorChanged();
+          t.elapse(const Duration(milliseconds: 200));
+        }
+        expect(gated.reads, before + 1);
+        gated.value = '';
+        m.editorChanged();
+        gated.gate!.complete();
+        gated.gate = null;
+        t.elapse(const Duration(milliseconds: 300));
+        expect(row(), isEmpty);
+      });
+    });
+
+    test('removeBlock: out of the row and the text at once, kept for an undo, dropped by the next send', () async {
+      m.apply(const PasteResult(text: 'x', blocks: [a]));
+      m.apply(const PasteResult(blocks: [b]));
+      final full = ed.value;
+      ed.caret = 3;
+      told = 0;
+      m.removeBlock(1);
+      expect(row(), ['b'], reason: 'also before the first copy of the text');
+      expect(ed.value, full.replaceRange(1, 2, ''));
+      expect(ed.caret, 2);
+      expect(told, 1);
+      expect(dropped, isEmpty);
+      ed.value = ed.undoTo!;
+      await m.readDraft();
+      expect(row(), ['a', 'b']);
+      m.removeBlock(1);
+      expect((await m.submit() as SubmitPieces).pieces, [
+        {'text': 'x'},
+        {'block': 2},
+      ]);
+      expect(dropped, [1]);
+    });
+
+    test('removeBlock: a copy asked for before it does not bring it back', () {
+      fakeAsync((t) {
+        final gated = _GatedReadEditor();
+        m.attach(gated);
+        t.flushMicrotasks();
+        m.apply(const PasteResult(text: 'x', blocks: [a, b]));
+        gated.gate = Completer<void>();
+        m.editorChanged();
+        t.elapse(const Duration(milliseconds: 250)); // the read is on its way, with both
+        m.removeBlock(1);
+        gated.gate!.complete();
+        t.flushMicrotasks();
+        expect(row(), ['b']);
+      });
+    });
+
+    test('removeBlock without an editor: dropped at once', () async {
+      m.apply(const PasteResult(text: 'x', blocks: [a]));
+      await m.detach(ed);
+      m.removeBlock(1);
+      expect(row(), isEmpty);
+      expect(m.draft, 'x');
+      expect(dropped, [1]);
+    });
+
+    test('↑ and ↓ say that the row changed', () async {
+      m.recall = () => ['sent before'];
+      m.apply(const PasteResult(blocks: [a]));
+      await m.readDraft();
+      told = 0;
+      m.arrow(true);
+      await pumpEventQueue();
+      expect(row(), isEmpty);
+      expect(told, 1);
+      m.arrow(false);
+      await pumpEventQueue();
+      expect(row(), ['a']);
+      expect(told, 2);
     });
   });
 
