@@ -1,3 +1,4 @@
+pub mod ask;
 #[cfg(windows)]
 pub mod conpty;
 pub mod consent;
@@ -75,6 +76,8 @@ pub struct Shared {
     pub input_ms: AtomicU64,
     /// The Unix millisecond at which the current `ps.seq` was set; 0 when there is no status.
     pub seq_ms: AtomicU64,
+    /// The `input_ms` of a [`reply::REJECT`] that may need its second step; 0 for none.
+    pub refusing: AtomicU64,
     /// How often `ps` changed, its going away counted: the program's part of [`st::St::seq`]. Set under `ps`.
     pub ps_seq: AtomicU64,
     /// The shell's hook spoke after the program's last report ([`ps::Tracker::shell_last`]). Set under `ps`.
@@ -226,6 +229,25 @@ impl Shared {
         };
         self.seq_ms.store(ms, Ordering::Relaxed);
         *ps = new;
+    }
+
+    /// What OpenCode's box on the screen asks.
+    pub fn asks(&self) -> Option<ask::Seen> {
+        self.on_screen(|s| ask::opencode(&s.lines, s.cols)).flatten()
+    }
+
+    /// `f` of the screen; none while a redraw is under way. `emu` is locked after `ps` and `shell`.
+    pub fn on_screen<T>(&self, f: impl FnOnce(&crate::screen::Screen) -> T) -> Option<T> {
+        // Nothing the program draws may end the output pump.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let s = {
+                let emu = self.emu.lock().unwrap_or_else(|e| e.into_inner());
+                (!emu.sync_pending()).then(|| emu.screen())
+            };
+            s.map(|s| f(&s))
+        }))
+        .ok()
+        .flatten()
     }
 
     /// Tells snapshot writers something changed.

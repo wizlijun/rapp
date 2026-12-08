@@ -158,7 +158,7 @@ void main() {
     expect(inside('count-waiting', find.text('已断开 1')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/a')), findsOneWidget);
     expect(find.byKey(const Key('block-m1/b')), findsOneWidget);
-    expect(inside('block-m1/a', find.text('48.0 KB/s')), findsOneWidget);
+    expect(inside('block-m1/a', find.textContaining('48.0 KB/s')), findsOneWidget);
     final reason = s.entries.firstWhere((e) => e.app == 'b').reason!;
     expect(inside('block-m1/b', find.text('已断开：$reason')), findsOneWidget);
   });
@@ -196,19 +196,21 @@ void main() {
     }
 
     await show(tester);
-    expect(inside('block-m1/term:pty:a', find.text('48.0 KB/s')), findsOneWidget);
-    for (final (ps, word) in [
-      ({'state': 'working', 'progress': 42}, '在干活 · 42%'),
-      ({'state': 'blocked', 'kind': 'permission', 'msg': 'approve Bash: ls'}, '等确认 · approve Bash: ls'),
-      ({'state': 'error', 'msg': 'API Error: 400'}, '出错 · API Error: 400'),
-      ({'state': 'done'}, '完成'),
-      ({'state': 'idle'}, '空闲'),
+    expect(inside('block-m1/term:pty:a', find.textContaining('48.0 KB/s')), findsOneWidget);
+    // The short word on the card; the program's message in the tooltip and the screen reader (card-lines spec).
+    for (final (ps, word, msg) in [
+      ({'state': 'working', 'progress': 42}, 'claude · 在干活 42%', null),
+      ({'state': 'blocked', 'kind': 'permission', 'msg': 'approve Bash: ls'}, 'claude · 等确认', 'approve Bash: ls'),
+      ({'state': 'error', 'msg': 'API Error: 400'}, 'claude · 出错', 'API Error: 400'),
+      ({'state': 'done'}, 'claude · 完成', null),
+      ({'state': 'idle'}, 'claude · 空闲', null),
     ]) {
-      await report({...ps, 'seq': 1});
+      await report({...ps, 'app': 'claude', 'seq': 1});
       expect(inside('block-m1/term:pty:a', find.text(word)), findsOneWidget, reason: word);
-      expect(inside('block-m1/term:pty:a', find.text('48.0 KB/s')), findsNothing, reason: word);
+      expect(inside('block-m1/term:pty:a', find.textContaining('48.0 KB/s')), findsNothing, reason: word);
+      if (msg != null) expect(inside('block-m1/term:pty:a', find.byTooltip(msg)), findsOneWidget, reason: msg);
     }
-    expect(find.bySemanticsLabel(RegExp('^CLI · a，空闲')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^a，命令行，claude，空闲')), findsOneWidget);
   });
 
   testWidgets('favourites with no session are listed under 常用 and open on a tap', (tester) async {
@@ -250,7 +252,7 @@ void main() {
     await show(tester);
     const key = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(key), matching: find.text('新建')), findsOneWidget);
-    expect(find.bySemanticsLabel('终端，点按新建'), findsOneWidget);
+    expect(find.bySemanticsLabel('终端，命令行，点按新建'), findsOneWidget);
     for (var i = 0; i < 2; i++) {
       if (!s.overview) s.toggleOverview();
       await tester.pump();
@@ -647,7 +649,7 @@ void main() {
     expect(find.textContaining('个窗口'), findsNothing);
     port.emit(WindowsEvent(1, [rw(1), rw(2)]));
     await tester.pump();
-    expect(inside('block-m1/a', find.text('2 个窗口')), findsOneWidget);
+    expect(inside('block-m1/a', find.textContaining('活动 · 2 个窗口')), findsOneWidget);
   });
 
   testWidgets('columns follow the device panel order; offline is grey', (tester) async {
@@ -793,7 +795,7 @@ void main() {
     await show(tester);
     final card = inside('column-m1', find.byKey(const Key('block-m1/com.x')));
     expect(card, findsOneWidget);
-    expect(find.descendant(of: card, matching: find.text('mini · 在 Mac 上开着')), findsOneWidget);
+    expect(find.descendant(of: card, matching: find.textContaining('mini · 在 Mac 上开着')), findsOneWidget);
     expect(find.descendant(of: card, matching: find.text('打开')), findsOneWidget);
     expect(t.sent.where((m) => m['cmd'] == 'open'), isEmpty);
     await tester.tap(card);
@@ -1073,7 +1075,7 @@ void main() {
     expect(find.byKey(const Key('ov-favorite-m1/desktop:')), findsNothing);
     expect(find.text('常用'), findsNothing);
     expect(find.text('没有打开的 app'), findsNothing);
-    expect(find.bySemanticsLabel('桌面，点按打开'), findsOneWidget);
+    expect(find.bySemanticsLabel('桌面，图形界面，点按打开'), findsOneWidget);
   });
 
   testWidgets('an open 桌面 takes the second place; a device without terminals has no 终端 card', (tester) async {
@@ -1560,8 +1562,8 @@ void main() {
     });
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    expect(inside('block-m1/term:pty:a', find.text('CLI · ~/git/rapp · 2')), findsOneWidget);
-    expect(inside('block-m1/term:pty:a', find.text('等确认 · approve Bash: ls')), findsOneWidget);
+    expect(inside('block-m1/term:pty:a', find.text('~/git/rapp · 2')), findsOneWidget);
+    expect(inside('block-m1/term:pty:a', find.text('等确认 · zsh')), findsOneWidget);
     const fav = Key('ov-default-m1/terms:');
     expect(find.descendant(of: find.byKey(fav), matching: find.text('新建')), findsOneWidget);
     await tester.tap(find.byKey(fav));
@@ -1676,8 +1678,8 @@ void main() {
     });
     s.toggleFavorite('m1', termsEntry, termsEntryName);
     await show(tester);
-    expect(inside('block-m1/term:pty:a', find.text('claude · ~/git/rapp · 2')), findsOneWidget);
-    expect(inside('block-m1/term:pty:a', find.text('CLI · 等确认 · approve Bash: ls')), findsOneWidget);
+    expect(inside('block-m1/term:pty:a', find.text('~/git/rapp · 2')), findsOneWidget);
+    expect(inside('block-m1/term:pty:a', find.textContaining('claude · 等确认')), findsOneWidget);
     const fav = Key('ov-default-m1/terms:');
     await tester.tap(find.byKey(fav));
     await tester.pump();

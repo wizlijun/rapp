@@ -67,7 +67,7 @@ void main() {
     expect(find.text('继续'), findsNothing);
     expect(find.textContaining('Claude Code /clear · Codex /new'), findsOneWidget);
     expect(find.textContaining('Codex ⌃R'), findsOneWidget, reason: '搜历史 is a command again');
-    expect(find.text('命令只在文字终端里认出 Claude Code、Codex 等工具时出现。'), findsOneWidget);
+    expect(find.text('命令只在文字终端里认出 Claude Code、Codex、OpenCode 等工具时出现。'), findsOneWidget);
     expect(k('phrase-strip-switch'), findsNothing);
     expect(k('phrase-add'), findsNothing);
   });

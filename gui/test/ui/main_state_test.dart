@@ -6453,7 +6453,7 @@ void main() {
       await s.openOrSwitch('111', 'term:pty:k', 'k');
       await pump();
       expect(s.current!.appName, '~/git/rapp');
-      expect(s.labelOf(AppRef('111', 'term:pty:k', 'k')), 'CLI · ~/git/rapp');
+      expect(s.labelOf(AppRef('111', 'term:pty:k', 'k')), '~/git/rapp');
     });
 
     test('openText gives a refusal to the caller and opens nothing', () async {

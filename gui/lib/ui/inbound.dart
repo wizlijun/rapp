@@ -9,16 +9,29 @@ import '../labels.dart';
 import '../service_client.dart';
 import '../state/device_names.dart';
 import '../term/term_id.dart';
+import 'card_lines.dart';
 import 'controls.dart';
 import 'lamp.dart';
 import 'session_block.dart' show LabelEdit, SessionCard;
 import 'tokens.dart';
 
-/// The card's first line: a text terminal as it is titled everywhere else, an app by its id.
+/// The card's first line with no label: a text terminal by its name, as it is titled everywhere else; the desktop
+/// as 桌面; an app by the last part of its id (`com.apple.Safari` reads Safari), never the whole id.
 String inboundTitle(String app) {
   final t = parseTermId(app);
-  return t == null ? app : termTitle(termDisplayName(t.name, t.host));
+  if (t != null) return termDisplayName(t.name, t.host);
+  if (app == 'desktop:' || app.startsWith('desktop:')) return '桌面';
+  final dot = app.lastIndexOf('.');
+  return dot >= 0 && dot < app.length - 1 ? app.substring(dot + 1) : app;
 }
+
+/// CLI for a text terminal, GUI for the rest.
+CardKind inboundKind(String app) => parseTermId(app) == null ? CardKind.gui : CardKind.cli;
+
+/// The lines of a card for [app] on this machine, titled [title]: the glyph, the app's own name when a label
+/// stands in its place, then [others].
+CardLines inboundLines(String app, String title, {List<String> others = const []}) =>
+    cardLines(title: title, kind: inboundKind(app), where: inboundTitle(app), others: others);
 
 /// Who is in: the name the center keeps for its id ([names]), a saved device's name (matched by id, as relayed
 /// sessions carry it), then the name the peer declared, then the peer as the service saw it.
@@ -44,7 +57,11 @@ String inboundAge(Object? since, DateTime now) {
 
 /// The card's second line.
 String inboundSubtitle(ServiceSession s, List<HubHost> hosts, DateTime now, [DeviceNames? names]) =>
-    '${inboundWho(s, hosts, names)} · ${inboundAge(s.since, now)}${s.side ? ' · 传文件' : ''}';
+    inboundOthers(s, hosts, now, names).join(' · ');
+
+/// Who is in, for how long, and 传文件 when it carries files: the end of the card's second line.
+List<String> inboundOthers(ServiceSession s, List<HubHost> hosts, DateTime now, [DeviceNames? names]) =>
+    [inboundWho(s, hosts, names), inboundAge(s.since, now), if (s.side) '传文件'];
 
 /// This machine's labels, and how to change them (over the local service): the 本机 column's cards show them and
 /// their menu changes them (spec §7.4).
@@ -166,7 +183,7 @@ class _InboundGroupState extends State<InboundGroup> {
           _InboundCard(
             session: s,
             title: inboundTitle(s.app),
-            subtitle: inboundSubtitle(s, widget.hosts, now, widget.names),
+            others: inboundOthers(s, widget.hosts, now, widget.names),
             spoken: '${inboundWho(s, widget.hosts, widget.names)}${s.side ? '，传文件' : ''}',
             onKick: () => _kick(s.sid),
             labels: labels,
@@ -182,8 +199,8 @@ class _InboundGroupState extends State<InboundGroup> {
               lamp: Lamp.notOpened,
               title: _titled(labels!, app),
               note: labels.table.labels[app]?.note ?? '',
-              second: Text(inboundTitle(app), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-              spoken: '有标注，${_titled(labels, app)}，${inboundTitle(app)}',
+              second: CardSecondLine(inboundLines(app, _titled(labels, app)), style: small),
+              spoken: '有标注，${inboundLines(app, _titled(labels, app)).spoken}',
               dashed: true,
               labels: labels.edit(app),
             ),
@@ -205,14 +222,16 @@ class _InboundCard extends StatelessWidget {
   const _InboundCard({
     required this.session,
     required this.title,
-    required this.subtitle,
+    required this.others,
     required this.spoken,
     required this.onKick,
     this.labels,
   });
   final ServiceSession session;
   final String title;
-  final String subtitle;
+
+  /// Who is in, for how long, 传文件: after the glyph on the second line.
+  final List<String> others;
 
   /// Who is in, for a screen reader: without the age, so the label does not change every second.
   final String spoken;
@@ -233,8 +252,8 @@ class _InboundCard extends StatelessWidget {
         title: shown,
         titleColor: t.text,
         note: labels?.table.labels[session.app]?.note ?? '',
-        second: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
-        spoken: '正在被接入，$shown，$spoken',
+        second: CardSecondLine(inboundLines(session.app, shown, others: others), style: small),
+        spoken: '正在被接入，$shown，${cardKindWord(inboundKind(session.app))}，$spoken',
         dashed: true,
         border: t.muted,
         trailing: RappButton.quiet(key: Key('inbound-kick-${session.sid}'), label: '断开', onPressed: onKick),

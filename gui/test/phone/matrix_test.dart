@@ -322,7 +322,7 @@ void main() {
       nav.open(v);
       await settle(tester);
       expect(tester.takeException(), isNull, reason: '$where ${v.name}');
-      if (v == PhoneView.devices) expect(find.textContaining('codex · o'), findsOneWidget, reason: '$where: the offline device lists its session');
+      if (v == PhoneView.devices) expect(find.descendant(of: find.byKey(const Key('block-m2/term:pty:o')), matching: find.textContaining(RegExp(r'^codex · '))), findsOneWidget, reason: '$where: the offline device lists its session');
       if (scale == 1) checkTaps(tester, find.byType(PhoneShell), '$where ${v.name}');
     }
 

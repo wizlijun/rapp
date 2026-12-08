@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/state/device_names.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/service_client.dart';
+import 'package:rapp/ui/card_lines.dart';
 import 'package:rapp/ui/inbound.dart';
 
 void main() {
@@ -12,10 +13,14 @@ void main() {
   ServiceSession at(String peer, {String? name, bool side = false, Object? since = 1000000 - 12}) =>
       ServiceSession(1, peer, 'com.apple.Safari', 'relay', since, name: name, side: side);
 
-  test('a terminal is titled as everywhere else; an app by its id', () {
-    expect(inboundTitle('term:pty:zsh'), 'CLI · zsh');
-    expect(inboundTitle('term:pty@box:zsh'), 'CLI · zsh @box');
-    expect(inboundTitle('com.apple.Safari'), 'com.apple.Safari');
+  test('a terminal is titled by its name as everywhere else; an app by the end of its id, the desktop as 桌面', () {
+    expect(inboundTitle('term:pty:zsh'), 'zsh');
+    expect(inboundTitle('term:pty@box:zsh'), 'zsh @box');
+    expect(inboundTitle('com.apple.Safari'), 'Safari');
+    expect(inboundTitle('desktop:'), '桌面');
+    expect(inboundTitle('a'), 'a');
+    expect(inboundKind('term:pty:zsh'), CardKind.cli);
+    expect(inboundKind('com.apple.Safari'), CardKind.gui);
   });
 
   test('how long it has been in, rounded down', () {

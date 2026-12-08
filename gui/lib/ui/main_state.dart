@@ -2039,6 +2039,24 @@ class MainState extends ChangeNotifier {
   }
 
   /// How many windows (tabs) [key]'s session has; 0 for an unknown or unstarted one.
+  /// The title of the window a session shows now (its current tab); null when it is not open here, shows no window
+  /// or the window has no title.
+  String? windowTitleOf(String key) {
+    final r = _records[key];
+    final rs = r == null ? null : _stageRemote(r);
+    if (rs == null) return null;
+    final cur = rs.tabs.current;
+    final w = rs.tabs.tabs.where((w) => w.id == cur).firstOrNull ?? rs.tabs.tabs.firstOrNull;
+    final title = w?.title.trim();
+    return title == null || title.isEmpty ? null : title;
+  }
+
+  /// A text terminal's row on [device] (its name, its program's title, who watches); null when not listed.
+  TermRow? termRowFor(String device, String app) {
+    if (!isTermApp(app)) return null;
+    return hub?.termLists[device]?.terms.where((r) => r.id == app).firstOrNull;
+  }
+
   int windowsOf(String key) {
     final r = _records[key];
     final rs = r == null ? null : _stageRemote(r);
@@ -3284,10 +3302,14 @@ class MainState extends ChangeNotifier {
   /// The AI tool in front of [s] when it is a text terminal, else null.
   AgentTool? stripToolOf(RemoteSession s) => toolOf(termRowOfSid(s.sid));
 
-  /// What a favourite or project member is called: `<program> · <name>` for a text terminal ([termTitle]), whose
-  /// name is the list's current one, else the one stored with it.
-  String labelOf(AppRef a) => titleOf(a.device, a.bundle,
-      isTermApp(a.bundle) ? termTitle(termName(a.device, a.bundle) ?? a.name, fg: termFg(a.device, a.bundle)) : a.name);
+  /// What a favourite or project member is called: a text terminal's name as the list has it now, else the one
+  /// stored with it, with its program in front when it is known and the name does not say it; an app's name.
+  String labelOf(AppRef a) {
+    if (!isTermApp(a.bundle)) return titleOf(a.device, a.bundle, a.name);
+    final name = termName(a.device, a.bundle) ?? a.name;
+    final fg = termFg(a.device, a.bundle);
+    return titleOf(a.device, a.bundle, fg == null || fg.isEmpty || fg == name ? name : termTitle(name, fg: fg));
+  }
 
   /// A text terminal's program status from its live row on [device]; null when the app is no terminal, the row is
   /// gone or dead, or the device dropped (its last list is stale).

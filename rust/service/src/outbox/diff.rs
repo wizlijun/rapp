@@ -22,6 +22,16 @@ fn put(m: &mut Map<String, Value>, k: &str, v: Option<&Value>) {
     }
 }
 
+/// What the program says. OpenCode reports the same words for every question: what was read off its screen instead.
+fn message(ps: &Map<String, Value>) -> Option<String> {
+    if let Some(text) = ps.get("ask").and_then(|a| a["text"].as_str()) {
+        return Some(text.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    let msg = ps.get("msg")?.as_str()?;
+    let fixed = matches!(msg, "Permission needs input" | "Input needs response");
+    (!fixed || ps.get("app").and_then(Value::as_str) != Some("opencode")).then(|| msg.to_string())
+}
+
 fn rows(list: &Value) -> Vec<(String, Row)> {
     let mut out = vec![];
     for r in list["terms"].as_array().into_iter().flatten() {
@@ -41,7 +51,7 @@ fn rows(list: &Value) -> Vec<(String, Row)> {
         b.insert("state".into(), json!(state));
         put(&mut b, "kind", ps.get("kind"));
         put(&mut b, "app", ps.get("app"));
-        if let Some(msg) = ps.get("msg").and_then(Value::as_str) {
+        if let Some(msg) = message(ps) {
             b.insert("msg".into(), json!(msg.chars().take(MSG_MAX).collect::<String>()));
         }
         b.insert("seq".into(), json!(seq));
@@ -141,6 +151,25 @@ mod tests {
         let ev = d.feed(&list(vec![dead, nops]), 2);
         assert_eq!(ev, vec![json!({"t":"gone","session":"t1"}), json!({"t":"gone","session":"t2"})]);
         assert!(d.snap().is_empty());
+    }
+
+    #[test]
+    fn what_opencode_asks_is_its_message() {
+        let msg = |ps: Value| {
+            let mut d = Diff::default();
+            d.feed(&list(vec![]), 1);
+            let mut r = row("blocked", 1);
+            r["ps"].as_object_mut().unwrap().extend(ps.as_object().unwrap().clone());
+            d.feed(&list(vec![r]), 2)[0].get("msg").cloned()
+        };
+        let fixed = "Permission needs input";
+        assert_eq!(
+            msg(json!({"app":"opencode","msg":fixed,"ask":{"kind":"command","text":"git commit\n  -m x","whole":true}})),
+            Some(json!("git commit -m x"))
+        );
+        // Not read: no words rather than words that say nothing.
+        assert_eq!(msg(json!({"app":"opencode","msg":fixed})), None);
+        assert_eq!(msg(json!({"app":"other","msg":fixed})), Some(json!(fixed)));
     }
 
     #[test]

@@ -93,6 +93,17 @@ void main() {
     expect(m.items.single.line, 'boom');
   });
 
+  test('the fixed words of opencode from an older device are no message', () {
+    for (final (app, line) in [('opencode', goLookLine), ('other', 'Permission needs input')]) {
+      final m = build(
+        needs: [blocked('B', 's', 3)],
+        sessions: [('B', {'session': 's', 'state': 'blocked', 'app': app, 'seq': 2, 'since': 4, 'at': 5, 'msg': 'Permission needs input'})],
+        fromService: true,
+      );
+      expect(m.items.single.line, line);
+    }
+  });
+
   test('service session already seen is not shown', () {
     final m = build(
       sessions: [('B', {'session': 's', 'state': 'done', 'seq': 1, 'since': 1, 'at': 5, 'seen': 6})],
