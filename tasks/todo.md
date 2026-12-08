@@ -3220,8 +3220,8 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 - [ ] （Terminal 已过，2026-12-08；Ghostty 没试）实机 1 在 Terminal 和 Ghostty 的 rApp 终端里各 `rapp term open --name w -- zsh`：终端 app 没有跳到前台；Ghostty 里是同一个窗口的标签页，Terminal 里是单独的窗口
 - [ ] 实机 2 Terminal 没有在运行时 `open`：看它会不会跳到前台，会不会多出一个空窗口。`open` 报“10 秒里没有起来”之后窗口才到的，启动文件已经删了，会留下一个没用的窗口：看它是什么样子，要不要替人关掉
 - [ ] 实机 3 macOS 第一次问要不要让 rApp 控制 Terminal：命令说清要先答复，没有多出终端；允许后再开一次能成
-- [ ] （只有按键的写法过了）实机 4 真的 Claude Code 停在确认框：`send` 退出码 4，确认框还在；`send --answer <状态号>` 生效；再用同一个状态号是退出码 3
-  - [ ] 缺陷（Claude Code 2.1.339）：`send <会话> 1 --answer N` 退出码 0，但没有答复：文字按粘贴送，落进输入框或没有作用，框还停着；之后手机和命令的答复都因为“有人打过字”被拒。`send <会话> '' --no-enter --keys 1 --answer N` 和 `--keys Enter` 都生效，旧状态号再用是退出码 3
+- [x] （2026-12-08，修了下面的缺陷以后过）实机 4 真的 Claude Code 停在确认框：`send` 退出码 4，确认框还在；`send --answer <状态号>` 生效；再用同一个状态号是退出码 3
+  - [x] （fix/term-answer-key 已修，用真的 Claude Code 答过 3 个连着的框：一个字符当按键送，不带回车；更长的文字拒绝，退出码 2）缺陷（Claude Code 2.1.339）：`send <会话> 1 --answer N` 退出码 0，但没有答复：文字按粘贴送，落进输入框或没有作用，框还停着；之后手机和命令的答复都因为“有人打过字”被拒。`send <会话> '' --no-enter --keys 1 --answer N` 和 `--keys Enter` 都生效，旧状态号再用是退出码 3
 - [ ] 实机 5 Claude Code 的输入框里有灰色建议时 `read`：没有这段字，`--json` 的 `cut` 里有；提示行等别的暗色字还在
 - [x] 实机 6 严格沙箱、放行 `~/rapp/local/ipc.sock` 的 Claude Code 会话里 `rapp term ls`：有结果（那个沙箱还放行着 `local/term/pty`）
 - [ ] 实机 7 默认 shell 是 fish：`open -- 命令` 能跑，带空格、引号、反斜杠的参数原样到达（这台没装 fish，引号只按文字查过）
