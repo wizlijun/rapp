@@ -29,8 +29,8 @@ pub(crate) const ASK_WAIT: Duration = Duration::from_secs(30);
 /// One restored terminal's share of a `restore` wait. Equal to the hub's `OPEN_TERM_WAIT` (rapp-hub link.rs): the
 /// service must never give up before the hub does.
 pub(crate) const RESTORE_WAIT_PER_KEY: Duration = Duration::from_secs(45);
-/// Empty `keys` means "all restorable", a count the service does not know: waits as for this many (serve keeps at
-/// most 50 snapshots), so the wait stays bounded.
+/// Empty `keys` means "all restorable", a count the service does not know: waits as for this many (serve offers
+/// at most 50), so the wait stays bounded.
 const RESTORE_ALL_KEYS: u32 = 50;
 
 /// How long a `restore` of `keys` waits for serve: per key, never less than for one, bounded for "all".

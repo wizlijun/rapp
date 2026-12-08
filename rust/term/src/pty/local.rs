@@ -278,9 +278,10 @@ pub async fn rename(path: &Path, token: &str, name: &str) -> Result<(), Probe> {
     ask_ok(path, token, serde_json::json!({ "op": "rename", "v": LOCAL_V, "name": name })).await
 }
 
-/// Asks the run at `path` to end: it answers first, then ends as if its window were closed. An old run refuses with `unsupported`.
-pub async fn end(path: &Path, token: &str) -> Result<(), Probe> {
-    ask_ok(path, token, serde_json::json!({ "op": "end", "v": LOCAL_V })).await
+/// Asks the run at `path` to end: it answers first, then ends as if its window were closed. `by` is the terminal whose
+/// command does; none for a person. An old run refuses with `unsupported`.
+pub async fn end(path: &Path, token: &str, by: Option<&crate::by::By>) -> Result<(), Probe> {
+    ask_ok(path, token, serde_json::json!({ "op": "end", "v": LOCAL_V, "by": by })).await
 }
 
 /// Sends `r` (a `pty::reply::Reply` as JSON) to the run at `path` with no view. The refusal is the run's reason
@@ -365,6 +366,8 @@ pub struct Head {
     pub say: Option<super::reply::Say>,
     /// The rows of history a `read` wants before the screen.
     pub lines: u32,
+    /// The terminal whose command an `end` is; none for a person's.
+    pub by: Option<crate::by::By>,
 }
 
 #[derive(Deserialize)]
@@ -378,6 +381,8 @@ struct Request {
     say: Option<super::reply::Say>,
     #[serde(default)]
     lines: u32,
+    #[serde(default)]
+    by: Option<crate::by::By>,
 }
 
 /// Reads the request line and the token line, both within `HEAD_WAIT`. The error is what to tell the client.
@@ -393,7 +398,7 @@ pub async fn read_head<R: AsyncBufRead + Unpin>(r: &mut R, token: &str) -> Resul
         if sent.strip_suffix(b"\r").unwrap_or(&sent) != token.as_bytes() {
             return Err("bad token");
         }
-        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines })
+        Ok(Head { op: req.op, v: req.v, name: req.name, reply: req.reply, say: req.say, lines: req.lines, by: req.by })
     };
     tokio::time::timeout(HEAD_WAIT, both).await.unwrap_or(Err("timeout"))
 }
@@ -656,7 +661,7 @@ mod tests {
         let (l, path) = listen(d.path(), std::process::id()).await.unwrap();
         assert_eq!(fill(&path).kind(), std::io::ErrorKind::ConnectionRefused);
         assert_eq!(status(&path, &tok).await.unwrap_err(), Probe::Busy);
-        assert_eq!(end(&path, &tok).await.unwrap_err(), Probe::Unsent);
+        assert_eq!(end(&path, &tok, None).await.unwrap_err(), Probe::Unsent);
         assert!(scan_all(d.path(), &tok).await.1 && path.exists());
         // However the directory is written.
         let real = std::fs::canonicalize(d.path()).unwrap();

@@ -1114,6 +1114,65 @@ async fn forget_removes_only_restorable() {
     w.stop().await;
 }
 
+/// What the user ended is history: no list offers it, and only its key forgets it.
+#[tokio::test]
+async fn an_ended_terminal_is_not_offered_and_stays_until_named() {
+    use rapp_term::pty::{hist, saved};
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    write_snap(&dir, K1, "r1", "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+    let (mut win, id) = window(&w, "t", CAT).await;
+    let key = id.strip_prefix("term:pty:").unwrap();
+    win.type_in(b"\x04");
+    win.wait_exit();
+    wait_gone(&w, &id).await;
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(list["hosts"][0]["saved"].as_array().unwrap().iter().map(|s| s["key"].clone()).collect::<Vec<_>>(), [json!(K1)]);
+    assert_eq!(w.ask(json!({"op": "restore", "keys": [key]})).await[0]["ids"], json!([]));
+    assert_eq!(w.ask(json!({"op": "forget"})).await, [json!({"ok": true, "forgot": 1})]);
+    assert!(saved::read(&dir, K1).is_none());
+    assert!(saved::read(&dir, key).is_some() && hist::path(&dir, key).exists());
+    assert_eq!(w.ask(json!({"op": "forget", "keys": [key]})).await, [json!({"ok": true, "forgot": 1})]);
+    assert!(saved::read(&dir, key).is_none() && !hist::path(&dir, key).exists());
+    w.stop().await;
+}
+
+/// Those to restore go in the one line first.
+#[tokio::test]
+async fn many_to_restore_leave_room_for_the_live_ones() {
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    let token = rapp_term::pty::local::token(&dir).unwrap();
+    let mut live = Vec::new();
+    for n in 1..=20u32 {
+        let (pid, key) = (4_000_000 + n, format!("{:016x}", 0xb00 + n));
+        let l = tokio::net::UnixListener::bind(dir.join(format!("pty/{pid}.sock"))).unwrap();
+        let st = json!({"v": 2, "name": format!("live{n}"), "command": "zsh -l", "cols": 80, "rows": 24, "activity": 5, "viewers": 0,
+            "pid": pid, "key": key, "reply": true});
+        let token = token.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = rapp_term::pty::local::read_head(&mut BufReader::new(&mut s), &token).await;
+                let _ = s.write_all(format!("{st}\n").as_bytes()).await;
+            }
+        });
+        live.push(format!("term:pty:{key}"));
+    }
+    // All of them would be more than a line holds.
+    let now = now_secs();
+    for n in 0..300u64 {
+        let s = json!({"v": 1, "key": format!("{:016x}", 0x1000 + n), "name": "n".repeat(200), "started": n, "saved": now - n});
+        std::fs::write(dir.join(format!("saved/{:016x}.json", 0x1000 + n)), s.to_string()).unwrap();
+    }
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    assert_eq!(list["hosts"][0]["saved"].as_array().unwrap().len(), 50);
+    let missing: Vec<_> = live.iter().filter(|id| row(list, id).is_none()).collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    assert_eq!(std::fs::read_dir(dir.join("saved")).unwrap().count(), 300);
+    w.stop().await;
+}
+
 #[tokio::test]
 async fn restore_forget_and_saved_are_off_with_terminals() {
     let w = Worker::start(Some(r#"{"allow":false}"#)).await;
@@ -2060,6 +2119,15 @@ async fn only_the_opener_ends_it() {
     assert_eq!(one(&w, end_own(Some(&boss), "kid")).await, json!({"ok": true, "term": kid}));
     c.wait_exit();
     assert!(a.alive() && b.alive());
+    // Its record says whose command it was; not so for one that a person ended.
+    let end_of = |id: &str| {
+        let s = rapp_term::pty::saved::read(&w.pty_dir(), id.strip_prefix("term:pty:").unwrap()).unwrap();
+        s.end.map(|e| (e.how, e.by.map(|b| (b.dev, b.term, b.name))))
+    };
+    assert_eq!(end_of(&kid), Some(("ended".into(), Some((DEV.into(), boss, "boss".into())))));
+    assert_eq!(one(&w, json!({"op": "end", "term": other})).await, json!({"ok": true}));
+    b.wait_exit();
+    assert_eq!(end_of(&other), Some(("ended".into(), None)));
     w.stop().await;
 }
 

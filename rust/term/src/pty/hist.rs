@@ -7,6 +7,10 @@ use std::io::Write as _;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long an empty timeline stays that is no terminal's.
+const EMPTY_KEEP: Duration = Duration::from_secs(86_400);
 
 fn dir(term_dir: &Path) -> PathBuf {
     term_dir.join("hist")
@@ -56,6 +60,28 @@ fn note(last: &Path, key: &str) -> std::io::Result<()> {
     let mut f = o.open(last)?;
     f.write_all(key.as_bytes())?;
     f.set_len(key.len() as u64)
+}
+
+/// Deletes the timeline of `key`.
+pub fn remove(term_dir: &Path, key: &str) {
+    if key::ok(key) {
+        let _ = std::fs::remove_file(path(term_dir, key));
+    }
+}
+
+/// Deletes the timelines that nothing was written in for a day, but for those whose key `keep` takes. A terminal that failed
+/// to start leaves one.
+pub fn sweep(term_dir: &Path, keep: impl Fn(&str) -> bool) {
+    let Ok(entries) = std::fs::read_dir(dir(term_dir)) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(key) = name.strip_suffix(".jsonl").filter(|k| key::ok(k) && !keep(k)) else { continue };
+        let Ok(m) = e.metadata() else { continue };
+        let age = m.modified().ok().and_then(|t| t.elapsed().ok());
+        if m.is_file() && m.len() == 0 && age.is_some_and(|a| a > EMPTY_KEEP) {
+            remove(term_dir, key);
+        }
+    }
 }
 
 #[cfg(test)]

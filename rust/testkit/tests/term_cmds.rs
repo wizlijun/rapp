@@ -401,14 +401,21 @@ async fn the_trace_has_three_lines_and_no_words() {
     let of_w = |op: &str| line(op, me.clone(), &w);
     assert_eq!(lines, [line("open", Value::Null, &a), of_w("open"), of_w("answer"), of_w("answer"), of_w("end")]);
 
-    // While it lives, a terminal's snapshot (to restore it after a reboot) has its last command, whoever typed it.
+    // A terminal's snapshot has its last command, whoever typed it, and stays when it ends, with whose command that was.
     let saved = r.home().join("term/saved").join(format!("{}.json", w.strip_prefix("term:pty:").unwrap()));
     let end = Instant::now() + LONG;
-    while saved.exists() {
-        assert!(Instant::now() < end, "the snapshot of an ended terminal stays");
+    let ended = loop {
+        let s: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        if s.get("end").is_some() {
+            break s["end"].clone();
+        }
+        assert!(Instant::now() < end, "it never says how the terminal ended: {s}");
         tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    };
+    assert_eq!((&ended["how"], &ended["by"]), (&json!("ended"), &json!({"dev": ID, "term": a, "name": "a"})));
     r.svc.stop();
+    // Nothing else has any of it.
+    std::fs::remove_file(&saved).unwrap();
     let mut found = Vec::new();
     for dir in ["l", "devices"] {
         with_words(&r.root.join(dir), &["zqrun", "zqsaid", "zqanswer", "zqshown", "ask.sh"], &mut found);

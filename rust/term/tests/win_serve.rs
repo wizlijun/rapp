@@ -178,7 +178,7 @@ async fn opened_terminal_is_outside_the_job() {
     assert_eq!(after.pid, run_pid);
 
     // Clean up the surviving terminal.
-    local::end(&run_ep, &pty_tok).await.unwrap();
+    local::end(&run_ep, &pty_tok, None).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while saved::pid_alive(run_pid) && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;

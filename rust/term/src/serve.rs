@@ -15,6 +15,7 @@ use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
+use crate::pty::records::Index;
 use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
@@ -303,6 +304,8 @@ pub struct Worker {
     /// The holder pid of each session id seen in a scan, kept while its socket file is there: a session missing
     /// from a later scan is gone only when its holder is.
     seen: Seen,
+    /// The records of the terminals that are not alive.
+    records: Arc<Mutex<Index>>,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
 }
@@ -365,6 +368,7 @@ impl Worker {
             blamed: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
+            records: Default::default(),
             sweeping: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
@@ -501,7 +505,7 @@ impl Worker {
             }
             Req::Forget { keys } => {
                 let v = match cfg {
-                    Ok(_) => json!({ "ok": true, "forgot": self.forget(&keys).await }),
+                    Ok(_) => json!({ "ok": true, "forgot": self.forget(keys).await }),
                     Err(e) => json!({ "error": e }),
                 };
                 reply(&mut w, &v).await
@@ -615,6 +619,7 @@ impl Worker {
         let boot = self.boot_time();
         let saved = self
             .restorable(live)
+            .await
             .into_iter()
             .map(|s| SavedRow {
                 boot: boot.is_some_and(|b| s.saved < b),
@@ -646,27 +651,34 @@ impl Worker {
         keys
     }
 
-    /// The saved terminals that are not alive, oldest start first (pruning the old ones as it goes).
-    fn restorable(&self, live: &[Status]) -> Vec<saved::Snapshot> {
-        saved::restorable(&self.opts.pty_dir, &self.live_keys(live), self.boot_time(), unix_now())
+    /// What `f` makes of the records, given the `term` directory, the keys alive now (`live` as for
+    /// [`Worker::live_keys`]) and the boot time.
+    async fn with_records<T: Default + Send + 'static>(
+        &self,
+        live: &[Status],
+        f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
+    ) -> T {
+        let (records, dir, live, boot) = (self.records.clone(), self.opts.pty_dir.clone(), self.live_keys(live), self.boot_time());
+        // There can be thousands of files to read: not on the thread that carries what is typed and shown.
+        tokio::task::spawn_blocking(move || f(&mut lock(&records), &dir, &live, boot)).await.unwrap_or_default()
     }
 
-    /// The saved terminals not alive now, freshly scanned.
+    /// The terminals to offer to be restored, oldest start first ([`Index::restorable`]).
+    async fn restorable(&self, live: &[Status]) -> Vec<saved::Snapshot> {
+        self.with_records(live, |r, dir, live, boot| r.restorable(dir, live, boot, unix_now())).await
+    }
+
+    /// The same, freshly scanned.
     async fn restorable_now(&self) -> Vec<saved::Snapshot> {
         let live = self.pty_statuses().await;
-        self.restorable(&live)
+        self.restorable(&live).await
     }
 
-    /// Delete the saved terminals `keys` (all of them for none) that are not alive; how many went.
-    async fn forget(&self, keys: &[String]) -> usize {
-        let mut n = 0;
-        for s in self.restorable_now().await {
-            if keys.is_empty() || keys.contains(&s.key) {
-                saved::remove(&self.opts.pty_dir, &s.key);
-                n += 1;
-            }
-        }
-        n
+    /// Delete the records `keys` of terminals that are not alive, for none all that can be restored ([`Index::forget`]); how
+    /// many went.
+    async fn forget(&self, keys: Vec<String>) -> usize {
+        let live = self.pty_statuses().await;
+        self.with_records(&live, move |r, dir, live, boot| r.forget(dir, live, boot, unix_now(), &keys)).await
     }
 
     /// The saved terminals not alive, with their directory and command: only for this machine's own CLI.
@@ -881,7 +893,7 @@ impl Worker {
         if st.key.is_none() {
             return Err(OLD_RUN_END.into());
         }
-        match self.end_run(&st).await {
+        match self.end_run(&st, None).await {
             Ok(()) => Ok(()),
             Err(local::Probe::Refused(e)) if e == "unsupported" => Err(OLD_RUN_END.into()),
             Err(local::Probe::Busy | local::Probe::Unsent) => Err(TERM_BUSY.into()),
@@ -889,11 +901,11 @@ impl Worker {
         }
     }
 
-    /// Ask the run `st` is of to end.
-    async fn end_run(&self, st: &Status) -> Result<(), local::Probe> {
+    /// Ask the run `st` is of to end, for a command run in the terminal `by` or, with none, for a person.
+    async fn end_run(&self, st: &Status, by: Option<&crate::by::By>) -> Result<(), local::Probe> {
         let path = local::endpoint_path(&self.opts.pty_dir, st.pid).map_err(|_| local::Probe::Gone)?;
         let token = local::token(&self.opts.pty_dir).map_err(|_| local::Probe::Unsent)?;
-        local::end(&path, &token).await?;
+        local::end(&path, &token, by).await?;
         self.rescan.send_modify(|g| *g += 1);
         Ok(())
     }
@@ -1047,7 +1059,7 @@ impl Worker {
         if let Some(st) = statuses.iter().max_by_key(|s| (s.input, s.activity)) {
             return source_of(Some(st), shells);
         }
-        let newest = self.restorable(&statuses).into_iter().max_by_key(|s| s.saved);
+        let newest = self.restorable(&statuses).await.into_iter().max_by_key(|s| s.saved);
         Source { cwd: newest.and_then(|s| s.cwd).map(PathBuf::from).filter(|p| p.is_dir()), ..Source::default() }
     }
 

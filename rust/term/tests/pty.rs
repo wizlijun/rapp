@@ -356,7 +356,7 @@ async fn end_op_answers_then_exits() {
     v.open().await;
     let token = local::token(d.path()).unwrap();
     let kids = w.children();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     let seen = v.until(|_, m| m["t"] == "error").await;
     assert_eq!(seen.last().unwrap()["error"], "session ended");
     // 128 + SIGHUP, like a closed window.
@@ -373,7 +373,7 @@ async fn end_op_kills_stubborn_child() {
     let token = local::token(d.path()).unwrap();
     let kids = w.children();
     assert_eq!(kids.len(), 1, "{kids:?}");
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     assert_eq!(w.wait_exit(), 129);
     let end = Instant::now() + WAIT;
     while process_exists(kids[0]) {
@@ -388,7 +388,7 @@ async fn no_marker_without_a_ticket() {
     let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
     wait_status(d.path(), "t").await;
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     w.wait_exit();
     assert!(std::fs::read_dir(d.path().join("ended")).map(|mut r| r.next().is_none()).unwrap_or(true));
 }
@@ -401,7 +401,7 @@ async fn a_ticketed_run_leaves_a_marker_named_for_its_tty() {
     let tty = s.tty.clone().expect("a tty");
     let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     w.wait_exit();
     let name = tty.rsplit('/').next().unwrap();
     let text = std::fs::read_to_string(d.path().join("ended").join(name)).expect("the marker");
@@ -480,8 +480,16 @@ async fn holder_writes_snapshot_with_cwd() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+/// How the terminal of `key`, which is over, ended.
+fn how(term: &Path, key: &str) -> String {
+    let s = saved::read(term, key).expect("its snapshot stays");
+    let end = s.end.expect("an end");
+    assert_eq!(s.saved, end.at);
+    end.how
+}
+
 #[tokio::test]
-async fn exit_removes_snapshot() {
+async fn exit_keeps_the_snapshot_and_says_so() {
     let Some((_d, term, home)) = zsh_setup() else { return };
     let mut w = zsh_window(&term, home.path(), &["--name", "t"]);
     let key = key_of(&term, "t").await;
@@ -489,7 +497,7 @@ async fn exit_removes_snapshot() {
     w.wait_output("\x1b]133;A");
     w.type_in(b"exit\r");
     assert_eq!(w.wait_exit(), 0);
-    assert!(!saved::path(&term, &key).exists());
+    assert_eq!(how(&term, &key), "exited");
 }
 
 #[tokio::test]
@@ -500,26 +508,62 @@ async fn sighup_keeps_snapshot() {
     wait_snapshot(&term, &key, WAIT, |_| true);
     w.close();
     assert_eq!(w.wait_exit(), 129);
-    assert!(saved::path(&term, &key).exists());
+    assert_eq!(how(&term, &key), "signal");
 }
 
 #[tokio::test]
-async fn sigterm_keeps_and_end_removes_the_snapshot() {
+async fn a_signal_and_an_end_are_told_apart() {
     let d = short_dir();
     let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/cat"]);
     let key = key_of(d.path(), "t").await;
     wait_snapshot(d.path(), &key, WAIT, |_| true);
     unsafe { libc::kill(w.pid() as i32, libc::SIGTERM) };
     assert_eq!(w.wait_exit(), 143);
-    assert!(saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "signal");
 
     let mut w = Window::start(d.path(), &["--name", "u", "--", "/bin/cat"]);
     let key = key_of(d.path(), "u").await;
     wait_snapshot(d.path(), &key, WAIT, |_| true);
     let token = local::token(d.path()).unwrap();
-    local::end(&socket_of(d.path(), w.pid()), &token).await.unwrap();
+    local::end(&socket_of(d.path(), w.pid()), &token, None).await.unwrap();
     assert_eq!(w.wait_exit(), 129);
-    assert!(!saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "ended");
+}
+
+/// What the program says on its way out is not how it was.
+#[tokio::test]
+async fn the_end_has_the_state_from_before_and_who_ended_it() {
+    let script = "trap 'printf \"\\033]7501;state=done\\007\"; sleep 0.3; exit 0' HUP; \
+                  printf '\\033]7501;state=blocked:kind=permission\\007'; while :; do sleep 0.1; done";
+    for whose in [Some(by("boss")), None] {
+        let d = short_dir();
+        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", script]);
+        let key = key_of(d.path(), "t").await;
+        wait_ps(d.path(), |s| s == Some("blocked")).await;
+        let token = local::token(d.path()).unwrap();
+        local::end(&socket_of(d.path(), w.pid()), &token, whose.as_ref()).await.unwrap();
+        w.wait_exit();
+        w.wait_output("state=done");
+        let end = saved::read(d.path(), &key).unwrap().end.unwrap();
+        assert_eq!((end.how.as_str(), end.state.as_deref(), end.by), ("ended", Some("blocked"), whose));
+    }
+}
+
+#[tokio::test]
+async fn a_restored_terminal_has_no_end_and_keeps_what_it_was_for() {
+    let d = short_dir();
+    let k = "00000000000000b6";
+    let end = saved::End { how: "signal".into(), at: 2, ..Default::default() };
+    let snap = Snapshot { v: 1, key: k.into(), name: "t".into(), started: 1, saved: 2, end: Some(end), first: Some("修崩溃".into()), ..Default::default() };
+    saved::write(d.path(), &snap).unwrap();
+    let mut w = Window::start(d.path(), &["--restore", k, "--", "/bin/cat"]);
+    assert_eq!(key_of(d.path(), "t").await, k);
+    let s = wait_snapshot(d.path(), k, WAIT, |s| s.saved != 2);
+    assert_eq!((s.end, s.first.as_deref(), s.started), (None, Some("修崩溃"), 1));
+    w.type_in(b"\x04");
+    w.wait_exit();
+    assert_eq!(how(d.path(), k), "exited");
+    assert_eq!(saved::read(d.path(), k).unwrap().first.as_deref(), Some("修崩溃"));
 }
 
 #[tokio::test]
@@ -855,7 +899,9 @@ async fn a_clear_on_the_way_out_keeps_the_snapshot() {
         }
         assert_eq!(w.wait_exit(), code, "{sig:?}");
         assert!(cleared.exists(), "{sig:?}: the program was not given the time");
-        assert_eq!(saved::read(d.path(), &key), Some(before), "{sig:?}");
+        assert_eq!(how(d.path(), &key), "signal", "{sig:?}");
+        let after = saved::read(d.path(), &key).unwrap();
+        assert_eq!(Snapshot { saved: before.saved, end: None, ..after }, before, "{sig:?}");
         if sig.is_some() {
             w.wait_output(":clear=1:mac=");
         }
@@ -981,7 +1027,7 @@ async fn restore_of_an_unreadable_snapshot_stops_and_keeps_it() {
     assert_ne!(w.wait_exit(), 0, "{:?}", w.output());
     assert!(w.output().contains("could not be read"), "{:?}", w.output());
     assert!(p.exists());
-    assert!(std::fs::read_dir(d.path().join("saved")).unwrap().count() == 1, "no new terminal's snapshot");
+    assert!(std::fs::read_dir(d.path().join("saved")).unwrap().count() == 2, "a's and that one, no new terminal's snapshot");
 }
 
 #[tokio::test]
@@ -1023,7 +1069,7 @@ async fn a_child_killed_by_a_signal_keeps_the_snapshot() {
     let child: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("one child");
     unsafe { libc::kill(child, libc::SIGKILL) };
     assert_eq!(w.wait_exit(), 1);
-    assert!(saved::path(d.path(), &key).exists());
+    assert_eq!(how(d.path(), &key), "signal");
 }
 
 /// Waits until `ok` takes the state the program in `t` reported, none when it has no status.

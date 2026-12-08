@@ -52,7 +52,7 @@ async fn foreground_is_the_newest_descendant() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    local::end(&ep, &tok).await.unwrap();
+    local::end(&ep, &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
 }
 
@@ -95,7 +95,7 @@ async fn directory_from_the_powershell_hook() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    local::end(&ep, &tok).await.unwrap();
+    local::end(&ep, &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
 }
 
@@ -111,7 +111,7 @@ async fn directory_falls_back_to_the_start_directory_for_cmd() {
     let got = std::path::Path::new(st.cwd.as_deref().expect("cmd cwd missing")).canonicalize().unwrap();
     assert_eq!(got, want);
     let tok = local::token(d.path()).unwrap();
-    local::end(&endpoint_of(d.path(), win.pid()), &tok).await.unwrap();
+    local::end(&endpoint_of(d.path(), win.pid()), &tok, None).await.unwrap();
     assert_eq!(win.wait_exit(), 0);
 }
 

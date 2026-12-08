@@ -322,6 +322,8 @@ pub(super) mod tests {
                 name: Mutex::new("t".into()),
                 base: Mutex::default(),
                 command: "cat".into(),
+                shell: "/bin/zsh".into(),
+                started: 10,
                 pid: 1,
                 ticket: None,
                 named: AtomicBool::new(false),
@@ -350,7 +352,9 @@ pub(super) mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            first: Mutex::default(),
             end: tokio::sync::Notify::new(),
+            end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
         };
         (sh, rx)

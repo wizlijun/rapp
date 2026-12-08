@@ -16,6 +16,7 @@ pub mod saved;
 #[cfg(unix)]
 pub mod pr;
 pub mod ps;
+pub mod records;
 pub mod reply;
 pub mod reports;
 pub mod resume;
@@ -43,6 +44,10 @@ pub struct Meta {
     /// The name it was to have, when another had it and it got a number behind it (`w` of `w-2`). Locked after `name`.
     pub base: Mutex<Option<String>>,
     pub command: String,
+    /// The shell a snapshot names.
+    pub shell: String,
+    /// The Unix second it was opened; of a restored one, the first time.
+    pub started: u64,
     pub pid: u32,
     pub ticket: Option<String>,
     /// True once the name was given by hand (`run --name` or a rename): the program's title is then not reported.
@@ -104,8 +109,12 @@ pub struct Shared {
     /// The pty's master and the pid of the program the holder started in it: who is in front is looked up there.
     #[cfg(unix)]
     pub pty: std::sync::OnceLock<(std::os::fd::OwnedFd, u32)>,
+    /// What the snapshot has as [`first`](saved::Snapshot::first).
+    pub first: Mutex<Option<String>>,
     /// Notified by the `end` op; the run loop then ends like a closed window.
     pub end: tokio::sync::Notify,
+    /// Whose command the first `end` op came from; none in it for a person's.
+    pub end_by: std::sync::OnceLock<Option<crate::by::By>>,
     /// Notified at each shell prompt (`OSC 133;A`); a restored terminal pre-types its command after the first.
     pub prompted: tokio::sync::Notify,
 }

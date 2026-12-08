@@ -20,6 +20,7 @@ use super::pr;
 use super::ps::{Ps, Tracker, MAX_REPLIES, PROBE_REPLY};
 use super::saved::{self, Snapshot};
 use super::{hist, local, view, Meta, Shared};
+use crate::by::By;
 use crate::id::{clean_name, default_name, session_name, TermId};
 use crate::key;
 use anyhow::anyhow;
@@ -246,12 +247,13 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     let by = restoring
         .as_ref()
         .map_or_else(|| opts.by.clone().or_else(crate::by::from_env), |r| r.by.clone());
+    let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let (input, input_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, timeline, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
+        meta: Meta { key, timeline, name: Mutex::new(name), base: Mutex::new(base), command, shell: shell_of(&opts.command), started, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -275,7 +277,9 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         term_program: term_program(),
         #[cfg(unix)]
         pty: std::sync::OnceLock::new(),
+        first: Mutex::new(restoring.as_ref().and_then(|r| r.first.clone())),
         end: tokio::sync::Notify::new(),
+        end_by: Default::default(),
         prompted: tokio::sync::Notify::new(),
     });
     let (listener, path) = local::listen(&opts.dir, pid).await?;
@@ -310,16 +314,15 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     #[cfg(unix)]
     let reported = fill.as_ref().is_some_and(|f| f.reported);
     let prefill_text = fill.map(|f| f.text);
-    let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
 
     #[cfg(unix)]
     {
-        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, started, start_dir, input_rx).await
+        run_unix(opts, con, events, shared, bound, cols, rows, hook, prefill_text, reported, start_dir, input_rx).await
     }
     #[cfg(windows)]
     {
-        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, started, start_dir, input_rx).await
+        run_win(opts, con, events, shared, bound, cols, rows, hook, prefill_text, start_dir, input_rx).await
     }
 }
 
@@ -337,7 +340,6 @@ async fn run_unix(
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
     reported: bool,
-    started: u64,
     start_dir: Option<PathBuf>,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
@@ -430,7 +432,7 @@ async fn run_unix(
     });
 
     // The only writer of this terminal's snapshot (`saved::write` has one temporary file per key and process).
-    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
+    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
     spawn_prefill(&shared, prefill_text, hook.is_some());
 
     let mut tick = tokio::time::interval(TICK);
@@ -467,6 +469,8 @@ async fn run_unix(
     // cannot race a write only because the runtime is current_thread and the task writes synchronously: no write is
     // in flight while this code runs.
     snapshots.abort();
+    // Nor is what the program says of itself then.
+    let state = shared.ps.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.state.clone());
     let code = match (&end, end.stop_signal()) {
         (End::Exited { code, .. }, _) => *code,
         (_, stop) => {
@@ -493,7 +497,7 @@ async fn run_unix(
         std::future::pending::<i32>().await
     };
     let end = settle(end, late).await;
-    finish_snapshot(&end, &opts.dir, &shared.meta.key);
+    finish_record(&end, &shared, &opts.dir, shared.end_by.get().cloned().flatten(), state);
     // The last screen is in before anyone is told it was the last; each viewer sends it before saying so.
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
     shared.ended.send_replace(true);
@@ -502,6 +506,10 @@ async fn run_unix(
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
+    // Only now: it takes a while, and until the endpoint is gone the terminal counts as one that is open. Not on this thread,
+    // so that who asked just before still gets an answer.
+    let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+    let _ = tokio::task::spawn_blocking(move || saved::sync(&dir, &key)).await;
     drop(con);
     // Last: the marker tells `serve` the window is left empty and can be closed.
     if opts.ticket.is_some() && console::is_stdout_terminal() {
@@ -525,7 +533,6 @@ async fn run_win(
     rows: u16,
     hook: Option<super::shell::Launch>,
     prefill_text: Option<String>,
-    started: u64,
     start_dir: Option<PathBuf>,
     input_rx: mpsc::UnboundedReceiver<Vec<u8>>,
 ) -> anyhow::Result<i32> {
@@ -589,7 +596,7 @@ async fn run_win(
         let _ = exit_tx.send(waiter.wait());
     });
 
-    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone(), shell_of(&opts.command), started));
+    let snapshots = tokio::spawn(keep_snapshot(shared.clone(), opts.dir.clone()));
     spawn_prefill(&shared, prefill_text, hook.is_some());
 
     let mut tick = tokio::time::interval(TICK);
@@ -647,7 +654,7 @@ async fn run_win(
             128 + *sig
         }
     };
-    finish_snapshot(&end, &opts.dir, &shared.meta.key);
+    finish_record(&end, &shared, &opts.dir, None, None);
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
     shared.ended.send_replace(true);
     let until = Instant::now() + VIEWERS_WAIT;
@@ -896,13 +903,41 @@ async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
     }
 }
 
-/// The snapshot after a run ended: gone when the user ended the terminal (the program exited by itself, or `end`),
-/// kept for a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by a signal),
-/// so the terminal can be restored.
-fn finish_snapshot(end: &End, dir: &Path, key: &str) {
-    match end {
-        End::Exited { signaled: false, .. } | End::Ended => saved::remove(dir, key),
-        End::Exited { signaled: true, .. } | End::Signal(_) => {}
+/// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
+/// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
+/// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
+fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: Option<String>) {
+    let (how, by) = match end {
+        End::Exited { signaled: false, .. } => ("exited", None),
+        End::Ended => ("ended", by),
+        End::Exited { signaled: true, .. } | End::Signal(_) => ("signal", None),
+    };
+    // No history is kept there yet: a snapshot that is left is one to restore.
+    if cfg!(windows) {
+        if how != "signal" {
+            drop_record(shared, dir);
+        }
+        return;
+    }
+    let (meta, at) = (&shared.meta, now());
+    let mut s = saved::read(dir, &meta.key).unwrap_or_else(|| snapshot_of(shared, &meta.shell, meta.started, at));
+    (s.name, s.base) = meta.names();
+    s.named = meta.named.load(Ordering::Relaxed);
+    s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    s.saved = at;
+    s.end = Some(saved::End { how: how.into(), at, state, by });
+    if saved::write_unsynced(dir, &s).is_err() && !s.restorable() {
+        // The one without its end would be offered to the user who ended it.
+        saved::remove(dir, &meta.key);
+    }
+}
+
+/// Deletes the snapshot, and the timeline the terminal took its key with if it is empty.
+fn drop_record(shared: &Shared, dir: &Path) {
+    let key = &shared.meta.key;
+    saved::remove(dir, key);
+    if shared.meta.timeline && std::fs::metadata(hist::path(dir, key)).is_ok_and(|m| m.len() == 0) {
+        hist::remove(dir, key);
     }
 }
 
@@ -916,11 +951,11 @@ fn shell_of(command: &[String]) -> String {
 
 /// Keeps `saved/<key>.json` up to date: written at start, then each time things settle after a change, when the
 /// snapshot (its time aside) is not the one written last. Ends when aborted.
-async fn keep_snapshot(shared: Arc<Shared>, dir: PathBuf, shell: String, started: u64) {
+async fn keep_snapshot(shared: Arc<Shared>, dir: PathBuf) {
     let mut changes = shared.dirty.subscribe();
     let mut last: Option<Snapshot> = None;
     loop {
-        let s = snapshot_of(&shared, &shell, started, now());
+        let s = snapshot_of(&shared, &shared.meta.shell, shared.meta.started, now());
         if last.as_ref().map(|l| Snapshot { saved: s.saved, ..l.clone() }).as_ref() != Some(&s) {
             // Written here, not on a blocking thread: once aborted, no write is left half done.
             if saved::write(&dir, &s).is_ok() {
@@ -997,6 +1032,8 @@ fn snapshot_with(
         by: shared.meta.by.clone(),
         base,
         resume: shared.resume(),
+        end: None,
+        first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
     }
 }
 
@@ -1363,6 +1400,7 @@ async fn client(s: local::Stream, shared: Arc<Shared>, token: Arc<str>) {
             // The answer goes first; only then does the run begin to end.
             let _ = w.write_all(b"{\"ok\":true}\n").await;
             let _ = w.flush().await;
+            let _ = shared.end_by.set(head.by);
             shared.end.notify_one();
         }
         _ => {
@@ -1495,22 +1533,81 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
-    fn ended_and_exited_remove_the_snapshot_signals_keep_it() {
-        let key = "0123456789abcdef";
+    fn the_snapshot_stays_and_says_how_it_ended() {
+        let by = By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
         let cases = [
-            (End::Exited { code: 0, signaled: false }, false),
-            (End::Exited { code: 3, signaled: false }, false),
-            (End::Exited { code: 1, signaled: true }, true),
-            (End::Ended, false),
-            (End::Signal(SIGHUP), true),
-            (End::Signal(SIGTERM), true),
+            (End::Exited { code: 0, signaled: false }, "exited", None),
+            (End::Exited { code: 3, signaled: false }, "exited", None),
+            (End::Exited { code: 1, signaled: true }, "signal", None),
+            (End::Ended, "ended", Some(by.clone())),
+            (End::Signal(SIGHUP), "signal", None),
+            (End::Signal(SIGTERM), "signal", None),
         ];
-        for (end, kept) in cases {
+        for (end, how, whose) in cases {
             let d = tempfile::tempdir().unwrap();
-            saved::write(d.path(), &Snapshot { v: 1, key: key.into(), ..Default::default() }).unwrap();
-            finish_snapshot(&end, d.path(), key);
-            assert_eq!(saved::path(d.path(), key).exists(), kept, "{end:?}");
+            let sh = shared(30, 4);
+            let last = Snapshot { cwd: Some("/w".into()), cmd: Some("vim x".into()), ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) };
+            saved::write(d.path(), &last).unwrap();
+            // Since the last write.
+            sh.meta.rename("mine".into());
+            *sh.first.lock().unwrap() = Some("why".into());
+            let before = now();
+            finish_record(&end, &sh, d.path(), Some(by.clone()), Some("done".into()));
+            let got = saved::read(d.path(), &last.key).unwrap();
+            let at = got.end.as_ref().unwrap().at;
+            assert!((before..=now()).contains(&at), "{at}");
+            let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose };
+            assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), saved: at, end: Some(ended), ..last });
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_with_no_snapshot_to_read_gets_one_at_its_end() {
+        for bad in [None, Some("{")] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            if let Some(text) = bad {
+                std::fs::create_dir(d.path().join("saved")).unwrap();
+                std::fs::write(saved::path(d.path(), &sh.meta.key), text).unwrap();
+            }
+            finish_record(&End::Ended, &sh, d.path(), None, None);
+            let s = saved::read(d.path(), &sh.meta.key).unwrap();
+            assert_eq!((s.name.as_str(), s.shell.as_str(), s.started), ("t", "/bin/zsh", 10));
+            assert_eq!(s.end.map(|e| e.how).as_deref(), Some("ended"));
+        }
+    }
+
+    /// Without its end it would be offered to the user who ended it.
+    #[cfg(unix)]
+    #[test]
+    fn an_end_that_cannot_be_written_takes_the_snapshot_along_but_for_a_signal() {
+        for (end, stays) in [(End::Ended, false), (End::Exited { code: 0, signaled: false }, false), (End::Signal(SIGTERM), true)] {
+            let d = tempfile::tempdir().unwrap();
+            let sh = shared(30, 4);
+            save(d.path(), &sh.meta.key);
+            // Where the next write begins.
+            std::fs::create_dir(d.path().join(format!("saved/.{}.{}.tmp", sh.meta.key, std::process::id()))).unwrap();
+            finish_record(&end, &sh, d.path(), None, None);
+            assert_eq!(saved::read(d.path(), &sh.meta.key).map(|s| s.end), stays.then_some(None), "{end:?}");
+        }
+    }
+
+    /// As Windows does, which keeps no history yet.
+    #[test]
+    fn a_record_that_is_not_kept_goes_with_its_empty_timeline() {
+        for (timeline, text, left) in [(true, "", false), (true, "{}\n", true), (false, "", true)] {
+            let d = tempfile::tempdir().unwrap();
+            let mut sh = shared(30, 4);
+            sh.meta.timeline = timeline;
+            save(d.path(), &sh.meta.key);
+            let lines = hist::path(d.path(), &sh.meta.key);
+            std::fs::create_dir(d.path().join("hist")).unwrap();
+            std::fs::write(&lines, text).unwrap();
+            drop_record(&sh, d.path());
+            assert_eq!((saved::path(d.path(), &sh.meta.key).exists(), lines.exists()), (false, left), "{timeline} {text:?}");
         }
     }
 
@@ -1701,7 +1798,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), timeline: false, name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
+            meta: Meta { key: "0123456789abcdef".into(), timeline: false, name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), shell: "/bin/zsh".into(), started: 10, pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),
@@ -1725,7 +1822,9 @@ mod tests {
             term_program: None,
             #[cfg(unix)]
             pty: std::sync::OnceLock::new(),
+            first: Mutex::default(),
             end: tokio::sync::Notify::new(),
+            end_by: Default::default(),
             prompted: tokio::sync::Notify::new(),
         };
         (sh, rx)

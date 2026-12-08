@@ -286,23 +286,25 @@ impl Worker {
     }
 
     /// Whether the terminal `st` is the `caller`'s to end and to answer for ([`by::owns`]), on this device `here`: the
-    /// one place this is checked. A terminal that does not answer is not gone. The error is the answer.
-    async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<(), Value> {
+    /// one place this is checked. A terminal that does not answer is not gone. The caller as it is called now; the error is
+    /// the answer.
+    async fn check_own(&self, st: &Status, here: &str, caller: Option<&Caller>) -> Result<By, Value> {
         // One on another device cannot be looked up here.
         let caller = caller.filter(|c| c.dev == here).ok_or_else(|| refused(code::NO_CALLER, st))?;
         let (live, busy) = self.sure_statuses().await;
         let Some(me) = live.iter().find(|s| pty_id(s) == caller.term) else {
             return Err(refused(if busy { code::BUSY } else { code::NO_CALLER }, st));
         };
+        let who = By { dev: caller.dev.clone(), term: caller.term.clone(), name: me.name.clone() };
         let owns = |parent_gone| by::owns(st.by(), caller, Some(&me.name), parent_gone);
         if owns(false) {
-            return Ok(());
+            return Ok(who);
         }
         let parent_lives = st.by().is_some_and(|b| live.iter().any(|s| pty_id(s) == b.term));
         // Only a parent on the caller's device, which is this one, can be gone for sure.
         match owns(true) && !parent_lives {
             true if busy => Err(refused(code::BUSY, st)),
-            true => Ok(()),
+            true => Ok(who),
             false => Err(refused(code::NOT_OWN, st)),
         }
     }
@@ -424,13 +426,14 @@ impl Worker {
             Ok(st) => st,
             Err(e) => return e,
         };
-        if let Err(e) = self.check_own(&st, here, caller).await {
-            return e;
-        }
+        let who = match self.check_own(&st, here, caller).await {
+            Ok(who) => who,
+            Err(e) => return e,
+        };
         if st.key.is_none() {
             return refused(code::OLD_WINDOW, &st);
         }
-        match self.end_run(&st).await.map_err(sent_code) {
+        match self.end_run(&st, Some(&who)).await.map_err(sent_code) {
             Ok(()) => {
                 self.sweep_later();
                 json!({ "ok": true, "term": pty_id(&st) })
@@ -575,12 +578,12 @@ impl Worker {
         }
     }
 
-    /// End the new terminal `st`, asking up to three times; whether it did.
+    /// End the new terminal `st` for the one whose command opened it, asking up to three times; whether it did.
     async fn end_new(&self, st: &Status) -> bool {
         let mut ended = false;
         for wait in [Duration::ZERO, END_AGAIN, END_AGAIN] {
             tokio::time::sleep(wait).await;
-            ended = self.end_run(st).await.map_or_else(|e| sent_code(e) == code::GONE, |()| true);
+            ended = self.end_run(st, st.by()).await.map_or_else(|e| sent_code(e) == code::GONE, |()| true);
             if ended {
                 break;
             }
