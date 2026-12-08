@@ -3408,3 +3408,16 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - 终端里的第一个程序，起来不到 1 秒就被强杀，shell 又没有钩子：状态会留着，直到后来跑过别的程序
   - 按 Ctrl-Z 挂起的程序要是报过恢复命令，恢复终端时先填它的，不填前台那个程序的原命令
 - 留给以后：主控台显示子 agent 和「能接回原会话」；`rapp term restore --list` 的表里标出能接回的
+
+## 鉴权中心：rapp auth（feat/auth，2026-12-09）
+
+规格 `docs/superpowers/specs/2026-12-08-rapp-auth-design.md`；计划 `docs/superpowers/plans/2026-12-08-rapp-auth.md`；操作说明 `docs/auth-vault.md`
+
+- [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
+- [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- 要真机做的：
+  - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
+  - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
+  - [ ] 3 第 0 期剩的一条：Claude Code 用真账号在 `rapp auth run --` 里对话一次，金库的记录里没有 `api.anthropic.com`
+  - [ ] 4 挑一个真项目，把它的一把 key 照 `docs/auth-vault.md` 搬进金库走通。要用户在场
+- 留给以后：一台设备多个通行包（按项目分）；Windows 上的 `rapp auth run`；界面里看给了谁

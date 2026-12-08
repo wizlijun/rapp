@@ -607,3 +607,29 @@ async fn what_the_commands_say_when_it_cannot_be() {
     assert!(r.code == Some(4) && r.err.contains("金库那台连不上，可能睡了") && !mark.exists(), "{}", r.err);
     assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
 }
+
+/// Spec §10 item 10, with a real vault on this computer. Run by hand:
+/// `RAPP_PACK=<directory for give> RAPP_URL=<an address that answers with the request's headers> cargo test -p rapp-testkit
+/// --test auth -- --ignored --nocapture`. The pack's `env` names the vault's real port; `curl` sends a placeholder.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs a real vault"]
+async fn with_a_real_vault() {
+    let (pack, url) = (std::env::var("RAPP_PACK").unwrap(), std::env::var("RAPP_URL").unwrap());
+    let key = rapp_wire::Key::new_local();
+    let (a, b) = (device("jia", &key).await, device("yi", &key).await);
+    knows(&b, &a).await;
+    let r = rapp(&a, &["give", "yi", &pack]).await;
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    let curl = ["--", "curl", "-sS", "-m", "20", "-H", "Authorization: Bearer placeholder", &url];
+    let r = rapp(&b, &[&["run", "--from", "jia"][..], &curl].concat()).await;
+    println!("{}{}", r.out, r.err);
+    assert!(r.code == Some(0) && !r.out.contains("placeholder"), "the vault put the real key in");
+    // The same on the vault's own computer, and an address outside, whose certificate the system's roots vouch for.
+    assert_eq!(rapp(&a, &["give", "jia", &pack]).await.code, Some(0));
+    assert!(!rapp(&a, &[&["run"][..], &curl].concat()).await.out.contains("placeholder"));
+    let r = rapp(&b, &["run", "--", "curl", "-sS", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]).await;
+    assert_eq!((r.out.as_str(), r.err.as_str()), ("200", ""));
+    assert_eq!(rapp(&a, &["take", "yi"]).await.code, Some(0));
+    assert_eq!(rapp(&b, &[&["run"][..], &curl].concat()).await.code, Some(1));
+}
