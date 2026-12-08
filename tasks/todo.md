@@ -3242,3 +3242,11 @@ Task 10 开关条件：P1–P7 全过（P1/P2 必须过）、实机检查 1–13
 
 - [x] 严格遵循版本号跟随规则（不递增版本号、不新建 tag），基于 `v0.15.147`（`befc801e` / `afd50505`，在 `c466ec60` 之上无源码变动，纯版本升级发布 `rapp term` 与 `rapp res`）构建并将 Linux / Omarchy `x86_64` 双格式包及 `SHA256SUMS` 直接挂载至已发布的 [v0.15.147](https://github.com/wizlijun/rapp/releases/tag/v0.15.147) GitHub Release（保留原有 macOS arm64 + Intel x86_64 `.pkg`/`.zip`、Android `.apk`、`latest.json` 共 9 项资产及 `Latest` 标记）。
 - [x] 验证通过 24 crate `cargo clippy --workspace --locked --all-targets -- -D warnings`（0 警告）、`scripts/test-linux-launcher.py`、`scripts/test-linux-build.py`、`flutter analyze --no-fatal-infos`（0 警告），以及 `v0.15.147`（源码 `b8cf2842`）双格式包逐字节对比（43 文件 / 15 个 ELF `ldd` 全过）、`BUILD-INFO.json`、systemd 终端驻留与隔离网络命名空间测试，远端 SHA256 摘要校验一致，仓库下载快照已同步（`website/releases.json` 含 `v0.15.147` 全部 9 项资产、`website/README.md`）。详见 `docs/superpowers/plans/2026-12-08-linux-015147-parity.md`。
+
+## 终端 app 排序实机检查（分支 `feat/term-app-order`，规格 `docs/superpowers/specs/2026-12-08-rapp-term-app-order-design.md` §5）
+
+- [ ] 1. 全景「本机」列「⋯」›「终端 app…」，把 Ghostty 拖到最前；「新建」开在 Ghostty 里。
+- [ ] 2. 在 iPad 上看同一台 Mac（「设备」›「终端」），顺序一样；从 iPad 新建也开在 Ghostty 里。
+- [ ] 3. 在普通终端窗口（不是 rApp 开的）里 `rapp term open`，开在 Ghostty 里。
+- [ ] 4. 装上 iTerm，不重启 rApp，30 秒左右出现在列表最后，它的安装链接消失。
+- [ ] 5. Windows：现在是控制台窗口时，装上 Windows Terminal，30 秒左右换成它（共用代码，没在 Windows 上试过）。
