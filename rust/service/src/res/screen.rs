@@ -2,55 +2,69 @@
 //! what is written like a path, this device keeps what is a real file that may be handed over.
 
 use super::grants::{Grant, How};
-use super::local::{fit, here, in_time, now_ms, user_home};
+use super::local::{here, in_turn, now_ms, user_home, Disk};
 use crate::state::State;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{is_separator, Component, Path, PathBuf, Prefix};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::{timeout_at, Instant};
 
-/// How long the terminal worker has: without its answer the list is only shorter.
+/// How long all of `look` has, the worker and the disk: without it the list only says less.
 const LOOK_WAIT: Duration = Duration::from_secs(3);
 /// Most files of one screen.
 const MAX_FILES: usize = 50;
 /// Most ways one file is written that a list tells.
 pub(super) const MAX_SEEN: usize = 8;
 
-/// Puts the files on the screen of session `term` on its list, and gives the ways each of them is written there now, also
-/// of those that were handed over. Empty when the worker cannot tell (an older one, or a terminal from before it could be
-/// read).
-pub(super) async fn look(state: &Arc<State>, term: &str) -> HashMap<PathBuf, Vec<String>> {
-    let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return HashMap::new() };
-    let req = json!({"op": "paths", "term": term});
-    // Once more around it: starting the worker is not in its own wait.
-    let asked = in_time(LOOK_WAIT, async { Ok(crate::term::local(state, &req, LOOK_WAIT).await) }).await;
-    let r = asked.unwrap_or_else(|r| r);
-    let written: Vec<String> = r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-    if written.is_empty() {
-        return HashMap::new();
-    }
-    let (cwd, state, term) = (r["cwd"].as_str().map(PathBuf::from), state.clone(), term.to_string());
-    let work = move || {
-        let (files, at) = (found(&written, cwd.as_deref(), &home, &data), now_ms());
-        // The lowest on the screen last: where there is no room for all, it stays.
-        for (path, seen) in files.iter().rev() {
-            state.res.add(&term, Grant { path: path.clone(), how: How::Screen, by: term.clone(), at, seen: seen.first().cloned(), ok: false });
-        }
-        files.into_iter().collect()
-    };
-    tokio::task::spawn_blocking(work).await.unwrap_or_default()
+/// A file as `look` found it.
+#[derive(Debug, PartialEq)]
+pub(super) struct Shown {
+    /// None: gone.
+    pub size: Option<u64>,
+    /// The ways it is written on the screen; empty when it is not there any more.
+    pub seen: Vec<String>,
 }
 
-/// The files that `written` means and that may be handed over, links followed, each with the ways it is written; in the
-/// order of `written`. Blocks.
-fn found(written: &[String], cwd: Option<&Path>, home: &Path, data: &Path) -> Vec<(PathBuf, Vec<String>)> {
-    let mut files: Vec<(PathBuf, Vec<String>)> = Vec::new();
+/// Puts the files on the screen of session `term` on its list, and gives them as they are now, also those that were handed
+/// over; and the ones found earlier that nobody tapped. Empty when the worker cannot tell (an older one, or a terminal from
+/// before it could be read), and when a file check hangs: a path on the screen can lead to a mount whose server is gone.
+pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> HashMap<PathBuf, Shown> {
+    let until = Instant::now() + LOOK_WAIT;
+    let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return HashMap::new() };
+    let req = json!({"op": "paths", "term": term});
+    let r = timeout_at(until, crate::term::local(state, &req, LOOK_WAIT)).await.unwrap_or_default();
+    let written: Vec<String> = r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    let before: Vec<PathBuf> = state.res.list(term).into_iter().filter(Grant::untapped).map(|g| g.path).collect();
+    if written.is_empty() && before.is_empty() {
+        return HashMap::new();
+    }
+    let cwd = r["cwd"].as_str().map(PathBuf::from);
+    let work = move || {
+        let files = found(disk, &written, cwd.as_deref(), &home, &data);
+        let off: Vec<PathBuf> = before.into_iter().filter(|p| !files.iter().any(|(f, _)| f == p)).collect();
+        (files, off.into_iter().map(|p| ((disk.size_of)(&p), p)).collect::<Vec<_>>())
+    };
+    let Some((files, off)) = in_turn(until, state.res.turns(term).screen, work).await else { return HashMap::new() };
+    let at = now_ms();
+    // Only now: one that hung may end when the session has long done so. The lowest on the screen last: where there is no
+    // room for all, it stays.
+    for (path, s) in files.iter().rev() {
+        state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false });
+    }
+    let off = off.into_iter().map(|(size, p)| (p, Shown { size, seen: Vec::new() }));
+    files.into_iter().chain(off).collect()
+}
+
+/// The files that `written` means and that may be handed over, links followed, in the order of `written`. Blocks.
+fn found(disk: Disk, written: &[String], cwd: Option<&Path>, home: &Path, data: &Path) -> Vec<(PathBuf, Shown)> {
+    let mut files: Vec<(PathBuf, Shown)> = Vec::new();
     for w in written {
-        let Some((path, _)) = resolve(w, cwd, home).and_then(|p| fit(&p, home, data).ok()) else { continue };
+        let Some((path, size)) = resolve(w, cwd, home).and_then(|p| (disk.fit)(&p, home, data).ok()) else { continue };
         match files.iter().position(|(p, _)| *p == path) {
-            Some(i) if files[i].1.len() < MAX_SEEN => files[i].1.push(w.clone()),
-            None if files.len() < MAX_FILES => files.push((path, vec![w.clone()])),
+            Some(i) if files[i].1.seen.len() < MAX_SEEN => files[i].1.seen.push(w.clone()),
+            None if files.len() < MAX_FILES => files.push((path, Shown { size: Some(size), seen: vec![w.clone()] })),
             _ => {}
         }
     }
@@ -114,10 +128,11 @@ mod tests {
         for f in [home.join(".ssh/id"), home.join("h.md"), data.join("local/t"), d.join("docs/a.md"), d.join("b.md")] {
             fs::write(f, "x").unwrap();
         }
-        let look = |w: &[String], cwd| found(w, cwd, &home, &data);
+        let disk = Disk { fit: crate::res::local::fit, size_of: |_| None };
+        let look = |w: &[String], cwd| found(disk, w, cwd, &home, &data);
         let w = ["./b.md", "docs/a.md", "docs/none.md", "./docs", "~/.ssh/id", "../data/local/t", "~/h.md", "./docs/a.md"].map(String::from);
-        let s = |s: &str| s.to_string();
-        let want = [(d.join("b.md"), vec![s("./b.md")]), (d.join("docs/a.md"), vec![s("docs/a.md"), s("./docs/a.md")]), (home.join("h.md"), vec![s("~/h.md")])];
+        let s = |seen: &[&str]| Shown { size: Some(1), seen: seen.iter().map(|s| s.to_string()).collect() };
+        let want = [(d.join("b.md"), s(&["./b.md"])), (d.join("docs/a.md"), s(&["docs/a.md", "./docs/a.md"])), (home.join("h.md"), s(&["~/h.md"]))];
         assert_eq!(look(&w, Some(&d)), want);
         assert_eq!(look(&w, None), want[2..]);
 
@@ -129,6 +144,7 @@ mod tests {
         w.extend((0..10).map(|i| format!("{}0.md", "./".repeat(i + 2))));
         let got = look(&w, Some(&d));
         assert_eq!((got.len(), &got[49].0), (50, &d.join("49.md")));
-        assert_eq!((got[0].1.len(), got[0].1[1].as_str(), got[1].1.len()), (8, "././0.md", 1));
+        let seen = |i: usize| &got[i].1.seen;
+        assert_eq!((seen(0).len(), seen(0)[1].as_str(), seen(1).len()), (8, "././0.md", 1));
     }
 }

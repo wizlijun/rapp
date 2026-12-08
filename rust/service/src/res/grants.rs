@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// In the service's `local/`, which is a denied place itself.
 const FILE: &str = "res-lists.json";
@@ -47,7 +47,7 @@ pub struct Grant {
 
 impl Grant {
     /// Only found on the screen: nobody handed it over or tapped it. It is not in the file, and the first to go.
-    fn untapped(&self) -> bool { self.how == How::Screen && !self.ok }
+    pub(super) fn untapped(&self) -> bool { self.how == How::Screen && !self.ok }
 }
 
 #[derive(Default)]
@@ -56,6 +56,15 @@ struct List {
     items: Vec<Grant>,
     /// When an answer first left the session out, if every answer since has.
     missed: Option<u64>,
+    turns: Turns,
+}
+
+/// Held by whoever looks at files for the list of a session: those on its screen, and the sizes of those handed over.
+/// Looking can hang, so each has its own turn, and at most one thread hangs for it.
+#[derive(Clone, Default)]
+pub(super) struct Turns {
+    pub screen: Arc<tokio::sync::Mutex<()>>,
+    pub sizes: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -101,7 +110,7 @@ impl Grants {
         };
         let list = |(id, mut items): (String, Vec<Grant>)| {
             items.drain(..items.len().saturating_sub(MAX_GRANTS));
-            (id, List { items, missed: None })
+            (id, List { items, ..Default::default() })
         };
         let of = kept.into_iter().filter(|(id, _)| random(id)).map(list).collect();
         (Grants { lists: Mutex::new(Lists { of, turn: 0 }), file: Some(file), ..Default::default() }, why)
@@ -177,6 +186,11 @@ impl Grants {
     /// In the order they would go.
     pub fn list(&self, term: &str) -> Vec<Grant> {
         self.lists.lock().unwrap().of.get(term).map(|l| l.items.clone()).unwrap_or_default()
+    }
+
+    /// Those of `term`, as long as its list is there.
+    pub(super) fn turns(&self, term: &str) -> Turns {
+        self.lists.lock().unwrap().of.entry(term.to_string()).or_default().turns.clone()
     }
 
     /// A person tapped this item. True when it is a `Screen` one that nobody had tapped before.

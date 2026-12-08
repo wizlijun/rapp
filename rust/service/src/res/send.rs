@@ -54,7 +54,7 @@ pub async fn put(state: &Arc<State>, device: &str, term: &str, file: &str, asker
 fn source(path: &Path, data: &Path) -> Result<Open, &'static str> {
     let (path, _) = fit(path, &user_home()?, data)?;
     let (file, m) = open_file(&path).map_err(|e| if e == "gone" { "no file" } else { e })?;
-    Ok(Open { file, path, size: m.len(), mtime: store::mtime_ms(&m), tapped: false })
+    Ok(Open { file, path, size: m.len(), mtime: store::mtime_ms(&m) })
 }
 
 /// `res_put` to the other device, and the reply for the program. Nothing that one says is taken at its word.

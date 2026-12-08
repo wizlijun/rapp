@@ -7,12 +7,14 @@ use crate::state::State;
 use rapp_net::line::{err, ok};
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs::{File, Metadata};
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::Mutex;
 
 /// How long the terminal worker, once it runs, has for one list of its sessions.
 const LIST_WAIT: Duration = Duration::from_secs(10);
@@ -20,12 +22,15 @@ const LIST_WAIT: Duration = Duration::from_secs(10);
 /// together pass the 30 s that `rapp res` waits.
 const ALIVE_WAIT: Duration = Duration::from_secs(25);
 
+/// How long a list waits for the sizes of the files handed over.
+const SIZE_WAIT: Duration = Duration::from_secs(3);
+
 /// What `keep_only` counts from: the wall clock can be set, and on a Mac this one stands still during sleep.
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Held from asking for the sessions until `keep_only`: an answer from before a session started must not drop the
 /// list that session has since got.
-static ASKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static ASKING: Mutex<()> = Mutex::const_new(());
 
 /// Milliseconds since the Unix epoch.
 pub(super) fn now_ms() -> u64 {
@@ -171,9 +176,57 @@ pub async fn add(state: &Arc<State>, cmd: &Value) -> Value {
     tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
 }
 
+/// `fit`.
+type Fit = fn(&Path, &Path, &Path) -> Result<(PathBuf, u64), &'static str>;
+
+/// What looks at the files of a list. A test has one that hangs, as on a mount whose server is gone.
+#[derive(Clone, Copy)]
+pub(super) struct Disk {
+    pub fit: Fit,
+    pub size_of: fn(&Path) -> Option<u64>,
+}
+
+/// What `work` gives, off the async threads; None when it has not ended by `until`. One that hangs cannot be stopped: it
+/// keeps its `turn`, so that nobody starts another one until then.
+pub(super) async fn in_turn<T: Send + 'static>(until: tokio::time::Instant, turn: Arc<Mutex<()>>, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let work = async {
+        let mine = turn.lock_owned().await;
+        let work = move || {
+            let _mine = mine;
+            work()
+        };
+        tokio::task::spawn_blocking(work).await.ok()
+    };
+    tokio::time::timeout_at(until, work).await.ok().flatten()
+}
+
+/// The sizes of the files at `paths` (none: gone), as far as they are known after `SIZE_WAIT`.
+async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap<PathBuf, Option<u64>> {
+    if paths.is_empty() {
+        return HashMap::new();
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let work = move || {
+        for p in paths {
+            let size = (disk.size_of)(&p);
+            // Nobody waits any more.
+            if tx.send((p, size)).is_err() {
+                break;
+            }
+        }
+    };
+    in_turn(tokio::time::Instant::now() + SIZE_WAIT, turn, work).await;
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
 /// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
-/// the file is gone. `seen`: the ways it is written on the screen now; not there when it is not.
+/// the file is gone, and when the disk does not tell in time. `seen`: the ways it is written on the screen now; not there
+/// when it is not.
 pub async fn list(state: &Arc<State>, term: &str) -> Value {
+    list_on(Disk { fit, size_of }, state, term).await
+}
+
+async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
     let (_, device) = match here(state) {
         Ok(h) => h,
         Err(r) => return r,
@@ -181,27 +234,25 @@ pub async fn list(state: &Arc<State>, term: &str) -> Value {
     if let Err(r) = alive(state, term).await {
         return r;
     }
-    let seen = super::screen::look(state, term).await;
-    let (mut grants, term) = (state.res.list(term), term.to_string());
+    let shown = super::screen::look(disk, state, term).await;
+    let mut grants = state.res.list(term);
     // One handed over again has a new place but its old time.
     grants.sort_by_key(|g| g.at);
-    let work = move || {
-        let items: Vec<Value> = grants
-            .iter()
-            .map(|g| {
-                let path = g.path.to_string_lossy();
-                let size = size_of(&g.path);
-                let mut item = json!({"addr": rapp_net::res_addr::format(&device, &term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
-                    "at": g.at, "size": size, "exists": size.is_some()});
-                if let Some(seen) = seen.get(&g.path) {
-                    item["seen"] = json!(seen);
-                }
-                item
-            })
-            .collect();
-        ok(json!({"device": device, "term": term, "items": items}))
+    // What only the screen names is `look`'s to look at: anything can be written there.
+    let rest = grants.iter().filter(|g| !g.untapped() && !shown.contains_key(&g.path)).map(|g| g.path.clone()).collect();
+    let sizes = sizes(disk, state.res.turns(term).sizes, rest).await;
+    let item = |g: &Grant| {
+        let path = g.path.to_string_lossy();
+        let on = shown.get(&g.path);
+        let size = on.map_or_else(|| sizes.get(&g.path).copied().flatten(), |s| s.size);
+        let mut item = json!({"addr": rapp_net::res_addr::format(&device, term, &path), "path": path, "how": g.how.as_str(), "by": g.by,
+            "at": g.at, "size": size, "exists": size.is_some()});
+        if let Some(s) = on.filter(|s| !s.seen.is_empty()) {
+            item["seen"] = json!(s.seen);
+        }
+        item
     };
-    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| err("failed"))
+    ok(json!({"device": device, "term": term, "items": grants.iter().map(item).collect::<Vec<Value>>()}))
 }
 
 /// A handed-over file, open for reading; size and time (ms) are those of the open file.
@@ -211,14 +262,13 @@ pub struct Open {
     pub path: PathBuf,
     pub size: u64,
     pub mtime: u64,
-    /// This was a person's first tap on a file found on the screen: whoever asked writes it to the trace (`log::tapped`).
-    pub tapped: bool,
 }
 
 /// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
-/// in an address; `ui`: a person tapped it, which is kept on the list. `Err` is the refusal as a reply.
-pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Result<Open, Value> {
-    let (data, _) = here(state)?;
+/// in an address; `ui`: a person tapped it, which is kept on the list, and the first time also in the trace with `from`
+/// (its `dir` and `peer`). `Err` is the refusal as a reply.
+pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&'static str, Option<String>)) -> Result<Open, Value> {
+    let (data, device) = here(state)?;
     alive(state, term).await?;
     // In an address a `/` stands before the drive.
     let path = PathBuf::from(if cfg!(windows) { path.strip_prefix('/').unwrap_or(path) } else { path });
@@ -227,11 +277,12 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool) -> Resul
         let (home, grants) = (user_home()?, state.res.list(&term));
         let path = may_read(&Ask { alive: true, grants: &grants, path: &path, ui, home: &home, data: &data }).map_err(Refuse::as_str)?;
         let (file, m) = open_file(&path)?;
-        let tapped = ui && state.res.mark_ok(&term, &path);
-        if tapped {
+        if ui && state.res.mark_ok(&term, &path) {
+            // Here, not by whoever asked: that one may have given up by now, and the tap counts all the same.
+            super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path);
             save(&state);
         }
-        Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m), tapped })
+        Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
     };
     let opened: Result<Open, &str> = tokio::task::spawn_blocking(work).await.map_err(|_| err("failed"))?;
     opened.map_err(err)
@@ -264,7 +315,145 @@ fn size_of(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::term_cmd::tests::{dev, Dev, ID};
     use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const T: &str = "term:pty:00000000000000aa";
+
+    /// A service with the session `T`, whose terminal worker answers `paths` with `paths` (none: not at all), and a
+    /// directory for files, links followed.
+    async fn service(paths: Option<Value>) -> (Dev, PathBuf) {
+        let d = dev(move |req| if req["op"] == "list" { Some(json!({"terms": [{"id": T}]})) } else { paths.clone() }).await;
+        let files = fs::canonicalize(d.dir.path()).unwrap().join("files");
+        fs::create_dir(&files).unwrap();
+        (d, files)
+    }
+
+    /// The file `name` in `dir`, one byte long and on the list of `T`.
+    fn listed(d: &Dev, dir: &Path, name: &str, how: How) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, "x").unwrap();
+        d.svc.state.res.add(T, Grant { path: path.clone(), how, by: T.into(), at: 1, seen: None, ok: false });
+        path
+    }
+
+    /// The items of the list of `T`, by file name: size, whether it is there, and `seen`.
+    async fn items(d: &Dev, disk: Disk) -> Vec<(String, Value, Value, Value)> {
+        let r = tokio::time::timeout(Duration::from_secs(10), list_on(disk, &d.svc.state, T)).await.expect("held up");
+        let name = |i: &Value| Path::new(i["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
+        let mut all: Vec<_> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|i| (name(i), i["size"].clone(), i["exists"].clone(), i["seen"].clone())).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
+    fn row(name: &str, size: Option<u64>, seen: Value) -> (String, Value, Value, Value) {
+        (name.into(), json!(size), json!(size.is_some()), seen)
+    }
+
+    /// Returns once no `<path>.hold` is there any more; the end of a test takes it away too.
+    fn held(path: &Path) {
+        while path.with_extension("md.hold").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_finds_no_paths_still_gives_the_list() {
+        let one = |paths: Option<Value>| async move {
+            let (d, files) = service(paths.clone()).await;
+            listed(&d, &files, "said.md", How::Said);
+            assert_eq!(items(&d, Disk { fit, size_of }).await, [row("said.md", Some(1), Value::Null)], "{paths:?}");
+        };
+        // An older worker, an older terminal, nonsense, and no answer at all.
+        tokio::join!(
+            one(Some(json!({"error": "bad request"}))),
+            one(Some(json!({"error": "unsupported", "term": T}))),
+            one(Some(json!({"ok": true, "paths": {"a": 1}}))),
+            one(None),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stuck_check_does_not_hold_up_the_list() {
+        static CHECKS: AtomicUsize = AtomicUsize::new(0);
+        let fit: Fit = |p, home, data| {
+            if p.ends_with("stuck.md") {
+                CHECKS.fetch_add(1, Ordering::SeqCst);
+                held(p);
+            }
+            fit(p, home, data)
+        };
+        let disk = Disk { fit, size_of };
+        let t = tempfile::tempdir().unwrap();
+        let cwd = fs::canonicalize(t.path()).unwrap();
+        let (d, _) = service(Some(json!({"ok": true, "term": T, "cwd": cwd, "paths": ["./stuck.md", "./said.md"]}))).await;
+        listed(&d, &cwd, "said.md", How::Said);
+        listed(&d, &cwd, "old.md", How::Screen);
+        fs::write(cwd.join("stuck.md"), "xyz").unwrap();
+        fs::write(cwd.join("stuck.md.hold"), "").unwrap();
+        let stuck = [row("old.md", None, Value::Null), row("said.md", Some(1), Value::Null)];
+        let (a, b) = tokio::join!(items(&d, disk), items(&d, disk));
+        assert_eq!((&a[..], &b[..]), (&stuck[..], &stuck[..]));
+        assert_eq!(items(&d, disk).await, stuck);
+        assert_eq!(CHECKS.load(Ordering::SeqCst), 1, "one at a time");
+        // The mount is back: so is the rest, at once.
+        fs::remove_file(cwd.join("stuck.md.hold")).unwrap();
+        let all = [row("old.md", Some(1), Value::Null), row("said.md", Some(1), json!(["./said.md"])), row("stuck.md", Some(3), json!(["./stuck.md"]))];
+        assert_eq!(items(&d, disk).await, all);
+        assert_eq!(CHECKS.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_file_that_was_handed_over_does_not_hold_up_the_list() {
+        static SIZES: AtomicUsize = AtomicUsize::new(0);
+        let disk = Disk {
+            fit,
+            size_of: |p| {
+                if p.ends_with("stuck.md") {
+                    SIZES.fetch_add(1, Ordering::SeqCst);
+                    held(p);
+                }
+                size_of(p)
+            },
+        };
+        let (d, files) = service(Some(json!({"ok": true, "term": T, "cwd": null, "paths": []}))).await;
+        listed(&d, &files, "a.md", How::Said);
+        let path = listed(&d, &files, "stuck.md", How::Put);
+        fs::write(files.join("stuck.md.hold"), "").unwrap();
+        assert_eq!(items(&d, disk).await, [row("a.md", Some(1), Value::Null), row("stuck.md", None, Value::Null)]);
+        items(&d, disk).await;
+        assert_eq!(SIZES.load(Ordering::SeqCst), 1, "one at a time");
+        fs::remove_file(path.with_extension("md.hold")).unwrap();
+        assert_eq!(items(&d, disk).await, [row("a.md", Some(1), Value::Null), row("stuck.md", Some(1), Value::Null)]);
+    }
+
+    #[tokio::test]
+    async fn a_tap_is_in_the_trace_though_nobody_waits_any_more() {
+        let (d, files) = service(None).await;
+        let (state, path) = (&d.svc.state, listed(&d, &files, "a.md", How::Screen));
+        let kept = async {
+            while !state.res.list(T)[0].ok {
+                tokio::task::yield_now().await;
+            }
+        };
+        // Whoever asked gives up the moment the tap is kept.
+        tokio::select! {
+            biased;
+            _ = kept => {}
+            r = open(state, T, path.to_str().unwrap(), true, ("out", Some("987654321".into()))) => drop(r.map_err(|e| panic!("{e}"))),
+        }
+        let log = d.dir.path().join("devices").join(ID).join("res-log");
+        let text = || fs::read_dir(&log).into_iter().flatten().map(|f| fs::read_to_string(f.unwrap().path()).unwrap()).collect::<String>();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !text().ends_with('\n') {
+            assert!(Instant::now() < end, "no line");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut line: Value = serde_json::from_str(&text()).unwrap();
+        assert!(line["ts"].take().as_u64().unwrap() > 1_700_000_000_000);
+        assert_eq!(line, json!({"ts": null, "op": "ok", "dir": "out", "peer": "987654321", "term": T, "path": path, "bytes": 0, "how": "screen", "ui": true, "result": "ok"}));
+    }
 
     #[test]
     fn fit_table() {

@@ -51,13 +51,8 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let mut moved = 0;
     let r = if mine {
-        match open(state, &term, &path, ui).await {
-            Ok(f) => {
-                if f.tapped {
-                    super::log::tapped(state, ts, ("local", None), &term, &f.path).await;
-                }
-                ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false}))
-            }
+        match open(state, &term, &path, ui, ("local", None)).await {
+            Ok(f) => ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false})),
             Err(r) => own_lack(r),
         }
     } else {

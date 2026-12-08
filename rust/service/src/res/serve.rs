@@ -75,16 +75,13 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     let ts = now_ms();
     let opened = match crate::term::allowed(state) {
         Err(e) => Err(err(&e)),
-        Ok(_) => in_time(ANSWER_WAIT, open(state, term, path, ui)).await,
+        Ok(_) => in_time(ANSWER_WAIT, open(state, term, path, ui, ("out", peer.id.clone()))).await,
     };
     let r = match &opened {
         Ok(f) => ok(json!({"size": f.size, "mtime": f.mtime})),
         Err(r) => r.clone(),
     };
     log_request(state, peer, json!({"op": "res_get"}), &r);
-    if let Some(f) = opened.as_ref().ok().filter(|f| f.tapped) {
-        super::log::tapped(state, ts, ("out", peer.id.as_deref()), term, &f.path).await;
-    }
     let told = write_json(&mut s, &r).await.is_ok();
     let had = matches!(&opened, Ok(f) if f.size == offset && offset > 0);
     let (path, bytes, result, wait) = match opened {
