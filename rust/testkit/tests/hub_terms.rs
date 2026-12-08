@@ -107,6 +107,8 @@ async fn open_and_rename_go_through_the_hub() {
     assert_eq!(hub.call(rename).await, json!({"event":"term_renamed","id":a.id,"term":"term:pty:k","req":5}));
     let end = json!({"cmd":"end_term","id":a.id,"term":"term:pty:k","req":6});
     assert_eq!(hub.call(end).await, json!({"event":"term_ended","id":a.id,"term":"term:pty:k","req":6}));
+    let apps = json!({"cmd":"set_term_apps","id":a.id,"apps":[],"req":9});
+    assert_eq!(hub.call(apps).await, json!({"event":"term_apps_set","id":a.id,"req":9}));
     let restore = json!({"cmd":"restore_terms","id":a.id,"keys":["k"],"app":"Terminal","req":7});
     assert_eq!(
         hub.call(restore).await,

@@ -81,6 +81,15 @@ void main() {
     expect(mon.opens.single['app'], 'iTerm');
   });
 
+  test("newLocalTerm follows this machine's own order once it has one", () async {
+    s.prefs.termApp['local'] = 'iTerm';
+    mon.localTerms = const TermList('local', hosts: [
+      TermHost(null, launchers: ['Ghostty', 'Terminal', 'iTerm'], ordered: true),
+    ]);
+    await s.newLocalTerm();
+    expect(mon.opens.single['app'], 'Ghostty');
+  });
+
   test('newLocalTerm with no terminal app says so and asks nothing', () async {
     mon.localTerms = const TermList('local');
     await s.newLocalTerm();
