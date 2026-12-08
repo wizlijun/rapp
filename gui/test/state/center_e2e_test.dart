@@ -14,6 +14,8 @@ import 'package:rapp/state/state_link.dart';
 import 'package:rapp/state/workspace_sync.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
+import '../old_workspace.dart';
+
 void main() {
   final url = Platform.environment['RAPP_CENTER_E2E'];
   late Directory tmp;

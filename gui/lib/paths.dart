@@ -67,7 +67,7 @@ class DataDir {
   /// This device's private dir (secrets, state); never synced.
   String get localDir => '$root${_sep}local';
 
-  /// Shared between devices; holds `workspace.json` and `apps.json`.
+  /// Shared between devices; holds `projects.json` and `apps.json`.
   String get sharedDir => '$root${_sep}shared';
 
   /// The user's own state rule packs and patches (`*.json`).

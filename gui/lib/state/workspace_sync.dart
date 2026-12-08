@@ -1,6 +1,7 @@
 // 项目和常用 as a synced document (sync spec §7.3): one keyed item per project (`p:<id>`) and per favourite
-// (`f:<device>/<bundle>`), and one per device tagged with 自由区 (`z:<device>`). Kept on this device in `devices/<id>/workspace.json` (`{"at", "doc"}`); the old
-// `shared/workspace.json` is still written (version 1) for older versions and read once to migrate.
+// (`f:<device>/<bundle>`), and one per device tagged with 自由区 (`z:<device>`). Kept in `shared/projects.json`
+// (`{"at", "by": <the device that wrote it>, "doc"}`). Versions up to 0.15.147 called it `workspace`, in two files that are
+// now only read (projects spec 2026-12-08 §4.2).
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -8,8 +9,9 @@ import 'dart:math';
 import '../ui/workspace_store.dart';
 import 'doc_sync.dart';
 import 'keyed_doc.dart';
+import 'state_link.dart';
 
-const syncedWorkspaceFile = 'workspace.json';
+const projectsFile = 'projects.json';
 
 Map<String, Object?> _projectJson(Project p) => (Workspace(projects: [p]).toJson()['projects'] as List).first as Map<String, Object?>;
 Map<String, Object?> _favJson(AppRef f) => (Workspace(favorites: [f]).toJson()['favorites'] as List).first as Map<String, Object?>;
@@ -82,20 +84,21 @@ KeyedDoc foldSameNames(KeyedDoc mine, KeyedDoc theirs) {
 }
 
 class WorkspaceDoc extends SyncedDoc {
-  /// [deviceDir] null: no device id yet, nothing written there. [onAdopt]: the workspace taken from the service (and
-  /// the aliases it brought) for the app to show.
-  WorkspaceDoc({required this.deviceDir, required this.sharedDir, this.onAdopt}) {
+  /// [deviceDir]: where the version before kept its copy (null: no device id yet). [device]: this device's id.
+  /// [onAdopt]: the workspace taken from the service (and the aliases it brought) for the app to show.
+  WorkspaceDoc({required this.deviceDir, required this.sharedDir, this.device, this.onAdopt}) {
     _read();
   }
 
   String? Function() deviceDir;
   String Function() sharedDir;
+  String? Function()? device;
   void Function(Workspace w, Map<String, String> alias)? onAdopt;
 
   KeyedDoc book = KeyedDoc();
   int _at = 0;
 
-  /// Why the files could not be written (last try), or null.
+  /// Why the file could not be written (last try), or null.
   Object? saveError;
 
   /// Not readable at load (the hint the app shows), or null.
@@ -104,7 +107,9 @@ class WorkspaceDoc extends SyncedDoc {
   late Workspace workspace;
 
   @override
-  String get name => 'workspace';
+  String get name => 'projects';
+  @override
+  String wire(StateLink link) => link.prefsProjects ? name : 'workspace';
   @override
   String get label => '项目和常用';
   @override
@@ -112,23 +117,67 @@ class WorkspaceDoc extends SyncedDoc {
   @override
   Object? get data => book.toJson();
 
-  void _read() {
+  static ({int at, KeyedDoc doc, Object? by})? _parse(String text) {
+    final j = jsonDecode(text);
+    final d = j is Map ? KeyedDoc.fromJson(j['doc']) : null;
+    return d == null ? null : (at: j['at'] is int ? j['at'] as int : d.at, doc: d, by: j['by']);
+  }
+
+  /// This version's file. Null when there is none, or (with [problem] set and the file moved to `.bad`) it does not read.
+  ({int at, KeyedDoc doc, Object? by})? _readNow() {
+    final f = File('${sharedDir()}/$projectsFile');
+    try {
+      if (!f.existsSync()) return null;
+      final r = _parse(f.readAsStringSync());
+      if (r != null) return r;
+    } catch (_) {}
+    problem = loadProblem;
+    try {
+      f.renameSync('${f.path}.bad');
+    } catch (_) {}
+    return null;
+  }
+
+  /// The keyed copy the versions before kept. Never written or moved.
+  ({int at, KeyedDoc doc, Object? by})? _readBefore() {
     final dir = deviceDir();
-    if (dir != null) {
-      try {
-        final j = jsonDecode(File('$dir/$syncedWorkspaceFile').readAsStringSync());
-        final d = j is Map ? KeyedDoc.fromJson(j['doc']) : null;
-        if (d != null) {
-          book = d;
-          _at = j['at'] is int ? j['at'] as int : d.at;
-          workspace = workspaceOf(book);
-          return;
-        }
-      } catch (_) {}
+    if (dir == null) return null;
+    try {
+      return _parse(File('$dir/$workspaceFile').readAsStringSync());
+    } catch (_) {
+      return null;
     }
-    // Migrate: the shared one, every item at 0 (never changed here).
+  }
+
+  void _read() {
+    problem = null;
+    final now = _readNow(), before = _readBefore();
+    if (now != null) {
+      book = now.doc;
+      _at = now.at;
+      final me = device?.call();
+      rejoin = now.by is String && me != null && now.by != me;
+      // Only a later one: an older one may still have a project since merged into another, which has no tombstone.
+      if (before != null && before.at > now.at) {
+        book = mergeKeyed(book, before.doc);
+        _at = max(DateTime.now().millisecondsSinceEpoch, before.at + 1);
+        rejoin = true;
+        _write();
+      }
+      workspace = workspaceOf(book);
+      return;
+    }
+    rejoin = true;
+    if (before != null) {
+      if (problem != null) problem = loadOldProblem;
+      book = before.doc;
+      _at = before.at;
+      workspace = workspaceOf(book);
+      _write();
+      return;
+    }
+    // Version 1: every item at 0 (never changed here).
     final loaded = loadWorkspace(sharedDir());
-    problem = loaded.problem;
     workspace = loaded.workspace;
     book = KeyedDoc();
     for (final e in workspaceItems(workspace)) {
@@ -136,37 +185,41 @@ class WorkspaceDoc extends SyncedDoc {
       book.order.add(e.key);
     }
     _at = 0;
+    problem = loaded.problem ?? (problem != null && book.items.isNotEmpty ? loadOldProblem : problem);
+    if (book.items.isNotEmpty) _write();
   }
 
-  /// After a relocate: read again.
-  void reload() => _read();
+  /// After a relocate: read again. What was synced was another root's copy.
+  void reload() {
+    _read();
+    rejoin = true;
+  }
 
-  /// The app changed [w] (and saved it): note what changed and send it.
+  /// The app changed [w]: note what changed, save it and send it.
   void saved(Workspace w) {
     workspace = w;
     final now = stamp?.call() ?? DateTime.now().millisecondsSinceEpoch;
-    if (!book.stamp(workspaceItems(w), now)) {
-      _write(shared: true);
-      return;
-    }
-    _at = now;
-    _write(shared: true);
-    onChange?.call();
+    final changed = book.stamp(workspaceItems(w), now);
+    if (changed) _at = now;
+    _write();
+    if (changed) onChange?.call();
   }
 
-  void _write({required bool shared}) {
+  /// Through a temp file and a rename, so a failed write leaves the old file whole.
+  void _write() {
     saveError = null;
-    final dir = deviceDir();
+    final path = '${sharedDir()}/$projectsFile', by = device?.call();
+    final tmp = File('$path.tmp');
     try {
-      if (dir != null) {
-        Directory(dir).createSync(recursive: true);
-        final tmp = File('$dir/$syncedWorkspaceFile.tmp');
-        tmp.writeAsStringSync(jsonEncode({'at': _at, 'doc': book.toJson()}));
-        tmp.renameSync('$dir/$syncedWorkspaceFile');
-      }
-      if (shared) saveWorkspace(sharedDir(), workspace);
+      Directory(sharedDir()).createSync(recursive: true);
+      final text = const JsonEncoder.withIndent('  ').convert({'at': _at, 'by': ?by, 'doc': book.toJson()});
+      tmp.writeAsStringSync(text, flush: true);
+      tmp.renameSync(path);
     } catch (e) {
       saveError = e;
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
     }
   }
 
@@ -178,7 +231,7 @@ class WorkspaceDoc extends SyncedDoc {
     book = d;
     _at = at;
     workspace = workspaceOf(book);
-    _write(shared: true);
+    _write();
     onAdopt?.call(workspace, newAlias);
   }
 

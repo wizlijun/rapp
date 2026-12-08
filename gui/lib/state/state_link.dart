@@ -63,6 +63,10 @@ class StateLink {
   /// `prefs` takes any document name (`"open": true` on its route; sync spec §6). False: only the quick-area docs.
   bool prefsOpen = false;
 
+  /// The projects' document is called `projects` there (`"projects": true` on the `prefs` route; projects spec §4).
+  /// False: a service from before, which only shares it with older apps as `workspace`.
+  bool prefsProjects = false;
+
   /// The `inputs`, `pins` and `rules` builtins (v1) are there (sync spec §7.0).
   bool inputs = false, pins = false, rules = false;
 
@@ -73,7 +77,7 @@ class StateLink {
   Future<bool> health() async {
     prefs = false;
     devices = false;
-    prefsOpen = inputs = pins = rules = false;
+    prefsOpen = prefsProjects = inputs = pins = rules = false;
     size = const {};
     try {
       final j = await _getJson(_uri('/v1/health'));
@@ -87,14 +91,16 @@ class StateLink {
           bool has(String n) => list is List && list.any((e) => e is Map && e['name'] == n && e['v'] == 1);
           prefs = has('prefs');
           devices = has('devices');
-          prefsOpen = prefs && list is List && list.any((e) => e is Map && e['name'] == 'prefs' && e['open'] == true);
+          bool says(String k) => prefs && list is List && list.any((e) => e is Map && e['name'] == 'prefs' && e[k] == true);
+          prefsOpen = says('open');
+          prefsProjects = says('projects');
           inputs = has('inputs');
           pins = has('pins');
           rules = has('rules');
         } catch (_) {
           prefs = false;
           devices = false;
-          prefsOpen = inputs = pins = rules = false;
+          prefsOpen = prefsProjects = inputs = pins = rules = false;
         }
       }
       return true;

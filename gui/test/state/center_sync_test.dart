@@ -15,6 +15,8 @@ import 'package:rapp/state/state_link.dart';
 import 'package:rapp/state/workspace_sync.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
+import '../old_workspace.dart';
+
 /// The center's prefs (open names), rules, pins and inputs in memory, per §7.0.
 class FakeCenter extends StateLink {
   FakeCenter({this.store = 's1'}) : super(Uri.parse('http://fake')) {
@@ -282,20 +284,159 @@ void main() {
   group('workspace', () {
     Workspace ws(List<String> names) => Workspace(projects: [for (final (i, n) in names.indexed) Project('id-$n-$i', n)]);
 
-    test('migrates the shared file with every item at 0 and keeps writing it', () {
-      final shared = '${tmp.path}/shared', dev = '${tmp.path}/dev';
+    late String shared, dev, local;
+    setUp(() {
+      shared = '${tmp.path}/shared';
+      dev = '${tmp.path}/dev';
+      local = '${tmp.path}/local';
+    });
+    WorkspaceDoc open([String id = '111']) => WorkspaceDoc(deviceDir: () => dev, sharedDir: () => shared, device: () => id);
+    DocSync sync(WorkspaceDoc d) => DocSync(localDir: local, docs: [d], debounce: Duration.zero);
+    List<String> names(WorkspaceDoc d) => [for (final p in d.workspace.projects) p.name];
+    File now() => File('$shared/projects.json');
+    List<String> atCenter(FakeCenter c, [String name = 'projects']) =>
+        [for (final p in workspaceOf(KeyedDoc.fromJson(c.docs[name]!.data)!).projects) p.name];
+
+    test('nothing there: empty, and no file', () {
+      final d = open();
+      expect([d.at, d.problem, names(d)], [0, null, isEmpty]);
+      expect(now().existsSync(), isFalse);
+    });
+
+    test('moves the version 1 file over with every item at 0, and leaves it as it was', () {
       saveWorkspace(shared, ws(['A']));
-      final d = WorkspaceDoc(deviceDir: () => dev, sharedDir: () => shared);
+      final before = File('$shared/workspace.json').readAsStringSync();
+      final d = open();
       expect(d.at, 0);
-      expect(d.workspace.projects.single.name, 'A');
+      expect(names(d), ['A']);
+      expect(now().existsSync(), isTrue);
       d.stamp = () => 100;
       d.saved(ws(['A', 'B']));
-      expect(d.at, 100);
-      expect(File('$dev/workspace.json').existsSync(), isTrue);
-      expect(loadWorkspace(shared).workspace.projects.length, 2);
-      final again = WorkspaceDoc(deviceDir: () => dev, sharedDir: () => shared);
-      expect(again.at, 100);
-      expect(again.workspace.projects.map((p) => p.name), ['A', 'B']);
+      expect([open().at, names(open())], [100, ['A', 'B']]);
+      expect(File('$shared/workspace.json').readAsStringSync(), before);
+      expect(Directory(dev).existsSync(), isFalse);
+    });
+
+    test("moves the device's file over before the version 1 one, and leaves both as they were", () {
+      saveWorkspace(shared, ws(['old']));
+      saveDeviceWorkspace(dev, 50, ws(['A']));
+      final before = File('$dev/workspace.json').readAsStringSync();
+      final d = open();
+      expect([d.at, names(d)], [50, ['A']]);
+      d.stamp = () => 100;
+      d.saved(ws(['A', 'B']));
+      expect(names(open()), ['A', 'B']);
+      expect(File('$dev/workspace.json').readAsStringSync(), before);
+      final j = jsonDecode(now().readAsStringSync()) as Map;
+      expect((j['at'], j['by'], KeyedDoc.fromJson(j['doc'])!.items.length), (100, '111', 2));
+    });
+
+    test('changed in the version before after going back to it: both changes stay, taken once', () {
+      saveDeviceWorkspace(dev, 50, ws(['A']));
+      final d = open()..stamp = () => 100;
+      d.saved(ws(['A', 'B']));
+      // back in the old version, from its own file: C is added
+      final old = KeyedDoc()..stamp(workspaceItems(ws(['A'])), 50);
+      final a = ws(['A']).projects.single;
+      old.stamp(workspaceItems(Workspace(projects: [a, Project('c', 'C')])), 200);
+      File('$dev/workspace.json').writeAsStringSync(jsonEncode({'at': 200, 'doc': old.toJson()}));
+      final again = open();
+      expect(names(again).toSet(), {'A', 'B', 'C'});
+      expect(again.at, greaterThan(200));
+      expect(again.rejoin, isTrue);
+      final third = open();
+      expect((third.at, third.rejoin), (again.at, false));
+    });
+
+    test('a broken file goes to .bad, with a hint, and the one from before is used', () {
+      saveDeviceWorkspace(dev, 50, ws(['A']));
+      open();
+      now().writeAsStringSync('{x');
+      final d = open();
+      expect([d.problem, names(d), d.rejoin], [loadOldProblem, ['A'], true]);
+      expect(File('$shared/projects.json.bad').readAsStringSync(), '{x');
+      Directory(dev).deleteSync(recursive: true);
+      now().writeAsStringSync('{"at":1,"doc":7}');
+      final e = open();
+      expect([e.problem, names(e)], [loadProblem, isEmpty]);
+    });
+
+    test('a failed write leaves the old file whole and says why', () {
+      final d = open()..stamp = () => 100;
+      d.saved(ws(['A']));
+      Directory('$shared/projects.json.tmp').createSync();
+      d.saved(ws(['A', 'B']));
+      expect(d.saveError, isA<FileSystemException>());
+      expect(names(open()), ['A']);
+    });
+
+    test('a service that knows projects gets that name, one from before gets workspace', () async {
+      for (final (knows, name, other) in [(true, 'projects', 'workspace'), (false, 'workspace', 'projects')]) {
+        final c = FakeCenter()..prefsProjects = knows;
+        final d = WorkspaceDoc(deviceDir: () => null, sharedDir: () => '${tmp.path}/$name');
+        final s = DocSync(localDir: '${tmp.path}/l-$name', docs: [d], debounce: Duration.zero);
+        d.saved(ws(['A']));
+        await s.attach(c);
+        expect(c.calls, ['PUT /prefs/v1/$name']);
+        expect(atCenter(c, name), ['A']);
+        Map<String, Object?> push(String n, String project) {
+          final b = KeyedDoc.fromJson(c.docs[name]!.data)!..stamp(workspaceItems(ws([project])), d.at + 10);
+          return {'what': 'prefs.$n', 'doc': {'at': d.at + 10, 'data': b.toJson()}};
+        }
+
+        s.onPush(push(other, 'no'));
+        await pumpEventQueue();
+        expect(names(d), ['A']);
+        s.onPush(push(name, 'yes'));
+        await pumpEventQueue();
+        expect(names(d), ['yes']);
+      }
+    });
+
+    test("the version before's bookkeeping stays with its file", () async {
+      Directory(local).createSync();
+      File('$local/center-sync.json').writeAsStringSync('{"store":"s1","synced":{"workspace":50}}');
+      saveDeviceWorkspace(dev, 50, ws(['A']));
+      final c = FakeCenter()..prefsProjects = true;
+      final d = open();
+      await sync(d).attach(c);
+      final j = jsonDecode(File('$local/center-sync.json').readAsStringSync()) as Map;
+      expect(j['synced'], {'workspace': 50, 'projects': d.at});
+    });
+
+    for (final (what, spoil) in <(String, void Function())>[
+      ('gone', () => now().deleteSync()),
+      ('broken', () => now().writeAsStringSync('{x')),
+      ("another device's older one", () {
+        final b = KeyedDoc()..stamp(workspaceItems(ws(['A'])), 50);
+        now().writeAsStringSync(jsonEncode({'at': 50, 'by': '222', 'doc': b.toJson()}));
+      }),
+    ]) {
+      test('the file is $what: the service is not written over, even after an offline change and a restart', () async {
+        saveDeviceWorkspace(dev, 50, ws(['A']));
+        final c = FakeCenter()..prefsProjects = true;
+        final d = open();
+        final s = sync(d);
+        await s.attach(c);
+        d.saved(Workspace(projects: [...d.workspace.projects, Project('b', 'B')]));
+        await s.attach(c);
+        expect(atCenter(c), ['A', 'B']);
+        s.dispose();
+        spoil();
+        final d2 = open();
+        sync(d2).dispose(); // started without the service
+        d2.saved(Workspace(projects: [...d2.workspace.projects, Project('c', 'C')]));
+        final d3 = open();
+        await sync(d3).attach(c);
+        expect(atCenter(c).toSet(), {'A', 'B', 'C'});
+        expect(names(d3).toSet(), {'A', 'B', 'C'});
+      });
+    }
+
+    test('the sample the service documents reads as projects', () {
+      final line = File('../services/center/api/samples/prefs.ndjson').readAsLinesSync().first;
+      final w = workspaceOf(KeyedDoc.fromJson(((jsonDecode(line) as Map)['projects'] as Map)['data'])!);
+      expect([w.projects.single.name, w.favorites.single.name, w.freeZoneDevices], ['rapp', 'Safari', ['123456789']]);
     });
 
     test('a first join folds a same-named project into the service one and notes the alias', () {

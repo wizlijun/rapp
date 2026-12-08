@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/ui/workspace_store.dart';
 
+import '../old_workspace.dart';
+
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('ws'));
@@ -44,7 +46,6 @@ void main() {
     });
     final back = loadWorkspace(dir.path).workspace;
     expect(back.projects.single.members.single.task, '整理 PR');
-    expect(f('workspace.json.tmp').existsSync(), false);
   });
 
   test('a corrupt file starts empty and keeps .bad', () {
@@ -125,18 +126,6 @@ void main() {
     put('new');
     loadWorkspace(dir.path);
     expect(f('workspace.json.bad').readAsStringSync(), 'new');
-  });
-
-  test('a failed write leaves the old file whole', () {
-    saveWorkspace(dir.path, Workspace(favorites: [const AppRef('1', 'a', 'A')]));
-    Directory('${dir.path}/workspace.json.tmp').createSync();
-    expect(
-      () => saveWorkspace(dir.path, Workspace(favorites: [const AppRef('2', 'b', 'B')])),
-      throwsA(isA<FileSystemException>()),
-    );
-    final r = loadWorkspace(dir.path);
-    expect(r.problem, isNull);
-    expect(r.workspace.favorites.single.device, '1');
   });
 
   test('a save after a bad load leaves .bad alone', () {

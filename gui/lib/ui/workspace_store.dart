@@ -1,4 +1,5 @@
-// workspace.json: favourites and projects, kept in the data root's shared/ dir. Pure Dart.
+// Favourites and projects as the app holds them (saved by state/workspace_sync.dart), and reading the version 1 file
+// (`shared/workspace.json`) of versions before. Pure Dart.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -6,6 +7,7 @@ import 'dart:math';
 const workspaceVersion = 1;
 const workspaceFile = 'workspace.json';
 const loadProblem = '项目和常用没有读到，已从空白开始';
+const loadOldProblem = '项目和常用没有读到，先用升级前存的';
 
 /// An app on a device, with the display name it had when it was saved.
 class AppRef {
@@ -168,21 +170,6 @@ class Workspace {
       f.renameSync('$dir/$workspaceFile.bad');
     } catch (_) {}
     return (workspace: Workspace(), problem: loadProblem);
-  }
-}
-
-/// Writes through a temp file and a rename so a failed write leaves the old file whole.
-void saveWorkspace(String dir, Workspace w) {
-  Directory(dir).createSync(recursive: true);
-  final tmp = File('$dir/$workspaceFile.tmp');
-  try {
-    tmp.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(w.toJson()), flush: true);
-    tmp.renameSync('$dir/$workspaceFile');
-  } catch (_) {
-    try {
-      if (tmp.existsSync()) tmp.deleteSync();
-    } catch (_) {}
-    rethrow;
   }
 }
 

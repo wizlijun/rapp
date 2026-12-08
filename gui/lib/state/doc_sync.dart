@@ -1,5 +1,5 @@
 // Keeps whole documents in the center service's `prefs` (open names; sync spec §6, §7.1): 布局 (panes), 项目和常用
-// (workspace), 我的 app 配置 (apps). Same table as the quick area (quick-row spec §10.3) except that when both sides
+// (projects), 我的 app 配置 (apps). Same table as the quick area (quick-row spec §10.3) except that when both sides
 // changed, or on a first join, the document's own merge runs (a keyed merge: nothing either side has is lost).
 // Bookkeeping in `local/center-sync.json`: the service's store id and each document's `synced`.
 import 'dart:async';
@@ -15,8 +15,15 @@ import 'sync_log.dart';
 
 /// One document as this device holds it.
 abstract class SyncedDoc {
-  /// Its name in `prefs` (`panes`, `workspace`, `apps`).
+  /// Its name in `prefs` (`panes`, `projects`, `apps`) and in the bookkeeping.
   String get name;
+
+  /// The name [link]'s service knows it by.
+  String wire(StateLink link) => name;
+
+  /// What is held here may be older than what was last synced (another copy was read): `synced` does not hold for it,
+  /// so the next meeting merges like a first one. [DocSync] sets it back once it has dropped `synced`.
+  bool rejoin = false;
 
   /// What the user calls it.
   String get label;
@@ -51,6 +58,7 @@ class DocSync extends CenterPart {
       d.onChange = () => _changed(d.name);
       d.stamp = () => _stampFor(d);
     }
+    _dropSynced();
   }
 
   final String localDir;
@@ -62,6 +70,7 @@ class DocSync extends CenterPart {
   String? _store;
   final Map<String, int> _synced = {};
   final Map<String, QuickDoc?> _server = {};
+  final Map<String, String> _wire = {};
   final Map<String, DateTime> _pendingSince = {};
   StateLink? _link;
   bool _open = false;
@@ -76,6 +85,16 @@ class DocSync extends CenterPart {
   int _now() => clock().millisecondsSinceEpoch;
 
   SyncedDoc? _doc(String name) => docs.where((d) => d.name == name).firstOrNull;
+
+  void _dropSynced() {
+    var dropped = false;
+    for (final d in docs) {
+      if (!d.rejoin) continue;
+      d.rejoin = false;
+      if (_synced.remove(d.name) != null) dropped = true;
+    }
+    if (dropped) _save();
+  }
 
   int _stampFor(SyncedDoc d) {
     final s = _server[d.name]?.at ?? 0;
@@ -131,7 +150,8 @@ class DocSync extends CenterPart {
       _synced.clear();
     }
     for (final d in docs) {
-      _server[d.name] = _docFrom(all[d.name]);
+      _wire[d.name] = d.wire(link);
+      _server[d.name] = _docFrom(all[_wire[d.name]]);
     }
     _link = link;
     _save();
@@ -164,7 +184,7 @@ class DocSync extends CenterPart {
   void onPush(Map<String, Object?> e) {
     final what = e['what'];
     if (what is! String || !what.startsWith('prefs.')) return;
-    final d = _doc(what.substring(6));
+    final d = docs.where((d) => _wire[d.name] == what.substring(6)).firstOrNull;
     if (d == null || _link == null) return;
     final doc = _docFrom(e['doc']);
     if (doc == null) return;
@@ -175,6 +195,7 @@ class DocSync extends CenterPart {
   }
 
   void _changed(String name) {
+    _dropSynced();
     _pendingSince.putIfAbsent(name, clock);
     _notify();
     if (_link == null) return; // goes with the next attach
@@ -201,6 +222,7 @@ class DocSync extends CenterPart {
 
   Future<void> _pass(String name, int gen) async {
     final d = _doc(name)!;
+    _dropSynced();
     for (var round = 0; round < 4; round++) {
       if (gen != _gen || _link == null) return;
       final synced = _synced[name] ?? 0;
@@ -237,7 +259,7 @@ class DocSync extends CenterPart {
       final int status;
       final Object? reply;
       try {
-        (status, reply) = await _link!.call('PUT', '/prefs/v1/$name', body: {'at': at, 'base': base, 'data': data});
+        (status, reply) = await _link!.call('PUT', '/prefs/v1/${_wire[name]}', body: {'at': at, 'base': base, 'data': data});
       } catch (e) {
         log('docs_put_failed', {'doc': name, 'at': at, 'error': '$e'});
         return;
