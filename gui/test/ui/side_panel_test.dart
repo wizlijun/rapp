@@ -167,7 +167,7 @@ void main() {
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
       final labels = [for (final th in themeOrder) themeLabel(th)];
-      expect(labels, ['玻璃蓝', '萤火绿', '黑白']);
+      expect(labels, ['玻璃蓝', '磷光绿', '黑白']);
       final ys = [
         for (final l in labels)
           tester.getTopLeft(find.text(l).last).dy,
@@ -184,7 +184,7 @@ void main() {
         home: Scaffold(body: Center(child: panel())),
       ));
       // A dropdown's own style used to replace the theme's: its label fell back to 14 and no font.
-      for (final label in ['萤火绿', '设备在前', '启动时全屏', '网络差时自动省流量']) {
+      for (final label in ['磷光绿', '设备在前', '启动时全屏', '网络差时自动省流量']) {
         final style = tester.widget<RichText>(find.descendant(of: find.text(label), matching: find.byType(RichText))).text.style!;
         expect((style.fontSize, style.fontFamily), (12.0, 'JetBrains Mono'), reason: label);
       }
@@ -207,7 +207,7 @@ void main() {
       ));
       await tester.tap(find.byKey(const Key('theme-dropdown')));
       await tester.pumpAndSettle();
-      final box = tester.renderObject<RenderParagraph>(find.text('萤火绿').first).text.style!;
+      final box = tester.renderObject<RenderParagraph>(find.text('磷光绿').first).text.style!;
       expect((box.fontSize, box.fontWeight), (12.0, FontWeight.w600));
       final row = tester.renderObject<RenderParagraph>(find.text('黑白')).text.style!;
       expect(row.fontSize, 12);

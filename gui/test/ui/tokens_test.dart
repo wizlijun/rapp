@@ -90,7 +90,7 @@ void main() {
   test('dropdown order and labels', () {
     expect(themeOrder.map(themeLabel), [
       '玻璃蓝',
-      '萤火绿',
+      '磷光绿',
       '黑白',
     ]);
   });

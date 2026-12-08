@@ -16,7 +16,7 @@ const themeOrder = [
 
 String themeLabel(RappTheme t) => switch (t) {
   RappTheme.avatar => '玻璃蓝', // ice blue on see-through panels
-  RappTheme.matrix => '萤火绿', // glowing green on black
+  RappTheme.matrix => '磷光绿', // a CRT's phosphor: glowing green on black
   RappTheme.westworld => '黑白',
 };
 
