@@ -396,7 +396,7 @@ class MainState extends ChangeNotifier {
     syncLog = SyncLog(Platform.isIOS || Platform.isAndroid
         ? '${data.localDir}/logs'
         : logDir(Platform.environment, Platform.operatingSystem));
-    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, onAdopt: _onWorkspaceAdopt);
+    workspaceDoc = WorkspaceDoc(deviceDir: () => data.prefsDir(), sharedDir: () => data.sharedDir, device: () => data.deviceId(), onAdopt: _onWorkspaceAdopt);
     workspace = workspaceDoc.workspace;
     if (workspaceDoc.problem != null) hint = workspaceDoc.problem!;
     needsQuiet = NeedsQuietDoc(deviceDir: () => data.prefsDir(), onAdopt: notifyListeners, clock: clock);
@@ -500,7 +500,7 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// Switches to a moved data root: later reads and writes go there and `workspace.json` is reread.
+  /// Switches to a moved data root: later reads and writes go there and `projects.json` is reread.
   /// Pinned entries saved under the old root follow to the new one.
   void relocate(DataDir d) {
     _flushPositions();
@@ -678,7 +678,7 @@ class MainState extends ChangeNotifier {
   /// Clipboard entries and transfers of every session.
   final ResourcesState resources;
 
-  /// Favourites and projects, loaded from `workspace.json` in `shared/`.
+  /// Favourites and projects, loaded from `projects.json` in `shared/`.
   late Workspace workspace;
 
   /// The double-click interval the runner reported (`init`), for counting clicks (R14).

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/layout/layout_model.dart';
 import 'package:rapp/paths.dart';
+import 'package:rapp/state/workspace_sync.dart';
 import 'package:rapp/ui/main_state.dart';
 import 'package:rapp/ui/prefs.dart';
 import 'package:rapp/ui/scope.dart';
@@ -91,7 +92,7 @@ void main() {
     expect(st.deviceTagCount('222'), 2);
     st.switchProject(b.id);
     expect(st.deviceInScope('222'), isFalse);
-    final saved = loadWorkspace(DataDir(tmp.path).sharedDir).workspace;
+    final saved = WorkspaceDoc(deviceDir: () => null, sharedDir: () => DataDir(tmp.path).sharedDir).workspace;
     expect(saved.projects.firstWhere((p) => p.id == a.id).devices, ['222']);
     expect(saved.freeZoneDevices, ['222']);
     st.setDeviceFreeZone('222', false);

@@ -10,7 +10,7 @@ rApp 的所有数据都在这个目录里。
 
 ## 子目录
 
-- `shared/`：所有设备共用，放 app 配置 `apps.json` 和项目、常用 `workspace.json`。
+- `shared/`：所有设备共用，放 app 配置 `apps.json` 和项目、常用 `projects.json`。
 - `devices/<设备id>/`：每台设备一份，只由这台设备写，放 `device.json`（这台是什么）和 `gui.json`（界面偏好）。
   `needs-log/` 是「需要你」的提醒日志：出现了什么、你怎么处理的，一天一个 `YYYY-MM-DD.jsonl`，只在这台设备上，不同步；里面有程序提问的原文。`needs-quiet.json` 是你忽略的提醒，会同步到你所有的设备。
   `res-log/` 记终端交出了哪些文件、别的设备取了什么、这台取了什么：时间、设备、路径、大小和结果，一天一个 `YYYY-MM-DD.jsonl`，只在这台设备上，不同步；不记文件内容。
