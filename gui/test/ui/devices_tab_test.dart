@@ -893,6 +893,9 @@ void main() {
       expect(says('a', '由 far 的 boss 开的'), findsOneWidget);
       expect(says('b', '原来由 gone 开的'), findsOneWidget);
       expect(says('c', '原来由 ended 开的'), findsOneWidget);
+      for (final w in ['原来由 gone 开的', '原来由 ended 开的']) {
+        expect(tester.renderObject<RenderParagraph>(find.text(w)).didExceedMaxLines, isFalse, reason: w);
+      }
       expect({for (final x in r.values) x.left}, hasLength(1));
       expect([for (final x in r.values) x.top], orderedEquals([for (final x in r.values) x.top]..sort()));
       expect(find.bySemanticsLabel(RegExp('由 far 的 boss 开的')), findsWidgets);
@@ -1262,6 +1265,25 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     await tester.pump();
+    expect(t.sent.where((m) => m['cmd'] == 'rename_term'), isEmpty);
+  });
+
+  testWidgets('a rename in progress goes with its row when that moves under its parent', (tester) async {
+    await pumpTab(tester);
+    await selectMini(tester);
+    const hosts = [{'host': null, 'launchers': ['Terminal'], 'shells': shellsZshBash}];
+    final work = termRow('term:pty:work', 'work', 'claude', by: {'dev': '111', 'term': 'term:pty:boss', 'name': 'boss'});
+    final x = termRow('term:pty:x', 'x', 'zsh');
+    await emitTerms(tester, [work, x], hosts: hosts);
+    t.sent.clear();
+    final name = find.byKey(const Key('term-name-term:pty:work'));
+    await tester.ensureVisible(name);
+    await tester.tap(name);
+    await tester.pump();
+    await tester.enterText(find.descendant(of: name, matching: find.byType(TextField)), 'half a na');
+    await emitTerms(tester, [work, x, termRow('term:pty:boss', 'boss', 'zsh')], hosts: hosts);
+    expect(tester.getTopLeft(name).dy, greaterThan(tester.getTopLeft(find.byKey(const Key('term-term:pty:boss'))).dy));
+    expect(find.descendant(of: name, matching: find.widgetWithText(TextField, 'half a na')), findsOneWidget);
     expect(t.sent.where((m) => m['cmd'] == 'rename_term'), isEmpty);
   });
 

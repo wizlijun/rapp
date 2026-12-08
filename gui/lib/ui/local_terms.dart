@@ -156,7 +156,7 @@ class LocalTerms extends StatelessWidget {
       program: r.fg ?? ps?.app,
       status: r.dead ? const CardPart('已退出') : (ps == null ? lampPart(MainState.localTermLamp(r)) : programPart(ps)),
       where: termDisplayName(r.name, r.host),
-      others: [if (r.attached > 0) '${r.attached} 个在看', ?by],
+      others: [if (r.attached > 0) '${r.attached} 个在看'],
       message: programMessage(ps),
     );
     final front = onFront;
@@ -166,10 +166,11 @@ class LocalTerms extends StatelessWidget {
       title: lines.title,
       titleWrap: true,
       second: CardSecondLine(lines, style: muted),
+      by: by,
       spoken: lines.spoken,
       onTap: front == null ? null : () => front(r.id),
       working: workingLineFor(ps, up: !r.dead, strain: strain, now: now ?? DateTime.now()),
-      detail: CardDetail(lines: lines),
+      detail: CardDetail(lines: lines, facts: [if (by != null) CardFact(null, by)]),
     );
   }
 }

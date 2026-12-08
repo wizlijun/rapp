@@ -443,6 +443,8 @@ class _DevicesTabState extends State<DevicesTab> {
               ),
             for (final (item: r, :depth, :by) in nestItems(state, list.terms, device: (_) => id, term: (r) => r.id))
               Padding(
+                // A row that moves takes a rename in progress with it.
+                key: ValueKey(r.id),
                 padding: EdgeInsets.only(left: termIndent * depth, bottom: 6),
                 child: _TermRow(
                   row: r,
@@ -753,12 +755,13 @@ class _TermRow extends StatelessWidget {
                     kind: CardKind.cli,
                     program: row.fg ?? row.ps?.app,
                     status: row.ps != null && !row.dead ? programPart(row.ps!) : CardPart(status),
-                    others: [?by],
                     message: programMessage(row.ps),
                   ),
                   style: TextStyle(color: t.muted),
                 ),
                 Text(row.command, maxLines: 1, overflow: TextOverflow.ellipsis, style: _mono(t)),
+                if (by case final words?)
+                  Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: t.muted)),
               ],
             ),
           ),

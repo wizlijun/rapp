@@ -1,5 +1,6 @@
 // 本机列「终端」卡片 (overview-local-terms spec §3.1–§3.2).
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/hub_client.dart';
 import 'package:rapp/ui/controls.dart';
@@ -110,17 +111,33 @@ void main() {
       await showBy(tester, [_row('x'), _row('kid', by: boss)], folded: [_row('boss')]);
       expect(tester.getTopLeft(card('kid')).dx, tester.getTopLeft(card('x')).dx);
       expect(tester.getTopLeft(card('boss')).dy, greaterThan(tester.getTopLeft(card('kid')).dy));
-      expect(find.descendant(of: card('kid'), matching: find.text('活动 · 由 boss 开的')), findsOneWidget);
+      expect(find.descendant(of: card('kid'), matching: find.text('由 boss 开的')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('^kid，.*由 boss 开的')), findsOneWidget);
     });
 
     testWidgets('a parent that is gone, and one on another device', (tester) async {
       await showBy(tester, [_row('kid', by: boss), _row('far', by: const TermBy('M2', 'term:pty:boss', 'boss')), _row('boss')],
           parentLives: (_) => false);
-      expect(find.descendant(of: card('kid'), matching: find.text('活动 · 原来由 boss 开的')), findsOneWidget);
+      expect(find.descendant(of: card('kid'), matching: find.text('原来由 boss 开的')), findsOneWidget);
       // Same terminal id as one here, but of another device.
-      expect(find.descendant(of: card('far'), matching: find.text('活动 · 由 name-M2 的 boss 开的')), findsOneWidget);
+      expect(find.descendant(of: card('far'), matching: find.text('由 name-M2 的 boss 开的')), findsOneWidget);
       expect({for (final k in ['kid', 'far', 'boss']) tester.getTopLeft(card(k)).dx}, hasLength(1));
+    });
+
+    testWidgets('the words are whole at 220 beside program, status and name; a card without them is as tall as before',
+        (tester) async {
+      const kid = TermRow('term:pty:kid', 'terminal 8', 'zsh', null, 1, 0, 1, false, false,
+          fg: 'claude', title: 'Task 8', ps: TermPs('working', progress: 42), by: boss);
+      for (final (lives, word) in [(true, '由 boss 开的'), (false, '原来由 boss 开的')]) {
+        await showBy(tester, [kid, _row('x')], folded: [_row('boss')], parentLives: (_) => lives);
+        expect(find.text('claude · 在干活 42% · terminal 8'), findsOneWidget);
+        expect(tester.renderObject<RenderParagraph>(find.text(word)).didExceedMaxLines, isFalse, reason: word);
+        expect(tester.getBottomLeft(find.text(word)).dy, lessThan(tester.getBottomLeft(card('kid')).dy));
+        // 56 and the border.
+        expect(tester.getSize(card('x')).height, 58);
+        expect(tester.getSize(card('kid')).height, greaterThan(58));
+        expect(tester.takeException(), isNull);
+      }
     });
 
     testWidgets('no by, or no id of this machine yet: the list as it was', (tester) async {

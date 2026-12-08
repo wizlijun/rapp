@@ -3239,14 +3239,20 @@ class MainState extends ChangeNotifier {
   TermList? _termListOf(String device) =>
       device == monitor?.status?.id ? monitor?.localTerms : hub?.termLists[device];
 
-  /// The terminal whose program opened [term] on [device], under the name it has now where it is listed, else the one
-  /// it had then; null when a person opened it, or it is not listed.
+  /// The terminal whose program opened [term] on [device], under the title of its label, else the name it has now
+  /// where it is listed (not its program's title), else the one it had then; null when a person opened [term], or
+  /// [term] is not listed.
   TermBy? termByOf(String device, String term) {
     if (!isTermApp(term)) return null;
     final by = _termListOf(device)?.terms.where((r) => r.id == term).firstOrNull?.by;
     if (by == null) return null;
+    final labels = by.dev == monitor?.status?.id ? monitor?.labels : hub?.labels[by.dev];
+    final title = labels?.labels[by.term]?.title;
+    if (title != null && title.isNotEmpty) return TermBy(by.dev, by.term, title);
     final parent = _termListOf(by.dev)?.terms.where((r) => r.id == by.term).firstOrNull;
-    return parent == null ? by : TermBy(by.dev, by.term, termDisplayName(parent.shown, parent.host));
+    return parent == null || parent.name.isEmpty
+        ? by
+        : TermBy(by.dev, by.term, termDisplayName(parent.name, parent.host));
   }
 
   /// Whether the terminal [by] still runs; null when its device's list does not say (none yet, an error, turned off).

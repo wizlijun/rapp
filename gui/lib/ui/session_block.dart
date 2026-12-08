@@ -220,8 +220,9 @@ class _LabelDialogState extends State<LabelDialog> {
   }
 }
 
-/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note line when there is a [note], and [trailing] at the right. Dashed for a session
-/// that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
+/// The one card frame every session card is (spec §7.8): the lamp (or [leading]), the title, [second] under it, the note
+/// line when there is a [note], the line [by] (who opened it) when there is one, and [trailing] at the right. Dashed for
+/// a session that is not open here. [middle] sits between the text and [trailing], on the card's own line (the 桌面 card's
 /// 不锁屏). With [labels] a right-click or a long-press opens the label menu, with [menuExtras] after its own items;
 /// [onMenu] opens something else there instead (the 「#」 tick list). [mark] (the 「#」) is the right end.
 /// With [working] a line flows along the bottom (the program is working), and at 吃力 the lamp pants.
@@ -234,6 +235,7 @@ class SessionCard extends StatelessWidget {
     required this.second,
     required this.spoken,
     this.note = '',
+    this.by,
     this.selected = false,
     this.dashed = false,
     this.leading,
@@ -256,6 +258,9 @@ class SessionCard extends StatelessWidget {
   final Lamp lamp;
   final String title, note;
   final Widget second;
+
+  /// Who opened the terminal, in words: the last line, for which the card grows.
+  final String? by;
 
   /// What a screen reader says for the card.
   final String spoken;
@@ -299,7 +304,11 @@ class SessionCard extends StatelessWidget {
     Widget lamp = StatusLamp(this.lamp);
     if (w != null) lamp = PantingLamp(active: w.strain == Strain.hard, pace: w.pace, child: lamp);
     final radius = BorderRadius.circular(t.r);
-    final height = note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight;
+    // The line [by] adds is as tall as the text is here; the rest of the card keeps its room.
+    final byHeight = by == null
+        ? 0.0
+        : (MediaQuery.textScalerOf(context).scale(small?.fontSize ?? 12) * (small?.height ?? 1.4)).ceilToDouble();
+    final height = (note.isEmpty ? sessionBlockHeight : sessionBlockNoteHeight) + byHeight;
     const wrapPad = 6.0;
     // The title has the card's whole width: what the card is about is what is read first. The controls (不锁屏,
     // the verb, the 「#」) sit at the right end of the second line, in a row a little taller than its text.
@@ -347,12 +356,12 @@ class SessionCard extends StatelessWidget {
                       ),
                     ),
                     secondRow,
-                    if (note.isNotEmpty)
+                    for (final line in [if (note.isNotEmpty) note, ?by])
                       ExcludeSemantics(
                         child: Tooltip(
-                          message: note,
+                          message: line,
                           triggerMode: TooltipTriggerMode.manual,
-                          child: Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                          child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                         ),
                       ),
                   ],
@@ -380,7 +389,7 @@ class SessionCard extends StatelessWidget {
     Widget card = Semantics(
       button: onTap != null,
       selected: selected,
-      label: [spoken, if (note.isNotEmpty) note].join('，'),
+      label: [spoken, if (note.isNotEmpty) note, ?by].join('，'),
       container: true,
       onTap: onTap,
       // A screen reader's long-press opens the detail too, from the card's middle.
@@ -518,7 +527,7 @@ class SessionBlock extends StatelessWidget {
   }
 
   /// The card's two lines (card-lines spec): the label, else a GUI window's title, else the session's name; then
-  /// `program · status · terminal · device · where else it is open · who opened it`.
+  /// `program · status · terminal · device · where else it is open`.
   CardLines _lines(int windows) {
     final label = entry.label?.title;
     final window = _cli ? null : state.windowTitleOf(entry.key);
@@ -532,13 +541,14 @@ class SessionBlock extends StatelessWidget {
       status: entry.openOn != null && ps == null ? null : _status,
       extraStatus: [if (ps != null && entry.inferred) const CardPart('推断')],
       where: _cli ? (row == null ? null : termDisplayName(row.name, row.host)) : windowsWord(windows),
-      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn, ?by],
+      others: [if (showDevice || entry.openOn != null) entry.device, ?entry.openOn],
       message: programMessage(ps),
     );
   }
 
   /// The long-press detail: [lines] in full, then what the card does not say: the title a label hides (the
-  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic.
+  /// program's or the window's own, the session's name), the device where the line does not name it, the traffic,
+  /// who opened it.
   CardDetail _detail(CardLines lines, {required bool rate}) {
     final title = lines.title;
     final own = _cli ? state.termRowFor(entry.id, entry.app)?.shown : state.windowTitleOf(entry.key);
@@ -552,6 +562,7 @@ class SessionBlock extends StatelessWidget {
         if (entry.defaultTitle != title && entry.defaultTitle != ownWord) CardFact('名称', entry.defaultTitle),
         if (!named) CardFact('设备', entry.device),
         if (rate) CardFact('网速', formatRate(entry.bytesPerSecond ?? 0)),
+        if (by case final words?) CardFact(null, words),
       ],
     );
   }
@@ -639,6 +650,7 @@ class SessionBlock extends StatelessWidget {
         lamp: entry.lamp,
         title: lines.title,
         note: entry.note,
+        by: by,
         second: second,
         selected: selected,
         dashed: standby != null,
