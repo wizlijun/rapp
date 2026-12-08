@@ -23,7 +23,8 @@ const CALL: Duration = Duration::from_secs(75);
 const TIMEOUT: u64 = 100;
 /// Without `--after`, how long a terminal has to begin.
 const BEGIN: Duration = Duration::from_secs(3);
-/// Before the list is asked for again, and a terminal that is not on it.
+/// Before the list is asked for again, and a terminal that is not on it. Another device gets more and more time, up to 8
+/// times this: each try may ask the relay for it, which allows 60 a minute for all that want to reach that device.
 const AGAIN: Duration = Duration::from_millis(500);
 /// The least time another device has for a lookup once its terminal was found, past the timeout too: the way there can be slow.
 const FAR_LOOK: Duration = Duration::from_secs(5);
@@ -169,8 +170,16 @@ fn exit(code: &str) -> i32 {
 /// The code and the line for the answer `r` to the command `verb`, which is a refusal.
 fn failure<'a>(verb: &str, r: &'a Value) -> (&'a str, String) {
     let (code, line) = reason(verb, r, r["device_name"].is_string());
-    // That one is about this device.
-    (code, if code == "no key" { line } else { named(r, &line) })
+    let line = match code {
+        // These are about this device.
+        "no key" => line,
+        NO_SERVICE => match r["device"].as_str() {
+            Some(device) => format!("没有问到 {}；{line}", plain(device)),
+            None => line,
+        },
+        _ => named(r, &line),
+    };
+    (code, line)
 }
 
 /// `line` about the device the answer `r` is from, with its name in front when that is another one.
@@ -240,7 +249,15 @@ fn reason<'a>(verb: &str, r: &'a Value, far: bool) -> (&'a str, String) {
         _ => return (FAILED, told(code, far)),
     };
     // Without the device, that is the list of this one.
-    (code, if far { line.replace("rapp term ls", &format!("rapp term ls {}", text("device"))) } else { line.into() })
+    (code, if far { line.replace("rapp term ls", &format!("rapp term ls {}", word(&text("device")))) } else { line.into() })
+}
+
+/// `s` as one word of a command line.
+fn word(s: &str) -> String {
+    match s.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c)) {
+        true => s.into(),
+        false => format!("'{}'", s.replace('\'', r"'\''")),
+    }
 }
 
 /// The line for an error that is no code: the texts of rapp-term and the service, which have no number to go by. `far`: those
@@ -342,9 +359,25 @@ async fn ask(cmd: Value, wait: Duration) -> Value {
     }
 }
 
+/// `r`, the answer to a command for `device` as it was typed, with that when the answer was made here: the service, which
+/// knows the id and the name, gave none. It may be this very device.
+fn asked_of(device: &Value, mut r: Value) -> Value {
+    if device.is_null() || !r["device"].is_null() {
+        return r;
+    }
+    match r["error"].as_str() {
+        Some("unsure" | "busy") => (r["device"], r["device_name"]) = (device.clone(), device.clone()),
+        // Nobody was asked.
+        Some(NO_SERVICE | "bad token") => r["device"] = device.clone(),
+        _ => {}
+    }
+    r
+}
+
 /// [`ask`] for an answer that is `ok`; any other ends the program.
 async fn must(json: bool, verb: &str, cmd: Value, wait: Duration) -> Value {
-    let r = ask(cmd, wait).await;
+    let device = cmd["device"].clone();
+    let r = asked_of(&device, ask(cmd, wait).await);
     if r["ok"] != true {
         refuse(json, verb, &r);
     }
@@ -433,26 +466,42 @@ impl Waiter {
     }
 }
 
+/// How long to leave a device alone once `failed` tries in a row and one more got nothing; `far`: another one.
+fn pause(far: bool, failed: u32) -> Duration {
+    if far {
+        AGAIN * (1u32 << failed.min(3))
+    } else {
+        AGAIN
+    }
+}
+
 /// The terminal lists of a device, from the service, one for each change, over as many connections as it takes.
 struct Feed {
     /// Its id.
     device: Value,
+    /// It is another one.
+    far: bool,
     /// The sending side too: closed, it ends the stream.
     conn: Option<(Lines<ipc::Reader>, ipc::Writer)>,
     /// Why the last connection was refused or lost, as an answer; none while it works, and before the first.
     down: Option<Value>,
+    /// How many connections in a row gave no list, and when the next one may be made.
+    failed: u32,
+    again: tokio::time::Instant,
 }
 
 impl Feed {
+    fn new(device: Value, far: bool) -> Feed {
+        Feed { device, far, conn: None, down: None, failed: 0, again: tokio::time::Instant::now() }
+    }
+
     /// The next list. Given up halfway, nothing is lost.
     async fn next(&mut self) -> Value {
         loop {
             let got = match &mut self.conn {
                 Some((lines, _)) => lines.next_line().await.ok().flatten().and_then(|l| serde_json::from_str(&l).ok()),
                 None => {
-                    if self.down.is_some() {
-                        tokio::time::sleep(AGAIN).await;
-                    }
+                    tokio::time::sleep_until(self.again).await;
                     match ipc::open(json!({"cmd": "term_watch", "device": self.device})).await {
                         Ok((v, r, w)) => {
                             self.conn = Some((r.lines(), w));
@@ -463,11 +512,13 @@ impl Feed {
                 }
             };
             if let Some(v) = got.as_ref().filter(|v| v["ok"] == true) {
-                self.down = None;
+                (self.down, self.failed) = (None, 0);
                 return v.clone();
             }
             // An error is the last line.
             (self.conn, self.down) = (None, Some(got.unwrap_or_else(|| json!({"ok": false, "error": "busy"}))));
+            self.again = tokio::time::Instant::now() + pause(self.far, self.failed);
+            self.failed += 1;
         }
     }
 }
@@ -480,8 +531,8 @@ fn gone(json: bool, r: &Value, term: &str) -> ! {
     refuse(json, "wait", &json!({"error": "gone", "device": r["device"], "device_name": r["device_name"], "term": term}))
 }
 
-/// `r`, an answer about the terminal `found`, with its device when that is another one and `r` does not say: a line of the
-/// lists, or no answer at all. With none, that device is not reached, which says nothing of the terminal.
+/// `r`, what a lookup of the terminal `found` gave, with its device when that is another one and `r` does not say: there was
+/// no answer. Then that device is not reached, which says nothing of the terminal.
 fn from_there(found: &Value, mut r: Value) -> Value {
     let here = matches!(r["error"].as_str(), None | Some(NO_SERVICE | "bad token"));
     if found["device_name"].is_null() || !r["device"].is_null() || here {
@@ -502,7 +553,7 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
     let find = |device: &Value, term: &str, least: Duration| ask(json!({"cmd": "term_find", "device": device, "term": term}), left().max(least));
     let device = json!(at.device);
     let found = loop {
-        let r = find(&device, &at.term, AGAIN).await;
+        let r = asked_of(&device, find(&device, &at.term, AGAIN).await);
         match r["error"].as_str() {
             None => break r,
             Some("busy") if !left().is_zero() => tokio::time::sleep(AGAIN.min(left())).await,
@@ -515,7 +566,9 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
     let term = found["term"].as_str().unwrap_or_default().to_string();
     let far = !found["device_name"].is_null();
     let mut waiter = Waiter { far, ..Waiter::new(after, timeout) };
-    let mut feed = Feed { device: found["device"].clone(), conn: None, down: None };
+    let mut feed = Feed::new(found["device"].clone(), far);
+    // Lookups in a row that said nothing of it.
+    let mut failed = 0;
     let mut step = waiter.look(&found, start.elapsed());
     // The terminal on the list; none when it is not there or the list is behind, so that no change there says nothing.
     let mut row = Some(found.clone());
@@ -531,14 +584,18 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
             }
             Step::Check => {
                 let least = if far { FAR_LOOK } else { AGAIN };
-                let r = from_there(&found, find(&found["device"], &term, least).await);
+                let r = asked_of(&device, from_there(&found, find(&found["device"], &term, least).await));
                 step = match r["error"].as_str() {
                     None => {
+                        failed = 0;
                         row = row.filter(|l| l["st"] == r["st"]);
                         waiter.look(&r, start.elapsed())
                     }
                     Some("not found" | "gone") => gone(json, &found, &term),
-                    Some(_) if !left().is_zero() => Step::Wait(AGAIN.min(left())),
+                    Some(_) if !left().is_zero() => {
+                        failed += 1;
+                        Step::Wait(pause(far, failed - 1).min(left()))
+                    }
                     Some("busy") => Step::Done(WORKING.into(), None),
                     Some(_) => refuse(json, "wait", &r),
                 };
@@ -546,14 +603,14 @@ async fn wait(json: bool, at: Session, after: Option<u64>, timeout: Duration) ->
             }
         };
         if row.is_none() && feed.conn.is_some() {
-            limit = limit.min(AGAIN);
+            limit = limit.min(pause(far, failed));
         }
         match (tokio::time::timeout(limit, feed.next()).await, &feed.down) {
             (Ok(list), _) => row = list["terms"].as_array().and_then(|l| l.iter().find(|t| t["id"] == *term)).cloned(),
-            // What was seen last may be long past.
-            (Err(_), Some(down)) if left().is_zero() => refuse(json, "wait", &from_there(&found, down.clone())),
+            // What was seen last may be long past. Another device may be back since the last try.
+            (Err(_), Some(down)) if left().is_zero() && !far => refuse(json, "wait", &asked_of(&device, down.clone())),
             (Err(_), Some(_)) => {
-                step = Step::Wait(left());
+                step = if left().is_zero() { Step::Check } else { Step::Wait(left()) };
                 continue;
             }
             (Err(_), None) => {}
@@ -902,6 +959,35 @@ mod tests {
              term:pty:b\tbo[31mss\t-\t-\t-\t/ab\t-\n"
         );
         assert_eq!(table(&json!({"ok": true, "terms": []})), "");
+    }
+
+    #[test]
+    fn an_answer_made_here_names_the_device_typed() {
+        let none = |error: &str| json!({"ok": false, "error": error});
+        let line = |verb: &str, device: &str, error: &str| failure(verb, &asked_of(&json!(device), none(error))).1;
+        assert_eq!(line("open", "mini", "unsure"), "mini：没有等到回应，终端可能已经开了；先用 rapp term ls mini 看，再决定要不要重开");
+        assert_eq!(line("end", "Mac 'B'", "unsure").matches(r"rapp term ls 'Mac '\''B'\''' 看").count(), 1);
+        assert!(line("open", "我的-mini.1", "unsure").contains("rapp term ls 我的-mini.1 看"));
+        assert_eq!(line("wait", "mini", "busy"), "mini：有终端没有回应，等一会再试");
+        // It is this device whose service is gone.
+        for error in [NO_SERVICE, "bad token"] {
+            let r = asked_of(&json!("mini"), none(error));
+            assert_eq!(failure("open", &r), (NO_SERVICE, format!("没有问到 mini；{}", crate::NOT_RUNNING)));
+        }
+        // With none typed, as ever; and what the service says stays.
+        for error in ["unsure", "busy", NO_SERVICE] {
+            assert_eq!(asked_of(&Value::Null, none(error)), none(error));
+        }
+        for r in [far("busy"), json!({"ok": false, "error": "busy", "device": "123456789"}), none("unknown cmd")] {
+            assert_eq!(asked_of(&json!("mini"), r.clone()), r);
+        }
+    }
+
+    #[test]
+    fn another_device_is_left_alone_for_longer() {
+        let pauses = |far| [0, 1, 2, 3, 4, u32::MAX].map(|n| pause(far, n).as_millis());
+        assert_eq!(pauses(false), [500; 6]);
+        assert_eq!(pauses(true), [500, 1000, 2000, 4000, 4000, 4000]);
     }
 
     const S: Duration = Duration::from_secs(1);

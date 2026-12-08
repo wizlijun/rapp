@@ -322,6 +322,29 @@ async fn a_service_that_goes_without_an_answer_leaves_it_open() {
     }
 }
 
+/// Else its hint leads to the list of this device, where nothing was opened, and that to a second one.
+#[tokio::test]
+async fn without_an_answer_the_device_typed_is_named() {
+    let f = fake(|_, _| vec![]).await;
+    for (args, code, line) in [
+        (&["ls", "mini"][..], "busy", "mini：有终端没有回应，等一会再试\n"),
+        (&["open", "--on", "mini", "--", SECRET], "unsure", "mini：没有等到回应，终端可能已经开了；先用 rapp term ls mini 看，再决定要不要重开\n"),
+        (&["send", "mini/w", SECRET], "unsure", "mini：没有等到回应，文字可能已经送到；先用 rapp term read 看，再决定要不要重送\n"),
+        (&["wait", "mini/w", "--timeout", "1"], "busy", "mini：有终端没有回应，等一会再试\n"),
+        (&["end", "mini/w"], "unsure", "mini：没有等到回应，终端可能已经结束，也可能过一会才结束；用 rapp term ls mini 看，还在就再结束一次\n"),
+    ] {
+        let r = f.rapp(&[&[args[0], "--json"], &args[1..]].concat()).await;
+        one_line(&r);
+        assert_eq!((r.code, r.stderr.as_str()), (3, line), "{args:?}");
+        assert_eq!((object(&r)["error"].clone(), object(&r)["device"].clone()), (json!(code), json!("mini")), "{args:?}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for args in [&["ls", "mini"][..], &["open", "--on", "mini"], &["wait", "mini/w"], &["end", "mini/w"]] {
+        let r = rapp(dir.path(), args).await;
+        assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (3, "", "没有问到 mini；本机的 rApp 服务没有在运行\n"), "{args:?}");
+    }
+}
+
 #[tokio::test]
 async fn wait_follows_the_one_terminal() {
     // The name is looked up once; another terminal has it later.
@@ -410,9 +433,10 @@ async fn wait_stays_on_its_device() {
 #[tokio::test]
 async fn a_device_still_cut_off_at_the_timeout_is_offline() {
     let offline = || json!({"ok": false, "error": "offline"});
-    // The list breaks off and stays away.
+    // The list breaks off and stays away, and so does the device.
     let lists = fake(move |n, cmd| match (n, cmd["cmd"] == "term_find") {
-        (_, true) => vec![far(found("working", 5))],
+        (0, _) => vec![far(found("working", 5))],
+        (_, true) => vec![far(offline())],
         (1, _) => vec![list(json!([row("working", 5)])), offline()],
         _ => vec![offline()],
     })
@@ -430,6 +454,26 @@ async fn a_device_still_cut_off_at_the_timeout_is_offline() {
         let r = f.rapp(&["wait", "mac-b/w", "--timeout", "1"]).await;
         assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (3, "", "Mac-B：连不上，什么都没做\n"), "{:?}", f.asked());
     }
+}
+
+/// Each try may ask the relay. One that is back since the last is not missed.
+#[tokio::test]
+async fn another_device_is_not_asked_for_its_lists_all_the_time() {
+    let f = fake(|n, cmd| match (n, cmd["cmd"] == "term_find") {
+        (0, _) => vec![far(found("working", 5))],
+        (_, true) => vec![far(found("done", 6))],
+        _ => vec![json!({"ok": false, "error": "offline"})],
+    })
+    .await;
+    let start = std::time::Instant::now();
+    let r = f.rapp(&["wait", "mac-b/w", "--timeout", "6"]).await;
+    assert_eq!((r.code, r.stdout.as_str(), r.stderr.as_str()), (0, "done\n", ""), "{:?}", f.asked());
+    assert!(start.elapsed() >= Duration::from_secs(6), "{:?}", start.elapsed());
+    // At once, then after 0.5 s, 1 s and 2 s; the next would be after the end.
+    let asked = f.asked();
+    let lists = asked.iter().filter(|c| c["cmd"] == "term_watch").count();
+    assert!((2..=4).contains(&lists) && asked.len() == lists + 2, "{asked:?}");
+    assert_eq!(asked.last(), Some(&json!({"cmd": "term_find", "device": OTHER, "term": W})));
 }
 
 /// The network is gone and nobody has noticed: the list stays open, or is still to come, and says nothing.
