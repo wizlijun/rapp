@@ -248,6 +248,7 @@ async fn conn<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(state: &Arc<St
                     "res_add" => crate::res::local::add(state, &cmd).await,
                     "res_ls" => res_ls(state, &cmd).await,
                     "res_get" => attended(lines.get_mut(), |asker| crate::res::fetch::get(state, &cmd, asker)).await,
+                    "res_open" => crate::res::there::ask(state, &cmd).await,
                     "res_put" => {
                         let (far, at) = tokio::sync::watch::channel((0, 0));
                         let work = attended(lines.get_mut(), |asker| res_put(state, &cmd, far, asker));

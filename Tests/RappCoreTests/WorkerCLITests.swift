@@ -78,6 +78,21 @@ final class WorkerCLITests: XCTestCase {
         XCTAssertEqual(try host("lock", "--json"), .lock(json: true))
         XCTAssertEqual(try host("lock"), .lock(json: false))
         XCTAssertThrowsError(try host("lock", "extra"))
+        XCTAssertEqual(try host("open-file", "/p", "--json"), .openFile(path: "/p", json: true))
+        XCTAssertEqual(try host("open-file", "/a b/报告.md"), .openFile(path: "/a b/报告.md", json: false))
+        for bad in [["open-file"], ["open-file", "--json"], ["open-file", ""], ["open-file", "/p", "/q"], ["open-file", "/p", "--app"]] {
+            XCTAssertThrowsError(try parseHostArguments(bad, environment: [:]), "\(bad)")
+        }
+    }
+
+    func testAppsThatRunWhatTheyOpen() {
+        for id in ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.apple.installer",
+                   "com.apple.ScriptEditor2", "com.apple.DiskImageMounter", "com.apple.archiveutility", "com.apple.terminal"] {
+            XCTAssertTrue(runsWhatItOpens(id), id)
+        }
+        for id in ["com.apple.Preview", "com.apple.TextEdit", "com.apple.Safari", ""] {
+            XCTAssertFalse(runsWhatItOpens(id), id)
+        }
     }
 
     // MARK: rapp-client arguments

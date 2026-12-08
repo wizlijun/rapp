@@ -414,6 +414,7 @@ async fn another_device_sees_the_list() {
     assert_eq!(r["items"][0]["path"], f.as_str(), "{r}");
     assert_eq!(r, local);
     assert_eq!(r["looked"], true, "{r}");
+    assert_eq!(r.get("opens"), with_opens(json!({})).get("opens"), "{r}");
     // An app asks again and again, so only a refusal is in the access record: who asked and why not, not for which.
     let (none, conn) = ("term:pty:none", dial2(a_addr(&a.svc), &b.id).await);
     assert_eq!(req2(&conn, &b.id, &a.id, Some(&key), json!({"op":"res_list","term":none})).await.unwrap(), err("no session"));
@@ -462,6 +463,7 @@ async fn list_is_refused_like_terminals() {
         json!({"op":"res_list","term":t}),
         json!({"op":"res_get","term":t,"path":"/etc/hosts"}),
         json!({"op":"res_put","term":t,"name":"a.png","size":1}),
+        json!({"op":"res_open","term":t,"path":"/etc/hosts"}),
     ];
     // One that has not logged in.
     for op in &ops {
@@ -2320,7 +2322,7 @@ async fn hub_lists_and_gets_a_file() {
 
     let items = a.ipc(json!({"cmd":"res_ls","term":t})).await["items"].clone();
     let l = p.call(json!({"cmd":"res_ls","id":a.id,"term":t})).await;
-    assert_eq!(l, json!({"event":"res_ls","id":a.id,"term":t,"items":items,"looked":true}));
+    assert_eq!(l, with_opens(json!({"event":"res_ls","id":a.id,"term":t,"items":items,"looked":true})));
     let on_screen = items.as_array().unwrap().iter().find(|i| i["how"] == "screen").unwrap_or_else(|| panic!("{items}"));
     assert_eq!((&on_screen["path"], &on_screen["seen"]), (&json!(shown), &json!(["docs/屏幕.md"])));
 
@@ -2662,6 +2664,101 @@ async fn an_old_device_is_unsupported() {
     let r = p.call(json!({"cmd":"res_ls","id":"123456789","term":"t"})).await;
     let item = json!({"addr":"rapp://123456789/t/a","path":"/a","how":"said","by":"t","at":1,"size":2,"exists":true});
     assert_eq!(r, json!({"event":"res_ls","id":"123456789","term":"t","items":[item]}));
+}
+
+// ---- opening a file on its device ----
+
+/// `list`, and that files can be opened on the device it is of, where they can.
+fn with_opens(mut list: Value) -> Value {
+    if cfg!(target_os = "macos") {
+        list["opens"] = json!(true);
+    }
+    list
+}
+
+impl Rig {
+    /// What its (fake) `rapp-host` was to open so far.
+    fn opened(&self) -> Vec<String> {
+        std::fs::read_to_string(self._dirs[1].path().join("open.log")).unwrap_or_default().lines().map(String::from).collect()
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_file_is_opened_on_its_device() {
+    let rig = RelayRig::start().await;
+    let on = json!({"relay": rig.addr, "key": rig.key.to_string()});
+    let a = Rig::start_with(bins(), on.clone()).await;
+    wait_status(&mut Ipc::open(&a.svc, &a.home).await, |s| s["relay"] == "connected").await;
+    let (f, addr) = a.hand(WORK, "报告 1.pdf", b"hello").await;
+    let notes = ok(json!({"app":"com.example.notes","name":"Notes"}));
+    // Second, no address is known: the relay is the only way.
+    for lan in [vec![a_addr(&a.svc).to_string()], vec![]] {
+        let b = Rig::start_with(bins(), on.clone()).await;
+        b.knows(&a, &rig.key, &lan).await;
+        assert_eq!(b.ipc(json!({"cmd":"res_ls","device":"mini","term":WORK})).await["opens"], true);
+        assert_eq!(b.ipc(json!({"cmd":"res_open","addr":addr})).await, notes);
+        assert!(!b.root.join("files").exists() && b.opened().is_empty(), "nothing comes");
+        let l = a.traced("open", if lan.is_empty() { 2 } else { 1 }).await.pop().unwrap();
+        assert_eq!((&l["dir"], &l["peer"], &l["path"], &l["result"]), (&json!("out"), &json!(b.id), &json!(f), &json!("ok")), "{l}");
+    }
+    let ways: Vec<Value> = log_events(&a.home).iter().filter(|v| v["op"] == "res_open").map(|v| json!([v["path"], v["result"]])).collect();
+    assert_eq!(ways, [json!(["lan", "ok"]), json!(["relay", "ok"])]);
+    // On this very device.
+    assert_eq!(a.ipc(json!({"cmd":"res_open","addr":addr})).await, notes);
+    let l = a.traced("open", 3).await.pop().unwrap();
+    assert_eq!((&l["dir"], &l["peer"]), (&json!("local"), &Value::Null), "{l}");
+    assert_eq!(a.opened(), [f.to_str().unwrap(); 3]);
+    a.log_has_no("报告");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn hub_opens_a_file_on_its_device() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    let (f, addr) = a.hand(WORK, "报告 1.pdf", b"hello").await;
+    let (_, run) = a.hand(WORK, "a.command", b"x").await;
+    let mut p = Phone::of(&a, &key).await;
+    assert_eq!(p.call(json!({"cmd":"res_open","id":a.id,"addr":addr})).await, json!({"event":"res_open","id":a.id,"app":"com.example.notes","name":"Notes"}));
+    assert_eq!(p.call(json!({"cmd":"res_open","id":a.id,"addr":run})).await, failed("runnable"));
+    assert_eq!(a.opened(), [f.to_str().unwrap()]);
+    let secret = res_addr::format(&a.id, WORK, &a.file("secret.md", "x"));
+    assert_eq!(p.call(json!({"cmd":"res_open","id":a.id,"addr":secret})).await, failed("not handed over"));
+    std::fs::write(a._dirs[1].path().join("open-no-app"), "").unwrap();
+    assert_eq!(p.call(json!({"cmd":"res_open","id":a.id,"addr":addr})).await, failed("no app"));
+    assert!(!p.root.join("files").exists());
+    for word in ["报告", "secret"] {
+        p.log_has_no(word);
+        a.log_has_no(word);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tokio::test]
+async fn no_file_is_opened_on_another_system() {
+    let a = Rig::start_on(bins()).await;
+    let (_, addr) = a.hand(WORK, "a.pdf", b"hello").await;
+    assert_eq!(a.ipc(json!({"cmd":"res_open","addr":addr})).await, err("not supported"));
+    assert!(a.opened().is_empty());
+}
+
+#[tokio::test]
+async fn an_old_device_opens_nothing() {
+    let key = Key::new_local();
+    let (at, _ep) = fake_device(&key, err("unknown op"));
+    let b = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    b.lists("123456789", std::slice::from_ref(&at));
+    let mut p = Phone::start(&key, "123456789", &at);
+    let addr = "rapp://123456789/t/a";
+    assert_eq!(b.ipc(json!({"cmd":"res_open","addr":addr})).await, err("unknown op"));
+    assert_eq!(p.call(json!({"cmd":"res_open","id":"123456789","addr":addr})).await, failed("unknown op"));
+    for bad in ["", "x", "rapp://mini/t/a"] {
+        assert_eq!(b.ipc(json!({"cmd":"res_open","addr":bad})).await, err("bad address"), "{bad}");
+        assert_eq!(p.call(json!({"cmd":"res_open","id":"123456789","addr":bad})).await, failed("bad address"), "{bad}");
+    }
+    // Of another device than the one it is sent to.
+    assert_eq!(p.call(json!({"cmd":"res_open","id":"123456789","addr":"rapp://234567891/t/a"})).await, failed("bad address"));
 }
 
 /// 500 files with long names are more than an ordinary reply may be.

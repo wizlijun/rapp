@@ -57,17 +57,19 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `Sources/rapp-host/InputSourceWatcher.swift:1-16` | The input-source state B is told about (v8). | `platform::InputSource`; `session::session` `sent_input_source` | `host_session::input_source_is_reported_and_selected` |
 | `Sources/rapp-host/InputSourceWatcher.swift:17-68` | `InputSources.current` and `select`: the system's keyboard sources. | platform: `InputSourceOps::current`, `list`, `select`, `select_english` | phase D |
 | `Sources/rapp-host/InputSourceWatcher.swift:69-103` | The watcher: a changed source is sent to B. | `session::session` `start_input_source`, `send_input_source` | `host_session::input_source_is_reported_and_selected` |
-| `Sources/rapp-host/main.swift:1-27` | Usage text and argument parsing. | `cli` `parse_host_arguments`; `run` `USAGE_TEXT` | `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:28-35` | Permissions: screen capture and accessibility. | platform: `Platform::permissions`; `cli` `check_json` | `cli::check_json_carries_platform_fields` |
-| `Sources/rapp-host/main.swift:36-60` | The app listing: apps with windows, desktop entries first. | `cli` `shareable_apps`, `apps_json`, `apps_text` | `cli::apps_json_starts_with_the_desktop_main_display_first`, `cli::apps_json_without_displays_has_no_desktop_entry` |
-| `Sources/rapp-host/main.swift:61-73` | The installed apps (plan 2026-12-04-rapp-installed-apps): the Mac's app folders, Finder names, Spotlight's use; rApp itself left out. | not on Windows yet: Windows lists its installed apps later, in its own change | - |
-| `Sources/rapp-host/main.swift:74-79` | `version`. | `run::run`; `cli` `version_json` | `cli::version_reports_crate_version_and_platform` |
-| `Sources/rapp-host/main.swift:80-91` | `list-apps`. | `run::run` (platform: `Platform::applications`) | `host_session::list_apps_check_version_lock_json` |
-| `Sources/rapp-host/main.swift:92-101` | `list-installed`: the installed apps as JSON (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::list_installed_is_not_supported`, `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:102-109` | `check`, `--prompt` accepted and ignored. | `run::run` | `cli::check_prompt_is_accepted_and_ignored` |
-| `Sources/rapp-host/main.swift:110-123` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
-| `Sources/rapp-host/main.swift:124-147` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
-| `Sources/rapp-host/main.swift:148-186` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF. | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
+| `Sources/rapp-host/main.swift:1-28` | Usage text and argument parsing. | `cli` `parse_host_arguments`; `run` `USAGE_TEXT` | `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:29-41` | Permissions: screen capture and accessibility. | platform: `Platform::permissions`; `cli` `check_json` | `cli::check_json_carries_platform_fields` |
+| `Sources/rapp-host/main.swift:42-61` | The app listing: apps with windows, desktop entries first. | `cli` `shareable_apps`, `apps_json`, `apps_text` | `cli::apps_json_starts_with_the_desktop_main_display_first`, `cli::apps_json_without_displays_has_no_desktop_entry` |
+| `Sources/rapp-host/main.swift:62-74` | The installed apps (plan 2026-12-04-rapp-installed-apps): the Mac's app folders, Finder names, Spotlight's use; rApp itself left out. | not on Windows yet: Windows lists its installed apps later, in its own change | - |
+| `Sources/rapp-host/main.swift:75-91` | Opening a file with the Mac's default app for it (session-resources spec §16), unless that app runs what it opens. | not on Windows: only a macOS device opens files for another one | - |
+| `Sources/rapp-host/main.swift:92-97` | `version`. | `run::run`; `cli` `version_json` | `cli::version_reports_crate_version_and_platform` |
+| `Sources/rapp-host/main.swift:98-109` | `list-apps`. | `run::run` (platform: `Platform::applications`) | `host_session::list_apps_check_version_lock_json` |
+| `Sources/rapp-host/main.swift:110-119` | `list-installed`: the installed apps as JSON (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::list_installed_is_not_supported`, `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:120-130` | `open-file`: the app the file is open in, as JSON, or why not (macOS only). | `run::run` (prints not supported, exit 1; the service offers it only on macOS) | `host_session::open_file_is_not_supported`, `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:131-138` | `check`, `--prompt` accepted and ignored. | `run::run` | `cli::check_prompt_is_accepted_and_ignored` |
+| `Sources/rapp-host/main.swift:139-152` | `lock`: locks A, reports ok, already or failed. | `run::run`; `cli` `lock_json` (platform: `LockOps::lock`) | `host_session::lock_command_reports_ok_already_failed`, `cli::lock_json_lines` |
+| `Sources/rapp-host/main.swift:153-176` | `stay-awake`: holds the Mac awake (reason `rapp: 不锁屏`) until stdin closes or SIGTERM; Windows answers not supported. | `run::run` (prints not supported, exit 1) | `cli::host_arguments_match_swift` |
+| `Sources/rapp-host/main.swift:177-215` | `serve` and its stdin commands (`quit`, `kick`, `peer`, `yield`, `probe`), exit on EOF. | `run::run`; `cli` `parse_worker_command`; `session::server` `Server` | `host_session::quit_exits_0`, `host_session::stdin_eof_exits_0`, `cli::worker_commands_match_swift` |
 | `Sources/rapp-host/MenuBarReader.swift:1-78` | Reads the app's menu bar for `menuBar` (17). | not on Windows: no menu mirror, `menuPick` ignored (spec §6.3, §6.8, §2.2) | `host_session::menu_pick_is_ignored` |
 | `Sources/rapp-host/Paster.swift:1-45` | The paster: one paste at a time, a queue behind it. | `session::clip` `paste`, paster `run` | `rules_clip::paste_session_matches_swift` |
 | `Sources/rapp-host/Paster.swift:46-75` | `paste` and `end`: text inline, an item from the store, a missing item refused. | `session::clip` `paste`, `paste_reply` | `host_session::paste_text_inline`, `host_session::paste_item_not_uploaded` |
@@ -184,7 +186,7 @@ before locking, `PowerHold` holding the display and declaring activity only whil
 | `UpdateGate.swift` | controller only, not ported | - |
 | `WeakTier.swift` | ported → `pacing` | `pacing::weak_tier_matches_swift` |
 | `Windows.swift` | ported → `wintable` | `rules_windows::window_table_matches_swift` |
-| `WorkerCLI.swift` | ported → `cli` (host half; no client arguments, `WorkerOutput` or `TakeoverGate`) | `cli::host_arguments_match_swift` |
+| `WorkerCLI.swift` | ported → `cli` (host half; no client arguments, `WorkerOutput`, `TakeoverGate` or `runsWhatItOpens`) | `cli::host_arguments_match_swift` |
 
 ## 3. Digests
 
@@ -237,7 +239,7 @@ fb20313e0c23472bea8a500b8ae32f99628b702b838ea1504d6b9c022f5c3c63  Sources/RappCo
 a47cf139680513718a6f91b8b14276abd7056d0365341143283a3da97747ae81  Sources/RappCore/UpdateGate.swift
 d2126e63ff027ae07e4fd7478d5d5995600d13d59068ef432760c6a7df6d59b0  Sources/RappCore/WeakTier.swift
 855302a591d6b0c5b89869de0d249f8e48fb51fcbf875945152ddd545844fe9f  Sources/RappCore/Windows.swift
-15d88da444ab08c46b5f6e8f3e10c3eeb891588603b1ce99d9109e8e5f8b2c3e  Sources/RappCore/WorkerCLI.swift
+18d72980fc835174edfd0b81093b4c41b00f000127c8bb95becee376090dc8fe  Sources/RappCore/WorkerCLI.swift
 53899148e82cc2e79b256a1c845672aa361f579770ebfa3f9d789e15ea321a3a  Sources/rapp-host/AppStateWatcher.swift
 5ebacebf3cbe50dcf01d363b279f3c194df19851c1914ff88d63c05821cc4593  Sources/rapp-host/ClipboardWatcher.swift
 dfb3ffbb5250072cf72a1ff7477ce0d2a4ec8ae63b4e21b0416916ee08f06f34  Sources/rapp-host/ConsoleWatcher.swift
@@ -258,7 +260,7 @@ e669f56ff9a49750a9db2e17ea1f3b08f6a251488819d851d5573f0864a3a9d3  Sources/rapp-h
 2159533ace203c7fcc229eb8124997ecd5f157beb426e8a2c33cf888940ae8cb  Sources/rapp-host/WindowCapture.swift
 15845c35f7b76ae89f9690c1193a570e636128dd158b28b13b1b1142aa0f813a  Sources/rapp-host/WindowResizer.swift
 89ec06578c09941aca07ce1652b2784b1f4194f8a44e5c4d4bdf521cf3203f02  Sources/rapp-host/WindowTracker.swift
-24f7d920f1008b9636237ea87cb8deade38b8df9a875c3d483aff4b0d0e14be6  Sources/rapp-host/main.swift
+d504bda24af5c93be56eb0aa4e3c570871f22b8a8a462d3d3f101cc627bb1dce  Sources/rapp-host/main.swift
 ```
 
 ## 4. Not byte-exact

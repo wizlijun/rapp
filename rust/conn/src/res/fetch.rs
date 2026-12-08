@@ -284,7 +284,21 @@ pub fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
     if let Some(looked) = reply["looked"].as_bool() {
         r["looked"] = json!(looked);
     }
+    if reply["opens"] == true {
+        r["opens"] = json!(true);
+    }
     r
+}
+
+/// A device's reply to `res_open`, in the same way: the app it opened the file in, with its name.
+pub fn opened_anew(reply: &Value) -> Value {
+    if reply["ok"] != true {
+        return err(&refusal(reply));
+    }
+    match (reply["app"].as_str(), reply["name"].as_str()) {
+        (Some(app), Some(name)) if !app.is_empty() => ok(json!({"app": app, "name": name})),
+        _ => err("bad reply"),
+    }
 }
 
 #[cfg(test)]
@@ -343,6 +357,25 @@ mod tests {
         assert_eq!(made_anew(&ok(json!({"items": []})), "123456789", "t").get("looked"), None);
         for none in [json!(null), json!(1), json!("true")] {
             assert_eq!(looked(none.clone()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn made_anew_tells_that_files_can_be_opened_there() {
+        let opens = |o: Value| made_anew(&ok(json!({"items": [], "opens": o})), "123456789", "t").get("opens").cloned();
+        assert_eq!(opens(json!(true)), Some(json!(true)));
+        for none in [json!(false), json!(null), json!(1), json!("true")] {
+            assert_eq!(opens(none.clone()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn opened_anew_takes_only_an_app_and_its_name() {
+        let r = opened_anew(&ok(json!({"app": "com.apple.Preview", "name": "预览", "more": 1})));
+        assert_eq!(r, ok(json!({"app": "com.apple.Preview", "name": "预览"})));
+        assert_eq!(opened_anew(&err("runnable")), err("runnable"));
+        for bad in [json!({}), json!({"app": "a"}), json!({"name": "n"}), json!({"app": "", "name": "n"}), json!({"app": 1, "name": "n"})] {
+            assert_eq!(opened_anew(&ok(bad.clone())), err("bad reply"), "{bad}");
         }
     }
 

@@ -222,7 +222,8 @@ async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap
 
 /// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
 /// the file is gone, and when the disk does not tell in time. `seen`: the ways it is written on the screen now; not there
-/// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there.
+/// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there. `opens`, only
+/// where it is so: the files can be opened on this device (`there`).
 pub async fn list(state: &Arc<State>, term: &str) -> Value {
     list_on(Disk { fit, size_of }, state, term).await
 }
@@ -253,7 +254,11 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
         }
         item
     };
-    ok(json!({"device": device, "term": term, "looked": looked, "items": grants.iter().map(item).collect::<Vec<Value>>()}))
+    let mut r = ok(json!({"device": device, "term": term, "looked": looked, "items": grants.iter().map(item).collect::<Vec<Value>>()}));
+    if crate::workers::opens_files(state) {
+        r["opens"] = json!(true);
+    }
+    r
 }
 
 /// A handed-over file, open for reading; size and time (ms) are those of the open file.

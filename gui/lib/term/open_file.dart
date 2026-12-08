@@ -24,6 +24,8 @@ const _quietFor = Duration(milliseconds: 300);
 /// How long what came of it is shown.
 const _noteFor = Duration(seconds: 5);
 
+/// The service has the same list for files opened on the other device (`RUNS` in `rust/service/src/res/there.rs`): it must
+/// follow a change here, and the other way round.
 const _runs = {
   'command', 'tool', 'sh', 'bash', 'zsh', 'fish', 'csh', 'ksh', 'app', 'pkg', 'mpkg', 'dmg', 'jar', 'apk', 'exe', 'msi',
   'bat', 'cmd', 'com', 'scr', 'ps1', 'vbs', 'vbe', 'wsf', 'wsh', 'hta', 'lnk', 'url', 'reg', 'cpl', 'pif', 'desktop',
