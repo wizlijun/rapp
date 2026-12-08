@@ -3408,3 +3408,12 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - 终端里的第一个程序，起来不到 1 秒就被强杀，shell 又没有钩子：状态会留着，直到后来跑过别的程序
   - 按 Ctrl-Z 挂起的程序要是报过恢复命令，恢复终端时先填它的，不填前台那个程序的原命令
 - 留给以后：主控台显示子 agent 和「能接回原会话」；`rapp term restore --list` 的表里标出能接回的
+
+## 控制 Ghostty 被直接拒绝、不弹授权框（分支 `fix/app-apple-events`，2026-12-09）
+
+用户：「现在非系统tty都会报权限错误」「这一问题，让创建文本终端不可继续」。原因：11-28 只给 rapp-service、rapp-term 签了 `com.apple.security.automation.apple-events`，但授权记在 app（`com.rapphub.rapp`）名下，macOS 也查主程序 `rapp`，它没有，于是不弹框直接拒（tccd：`AccessRequestIndirect: Policy disallows prompt for com.rapphub.rapp`）。没弹过框，系统设置的「自动化」里也就没有 Ghostty 可开。对照：两个只差主程序这一条的 hardened 测试包，没有的 14 ms 回 -1743，有的弹框。和账户在后台无关（后台账户里测试程序照样弹框）。
+
+- [x] `Release.entitlements` 加上这一条；`package-macos.sh` 签完后从成品里读回 rapp、rapp-service、rapp-term 三个，缺一个就停；`test-package.sh` 通过
+- [ ] 1 装上正式包，终端 app 选 Ghostty，从另一台设备新建：被控 Mac 上弹出「“rApp”想要控制“Ghostty”」，点「允许」后再新建，开在 Ghostty 里
+- [ ] 2 原来允许过的「终端」不用重新授权
+- [ ] 没做：Ghostty 被拒时改用「终端」开（`open -a Terminal` 不要授权）；机器太忙、`osascript` 10 秒没跑完时别说成授权问题（2026-12-08 23:54 那次「终端」其实已授权）

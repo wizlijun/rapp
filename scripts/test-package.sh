@@ -83,6 +83,23 @@ for b in rapp-hub rapp-center rapp-cli rapp-host rapp-client rapp-daemon; do
 done
 check "signing loop passes the apple events entitlement" bash -c \
     'code=$(grep -v "^[[:space:]]*#" scripts/package-macos.sh); grep -q "ent=\$(apple_events_entitlements \"\${pair%%:\*}\" \"\$ROOT\")" <<<"$code" && grep -qF "\${ent:+--entitlements \"\$ent\"} -i" <<<"$code"'
+# The prompt is in the name of the app bundle, so macOS also checks its main program (gui/macos/Runner): without the
+# entitlement there, an app nobody has answered for yet (Ghostty) is refused at once and no prompt ever shows.
+check "the app itself gets apple events" bash -c \
+    '[ "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.automation.apple-events" gui/macos/Runner/Release.entitlements)" = true ]'
+ae_xml() { printf '<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/>%s</dict></plist>' "$1"; }
+check "entitlements with apple events pass" grants_apple_events "$(ae_xml '<key>com.apple.security.automation.apple-events</key><true/>')"
+check "entitlements without apple events fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events "$1"' _ "$(ae_xml '')"
+check "apple events set to false fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events "$1"' _ "$(ae_xml '<key>com.apple.security.automation.apple-events</key><false/>')"
+check "no entitlements at all fail" bash -c '. scripts/lib/sign-check.sh; ! grants_apple_events ""'
+checks_signed_apple_events() {
+    local code s v
+    code=$(grep -v '^[[:space:]]*#' scripts/package-macos.sh)
+    s=$(printf '%s\n' "$code" | grep -n -- '--preserve-metadata=entitlements "$APP"' | head -1 | cut -d: -f1)
+    v=$(printf '%s\n' "$code" | grep -n 'grants_apple_events "$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$bin"' | head -1 | cut -d: -f1)
+    [ -n "$s" ] && [ -n "$v" ] && [ "$v" -gt "$s" ] && printf '%s\n' "$code" | grep -q '^for bin in rapp rapp-service rapp-term; do$'
+}
+check "package script checks apple events on the signed app" checks_signed_apple_events
 check "app says why it controls Terminal" bash -c \
     'plutil -extract NSAppleEventsUsageDescription raw -o - gui/macos/Runner/Info.plist | grep -q 终端'
 check "postinstall waits for the old agent to leave" grep -q 'while launchctl print "gui/$USER_ID/$LABEL"' scripts/pkg/postinstall
