@@ -11,6 +11,8 @@ pub mod launch;
 pub mod launch_win;
 pub mod local;
 pub mod saved;
+#[cfg(unix)]
+pub mod pr;
 pub mod ps;
 pub mod reply;
 pub mod reports;
