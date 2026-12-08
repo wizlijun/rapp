@@ -1869,6 +1869,8 @@ mod tests {
             stopped: 0,
             seq: 1,
             ask: None,
+            children: vec![],
+            children_more: 0,
         };
         let unread = Mutex::new(Unread::new(1000));
         // Still moving (activity 1 s ago): the old rule says no, blocked says yes.

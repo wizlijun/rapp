@@ -284,6 +284,8 @@ pub(super) mod tests {
             stopped: 0,
             seq,
             ask: None,
+            children: vec![],
+            children_more: 0,
         }
     }
 
