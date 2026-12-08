@@ -21,14 +21,7 @@ pub struct Fg {
 /// (case-insensitive) so Windows titles read `claude`, not `claude.exe`.
 pub fn prog_name(argv0: &str) -> String {
     let base = argv0.rsplit(['/', '\\']).next().unwrap_or(argv0);
-    let base = base.trim_start_matches('-');
-    // Bytes: four from the end may be inside a character.
-    let base = if base.len() > 4 && base.as_bytes()[base.len() - 4..].eq_ignore_ascii_case(b".exe") {
-        &base[..base.len() - 4]
-    } else {
-        base
-    };
-    base.to_string()
+    crate::id::without_exe(base.trim_start_matches('-')).to_string()
 }
 
 impl Fg {
