@@ -3308,8 +3308,10 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - 2026-12-08 Duo 上用 0.15.149、0.15.150 试过：GitHub 约 50 KB/s，锁屏后停住，没下完；所以改了下载地址
 - [ ] 下载中断网，再点「重试」，从断点接着下（Mac 退出 app 后从头下）
 - [ ] 时区在中国大陆、开着代理：下载地址带 `?cn=1`，转到 ModelScope（网站部署后先用 curl 看，再在 app 里试）
-- [ ] Windows（用户 2026-12-09 定：Windows 机器对齐时处理）：下载地址也带 `?cn=1`。代码在 `origin/feat/windows-model-source`，在 Mac 上写的，过了 windows-msvc 的 clippy 和 `plan.rs` 的测试；要在 Windows 上过 `scripts/check-windows.ps1`、实际下一次，再合并。`China Standard Time` 分不开大陆和香港，香港也会带
-- [ ] 解压少占内存（本机分支 `feat/xasr-unpack-memory`，**没合并**）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变；`rapp-speech-xasr` 的测试和 clippy、安卓调试包都过了。2026-12-09 用户要求先降这台 Mac 的负载，停在完整门禁之前；等用户发话再跑、再合
+- [x] Windows：下载地址也带 `?cn=1`（`rust/speech-linux/src/win/plan.rs` 的 `url_for_attempt`，时区 `China Standard Time`），在 Windows 机器上改、过门禁。Mac 上写的 `origin/feat/windows-model-source` 没有合并，用不着了
+- [ ] Windows：实际下一次模型。`China Standard Time` 分不开大陆和香港，香港也会带 `?cn=1`
+- [x] 解压少占内存（feat/xasr-unpack-memory）：Mac 上峰值 838 → 683 MB，30 段录音识别结果不变
+- [ ] 内存小的 iPhone（如 12 mini）下载、解压不被系统关掉：没在真机上试过
 - 安卓模拟器（Android 16 手机，没有系统识别，2026-12-09）：
   - [x] 只有蜂窝时点「下载」，提示「只在 Wi-Fi 下下载」
   - [x] 下载中断网，提示「网络不通」，断点文件留着
@@ -3423,4 +3425,15 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 - [x] `Release.entitlements` 加上这一条；`package-macos.sh` 签完后从成品里读回 rapp、rapp-service、rapp-term 三个，缺一个就停；`test-package.sh` 通过
 - [ ] 1 装上正式包，终端 app 选 Ghostty，从另一台设备新建：被控 Mac 上弹出「“rApp”想要控制“Ghostty”」，点「允许」后再新建，开在 Ghostty 里
 - [ ] 2 原来允许过的「终端」不用重新授权
-- [ ] 没做：Ghostty 被拒时改用「终端」开（`open -a Terminal` 不要授权）；机器太忙、`osascript` 10 秒没跑完时别说成授权问题（2026-12-08 23:54 那次「终端」其实已授权）
+- 2026-12-08 23:54 那次「终端」失败是另一个原因：已授权，机器太忙，`osascript` 10 秒没跑完。见下一节
+
+## 打不开 Ghostty 时不卡死（分支 `fix/term-fallback`，2026-12-09）
+
+- Ghostty 被拒：改用 `open -a Terminal` 开窗口（不要授权），回话带 `instead_of`，界面说明原因和去哪里打开。`rapp term open`（不抢前台）只在「终端」已授权时改用它，否则照旧报错
+- 脚本超时但授权都在：说「太忙，等一会再新建」，不再叫用户去授权
+- [x] 实测：账户在后台、屏幕停在登录窗口时，`open -a Terminal x.command` 2 秒开出来
+- [x] clippy（workspace）、`flutter analyze`、rapp-term 单测 577 条、相关的 6 个界面测试文件
+- [x] `cargo test --workspace`：只有 `bare_id_prefers_lan`、`forcing_moves_new_requests_off_the_lan` 失败（这台 Mac 的代理造成，`main` 上也失败）；`flutter test` 6212 条全过
+- [ ] 实机 1 在「自动化」里关掉 rApp 下面的 Ghostty，新建：开在「终端」里，提示说明原因
+- [ ] 实机 2 打开以后再新建：开在 Ghostty 里，没有这条提示
+- 没做：「恢复」改开在「终端」里时没有说明

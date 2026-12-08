@@ -69,6 +69,8 @@ pub fn install(graphs: [&Path; 3], dir: &Path) -> Result<()> {
                 .with_optimization_level(GraphOptimizationLevel::Level2)?
                 .with_config_entry("session.save_model_format", "ORT")?
                 .with_optimized_model_path(dir.join(to))?
+                // This session never runs, so no second copy of the weights: 680 MB at the peak instead of 840 (Mac).
+                .with_prepacking(false)?
                 .commit_from_file(from)?;
             Ok(())
         };

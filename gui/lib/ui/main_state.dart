@@ -5200,9 +5200,23 @@ class MainState extends ChangeNotifier {
   /// Devices a 新建 from the 终端 entry is still opening a text terminal on.
   final Set<String> _newingText = {};
 
+  /// What the hint says when a new terminal came up in Terminal because macOS refuses rApp control of [app]; [local]:
+  /// on this Mac.
+  static String insteadWords(String app, {bool local = false}) =>
+      '不能控制「$app」，这次开在「终端」里。要用 $app，到${local ? '' : '那台 Mac 的'}「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「$app」';
+
+  /// The app that was too slow to answer though nothing is left to allow (`<app> did not answer in time: …`), as the
+  /// user sees it; null for any other message.
+  static String? _slowApp(String message) {
+    final app = RegExp(r'^(\S+) did not answer in time: ').firstMatch(message)?.group(1);
+    return app == 'Terminal' ? '终端' : app;
+  }
+
   /// What the hint says when opening a new text terminal failed with [e].
   static String newTermWords(Object e) => switch (e) {
         StateError(:final message) => message,
+        HubException(:final message) when _slowApp(message) != null =>
+          '被控 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
         // macOS on the host would have stopped the Terminal tab script to ask: the prompt is up there now.
         // A system dialog on the host held the window up: what it says, so the user knows what to answer there.
         HubException(:final message) when isDialogUp(message) =>
@@ -5234,6 +5248,8 @@ class MainState extends ChangeNotifier {
         ServiceException(:final message) when message == termFrontNotFound => '没找到这个终端的窗口',
         ServiceException(:final message) when message == termFrontDenied =>
           '没有控制终端 app 的权限：到「系统设置 › 隐私与安全性 › 自动化」里，打开 rApp 下面的「终端」或「Ghostty」',
+        ServiceException(:final message) when _slowApp(message) != null =>
+          '这台 Mac 太忙，「${_slowApp(message)}」没有及时回应：等一会再新建',
         ServiceException(:final message) when isDialogUp(message) =>
           '屏幕上弹出了${_dialogWhat(message)}，挡住了新建终端：处理完再试一次',
         ServiceException(:final message) when consentError(e) => localConsentWords(message),
@@ -5278,8 +5294,10 @@ class MainState extends ChangeNotifier {
     _newingLocal = true;
     notifyListeners();
     try {
-      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last'),
+      String? refused;
+      await waits.run('正在新建终端…', () => m.termOpen(app: app, from: 'last', onInstead: (a) => refused = a),
           detail: '本机', words: localTermWords, asks: consentError);
+      if (refused case final a? when !_disposed) hint = insteadWords(a, local: true);
     } catch (e) {
       if (!_disposed) hint = localTermWords(e);
     } finally {
@@ -5311,7 +5329,8 @@ class MainState extends ChangeNotifier {
     if (!hubUsable) return;
     final project = tagCurrentProject ? currentProject : null;
     final app = _launcherOf(id);
-    final term = await hub!.openTerm(id, shell: shell, app: app, from: from);
+    String? refused;
+    final term = await hub!.openTerm(id, shell: shell, app: app, from: from, onInstead: (a) => refused = a);
     try {
       await hub?.terms(id);
     } catch (_) {}
@@ -5324,6 +5343,13 @@ class MainState extends ChangeNotifier {
       _placeReopened(into, '$id/$term');
     } else if (_layout.loaded != null && _layout.focusKey == null) {
       _layout.place(_layout.focus, _cellRef('$id/$term'));
+    }
+    if (refused case final a?) {
+      hint = insteadWords(a);
+      notifyListeners();
+      // Quiet: 已打开 … would cover why it is not in the app asked for.
+      unawaited(_open(id, term, shown, quiet: true, tagCurrentProject: false));
+      return;
     }
     unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
   }

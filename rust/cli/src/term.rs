@@ -245,6 +245,8 @@ fn told(error: &str) -> String {
         "Ghostty did not answer: on that Mac, allow rApp to control Ghostty" => {
             "Ghostty 没有回应，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许 rApp 控制 Ghostty，再开一次"
         }
+        "Terminal did not answer in time: that Mac is busy, try again" => "这台 Mac 太忙，Terminal 没有及时回应，没有开终端；等一会再试",
+        "Ghostty did not answer in time: that Mac is busy, try again" => "这台 Mac 太忙，Ghostty 没有及时回应，没有开终端；等一会再试",
         "rApp may not control Terminal on that Mac: allow it in System Settings › Privacy & Security › Automation" => {
             "macOS 不让 rApp 控制 Terminal，没有开终端；在 系统设置 › 隐私与安全性 › 自动化 里允许，再开一次"
         }
@@ -711,7 +713,7 @@ mod tests {
         let launch = texts(include_str!("../../term/src/pty/launch.rs"), "pub const ");
         let config = texts(include_str!("../../term/src/config.rs"), "pub const ");
         let mut all: Vec<_> = launch.into_iter().chain(config).filter(|(_, t)| t.contains(' ')).collect();
-        assert_eq!(all.len(), 10, "{all:?}");
+        assert_eq!(all.len(), 12, "{all:?}");
         let serve = texts(include_str!("../../term/src/serve.rs"), "const ");
         all.extend(serve.into_iter().filter(|(name, _)| ["NOT_STARTED", "NO_LAUNCHER", "NO_SHELL", "FAILED"].contains(name)));
         assert!(all.iter().any(|(name, _)| *name == "NOT_STARTED") && all.len() >= 14, "{all:?}");

@@ -776,9 +776,11 @@ class ServiceMonitor extends ChangeNotifier implements SharesApi, ServiceSwitchA
     await _watchTerms(token);
   }
 
-  /// Opens a text terminal on this machine in the terminal app [app]; the new terminal's id.
-  Future<String> termOpen({String? shell, required String app, String? from}) async {
+  /// Opens a text terminal on this machine in the terminal app [app]; the new terminal's id. [onInstead] is told [app]
+  /// when the terminal came up in Terminal, as macOS refuses rApp control of [app].
+  Future<String> termOpen({String? shell, required String app, String? from, void Function(String app)? onInstead}) async {
     final r = await _remoteRequest({'cmd': 'term_open', 'app': app, 'shell': ?shell, 'from': ?from});
+    if (r['instead_of'] case final String refused) onInstead?.call(refused);
     return '${r['id'] ?? ''}';
   }
 
