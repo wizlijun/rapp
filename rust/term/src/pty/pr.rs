@@ -303,7 +303,7 @@ pub struct Table {
     order: u64,
     /// The next record is the first of a restored terminal.
     restored: bool,
-    /// Who that first one was of, and when it came; none again once the process has lasted.
+    /// Who that first one was of, and when it came; none again once the process has lasted, or took its record back.
     first: Option<(Id, Instant)>,
 }
 
@@ -355,6 +355,10 @@ impl Table {
             }
             None => {
                 t.records.remove(&pid);
+                // It did start, so the command typed was a good one.
+                if t.first.is_some_and(|(first, _)| first == owner) {
+                    t.first = None;
+                }
             }
         })
     }
@@ -390,13 +394,19 @@ impl Table {
     }
 
     /// This terminal was restored, with a reported command typed into it. If the process of the first record ends
-    /// within [`TOO_SOON`], all records go.
+    /// within [`TOO_SOON`], and did not take its record back, all records go.
     pub fn restored(&mut self) {
         self.restored = true;
     }
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
+    }
+
+    /// Whether [`Table::sweep`] has anything to look after. Without a record there may still be a first one's process:
+    /// found gone only later, it would take the records made since along.
+    pub fn to_sweep(&self) -> bool {
+        !self.records.is_empty() || self.first.is_some()
     }
 
     /// What is before `:mac=`, when the mac is the last pair and right.
@@ -1073,6 +1083,42 @@ pub(in crate::pty) mod tests {
         assert!(!t.sweep(t0 + Duration::from_secs(1), &first));
         assert!(t.sweep(t0 + Duration::from_secs(3), &first));
         assert_eq!(argv(&t), ["p5"]);
+    }
+
+    #[test]
+    fn a_first_that_took_its_record_back_takes_no_other_along() {
+        let all = below_root([5, 6, 7]);
+        let last = below_root([7]);
+        // Who takes the record back before 5 and 6 end, and whether that of 7 is left.
+        for (pid, left) in [(5, true), (6, false)] {
+            let t0 = Instant::now();
+            let mut t = table();
+            t.restored();
+            run(&mut t, &all, 5, "first");
+            run(&mut t, &all, 6, "second");
+            say(&mut t, &all, pid, "clear=1");
+            run(&mut t, &all, 7, "last");
+            t.sweep(t0 + Duration::from_secs(1), &last);
+            assert_eq!(t.choice().is_some(), left, "{pid}");
+        }
+    }
+
+    #[test]
+    fn a_first_that_was_refused_is_still_looked_after() {
+        let both = below_root([5, 6]);
+        let second = below_root([6]);
+        let t0 = Instant::now();
+        let mut t = table();
+        assert!(!t.to_sweep());
+        t.restored();
+        run(&mut t, &both, 5, "first");
+        say(&mut t, &both, 5, "argv=");
+        assert!(t.is_empty() && t.to_sweep());
+        t.sweep(t0 + Duration::from_secs(1), &second);
+        assert!(!t.to_sweep());
+        run(&mut t, &both, 6, "next");
+        t.sweep(t0 + Duration::from_secs(2), &second);
+        assert_eq!(argv(&t), ["next"]);
     }
 
     #[test]

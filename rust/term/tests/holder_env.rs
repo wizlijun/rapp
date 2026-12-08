@@ -34,7 +34,7 @@ async fn child_sees_rapp_term() {
 /// The OSC 7577 token a program sees, or `none`, in a `run` that was itself started with one.
 fn token_seen(dir: &Path, name: &str) -> String {
     let out = dir.join(name);
-    let script = format!("printf %s \"${{OSC7577_TOKEN-none}}\" > {}; sleep 30", out.display());
+    let script = format!("printf %s \"${{OSC7577_TOKEN-none}}\" > {}; exec sleep 30", out.display());
     let env = [("OSC7577_TOKEN", "outer".to_string())];
     let _w = Window::start_env(&dir.join("t"), &["--name", name, "--", "/bin/sh", "-c", &script], &env, &[]);
     written(&out)

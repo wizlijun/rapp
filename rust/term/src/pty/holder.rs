@@ -800,7 +800,7 @@ fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], p
 /// what to restore.
 #[cfg(unix)]
 fn sweep_resumes(shared: &Shared, at: Instant) {
-    with_resumes(shared, |t| !t.is_empty() && t.sweep(at, &pr::System));
+    with_resumes(shared, |t| t.to_sweep() && t.sweep(at, &pr::System));
 }
 
 /// Why the main loop stopped.
@@ -2088,11 +2088,17 @@ mod tests {
         text
     }
 
+    /// An OSC 7577 report of `pid`, made now.
+    #[cfg(unix)]
+    fn report_7577(pid: u32, rest: &str, token: &str) -> Vec<u8> {
+        let body = pr::tests::signed(&format!("pid={pid}:time={}:{rest}", now()), token);
+        format!("\x1b]7577;{body}\x1b\\").into_bytes()
+    }
+
     /// `pid` says now that `argv` (in base64) takes its session up again.
     #[cfg(unix)]
     fn resume_report(pid: u32, argv: &str, token: &str) -> Vec<u8> {
-        let body = pr::tests::signed(&format!("pid={pid}:time={}:argv={argv}", now()), token);
-        format!("\x1b]7577;{body}\x1b\\").into_bytes()
+        report_7577(pid, &format!("argv={argv}"), token)
     }
 
     #[cfg(unix)]
@@ -2132,10 +2138,52 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_report_in_two_reads_is_one() {
+        let me = std::process::id();
+        let len = resume_report(me, "YQ==", "dummy-token-replace-me").len();
+        for cut in [1, 5, len / 2, len - 1] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, me);
+            let report = resume_report(me, "YQ==", &token);
+            let (a, b) = report.split_at(cut);
+            let window = Mutex::new(Window::new(Vec::new()));
+            let (tx, _d) = oneshot::channel();
+            // Never hands out bytes of both in one read.
+            pump_output(a.chain(b), &window, &sh, tx, Emu::feed, None, |_: &Shared| {});
+            assert_eq!(chosen(&sh).map(|(argv, _)| argv), Some(vec!["a".to_string()]), "{cut}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_program_that_had_no_record_left_takes_no_later_one_along() {
+        let me = std::process::id();
+        // It took its record back, or lost it with a report that was refused.
+        for rest in ["clear=1", "argv="] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, me);
+            sh.resumes.lock().unwrap().as_mut().unwrap().restored();
+            let mut first = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            pump(&sh, &resume_report(first.id(), "YQ==", &token));
+            let had = chosen(&sh).is_some();
+            pump(&sh, &report_7577(first.id(), rest, &token));
+            let has = chosen(&sh).is_some();
+            let _ = first.kill();
+            let _ = first.wait();
+            assert_eq!((had, has), (true, false), "{rest}");
+            sweep_resumes(&sh, Instant::now());
+            pump(&sh, &resume_report(me, "Yg==", &token));
+            sweep_resumes(&sh, Instant::now());
+            assert_eq!(chosen(&sh).map(|(argv, _)| argv), Some(vec!["b".to_string()]), "{rest}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_launched_program_counts_until_it_is_gone_and_one_whose_parent_ended_never_does() {
         use std::io::BufRead;
         // Each prints the pid of its `sleep`: one below the shell, and one whose own parent ends at once.
-        for (script, below) in [("sleep 30 & echo $!; wait", true), ("sh -c 'sleep 30 >/dev/null & echo $!'; echo; sleep 30", false)] {
+        for (script, below) in [("sleep 30 & echo $!; wait", true), ("sh -c 'sleep 30 >/dev/null & echo $!'; echo; exec sleep 30", false)] {
             let mut root = std::process::Command::new("/bin/sh").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
             let mut lines = std::io::BufReader::new(root.stdout.take().unwrap()).lines();
             let pid: u32 = lines.next().unwrap().unwrap().parse().unwrap();
