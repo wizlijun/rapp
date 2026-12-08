@@ -903,6 +903,31 @@ async fn a_restored_terminal_keeps_by() {
     }
 }
 
+/// The terminal the Host component keeps is named `host`; it never runs a command, so a restored one is filled in like any
+/// other and its shell is not at an empty prompt (the Host does not add a command behind it).
+#[tokio::test]
+async fn a_restored_host_terminal_is_filled_and_not_run() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000d1";
+    let snap = Snapshot { name: "host".into(), ..save_reported(&term, k, &["echo", "hostcmd"], home.path()) };
+    saved::write(&term, &snap).unwrap();
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("echo hostcmd");
+    let end = Instant::now() + WAIT;
+    let s = loop {
+        let s = wait_status(&term, "host").await;
+        if s.prompt() == Some(false) && s.resume() {
+            break s;
+        }
+        assert!(Instant::now() < end, "never filled: {:?} {:?}", s.prompt(), s.resume());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!((s.prompt(), s.resume()), (Some(false), true));
+    // Typed, not run: no line of output of it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!w.output().contains("\nhostcmd"), "{:?}", w.output());
+}
+
 /// The status of `t`, waiting for a state with a `seq` over `after` that is not `working`.
 async fn settled(term: &Path, after: u64) -> St {
     let end = Instant::now() + WAIT;

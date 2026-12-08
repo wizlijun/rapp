@@ -166,6 +166,8 @@ impl Worker {
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name });
                 for (k, x) in [
+                    ("ps", s.ps.as_ref().map(|x| json!(x))),
+                    ("resume", s.resume().then_some(json!(true))),
                     ("st", s.st().map(|x| json!(x))),
                     ("fg", s.fg.as_ref().map(|x| json!(x))),
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),

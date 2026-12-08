@@ -281,6 +281,9 @@ impl Shared {
     }
 
     pub fn status(&self) -> local::Status {
+        // Before any lock below: it takes `shell` and `resumes` itself.
+        #[cfg(unix)]
+        let resume = self.resume().is_some();
         let fg = self.fg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let s = self.emu.lock().unwrap_or_else(|e| e.into_inner()).screen();
         let held = self.ps.lock().unwrap_or_else(|e| e.into_inner());
@@ -317,6 +320,8 @@ impl Shared {
             st,
             say: true,
             base,
+            #[cfg(unix)]
+            resume,
         }
     }
 }
