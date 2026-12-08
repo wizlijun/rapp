@@ -297,8 +297,8 @@ pub struct Table {
     token: Token,
     uid: u32,
     records: BTreeMap<u32, Record>,
-    /// The `time` of the last report taken from each pid. Outlives the record: an old report sent again must not bring
-    /// back what was cleared.
+    /// The `time` of the last report for each pid whose mac and time were good, refused or not. Outlives the record: an
+    /// old report sent again must not bring back what was taken away.
     times: BTreeMap<u32, u64>,
     order: u64,
     /// The next record is the first of a restored terminal.
@@ -332,6 +332,8 @@ impl Table {
         if time.abs_diff(now) > WINDOW || self.times.get(&pid).is_some_and(|last| time < *last) {
             return false;
         }
+        // Before it can be refused: what was sent earlier must not bring back the record a refusal takes away.
+        self.note(pid, time, now);
         // From here on the program itself spoke: what it had before does not hold any more.
         let told = parse(signed).and_then(|said| Some((said, self.lineage(pid, root, procs)?)));
         let Some((said, (owner, above))) = told else {
@@ -342,21 +344,18 @@ impl Table {
         if said.argv.is_some() && !self.records.contains_key(&pid) && self.records.len() >= MAX_RECORDS {
             return false;
         }
-        self.change(|t| {
-            match said.argv {
-                Some(argv) => {
-                    t.order += 1;
-                    let cwd = said.cwd.or_else(|| procs.cwd(pid));
-                    t.records.insert(pid, Record { argv, cwd, at: now, owner, above, order: t.order, gone: None });
-                    if std::mem::take(&mut t.restored) {
-                        t.first = Some((owner, at));
-                    }
-                }
-                None => {
-                    t.records.remove(&pid);
+        self.change(|t| match said.argv {
+            Some(argv) => {
+                t.order += 1;
+                let cwd = said.cwd.or_else(|| procs.cwd(pid));
+                t.records.insert(pid, Record { argv, cwd, at: now, owner, above, order: t.order, gone: None });
+                if std::mem::take(&mut t.restored) {
+                    t.first = Some((owner, at));
                 }
             }
-            t.note(pid, time, now);
+            None => {
+                t.records.remove(&pid);
+            }
         })
     }
 
@@ -424,14 +423,15 @@ impl Table {
         Some((Id { pid, start: own.start }, above))
     }
 
-    /// Notes the time of a report taken, and forgets those that no longer matter.
+    /// Notes the time of a report, and forgets those that no longer matter.
     fn note(&mut self, pid: u32, time: u64, now: u64) {
         self.times.insert(pid, time);
-        let records = &self.records;
         // What is older than such a time is too old by the clock already.
-        self.times.retain(|p, t| records.contains_key(p) || t.saturating_add(WINDOW) >= now);
+        self.times.retain(|_, t| t.saturating_add(WINDOW) >= now);
         if self.times.len() > MAX_TIMES {
-            let oldest = self.times.iter().filter(|(p, _)| !records.contains_key(p)).min_by_key(|(_, t)| **t);
+            // Not this one, which may get a record now, nor one that has a record to lose.
+            let free = |p: &u32| *p != pid && !self.records.contains_key(p);
+            let oldest = self.times.iter().filter(|(p, _)| free(p)).min_by_key(|(_, t)| **t);
             if let Some(p) = oldest.map(|(p, _)| *p) {
                 self.times.remove(&p);
             }
@@ -894,19 +894,54 @@ pub(in crate::pty) mod tests {
     }
 
     #[test]
+    fn a_replay_after_a_refusal_is_not_taken() {
+        let f = below_root([5]);
+        let mut others = below_root([5]);
+        others.0.get_mut(&5).unwrap().uid = 0;
+        // Refused for its form, and for whose process it is.
+        for (then, rest) in [(&f, "argv=Yg==:need=later"), (&others, "argv=Yg==")] {
+            let mut t = table();
+            assert!(say_at(&mut t, &f, 5, NOW - 10, "argv=YQ=="));
+            assert!(say_at(&mut t, then, 5, NOW - 5, rest));
+            assert!(!say_at(&mut t, &f, 5, NOW - 10, "argv=YQ=="), "{rest}");
+            assert!(t.is_empty(), "{rest}");
+            assert!(say_at(&mut t, &f, 5, NOW - 5, "argv=Yg=="), "{rest}");
+        }
+    }
+
+    #[test]
+    fn a_bad_report_of_another_time_leaves_the_record() {
+        let f = below_root([5]);
+        let nobody = below_root([]);
+        for (then, rest) in [(&f, "argv="), (&nobody, "argv=Yg==")] {
+            let mut t = table();
+            assert!(say_at(&mut t, &f, 5, NOW - 10, "argv=YQ=="));
+            for time in [NOW - 61, NOW + 61, NOW - 11] {
+                assert!(!say_at(&mut t, then, 5, time, rest), "{rest} {time}");
+                assert_eq!(argv(&t), ["a"], "{rest} {time}");
+            }
+            assert_eq!(t.times, BTreeMap::from([(5, NOW - 10)]));
+        }
+    }
+
+    #[test]
     fn times_do_not_pile_up() {
-        let f = below_root(10..2010);
+        // Most of the pids are not there: their reports are refused, and their times noted.
+        let f = below_root([10, 11]);
         let mut t = table();
-        // One with a record keeps its time, however old.
-        assert!(run(&mut t, &f, 10, "a"));
+        assert!(say_at(&mut t, &f, 10, NOW - 1, "argv=YQ=="));
         for pid in 11..2010 {
             say(&mut t, &f, pid, "clear=1");
         }
         assert_eq!(t.times.len(), MAX_TIMES);
+        // The oldest go first, but not that of a record, nor the one just noted.
+        assert_eq!(t.times.get(&10), Some(&(NOW - 1)));
+        say_at(&mut t, &f, 3000, NOW - 2, "clear=1");
+        assert_eq!((t.times.len(), t.times.get(&3000)), (MAX_TIMES, Some(&(NOW - 2))));
         let later = NOW + WINDOW + 1;
         let body = signed(&format!("pid=11:time={later}:clear=1"), TOKEN);
         t.report(body.as_bytes(), ROOT, later, Instant::now(), &f);
-        assert_eq!(t.times, BTreeMap::from([(10, NOW), (11, later)]));
+        assert_eq!(t.times, BTreeMap::from([(11, later)]));
     }
 
     #[test]
@@ -953,7 +988,7 @@ pub(in crate::pty) mod tests {
         for pid in [1, 5, 6, 8, 99] {
             assert!(!run(&mut t, &f, pid, "a"), "{pid}");
         }
-        assert!(t.is_empty() && t.times.is_empty());
+        assert!(t.is_empty());
     }
 
     #[test]
