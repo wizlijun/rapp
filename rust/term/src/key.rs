@@ -32,6 +32,15 @@ pub fn typed(s: &str) -> Option<String> {
     parts(&key).is_some().then_some(key)
 }
 
+/// The session id `id` a person wrote, as it is stored and compared: a new key after `term:pty:` in capitals, anything else as
+/// it is.
+pub fn stored_id(id: &str) -> String {
+    match typed(id) {
+        Some(key) if id.starts_with("term:pty:") => format!("term:pty:{key}"),
+        _ => id.into(),
+    }
+}
+
 /// The next terminal's key after `last`, at the second `now`. It sorts behind `last` even when the clock went back since.
 /// A `last` that is no new key, or that nothing can follow, is none.
 pub fn after(last: Option<&str>, now: u64) -> String {
@@ -73,6 +82,14 @@ mod tests {
         // An old key has one way to be written, and is not this function's.
         for k in ["0123456789abcdef", "term:pty:0123456789abcdef", "term:pty@h:1796734500T0A", "term:1796734500T0A", "work", "../x", ""] {
             assert_eq!(typed(k), None, "{k}");
+        }
+    }
+
+    #[test]
+    fn only_a_new_key_in_an_id_is_put_in_capitals() {
+        assert_eq!(stored_id("term:pty:1796734500t0a"), "term:pty:1796734500T0A");
+        for id in ["term:pty:1796734500T0A", "term:pty:0123456789abcdef", "term:pty:work", "1796734500t0a", "term:pty@h:1796734500t0a", "term:pty:term:pty:1796734500t0a", ""] {
+            assert_eq!(stored_id(id), id);
         }
     }
 

@@ -36,6 +36,9 @@ use tokio::sync::{mpsc, watch};
 pub struct Meta {
     /// The stable id of the session, made at start.
     pub key: String,
+    /// Whether `hist/<key>.jsonl` is this terminal's to write: it claimed the key, or was restored with it (the file may
+    /// then not be there yet). False when no key could be claimed: a file that is there all the same is not its own.
+    pub timeline: bool,
     pub name: Mutex<String>,
     /// The name it was to have, when another had it and it got a number behind it (`w` of `w-2`). Locked after `name`.
     pub base: Mutex<Option<String>>,

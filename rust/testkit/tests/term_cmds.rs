@@ -184,10 +184,16 @@ impl Rig {
     }
 }
 
+/// Whether `k` is a key as new terminals get them: ten digits, `T` and two of 0–9 and A–Z.
+fn new_key(k: &str) -> bool {
+    let b = k.as_bytes();
+    b.len() == 13 && b[10] == b'T' && b[..10].iter().all(u8::is_ascii_digit) && b[11..].iter().all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+}
+
 /// The terminal's id in what `open` printed, `<device>/<id>`.
 fn opened(out: &str) -> String {
     let id = out.strip_prefix(&format!("{ID}/")).and_then(|s| s.strip_suffix('\n'));
-    let id = id.filter(|s| s.strip_prefix("term:pty:").is_some_and(|k| [13, 16].contains(&k.len())));
+    let id = id.filter(|s| s.strip_prefix("term:pty:").is_some_and(new_key));
     id.unwrap_or_else(|| panic!("{out:?}")).into()
 }
 

@@ -44,6 +44,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     };
     let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
     let Some((device, term, path)) = addr else { return err("bad address") };
+    let term = rapp_term::key::stored_id(&term);
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
     let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
     let r = if mine {

@@ -162,15 +162,21 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
     }
 }
 
-/// The key of a new terminal when none can be claimed, as `hist/` cannot be written: the next one that no live terminal has,
-/// no snapshot and no timeline. Called with the name lock held. This terminal has no timeline.
-fn spare_key(dir: &Path, live: &[local::Status], now: u64) -> String {
-    let taken = |k: &str| live.iter().any(|s| s.key.as_deref() == Some(k)) || saved::path(dir, k).exists() || hist::path(dir, k).exists();
+/// The key of a new terminal, and whether its timeline is this terminal's ([`Meta::timeline`]). Called with the name lock held.
+/// When none can be claimed, as `hist/` cannot be written, it is the next one that no terminal and no timeline has.
+fn new_key(dir: &Path, live: &[local::Status], now: u64) -> (String, bool) {
+    let taken = |k: &str| live.iter().any(|s| s.key.as_deref() == Some(k)) || saved::path(dir, k).exists();
+    while let Ok(key) = hist::claim(dir, now) {
+        // One given without a claim has no file in `hist/` to say so. The empty one made now stays, so that the next is another.
+        if !taken(&key) {
+            return (key, true);
+        }
+    }
     let mut key = key::after(None, now);
-    while taken(&key) {
+    while taken(&key) || hist::path(dir, &key).exists() {
         key = key::after(Some(&key), now);
     }
-    key
+    (key, false)
 }
 
 /// Run the program until it exits or the window goes; its exit code.
@@ -227,9 +233,9 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
         r.resume = None;
     }
-    let key = match &restoring {
-        Some(r) => r.key.clone(),
-        None => hist::claim(&opts.dir, now()).unwrap_or_else(|_| spare_key(&opts.dir, &live, now())),
+    let (key, timeline) = match &restoring {
+        Some(r) => (r.key.clone(), true),
+        None => new_key(&opts.dir, &live, now()),
     };
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
@@ -245,7 +251,7 @@ pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
         emu: Mutex::new(Emu::new(cols, rows)),
         rev: watch::channel(0).0,
         input,
-        meta: Meta { key, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
+        meta: Meta { key, timeline, name: Mutex::new(name), base: Mutex::new(base), command, pid, ticket: opts.ticket.clone(), named: AtomicBool::new(named), by },
         viewers: AtomicU32::new(0),
         ended: watch::channel(false).0,
         activity: AtomicU64::new(now()),
@@ -1430,20 +1436,52 @@ mod tests {
         assert_eq!(t.elapsed(), Duration::ZERO);
     }
 
+    /// Statuses of live terminals with these keys.
+    fn live(keys: &[&str]) -> Vec<local::Status> {
+        let one = |k: &&str| serde_json::json!({"v": 2, "name": "n", "command": "", "cols": 80, "rows": 24, "activity": 0, "viewers": 0, "pid": 9, "key": k});
+        keys.iter().map(|k| serde_json::from_value(one(k)).unwrap()).collect()
+    }
+
+    fn save(dir: &Path, key: &str) {
+        saved::write(dir, &Snapshot { key: key.into(), ..Default::default() }).unwrap();
+    }
+
     #[test]
     fn a_key_that_cannot_be_claimed_is_still_nobody_elses() {
+        const NOW: u64 = 1_796_734_500;
         let d = tempfile::tempdir().unwrap();
-        let live: Vec<local::Status> = vec![serde_json::from_value(serde_json::json!({"v": 2, "name": "n", "command": "", "cols": 80, "rows": 24,
-            "activity": 0, "viewers": 0, "pid": 9, "key": "1796734500T00"}))
-        .unwrap()];
-        assert_eq!(spare_key(d.path(), &[], 1_796_734_500), "1796734500T00");
-        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T01");
-        saved::write(d.path(), &Snapshot { key: "1796734500T01".into(), ..Default::default() }).unwrap();
-        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T02");
-        // Claimed while that still worked: its timeline is another terminal's.
-        std::fs::create_dir(d.path().join("hist")).unwrap();
-        std::fs::write(hist::path(d.path(), "1796734500T02"), "").unwrap();
-        assert_eq!(spare_key(d.path(), &live, 1_796_734_500), "1796734500T03");
+        // No directory can be made there.
+        std::fs::write(d.path().join("hist"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], NOW), ("1796734500T00".into(), false));
+        let live = live(&["1796734500T00"]);
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T01".into(), false));
+        save(d.path(), "1796734500T01");
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T02".into(), false));
+    }
+
+    /// The directory can be read and not made private: it is a link. A key claimed while that still worked has its timeline.
+    #[cfg(unix)]
+    #[test]
+    fn nor_does_it_have_anothers_timeline() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink("elsewhere", d.path().join("hist")).unwrap();
+        std::fs::write(hist::path(d.path(), "1796734500T00"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], 1_796_734_500), ("1796734500T01".into(), false));
+    }
+
+    #[test]
+    fn a_claim_leaves_out_keys_given_without_one() {
+        const NOW: u64 = 1_796_734_500;
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("hist"), "").unwrap();
+        assert_eq!(new_key(d.path(), &[], NOW), ("1796734500T00".into(), false));
+        save(d.path(), "1796734500T01");
+        // It can be written again, in the same second: one of the two is live, the other can be restored.
+        std::fs::remove_file(d.path().join("hist")).unwrap();
+        let live = live(&["1796734500T00"]);
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T02".into(), true));
+        assert_eq!(new_key(d.path(), &live, NOW), ("1796734500T03".into(), true));
     }
 
     /// Hands out one chunk per read.
@@ -1663,7 +1701,7 @@ mod tests {
             emu: Mutex::new(Emu::new(cols, rows)),
             rev: watch::channel(0).0,
             input,
-            meta: Meta { key: "0123456789abcdef".into(), name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
+            meta: Meta { key: "0123456789abcdef".into(), timeline: false, name: Mutex::new("t".into()), base: Mutex::default(), command: "sh".into(), pid: 1, ticket: None, named: AtomicBool::new(false), by: None },
             viewers: AtomicU32::new(0),
             ended: watch::channel(false).0,
             activity: AtomicU64::new(0),

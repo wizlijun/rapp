@@ -318,6 +318,7 @@ pub(super) mod tests {
             input,
             meta: Meta {
                 key: "k".into(),
+                timeline: false,
                 name: Mutex::new("t".into()),
                 base: Mutex::default(),
                 command: "cat".into(),

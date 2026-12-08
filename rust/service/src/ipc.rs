@@ -525,7 +525,7 @@ pub(crate) fn device_or_id(state: &State, name: &str) -> Device {
 /// `res_ls` `{"term","device"?}`: what a session has handed over; without `device`, a session of this device. With it,
 /// this device's own answer or the other one's, with its `device` and `name`.
 async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
-    let term = cmd["term"].as_str().unwrap_or("");
+    let term = &rapp_term::key::stored_id(cmd["term"].as_str().unwrap_or(""));
     let Some(name) = cmd["device"].as_str() else { return crate::res::local::list(state, term).await };
     let (mut r, id, dname) = match device_or_id(state, name) {
         Device::Local => {
@@ -549,6 +549,7 @@ async fn res_ls(state: &Arc<State>, cmd: &Value) -> Value {
 async fn res_put(state: &Arc<State>, cmd: &Value, far: tokio::sync::watch::Sender<(u64, u64)>, asker: Asker) -> Value {
     let to = cmd["to"].as_str().and_then(|t| t.split_once('/')).filter(|(d, t)| !d.is_empty() && !t.is_empty());
     let Some((name, term)) = to else { return err("bad target") };
+    let term = &rapp_term::key::stored_id(term);
     let Some(file) = cmd["file"].as_str() else { return err("file required") };
     let id = match device_or_id(state, name) {
         Device::Local => return err("this device"),
