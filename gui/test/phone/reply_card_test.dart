@@ -110,6 +110,24 @@ void main() {
         expect(r.calls.map((c) => '${c.keys.join()}/${c.word}/${c.seq}').toList(), ['1/已允许/1', 'Esc/已拒绝/1']);
       });
 
+      testWidgets('a card without allow shows only deny, and its note', (tester) async {
+        const c = CardReply(ReplyKind.approve, target: _target, seq: 1, deny: ['Esc'], quote: 'ls', note: '看不全');
+        await tester.pumpWidget(host(th, actions(item(), c)));
+        expect(find.text('允许'), findsNothing);
+        expect(find.text('看不全'), findsOneWidget);
+        expect(find.widgetWithText(PhoneButton, '进去看'), findsOneWidget);
+        await tester.tap(find.text('拒绝'));
+        expect(r.calls.single.keys, ['Esc']);
+      });
+
+      testWidgets('a quote that must be seen whole is not cut', (tester) async {
+        final long = List.generate(12, (i) => 'row $i').join('\n');
+        await tester.pumpWidget(host(th, actions(item(), CardReply(ReplyKind.approve, target: _target, seq: 1, allow: const ['x'], quote: long, quoteAll: true))));
+        expect(tester.widget<Text>(find.text(long)).maxLines, isNull);
+        await tester.pumpWidget(host(th, actions(item(), approve(quote: long))));
+        expect(tester.widget<Text>(find.text(long)).maxLines, 6);
+      });
+
       testWidgets('risky stripe says why', (tester) async {
         await tester.pumpWidget(host(th, actions(item(), approve(quote: 'git push', risk: (word: '撤不回', why: '推上去以后收不回来')))));
         expect(find.text('撤不回'), findsOneWidget);

@@ -757,6 +757,32 @@ void main() {
       expect(r[5].ps!.progress, 42);
     });
 
+    test('what opencode asks is its message, its own words never are', () async {
+      Map<String, Object> row(String id, Map<String, Object> more) =>
+          {'id': 'term:pty:$id', 'ps': {'state': 'blocked', 'app': 'opencode', 'msg': 'Permission needs input', ...more}};
+      t.emit({
+        'event': 'terms',
+        'id': 'P',
+        'terms': [
+          row('a', {'ask': {'kind': 'command', 'text': 'git commit\n  -m x', 'whole': true}}),
+          row('b', {'ask': {'kind': 'question', 'text': 'q', 'options': ['Red', 'Blue'], 'whole': true}}),
+          row('c', {}),
+          row('d', {'msg': 'Input needs response', 'ask': 'x'}),
+          row('e', {'ask': {'kind': 'command', 'text': ''}}),
+          row('f', {'app': 'other'}),
+        ],
+        'hosts': [],
+      });
+      await Future<void>.delayed(Duration.zero);
+      final r = [for (final x in hub.termLists['P']!.terms) x.ps!];
+      expect((r[0].msg, r[0].ask!.kind, r[0].ask!.text, r[0].ask!.whole), ('git commit -m x', 'command', 'git commit\n  -m x', true));
+      expect(r[1].ask!.options, ['Red', 'Blue']);
+      for (final i in [2, 3, 4]) {
+        expect((r[i].msg, r[i].ask), (null, null), reason: '$i');
+      }
+      expect(r[5].msg, 'Permission needs input');
+    });
+
     test('a term row is shown by its title, else its name', () async {
       t.emit({
         'event': 'terms', 'id': 'P', 'path': 'lan', 'hosts': [],

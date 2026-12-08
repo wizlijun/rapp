@@ -75,7 +75,8 @@ pub fn apply(shared: &Shared, r: &Reply) -> Result<(), Value> {
             return Err(json!({ "error": "typed", "seq": p.seq }));
         }
         if allow && !enter_allows(shared, p) {
-            return Err(json!({ "error": "changed", "seq": p.seq, "state": p.state }));
+            // Not "changed": the phone would offer the button again at once.
+            return Err(json!({ "error": "other screen", "seq": p.seq }));
         }
     }
     send(shared, &mut line, b)
@@ -461,7 +462,7 @@ pub(super) mod tests {
     #[test]
     fn allow_once_presses_nothing_on_any_other_screen() {
         let refused = |sh: &Shared, rx: &mut mpsc::UnboundedReceiver<Vec<u8>>, why: &str| {
-            assert_eq!(apply(sh, &allow(Some(4))), Err(json!({ "error": "changed", "seq": 4, "state": "blocked" })), "{why}");
+            assert_eq!(apply(sh, &allow(Some(4))), Err(json!({ "error": "other screen", "seq": 4 })), "{why}");
             assert!(rx.try_recv().is_err(), "{why}");
         };
         let (sh, mut rx) = opencode("permission-120");

@@ -206,14 +206,39 @@ class TermRow {
 
 /// What a program in a terminal session says it is doing (spec §5.5).
 class TermPs {
-  const TermPs(this.state, {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0});
+  const TermPs(this.state,
+      {this.kind, this.app, this.msg, this.progress, this.since = 0, this.stopped = 0, this.seq = 0, this.ask});
   final String state;
   final String? kind, app, msg;
 
   /// 0-100, else null.
   final int? progress;
   final int since, stopped, seq;
+
+  /// What the device read off the program's screen; null when the program says it in [msg], or it could not be read.
+  final TermAsk? ask;
 }
+
+/// What OpenCode asks ([kind] `command`, `edit` or `question`), in the rows its box has it in.
+class TermAsk {
+  const TermAsk(this.kind, this.text, {this.options = const [], this.whole = false});
+  final String kind, text;
+  final List<String> options;
+
+  /// Whether [text] is sure to be all of it.
+  final bool whole;
+
+  static TermAsk? of(Object? v) {
+    if (v is! Map) return null;
+    final kind = _str(v['kind']), text = _str(v['text']), o = v['options'];
+    if (kind == null || text == null || text.trim().isEmpty) return null;
+    return TermAsk(kind, text, options: o is List ? [...o.whereType<String>()] : const [], whole: v['whole'] == true);
+  }
+}
+
+/// A program's message, without the fixed words OpenCode reports for every question.
+String? saidMsg(String? app, String? msg) =>
+    app == 'opencode' && (msg == 'Permission needs input' || msg == 'Input needs response') ? null : msg;
 
 const _psStates = {'idle', 'working', 'done', 'error', 'blocked'};
 
@@ -223,10 +248,12 @@ TermPs? termPs(Object? v) {
   final state = v['state'];
   if (state is! String || !_psStates.contains(state)) return null;
   final p = v['progress'];
+  final ask = TermAsk.of(v['ask']);
   return TermPs(state,
       kind: _str(v['kind']),
       app: _str(v['app']),
-      msg: _str(v['msg']),
+      msg: ask?.text.trim().replaceAll(RegExp(r'\s+'), ' ') ?? saidMsg(_str(v['app']), _str(v['msg'])),
+      ask: ask,
       progress: p is int && p >= 0 && p <= 100 ? p : null,
       since: _int(v['since']),
       stopped: _int(v['stopped']),
