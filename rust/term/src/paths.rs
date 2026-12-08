@@ -19,11 +19,17 @@ pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
         }
     };
     for i in (0..rows.len()).rev() {
+        // The row alone, and with the rows that follow it as long as the row before them is full; longest first.
         let mut lines = vec![rows[i].to_string()];
-        if cols > 0 && i + 1 < rows.len() && width(rows[i]) == cols as usize {
-            lines.insert(0, format!("{}{}", rows[i], rows[i + 1]));
+        let (mut j, mut more) = (i, 0);
+        while cols > 0 && j + 1 < rows.len() && is_full(rows[j], rows[j + 1], cols) && more <= MAX_LEN {
+            let mut joined = lines[lines.len() - 1].clone();
+            joined.push_str(rows[j + 1]);
+            more += rows[j + 1].chars().count();
+            lines.push(joined);
+            j += 1;
         }
-        for line in lines {
+        for line in lines.into_iter().rev() {
             for c in in_line(&line, windows) {
                 add(c, &mut out);
             }
@@ -35,15 +41,29 @@ pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
     out
 }
 
+/// Does `row` fill the screen, so that `next` goes on where it ends: it takes all `cols` columns, or all but the last
+/// when `next` begins with a wide character, which did not fit there and wrapped (the blank is not in the text).
+fn is_full(row: &str, next: &str, cols: u16) -> bool {
+    let w = width(row);
+    w == cols as usize || (w + 1 == cols as usize && next.chars().next().is_some_and(|c| cell_width(c) == 2))
+}
+
 /// The candidates of one line, left to right.
 fn in_line(line: &str, windows: bool) -> Vec<String> {
     let mut out = Vec::new();
     // Quoted: the whole inside, blanks and all.
     for q in ['`', '"', '\''] {
-        // The pieces between pairs of quotes; the last one of an odd count has no closing quote.
-        let pairs = line.matches(q).count() / 2;
-        for inside in line.split(q).skip(1).step_by(2).take(pairs) {
-            take(inside, windows, &mut out);
+        // A quote opens only at the start of a token (so not the one in "it's"); the next one closes it.
+        let (mut open, mut prev) = (None, None::<char>);
+        for (i, c) in line.char_indices() {
+            if c == q {
+                match open.take() {
+                    Some(from) => take(&line[from..i], windows, &mut out),
+                    None if prev.is_none_or(|p| p.is_whitespace() || DELIMS.contains(p)) => open = Some(i + 1),
+                    None => {}
+                }
+            }
+            prev = Some(c);
         }
     }
     for tok in line.split(|c: char| c.is_whitespace() || DELIMS.contains(c)) {
@@ -195,6 +215,26 @@ mod tests {
     fn a_path_over_two_rows() {
         assert!(written("/tmp/abcd\nefg.md x", 9, false).contains(&"/tmp/abcdefg.md".to_string()));
         assert!(!written("/tmp/abcd\nefg.md x", 20, false).contains(&"/tmp/abcdefg.md".to_string()));
+    }
+    #[test]
+    fn a_path_over_three_rows() {
+        let got = written("/tmp/ab\ncdefghi\njk.md x", 7, false);
+        assert!(got.contains(&"/tmp/abcdefghijk.md".to_string()), "{got:?}");
+        // Full rows with a whole path each give both.
+        let got = written("/a/bcde\n/f/ghij", 7, false);
+        assert!(got.contains(&"/a/bcde".to_string()) && got.contains(&"/f/ghij".to_string()), "{got:?}");
+        // A screen of full rows stays cheap.
+        let screen = vec!["abcdefghij"; 200].join("\n");
+        assert!(written(&screen, 10, false).is_empty());
+    }
+    #[test]
+    fn a_wide_character_that_did_not_fit() {
+        assert!(written("/tmp/abc\n文.md", 9, false).contains(&"/tmp/abc文.md".to_string()));
+        assert!(!written("/tmp/abc\nx.md", 9, false).contains(&"/tmp/abcx.md".to_string()));
+    }
+    #[test]
+    fn a_quote_opens_only_at_a_token() {
+        assert!(w("it's 'a b/c.md'").contains(&"a b/c.md".to_string()));
     }
     #[test]
     fn a_wide_row_is_full_by_its_width() {
