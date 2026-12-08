@@ -57,6 +57,11 @@ fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Milliseconds since the Unix epoch.
+pub(super) fn now_ms() -> u64 {
+    ms(SystemTime::now())
+}
+
 /// A copy, or the part of one, as it is on the disk.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Held {
@@ -137,7 +142,7 @@ static NAMING: Mutex<()> = Mutex::new(());
 /// `unique` makes of `name`, and never another's place: its path, links followed. `mtime` 0: none is known, and it keeps
 /// the time it came.
 pub fn settle_new(f: File, at: &Path, name: &str, mtime: u64, end: std::result::Result<(), &'static str>) -> std::result::Result<PathBuf, &'static str> {
-    let mtime = if mtime == 0 && end.is_ok() { ms(SystemTime::now()) } else { mtime };
+    let mtime = if mtime == 0 && end.is_ok() { now_ms() } else { mtime };
     settle_with(File::sync_all, f, at, mtime, end, |part| {
         let _one = NAMING.lock().unwrap();
         let dest = at.with_file_name(super::name::unique(name, &|n| at.with_file_name(n).symlink_metadata().is_ok()));

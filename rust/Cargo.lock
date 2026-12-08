@@ -1992,6 +1992,7 @@ version = "0.15.159"
 dependencies = [
  "anyhow",
  "libc",
+ "rapp-conn",
  "rapp-net",
  "rapp-svc-macos",
  "serde_json",

@@ -2066,6 +2066,122 @@ async fn cli_get_prints_the_path_alone() {
     assert_eq!((r.code, r.out.as_str(), r.err), (4, "", format!("连不上 {}\n", a.id)));
 }
 
+// ---- what a document refers to ----
+
+impl Rig {
+    /// `docs/a.md` with `text`, and `files` with their own path in them, all relative to the scratch dir: the document's path.
+    fn doc_with(&self, text: &str, files: &[&str]) -> PathBuf {
+        for f in files {
+            std::fs::create_dir_all(self.files.join(f).parent().unwrap()).unwrap();
+            self.file(f, f);
+        }
+        self.doc("a.md");
+        self.file("docs/a.md", text).into()
+    }
+
+    /// A person opens `addr`, to look at it with what it refers to.
+    async fn view(&self, addr: &Value) -> Value {
+        self.ipc(json!({"cmd":"res_get","addr":addr,"ui":true,"refs":true})).await
+    }
+}
+
+/// Every file under `dir`, relative to it.
+fn tree(dir: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap()) {
+        let name = e.file_name().into_string().unwrap();
+        if e.file_type().unwrap().is_dir() {
+            all.extend(tree(&e.path()).iter().map(|f| format!("{name}/{f}")));
+        } else {
+            all.push(name);
+        }
+    }
+    all.sort();
+    all
+}
+
+#[tokio::test]
+async fn a_document_on_the_screen_comes_with_what_it_refers_to() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.knows(&a, &key, &[a_addr(&a.svc).to_string()]).await;
+    let text = "![](img/p.png) ![](../up.png) ![](out.png) ![](none.png) ![](/etc/hosts)";
+    let doc = a.doc_with(text, &["docs/img/p.png", "docs/img/other.png", "up.png"]);
+    std::os::unix::fs::symlink(a.files.join("up.png"), a.files.join("docs/out.png")).unwrap();
+    let (_win, t, items) = a.shows(&["docs/a.md"], 1).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+
+    let (copy, pic) = (c.copy(&a.id, &doc), a.files.join("docs/img/p.png"));
+    assert_eq!(c.view(&items[0]["addr"]).await, json!({"ok":true,"path":copy,"bytes":text.len(),"fresh":true}));
+    assert_eq!(tree(copy.parent().unwrap().parent().unwrap()), ["docs/a.md", "docs/img/p.png"]);
+    assert_eq!(std::fs::read(copy.with_file_name("img/p.png")).unwrap(), b"docs/img/p.png");
+    // What leads out of the directory is not on the list either, and nobody asked for it.
+    let l = a.ipc(json!({"cmd":"res_ls","term":t})).await;
+    let listed: Vec<_> = l["items"].as_array().unwrap().iter().map(|i| (i["path"].as_str().unwrap(), &i["how"], &i["by"])).collect();
+    let (how, by) = (json!("screen"), json!(t));
+    assert_eq!(listed, [(doc.to_str().unwrap(), &how, &by), (pic.to_str().unwrap(), &how, &by)]);
+    for (x, dir) in [(&a, "out"), (&c, "in")] {
+        let got: Vec<_> = x.gets(2).await.iter().map(|l| [&l["dir"], &l["path"], &l["bytes"], &l["ui"], &l["result"]].map(Value::clone)).collect();
+        assert_eq!(got, [[json!(dir), json!(doc), json!(text.len()), json!(true), json!("ok")], [json!(dir), json!(pic), json!(14), json!(true), json!("ok")]]);
+    }
+
+    // Again: only the document is in the trace, as nothing came for the picture.
+    assert_eq!(c.view(&items[0]["addr"]).await["fresh"], false);
+    assert_eq!(c.gets(3).await[2]["path"], json!(doc));
+    for x in [&a, &c] {
+        x.log_has_no("p.png");
+    }
+}
+
+#[tokio::test]
+async fn what_a_document_refers_to_comes_only_for_a_person_who_wants_it() {
+    let (a, c) = pair().await;
+    let doc = a.doc_with("![](p.png)", &["docs/p.png"]);
+    let r = a.ipc(json!({"cmd":"res_add","term":WORK,"paths":[a.files.join("docs/p.png"), doc]})).await;
+    let addr = &r["added"][1]["addr"];
+    let here = || tree(c.copy(&a.id, &doc).parent().unwrap());
+    for cmd in [json!({"cmd":"res_get","addr":addr,"ui":true}), json!({"cmd":"res_get","addr":addr,"refs":true})] {
+        assert_eq!(c.ipc(cmd).await["ok"], true);
+        assert_eq!(here(), ["a.md"]);
+    }
+    // The document is the same as before: what it refers to still comes.
+    assert_eq!(c.view(addr).await["fresh"], false);
+    assert_eq!(here(), ["a.md", "p.png"]);
+    // On the device itself it is there.
+    assert_eq!(a.view(addr).await, json!({"ok":true,"path":doc,"bytes":10,"fresh":false}));
+}
+
+/// A fake device with `/d/a.md`, which refers to `p.png`. It does `then` when its list is asked for, or anything else.
+fn with_document(key: &Key, then: impl Fn(Value, Pipe, quinn::Connection) -> Served + Send + Sync + 'static) -> (String, quinn::Endpoint) {
+    fake_device_with(key, move |op, mut s, conn| {
+        if op["path"] != "/d/a.md" {
+            return then(op, s, conn);
+        }
+        Box::pin(async move {
+            let _ = write_json(&mut s, &ok(json!({"size":10,"mtime":1_700_000_000_123u64}))).await;
+            let _ = s.write_all(b"![](p.png)").await;
+            let _ = s.shutdown().await;
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_device_that_goes_away_after_the_document_spoils_nothing() {
+    let key = Key::new_local();
+    let (at, ep) = with_document(&key, |_, _, conn| Box::pin(async move { conn.close(0u32.into(), b"gone") }));
+    let c = Rig::start_with(bins(), json!({"key": key.to_string()})).await;
+    c.lists("123456789", &[at]);
+    let (addr, copy) = (json!(res_addr::format("123456789", WORK, "/d/a.md")), c.copy("123456789", Path::new("/d/a.md")));
+    let want = json!({"ok":true,"path":copy,"bytes":10,"fresh":true});
+    assert_eq!(c.view(&addr).await, want);
+    assert_eq!(tree(copy.parent().unwrap()), ["a.md"]);
+    assert_eq!(c.gets(1).await[0]["result"], "ok");
+    // Nor does an old copy of a device that cannot be asked at all.
+    ep.close(0u32.into(), b"gone");
+    assert_eq!(c.view(&addr).await["stale"], true);
+}
+
 // ---- the hub of an app with no service ----
 
 /// A phone or tablet: the data root of an app, and the hub in it. Events are read by their `req`, so more may be asked at
@@ -2282,6 +2398,55 @@ async fn hub_stops_a_get() {
     assert_eq!(p.get("123456789", &addr).await["fresh"], true);
     assert!(std::fs::read(&copy).unwrap() == *bytes && !part(&copy).exists());
     assert_eq!(*asked.lock().unwrap(), [0, HALF]);
+}
+
+#[tokio::test]
+async fn hub_gets_a_document_with_what_it_refers_to() {
+    let key = Key::new_local();
+    let a = Rig::start_with(bins_real(), json!({"key": key.to_string()})).await;
+    let doc = a.doc_with("![](img/p.png) ![](../up.png)", &["docs/img/p.png", "up.png"]);
+    let (_win, _, items) = a.shows(&["docs/a.md"], 1).await;
+    let mut p = Phone::of(&a, &key).await;
+    let copy = p.copy(&a.id, &doc);
+    let got = |fresh: bool| json!({"event":"res_get","id":a.id,"path":copy,"bytes":29,"fresh":fresh});
+    let here = || tree(copy.parent().unwrap().parent().unwrap());
+    assert_eq!(p.get(&a.id, items[0]["addr"].as_str().unwrap()).await, got(true));
+    assert_eq!(here(), ["docs/a.md"]);
+    assert_eq!(p.call(json!({"cmd":"res_get","id":a.id,"addr":items[0]["addr"],"refs":true})).await, got(false));
+    assert_eq!(here(), ["docs/a.md", "docs/img/p.png"]);
+    let l = p.trace().pop().unwrap();
+    assert_eq!((&l["path"], &l["bytes"], &l["ui"], &l["result"]), (&json!(a.files.join("docs/img/p.png")), &json!(14), &json!(true), &json!("ok")));
+    p.log_has_no("p.png");
+}
+
+#[tokio::test]
+async fn a_stop_ends_what_comes_with_a_document() {
+    let key = Key::new_local();
+    let (at, _ep) = with_document(&key, |op, mut s, _| {
+        Box::pin(async move {
+            if op["op"] == "res_list" {
+                let _ = write_json(&mut s, &ok(json!({"items":[{"path":"/d/p.png"}]}))).await;
+                return drop(s.shutdown().await);
+            }
+            let _ = write_json(&mut s, &ok(json!({"size":10,"mtime":1_700_000_000_123u64}))).await;
+            if op["offset"].as_u64().unwrap_or(0) == 0 {
+                let _ = s.write_all(b"half").await;
+            }
+            let _ = s.read(&mut [0; 1]).await;
+        })
+    });
+    let mut p = Phone::start(&key, "123456789", &at);
+    let (addr, copy) = (res_addr::format("123456789", WORK, "/d/a.md"), p.copy("123456789", Path::new("/d/a.md")));
+    let get = p.send(json!({"cmd":"res_get","id":"123456789","addr":addr,"refs":true})).await;
+    let pic = part(&copy.with_file_name("p.png"));
+    until("half of the picture", || size(&pic) == 4).await;
+    let left = Instant::now();
+    p.send(json!({"cmd":"res_stop","addr":addr})).await;
+    assert_eq!(p.answer(get).await, json!({"event":"res_get","id":"123456789","path":copy,"bytes":10,"fresh":true}));
+    assert!(left.elapsed() < Duration::from_secs(5), "long before its time is over");
+    assert_eq!(mtime_ms(&pic), 1_700_000_000_123, "the next one goes on from there");
+    let l: Vec<_> = p.trace().iter().map(|l| (l["bytes"].clone(), l["result"].clone())).collect();
+    assert_eq!(l, [(json!(10), json!("ok")), (json!(4), json!("broken off"))]);
 }
 
 #[tokio::test]

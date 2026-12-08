@@ -4,6 +4,7 @@
 use super::check::{denied, lexical, may_read, nearest, Ask, Refuse};
 use super::grants::{Grant, How, MAX_GRANTS};
 use crate::state::State;
+use rapp_conn::res::refs::refs;
 use rapp_net::line::{err, ok};
 use rapp_net::log::Lvl;
 use serde_json::{json, Value};
@@ -266,7 +267,7 @@ pub struct Open {
 
 /// The only way to the bytes of a file: `may_read`, then the path that gives, never the one asked for. `path` may be as
 /// in an address; `ui`: a person tapped it, which is kept on the list, and the first time also in the trace with `from`
-/// (its `dir` and `peer`). `Err` is the refusal as a reply.
+/// (its `dir` and `peer`); then what a document refers to goes on the list too. `Err` is the refusal as a reply.
 pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&'static str, Option<String>)) -> Result<Open, Value> {
     let (data, device) = here(state)?;
     alive(state, term).await?;
@@ -281,6 +282,10 @@ pub async fn open(state: &Arc<State>, term: &str, path: &str, ui: bool, from: (&
             // Here, not by whoever asked: that one may have given up by now, and the tap counts all the same.
             super::log::tapped(&state, &data, &device, (from.0, from.1.as_deref()), &term, &path);
             save(&state);
+            // As `rapp res add` does for what a program hands over: nobody could get the pictures of the document otherwise.
+            for (path, _) in refs(&path).iter().filter_map(|r| fit(r, &home, &data).ok()) {
+                state.res.add(&term, Grant { path, how: How::Screen, by: term.clone(), at: now_ms(), seen: None, ok: false });
+            }
         }
         Ok(Open { file, path, size: m.len(), mtime: super::store::mtime_ms(&m) })
     };
