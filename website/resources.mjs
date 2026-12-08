@@ -64,7 +64,11 @@ export const forgetChecks = () => checked.clear();
 const plain = (status, text, headers = {}) =>
   new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 
-/** 302 to the first source that has the file. `?n=1` is the app's second try, which starts from the next source. */
+/**
+ * 302 to the first source that has the file. `?n=1` is the app's second try, which starts from the next source.
+ * `?cn=1`: the device's time zone is mainland China's. Behind a proxy the address we see is the proxy's, abroad, while
+ * the copies in China are often reached directly.
+ */
 export async function handleResource(request, deps = {}) {
   const { fetch = (u, o) => globalThis.fetch(u, o), now = Date.now } = deps;
   if (request.method !== 'GET' && request.method !== 'HEAD') return plain(405, 'method not allowed', { Allow: 'GET, HEAD' });
@@ -72,7 +76,7 @@ export async function handleResource(request, deps = {}) {
   const name = url.pathname.slice(PREFIX.length);
   if (!Object.hasOwn(RESOURCES, name)) return plain(404, 'not found');
   const r = RESOURCES[name];
-  const list = sourcesFor(r, request.cf?.country);
+  const list = sourcesFor(r, url.searchParams.get('cn') === '1' ? 'CN' : request.cf?.country);
   const n = /^\d{1,4}$/.test(url.searchParams.get('n') || '') ? Number(url.searchParams.get('n')) : 0;
   const turn = list.map((_, i) => list[(i + n) % list.length]);
   let to = turn[0];

@@ -29,6 +29,9 @@ bool get _linux => defaultTargetPlatform == TargetPlatform.linux;
 bool get _windows => defaultTargetPlatform == TargetPlatform.windows;
 
 const voiceBlank = '没听清';
+
+/// The microphone did not come on for this press.
+const voiceNoMic = '打不开麦克风，稍后再试';
 const voiceTooEarly = '等出现「正在听…」再说';
 
 /// The bubble before any words: 「准备中…」 until audio comes in (say nothing yet), then 「正在听…」.
@@ -137,7 +140,7 @@ Duration _life(String hint, VoiceInput voice) => switch (hint) {
   voiceDenied => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   voiceLanguageHint || linuxVoiceLanguageHint => const Duration(seconds: 6),
   linuxVoicePreparing || linuxVoiceUnavailable || voiceNoResponse => const Duration(seconds: 4),
-  voiceUnavailable => const Duration(seconds: 2),
+  voiceUnavailable || voiceNoMic => const Duration(seconds: 2),
   _ when hint == voice.deniedText => _windows ? const Duration(seconds: 10) : const Duration(seconds: 4),
   _ when hint == voice.unavailableText => _windows ? const Duration(seconds: 8) : const Duration(seconds: 6),
   _ when hint == voice.languageHint => const Duration(seconds: 6),
@@ -411,7 +414,7 @@ class VoiceHold extends ChangeNotifier {
     if (!holding) return;
     pick = VoicePick.cancel;
     unawaited(_release());
-    if (code != 'interrupted') _setHint(voiceBlank);
+    if (code != 'interrupted') _setHint(code == 'mic' ? voiceNoMic : voiceBlank);
   }
 
   // Audio is coming in: 「准备中…」 turns 「正在听…」 and a touch press feels it.

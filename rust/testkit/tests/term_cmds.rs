@@ -57,12 +57,15 @@ impl Rig {
             &windows.root.join("listen.sh"),
             &format!("while IFS= read -r line; do printf '%s\\n' \"$line\" >> '{at}/got'; done\n"),
         );
-        // The same, as the answers to two questions; then it is done with them.
+        // Keeps the answers to a permission, which is the first key it gets, pasted or not, and to a question, which is a
+        // line: that begins with whatever came behind the key. Then it is done with them.
         script(
             &windows.root.join("ask.sh"),
             &format!(
-                "for n in 1 2; do\necho \"zqshown $n\"\nprintf '\\033]7501;state=blocked:kind=permission\\007'\n\
-                 IFS= read -r line\nprintf '%s\\n' \"$line\" >> '{at}/got'\nprintf '\\033]7501;state=working\\007'\ndone\n\
+                "stty -icanon\necho 'zqshown 1'\nprintf '\\033[?2004h\\033]7501;state=blocked:kind=permission\\007'\n\
+                 IFS= read -r -n 1 key\nprintf '%s\\n' \"$key\" >> '{at}/got'\nprintf '\\033[?2004l\\033]7501;state=working\\007'\n\
+                 stty icanon\necho 'zqshown 2'\nprintf '\\033]7501;state=blocked:kind=question\\007'\n\
+                 IFS= read -r line\nprintf '%s\\n' \"$line\" >> '{at}/got'\nprintf '\\033]7501;state=working\\007'\n\
                  printf '\\033]7501;state=idle\\007'\nIFS= read -r line\n"
             ),
         );
@@ -271,16 +274,18 @@ async fn a_question_needs_answer() {
     r.refused(Some(&a), &["send", &w, "too old", "--answer", &old], 3).await;
     r.refused(Some(&b), &["send", &w, "not mine", "--answer", &seq], 5).await;
     r.refused(None, &["send", &w, "whose", "--answer", &seq], 5).await;
+    // No key: a program may take the Enter behind it for a yes.
+    r.refused(Some(&a), &["send", &w, "no", "--answer", &seq], 2).await;
     assert_eq!(r.row(&w).await, before, "the question stands");
 
-    assert_eq!(r.ok(Some(&a), &["send", &w, "yes", "--answer", &seq]).await, format!("{seq}\n"));
-    r.refused(Some(&a), &["send", &w, "yes again", "--answer", &seq], 3).await;
+    assert_eq!(r.ok(Some(&a), &["send", &w, "1", "--answer", &seq]).await, format!("{seq}\n"));
+    r.refused(Some(&a), &["send", &w, "1", "--answer", &seq], 3).await;
     let next = r.next_question(&w, &seq).await;
     assert_ne!(next, seq);
     r.refused(Some(&a), &["send", &w, "yes again", "--answer", &seq], 3).await;
     r.ok(Some(&a), &["send", &w, "and yes", "--answer", &next]).await;
     assert_eq!(r.ok(None, &["wait", &w, "--after", &next]).await, "idle\n");
-    assert_eq!(r.lines("got"), ["yes", "and yes"]);
+    assert_eq!(r.lines("got"), ["1", "and yes"]);
 }
 
 /// 6.
@@ -374,7 +379,7 @@ async fn the_trace_has_three_lines_and_no_words() {
     let (w, seq) = r.asking(&a, &["zqrun"]).await;
     r.refused(Some(&a), &["send", &w, "zqsaid"], 4).await;
     assert!(r.ok(Some(&a), &["read", &w]).await.contains("zqshown 1"));
-    r.ok(Some(&a), &["send", &w, "zqanswer", "--answer", &seq]).await;
+    r.ok(Some(&a), &["send", &w, "1", "--answer", &seq]).await;
     let next = r.next_question(&w, &seq).await;
     r.ok(Some(&a), &["send", &w, "zqanswer", "--answer", &next]).await;
     r.ok(Some(&a), &["wait", &w, "--after", &next]).await;

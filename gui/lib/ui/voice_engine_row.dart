@@ -51,6 +51,7 @@ String? voiceModelNote(VoiceEngineStatus s) {
         'load' => '$kind加载失败，点重试重新下载',
         'wifi' => '$kind只在 Wi-Fi 下下载，连上 Wi-Fi 再点重试',
         'network' => '$kind下载失败：网络不通',
+        'stopped' => '$kind没下完，点重试接着下',
         'check' => '$kind下载失败：文件不完整',
         'unpack' => '$kind下载失败：解压不了',
         'disk' => '$kind下载失败：存不下',
@@ -61,6 +62,10 @@ String? voiceModelNote(VoiceEngineStatus s) {
   }
 }
 
+/// The line about other people's voices: what the picked microphone mode does, or that 语音突显 is there to pick.
+String micModeNote(String mode) =>
+    mode == 'isolation' ? '已开「语音突显」，会压低旁边的声音' : '旁边有人说话？在麦克风模式里选「语音突显」';
+
 /// Asked before the X-ASR model's first download: whose it is, where it comes from, its licence. False on 取消.
 Future<bool> confirmModelDownload(BuildContext context, int size) async =>
     await showDialog<bool>(
@@ -69,7 +74,8 @@ Future<bool> confirmModelDownload(BuildContext context, int size) async =>
         title: const Text('下载离线语音模型？'),
         content: Text('X-ASR 中英文语音模型，约 ${_mb(size)} MB。下好后在这台设备上识别，录音不上传。\n\n'
             '模型由 X-ASR 项目制作、sherpa-onnx 项目转换，按 Apache-2.0 许可使用。rApp 的安装包里不带它。\n\n'
-            'rapphub.com 会按你的地区转到 GitHub 或 ModelScope 下载，下完核对是不是原文件。'),
+            'rapphub.com 会按你的地区转到 GitHub 或 ModelScope 下载，下完核对是不是原文件。'
+            '${defaultTargetPlatform == TargetPlatform.iOS ? '\n\n可以锁屏或切到别的 app，会接着下。下好后回到 rApp 解压。' : ''}'),
         actions: [
           RappButton.quiet(
               key: const Key('voice-model-cancel'), label: '取消', onPressed: () => Navigator.pop(context, false)),
@@ -139,6 +145,14 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
     await widget.voice?.downloadModel();
   }
 
+  /// What 麦克风模式 could not do, until the next tap.
+  String? _micError;
+
+  Future<void> _micMode() async {
+    final error = await widget.voice?.chooseMicMode();
+    if (mounted) setState(() => _micError = error);
+  }
+
   Future<void> _delete() async {
     if (await confirmModelDelete(context)) await widget.voice?.deleteModel();
   }
@@ -147,6 +161,7 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
     final t = RappTokens.of(context);
     final small = widget.style;
     final muted = small.copyWith(color: t.muted);
+    final mic = s.micMode;
     final busy = s.model == 'downloading' || s.model == 'unpacking' || s.model == 'loading';
     return Column(key: const Key('voice-engine'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SizedBox(
@@ -188,6 +203,15 @@ class _VoiceEngineRowState extends State<VoiceEngineRow> {
               backgroundColor: t.muted.withValues(alpha: 0.2),
             ),
           ),
+        ),
+      if (mic != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(child: Text(_micError ?? micModeNote(mic), key: const Key('voice-mic-note'), style: muted)),
+            const SizedBox(width: 8),
+            RappButton.quiet(key: const Key('voice-mic-mode'), label: '麦克风模式', onPressed: _micMode),
+          ]),
         ),
     ]);
   }

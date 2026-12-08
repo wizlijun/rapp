@@ -195,23 +195,3 @@ extension _Let<T extends Object> on T? {
     return v == null ? null : f(v);
   }
 }
-
-/// The device to start work on, the same rule as `rapp load pick` (Task 6 `pick_of`): online, with a load, can open
-/// terminals and has no 危险 warning; the highest headroom, then the lower CPU use (unknown counts as 100), then the
-/// earlier in [loads].
-String? pickDevice(Map<String, DeviceLoad> loads, Set<String> online) {
-  String? best;
-  var bh = -1;
-  var bc = 0.0;
-  for (final MapEntry(key: id, value: l) in loads.entries) {
-    final h = l.headroom;
-    if (!online.contains(id) || h == null || !l.term || l.warnings.any((w) => w.level == LoadLevel.danger)) continue;
-    final cpu = _num(l.items['cpu'] is Map ? (l.items['cpu'] as Map)['pct'] : null) ?? 100.0;
-    if (best == null || h > bh || (h == bh && cpu < bc)) {
-      best = id;
-      bh = h;
-      bc = cpu;
-    }
-  }
-  return best;
-}

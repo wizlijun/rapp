@@ -43,6 +43,14 @@ Multiple text terminals: press ⌘T (Ctrl+Shift+T on non-macOS) in a text termin
 
 Upgrades preserve the data directory and saved hosts. The legacy relay configuration from 0.5.x is retired by the mainline migration; enter a current relay key to use the new relay. This is separate from preserving local data.
 
+### Pick up your text terminals after a restart
+
+- After the host restarts, reopen your text terminals in the same directories. Where possible, the command that was running is already filled in. Click 「恢复…」 (Restore) in the device's terminal list, or run `rapp term restore` on the host
+- Return to the exact session you left, even with two open in one directory, when the program tells rApp how to resume it (macOS and Linux hosts). Otherwise, for Claude Code, Codex and OpenCode, rApp fills in the command that continues the latest conversation
+- The command never runs by itself: read it, then press Enter
+- Run only programs you trust: rApp trusts every program under your user account, and any of them can change the command that is filled in
+- Set `"programResume": false` in `local/term.json` on the host to stop using commands that programs report; this applies to terminals opened afterwards
+
 ### One Mac, several people at once
 
 - Give each person a macOS account; each signs in, opens rApp and enters their own relay and key
@@ -123,7 +131,7 @@ Linux 0.15.4 includes the macOS 0.15.3 single-row input history, with actions in
 
 ## License
 
-[GNU GPL v3](LICENSE).
+[GNU GPL v3](LICENSE), with an [additional permission](LICENSE-APP-STORE.md) for the App Store and TestFlight.
 
 ## Acknowledgments
 

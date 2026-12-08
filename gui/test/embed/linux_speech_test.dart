@@ -16,7 +16,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
   final data = utf8.encode('verified model fixture');
-  LinuxSpeechModel model({Uri? source}) => LinuxSpeechModel(
+  LinuxSpeechModel model({Uri? source, bool cn = false}) => LinuxSpeechModel(
+    cn: cn,
     file: File('${tmp.path}/cache/model'),
     source: source,
     client: () =>
@@ -177,6 +178,32 @@ void main() {
       expect(asked, ['/dl/m', '/dl/m?n=1', '/good']);
     } finally {
       await server.close(force: true);
+    }
+  });
+
+  test('on mainland China\'s time it says so, on every try', () async {
+    final asked = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((r) {
+      asked.add('${r.uri}');
+      r.response.statusCode = 404;
+      r.response.close();
+    });
+    try {
+      final m = model(source: Uri.parse('http://127.0.0.1:${server.port}/dl/m'), cn: true);
+      for (var i = 0; i < 2; i++) {
+        await m.download();
+        await m.pending;
+      }
+      expect(asked, ['/dl/m?cn=1', '/dl/m?cn=1&n=1']);
+    } finally {
+      await server.close(force: true);
+    }
+    for (final z in ['Asia/Shanghai', ':Asia/Shanghai', '/usr/share/zoneinfo/Asia/Urumqi', '/var/db/timezone/zoneinfo/PRC']) {
+      expect(chinaZone(z), isTrue, reason: z);
+    }
+    for (final z in ['', 'CST', '/usr/share/zoneinfo/Asia/Taipei', '/usr/share/zoneinfo/Asia/Hong_Kong']) {
+      expect(chinaZone(z), isFalse, reason: z);
     }
   });
 

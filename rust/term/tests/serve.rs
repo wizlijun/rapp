@@ -1784,6 +1784,28 @@ async fn open_cmd_runs_its_command() {
     assert!(!rest.iter().any(|l| l.contains("hush-cmd")) && !err.contains("hush-cmd"), "{rest:?} {err}");
 }
 
+/// `rapp term ls` says what the program says of itself (as `named` does) and whether the terminal can be taken up again.
+#[cfg(unix)]
+#[tokio::test]
+async fn told_has_the_ps_and_whether_it_can_resume() {
+    let w = Worker::start(None).await;
+    let ps = json!({"state": "idle", "since": 1, "stopped": 1, "seq": 4, "children": [{"id": "c1", "state": "working"}]});
+    let (task, _asked) = fake_holder(&w, json!({"ps": ps, "resume": true}), |_| None);
+    let t = one(&w, json!({"op": "told"})).await;
+    let row = t["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).unwrap();
+    assert_eq!((&row["resume"], &row["ps"]["children"][0]["id"]), (&json!(true), &json!("c1")), "{t}");
+    assert_eq!(row["ps"], one(&w, json!({"op": "named", "name": "fake"})).await["terms"][0]["ps"], "{t}");
+    task.abort();
+    let _ = task.await;
+    let (task, _asked) = fake_holder(&w, json!({}), |_| None);
+    let t = one(&w, json!({"op": "told"})).await;
+    let row = t["terms"].as_array().unwrap().iter().find(|r| r["id"] == FAKE).unwrap();
+    assert!(row.get("resume").is_none() && row.get("ps").is_none(), "{t}");
+    task.abort();
+    let _ = task.await;
+    w.stop().await;
+}
+
 /// What is sent right after an open has a state to count from: whoever waits for what comes after it can.
 #[tokio::test]
 async fn a_shell_just_opened_has_a_state() {
@@ -1873,6 +1895,83 @@ async fn serve_here(
         let _ = stopped.await;
     }));
     (port, stop, server)
+}
+
+/// The answer of [`serve_here`]'s `port` to `req`, and how long it took.
+async fn one_at(port: u16, req: Value) -> (Value, Duration) {
+    let began = Instant::now();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(format!("{req}\n{TOKEN}\n").as_bytes()).await.unwrap();
+    let mut line = String::new();
+    timeout(Duration::from_secs(40), BufReader::new(&mut s).read_line(&mut line)).await.unwrap().unwrap();
+    (serde_json::from_str(&line).unwrap(), began.elapsed())
+}
+
+/// The system dialogs a test has on the screen.
+type Shown = std::sync::Arc<std::sync::Mutex<Vec<rapp_term::pty::sysdialog::Dialog>>>;
+
+fn dialog(id: u32, text: &str) -> rapp_term::pty::sysdialog::Dialog {
+    rapp_term::pty::sysdialog::Dialog { id, owner: "UserNotificationCenter".into(), text: text.into() }
+}
+
+/// Some program's firewall question nobody has answered.
+#[tokio::test]
+async fn a_dialog_that_was_there_before_stops_no_open() {
+    let dir = short_dir();
+    let (port, stop, server) =
+        serve_here(dir.path(), |o| o.dialogs_with = Some(std::sync::Arc::new(|| vec![dialog(1, "firewall")]))).await;
+    for _ in 0..2 {
+        let (v, _) = one_at(port, json!({"op": "open", "app": "Terminal"})).await;
+        assert!(v["id"].as_str().is_some_and(|t| t.starts_with("term:pty:")), "{v}");
+    }
+    end_all(&dir.path().join("term")).await;
+    let _ = stop.send(());
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn a_dialog_that_holds_up_an_open_stops_the_next_until_it_is_answered() {
+    let dir = short_dir();
+    let shown = Shown::default();
+    *shown.lock().unwrap() = vec![dialog(1, "firewall")];
+    let runs = dir.path().join("runs");
+    // Starts nothing.
+    let script = dir.path().join("none.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho x >> '{}'\n", runs.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let (port, stop, server) = serve_here(dir.path(), |o| {
+        o.launch_with = Some(script);
+        let shown = shown.clone();
+        o.dialogs_with = Some(std::sync::Arc::new(move || shown.lock().unwrap().clone()));
+    })
+    .await;
+    let launched = || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+    let open = || one_at(port, json!({"op": "open", "app": "Terminal"}));
+    let says = |text: &str| json!({"error": format!("a system dialog is up on that Mac (UserNotificationCenter): {text}")});
+
+    // It comes up once the window was asked for.
+    let (later, ran) = (shown.clone(), runs.clone());
+    tokio::spawn(async move {
+        while !ran.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        later.lock().unwrap().push(dialog(2, "consent"));
+    });
+    let (v, took) = open().await;
+    assert_eq!((v, launched()), (says("consent"), 1));
+    assert!(took < Duration::from_secs(8), "it did not wait for the window: {took:?}");
+    assert_eq!((open().await.0, launched()), (says("consent"), 1), "no second window to come with the first");
+
+    // Answered. The other one is named only once no window came, and then stops the next.
+    shown.lock().unwrap().pop();
+    let (v, took) = open().await;
+    assert_eq!((v, launched()), (says("firewall"), 2));
+    assert!(took >= Duration::from_secs(9), "{took:?}");
+    assert_eq!((open().await.0, launched()), (says("firewall"), 2));
+    shown.lock().unwrap().clear();
+    assert_eq!((open().await.0, launched()), (json!({"error": "the terminal window did not start in 10 s"}), 3));
+    let _ = stop.send(());
+    let _ = server.await;
 }
 
 /// A shell without the hook never says it is at its prompt: the terminal opened for the command goes again.
@@ -2305,9 +2404,55 @@ async fn an_answer_needs_the_opener_and_the_seq() {
     }
     assert_eq!(one(&w, say(None, "nobody", "x", Some(1))).await, json!({"error": "not found"}));
     assert!(!win.output().contains("hush"), "{:?}", win.output());
-    assert_eq!(one(&w, say(Some(&boss), &kid, "yes-b2", Some(seq))).await, json!({"ok": true, "term": kid, "seq": seq}));
-    win.wait_output("yes-b2\r\nyes-b2");
-    assert_eq!(one(&w, say(Some(&boss), &kid, "hush-b3", Some(seq))).await, json!({"error": "typed", "term": kid}));
+    // More than a key is nothing typed: the answer still goes.
+    assert_eq!(one(&w, say(Some(&boss), &kid, "hush-b2", Some(seq))).await, json!({"error": "not a key", "term": kid}));
+    assert_eq!(one(&w, say(Some(&boss), &kid, "7", Some(seq))).await, json!({"ok": true, "term": kid, "seq": seq}));
+    win.wait_output("7");
+    assert_eq!(one(&w, say(Some(&boss), &kid, "8", Some(seq))).await, json!({"error": "typed", "term": kid}));
+    assert!(!win.output().contains("hush"), "{:?}", win.output());
+    w.stop().await;
+}
+
+/// Claude Code's box for a permission takes a pasted text for its next message, and Enter after a typed "no" for a yes.
+/// Its box for a question takes a pasted text as the answer.
+#[tokio::test]
+async fn a_permission_takes_one_key_and_a_question_text() {
+    let w = Worker::start(None).await;
+    let (_boss, boss) = window(&w, "boss", CAT).await;
+    let status = |state: &str, kind: Value| {
+        json!({"say": true, "by": {"dev": DEV, "term": boss, "name": "boss"}, "st": {"state": state, "seq": 9},
+            "ps": {"state": state, "kind": kind, "since": 1, "stopped": 0, "seq": 4}})
+    };
+    let (asks, question) = (status("blocked", json!("permission")), status("blocked", json!("question")));
+    // What is sent for a text with Enter and the key Tab; none: refused.
+    type Sent = Option<(&'static str, bool, &'static [&'static str])>;
+    let cases: [(&Value, &str, u64, Sent); 10] = [
+        (&asks, "1", 9, Some(("", false, &["1", "Tab"]))),
+        (&asks, "好", 9, Some(("", false, &["好", "Tab"]))),
+        (&asks, "", 9, Some(("", true, &["Tab"]))),
+        (&asks, "no", 9, None),
+        (&asks, "1 ", 9, None),
+        // A program that does not say what it asks.
+        (&status("blocked", Value::Null), "no", 9, None),
+        (&question, "Green", 9, Some(("Green", true, &["Tab"]))),
+        (&question, "2", 9, Some(("2", true, &["Tab"]))),
+        // A code to log in with.
+        (&status("blocked", json!("auth")), "ab-12", 9, Some(("ab-12", true, &["Tab"]))),
+        // For another state: the run refuses it, and says so.
+        (&asks, "no", 8, Some(("no", true, &["Tab"]))),
+    ];
+    for (status, text, n, want) in cases {
+        let (task, mut asked) = fake_holder(&w, status.clone(), |_| Some("{\"ok\":true,\"seq\":9}\n".into()));
+        let mut req = say(Some(&boss), FAKE, text, Some(n));
+        req["keys"] = json!(["Tab"]);
+        let r = one(&w, req).await;
+        let sent = asked.try_recv().ok().map(|h| h.say.unwrap());
+        let sent = sent.map(|s| (s.text.unwrap_or_default(), s.enter, s.keys));
+        assert_eq!(sent, want.map(|(t, e, k)| (t.into(), e, k.iter().map(|k| k.to_string()).collect())), "{text:?} {n} {status}");
+        assert_eq!(r["error"], if want.is_none() { json!("not a key") } else { Value::Null }, "{text:?} {n} {status}");
+        task.abort();
+        let _ = task.await;
+    }
     w.stop().await;
 }
 

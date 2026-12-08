@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rapp/hub_client.dart' show TermHost, TermList, TermSaved;
 import 'package:rapp/labels.dart';
 import 'package:rapp/service_client.dart';
 import 'package:rapp/term/files_api.dart';
@@ -894,15 +893,28 @@ void main() {
     });
 
     test('setTermApps sends the order and shows it at once; a refusal leaves the list as it was', () async {
-      final svc = FakeService('tok-ta');
+      final svc = FakeService('tok-ta')
+        ..termWatches = [
+          [
+            {
+              'ok': true,
+              'hosts': [
+                {
+                  'launchers': ['Terminal', 'Ghostty'],
+                  'ordered': false,
+                  'saved': [
+                    {'key': 'k', 'name': 'n'},
+                  ],
+                },
+              ],
+            },
+          ],
+        ];
       await svc.start();
       final m = ServiceMonitor(readToken: () async => 'tok-ta', port: svc.port, retry: const Duration(milliseconds: 50));
       m.start();
-      await until(() => m.status != null);
-      const row = TermSaved('k', 'n');
-      m.localTerms = const TermList('local', hosts: [
-        TermHost(null, launchers: ['Terminal', 'Ghostty'], ordered: false, saved: [row]),
-      ]);
+      await until(() => m.status != null && m.localTerms != null);
+      final row = m.localTerms!.hosts.single.saved.single;
       var told = 0;
       m.addListener(() => told++);
       await m.setTermApps(['Ghostty', 'Terminal']);

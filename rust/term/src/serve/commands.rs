@@ -33,6 +33,8 @@ pub mod code {
     pub const TYPED: &str = "typed";
     pub const TOO_LONG: &str = "too long";
     pub const UNKNOWN_KEY: &str = "unknown key";
+    /// Its program asks for a permission, which takes a key, and this was a text.
+    pub const NOT_A_KEY: &str = "not a key";
     pub const EMPTY: &str = "empty";
     /// The command was run in no live terminal of this device.
     pub const NO_CALLER: &str = "no caller";
@@ -78,6 +80,13 @@ pub(super) struct Text {
     answer: Option<u64>,
 }
 
+/// Whether what `st`'s program asks is answered with a key: a permission, or it does not say what. Claude Code (2.1.339)
+/// takes a text pasted there for its next message and leaves the box up; typed, "no" and Enter are a yes. To a question
+/// the text is the answer.
+fn takes_a_key(st: &Status) -> bool {
+    !matches!(st.ps.as_ref().and_then(|p| p.kind.as_deref()), Some("question" | "auth"))
+}
+
 /// `argv` as one line for a shell (`fish`: for that one), which hands its words on as they are. A plain word stays
 /// unquoted, so that an alias still is one. None with a control character other than a newline: typed in, it would be
 /// a key.
@@ -91,7 +100,7 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
             return Some(w.clone());
         }
         // Between single quotes fish still takes a backslash for an escape.
-        Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
+        Some(if fish { format!("'{}'", w.replace('\\', r"\\").replace('\'', r"\'")) } else { launch::quote(w) })
     };
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
 }
@@ -166,6 +175,8 @@ impl Worker {
             .map(|s| {
                 let mut v = json!({ "id": pty_id(s), "name": s.name });
                 for (k, x) in [
+                    ("ps", s.ps.as_ref().map(|x| json!(x))),
+                    ("resume", s.resume().then_some(json!(true))),
                     ("st", s.st().map(|x| json!(x))),
                     ("fg", s.fg.as_ref().map(|x| json!(x))),
                     ("cwd", s.cwd.as_ref().map(|x| json!(x))),
@@ -322,8 +333,19 @@ impl Worker {
         if t.answer.is_none() && now.as_ref().is_some_and(|s| s.state == "blocked") {
             return Err(code::ASKING.into());
         }
+        let mut what = json!({ "text": t.text, "enter": t.enter, "keys": t.keys });
+        // For any other state the run refuses the answer.
+        let asks = now.as_ref().is_some_and(|s| s.state == "blocked" && t.answer == Some(s.seq));
+        if asks && takes_a_key(st) && !t.text.is_empty() {
+            if t.text.chars().nth(1).is_some() {
+                return Err(code::NOT_A_KEY.into());
+            }
+            // The key is the whole answer: an Enter behind it could be one to the next question.
+            let keys: Vec<&String> = std::iter::once(&t.text).chain(&t.keys).collect();
+            what = json!({ "text": "", "enter": false, "keys": keys });
+        }
         let seq = t.answer.or(now.map(|s| s.seq));
-        let mut what = json!({ "seq": seq, "text": t.text, "enter": t.enter, "keys": t.keys });
+        what["seq"] = json!(seq);
         let (path, token) = self.reach(st)?;
         if st.new_holder() {
             what["answer"] = json!(t.answer.is_some());

@@ -10,11 +10,13 @@ void main() {
   List<String> names(TargetPlatform p, {bool store = false}) => [for (final o in openProjects(p, store: store)) o.name];
 
   test('each platform lists only what its app has', () {
-    for (final p in [TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final p in [TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.windows]) {
       expect(names(p).first, 'X-ASR', reason: '$p');
     }
     expect(names(TargetPlatform.linux), isNot(contains('X-ASR')));
-    expect(names(TargetPlatform.windows), containsAll(['voicekey', 'ConPTY（Microsoft）']));
+    expect(names(TargetPlatform.windows), containsAll(['X-ASR', 'ONNX Runtime（Microsoft）', 'ConPTY（Microsoft）']));
+    expect(names(TargetPlatform.windows), isNot(contains('voicekey')));
+    expect(names(TargetPlatform.android), contains('voicekey'));
     expect(names(TargetPlatform.iOS), contains('雾凇拼音'));
     expect(names(TargetPlatform.iOS, store: true), isNot(contains('雾凇拼音')));
   });

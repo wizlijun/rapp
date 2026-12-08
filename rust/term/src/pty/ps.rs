@@ -309,7 +309,7 @@ fn valid_id(id: &str) -> bool {
             .all(|s| !s.is_empty() && s.len() <= MAX_ID_SEGMENT && s.bytes().all(is_app_byte))
 }
 
-pub(super) fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     let n = c as u32;
     n == 0x061c
         || (0x200b..=0x200f).contains(&n)
@@ -450,6 +450,11 @@ impl Records {
         before != self.records.len()
     }
 
+    /// Whether `drop_transient` would drop any.
+    pub fn has_transient(&self) -> bool {
+        self.records.values().any(|(_, r)| r.state.is_transient())
+    }
+
     /// The root record, raised by a blocked or error child; `app` is inherited
     /// from the nearest ancestor when empty.
     pub fn deciding(&self) -> Option<Record> {
@@ -473,6 +478,21 @@ impl Records {
     /// Number of records with an id.
     pub fn children(&self) -> usize {
         self.records.keys().filter(|k| !k.is_empty()).count()
+    }
+
+    /// The first `CHILDREN` records that have an id, by id, and how many more there are.
+    pub fn listed(&self) -> (Vec<Child>, u32) {
+        let mut all = self.records.iter().filter(|(k, _)| !k.is_empty());
+        let list = all
+            .by_ref()
+            .take(CHILDREN)
+            .map(|(k, (_, r))| Child {
+                id: k.clone(),
+                title: r.title.clone().map(|t| cut(t, CHILD_TITLE_CHARS)),
+                state: r.state.as_str().to_string(),
+            })
+            .collect();
+        (list, all.count() as u32)
     }
 
     fn inherited_app(&self, id: Option<&str>) -> Option<String> {
@@ -530,6 +550,10 @@ pub const MAX_REPLIES: usize = 64;
 
 /// At most this many chars of `msg` go into a snapshot; a longer one is cut and gets `…`.
 pub const MSG_CHARS: usize = 200;
+/// A snapshot lists this many children; the rest are only counted.
+pub const CHILDREN: usize = 8;
+/// A child's `title` is cut to this many chars, with `…`.
+pub const CHILD_TITLE_CHARS: usize = 60;
 
 /// The program's status as the session list shows it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -550,12 +574,33 @@ pub struct Ps {
     /// The Unix second the program last stopped (working or blocked to done, error or idle); 0 if never.
     #[serde(default)]
     pub stopped: u64,
-    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last.
+    /// Goes up by one whenever the snapshot changes, and for a new question that looks like the last. Not when only
+    /// `children` or `children_more` do.
     #[serde(default)]
     pub seq: u64,
     /// What a program that only reports that it asks (OpenCode) has on its screen; none until that was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<super::ask::Ask>,
+    /// The first records that have an id, by id; at most `CHILDREN`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<Child>,
+    /// How many more there are than `children` lists.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub children_more: u32,
+}
+
+/// One sub-agent or task the program reports under its own id.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Child {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// idle | working | done | blocked | error
+    pub state: String,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Ps {
@@ -591,8 +636,8 @@ pub struct Tracker {
     ask_cols: u16,
 }
 
-fn cut(msg: String) -> String {
-    match msg.char_indices().nth(MSG_CHARS) {
+fn cut(msg: String, chars: usize) -> String {
+    match msg.char_indices().nth(chars) {
         Some((i, _)) => format!("{}…", &msg[..i]),
         None => msg,
     }
@@ -628,25 +673,55 @@ impl Tracker {
                 Event::Title { .. } | Event::Shell(_) | Event::Cwd(_) => {}
             }
             let cur = self.records.deciding().map(|r| r.state);
-            if matches!(prev, Some(State::Working | State::Blocked))
-                && matches!(cur, Some(State::Done | State::Error | State::Idle))
-            {
-                self.stopped = now;
-                stopped_changed = true;
-            }
+            stopped_changed |= self.note_stop(prev, cur, now);
             asked |= cur == Some(State::Blocked) && prev != cur;
             prev = cur;
         }
+        let changed = self.snapshot(now, stopped_changed, asked);
+        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+    }
+
+    /// Whether any record is of a program that must still be there: idle, working or blocked.
+    pub fn has_transient(&self) -> bool {
+        self.records.has_transient()
+    }
+
+    /// The program is gone and the shell is back, seen without a prompt mark: drops what a mark would, but does not
+    /// count as the hook's word. Whether the snapshot changed.
+    pub fn shell_is_back(&mut self, now: u64) -> bool {
+        let prev = self.records.deciding().map(|r| r.state);
+        self.records.drop_transient();
+        let cur = self.records.deciding().map(|r| r.state);
+        let stopped_changed = self.note_stop(prev, cur, now);
+        self.snapshot(now, stopped_changed, false)
+    }
+
+    /// Notes when the deciding state went from `prev` to `cur` by the program stopping; whether it did.
+    fn note_stop(&mut self, prev: Option<State>, cur: Option<State>, now: u64) -> bool {
+        let stopped = matches!(prev, Some(State::Working | State::Blocked))
+            && matches!(cur, Some(State::Done | State::Error | State::Idle));
+        if stopped {
+            self.stopped = now;
+        }
+        stopped
+    }
+
+    /// Makes `ps` anew from the records; whether it changed. `stopped_changed`: `stopped` was just set. `asked`: a
+    /// question began.
+    fn snapshot(&mut self, now: u64, stopped_changed: bool, asked: bool) -> bool {
+        let (children, children_more) = self.records.listed();
         let next = self.records.deciding().map(|r| Ps {
             state: r.state.as_str().to_string(),
             kind: r.kind,
             app: r.app,
-            msg: r.msg.map(cut),
+            msg: r.msg.map(|m| cut(m, MSG_CHARS)),
             progress: r.progress,
             since: now,
             stopped: self.stopped,
             seq: self.seq,
             ask: None,
+            children,
+            children_more,
         });
         let mut changed = false;
         let next = match (next, self.ps.take()) {
@@ -676,6 +751,11 @@ impl Tracker {
                 if !same || stopped_changed || new_question {
                     self.seq += 1;
                     changed = true;
+                } else {
+                    // `seq` says that the program's own state moved, which a child's change alone does not. The GUI takes
+                    // it for the question asked. A reply, and the Host component's patrol, take what was typed before it
+                    // moved for gone, and would type onto half a line. `rapp term wait --after` waits for it.
+                    changed = n.children != old.children || n.children_more != old.children_more;
                 }
                 if same && !new_question {
                     n.ask = old.ask;
@@ -685,7 +765,7 @@ impl Tracker {
             }
         };
         self.ps = next;
-        Fed { probes, changed, turned: self.shell_last != shell_was_last }
+        changed
     }
 
     /// What the program has on its screen while it waits; whether the snapshot changed.
@@ -1256,5 +1336,118 @@ mod tests {
         assert!(q.iter().any(|(k, m)| k.as_deref() == Some("question") && m.as_deref() == Some("Allow `rm -rf build`?")), "{q:?}");
         let recs = replay("synthetic-split", |_, _| {});
         assert!(recs.deciding().is_none());
+    }
+    fn put(t: &mut Tracker, body: &str) -> Fed {
+        t.feed(&rep(body), 100)
+    }
+    fn ids(ps: &Ps) -> Vec<&str> {
+        ps.children.iter().map(|c| c.id.as_str()).collect()
+    }
+
+    #[test]
+    fn nine_children_give_eight_and_one_more() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        for i in (1..=9).rev() {
+            put(&mut t, &format!("state=working:id=c{i}"));
+        }
+        let ps = t.ps().unwrap();
+        assert_eq!(ids(ps), ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
+        assert_eq!(ps.children_more, 1);
+        assert!(ps.children.iter().all(|c| c.state == "working" && c.title.is_none()));
+    }
+
+    #[test]
+    fn a_child_that_changes_leaves_the_number() {
+        for state in ["idle", "working", "done", "blocked", "error"] {
+            let mut t = Tracker::default();
+            // Stopped once, to see that this stays too.
+            t.feed(&rep("state=working"), 80);
+            t.feed(&rep("state=done"), 90);
+            put(&mut t, &format!("state={state}"));
+            let root = t.ps().unwrap().clone();
+            assert_eq!(root.stopped, 90);
+            assert!(t.feed(&rep("state=working:id=a"), 150).changed, "{state}");
+            assert_eq!(ids(t.ps().unwrap()), ["a"]);
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=done:id=a"), 160).changed, "{state}");
+            assert_eq!(t.ps().unwrap().children[0].state, "done");
+            assert_eq!(Ps { children: vec![], ..t.ps().unwrap().clone() }, root);
+            assert!(t.feed(&rep("state=clear:id=a"), 170).changed, "{state}");
+            assert_eq!(*t.ps().unwrap(), root);
+            // The same report again changes nothing.
+            assert!(!t.feed(&rep("state=clear:id=a"), 180).changed, "{state}");
+            // The program's own next state gets the next number.
+            t.feed(&rep("state=working:app=x"), 190);
+            assert_eq!(t.ps().unwrap().seq, root.seq + 1, "{state}");
+        }
+    }
+
+    #[test]
+    fn a_child_that_changes_is_no_new_question() {
+        let mut t = Tracker::default();
+        t.feed(&rep(OC_ASKS), 10);
+        t.saw(cmd("ls"), 80);
+        let (seq, since) = (t.ps().unwrap().seq, t.ps().unwrap().since);
+        let f = t.feed(&rep("state=working:id=a"), 20);
+        let ps = t.ps().unwrap();
+        assert!(f.changed);
+        assert_eq!((ps.seq, ps.since, ids(ps)), (seq, since, vec!["a"]));
+        assert_eq!(ps.ask, Some(cmd("ls")));
+        let f = t.feed(&rep("state=done:id=a"), 30);
+        assert!(f.changed);
+        assert_eq!((t.ps().unwrap().seq, t.ps().unwrap().children[0].state.as_str()), (seq, "done"));
+        assert_eq!(t.ps().unwrap().ask, Some(cmd("ls")));
+        // The next real question gets the next number.
+        t.feed(&rep("state=working:app=opencode"), 40);
+        t.feed(&rep(OC_ASKS), 50);
+        assert_eq!(t.ps().unwrap().seq, seq + 2);
+    }
+
+    #[test]
+    fn a_long_child_title_is_cut() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        let long = "x".repeat(CHILD_TITLE_CHARS + 1);
+        put(&mut t, &format!("state=working:id=a:title={}", b64(&long)));
+        put(&mut t, &format!("state=working:id=b:title={}", b64(&long[1..])));
+        let ps = t.ps().unwrap();
+        assert_eq!(ps.children[0].title.as_deref(), Some(format!("{}…", "x".repeat(CHILD_TITLE_CHARS)).as_str()));
+        assert_eq!(ps.children[1].title.as_deref(), Some("x".repeat(CHILD_TITLE_CHARS).as_str()));
+    }
+
+    #[test]
+    fn golden_claude_children_are_listed() {
+        let mut t = Tracker::default();
+        let mut listed = false;
+        for chunk in chunks("claude-children") {
+            t.feed(&chunk, 100);
+            if let Some(ps) = t.ps() {
+                listed |= !ps.children.is_empty();
+                assert!(ps.children.iter().all(|c| !c.state.is_empty()));
+            }
+        }
+        assert!(listed);
+        assert!(t.ps().is_none_or(|p| p.children.is_empty()));
+    }
+
+    #[test]
+    fn a_kind_never_heard_of_keeps_the_state() {
+        let Some(Message::Set(r)) = parse("state=blocked:kind=later") else { panic!() };
+        assert_eq!((r.state, r.kind), (State::Blocked, None));
+        assert_eq!(parse("state=later"), None);
+    }
+
+    #[test]
+    fn no_children_write_no_fields() {
+        let mut t = Tracker::default();
+        put(&mut t, "state=working");
+        let json = serde_json::to_string(t.ps().unwrap()).unwrap();
+        assert!(!json.contains("children"), "{json}");
+        let ps: Ps = serde_json::from_str(&json).unwrap();
+        assert_eq!((ps.children.len(), ps.children_more), (0, 0));
+        put(&mut t, "state=working:id=a");
+        let json = serde_json::to_string(t.ps().unwrap()).unwrap();
+        assert!(json.contains(r#""children":[{"id":"a","state":"working"}]"#) && !json.contains("children_more"), "{json}");
     }
 }
