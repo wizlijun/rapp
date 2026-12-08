@@ -26,7 +26,7 @@ void main() {
     expect(hubSendError(-9), 'hub 不收这一行（-9）');
   });
 
-  // Android posts the hub's lines to a port (rapp_hub_start_port) instead of calling a NativeCallable: when
+  // The hub's lines are posted to a port (rapp_hub_start_port) instead of calling a NativeCallable: when
   // the isolate is gone and the hub lives on, a call into a deleted callable aborts the process, a post to
   // its closed port only answers false. This is what Rust does with Dart_PostCObject.
   test('a post to a closed port answers false and delivers nothing', () async {

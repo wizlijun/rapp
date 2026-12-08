@@ -3334,7 +3334,7 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
   - [x] iPhone Duo 程序自动按：界面不冻，冷启动约 300 ms（语音突显），待命时 1 ms
   - [ ] iPhone 正在放音乐时说一句，松手约 10 秒后音乐接着放；没放音乐时，橙点约 1 分钟后灭；切走 app 立刻灭
   - [ ] Mac：按住说话、连着按、换耳机后再按
-- 另外看到的旧问题：iPhone 上 rApp 偶尔崩在 `rapp-hub` 线程（`Callback invoked after it has been deleted`，`gui/lib/hub_ffi.dart` 的回调关掉后又被调用）。0.15.115、0.15.133 就有，像是退出 app 时；没修
+- [x] iPhone 上 rApp 偶尔崩在 `rapp-hub` 线程，两个原因都修了（fix/hub-exit-crash，Mac 上都重现过）：退出 app 时 hub 往已删掉的 Dart 回调里送消息（改成和安卓一样走端口）；socket 被关掉读端后 quinn-udp panic（`rust/net/src/udp.rs`；0.15.140 那次的栈和时间对得上，是不是 iOS 关的没有直接证据）
 
 ## 终端里的文件点一下就打开（feat/term-open-files，2026-12-08）
 

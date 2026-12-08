@@ -12,19 +12,14 @@ import 'hub_client.dart';
 /// [s] without one trailing newline: the hub takes a line with or without it, and [encodeLine] adds one.
 String toHubLine(String s) => s.endsWith('\n') ? s.substring(0, s.length - 1) : s;
 
-typedef _OnLineC = Void Function(Pointer<Utf8>);
-typedef _StartC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_OnLineC>>);
-typedef _StartD = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_OnLineC>>);
 typedef _SendC = Int32 Function(Pointer<Utf8>);
 typedef _SendD = int Function(Pointer<Utf8>);
-typedef _FreeC = Void Function(Pointer<Utf8>);
-typedef _FreeD = void Function(Pointer<Utf8>);
 typedef _StopC = Void Function();
 typedef _StopD = void Function();
 typedef _PostC = Bool Function(Int64, Pointer<Void>);
-typedef _StartPortC = Int32 Function(
+typedef _StartC = Int32 Function(
     Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_PostC>>, Int64);
-typedef _StartPortD = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_PostC>>, int);
+typedef _StartD = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<NativeFunction<_PostC>>, int);
 
 /// One message on the hub's port (rapp_hub_start_port): a line goes to [line], null is the end (false), anything
 /// else is ignored (the hub posts an int to test whether the port is still open).
@@ -63,18 +58,14 @@ DynamicLibrary _open(String? library) {
   }
 }
 
-/// The four C functions.
+/// The C functions used from here.
 class _Lib {
   _Lib(DynamicLibrary lib)
-      : start = lib.lookupFunction<_StartC, _StartD>('rapp_hub_start'),
-        send = lib.lookupFunction<_SendC, _SendD>('rapp_hub_send'),
-        free = lib.lookupFunction<_FreeC, _FreeD>('rapp_hub_free_line'),
-        stop = lib.lookupFunction<_StopC, _StopD>('rapp_hub_stop');
+      : start = lib.lookupFunction<_StartC, _StartD>('rapp_hub_start_port'),
+        send = lib.lookupFunction<_SendC, _SendD>('rapp_hub_send');
 
   final _StartD start;
   final _SendD send;
-  final _FreeD free;
-  final _StopD stop;
 }
 
 /// rapp_hub_stop waits up to 2 s for the hub to end: off the UI isolate. The library goes by name: a
@@ -88,8 +79,7 @@ class FfiHubTransport implements HubTransport {
   final _Lib _lib;
   final String? _library;
   final _lines = StreamController<String>();
-  NativeCallable<_OnLineC>? _onLine;
-  ReceivePort? _port;
+  final _port = ReceivePort();
   bool _stopping = false;
 
   @override
@@ -98,33 +88,18 @@ class FfiHubTransport implements HubTransport {
   /// Starts the hub with [home] (the data root's `local/`), its log in [logDir], introducing itself as [name];
   /// the functions are in [library] (null: the app binary). Throws [HubException] when it cannot start.
   ///
-  /// [viaPort] (Android): the lines come over a [ReceivePort] (rapp_hub_start_port), not a NativeCallable, so
-  /// the hub can outlive this isolate without aborting the process; the next isolate's start takes it over.
+  /// The lines come over a [ReceivePort], not a NativeCallable: the hub can outlive this isolate (the app quitting, a
+  /// new engine), and a call into a deleted callable aborts the process. The next isolate's start takes the hub over.
   static FfiHubTransport start(
-      {required String home,
-      required String logDir,
-      required String name,
-      String? library,
-      bool viaPort = false}) {
-    final lib = _open(library);
-    final t = FfiHubTransport._(_Lib(lib), library);
-    final int rc;
-    if (viaPort) {
-      final startPort = lib.lookupFunction<_StartPortC, _StartPortD>('rapp_hub_start_port');
-      final port = t._port = ReceivePort();
-      port.listen((m) {
-        if (!hubPortMessage(m, t._add)) t._ended();
-      });
-      rc = using((arena) => startPort(home.toNativeUtf8(allocator: arena), logDir.toNativeUtf8(allocator: arena),
-          name.toNativeUtf8(allocator: arena), NativeApi.postCObject.cast(), port.sendPort.nativePort));
-    } else {
-      final onLine = t._onLine = NativeCallable<_OnLineC>.listener(t._line);
-      rc = using((arena) => t._lib.start(home.toNativeUtf8(allocator: arena), logDir.toNativeUtf8(allocator: arena),
-          name.toNativeUtf8(allocator: arena), onLine.nativeFunction));
-    }
+      {required String home, required String logDir, required String name, String? library}) {
+    final t = FfiHubTransport._(_Lib(_open(library)), library);
+    t._port.listen((m) {
+      if (!hubPortMessage(m, t._add)) t._ended();
+    });
+    final rc = using((arena) => t._lib.start(home.toNativeUtf8(allocator: arena), logDir.toNativeUtf8(allocator: arena),
+        name.toNativeUtf8(allocator: arena), NativeApi.postCObject.cast(), t._port.sendPort.nativePort));
     if (rc != 0) {
-      t._onLine?.close();
-      t._port?.close();
+      t._port.close();
       throw HubException(hubStartError(rc));
     }
     return t;
@@ -136,8 +111,7 @@ class FfiHubTransport implements HubTransport {
 
   /// The end, after a stop or when the hub ended on its own.
   void _ended() {
-    _onLine?.close();
-    _port?.close();
+    _port.close();
     _lines.close();
     // Ended on its own: the slot stays taken (start -1, send -3) until rapp_hub_stop.
     if (!_stopping) {
@@ -146,30 +120,13 @@ class FfiHubTransport implements HubTransport {
     }
   }
 
-  /// One line from the hub (copied, then freed); NULL is the end.
-  void _line(Pointer<Utf8> p) {
-    if (p == nullptr) {
-      _ended();
-      return;
-    }
-    String? line;
-    try {
-      line = p.toDartString();
-    } on FormatException {
-      // Not UTF-8 (the hub only writes JSON): dropped, like a garbage stdout line.
-    } finally {
-      _lib.free(p);
-    }
-    if (line != null) _add(line);
-  }
-
   @override
   void send(String line) {
     final rc = using((arena) => _lib.send(toHubLine(line).toNativeUtf8(allocator: arena)));
     if (rc != 0) throw HubException(hubSendError(rc));
   }
 
-  /// Like closing rapp-hub's stdin: the hub closes all sessions and ends; [lines] closes on its NULL.
+  /// Like closing rapp-hub's stdin: the hub closes all sessions and ends; [lines] closes on its null.
   @override
   Future<void> close() async {
     if (_stopping) return;
