@@ -413,10 +413,14 @@ async fn another_device_sees_the_list() {
     let r = req2(&conn, &b.id, &a.id, Some(&key), json!({"op":"res_list","term":t})).await.unwrap();
     assert_eq!(r["items"][0]["path"], f.as_str(), "{r}");
     assert_eq!(r, local);
-    // The access record says who asked for a list and how it went, not which.
+    assert_eq!(r["looked"], true, "{r}");
+    // An app asks again and again, so only a refusal is in the access record: who asked and why not, not for which.
+    let (none, conn) = ("term:pty:none", dial2(a_addr(&a.svc), &b.id).await);
+    assert_eq!(req2(&conn, &b.id, &a.id, Some(&key), json!({"op":"res_list","term":none})).await.unwrap(), err("no session"));
     let l = wait_log(&a.home, "request", |v| v["op"] == "res_list").await;
-    assert_eq!((&l["result"], &l["name"]), (&json!("ok"), &json!("test-b")), "{l}");
-    assert!(!l.to_string().contains(&t), "{l}");
+    assert_eq!((&l["result"], &l["name"]), (&json!("no session"), &json!("test-b")), "{l}");
+    a.log_has_no(&t);
+    a.log_has_no(none);
     a.log_has_no("报告");
     assert_eq!(a.trace().len(), 1, "looking leaves no trace line");
 
@@ -426,7 +430,7 @@ async fn another_device_sees_the_list() {
     for device in ["mini", "MINI", a.id.as_str()] {
         let r = b.ipc(json!({"cmd":"res_ls","device":device,"term":t})).await;
         assert_eq!((&r["device"], &r["name"]), (&json!(a.id), &json!("mini")), "{r}");
-        assert_eq!((&r["ok"], &r["term"], &r["items"]), (&json!(true), &json!(t), &local["items"]), "{r}");
+        assert_eq!((&r["ok"], &r["term"], &r["items"], &r["looked"]), (&json!(true), &json!(t), &local["items"], &json!(true)), "{r}");
     }
     let r = rapp(&b, None, &["ls", &format!("mini/{t}")]).await;
     assert_eq!((r.code, r.out.lines().count()), (0, 2), "{}{}", r.out, r.err);
@@ -579,6 +583,8 @@ async fn a_full_list_of_long_paths_reaches_another_device() {
         assert!(r.to_string().len() > rapp_conn::mux::WINDOW as usize, "{lan:?}: {}", r["error"]);
         let got: Vec<&str> = r["items"].as_array().unwrap().iter().map(|i| i["path"].as_str().unwrap()).collect();
         assert!(got == paths, "{} of them", got.len());
+        // Only a refusal is in the access record.
+        assert_eq!(b.ipc(json!({"cmd":"res_ls","device":"mini","term":"term:pty:none"})).await["error"], "no session");
     }
     wait_log(&a.home, "request", |v| v["op"] == "res_list" && v["path"] == "relay").await;
     let ways: Vec<Value> = log_events(&a.home).iter().filter(|v| v["op"] == "res_list").map(|v| v["path"].clone()).collect();
@@ -919,6 +925,42 @@ async fn get_resumes_from_the_part() {
     assert!(!part(&copy).exists());
     assert_eq!(a.gets(1).await[0]["bytes"], (1 << 20) - 4096);
     assert_eq!(c.gets(1).await[0]["bytes"], (1 << 20) - 4096);
+}
+
+#[tokio::test]
+async fn get_asks_first_when_much_must_come() {
+    let (a, c) = pair().await;
+    let bytes = noise(300_000);
+    let (f, addr) = a.hand(WORK, "a.bin", &bytes).await;
+    let copy = c.copy(&a.id, &f);
+    let get = |over: u64| c.ipc(json!({"cmd":"res_get","addr":addr,"ui":true,"ask_over":over}));
+    let big = json!({"ok":false,"error":"big","size":300_000});
+    assert_eq!(get(299_999).await, big);
+    assert!(!c.root.join("files/from").exists(), "nothing came");
+    // What a part has need not come.
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(part(&copy), &bytes[..100_000]).unwrap();
+    set_mtime(&part(&copy), mtime(&f));
+    assert_eq!(get(199_999).await, big);
+    assert_eq!(size(&part(&copy)), 100_000);
+    // Nobody got anything, so neither side says so.
+    a.gets(0).await;
+    c.gets(0).await;
+    let here = |fresh: bool| json!({"ok":true,"path":copy,"bytes":300_000,"fresh":fresh});
+    assert_eq!(get(200_000).await, here(true));
+    assert!(std::fs::read(&copy).unwrap() == bytes);
+    assert_eq!((&a.gets(1).await[0]["bytes"], &c.gets(1).await[0]["bytes"]), (&json!(200_000), &json!(200_000)));
+    // Nothing must come for a copy that is still the same; all of it for an older one.
+    assert_eq!(get(0).await, here(false));
+    set_mtime(&f, SystemTime::now() + Duration::from_secs(60));
+    assert_eq!(get(299_999).await, big);
+    assert!(std::fs::read(&copy).unwrap() == bytes);
+    // Without a limit it just comes.
+    assert_eq!(c.get(&addr).await, here(true));
+    // On the device itself nothing comes, and one that cannot be asked has no size to tell.
+    assert_eq!(a.ipc(json!({"cmd":"res_get","addr":addr,"ui":true,"ask_over":0})).await["path"], json!(f));
+    a.svc.stop();
+    assert_eq!(get(0).await["stale"], true);
 }
 
 #[tokio::test]
@@ -1994,12 +2036,16 @@ async fn hub_lists_and_gets_a_file() {
 
     let items = a.ipc(json!({"cmd":"res_ls","term":t})).await["items"].clone();
     let l = p.call(json!({"cmd":"res_ls","id":a.id,"term":t})).await;
-    assert_eq!(l, json!({"event":"res_ls","id":a.id,"term":t,"items":items}));
+    assert_eq!(l, json!({"event":"res_ls","id":a.id,"term":t,"items":items,"looked":true}));
     let on_screen = items.as_array().unwrap().iter().find(|i| i["how"] == "screen").unwrap_or_else(|| panic!("{items}"));
     assert_eq!((&on_screen["path"], &on_screen["seen"]), (&json!(shown), &json!(["docs/屏幕.md"])));
 
     let copy = p.copy(&a.id, &f);
-    assert_eq!(p.get(&a.id, &addr).await, json!({"event":"res_get","id":a.id,"path":copy,"bytes":1 << 20,"fresh":true}));
+    let r = p.call(json!({"cmd":"res_get","id":a.id,"addr":addr,"ask_over":(1 << 20) - 1})).await;
+    assert_eq!(r, json!({"event":"res_get","id":a.id,"big":true,"size":1 << 20}));
+    assert!(p.trace().is_empty() && !p.root.join("files").exists());
+    let r = p.call(json!({"cmd":"res_get","id":a.id,"addr":addr,"ask_over":1 << 20})).await;
+    assert_eq!(r, json!({"event":"res_get","id":a.id,"path":copy,"bytes":1 << 20,"fresh":true}));
     assert!(std::fs::read(&copy).unwrap() == bytes);
     assert_eq!(mtime_ms(&copy), mtime_ms(&f));
     assert!(!part(&copy).exists());

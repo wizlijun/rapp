@@ -221,7 +221,7 @@ async fn sizes(disk: Disk, turn: Arc<Mutex<()>>, paths: Vec<PathBuf>) -> HashMap
 
 /// What session `term` of this device has handed over and what files are on its screen, oldest first; `size` is null once
 /// the file is gone, and when the disk does not tell in time. `seen`: the ways it is written on the screen now; not there
-/// when it is not.
+/// when it is not. `looked`: the screen was read and checked for this; else nothing is known of what is there.
 pub async fn list(state: &Arc<State>, term: &str) -> Value {
     list_on(Disk { fit, size_of }, state, term).await
 }
@@ -234,7 +234,7 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
     if let Err(r) = alive(state, term).await {
         return r;
     }
-    let shown = super::screen::look(disk, state, term).await;
+    let (shown, looked) = super::screen::look(disk, state, term).await;
     let mut grants = state.res.list(term);
     // One handed over again has a new place but its old time.
     grants.sort_by_key(|g| g.at);
@@ -252,7 +252,7 @@ async fn list_on(disk: Disk, state: &Arc<State>, term: &str) -> Value {
         }
         item
     };
-    ok(json!({"device": device, "term": term, "items": grants.iter().map(item).collect::<Vec<Value>>()}))
+    ok(json!({"device": device, "term": term, "looked": looked, "items": grants.iter().map(item).collect::<Vec<Value>>()}))
 }
 
 /// A handed-over file, open for reading; size and time (ms) are those of the open file.
@@ -338,9 +338,11 @@ mod tests {
         path
     }
 
-    /// The items of the list of `T`, by file name: size, whether it is there, and `seen`.
-    async fn items(d: &Dev, disk: Disk) -> Vec<(String, Value, Value, Value)> {
+    /// The items of the list of `T`, by file name: size, whether it is there, and `seen`. `looked`: what the list has to say
+    /// about that.
+    async fn items(d: &Dev, disk: Disk, looked: bool) -> Vec<(String, Value, Value, Value)> {
         let r = tokio::time::timeout(Duration::from_secs(10), list_on(disk, &d.svc.state, T)).await.expect("held up");
+        assert_eq!(r["looked"], looked, "{r}");
         let name = |i: &Value| Path::new(i["path"].as_str().unwrap()).file_name().unwrap().to_str().unwrap().to_string();
         let mut all: Vec<_> = r["items"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|i| (name(i), i["size"].clone(), i["exists"].clone(), i["seen"].clone())).collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -363,7 +365,7 @@ mod tests {
         let one = |paths: Option<Value>| async move {
             let (d, files) = service(paths.clone()).await;
             listed(&d, &files, "said.md", How::Said);
-            assert_eq!(items(&d, Disk { fit, size_of }).await, [row("said.md", Some(1), Value::Null)], "{paths:?}");
+            assert_eq!(items(&d, Disk { fit, size_of }, false).await, [row("said.md", Some(1), Value::Null)], "{paths:?}");
         };
         // An older worker, an older terminal, nonsense, and no answer at all.
         tokio::join!(
@@ -393,14 +395,14 @@ mod tests {
         fs::write(cwd.join("stuck.md"), "xyz").unwrap();
         fs::write(cwd.join("stuck.md.hold"), "").unwrap();
         let stuck = [row("old.md", None, Value::Null), row("said.md", Some(1), Value::Null)];
-        let (a, b) = tokio::join!(items(&d, disk), items(&d, disk));
+        let (a, b) = tokio::join!(items(&d, disk, false), items(&d, disk, false));
         assert_eq!((&a[..], &b[..]), (&stuck[..], &stuck[..]));
-        assert_eq!(items(&d, disk).await, stuck);
+        assert_eq!(items(&d, disk, false).await, stuck);
         assert_eq!(CHECKS.load(Ordering::SeqCst), 1, "one at a time");
         // The mount is back: so is the rest, at once.
         fs::remove_file(cwd.join("stuck.md.hold")).unwrap();
         let all = [row("old.md", Some(1), Value::Null), row("said.md", Some(1), json!(["./said.md"])), row("stuck.md", Some(3), json!(["./stuck.md"]))];
-        assert_eq!(items(&d, disk).await, all);
+        assert_eq!(items(&d, disk, true).await, all);
         assert_eq!(CHECKS.load(Ordering::SeqCst), 2);
     }
 
@@ -421,11 +423,11 @@ mod tests {
         listed(&d, &files, "a.md", How::Said);
         let path = listed(&d, &files, "stuck.md", How::Put);
         fs::write(files.join("stuck.md.hold"), "").unwrap();
-        assert_eq!(items(&d, disk).await, [row("a.md", Some(1), Value::Null), row("stuck.md", None, Value::Null)]);
-        items(&d, disk).await;
+        assert_eq!(items(&d, disk, true).await, [row("a.md", Some(1), Value::Null), row("stuck.md", None, Value::Null)]);
+        items(&d, disk, true).await;
         assert_eq!(SIZES.load(Ordering::SeqCst), 1, "one at a time");
         fs::remove_file(path.with_extension("md.hold")).unwrap();
-        assert_eq!(items(&d, disk).await, [row("a.md", Some(1), Value::Null), row("stuck.md", Some(1), Value::Null)]);
+        assert_eq!(items(&d, disk, true).await, [row("a.md", Some(1), Value::Null), row("stuck.md", Some(1), Value::Null)]);
     }
 
     #[tokio::test]

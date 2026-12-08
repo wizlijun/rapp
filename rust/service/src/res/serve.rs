@@ -33,7 +33,7 @@ const TAKE_WAIT: Duration = Duration::from_secs(20);
 const TAKE_FILE_WAIT: Duration = Duration::from_secs(300);
 
 /// `res_list`, `res_get` or `res_put` from another device, behind the gate of the terminal requests. The access record
-/// has the op and the result only: never a session, path or name.
+/// has the op and the result only: never a session, path or name; of a list only a refusal.
 pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> anyhow::Result<()> {
     let term = match op {
         Op::ResList { term } => term,
@@ -52,7 +52,10 @@ pub async fn request(state: &Arc<State>, mut s: Pipe, peer: &Peer, op: Op) -> an
         Err(e) => err(&e),
         Ok(_) => in_time(ANSWER_WAIT, async { Ok(list(state, &term).await) }).await.unwrap_or_else(|r| r),
     };
-    log_request(state, peer, json!({"op": "res_list"}), &r);
+    // Asked again and again while a terminal is in view, so a success writes nothing.
+    if r["ok"] != true {
+        log_request(state, peer, json!({"op": "res_list"}), &r);
+    }
     write_json(&mut s, &r).await?;
     s.shutdown().await?;
     taken(&mut s, TAKE_WAIT).await;
@@ -66,7 +69,7 @@ async fn taken(s: &mut Pipe, wait: Duration) {
 }
 
 /// `res_get`: `{"ok":true,"size","mtime"}` and the bytes of the file from `offset` on, or the refusal alone. One line in
-/// the trace, but none when the other device already had it all.
+/// the trace, but none when nothing lies behind `offset`: the other device has it all, or only wants to know the size.
 async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str, &str), offset: u64, ui: bool) {
     let ts = now_ms();
     let opened = match crate::term::allowed(state) {
@@ -79,7 +82,7 @@ async fn give(state: &Arc<State>, mut s: Pipe, peer: &Peer, (term, path): (&str,
     };
     log_request(state, peer, json!({"op": "res_get"}), &r);
     let told = write_json(&mut s, &r).await.is_ok();
-    let had = matches!(&opened, Ok(f) if f.size == offset && offset > 0);
+    let had = matches!(&opened, Ok(f) if f.size <= offset && offset > 0);
     let (path, bytes, result, wait) = match opened {
         Err(_) => (path.to_string(), 0, r["error"].as_str().unwrap_or("failed"), TAKE_WAIT),
         Ok(f) => {

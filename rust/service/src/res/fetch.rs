@@ -34,8 +34,9 @@ impl Giver for Other<'_> {
     }
 }
 
-/// IPC `res_get` `{"addr","ui"}`: the file of that address as a path on this device, with one line in the trace. An
-/// address of this very device gives the file itself. When `asker` goes away the transfer is broken off.
+/// IPC `res_get` `{"addr","ui","ask_over"?}`: the file of that address as a path on this device, with one line in the trace.
+/// An address of this very device gives the file itself. When `asker` goes away the transfer is broken off. When more than
+/// `ask_over` bytes must come, none does and there is no line: the error is `big`, with the `size` of the file.
 pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let (data, own) = match here(state) {
         Ok(h) => h,
@@ -44,7 +45,7 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
     let addr = cmd["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| rapp_net::crypto::is_valid_id(d));
     let Some((device, term, path)) = addr else { return err("bad address") };
     let (ts, mine, ui) = (now_ms(), device == own, cmd["ui"] == true);
-    let mut moved = 0;
+    let (ask_over, mut moved) = (cmd["ask_over"].as_u64(), 0);
     let r = if mine {
         match open(state, &term, &path, ui, ("local", None)).await {
             Ok(f) => ok(json!({"path": f.path.to_string_lossy(), "bytes": f.size, "fresh": false})),
@@ -52,11 +53,14 @@ pub async fn get(state: &Arc<State>, cmd: &Value, asker: Asker) -> Value {
         }
     } else {
         match store::local_path(&data, &device, &path) {
-            Ok(dest) => fetch::fetch(&data, &dest, &Other { state, device: &device, asker }, &Want { term: &term, path: &path, ui }, &mut moved).await,
+            Ok(dest) => fetch::fetch(&data, &dest, &Other { state, device: &device, asker }, &Want { term: &term, path: &path, ui, ask_over }, &mut moved).await,
             Err("bad address") => return err("bad address"),
             Err(e) => err(e),
         }
     };
+    if r["error"] == fetch::BIG {
+        return r;
+    }
     let line = rapp_conn::res::log::got(ts, (!mine).then_some(device.as_str()), (&term, &path), ui, moved, &r);
     super::log::noted(state, data, own, line).await;
     r

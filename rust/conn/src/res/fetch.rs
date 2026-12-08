@@ -27,6 +27,8 @@ pub struct Want<'a> {
     pub path: &'a str,
     /// A person tapped it.
     pub ui: bool,
+    /// Only when no more bytes than this must come; None: however many.
+    pub ask_over: Option<u64>,
 }
 
 /// The other device, as the one who gets a file from it reaches it.
@@ -49,16 +51,34 @@ struct Head {
     mtime: u64,
 }
 
+/// How `bring` ended, with the size of the file.
+enum Brought {
+    /// The copy was the same.
+    Same(u64),
+    New(u64),
+    /// More must come than `Want::ask_over`: nothing did.
+    Big(u64),
+}
+
+/// The error of a get that moved nothing because of `Want::ask_over`.
+pub const BIG: &str = "big";
+
 /// Makes `dest` (`store::local_path`) the file of `giver` as it is now: `{"ok":true,"path","bytes","fresh"}`. Where that one
-/// cannot be asked, or no longer has the file, the copy from before does (`stale`, with `why` and `at`). `moved` counts the
-/// bytes that came.
+/// cannot be asked, or no longer has the file, the copy from before does (`stale`, with `why` and `at`). The error `BIG` has
+/// the `size` of the file with it. `moved` counts the bytes that came.
 pub async fn fetch(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, moved: &mut u64) -> Value {
     let Some(_claim) = store::Claim::take(dest) else { return err("busy") };
     let at = dest.to_path_buf();
     let Ok((copy, part)) = tokio::task::spawn_blocking(move || store::look(&at)).await else { return err("failed") };
     let path = dest.to_string_lossy();
     match (bring(data, dest, giver, want, copy, part, moved).await, copy) {
-        (Ok((bytes, fresh)), _) => ok(json!({"path": path, "bytes": bytes, "fresh": fresh})),
+        (Ok(Brought::Same(bytes)), _) => ok(json!({"path": path, "bytes": bytes, "fresh": false})),
+        (Ok(Brought::New(bytes)), _) => ok(json!({"path": path, "bytes": bytes, "fresh": true})),
+        (Ok(Brought::Big(size)), _) => {
+            let mut r = err(BIG);
+            r["size"] = json!(size);
+            r
+        }
         (Err(why), Some(c)) if matches!(why.as_str(), "offline" | "gone" | "no session") => ok(json!({"path": path, "stale": true, "why": why, "at": c.at})),
         (Err(why), _) => err(&why),
     }
@@ -78,11 +98,11 @@ pub fn unasked(why: &str) -> &str {
     }
 }
 
-/// Makes `dest` the file as it is now: its size, and whether anything had to be done. The first reply tells whether the
-/// copy is still the same, so it is asked for what follows a copy of that size: nothing. Only then is it known whether
-/// `part` is the start of this file, and what to ask for.
-async fn bring(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, copy: Option<Held>, part: Option<Held>, moved: &mut u64) -> Result<(u64, bool), String> {
-    let mut offset = copy.or(part).map_or(0, |h| h.size);
+/// Makes `dest` the file as it is now. The first reply tells whether the copy is still the same, so it is asked for what
+/// follows a copy of that size: nothing. Only then is it known whether `part` is the start of this file, and what to ask
+/// for. With a limit (`ask_over`) the first ask is for what lies behind any file: the size comes, and no byte.
+async fn bring(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, copy: Option<Held>, part: Option<Held>, moved: &mut u64) -> Result<Brought, String> {
+    let mut offset = if want.ask_over.is_some() { u64::MAX } else { copy.or(part).map_or(0, |h| h.size) };
     for _ in 0..ASKS {
         let op = Op::ResGet { term: want.term.into(), path: want.path.into(), offset, ui: want.ui };
         let (s, head) = giver.ask(&op).await?;
@@ -90,12 +110,15 @@ async fn bring(data: &Path, dest: &Path, giver: &impl Giver, want: &Want<'_>, co
             return Err("bad reply".into());
         };
         if copy.is_some_and(|c| (c.size, c.mtime) == (size, mtime)) {
-            return Ok((size, false));
+            return Ok(Brought::Same(size));
         }
         let have = store::start_of(part, size, mtime);
+        if want.ask_over.is_some_and(|most| size - have > most) {
+            return Ok(Brought::Big(size));
+        }
         if have == offset {
             receive(s, data, dest, Head { have, size, mtime }, giver, moved).await?;
-            return Ok((size, true));
+            return Ok(Brought::New(size));
         }
         offset = have;
     }
@@ -161,7 +184,12 @@ pub fn made_anew(reply: &Value, id: &str, term: &str) -> Value {
         }
         Some(item)
     };
-    ok(json!({"device": id, "term": term, "items": items.iter().filter_map(item).collect::<Vec<Value>>()}))
+    let mut r = ok(json!({"device": id, "term": term, "items": items.iter().filter_map(item).collect::<Vec<Value>>()}));
+    // An older device does not say.
+    if let Some(looked) = reply["looked"].as_bool() {
+        r["looked"] = json!(looked);
+    }
+    r
 }
 
 #[cfg(test)]
@@ -209,6 +237,17 @@ mod tests {
         assert_eq!((fits.len(), seen(json!([long, fits]))), (1024, Some(json!([fits]))));
         let many: Vec<String> = (0..12).map(|i| format!("./{i}")).collect();
         assert_eq!(seen(json!(many)), Some(json!(many[..8])));
+    }
+
+    #[test]
+    fn made_anew_tells_whether_the_screen_was_looked_at() {
+        let looked = |l: Value| made_anew(&ok(json!({"items": [], "looked": l})), "123456789", "t").get("looked").cloned();
+        assert_eq!((looked(json!(true)), looked(json!(false))), (Some(json!(true)), Some(json!(false))));
+        // An older device does not say.
+        assert_eq!(made_anew(&ok(json!({"items": []})), "123456789", "t").get("looked"), None);
+        for none in [json!(null), json!(1), json!("true")] {
+            assert_eq!(looked(none.clone()), None, "{none}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

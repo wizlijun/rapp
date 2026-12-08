@@ -1,6 +1,7 @@
 //! The files a session has on its screen (spec §5): looked for only when its list is asked for. The terminal worker finds
 //! what is written like a path, this device keeps what is a real file that may be handed over.
 
+use super::check::under;
 use super::grants::{Grant, How};
 use super::local::{here, in_turn, now_ms, user_home, Disk};
 use crate::state::State;
@@ -27,17 +28,19 @@ pub(super) struct Shown {
 }
 
 /// Puts the files on the screen of session `term` on its list, and gives them as they are now, also those that were handed
-/// over; and the ones found earlier that nobody tapped. Empty when the worker cannot tell (an older one, or a terminal from
-/// before it could be read), and when a file check hangs: a path on the screen can lead to a mount whose server is gone.
-pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> HashMap<PathBuf, Shown> {
+/// over; and the ones found earlier that nobody tapped. The second value is whether the screen was read and checked: not
+/// when the worker cannot tell (it is busy or an older one, or the terminal is from before it could be read), and when a file
+/// check hangs: a path on the screen can lead to a mount whose server is gone.
+pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> (HashMap<PathBuf, Shown>, bool) {
     let until = Instant::now() + LOOK_WAIT;
-    let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return HashMap::new() };
+    let (Ok((data, _)), Ok(home)) = (here(state), user_home()) else { return (HashMap::new(), false) };
     let req = json!({"op": "paths", "term": term});
     let r = timeout_at(until, crate::term::local(state, &req, LOOK_WAIT)).await.unwrap_or_default();
+    let read = r["ok"] == true && r["paths"].is_array();
     let written: Vec<String> = r["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
     let before: Vec<PathBuf> = state.res.list(term).into_iter().filter(Grant::untapped).map(|g| g.path).collect();
     if written.is_empty() && before.is_empty() {
-        return HashMap::new();
+        return (HashMap::new(), read);
     }
     let cwd = r["cwd"].as_str().map(PathBuf::from);
     let work = move || {
@@ -45,7 +48,7 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> HashMap<
         let off: Vec<PathBuf> = before.into_iter().filter(|p| !files.iter().any(|(f, _)| f == p)).collect();
         (files, off.into_iter().map(|p| ((disk.size_of)(&p), p)).collect::<Vec<_>>())
     };
-    let Some((files, off)) = in_turn(until, state.res.turns(term).screen, work).await else { return HashMap::new() };
+    let Some((files, off)) = in_turn(until, state.res.turns(term).screen, work).await else { return (HashMap::new(), false) };
     let at = now_ms();
     // Only now: one that hung may end when the session has long done so. The lowest on the screen last: where there is no
     // room for all, it stays.
@@ -53,7 +56,7 @@ pub(super) async fn look(disk: Disk, state: &Arc<State>, term: &str) -> HashMap<
         state.res.add(term, Grant { path: path.clone(), how: How::Screen, by: term.into(), at, seen: s.seen.first().cloned(), ok: false });
     }
     let off = off.into_iter().map(|(size, p)| (p, Shown { size, seen: Vec::new() }));
-    files.into_iter().chain(off).collect()
+    (files.into_iter().chain(off).collect(), read)
 }
 
 /// The files that `written` means and that may be handed over, links followed, in the order of `written`. Blocks.
@@ -70,7 +73,26 @@ fn found(disk: Disk, written: &[String], cwd: Option<&Path>, home: &Path, data: 
     files
 }
 
-/// The absolute path that `written` means to a program in `cwd`; None for a relative one when that is not known.
+/// Where macOS looks for a server of the name that follows, and the same places by their other names.
+const SERVERS: [&str; 4] = ["/net", "/Network/Servers", "/System/Volumes/Data/net", "/System/Volumes/Data/Network/Servers"];
+
+/// Whether the way to the absolute `path`, by its text, goes through one of `SERVERS`.
+fn by_a_server(path: &Path) -> bool {
+    let mut at = PathBuf::new();
+    cfg!(target_os = "macos")
+        && path.components().any(|c| {
+            match c {
+                Component::CurDir => {}
+                // Above the root is the root.
+                Component::ParentDir => drop(at.pop()),
+                c => at.push(c),
+            }
+            SERVERS.iter().any(|s| under(&at, Path::new(s)))
+        })
+}
+
+/// The absolute path that `written` means to a program in `cwd`; None for a relative one when that is not known, and for one
+/// on a server.
 pub(super) fn resolve(written: &str, cwd: Option<&Path>, home: &Path) -> Option<PathBuf> {
     let path = Path::new(written);
     // Windows `\\server\…`: even asking whether it is there logs in to a server that anything on the screen can name.
@@ -82,7 +104,7 @@ pub(super) fn resolve(written: &str, cwd: Option<&Path>, home: &Path) -> Option<
         None if path.is_absolute() => path.to_path_buf(),
         None => cwd?.join(path),
     };
-    Some(path).filter(|p| p.is_absolute())
+    Some(path).filter(|p| p.is_absolute() && !by_a_server(p))
 }
 
 #[cfg(test)]
@@ -110,6 +132,24 @@ mod tests {
             assert_eq!(resolve(written, None, &home), without, "{written}");
         }
         assert_eq!(resolve("./a", Some(Path::new("w")), &home), None);
+        // Whatever is asked for there, the system looks for a server of that name.
+        #[cfg(target_os = "macos")]
+        {
+            let at = |w: &str, cwd: &str| resolve(w, Some(Path::new(cwd)), &home);
+            for far in ["/net/h/a.md", "/net/h", "/NET/h/a.md", "//net/./h/a.md", "/x/../net/h/a.md", "/../net/h/a.md", "/../../../net/h/a.md", "/tmp/../../net/h/a.md",
+                "/Network/Servers/h/a.md", "/x/../Network/Servers/h/a.md", "/System/Volumes/Data/net/h/a.md", "/System/Volumes/Data/Network/Servers/h/a.md",
+                "../../net/h/a.md", "../../../../net/h/a.md", "~/../../net/h/a.md",
+                // Asked for on the way.
+                "/net/h/../../w/a.md"]
+            {
+                assert_eq!(at(far, "/w/d"), None, "{far}");
+            }
+            assert_eq!((at("h/a.md", "/net"), at("./a.md", "/Network/Servers/h")), (None, None));
+            for near in ["/network/a.md", "/nets/a.md", "/w/net/h/a.md", "/Network/a.md"] {
+                assert_eq!(at(near, "/w/d"), Some(near.into()), "{near}");
+            }
+            assert_eq!(at("net/h/a.md", "/w/d"), Some("/w/d/net/h/a.md".into()));
+        }
         #[cfg(windows)]
         for far in [r"\\server\share\a.md", r"/\server\share\a.md", r"\\.\pipe\a.md", r"\\?\UNC\server\share\a.md"] {
             assert_eq!(resolve(far, Some(&cwd), &home), None, "{far}");

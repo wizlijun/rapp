@@ -1,13 +1,13 @@
 //! Files that terminal sessions of other devices hand over (session-resources spec), for an app with no service (iOS,
-//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr"}` gets one, and
-//! `{"cmd":"res_stop","addr"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
+//! Android): `{"cmd":"res_ls","id","term"}` lists those of a session, `{"cmd":"res_get","id","addr","ask_over"?}` gets one,
+//! and `{"cmd":"res_stop","addr"}` breaks that off. Where a file goes, how it gets there and the trace are the service's
 //! (`rapp_conn::res`), and so are the words of the errors.
 
 use crate::hosts::Host;
 use crate::link::Refused;
 use crate::Hub;
 use anyhow::{bail, Context, Result};
-use rapp_conn::res::fetch::{fetch, made_anew, unasked, Giver, Want};
+use rapp_conn::res::fetch::{fetch, made_anew, unasked, Giver, Want, BIG};
 use rapp_conn::res::{log, store, BROKEN};
 use rapp_conn::Pipe;
 use rapp_net::line::err;
@@ -105,13 +105,20 @@ pub(crate) async fn list(hub: &Hub, v: &Value) -> Result<Value> {
         Err(e) => err(&why(&e)),
     };
     match reply["error"].as_str() {
-        None => Ok(json!({"event":"res_ls","id":id,"term":term,"items":reply["items"]})),
+        None => {
+            let mut ev = json!({"event":"res_ls","id":id,"term":term,"items":reply["items"]});
+            if let Some(looked) = reply.get("looked") {
+                ev["looked"] = looked.clone();
+            }
+            Ok(ev)
+        }
         Some("unknown op") => Ok(json!({"event":"res_ls","id":id,"term":term,"unsupported":true})),
         Some(e) => bail!("{e}"),
     }
 }
 
-/// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace.
+/// Only the app sends this, for a person's tap: so it always asks as one (`ui`). One line in the trace; none when more than
+/// `ask_over` bytes must come: then nothing does, and the answer is `{"event":"res_get","id","big":true,"size"}`.
 pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let id = v["id"].as_str().context("missing id")?;
     let addr = v["addr"].as_str().and_then(rapp_net::res_addr::parse).filter(|(d, ..)| d == id && rapp_net::crypto::is_valid_id(d));
@@ -121,10 +128,13 @@ pub(crate) async fn get(hub: &Hub, v: &Value, stop: Stop) -> Result<Value> {
     let data = data_root(&home).context("no data here")?;
     let (ts, mut moved) = (SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), 0);
     let r = match store::local_path(&data, id, &path) {
-        Ok(dest) => fetch(&data, &dest, &Other { hub, host, stop }, &Want { term: &term, path: &path, ui: true }, &mut moved).await,
+        Ok(dest) => fetch(&data, &dest, &Other { hub, host, stop }, &Want { term: &term, path: &path, ui: true, ask_over: v["ask_over"].as_u64() }, &mut moved).await,
         Err("bad address") => bail!("bad address"),
         Err(e) => err(e),
     };
+    if r["error"] == BIG {
+        return Ok(json!({"event":"res_get","id":id,"big":true,"size":r["size"]}));
+    }
     note(hub, home, data, log::got(ts, Some(id), (&term, &path), true, moved, &r)).await;
     if let Some(e) = r["error"].as_str() {
         bail!("{e}");
