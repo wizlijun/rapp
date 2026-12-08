@@ -391,7 +391,14 @@ class _HomeScreenState extends State<HomeScreen> {
   VoidCallback? _filesOf(HomeItem card) {
     final at = card.termAt;
     if (at == null) return null;
-    return () => showFilesSheet(context, state: _s, device: at.device, term: at.term);
+    return () => showFilesSheet(context, state: _s, device: at.device, term: at.term, enter: _enterApp);
+  }
+
+  /// Into the app a file was opened with on its device, unless the person left this page meanwhile.
+  void _enterApp(String key) {
+    if (!mounted) return;
+    setState(() => _nav.cameFrom = null);
+    _enter.follow(key);
   }
 
   void _editIn(HomeItem item, String text) {

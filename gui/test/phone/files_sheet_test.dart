@@ -19,6 +19,7 @@ class _Gets implements FileGet {
   final _done = Completer<GotFile>();
   @override
   Future<GotFile> get done => _done.future;
+  void big() => _done.completeError(const FileTooBig(6 * 1024 * 1024));
   @override
   void stop() {}
 }
@@ -34,11 +35,18 @@ class _Files implements FilesApi {
     return listing();
   }
 
+  final gets = <_Gets>[];
   @override
-  FileGet get(String device, String addr, {int? askOver}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
     got.add(addr);
-    return _Gets();
+    gets.add(_Gets());
+    return gets.last;
   }
+
+  /// Made in the test, not in setUp: its answers come in the test's own time.
+  late var there = Completer<({String app, String name})>();
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) => there.future;
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
@@ -52,10 +60,12 @@ void main() {
   late Directory tmp;
   late MainState s;
   late _Files api;
+  late List<String> entered;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('files_sheet_test');
     api = _Files();
+    entered = [];
   });
   tearDown(() {
     s.dispose();
@@ -71,7 +81,7 @@ void main() {
       theme: themeDataFor(RappTheme.matrix),
       home: Builder(
         builder: (context) => TextButton(
-          onPressed: () => showFilesSheet(context, state: s, device: 'm1', term: 'term:pty:a'),
+          onPressed: () => showFilesSheet(context, state: s, device: 'm1', term: 'term:pty:a', enter: entered.add),
           child: const Text('go'),
         ),
       ),
@@ -106,6 +116,63 @@ void main() {
     await tester.tap(find.text('a.md'));
     await tester.pump(const Duration(seconds: 1));
     expect(api.got, [_f('a.md', 'said', base).addr]);
+  });
+
+  /// 「在远端打开」 was picked for a big file of the list.
+  Future<void> openThere(WidgetTester tester) async {
+    api.listing = () async => FileList([_f('a.mov', 'said', base)], opens: true);
+    await show(tester);
+    await tester.tap(find.text('a.mov'));
+    await tester.pump();
+    api.gets.single.big();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在远端打开'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a big one opened on its device: the sheet says so, then goes, and the session is entered', (tester) async {
+    await openThere(tester);
+    expect((api.lists, api.got.length), (1, 1));
+    expect(find.text('正在那台设备上打开…'), findsOneWidget);
+    api.there.complete((app: 'com.x', name: 'X'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.mov'), findsNothing);
+    expect(entered, ['m1/com.x']);
+    expect(s.currentKey, 'm1/com.x');
+  });
+
+  testWidgets('a tap on the line stops waiting; what went wrong stands there too', (tester) async {
+    await openThere(tester);
+    final note = find.byKey(const Key('files-note'));
+    expect(tester.getSize(note).height, greaterThanOrEqualTo(phoneTap));
+    await tester.tap(note);
+    await tester.pumpAndSettle();
+    expect(find.text('正在那台设备上打开…'), findsNothing);
+    api.there.complete((app: 'com.x', name: 'X'));
+    await tester.pumpAndSettle();
+    expect(entered, isEmpty);
+    expect(find.text('a.mov'), findsOneWidget);
+    api.there = Completer();
+    await tester.tap(find.text('a.mov'));
+    await tester.pump();
+    api.gets.last.big();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在远端打开'));
+    api.there.completeError(const FileError('no app'));
+    await tester.pumpAndSettle();
+    expect(find.text('那台设备上没有能打开它的应用'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('closed while it waits: the session is entered all the same', (tester) async {
+    await openThere(tester);
+    await tester.tapAt(const Offset(195, 20));
+    await tester.pumpAndSettle();
+    expect(find.text('a.mov'), findsNothing);
+    api.there.complete((app: 'com.x', name: 'X'));
+    await tester.pumpAndSettle();
+    expect(entered, ['m1/com.x']);
+    expect(find.text('go'), findsOneWidget);
   });
 
   testWidgets('a list that fails says so, and 再试一次 asks again', (tester) async {

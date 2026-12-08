@@ -53,16 +53,19 @@ class TermFile {
 /// The files of a session, as one answer told them.
 @immutable
 class FileList {
-  const FileList(this.items, {this.looked = true});
+  const FileList(this.items, {this.looked = true, this.opens = false});
 
   final List<TermFile> items;
 
   /// The device read its screen for this. Else it could not just now, and nothing is known of what is written there.
   final bool looked;
 
+  /// The device can open a file of the session itself ([FilesApi.openThere]).
+  final bool opens;
+
   /// Of a reply; null when that does not say whether the screen was looked at: the device is from before it did.
   static FileList? from(Map<String, dynamic> m) => switch (m['looked']) {
-        final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked),
+        final bool looked => FileList(TermFile.listFrom(m['items']), looked: looked, opens: m['opens'] == true),
         _ => null,
       };
 }
@@ -113,6 +116,12 @@ const oldService = 'old service';
 /// How a put ended that nobody answered, by how much of it had gone as last told (null: nothing was).
 String unanswered((int sent, int size)? far) => far == null || far.$1 == far.$2 ? noAnswer : brokenOff;
 
+/// The app of a `res_open` reply, and what it is called. Fails with a [FileError] when it names none.
+({String app, String name}) openedIn(Map<String, dynamic> m) => switch (m) {
+      {'app': final String app, 'name': final String name} when app.isNotEmpty => (app: app, name: name),
+      _ => throw const FileError('bad reply'),
+    };
+
 /// One file on its way here.
 abstract class FileGet {
   /// Fails with a [FileError].
@@ -137,8 +146,13 @@ abstract class FilesApi {
   Future<FileList?> list(String device, String term);
 
   /// Gets a file for a person who tapped it: nothing else may call this (spec §4.4). When more than [askOver] bytes must
-  /// come, it fails with [FileTooBig] instead; null: however many.
-  FileGet get(String device, String addr, {int? askOver});
+  /// come, it fails with [FileTooBig] instead; null: however many. [refs]: what a document refers to comes too, as far as
+  /// it does in about 15 s, before it is done.
+  FileGet get(String device, String addr, {int? askOver, bool refs = false});
+
+  /// Opens a file with the default app of its own device, for a person who asked for that; nothing comes here. That app,
+  /// as a session of [device] is opened by. It can take the device 45 s. Fails with a [FileError].
+  Future<({String app, String name})> openThere(String device, String addr);
 
   /// Puts [file] of this device into session [term] of [device], for a person who sends it. [onProgress] is told at most 4
   /// times a second, or never (an older service). [again]: it was put before and did not succeed, so it may be there.

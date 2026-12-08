@@ -105,6 +105,19 @@ void main() {
     expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"keep_awake":false'));
     expect(UiPrefs.load(tmp.path).keepAwake, isFalse);
   });
+  test('ask_over_mb: one of four sizes, 5 when missing or anything else', () {
+    expect(UiPrefs().askOverMb, 5);
+    for (final mb in askOverSizes) {
+      UiPrefs(askOverMb: mb).save(tmp.path);
+      expect(File('${tmp.path}/gui.json').readAsStringSync(), contains('"ask_over_mb":$mb'));
+      expect(UiPrefs.load(tmp.path).askOverMb, mb);
+    }
+    expect(askOverSizes, [1, 5, 20, 100]);
+    for (final bad in ['7', '0', '-1', '"20"', 'null', '20.5']) {
+      File('${tmp.path}/gui.json').writeAsStringSync('{"ask_over_mb":$bad}');
+      expect(UiPrefs.load(tmp.path).askOverMb, 5, reason: bad);
+    }
+  });
   test('auto_save_traffic: on when missing, saved when off', () {
     File('${tmp.path}/gui.json').writeAsStringSync('{"theme":"matrix","start_fullscreen":true}');
     expect(UiPrefs.load(tmp.path).autoSaveTraffic, isTrue);

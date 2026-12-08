@@ -1187,7 +1187,16 @@ class HubFiles implements FilesApi {
   }
 
   @override
-  FileGet get(String device, String addr, {int? askOver}) => _HubGet(hub, device, addr, askOver);
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) => _HubGet(hub, device, addr, askOver, refs);
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) async {
+    try {
+      return openedIn(await hub._request({'cmd': 'res_open', 'id': device, 'addr': addr}, 'res_open'));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+  }
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
@@ -1231,8 +1240,8 @@ class _HubPut implements FilePut {
 }
 
 class _HubGet implements FileGet {
-  _HubGet(this._hub, String device, this._addr, int? askOver) {
-    done = _run(device, askOver);
+  _HubGet(this._hub, String device, this._addr, int? askOver, bool refs) {
+    done = _run(device, askOver, refs);
   }
 
   final HubClient _hub;
@@ -1241,9 +1250,9 @@ class _HubGet implements FileGet {
   @override
   late final Future<GotFile> done;
 
-  Future<GotFile> _run(String device, int? askOver) async {
+  Future<GotFile> _run(String device, int? askOver, bool refs) async {
     try {
-      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver}, 'res_get');
+      final m = await _hub._request({'cmd': 'res_get', 'id': device, 'addr': _addr, 'ask_over': ?askOver, if (refs) 'refs': true}, 'res_get');
       if (m['big'] == true) throw FileTooBig(m['size'] as int);
       return GotFile.fromJson(m);
     } on HubException catch (e) {

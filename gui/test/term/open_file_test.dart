@@ -7,10 +7,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rapp/android_channel.dart';
 import 'package:rapp/mobile_channel.dart';
+import 'package:rapp/phone/widgets.dart' show phoneTap;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/term/open_file.dart';
 import 'package:rapp/term/term_files.dart';
 import 'package:rapp/term/term_select.dart';
+import 'package:rapp/ui/controls.dart' show RappButton;
 
 import '../ui/helpers.dart';
 
@@ -36,22 +38,35 @@ class FakeFiles implements FilesApi {
   final gets = <FakeGet>[];
   final asked = <(String, String)>[];
   final overs = <int?>[];
+  final refs = <bool>[];
+
+  /// The addresses to be opened on the device, each answered by the test.
+  final theres = <(String, Completer<({String app, String name})>)>[];
 
   @override
   Future<FileList?> list(String device, String term) async => const FileList([]);
 
   @override
-  FileGet get(String device, String addr, {int? askOver}) {
+  FileGet get(String device, String addr, {int? askOver, bool refs = false}) {
     asked.add((device, addr));
     overs.add(askOver);
+    this.refs.add(refs);
     gets.add(FakeGet());
     return gets.last;
+  }
+
+  @override
+  Future<({String app, String name})> openThere(String device, String addr) {
+    theres.add((addr, Completer()));
+    return theres.last.$2.future;
   }
 
   @override
   FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
       throw UnimplementedError();
 }
+
+const askOver = 5 * 1024 * 1024;
 
 TermFile file(String name, {int? size = 10}) =>
     TermFile(addr: 'rapp://111/t/w/$name', path: '/w/$name', size: size, seen: [name]);
@@ -62,6 +77,15 @@ void main() {
   late List<String> opened, shown;
   late List<TermFile> confirms;
   late bool yes, opens, listFails;
+
+  /// What the last list said of the device, and what was asked with 「在远端打开」 in it.
+  late bool? canThere;
+  late List<bool> offered;
+  late int over;
+
+  /// The answer to the question; null: as [yes] says.
+  BigFile? answer;
+  late List<(String, String)> apps;
 
   /// What a writing means now, when a tap asks.
   late Future<TermFile?> Function(String written) meant;
@@ -80,8 +104,11 @@ void main() {
           lists++;
           if (listFails) throw StateError('offline');
           final l = listed;
-          return listHeld?.future ?? (l == null ? null : FileList(l));
+          return listHeld?.future ?? (l == null ? null : FileList(l, opens: true));
         },
+        askOver: () => over,
+        opens: () => canThere,
+        openApp: (app, name) => apps.add((app, name)),
         os: os,
         openLocal: (p) async {
           opened.add(p);
@@ -102,6 +129,11 @@ void main() {
     confirms = [];
     yes = opens = true;
     listFails = false;
+    canThere = false;
+    offered = [];
+    over = askOver;
+    answer = null;
+    apps = [];
     listHeld = null;
     openHeld = null;
     meant = (_) async => null;
@@ -114,9 +146,10 @@ void main() {
     mobileChannel = savedChannel;
   });
 
-  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), confirm: (f) async {
+  Future<void> tap(TermFile f) => o.open(FileTarget(f, f.seen.first), confirm: (f, {required there}) async {
         confirms.add(f);
-        return yes;
+        offered.add(there);
+        return answer ?? (yes ? BigFile.download : BigFile.cancel);
       });
 
   test('a small file is got and opened, with nothing said', () => fakeAsync((a) {
@@ -161,14 +194,14 @@ void main() {
       }));
 
   test('while the question is open nothing is said, and after it the get can be slow again', () => fakeAsync((a) {
-        final answer = Completer<bool>();
-        o.open(FileTarget(file('a.mov'), 'a.mov'), confirm: (_) => answer.future);
+        final answer = Completer<BigFile>();
+        o.open(FileTarget(file('a.mov'), 'a.mov'), confirm: (_, {required there}) => answer.future);
         a.elapse(const Duration(seconds: 1));
         expect(o.note.value, '正在取 a.mov…（点这里取消）');
         api.gets.last.big(askOver + 1);
         a.elapse(const Duration(seconds: 1));
         expect((o.note.value, o.fetching), (null, true));
-        answer.complete(true);
+        answer.complete(BigFile.download);
         a.elapse(const Duration(seconds: 1));
         expect((api.gets.length, o.note.value), (2, '正在取 a.mov…（点这里取消）'));
         o.stop();
@@ -188,6 +221,7 @@ void main() {
     api.gets.last.big(12 * 1024 * 1024);
     await t.pumpAndSettle();
     expect(find.text('a.mov 有 12 MB'), findsOneWidget);
+    expect(find.text('在远端打开'), findsNothing);
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
     expect((api.gets.length, o.fetching), (1, false));
@@ -195,7 +229,7 @@ void main() {
     await t.pump();
     api.gets.last.big(12 * 1024 * 1024);
     await t.pumpAndSettle();
-    await t.tap(find.text('下载并打开'));
+    await t.tap(find.text('仍然下载'));
     await t.pumpAndSettle();
     expect(api.gets, hasLength(3));
     api.gets.last.got(const GotFile('/c/a.mov'));
@@ -206,6 +240,152 @@ void main() {
     await t.pumpAndSettle();
     expect(api.gets, hasLength(3));
   });
+
+  testWidgets('the question offers to open it there too, on a phone with buttons high enough', (t) async {
+    late BuildContext context;
+    await t.pumpWidget(wrap(Builder(builder: (c) {
+      context = c;
+      return const SizedBox();
+    })));
+    canThere = true;
+    final f = FileTarget(file('a.mov'), 'a.mov');
+    final entered = <String>[];
+    for (final phone in [false, true]) {
+      openTarget(context, f, o, phoneEnter: phone ? entered.add : null);
+      await t.pump();
+      api.gets.last.big(6 * 1024 * 1024);
+      await t.pumpAndSettle();
+      for (final label in ['在远端打开', '仍然下载', '取消']) {
+        final b = find.widgetWithText(RappButton, label);
+        expect(b, findsOneWidget);
+        if (phone) expect(t.getSize(b).height, greaterThanOrEqualTo(phoneTap));
+      }
+      await t.tap(find.text('在远端打开'));
+      await t.pumpAndSettle();
+      api.theres.last.$2.complete((app: 'com.apple.QuickTimePlayerX', name: 'QuickTime Player'));
+      await t.pumpAndSettle();
+    }
+    expect(api.gets, hasLength(2), reason: 'only the two that asked');
+    expect(apps, hasLength(2));
+    expect(entered, ['111/com.apple.QuickTimePlayerX']);
+  });
+
+  group('open it there', () {
+    /// A big file was tapped and is asked about.
+    void big(FakeAsync a, {String name = 'a.mov'}) {
+      tap(file(name));
+      a.flushMicrotasks();
+      api.gets.last.big(askOver + 1);
+      a.flushMicrotasks();
+    }
+
+    test('is offered as the last list said; without one the list is asked for, not for long', () => fakeAsync((a) {
+          yes = false;
+          canThere = true;
+          big(a);
+          canThere = false;
+          big(a);
+          expect(offered, [true, false]);
+          expect(lists, 0);
+          canThere = null;
+          big(a);
+          expect((offered.last, lists), (true, 1));
+          listed = null;
+          big(a);
+          expect((offered.last, lists), (false, 2));
+          listFails = true;
+          big(a);
+          expect((offered.last, lists), (false, 3));
+          listFails = false;
+          listHeld = Completer();
+          big(a);
+          expect(offered, hasLength(5));
+          a.elapse(const Duration(seconds: 2));
+          expect((offered.length, offered.last), (6, false));
+        }));
+
+    test('nothing is got; then the app is opened here', () => fakeAsync((a) {
+          canThere = true;
+          answer = BigFile.there;
+          big(a);
+          expect((api.theres.single.$1, api.gets.length), ('rapp://111/t/w/a.mov', 1));
+          expect((o.note.value, o.fetching), ('正在那台设备上打开…', true));
+          // Its app can be slow to start.
+          a.elapse(const Duration(seconds: 44));
+          expect((o.note.value, apps.length), ('正在那台设备上打开…', 0));
+          api.theres.single.$2.complete((app: 'com.x', name: 'X'));
+          a.flushMicrotasks();
+          expect((o.note.value, o.fetching, api.gets.length), (null, false, 1));
+          expect(apps, [('com.x', 'X')]);
+          expect([...opened, ...shown], isEmpty);
+        }));
+
+    test('stopped: it is not waited for any more, and the late answer opens nothing', () => fakeAsync((a) {
+          canThere = true;
+          for (final fails in [false, true]) {
+            answer = BigFile.there;
+            big(a);
+            o.stop();
+            a.flushMicrotasks();
+            expect((o.note.value, o.fetching), (null, false));
+            final late = api.theres.last.$2;
+            fails ? late.completeError(const FileError('failed')) : late.complete((app: 'com.x', name: 'X'));
+            a.flushMicrotasks();
+            expect((apps.length, o.note.value), (0, null));
+          }
+        }));
+
+    test('what went wrong is said', () => fakeAsync((a) {
+          canThere = true;
+          answer = BigFile.there;
+          const words = {
+            'runnable': '这个文件能运行，没有在远端打开',
+            'no app': '那台设备上没有能打开它的应用',
+            'unknown op': '对方版本太旧',
+            'old version': '对方版本太旧',
+            'old service': '本机的 rApp 服务太旧，重启 rApp 再试',
+            'not supported': '那台设备不能打开文件',
+            'failed': '那台设备上的应用没有打开，再试一次',
+            'denied': '这个位置的文件不能打开',
+            'gone': '文件已经不在了',
+            'offline': '连不上对方',
+            'no session': '那个终端已经结束',
+            'not handed over': '这个文件不在清单里了，等一下再点',
+            'whatever': '那台设备上的应用没有打开，再试一次',
+          };
+          for (final MapEntry(:key, :value) in words.entries) {
+            big(a);
+            api.theres.last.$2.completeError(FileError(key));
+            a.flushMicrotasks();
+            expect((o.note.value, o.fetching), (value, false), reason: key);
+            a.elapse(const Duration(seconds: 10));
+            expect(o.note.value, isNull);
+          }
+          expect(apps, isEmpty);
+        }));
+  });
+
+  test('what a document refers to comes with every get', () => fakeAsync((a) {
+        listed = [file('a.md')];
+        tap(file('a.md'));
+        a.flushMicrotasks();
+        api.gets.last.fail('not handed over');
+        a.flushMicrotasks();
+        api.gets.last.big(askOver + 1);
+        a.flushMicrotasks();
+        expect(api.refs, [true, true, true]);
+      }));
+
+  test('how much is too much is asked at each tap', () => fakeAsync((a) {
+        for (final mb in [5, 1, 100]) {
+          over = mb * 1024 * 1024;
+          tap(file('a.mov'));
+          a.flushMicrotasks();
+          api.gets.last.got(const GotFile('/c/a.mov'));
+          a.flushMicrotasks();
+          expect(api.overs.last, mb * 1024 * 1024);
+        }
+      }));
 
   test('a_tap_takes_the_file_the_writing_means_now', () => fakeAsync((a) {
         final asked = <String>[];

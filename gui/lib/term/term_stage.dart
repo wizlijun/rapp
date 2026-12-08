@@ -80,6 +80,7 @@ class TermStage extends StatefulWidget {
     this.onWake,
     this.widthFit = false,
     this.cover = 0,
+    this.phoneEnter,
   });
 
   final MainState state;
@@ -108,6 +109,9 @@ class TermStage extends StatefulWidget {
   /// The phone (8d): how far up from the stage's bottom its own controls cover (the reply stack, the text area); the
   /// cursor row is kept above it as it is kept above the soft keyboard.
   final double cover;
+
+  /// The phone: see [openTarget].
+  final void Function(String key)? phoneEnter;
 
   @override
   State<TermStage> createState() => _TermStageState();
@@ -822,7 +826,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
     return null;
   }
 
-  void _open(TermTarget target) => openTarget(context, target, _opener);
+  void _open(TermTarget target) => openTarget(context, target, _opener, phoneEnter: widget.phoneEnter);
 
   /// The click, down or just lifted, opens nothing any more.
   void _dropOpen() {
@@ -1464,7 +1468,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
   }
 }
 
-/// What [opener] tells the person; a tap breaks off the get. Over the grid, and over the phone's reading view.
+/// What [opener] tells the person; a tap is its [FileOpener.stop]. Over the grid, and over the phone's reading view.
 class FileNote extends StatelessWidget {
   const FileNote(this.opener, {super.key});
   final FileOpener opener;

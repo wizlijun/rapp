@@ -29,6 +29,8 @@ import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/term/attach_source.dart';
 import 'package:rapp/term/files_api.dart';
+import 'package:rapp/term/open_file.dart' show openTarget;
+import 'package:rapp/term/term_select.dart' show FileTarget;
 import 'package:rapp/term/term_painter.dart';
 import 'package:rapp/term/term_session_port.dart' show putWord;
 import 'package:rapp/term/term_stage.dart';
@@ -56,7 +58,7 @@ class _Files extends FakeFiles {
   }
 
   @override
-  Future<FileList?> list(String device, String term) async => FileList(listed);
+  Future<FileList?> list(String device, String term) async => FileList(listed, opens: true);
 }
 
 /// A phone's: photos, the camera and files.
@@ -171,7 +173,7 @@ void main() {
     });
     t.onSend = (m) {
       if (m['cmd'] == 'open') {
-        t.emit({'event': 'opened', 'sid': 1, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req'], 'port': 5001, 'token': 'tk'});
+        t.emit({'event': 'opened', 'sid': m['app'] == 'com.x' ? 2 : 1, 'id': m['id'], 'app': m['app'], 'path': 'lan', 'req': m['req'], 'port': 5001, 'token': 'tk'});
       }
     };
     t.emit({
@@ -667,6 +669,39 @@ void main() {
       expect(calls, isEmpty);
       await tester.pump(const Duration(seconds: 1));
     });
+
+    for (final raw in [false, true]) {
+      testWidgets('opens a big one on its device, and goes into the app there${raw ? ', from 看原样 too' : ''}', (tester) async {
+        await start(tester);
+        if (raw) {
+          await tester.tap(find.byKey(const Key('raw-toggle')));
+          await tester.pump();
+          openTarget(tester.element(find.byType(TermStage)), const FileTarget(big, 'docs/b.pdf'), s.fileOpenerOf(1),
+              phoneEnter: tester.widget<TermStage>(find.byType(TermStage)).phoneEnter);
+          await tester.runAsync(flush);
+        } else {
+          await tap(tester, 'docs/b.pdf');
+        }
+        files.gets.single.big(6 * 1024 * 1024);
+        await tester.runAsync(flush);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('在远端打开'));
+        await tester.runAsync(flush);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('正在那台设备上打开…'), findsOneWidget);
+        files.theres.single.$2.complete((app: 'com.x', name: 'X'));
+        await tester.runAsync(() async {
+          for (var i = 0; i < 4; i++) {
+            await flush();
+          }
+        });
+        await tester.pump();
+        expect((nav.now, nav.entered, s.currentKey), (PhoneView.session, 'm1/com.x', 'm1/com.x'));
+        expect(files.gets, hasLength(1));
+        expect(calls, isEmpty);
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
 
     testWidgets('asks before a big one', (tester) async {
       await start(tester);

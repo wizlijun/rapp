@@ -805,7 +805,14 @@ void main() {
     Future<void> start(WidgetTester t, {List<String> screen = rows, int? hist}) async {
       model.apply(scr(screen, hist: hist, limit: hist == null ? null : 2000));
       fs.files = TermFiles(model: model, ask: () async => FileList(listed))..active = true;
-      fs.opener = FileOpener(api: api, device: 'd', meant: (_) async => null, list: () async => null);
+      fs.opener = FileOpener(
+          api: api,
+          device: 'd',
+          meant: (_) async => null,
+          list: () async => null,
+          askOver: () => 5 * 1024 * 1024,
+          opens: () => false,
+          openApp: (_, _) {});
       await show(t);
       await t.pump();
     }

@@ -700,8 +700,13 @@ class MainState extends ChangeNotifier {
         api: api,
         device: id,
         meant: (written) async => files()?.meant(written),
-        list: () => files()?.askNow() ?? api.list(id, app));
+        list: () => files()?.askNow() ?? api.list(id, app),
+        askOver: _askOver,
+        opens: () => id == data.deviceId() ? false : files()?.opens,
+        openApp: (app, name) => unawaited(openOrSwitch(id, app, name)));
   }
+
+  int _askOver() => prefs.askOverMb * 1024 * 1024;
 
   /// Who gets and opens the files of a session by device and session (the phone's lists), open or not: they know no
   /// writing on a screen, and live as long as the app.
@@ -711,8 +716,19 @@ class MainState extends ChangeNotifier {
   FileOpener? fileOpenerFor(String device, String term) {
     final api = _filesApi;
     if (api == null || !isPtyTerm(term)) return null;
+    bool? opens;
     return _listedOpeners['$device/$term'] ??= FileOpener(
-        api: api, device: device, meant: (_) async => null, list: () => api.list(device, term));
+        api: api,
+        device: device,
+        meant: (_) async => null,
+        list: () async {
+          final l = await api.list(device, term);
+          opens = l?.opens ?? opens;
+          return l;
+        },
+        askOver: _askOver,
+        opens: () => device == data.deviceId() ? false : opens,
+        openApp: (app, name) => unawaited(openOrSwitch(device, app, name)));
   }
 
   /// Each open text terminal has its files, asked for while it can be seen; those of sessions that went go too.
@@ -6319,6 +6335,12 @@ class MainState extends ChangeNotifier {
   void setAutoSaveTraffic(bool v) {
     prefs.autoSaveTraffic = v;
     _applyFps();
+    _save();
+  }
+
+  /// 「超过多大先问」: saved; a tap on a file reads it.
+  void setAskOverMb(int v) {
+    prefs.askOverMb = v;
     _save();
   }
 

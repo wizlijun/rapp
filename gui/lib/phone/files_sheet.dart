@@ -4,28 +4,31 @@ library;
 import 'package:flutter/material.dart';
 
 import '../term/files_api.dart';
-import '../term/open_file.dart' show openTarget;
+import '../term/open_file.dart' show FileOpener, openTarget;
 import '../term/term_select.dart' show FileTarget;
 import '../ui/load_row.dart' show memBytes;
 import '../ui/main_state.dart';
 import '../ui/tokens.dart';
 import 'widgets.dart';
 
-/// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it.
-Future<void> showFilesSheet(BuildContext context, {required MainState state, required String device, required String term}) {
+/// Lists what programs of session [term] on [device] handed over, newest first; a tap on one opens it. [enter] goes into
+/// the session with this key, which is being opened for a file that the device opened itself; the sheet is gone then.
+Future<void> showFilesSheet(BuildContext context,
+    {required MainState state, required String device, required String term, required void Function(String key) enter}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: RappTokens.of(context).float.first,
     elevation: 0,
-    builder: (_) => _FilesSheet(state: state, device: device, term: term),
+    builder: (_) => _FilesSheet(state: state, device: device, term: term, enter: enter),
   );
 }
 
 class _FilesSheet extends StatefulWidget {
-  const _FilesSheet({required this.state, required this.device, required this.term});
+  const _FilesSheet({required this.state, required this.device, required this.term, required this.enter});
   final MainState state;
   final String device, term;
+  final void Function(String key) enter;
 
   @override
   State<_FilesSheet> createState() => _FilesSheetState();
@@ -60,6 +63,15 @@ class _FilesSheetState extends State<_FilesSheet> {
     }
   }
 
+  void _open(TermFile f, FileOpener opener) {
+    // Read now: the sheet may be closed before the device answers.
+    final enter = widget.enter;
+    openTarget(context, FileTarget(f, f.path), opener, phoneEnter: (key) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+      enter(key);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = RappTokens.of(context);
@@ -69,7 +81,7 @@ class _FilesSheetState extends State<_FilesSheet> {
     final now = DateTime.now();
     Widget row(TermFile f) => InkWell(
           key: Key('file-${f.addr}'),
-          onTap: opener == null ? null : () => openTarget(context, FileTarget(f, f.path), opener),
+          onTap: opener == null ? null : () => _open(f, opener),
           child: Container(
             constraints: const BoxConstraints(minHeight: phoneTap),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -88,6 +100,23 @@ class _FilesSheetState extends State<_FilesSheet> {
               ],
             ),
           ),
+        );
+    // What the opener tells, at the bottom edge; a tap stops what it waits for.
+    Widget note(FileOpener opener) => ValueListenableBuilder(
+          valueListenable: opener.note,
+          builder: (context, text, _) => text == null
+              ? const SizedBox.shrink()
+              : InkWell(
+                  key: const Key('files-note'),
+                  onTap: opener.stop,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: phoneTap, minWidth: double.infinity),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: t.line))),
+                    alignment: Alignment.centerLeft,
+                    child: Text(text, style: style?.copyWith(color: t.text)),
+                  ),
+                ),
         );
     return SafeArea(
       child: DecoratedBox(
@@ -109,7 +138,10 @@ class _FilesSheetState extends State<_FilesSheet> {
                 )
               : files == null
                   ? const SizedBox(height: phoneTap)
-                  : ListView(shrinkWrap: true, children: [for (final f in files) row(f)]),
+                  : Column(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: ListView(shrinkWrap: true, children: [for (final f in files) row(f)])),
+                      if (opener != null) note(opener),
+                    ]),
         ),
       ),
     );

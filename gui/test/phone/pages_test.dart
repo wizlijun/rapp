@@ -338,6 +338,24 @@ void main() {
         expect(find.byType(AddDeviceForm), findsOneWidget);
       });
 
+      testWidgets('settings: 超过多大先问', (tester) async {
+        size(tester);
+        await boot(tester);
+        await tester.pumpWidget(app(th, SettingsPage(state: s, nav: nav)));
+        await tester.pump();
+        final box = find.byKey(const Key('ask-over'));
+        await tester.scrollUntilVisible(box, 200, scrollable: find.byType(Scrollable).first);
+        await tester.ensureVisible(box);
+        await tester.pump();
+        expect(find.text('超过多大先问'), findsOneWidget);
+        expect(tester.getSize(box).height, greaterThanOrEqualTo(56));
+        await tester.tap(box);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('100 MB'));
+        await tester.pumpAndSettle();
+        expect(s.prefs.askOverMb, 100);
+      });
+
       testWidgets('settings switches theme', (tester) async {
         size(tester);
         await boot(tester);

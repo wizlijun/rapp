@@ -42,6 +42,7 @@ import '../ui/tokens.dart';
 import '../term/term_model.dart';
 import 'attach_sheet.dart';
 import 'card_kit.dart';
+import 'enter_when_open.dart';
 import 'home_model.dart';
 import 'home_screen.dart' show phoneHomeModel;
 import 'form_button.dart';
@@ -81,6 +82,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   MainState get _s => widget.state;
   PhoneNav get _nav => widget.nav;
   late final PhoneCardKit _kit = PhoneCardKit(_s, _nav);
+  late final EnterWhenOpen _enter;
 
   /// How far up from the body's bottom the reply stack reaches (measured after each layout, 8c, 8d).
   final _stackCover = ValueNotifier<double>(0);
@@ -92,14 +94,21 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
   @override
   void initState() {
     super.initState();
+    _enter = EnterWhenOpen(_s, _nav);
     widget.onImmersive?.call(true);
   }
 
   @override
   void dispose() {
     widget.onImmersive?.call(false);
+    _enter.dispose();
     _stackCover.dispose();
     super.dispose();
+  }
+
+  /// Into the app a file was opened with on its device, unless the person went home meanwhile.
+  void _enterApp(String key) {
+    if (mounted) _enter.follow(key);
   }
 
   @override
@@ -266,6 +275,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
                 fit: false,
                 widthFit: true,
                 cover: cover,
+                phoneEnter: _enterApp,
               ),
             ),
           ),
@@ -356,7 +366,7 @@ class _PhoneSessionViewState extends State<PhoneSessionView> {
             top: phoneTap,
             bottom: cover,
             files: files?.files ?? const [],
-            onOpen: (target) => openTarget(context, target, opener),
+            onOpen: (target) => openTarget(context, target, opener, phoneEnter: _enterApp),
           ),
         ),
       ),
