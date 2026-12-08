@@ -216,4 +216,4 @@ pub fn opencode(lines: &[String]) -> Option<Seen>   // 带 SGR 的屏幕行
 ### Task 16: 收尾
 
 - [x] 真 OpenCode 重跑；README、实机检查项
-- [ ] 评审；门禁；合并到本机 `main`
+- [x] 评审；门禁；合并到本机 `main`
