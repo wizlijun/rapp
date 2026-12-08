@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rapp/embed/app_profile.dart';
+import 'package:rapp/embed/composer_model.dart';
 import 'package:rapp/embed/key_bar.dart';
 import 'package:rapp/embed/modifier_latch.dart';
 import 'package:rapp/embed/session_port.dart';
@@ -1293,6 +1295,7 @@ void main() {
   group('with the real terminal port', () {
     late ServerSocket worker;
     final conns = <Socket>[];
+    final got = <String>[];
 
     int opens() => t.sent.where((m) => m['cmd'] == 'open').length;
 
@@ -1316,7 +1319,7 @@ void main() {
       });
       worker.listen((c) {
         conns.add(c);
-        c.listen((_) {}, onError: (_) {});
+        c.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter()).listen(got.add, onError: (_) {});
         c.write('${jsonEncode({'t': 'panes', 'panes': [
               {'id': '%3', 'win': '@1', 'window': 'w', 'title': 't', 'command': 'claude',
                'cols': 80, 'rows': 24, 'dead': false, 'active': true},
@@ -1337,6 +1340,34 @@ void main() {
       addTearDown(real.dispose);
       s.openOrSwitch('111', app, 'work');
     }
+
+    test('another tab is looked at before the paste is answered: the Return goes into the one that has the text', () async {
+      got.clear();
+      await openOn((c) {});
+      await until(() => s.currentRemote?.ready ?? false);
+      final rs = s.currentRemote!, real = s.termPort!;
+      rs.setProfile(const ResolvedProfile(afterSend: AfterSend.pressReturn));
+      Map<String, Object?> pane(String id) => {
+            'id': id, 'win': id, 'window': 'w', 'title': 't', 'command': 'zsh',
+            'cols': 80, 'rows': 24, 'dead': false, 'active': id == '%3',
+          };
+      conns.single.write('${jsonEncode({'t': 'panes', 'panes': [pane('%3'), pane('%4')]})}\n');
+      await until(() => real.panes(rs.sid).length == 2);
+      real.view(rs.sid, 3, 80, 24);
+      rs.composer.draft = 'rm x';
+      real.composerSend(rs.sid, (await rs.composer.submit() as SubmitPieces).pieces);
+      await until(() => got.any((l) => l.contains('"text"')));
+      real.view(rs.sid, 4, 80, 24);
+      conns.single.write('${jsonEncode({'t': 'pasted', 'ok': true})}\n');
+      await until(() => got.any((l) => l.contains('"keys"')));
+      Object? paneOf(String t) => (jsonDecode(got.singleWhere((l) => l.contains('"$t"'))) as Map)['pane'];
+      expect((paneOf('text'), paneOf('keys')), ('%3', '%3'));
+      // An empty send is a Return for what is in view.
+      got.clear();
+      rs.pressReturn();
+      await until(() => got.any((l) => l.contains('"keys"')));
+      expect(paneOf('keys'), '%4');
+    });
 
     test('a terminal whose link drops reconnects by itself like an app session', () async {
       await openOn((c) => Future<void>.delayed(const Duration(milliseconds: 50), c.destroy));

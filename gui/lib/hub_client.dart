@@ -72,6 +72,11 @@ class HubException implements Exception {
   String toString() => message;
 }
 
+/// The hub went before it answered.
+class HubGone extends HubException {
+  HubGone(super.message);
+}
+
 /// A restore that stopped part way: [ids] opened before [message] stopped it.
 class RestoreStopped extends HubException {
   RestoreStopped(super.message, this.ids);
@@ -974,6 +979,10 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     return p.completer.future;
   }
 
+  /// Who is told how far each put is, by its tag.
+  final _puts = <String, void Function(int sent, int size)>{};
+  int _nextPut = 1;
+
   void _send(Map<String, dynamic> cmd) {
     if (!alive) return;
     try {
@@ -992,6 +1001,11 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
     final m = decodeLine(line);
     if (m == null) return;
     final event = m['event'];
+    if (event == 'res_put_progress') {
+      // Several times a second, and only for the one who puts it: no listener is told.
+      if (m case {'tag': final String tag, 'sent': final int sent, 'size': final int size}) _puts[tag]?.call(sent, size);
+      return;
+    }
     switch (event) {
       case 'hosts':
         hostsKnown = true;
@@ -1140,7 +1154,7 @@ class HubClient extends ChangeNotifier implements ServiceSwitchApi {
 
   void _forget(String why) {
     for (final p in _pending.values) {
-      p.completer.completeError(HubException(why));
+      p.completer.completeError(HubGone(why));
     }
     _pending.clear();
     _sessions.clear();
@@ -1168,6 +1182,46 @@ class HubFiles implements FilesApi {
 
   @override
   FileGet get(String device, String addr, {int? askOver}) => _HubGet(hub, device, addr, askOver);
+
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) =>
+      _HubPut(hub, {'cmd': 'res_put', 'id': device, 'term': term, 'file': file, if (again) 'again': true}, onProgress);
+}
+
+class _HubPut implements FilePut {
+  _HubPut(this._hub, Map<String, dynamic> cmd, void Function(int, int)? onProgress) : _tag = 'put-${_hub._nextPut++}' {
+    done = _run(cmd, onProgress);
+  }
+
+  final HubClient _hub;
+  final String _tag;
+
+  @override
+  late final Future<String> done;
+
+  Future<String> _run(Map<String, dynamic> cmd, void Function(int, int)? onProgress) async {
+    (int, int)? far;
+    _hub._puts[_tag] = (sent, size) {
+      far = (sent, size);
+      onProgress?.call(sent, size);
+    };
+    try {
+      final m = await _hub._request({...cmd, 'tag': _tag}, 'res_put');
+      if (m['path'] case final String path) return path;
+      throw const FileError('bad reply');
+    } on HubGone {
+      throw FileError(unanswered(far));
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    } finally {
+      _hub._puts.remove(_tag);
+    }
+  }
+
+  @override
+  void stop() {
+    if (_hub._puts.containsKey(_tag)) _hub._send({'cmd': 'res_stop', 'tag': _tag});
+  }
 }
 
 class _HubGet implements FileGet {

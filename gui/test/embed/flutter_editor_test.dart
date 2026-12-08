@@ -297,6 +297,98 @@ void main() {
     }, variant: TargetPlatformVariant.only(platform));
   }
 
+  testWidgets('removeMark takes one chip out; the caret and a selection keep their place', (tester) async {
+    await tester.pumpWidget(_host(ed));
+    final c = tester.widget<TextField>(find.byKey(const Key('composer-field'))).controller!;
+    final mark = blockMarks[0], m = String.fromCharCode(mark);
+    ed.chips({mark: 'a'});
+    for (final (sel, want) in [
+      (const TextSelection.collapsed(offset: 1), const TextSelection.collapsed(offset: 1)),
+      (const TextSelection.collapsed(offset: 2), const TextSelection.collapsed(offset: 2)),
+      (const TextSelection.collapsed(offset: 4), const TextSelection.collapsed(offset: 3)),
+      (const TextSelection(baseOffset: 4, extentOffset: 1), const TextSelection(baseOffset: 3, extentOffset: 1)),
+    ]) {
+      ed.setText('一二$m三四');
+      ed.selection = sel;
+      final changed = log.changed;
+      ed.removeMark(mark);
+      expect(await ed.read(), '一二三四');
+      expect(c.selection, want);
+      expect(log.changed, changed + 1);
+    }
+    final changed = log.changed;
+    ed.removeMark(mark); // not there
+    expect(log.changed, changed);
+  });
+
+  testWidgets('removeMark while composing: after the commit, and the committed text stays', (tester) async {
+    await tester.pumpWidget(_host(ed));
+    final mark = blockMarks[0], m = String.fromCharCode(mark);
+    ed.chips({mark: 'a'});
+    ed.setText('$m看');
+    ed.focus();
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(TextEditingValue(
+        text: '$m看ni', selection: const TextSelection.collapsed(offset: 4), composing: const TextRange(start: 2, end: 4)));
+    ed.removeMark(mark);
+    expect(ed.text, '$m看ni');
+    tester.testTextInput
+        .updateEditingValue(TextEditingValue(text: '$m看你', selection: const TextSelection.collapsed(offset: 3)));
+    expect(ed.text, '看你');
+    expect(ed.selection, const TextSelection.collapsed(offset: 2));
+  });
+
+  testWidgets('read while composing: the text with the edits that wait, as the commit will leave it', (tester) async {
+    await tester.pumpWidget(_host(ed));
+    ed.focus();
+    await tester.pump();
+    ed.setText('甲乙');
+    const composing = TextEditingValue(
+        text: '甲ni乙', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 1, end: 3));
+    tester.testTextInput.updateEditingValue(composing);
+    ed.insert('一');
+    expect(await ed.read(), '甲ni一乙', reason: 'behind the composition');
+    ed.insert('二');
+    ed.removeMark('一'.codeUnitAt(0));
+    expect(await ed.read(), '甲ni二乙');
+    expect(ed.text, '甲ni乙');
+    tester.testTextInput
+        .updateEditingValue(const TextEditingValue(text: '甲你乙', selection: TextSelection.collapsed(offset: 2)));
+    expect(ed.text, '甲你二乙');
+    tester.testTextInput.updateEditingValue(composing);
+    ed.setText('换');
+    ed.insert('了');
+    expect(await ed.read(), '换了');
+  });
+
+  testWidgets('Android: a send while composing puts what waits where a read had it', (tester) async {
+    final android = FlutterEditor(takeComposing: true)..handlers = log.handlers;
+    addTearDown(android.dispose);
+    await tester.pumpWidget(_host(android));
+    android.focus();
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+        text: '甲ni乙', selection: TextSelection.collapsed(offset: 3), composing: TextRange(start: 1, end: 3)));
+    android.insert('一');
+    final seen = await android.read();
+    expect(seen, '甲ni一乙');
+    expect(await android.take(), seen);
+  });
+
+  testWidgets('disposed while composing: a take that waits gets the edits that waited', (tester) async {
+    final gone = FlutterEditor(takeComposing: false)..handlers = log.handlers;
+    await tester.pumpWidget(_host(gone));
+    gone.focus();
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(
+        text: 'ni', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 0, end: 2)));
+    gone.insert('一');
+    final taken = gone.take();
+    await tester.pumpWidget(const SizedBox());
+    gone.dispose();
+    expect(await taken, 'ni一');
+  });
+
   testWidgets('⌘V reports a paste and inserts nothing itself', (tester) async {
     await tester.pumpWidget(_host(ed));
     ed.focus();
@@ -373,7 +465,7 @@ void main() {
     await tester.pump();
     ed.insert('X');
     await tester.pump();
-    expect(await ed.read(), 'ni');
+    expect(ed.text, 'ni');
     tester.testTextInput.updateEditingValue(const TextEditingValue(text: '你', selection: TextSelection.collapsed(offset: 1)));
     await tester.pump();
     expect(await ed.read(), '你X');
@@ -928,7 +1020,7 @@ void main() {
       fake.push(const RimeUpdate(preedit: 'ni hao', input: 'nihao'));
       ed.insert('[语音]');
       ed.insert('!');
-      expect(await ed.read(), '', reason: 'the commit is still on its way');
+      expect(ed.text, '', reason: 'the commit is still on its way');
       await tester.pump();
       expect(fake.calls.where((c) => c == 'flush'), hasLength(1), reason: 'one flush in flight at a time');
       expect(await ed.read(), 'nihao[语音]!');

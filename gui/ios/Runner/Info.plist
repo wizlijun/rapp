@@ -28,6 +28,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>拍照后作为附件发给远程终端</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接同一网络里你自己的电脑</string>
 	<key>NSMicrophoneUsageDescription</key>

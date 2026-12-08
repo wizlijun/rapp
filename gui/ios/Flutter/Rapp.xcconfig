@@ -2,9 +2,9 @@
 RAPP_RUST_TARGET = $(SRCROOT)/../../rust/target
 RAPP_HUB_LIB[sdk=iphoneos*] = $(RAPP_RUST_TARGET)/aarch64-apple-ios/release/librapp_hub_ffi.a
 RAPP_HUB_LIB[sdk=iphonesimulator*] = $(RAPP_RUST_TARGET)/aarch64-apple-ios-sim/release/librapp_hub_ffi.a
-// Nothing in Swift calls the hub, so the four C functions are roots: they bring in what they need, and release
+// Nothing in Swift calls the hub, so the C functions Dart calls are roots: they bring in what they need, and release
 // dead-stripping keeps it. No -force_load: ONNX Runtime (speech-xasr) has some objects twice, which clash when all load.
-RAPP_HUB_ROOTS = -Wl,-u,_rapp_hub_start -Wl,-u,_rapp_hub_send -Wl,-u,_rapp_hub_stop -Wl,-u,_rapp_hub_free_line
+RAPP_HUB_ROOTS = -Wl,-u,_rapp_hub_start_port -Wl,-u,_rapp_hub_send -Wl,-u,_rapp_hub_stop
 OTHER_LDFLAGS = $(inherited) $(RAPP_HUB_LIB) $(RAPP_HUB_ROOTS) -lc++ -framework Security -framework SystemConfiguration
 // The hub is built for arm64 simulators only, like Flutter's simulator engine.
 ARCHS[sdk=iphonesimulator*] = arm64

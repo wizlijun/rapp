@@ -98,6 +98,11 @@ pub fn unasked(why: &str) -> &str {
     }
 }
 
+/// The error of a reply that is not `ok`.
+pub fn refusal(reply: &Value) -> String {
+    reply["error"].as_str().unwrap_or("bad reply").into()
+}
+
 /// Makes `dest` the file as it is now. The first reply tells whether the copy is still the same, so it is asked for what
 /// follows a copy of that size: nothing. Only then is it known whether `part` is the start of this file, and what to ask
 /// for. With a limit (`ask_over`) the first ask is for what lies behind any file: the size comes, and no byte.

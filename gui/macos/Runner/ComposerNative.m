@@ -82,8 +82,16 @@ static BOOL RappIsHotkey(unsigned short code, NSEventModifierFlags flags){
          layoutManager:(NSLayoutManager *)layout {[self drawWithFrame:frame inView:view];}
 @end
 
+/// Whose a drag over the editor is.
+typedef NS_ENUM(NSInteger, RappDrag) {
+    RappDragText,    // the text view's
+    RappDragFiles,   // the owner's fileDrop's
+    RappDragRefused,
+};
+
 @interface RappComposerText : NSTextView
 @property(nonatomic,weak) RappComposerView *owner;
+@property(nonatomic) RappDrag drag;
 @property(nonatomic,copy) NSDictionary *normalSelection;
 @property(nonatomic) BOOL editingIME;
 @end
@@ -174,6 +182,42 @@ static BOOL RappIsHotkey(unsigned short code, NSEventModifierFlags flags){
     if(!parts.count)return NO;
     [pasteboard declareTypes:@[NSPasteboardTypeString] owner:nil];
     return [pasteboard setString:[parts componentsJoinedByString:@"\n"] forType:NSPasteboardTypeString];
+}
+// In a terminal, files dragged here are attachments, never their paths as text, also when text comes with them (Finder);
+// and a promise of a file (Photos, Mail), which the text view would take, is not taken.
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    RappComposerView *owner=self.owner;id<NSDraggingDestination> to=owner.fileDrop;
+    NSPasteboard *board=sender.draggingPasteboard;
+    self.drag=RappDragText;
+    if(to){
+        if([board availableTypeFromArray:@[NSPasteboardTypeFileURL]])self.drag=RappDragFiles;
+        else if([board availableTypeFromArray:NSFilePromiseReceiver.readableDraggedTypes])self.drag=RappDragRefused;
+    }
+    if(self.drag==RappDragFiles)return [to draggingEntered:sender];
+    return self.drag==RappDragText?[super draggingEntered:sender]:NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    RappComposerView *owner=self.owner;
+    if(self.drag==RappDragFiles)return [owner.fileDrop draggingUpdated:sender];
+    return self.drag==RappDragText?[super draggingUpdated:sender]:NSDragOperationNone;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    RappComposerView *owner=self.owner;
+    if(self.drag==RappDragFiles)[owner.fileDrop draggingExited:sender];
+    else if(self.drag==RappDragText)[super draggingExited:sender];
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    RappComposerView *owner=self.owner;
+    if(self.drag==RappDragFiles)return [owner.fileDrop prepareForDragOperation:sender];
+    return self.drag==RappDragText && [super prepareForDragOperation:sender];
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    RappComposerView *owner=self.owner;
+    if(self.drag==RappDragFiles)return [owner.fileDrop performDragOperation:sender];
+    return self.drag==RappDragText && [super performDragOperation:sender];
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
+    if(self.drag==RappDragText)[super concludeDragOperation:sender];
 }
 - (void)paste:(id)sender {
     RappComposerView *owner=self.owner;if(owner.event)owner.event(@"paste",nil,nil);}
@@ -456,6 +500,20 @@ static NSColor *ComposerColor(NSNumber *argb) {
                 BOOL wasEditing=view.text.editingIME;view.text.editingIME=YES;
                 [view.text.textStorage replaceCharactersInRange:all withAttributedString:add];
                 [view.text setSelectedRange:NSMakeRange(add.length,0)];
+                [view.text didChangeText];view.text.editingIME=wasEditing;
+                view.text.typingAttributes=view.attributes;
+            }
+        }else if([method isEqual:@"removeMark"]){
+            // One chip, by its mark, as one undoable edit; the caret or selection keeps its place in the text.
+            NSRange at=value.length?[[view marked] rangeOfString:value options:NSLiteralSearch]:NSMakeRange(NSNotFound,0);
+            NSRange caret=view.text.selectedRange;
+            [view.text breakUndoCoalescing];
+            if(at.location!=NSNotFound && [view.text shouldChangeTextInRange:at replacementString:@""]){
+                BOOL wasEditing=view.text.editingIME;view.text.editingIME=YES;
+                [view.text.textStorage deleteCharactersInRange:at];
+                if(caret.location>at.location)caret.location--;
+                else if(NSMaxRange(caret)>at.location)caret.length--;
+                [view.text setSelectedRange:caret];
                 [view.text didChangeText];view.text.editingIME=wasEditing;
                 view.text.typingAttributes=view.attributes;
             }
