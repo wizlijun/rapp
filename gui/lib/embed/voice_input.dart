@@ -43,7 +43,7 @@ class VoiceTiming {
 /// model to download (the system's recognisers).
 class VoiceEngineStatus {
   const VoiceEngineStatus(
-      {required this.engine, this.kind, this.model, this.received = 0, this.total = 0, this.size = 0, this.error});
+      {required this.engine, this.kind, this.model, this.received = 0, this.total = 0, this.size = 0, this.error, this.micMode});
 
   /// `xasr`, `wx` (Windows), `apple`, `system`, `whisper` or `none`.
   final String engine;
@@ -63,6 +63,10 @@ class VoiceEngineStatus {
   /// Why the last attempt failed (`failed`): `wifi`, `network`, `check`, `unpack`, `load`, `disk` or `other`.
   final String? error;
 
+  /// The system microphone mode the user picked for rApp: `standard`, `isolation` (语音突显) or `wide`; null where
+  /// the system has none (only Apple's do).
+  final String? micMode;
+
   /// Null unless [m] is a map with a string `engine`.
   static VoiceEngineStatus? fromMap(Object? m) {
     if (m is! Map || m['engine'] is! String) return null;
@@ -76,6 +80,7 @@ class VoiceEngineStatus {
       total: n(m['total']),
       size: n(m['size']),
       error: s(m['error']),
+      micMode: s(m['mic_mode']),
     );
   }
 
@@ -165,6 +170,22 @@ class VoiceInput extends ChangeNotifier {
       return;
     }
     await refreshStatus();
+  }
+
+  /// 麦克风模式: native opens the system's microphone modes. What to tell the user when it cannot, else null.
+  Future<String?> chooseMicMode() async {
+    try {
+      return switch (await _channel.invokeMethod<Object?>('mic_mode')) {
+        'ok' => null,
+        'asked' => '允许使用麦克风后再点一次',
+        'denied' => '需要麦克风权限，在系统设置里打开',
+        _ => '现在打不开麦克风，稍后再试',
+      };
+    } on PlatformException {
+      return '现在打不开麦克风，稍后再试';
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   /// Asks native which engine it was built with (wx offline ASR design §5.3) and lets it get ready; [localDir]

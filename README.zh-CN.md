@@ -108,7 +108,7 @@ Linux 0.14.13 在应用画面和文字终端支持本地按住说话：长按右
 
 ## 许可证
 
-[GNU GPL v3](LICENSE)。
+[GNU GPL v3](LICENSE)，另有一条允许经 App Store 和 TestFlight 分发的[附加许可](LICENSE-APP-STORE.md)。
 
 ## 致谢
 

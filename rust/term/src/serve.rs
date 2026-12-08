@@ -109,12 +109,6 @@ const ASKER_GONE: &str = "the asker left before the terminal window was opened";
 /// The same for a reply.
 const REPLY_ASKER_GONE: &str = "the asker left before the reply was sent";
 
-/// The error for the system dialogs on this Mac's screen now ([`sysdialog::message`]); None when there are none.
-#[cfg(unix)]
-async fn dialog_up() -> Option<String> {
-    tokio::task::spawn_blocking(|| sysdialog::message(&sysdialog::on_screen())).await.ok().flatten()
-}
-
 pub struct ServeOpts {
     /// `term.json`, read afresh for every request.
     pub config: PathBuf,
@@ -130,6 +124,8 @@ pub struct ServeOpts {
     pub launchers_with: Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>,
     /// How long the terminal apps found are good for: one installed meanwhile shows after it.
     pub recheck: Duration,
+    /// Look for system dialogs with this instead of on the machine's screen, for tests.
+    pub dialogs_with: Option<Arc<dyn Fn() -> Vec<crate::pty::sysdialog::Dialog> + Send + Sync>>,
     /// Read the boot time with this instead of the machine's own, for tests.
     pub boot_with: Option<fn() -> Option<u64>>,
     /// How long a new terminal's shell has to come to its first prompt, where the command it was opened for is typed.
@@ -148,6 +144,7 @@ impl ServeOpts {
             launchers_with: None,
             // Linux rechecks the desktop on demand.
             recheck: if cfg!(target_os = "linux") { Duration::ZERO } else { Duration::from_secs(30) },
+            dialogs_with: None,
             boot_with: None,
             prompt_wait: Duration::from_secs(20),
         }
@@ -298,6 +295,9 @@ pub struct Worker {
     launchers: Arc<Mutex<Launchers>>,
     /// One window opening at a time (an `open`, or one terminal of a `restore`).
     opening: tokio::sync::Mutex<()>,
+    /// The system dialogs the last failed open met.
+    #[cfg(unix)]
+    blamed: Mutex<sysdialog::Blamed>,
     /// Bumped when a rename is done, so every watch hears it and a watch does not wait out its `poll` to show the new name.
     rescan: tokio::sync::watch::Sender<u64>,
     /// The holder pid of each session id seen in a scan, kept while its socket file is there: a session missing
@@ -361,6 +361,8 @@ impl Worker {
             events,
             launchers,
             opening: Default::default(),
+            #[cfg(unix)]
+            blamed: Default::default(),
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             sweeping: Default::default(),
@@ -1249,6 +1251,21 @@ impl Worker {
         }
     }
 
+    /// The system dialogs on this Mac's screen now.
+    #[cfg(unix)]
+    async fn dialogs(&self) -> Vec<sysdialog::Dialog> {
+        let with = self.opts.dialogs_with.clone();
+        tokio::task::spawn_blocking(move || with.map_or_else(sysdialog::on_screen, |f| f())).await.unwrap_or_default()
+    }
+
+    /// The error for `dialogs`, over which an open failed; None when there are none.
+    #[cfg(unix)]
+    fn blame(&self, dialogs: &[sysdialog::Dialog]) -> Option<String> {
+        let m = sysdialog::message(dialogs)?;
+        self.blamed.lock().unwrap_or_else(|e| e.into_inner()).set(dialogs, Instant::now());
+        Some(m)
+    }
+
     #[cfg(unix)]
     #[allow(clippy::too_many_arguments)]
     async fn wait_for(
@@ -1270,13 +1287,15 @@ impl Worker {
             Vec::new()
         };
         // A system dialog on that Mac (a permission prompt, a security check) holds the window up with nothing on the
-        // asker's screen: one already up refuses at once, one that comes up while opening or waiting ends the wait,
-        // and the error says what it is so the person goes to answer it. Not with a test launcher.
-        let watch = cfg!(target_os = "macos") && with.is_none();
-        if watch {
-            if let Some(m) = dialog_up().await {
-                return Err(m);
-            }
+        // asker's screen: one that comes up while opening or waiting ends the wait, and the error says what it is so the
+        // person goes to answer it. One already up may be about anything: it is tried, and only when no window came is
+        // that one named. One an open failed over refuses the next at once, for as long as the window of the failed one
+        // may still come. Not with a test launcher.
+        let watch = self.opts.dialogs_with.is_some() || cfg!(target_os = "macos") && with.is_none();
+        let before = if watch { self.dialogs().await } else { Vec::new() };
+        let still = self.blamed.lock().unwrap_or_else(|e| e.into_inner()).of(&before, Instant::now(), LAUNCH_KEEP);
+        if let Some(m) = sysdialog::message(&still) {
+            return Err(m);
         }
         let mut opening = tokio::task::spawn_blocking({
             let app = app.clone();
@@ -1287,7 +1306,7 @@ impl Worker {
                 r = &mut opening => break r,
                 _ = tokio::time::sleep(DIALOG_EVERY), if watch => {
                     // The open runs on (it is bounded) and its window, if it comes, is found by the sweep or a list.
-                    if let Some(m) = dialog_up().await {
+                    if let Some(m) = self.blame(&sysdialog::fresh(&before, self.dialogs().await)) {
                         return Err(m);
                     }
                 }
@@ -1313,7 +1332,9 @@ impl Worker {
             let now = tokio::time::Instant::now();
             if watch && (now >= end || now - looked >= DIALOG_EVERY) {
                 looked = now;
-                if let Some(m) = dialog_up().await {
+                let up = self.dialogs().await;
+                let new = sysdialog::fresh(&before, up.clone());
+                if let Some(m) = self.blame(if new.is_empty() && now >= end { &up } else { &new }) {
                     return Err(m);
                 }
             }

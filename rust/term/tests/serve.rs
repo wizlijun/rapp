@@ -1897,6 +1897,83 @@ async fn serve_here(
     (port, stop, server)
 }
 
+/// The answer of [`serve_here`]'s `port` to `req`, and how long it took.
+async fn one_at(port: u16, req: Value) -> (Value, Duration) {
+    let began = Instant::now();
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    s.write_all(format!("{req}\n{TOKEN}\n").as_bytes()).await.unwrap();
+    let mut line = String::new();
+    timeout(Duration::from_secs(40), BufReader::new(&mut s).read_line(&mut line)).await.unwrap().unwrap();
+    (serde_json::from_str(&line).unwrap(), began.elapsed())
+}
+
+/// The system dialogs a test has on the screen.
+type Shown = std::sync::Arc<std::sync::Mutex<Vec<rapp_term::pty::sysdialog::Dialog>>>;
+
+fn dialog(id: u32, text: &str) -> rapp_term::pty::sysdialog::Dialog {
+    rapp_term::pty::sysdialog::Dialog { id, owner: "UserNotificationCenter".into(), text: text.into() }
+}
+
+/// Some program's firewall question nobody has answered.
+#[tokio::test]
+async fn a_dialog_that_was_there_before_stops_no_open() {
+    let dir = short_dir();
+    let (port, stop, server) =
+        serve_here(dir.path(), |o| o.dialogs_with = Some(std::sync::Arc::new(|| vec![dialog(1, "firewall")]))).await;
+    for _ in 0..2 {
+        let (v, _) = one_at(port, json!({"op": "open", "app": "Terminal"})).await;
+        assert!(v["id"].as_str().is_some_and(|t| t.starts_with("term:pty:")), "{v}");
+    }
+    end_all(&dir.path().join("term")).await;
+    let _ = stop.send(());
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn a_dialog_that_holds_up_an_open_stops_the_next_until_it_is_answered() {
+    let dir = short_dir();
+    let shown = Shown::default();
+    *shown.lock().unwrap() = vec![dialog(1, "firewall")];
+    let runs = dir.path().join("runs");
+    // Starts nothing.
+    let script = dir.path().join("none.sh");
+    std::fs::write(&script, format!("#!/bin/sh\necho x >> '{}'\n", runs.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let (port, stop, server) = serve_here(dir.path(), |o| {
+        o.launch_with = Some(script);
+        let shown = shown.clone();
+        o.dialogs_with = Some(std::sync::Arc::new(move || shown.lock().unwrap().clone()));
+    })
+    .await;
+    let launched = || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+    let open = || one_at(port, json!({"op": "open", "app": "Terminal"}));
+    let says = |text: &str| json!({"error": format!("a system dialog is up on that Mac (UserNotificationCenter): {text}")});
+
+    // It comes up once the window was asked for.
+    let (later, ran) = (shown.clone(), runs.clone());
+    tokio::spawn(async move {
+        while !ran.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        later.lock().unwrap().push(dialog(2, "consent"));
+    });
+    let (v, took) = open().await;
+    assert_eq!((v, launched()), (says("consent"), 1));
+    assert!(took < Duration::from_secs(8), "it did not wait for the window: {took:?}");
+    assert_eq!((open().await.0, launched()), (says("consent"), 1), "no second window to come with the first");
+
+    // Answered. The other one is named only once no window came, and then stops the next.
+    shown.lock().unwrap().pop();
+    let (v, took) = open().await;
+    assert_eq!((v, launched()), (says("firewall"), 2));
+    assert!(took >= Duration::from_secs(9), "{took:?}");
+    assert_eq!((open().await.0, launched()), (says("firewall"), 2));
+    shown.lock().unwrap().clear();
+    assert_eq!((open().await.0, launched()), (json!({"error": "the terminal window did not start in 10 s"}), 3));
+    let _ = stop.send(());
+    let _ = server.await;
+}
+
 /// A shell without the hook never says it is at its prompt: the terminal opened for the command goes again.
 #[tokio::test]
 async fn a_shell_that_never_prompts_is_ended_again() {
