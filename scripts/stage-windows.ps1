@@ -61,6 +61,31 @@ $conptyHashes = @(
     @{ Name = 'OpenConsole.exe'; Sha256 = 'b17e48b07ef153b420f0a6e178bacd31fb4c3390e21ae746586213fc0719a775' }
 )
 
+$ortHashes = @(
+    @{ Name = 'onnxruntime.dll'; Sha256 = '348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042' }
+)
+
+$vcRedistDlls = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+
+function Find-VcRedistDir {
+    $roots = @(
+        'C:\Program Files\Microsoft Visual Studio',
+        'C:\Program Files (x86)\Microsoft Visual Studio'
+    )
+    $found = @()
+    foreach ($root in $roots) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        $dirs = Get-ChildItem -Path $root -Directory -Recurse -ErrorAction SilentlyContinue | Where-Object {
+            $_.FullName -match 'VC\\Redist\\MSVC\\[^\\]+\\x64\\Microsoft\.VC\d+\.CRT$'
+        }
+        foreach ($d in $dirs) { $found += $d }
+    }
+    if ($found.Count -gt 0) {
+        return ($found | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+    }
+    return [Environment]::GetFolderPath('System')
+}
+
 $version = Get-WorkspaceVersion
 $appName = "app-$version"
 $buildProfile = if ($Release) { 'release' } else { 'debug' }
@@ -82,9 +107,11 @@ try {
 $targetDir = (ConvertFrom-Json $metadata).target_directory
 $builtDir = Join-Path $targetDir $buildProfile
 $conptyDir = Join-Path $targetDir 'conpty'
+$ortDir = Join-Path $targetDir 'onnxruntime'
 
-# Fetch and verify the pinned ConPTY runtime (conpty.dll + OpenConsole.exe).
+# Fetch and verify the pinned ConPTY runtime (conpty.dll + OpenConsole.exe) and ONNX Runtime (onnxruntime.dll).
 Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'fetch-conpty.ps1'), '-Out', $conptyDir) $repo
+Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'fetch-onnxruntime.ps1'), '-Out', $ortDir) $repo
 
 # Lay out. The version directory is rebuilt from scratch so nothing stale stays in it.
 $appDir = Join-Path $Out $appName
@@ -120,6 +147,24 @@ $conptyLicense = Join-Path $conptyDir 'LICENSE.ConPTY.txt'
 if (Test-Path -LiteralPath $conptyLicense) {
     Copy-Item -LiteralPath $conptyLicense -Destination (Join-Path $appDir 'LICENSE.ConPTY.txt') -Force
 }
+foreach ($o in $ortHashes) {
+    $from = Join-Path $ortDir $o.Name
+    if (-not (Test-Path -LiteralPath $from)) { throw "fetch-onnxruntime did not leave $from" }
+    Copy-Item -LiteralPath $from -Destination (Join-Path $appDir $o.Name) -Force
+}
+$ortLicense = Join-Path $ortDir 'LICENSE.ONNXRuntime.txt'
+if (Test-Path -LiteralPath $ortLicense) {
+    Copy-Item -LiteralPath $ortLicense -Destination (Join-Path $appDir 'LICENSE.ONNXRuntime.txt') -Force
+}
+$vcDir = Find-VcRedistDir
+foreach ($dll in $vcRedistDlls) {
+    $from = Join-Path $vcDir $dll
+    if (-not (Test-Path -LiteralPath $from)) {
+        $from = Join-Path ([Environment]::GetFolderPath('System')) $dll
+    }
+    if (-not (Test-Path -LiteralPath $from)) { throw "missing VC++ runtime DLL $dll" }
+    Copy-Item -LiteralPath $from -Destination (Join-Path $appDir $dll) -Force
+}
 Copy-Item -LiteralPath (Join-Path $appDir 'rapp-cli.exe') -Destination (Join-Path $binDir 'rapp.exe') -Force
 
 # One line, no BOM, no trailing newline: readers take the whole file as the directory name.
@@ -133,7 +178,7 @@ foreach ($name in $expected) {
     if (-not (Test-Path -LiteralPath (Join-Path $appDir $name))) { $bad += "missing $appName\$name" }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $binDir 'rapp.exe'))) { $bad += 'missing bin\rapp.exe' }
-foreach ($c in $conptyHashes) {
+foreach ($c in ($conptyHashes + $ortHashes)) {
     $staged = Join-Path $appDir $c.Name
     if (-not (Test-Path -LiteralPath $staged)) {
         $bad += "missing $appName\$($c.Name)"

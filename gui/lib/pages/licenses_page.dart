@@ -16,7 +16,7 @@ class OpenProject {
   final Set<TargetPlatform>? on;
 }
 
-const _xasrOn = {TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android};
+const _xasrOn = {TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.windows};
 const _touch = {TargetPlatform.iOS, TargetPlatform.android};
 
 /// The speech projects first. The same list, with the design references, is the READMEs' 致谢.
@@ -29,8 +29,8 @@ const _projects = [
       on: _xasrOn),
   OpenProject('ONNX Runtime（Microsoft）', '在本机运行语音模型', 'MIT', 'https://github.com/microsoft/onnxruntime', on: _xasrOn),
   OpenProject('ort（pyke）', 'ONNX Runtime 的 Rust 接口和编译好的库', 'MIT / Apache-2.0', 'https://github.com/pykeio/ort', on: _xasrOn),
-  OpenProject('voicekey', '安卓的录音和识别接口、Windows 的离线识别，改自它', 'Apache-2.0', 'https://github.com/J3n5en/voicekey',
-      on: {TargetPlatform.android, TargetPlatform.windows}),
+  OpenProject('voicekey', '安卓的录音和识别接口，改自它', 'Apache-2.0', 'https://github.com/J3n5en/voicekey',
+      on: {TargetPlatform.android}),
   OpenProject('librime', '内置输入法的引擎', 'BSD-3-Clause', 'https://github.com/rime/librime', on: _touch),
   OpenProject('雾凇拼音', '内置输入法的词库和方案', 'GPL-3.0', 'https://github.com/iDvel/rime-ice', on: _touch),
   OpenProject('gascity', '终端程序状态的探测和扫描，移植自它', 'MIT', 'https://github.com/gastownhall/gascity'),

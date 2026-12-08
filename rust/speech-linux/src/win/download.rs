@@ -1,7 +1,7 @@
-//! Official WeChat speech pack download (WinHTTP), MD5 verification (BCrypt), disk space check,
-//! and unpacking (`rapp_speech_wx::pack::unpack`).
+//! Official X-ASR speech pack download (WinHTTP via rapphub.com redirect), SHA-256 verification (BCrypt),
+//! disk space check, legacy WeChat model cleanup, and unpacking (`rapp_speech_xasr::pack::unpack`).
 
-use super::plan::{WxPackInfo, WxPaths};
+use super::plan::{XasrPackInfo, XasrPaths};
 use anyhow::{Context, Result};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -19,7 +19,7 @@ use windows::Win32::Networking::WinHttp::{
 use windows::Win32::Security::Cryptography::{
     BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash,
     BCryptHashData, BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE,
-    BCRYPT_MD5_ALGORITHM,
+    BCRYPT_SHA256_ALGORITHM,
 };
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
@@ -49,10 +49,21 @@ fn path_wide_null(p: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// Cleans leftover `.part` and `.tmp` from an interrupted download/unpack.
-pub fn clean_stale(paths: &WxPaths) {
+/// Cleans leftover `.part` and `.tmp` from an interrupted X-ASR download/unpack.
+pub fn clean_stale(paths: &XasrPaths) {
     let _ = fs::remove_file(&paths.part);
     let _ = fs::remove_dir_all(&paths.tmp);
+}
+
+/// Removes legacy WeChat model files (`local/wx-asr`, `.part`, `.tmp`) left by versions <= 0.15.147.
+pub fn clean_legacy(paths: &XasrPaths) {
+    for old in &paths.old {
+        if old.is_dir() {
+            let _ = fs::remove_dir_all(old);
+        } else if old.exists() {
+            let _ = fs::remove_file(old);
+        }
+    }
 }
 
 /// Checks if the volume hosting `dir` (or its nearest existing ancestor) has at least `needed` free bytes.
@@ -80,19 +91,19 @@ pub fn has_disk_room(dir: &Path, needed: u64) -> bool {
     }
 }
 
-/// Computes lowercase hex MD5 of a file in 1 MiB streaming chunks via Windows BCrypt.
-pub fn md5_hex_file(path: &Path) -> Result<String> {
+/// Computes lowercase hex SHA-256 of a file in 1 MiB streaming chunks via Windows BCrypt.
+pub fn sha256_hex_file(path: &Path) -> Result<String> {
     let mut file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut alg = BCRYPT_ALG_HANDLE::default();
     unsafe {
         BCryptOpenAlgorithmProvider(
             &mut alg,
-            BCRYPT_MD5_ALGORITHM,
+            BCRYPT_SHA256_ALGORITHM,
             PCWSTR::null(),
             Default::default(),
         )
         .ok()
-        .context("BCryptOpenAlgorithmProvider(MD5)")?;
+        .context("BCryptOpenAlgorithmProvider(SHA256)")?;
     }
     struct AlgGuard(BCRYPT_ALG_HANDLE);
     impl Drop for AlgGuard {
@@ -108,7 +119,7 @@ pub fn md5_hex_file(path: &Path) -> Result<String> {
     unsafe {
         BCryptCreateHash(alg, &mut hash, None, None, 0)
             .ok()
-            .context("BCryptCreateHash(MD5)")?;
+            .context("BCryptCreateHash(SHA256)")?;
     }
     struct HashGuard(BCRYPT_HASH_HANDLE);
     impl Drop for HashGuard {
@@ -133,13 +144,13 @@ pub fn md5_hex_file(path: &Path) -> Result<String> {
         }
     }
 
-    let mut digest = [0u8; 16];
+    let mut digest = [0u8; 32];
     unsafe {
         BCryptFinishHash(hash, &mut digest, 0)
             .ok()
             .context("BCryptFinishHash")?;
     }
-    let mut hex = String::with_capacity(32);
+    let mut hex = String::with_capacity(64);
     for b in digest {
         use std::fmt::Write as _;
         let _ = write!(hex, "{b:02x}");
@@ -306,10 +317,11 @@ where
     Ok(total_read)
 }
 
-/// Downloads, verifies (size + MD5), and unpacks the official WeChat speech pack.
+/// Downloads, verifies (size + SHA-256), and unpacks/converts the official X-ASR speech pack.
 pub fn download_and_unpack<FP, FU>(
-    pack: &WxPackInfo,
-    paths: &WxPaths,
+    pack: &XasrPackInfo,
+    attempt: u32,
+    paths: &XasrPaths,
     on_progress: FP,
     mut on_unpacking: FU,
 ) -> std::result::Result<(), DownloadError>
@@ -318,8 +330,9 @@ where
     FU: FnMut(),
 {
     let _ = fs::remove_file(&paths.part);
+    let url = pack.url_for_attempt(attempt);
     let res = (|| -> std::result::Result<(), DownloadError> {
-        let bytes = fetch_url_to_file(&pack.url, pack.size, &paths.part, on_progress)?;
+        let bytes = fetch_url_to_file(&url, pack.size, &paths.part, on_progress)?;
         on_unpacking();
         if bytes != pack.size {
             return Err(DownloadError::new(
@@ -327,15 +340,15 @@ where
                 format!("downloaded {bytes} bytes, expected {}", pack.size),
             ));
         }
-        let got_md5 = md5_hex_file(&paths.part)
-            .map_err(|e| DownloadError::new("check", format!("md5 failed: {e:#}")))?;
-        if got_md5 != pack.md5 {
+        let got_sha = sha256_hex_file(&paths.part)
+            .map_err(|e| DownloadError::new("check", format!("sha256 failed: {e:#}")))?;
+        if got_sha != pack.sha256 {
             return Err(DownloadError::new(
                 "check",
-                format!("MD5 mismatch: got {got_md5}, expected {}", pack.md5),
+                format!("SHA-256 mismatch: got {got_sha}, expected {}", pack.sha256),
             ));
         }
-        rapp_speech_wx::pack::unpack(&paths.part, &paths.model)
+        rapp_speech_xasr::pack::unpack(&paths.part, &paths.model)
             .map_err(|e| DownloadError::new("unpack", format!("{e:#}")))?;
         Ok(())
     })();
@@ -349,16 +362,16 @@ where
 
 /// Verifies a local `.part` file against `pack` and unpacks it (exposed for tests).
 #[cfg(test)]
-fn verify_and_unpack_local(pack: &WxPackInfo, paths: &WxPaths) -> Result<()> {
+fn verify_and_unpack_local(pack: &XasrPackInfo, paths: &XasrPaths) -> Result<()> {
     let meta = fs::metadata(&paths.part)?;
     if meta.len() != pack.size {
         anyhow::bail!("size mismatch: {} != {}", meta.len(), pack.size);
     }
-    let md5 = md5_hex_file(&paths.part)?;
-    if md5 != pack.md5 {
-        return Err(anyhow::anyhow!("MD5 mismatch: {md5} != {}", pack.md5));
+    let sha = sha256_hex_file(&paths.part)?;
+    if sha != pack.sha256 {
+        return Err(anyhow::anyhow!("SHA-256 mismatch: {sha} != {}", pack.sha256));
     }
-    rapp_speech_wx::pack::unpack(&paths.part, &paths.model)
+    rapp_speech_xasr::pack::unpack(&paths.part, &paths.model)
 }
 
 #[cfg(test)]
@@ -366,38 +379,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn md5_matches_rfc1321_vector() {
+    fn sha256_matches_standard_vector() {
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("vec.bin");
         fs::write(&f, b"hello world").unwrap();
-        assert_eq!(md5_hex_file(&f).unwrap(), "5eb63bbbe01eeed093cb22bb8f5acdc3");
+        assert_eq!(
+            sha256_hex_file(&f).unwrap(),
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
     }
 
     #[test]
     fn disk_room_check_handles_nonexistent_subdir() {
         let tmp = tempfile::tempdir().unwrap();
-        let nested = tmp.path().join("a").join("b").join("wx-asr");
+        let nested = tmp.path().join("a").join("b").join("x-asr");
         assert!(has_disk_room(&nested, 1024));
         assert!(!has_disk_room(&nested, u64::MAX));
     }
 
     #[test]
-    fn verify_rejects_wrong_size_or_md5() {
+    fn verify_rejects_wrong_size_or_sha256() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths = WxPaths::from_local_dir(tmp.path());
+        let paths = XasrPaths::from_local_dir(tmp.path());
         fs::write(&paths.part, b"abc").unwrap();
-        let pack = WxPackInfo {
-            url: "https://example.com/x.apk".into(),
+        let pack = XasrPackInfo {
+            url: "https://example.com/x.tar.bz2".into(),
             size: 4,
-            md5: "900150983cd24fb0d6963f7d28e17f72".into(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
         };
         assert!(verify_and_unpack_local(&pack, &paths).is_err());
 
-        let pack2 = WxPackInfo {
-            url: "https://example.com/x.apk".into(),
+        let pack2 = XasrPackInfo {
+            url: "https://example.com/x.tar.bz2".into(),
             size: 3,
-            md5: "00000000000000000000000000000000".into(),
+            sha256: "0000000000000000000000000000000000000000000000000000000000000000".into(),
         };
         assert!(verify_and_unpack_local(&pack2, &paths).is_err());
+    }
+
+    #[test]
+    fn clean_legacy_removes_old_wx_artifacts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = XasrPaths::from_local_dir(tmp.path());
+        fs::create_dir_all(&paths.old[0]).unwrap();
+        fs::write(paths.old[0].join("a"), b"1").unwrap();
+        fs::write(&paths.old[1], b"2").unwrap();
+        fs::create_dir_all(&paths.old[2]).unwrap();
+        clean_legacy(&paths);
+        for old in &paths.old {
+            assert!(!old.exists(), "{} still exists", old.display());
+        }
     }
 }

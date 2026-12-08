@@ -1,62 +1,84 @@
-//! Pure state-machine rules for Windows WeChat offline ASR + Windows system fallback,
-//! aligned 1:1 with macOS `Sources/RappSession/SpeechWx.swift`.
+//! Pure state-machine rules for Windows X-ASR offline speech + Windows system (SAPI 5) fallback,
+//! aligned 1:1 with macOS `Sources/RappSession/SpeechXasr.swift`.
+//!
+//! Only the user starts a download (全局设置 -> 语音识别 -> 下载); a hold-to-talk press never does.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WxPackInfo {
+pub struct XasrPackInfo {
     pub url: String,
     pub size: u64,
-    pub md5: String,
+    pub sha256: String,
 }
 
-impl WxPackInfo {
+impl XasrPackInfo {
     pub fn official() -> Self {
         Self {
-            url: rapp_speech_wx::pack::URL.to_string(),
-            size: rapp_speech_wx::pack::SIZE,
-            md5: rapp_speech_wx::pack::MD5.to_ascii_lowercase(),
+            url: rapp_speech_xasr::pack::URL.to_string(),
+            size: rapp_speech_xasr::pack::SIZE,
+            sha256: rapp_speech_xasr::pack::SHA256.to_ascii_lowercase(),
         }
     }
 
-    /// Free space needed before downloading: `.part` + inner zip + unpacked model coexist on disk.
+    /// Where the `attempt`th try downloads from: after a failure our site starts from another source (`?n=`).
+    pub fn url_for_attempt(&self, attempt: u32) -> String {
+        if attempt == 0 {
+            return self.url.clone();
+        }
+        let sep = if self.url.contains('?') { '&' } else { '?' };
+        format!("{}{}n={}", self.url, sep, attempt % 1000)
+    }
+
+    /// Free space needed before downloading: `.part` + unpacked ONNX graphs + converted ORT graphs
+    /// coexist on disk (3.6x the download; matches macOS `SpeechXasr.swift` and Dart `voiceModelNote`).
     pub fn room_needed(&self) -> u64 {
-        self.size.saturating_mul(3)
+        self.size.saturating_mul(4)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WxPaths {
+pub struct XasrPaths {
     pub model: PathBuf,
     pub part: PathBuf,
     pub tmp: PathBuf,
+    /// WeChat's model, which versions up to 0.15.147 downloaded and nothing reads any more.
+    pub old: [PathBuf; 3],
 }
 
-impl WxPaths {
+impl XasrPaths {
     pub fn from_local_dir(local_dir: &Path) -> Self {
         Self {
-            model: local_dir.join("wx-asr"),
-            part: local_dir.join("wx-asr.part"),
-            tmp: local_dir.join("wx-asr.tmp"),
+            model: local_dir.join("x-asr"),
+            part: local_dir.join("x-asr.part"),
+            tmp: local_dir.join("x-asr.tmp"),
+            old: [
+                local_dir.join("wx-asr"),
+                local_dir.join("wx-asr.part"),
+                local_dir.join("wx-asr.tmp"),
+            ],
         }
     }
 
     pub fn files_present(&self) -> bool {
-        self.model.is_dir()
+        self.model.join("encoder.ort").is_file()
+            && self.model.join("decoder.ort").is_file()
+            && self.model.join("joiner.ort").is_file()
+            && self.model.join("tokens.txt").is_file()
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveEngine {
-    Wx,
+    Xasr,
     System,
 }
 
 impl ActiveEngine {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Wx => "wx",
+            Self::Xasr => "xasr",
             Self::System => "system",
         }
     }
@@ -64,70 +86,17 @@ impl ActiveEngine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundWork {
-    None,
     Load,
     Download,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PressPlan {
-    pub engine: ActiveEngine,
-    pub work: BackgroundWork,
-}
+pub struct XasrPlan;
 
-pub struct WxPlan;
-
-impl WxPlan {
-    /// On launch (`engine` call): load existing model files; never auto-download until first press or explicit click.
-    pub fn launch(supported: bool, loaded: bool, busy: bool, files_present: bool) -> BackgroundWork {
-        if supported && !loaded && !busy && files_present {
-            BackgroundWork::Load
-        } else {
-            BackgroundWork::None
-        }
-    }
-
-    /// On hold-to-talk press: use `wx` once loaded, otherwise fall back to Windows system recognizer
-    /// while starting at most one background load/download job.
-    pub fn press<F: FnOnce() -> bool>(
-        supported: bool,
-        loaded: bool,
-        busy: bool,
-        files_present: bool,
-        room: F,
-    ) -> PressPlan {
-        if !supported {
-            return PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::None,
-            };
-        }
-        if loaded {
-            return PressPlan {
-                engine: ActiveEngine::Wx,
-                work: BackgroundWork::None,
-            };
-        }
-        if busy {
-            return PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::None,
-            };
-        }
-        if files_present {
-            return PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::Load,
-            };
-        }
-        PressPlan {
-            engine: ActiveEngine::System,
-            work: if room() {
-                BackgroundWork::Download
-            } else {
-                BackgroundWork::None
-            },
-        }
+impl XasrPlan {
+    /// Launch or a hold-to-talk press when the model is not yet loaded: load existing files on disk,
+    /// never auto-download.
+    pub fn should_load(supported: bool, loaded: bool, busy: bool, files_present: bool) -> bool {
+        supported && !loaded && !busy && files_present
     }
 }
 
@@ -144,13 +113,13 @@ pub enum ModelState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WxStatus {
+pub struct XasrStatus {
     pub engine: ActiveEngine,
     pub model: ModelState,
     pub size: Option<u64>,
 }
 
-impl WxStatus {
+impl XasrStatus {
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         supported: bool,
@@ -173,7 +142,7 @@ impl WxStatus {
         }
         if loaded {
             return Self {
-                engine: ActiveEngine::Wx,
+                engine: ActiveEngine::Xasr,
                 model: ModelState::Ready,
                 size,
             };
@@ -206,6 +175,7 @@ impl WxStatus {
     pub fn to_channel_json(&self) -> Value {
         let mut map = serde_json::Map::new();
         map.insert("engine".into(), json!(self.engine.as_str()));
+        map.insert("kind".into(), json!("xasr"));
         if let Some(size) = self.size {
             map.insert("size".into(), json!(size));
         }
@@ -247,110 +217,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn launch_loads_only_existing_files_and_never_downloads() {
-        assert_eq!(WxPlan::launch(true, false, false, true), BackgroundWork::Load);
-        assert_eq!(WxPlan::launch(true, false, false, false), BackgroundWork::None);
-        assert_eq!(WxPlan::launch(true, true, false, true), BackgroundWork::None);
-        assert_eq!(WxPlan::launch(true, false, true, true), BackgroundWork::None);
-        assert_eq!(WxPlan::launch(false, false, false, true), BackgroundWork::None);
+    fn should_load_only_when_supported_idle_and_files_present() {
+        assert!(XasrPlan::should_load(true, false, false, true));
+        assert!(!XasrPlan::should_load(true, false, false, false));
+        assert!(!XasrPlan::should_load(true, true, false, true));
+        assert!(!XasrPlan::should_load(true, false, true, true));
+        assert!(!XasrPlan::should_load(false, false, false, true));
     }
 
     #[test]
-    fn press_selects_wx_when_loaded_and_system_otherwise() {
-        let mut room_called = false;
-        let p = WxPlan::press(true, true, false, true, || {
-            room_called = true;
-            true
-        });
+    fn status_matches_macos_xasr_contract() {
+        let sz = Some(133_895_136);
         assert_eq!(
-            p,
-            PressPlan {
-                engine: ActiveEngine::Wx,
-                work: BackgroundWork::None
-            }
+            XasrStatus::of(false, false, false, None, false, false, None, false, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "unsupported", "size": 133_895_136})
         );
-        assert!(!room_called);
-
-        let p = WxPlan::press(true, false, false, false, || {
-            room_called = true;
-            true
-        });
         assert_eq!(
-            p,
-            PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::Download
-            }
+            XasrStatus::of(true, true, false, None, false, true, None, false, sz).to_channel_json(),
+            json!({"engine": "xasr", "kind": "xasr", "model": "ready", "size": 133_895_136})
         );
-        assert!(room_called);
-
-        let p = WxPlan::press(true, false, false, false, || false);
         assert_eq!(
-            p,
-            PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::None
-            }
+            XasrStatus::of(true, false, false, Some(4096), false, false, None, false, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "downloading", "received": 4096, "total": 133_895_136, "size": 133_895_136})
         );
-
-        let p = WxPlan::press(true, false, false, true, || panic!("room must not be checked"));
         assert_eq!(
-            p,
-            PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::Load
-            }
+            XasrStatus::of(true, false, false, Some(133_895_136), true, false, None, false, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "unpacking", "size": 133_895_136})
         );
-
-        let p = WxPlan::press(false, false, false, false, || panic!("room must not be checked"));
         assert_eq!(
-            p,
-            PressPlan {
-                engine: ActiveEngine::System,
-                work: BackgroundWork::None
-            }
+            XasrStatus::of(true, false, false, None, false, false, Some("network"), false, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "failed", "error": "network", "size": 133_895_136})
+        );
+        assert_eq!(
+            XasrStatus::of(true, false, false, None, false, false, None, true, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "disk_short", "size": 133_895_136})
+        );
+        assert_eq!(
+            XasrStatus::of(true, false, false, None, false, false, None, false, sz).to_channel_json(),
+            json!({"engine": "system", "kind": "xasr", "model": "missing", "size": 133_895_136})
         );
     }
 
     #[test]
-    fn status_matches_macos_contract() {
-        let sz = Some(102_920_639);
-        assert_eq!(
-            WxStatus::of(false, false, false, None, false, false, None, false, sz).to_channel_json(),
-            json!({"engine": "system", "model": "unsupported", "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, true, false, None, false, true, None, false, sz).to_channel_json(),
-            json!({"engine": "wx", "model": "ready", "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, false, false, Some(4096), false, false, None, false, sz).to_channel_json(),
-            json!({"engine": "system", "model": "downloading", "received": 4096, "total": 102_920_639, "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, false, false, Some(102_920_639), true, false, None, false, sz).to_channel_json(),
-            json!({"engine": "system", "model": "unpacking", "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, false, false, None, false, false, Some("network"), false, sz).to_channel_json(),
-            json!({"engine": "system", "model": "failed", "error": "network", "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, false, false, None, false, false, None, true, sz).to_channel_json(),
-            json!({"engine": "system", "model": "disk_short", "size": 102_920_639})
-        );
-        assert_eq!(
-            WxStatus::of(true, false, false, None, false, false, None, false, sz).to_channel_json(),
-            json!({"engine": "system", "model": "missing", "size": 102_920_639})
-        );
-    }
-
-    #[test]
-    fn official_pack_info_is_valid() {
-        let info = WxPackInfo::official();
-        assert!(info.url.starts_with("https://"));
+    fn official_pack_info_and_retry_url_are_valid() {
+        let info = XasrPackInfo::official();
+        assert!(info.url.starts_with("https://rapphub.com/dl/"));
         assert!(info.size > 0);
-        assert_eq!(info.md5.len(), 32);
-        assert_eq!(info.room_needed(), info.size * 3);
+        assert_eq!(info.sha256.len(), 64);
+        assert_eq!(info.room_needed(), info.size * 4);
+        assert_eq!(info.url_for_attempt(0), info.url);
+        assert_eq!(info.url_for_attempt(1), format!("{}?n=1", info.url));
+        assert_eq!(info.url_for_attempt(1002), format!("{}?n=2", info.url));
+    }
+
+    #[test]
+    fn files_present_checks_all_four_installed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = XasrPaths::from_local_dir(tmp.path());
+        assert!(!paths.files_present());
+        std::fs::create_dir_all(&paths.model).unwrap();
+        for f in ["encoder.ort", "decoder.ort", "joiner.ort"] {
+            std::fs::write(paths.model.join(f), b"x").unwrap();
+        }
+        assert!(!paths.files_present());
+        std::fs::write(paths.model.join("tokens.txt"), b"x").unwrap();
+        assert!(paths.files_present());
     }
 }
