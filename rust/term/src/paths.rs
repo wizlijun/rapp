@@ -5,6 +5,8 @@
 const MAX: usize = 400;
 /// A longer string is no path.
 const MAX_LEN: usize = 1024;
+/// At most this many rows are joined to a row: a boxed full-screen program fills every row, and a path rarely wraps more.
+const MAX_ROWS: usize = 6;
 
 /// The strings on `text` (the rows of a screen `cols` wide, joined by newlines) that look like paths, the lowest on the
 /// screen first, each once. The text has no wrap marks, so a row that fills the screen is also tried with the next row
@@ -22,7 +24,7 @@ pub fn written(text: &str, cols: u16, windows: bool) -> Vec<String> {
         // The row alone, and with the rows that follow it as long as the row before them is full; longest first.
         let mut lines = vec![rows[i].to_string()];
         let (mut j, mut more) = (i, 0);
-        while cols > 0 && j + 1 < rows.len() && is_full(rows[j], rows[j + 1], cols) && more <= MAX_LEN {
+        while cols > 0 && j + 1 < rows.len() && is_full(rows[j], rows[j + 1], cols) && more <= MAX_LEN && j - i < MAX_ROWS {
             let mut joined = lines[lines.len() - 1].clone();
             joined.push_str(rows[j + 1]);
             more += rows[j + 1].chars().count();
