@@ -117,14 +117,12 @@ Rect _rectOf(BuildContext anchor) {
   return MatrixUtils.transformRect(box.getTransformTo(overlay), Offset.zero & box.size);
 }
 
-/// Opens [LoadDetail] under [anchor] (above it when there is more room there): the 余力 row's tap, and 需要你's
-/// 「看占用最多的进程」 ([top]: the process list is asked for at once). It follows [load], and closes when that goes.
-/// [onRoute] is told the detail's route. Completes when the detail closes.
+/// Opens [LoadDetail] under [anchor] (above it when there is more room there): the 余力 row's tap. It follows
+/// [load], and closes when that goes. [onRoute] is told the detail's route. Completes when the detail closes.
 Future<void> showLoadDetail(
   BuildContext anchor, {
   required ValueListenable<DeviceLoad?> load,
   LoadNow? loadNow,
-  bool top = false,
   void Function(Route<Object?>? route)? onRoute,
 }) {
   final rect = _rectOf(anchor);
@@ -146,7 +144,7 @@ Future<void> showLoadDetail(
               _closeAfterFrame(route);
               return const SizedBox.shrink();
             }
-            return LoadDetail(load: l, loadNow: loadNow, top: top);
+            return LoadDetail(load: l, loadNow: loadNow);
           },
         ),
       );
@@ -244,12 +242,9 @@ num? _num(Object? v) => v is num ? v : null;
 
 /// Every item, one line each with its hour; the disks and what they cover; the processes on request.
 class LoadDetail extends StatefulWidget {
-  const LoadDetail({super.key, required this.load, this.loadNow, this.top = false});
+  const LoadDetail({super.key, required this.load, this.loadNow});
   final DeviceLoad load;
   final LoadNow? loadNow;
-
-  /// Asks for the process list as it opens (需要你's 「看占用最多的进程」).
-  final bool top;
 
   @override
   State<LoadDetail> createState() => _LoadDetailState();
@@ -259,16 +254,6 @@ class _LoadDetailState extends State<LoadDetail> {
   /// null: not asked; `[]`: asked and unreadable; otherwise one line per process.
   List<String>? _top;
   var _asking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final ask = widget.loadNow;
-    if (widget.top && ask != null && widget.load.canTop) {
-      _asking = true;
-      _fetchTop(ask);
-    }
-  }
 
   Future<void> _askTop() async {
     final ask = widget.loadNow;

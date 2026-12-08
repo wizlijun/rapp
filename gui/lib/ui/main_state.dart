@@ -140,8 +140,8 @@ const componentsUnreadableText = '组件设置读不出来，已按默认运行'
 /// [device] its device, [title] its shown name), or an app session whose screen shows a sure block ([target] its
 /// record key), or a load warning (device-load §8: [target] `<device>\n<item>`, [device] its device, [title] the
 /// item), or this machine's component settings that cannot be read ([target] `components`), or an AI quota window over
-/// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [device] where
-/// another subscription has room and [open] the agent to start there, [level] how far over). Newer [seq] first.
+/// the line (device-tokens §13: [target] `ai\n<account and window>`, [title] the account and window, [level] how far
+/// over). Newer [seq] first.
 class NeedItem {
   const NeedItem(this.kind, this.target, this.text, this.seq,
       {this.reconnectWord = '重连',
@@ -150,7 +150,6 @@ class NeedItem {
       this.at = 0,
       this.greyWord,
       this.password = false,
-      this.open,
       this.level = LoadLevel.normal,
       String? key,
       String? sit})
@@ -179,9 +178,6 @@ class NeedItem {
 
   /// How bad it is: a later rise past what was ignored comes back. The load level for loads and quotas, else 0.
   int get rank => kind == NeedKind.resource || kind == NeedKind.aiUsage ? level.index : 0;
-
-  /// An AI quota row: the agent (`claude`, `codex`, `agy`) to start on [device], where it has room.
-  final String? open;
 
   /// A load or AI quota row's level ([rank]: a rise past what was ignored comes back).
   final LoadLevel level;
@@ -1413,7 +1409,7 @@ class MainState extends ChangeNotifier {
 
   /// A device column's load (device-load §7): a remote one's ([id]) from the hub's watch while it is online; this
   /// machine's (no [id]) from its service ([local], else [monitor]), which iOS does not have. Every reader goes
-  /// through here (the overview's columns, 需要你, the hint, 到 X 上新建终端), so none shows a load whose last line
+  /// through here (the overview's columns, 需要你, the hint), so none shows a load whose last line
   /// is more than [loadStaleAfter] old.
   DeviceLoad? columnLoad(String? id, {ServiceMonitor? local, bool offline = false}) {
     final l = id != null
@@ -1471,9 +1467,6 @@ class MainState extends ChangeNotifier {
     return n.isEmpty ? '本机' : n;
   }
 
-  /// How [id] is asked for its load once (the detail's 「看占用最多的进程」).
-  LoadNow? loadNowOf(String id) => columnLoadNow(hub, monitor, id == localLoadId ? null : id);
-
   // ---- 忽略 and the 提醒日志 (needs-ignore spec) ----
 
   /// 忽略 and 这类以后不提醒, synced through the center service when there is one.
@@ -1494,18 +1487,20 @@ class MainState extends ChangeNotifier {
   /// 这类以后不提醒 is on for [n]'s kind.
   bool needMuted(NeedItem n) => needsQuiet.muted(n.key);
 
-  /// ✕ (忽略这一条): [n] leaves 需要你 until something new happens to it (spec §3, §4). [via] says from where.
+  /// ✕ (忽略这一条): [n] leaves 需要你 until something new happens to it (spec §3, §4). [via] says from where. A load
+  /// goes up and down all day, so its ✕ is 这类以后不提醒: that item of that device stays away until 恢复 (§12).
   void ignoreNeed(NeedItem n, {String via = 'x'}) {
     _sits[n.sit]?.acted = true;
+    if (n.kind == NeedKind.resource) return muteNeed(n, via: via);
     needsQuiet.ignore(n.sit, n.rank);
     _logNeed('ignore', n, {'scope': 'once', 'via': via});
     _quietSaved();
   }
 
   /// 这类以后不提醒: every need of [n]'s kind goes to 「已忽略」 from now on.
-  void muteNeed(NeedItem n) {
+  void muteNeed(NeedItem n, {String via = 'fold'}) {
     needsQuiet.mute(n.key);
-    _logNeed('ignore', n, {'scope': 'kind', 'via': 'fold'});
+    _logNeed('ignore', n, {'scope': 'kind', 'via': via});
     _quietSaved();
   }
 
@@ -1673,36 +1668,6 @@ class MainState extends ChangeNotifier {
     _save();
   }
 
-  /// The text terminals whose directory is on [device]'s disk [mount] (「看在这块盘上的终端」): id and shown name.
-  /// Only a device the hub reaches: this machine's own terminals are not opened from here.
-  List<(String, String)> termsOnDisk(String device, String mount) {
-    if (!(hub?.hosts.any((h) => h.id == device) ?? false)) return const [];
-    final disk = deviceLoads[device]?.disks.where((d) => d['mount'] == mount).firstOrNull;
-    final out = <(String, String)>[];
-    final seen = <String>{};
-    for (final p in (disk?['paths'] is List ? disk!['paths'] as List : const [])) {
-      if (p is! Map || p['kind'] != 'term' || p['term'] is! String || !seen.add(p['term'] as String)) continue;
-      final id = p['term'] as String;
-      final row = hub?.termLists[device]?.terms.where((r) => r.id == id).firstOrNull;
-      out.add((id, row == null ? '${p['path'] ?? id}' : termDisplayName(row.shown, row.host)));
-    }
-    return out;
-  }
-
-  /// Where 「到 `<name>` 上新建终端」 goes from [device]'s row: the device `rapp load pick` would pick, leaving out
-  /// [device] and this machine (its terminals are not opened through the hub); null when there is none.
-  String? newTermElsewhere(String device) {
-    final cands = deviceLoads..remove(device)..remove(localLoadId);
-    return pickDevice(cands, cands.keys.toSet());
-  }
-
-  /// 「到 `<name>` 上新建终端」: the way 「新建」 opens one (`open_term` without `from`), its failure in the hint.
-  void newTermOn(String id) {
-    corner = null;
-    notifyListeners();
-    unawaited(_openTerms(id, target: const NewText(null)));
-  }
-
   // ---- AI 用量 (device-tokens §11-§13) ----
 
   /// Device [id]'s AI 用量 as its column shows it (this machine's when null): its snapshot and whether it is the last
@@ -1735,78 +1700,14 @@ class MainState extends ChangeNotifier {
     return out;
   }
 
-  /// 需要你's AI quota rows (§13): one per account and window over the line, unless snoozed; each with the device
-  /// where another subscription has the most room to start its agent (the one with the most 余力 among them), when one
-  /// does. Only a device the hub reaches is offered: this machine's terminals are not opened from here.
+  /// 需要你's AI quota rows (§13): one per account and window over the line.
   Iterable<NeedItem> _aiNeeds(Set<String> seen) sync* {
-    final devices = aiDeviceUsages;
-    if (devices.isEmpty) return;
-    final loads = deviceLoads;
-    final hosts = {for (final h in hub?.hosts ?? const <HubHost>[]) h.id};
-    final rooms = [
-      for (final r in aiRooms(devices))
-        if (r.device != localLoadId && hosts.contains(r.device) && !deviceOffline(r.device))
-          if (loads[r.device] case final l when l == null || (l.term && !l.warnings.any((w) => w.level == LoadLevel.danger))) r,
-    ];
-    int headroom(String id) => loads[id]?.headroom ?? -1;
-    for (final n in aiQuotaNeeds(devices, _now())) {
+    for (final n in aiQuotaNeeds(aiDeviceUsages, _now())) {
       final level = n.level == AiLevel.danger ? LoadLevel.danger : LoadLevel.warn;
-      final others = [for (final r in rooms) if (r.account != n.account) r]
-        ..sort((a, b) => headroom(b.device) != headroom(a.device)
-            ? headroom(b.device).compareTo(headroom(a.device))
-            : b.left.compareTo(a.left));
-      final best = others.firstOrNull;
       final key = 'ai\n${n.key}\n${level.name}';
       seen.add(key);
       yield NeedItem(NeedKind.aiUsage, 'ai\n${n.key}', n.text, _termNeedSeq.putIfAbsent(key, () => ++_seq),
-          title: n.key, device: best?.device, open: best?.provider, level: level, at: _firstSeen(key));
-    }
-  }
-
-  /// 「到 <设备> 上开 Codex」: a new text terminal on [id] (as 「新建」 opens one), with [command] typed into it where the
-  /// device can take a reply; its failure in the hint.
-  void openAgentOn(String id, String command) {
-    corner = null;
-    notifyListeners();
-    unawaited(_openAgent(id, command));
-  }
-
-  Future<void> _openAgent(String id, String command) async {
-    if (!hubUsable) return;
-    final project = currentProject;
-    if (_termListMissing(id)) await _awaitTermList(id);
-    if (!_newingText.add(id)) {
-      hint = '正在新建终端，请稍候';
-      notifyListeners();
-      return;
-    }
-    try {
-      await _waitTerm(id, '正在新建终端…', () async {
-        final h = hub!;
-        final term = await h.openTerm(id, app: _launcherOf(id));
-        try {
-          await h.terms(id);
-        } catch (_) {}
-        final row = h.termLists[id]?.terms.where((r) => r.id == term).firstOrNull;
-        var typed = false;
-        if (row?.reply == true) {
-          try {
-            await h.replyTerm(id, term, text: command, enter: true);
-            typed = true;
-          } catch (_) {}
-        }
-        if (!typed) hint = '终端开好了，输入 $command 开始';
-        final shown = row == null ? '已结束' : termDisplayName(row.shown, row.host);
-        if (project != null) addMember(project, AppRef(id, term, shown));
-        unawaited(openOrSwitch(id, term, shown, tagCurrentProject: false));
-      });
-    } catch (e) {
-      if (_disposed) return;
-      hint = newTermWords(e);
-      _showConsentPrompt(id, e);
-      notifyListeners();
-    } finally {
-      _newingText.remove(id);
+          title: n.key, level: level, at: _firstSeen(key));
     }
   }
 
