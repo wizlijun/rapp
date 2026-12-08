@@ -1,10 +1,11 @@
 //! `rapp res` (session-resources spec §4.2): a program in a rApp terminal hands files over to the devices that look at
 //! it (`add`), what a session of this device or another has handed over (`ls`), a copy of such a file (`get`), and a
-//! file sent into a session of another device (`put`), through the local service's IPC.
+//! file sent into a session of another device (`put`), through the local service's IPC. `card` and `toc`: `res_beside`.
 //! What comes back goes through `plain` before people see it; `--json` has it as it is.
 
 use crate::ipc::{self, Gone};
 use crate::out::{error_json, exit_code, Out};
+use crate::res_beside::{self, Kind};
 use crate::say::{columns, plain};
 use rapp_conn::res::refs::refs;
 use serde_json::{json, Value};
@@ -15,7 +16,7 @@ use std::time::Duration;
 const NOT_RUNNING: &str = "本机的 rApp 服务没有在运行";
 /// Longer than the service takes to find out whether the session is running, or to get another device's list (25 s at
 /// most, each).
-const CALL: Duration = Duration::from_secs(30);
+pub(crate) const CALL: Duration = Duration::from_secs(30);
 
 /// Most files one `add` hands over: what a session's list holds. The service refuses more.
 const MAX_ADD: usize = 500;
@@ -23,6 +24,8 @@ const MAX_ADD: usize = 500;
 #[derive(Debug, PartialEq)]
 pub enum What {
     Add { files: Vec<String> },
+    /// `card` and `toc`: what stdin says about `file`.
+    Beside { kind: Kind, file: String },
     /// None: the session this runs in.
     Ls { at: Option<Target> },
     Get { addr: String },
@@ -47,8 +50,8 @@ fn target(s: &str) -> Result<Target, String> {
     }
 }
 
-/// `rapp res add <文件…>`, `rapp res ls [[<设备>/]<会话>]`, `rapp res get <地址>`, `rapp res put <文件…> --to <设备>/<会话>`,
-/// each with `--json`.
+/// `rapp res add <文件…>`, `rapp res card <文件>`, `rapp res toc <文件>`, `rapp res ls [[<设备>/]<会话>]`, `rapp res get <地址>`,
+/// `rapp res put <文件…> --to <设备>/<会话>`, each with `--json`.
 pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     let json = args.iter().any(|a| a == "--json");
     let mut words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
@@ -61,29 +64,31 @@ pub fn parse(args: &[String]) -> Result<(What, bool), String> {
     if let Some(flag) = words.iter().find(|a| a.starts_with("--")) {
         return Err(format!("不认识的选项：{flag}"));
     }
-    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、ls、get 或 put".into()) };
+    let Some((verb, rest)) = words.split_first() else { return Err("要写 add、card、toc、ls、get 或 put".into()) };
     if to.is_some() && *verb != "put" {
         return Err("不认识的选项：--to".into());
     }
     let what = match (verb.as_str(), rest) {
-        ("add" | "put", []) => return Err("要写文件".into()),
+        ("add" | "card" | "toc" | "put", []) => return Err("要写文件".into()),
         ("add", files) => What::Add { files: files.iter().map(|f| f.to_string()).collect() },
+        ("card", [f]) => What::Beside { kind: Kind::Card, file: f.to_string() },
+        ("toc", [f]) => What::Beside { kind: Kind::Toc, file: f.to_string() },
         ("ls", []) => What::Ls { at: None },
         ("ls", [t]) => What::Ls { at: Some(target(t)?) },
         ("get", []) => return Err("要写地址".into()),
         ("get", [a]) => What::Get { addr: a.to_string() },
         ("put", files) => What::Put { files: files.iter().map(|f| f.to_string()).collect(), to: target(&to.ok_or("要写 --to <设备>/<会话>")?)? },
-        ("ls" | "get", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
+        ("card" | "toc" | "ls" | "get", [_, extra, ..]) => return Err(format!("多写了：{extra}")),
         (other, _) => return Err(format!("不认识的命令：res {other}")),
     };
     Ok((what, json))
 }
 
 /// What a line calls this device.
-const HERE: &str = "本机";
+pub(crate) const HERE: &str = "本机";
 
 /// A refusal as `(code, line)`.
-fn failure(error: &str, device: &str) -> (&'static str, String) {
+pub(crate) fn failure(error: &str, device: &str) -> (&'static str, String) {
     // A name is set off from the Chinese behind it; 「本机」 is not.
     let who = if device == HERE { device.to_string() } else { format!("{device} ") };
     match error {
@@ -131,7 +136,7 @@ fn failure(error: &str, device: &str) -> (&'static str, String) {
 }
 
 /// Why a file was not handed over.
-fn why_word(why: &str) -> &'static str {
+pub(crate) fn why_word(why: &str) -> &'static str {
     match why {
         "no file" => "没有这个文件",
         "not a file" => "不是文件",
@@ -200,11 +205,11 @@ fn old_line(reply: &Value, time: &dyn Fn(u64) -> String) -> String {
 }
 
 /// The session this runs in.
-fn own_term() -> Option<String> {
+pub(crate) fn own_term() -> Option<String> {
     std::env::var("RAPP_TERM").ok().filter(|t| !t.is_empty())
 }
 
-async fn call(out: Out, cmd: Value, who: &str) -> Value {
+pub(crate) async fn call(out: Out, cmd: Value, who: &str) -> Value {
     checked(out, ipc::call(cmd, CALL).await, who)
 }
 
@@ -229,6 +234,7 @@ pub async fn run(what: What, json: bool) {
     let out = Out { json };
     match what {
         What::Add { files } => add(out, files).await,
+        What::Beside { kind, file } => res_beside::run(out, kind, file).await,
         What::Ls { at } => {
             let Some(at) = at.or_else(|| own_term().map(|term| Target { device: None, term })) else {
                 out.fail("usage", "不在 rApp 的终端里，要写会话", None)
@@ -260,7 +266,7 @@ pub async fn run(what: What, json: bool) {
 }
 
 /// `f` from here as an absolute path: the service has another working directory.
-fn absolute(f: &str) -> String {
+pub(crate) fn absolute(f: &str) -> String {
     std::path::absolute(f).map_or_else(|_| f.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
@@ -356,6 +362,11 @@ mod tests {
     fn commands() {
         assert_eq!(p("add a.md b.md --json"), Ok((What::Add { files: vec!["a.md".into(), "b.md".into()] }, true)));
         assert_eq!(p("add"), Err("要写文件".into()));
+        for (verb, kind) in [("card", Kind::Card), ("toc", Kind::Toc)] {
+            assert_eq!(p(&format!("{verb} a.md --json")), Ok((What::Beside { kind, file: "a.md".into() }, true)));
+            assert_eq!(p(verb), Err("要写文件".into()));
+            assert_eq!(p(&format!("{verb} a.md b.md")), Err("多写了：b.md".into()));
+        }
         assert_eq!(p("ls"), Ok((What::Ls { at: None }, false)));
         let ls = |device: Option<&str>, term: &str| Ok((What::Ls { at: Some(Target { device: device.map(String::from), term: term.into() }) }, false));
         assert_eq!(p("ls term:pty:a/b"), ls(None, "term:pty:a/b"));
@@ -380,7 +391,7 @@ mod tests {
         assert_eq!(p("put a --to --json"), Err("--to 后面要写 <设备>/<会话>".into()));
         assert_eq!(p("put a --to mini"), Err("要写成 <设备>/<会话>：mini".into()));
         assert_eq!(p("add a --to mini/t"), Err("不认识的选项：--to".into()));
-        assert_eq!(p(""), Err("要写 add、ls、get 或 put".into()));
+        assert_eq!(p(""), Err("要写 add、card、toc、ls、get 或 put".into()));
         assert_eq!(p("rm x"), Err("不认识的命令：res rm".into()));
         assert_eq!(p("add --bad"), Err("不认识的选项：--bad".into()));
     }

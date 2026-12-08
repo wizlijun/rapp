@@ -11,10 +11,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The end of the name of a copy that is not complete.
 pub const PART: &str = ".rapp-part";
 
-/// `<data>/files/from/<device>/<src>`: the leading `/` goes, `C:\a\b` (in an address `/C:/a/b`) becomes `C/a/b`.
+/// `<data>/files/from/<device>/<src>`, with `src` as `below` has it.
+pub fn local_path(data: &Path, device: &str, src: &str) -> std::result::Result<PathBuf, &'static str> {
+    Ok(data.join("files").join("from").join(device).join(below(src)?))
+}
+
+/// The absolute path `src` as one below a directory: the leading `/` goes, `C:\a\b` (in an address `/C:/a/b`) becomes `C/a/b`.
 /// `bad address`: a path with a `.` or `..` segment or a NUL, or one without a name. `bad name`: one that another device
 /// may have, but that would be another copy's part here, or something else to Windows.
-pub fn local_path(data: &Path, device: &str, src: &str) -> std::result::Result<PathBuf, &'static str> {
+pub fn below(src: &str) -> std::result::Result<PathBuf, &'static str> {
     let bare = src.strip_prefix('/').unwrap_or(src);
     let drive = matches!(bare.as_bytes(), [d, b':', b'\\' | b'/', ..] if d.is_ascii_alphabetic());
     let bare = if drive { bare.replacen(':', "", 1).replace('\\', "/") } else { bare.to_string() };
@@ -26,7 +31,7 @@ pub fn local_path(data: &Path, device: &str, src: &str) -> std::result::Result<P
     if name.ends_with(PART) || (cfg!(windows) && !segments.iter().all(|s| whole_on_windows(s))) {
         return Err("bad name");
     }
-    Ok(data.join("files").join("from").join(device).join(segments.iter().collect::<PathBuf>()))
+    Ok(segments.iter().collect())
 }
 
 /// Whether Windows takes `s` as one name, as it is: it reads `\` and `:` as more than a letter, and drops a dot or blank
@@ -107,7 +112,7 @@ pub fn start_of(part: Option<Held>, size: u64, mtime: u64) -> u64 {
 
 /// Makes sure that `dir` is there and this user's only. One that cannot be closed to others is not left behind: the
 /// next try would take it for closed.
-pub(super) fn private_dir(dir: &Path) -> Result<()> {
+pub fn private_dir(dir: &Path) -> Result<()> {
     let new = !dir.is_dir();
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
