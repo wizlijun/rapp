@@ -1,8 +1,9 @@
-//! Files that programs in a terminal session hand over (session-resources spec), as far as the service and the hub of an app without one do the same: getting one from another device and reading its list (`fetch`), where files from other devices are kept (`store`, `name`) and the trace (`log`).
+//! Files that programs in a terminal session hand over (session-resources spec), as far as the service and the hub of an app without one do the same: getting one from another device and reading its list (`fetch`), sending one there (`send`), where files from other devices are kept (`store`, `name`) and the trace (`log`).
 
 pub mod fetch;
 pub mod log;
 pub mod name;
+pub mod send;
 pub mod store;
 
 /// How long a transfer may stand still. There is no limit on the whole of it.
