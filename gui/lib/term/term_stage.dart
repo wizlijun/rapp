@@ -1406,13 +1406,7 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 6,
                 children: [
-                  if (opener != null)
-                    ValueListenableBuilder(
-                      valueListenable: opener.note,
-                      builder: (_, text, _) => text == null
-                          ? const SizedBox.shrink()
-                          : _Pill(key: const Key('term-file-note'), tokens: t, text: text, onTap: opener.stop),
-                    ),
+                  if (opener != null) FileNote(opener),
                   if (note != null) _Pill(key: const Key('term-note'), tokens: t, text: note),
                   if (m != null && m.offset > 0)
                     Center(
@@ -1435,6 +1429,20 @@ class _TermStageState extends State<TermStage> with SingleTickerProviderStateMix
       ));
     });
   }
+}
+
+/// What [opener] tells the person; a tap breaks off the get. Over the grid, and over the phone's reading view.
+class FileNote extends StatelessWidget {
+  const FileNote(this.opener, {super.key});
+  final FileOpener opener;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: opener.note,
+        builder: (context, text, _) => text == null
+            ? const SizedBox.shrink()
+            : _Pill(key: const Key('term-file-note'), tokens: RappTokens.of(context), text: text, onTap: opener.stop),
+      );
 }
 
 /// A small boxed label over the grid (prototype: bg fill, text-coloured border).

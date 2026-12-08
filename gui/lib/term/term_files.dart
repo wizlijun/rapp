@@ -63,13 +63,16 @@ class TermFiles extends ChangeNotifier {
 
   bool _active = false;
 
-  /// The terminal can be seen: only then it is asked, and once each time it comes into view.
+  /// The terminal can be seen: only then it is asked, and once each time it comes into view. The waits after failures
+  /// start over then: the network may be back.
   bool get active => _active;
   set active(bool v) {
     if (v == _active || _disposed) return;
     _active = v;
     if (v) {
       _entered = _changed = true;
+      _wait = Duration.zero;
+      _tried.clear();
       _screen = model.screen;
       _plan();
     } else {
@@ -102,7 +105,8 @@ class TermFiles extends ChangeNotifier {
   /// When the last ask that was answered began.
   DateTime? _answered;
 
-  /// Since the last answer: when an ask last failed, how long to wait after it, and the paths there were.
+  /// Since the last answer: when an ask last failed, how long to wait after it ([_againWait] at least), and the paths
+  /// there were.
   DateTime? _failed;
   var _wait = _againWait;
   final _tried = <String>{};
@@ -194,7 +198,8 @@ class TermFiles extends ChangeNotifier {
       at = last.add(_againWait);
     }
     if (failed == null) return at;
-    final not = failed.add(_untried(paths.map((p) => p.path)) ? _againWait : _wait);
+    final short = _wait < _againWait || _untried(paths.map((p) => p.path));
+    final not = failed.add(short ? _againWait : _wait);
     return not.isAfter(at) ? not : at;
   }
 
@@ -223,7 +228,8 @@ class TermFiles extends ChangeNotifier {
     } catch (_) {
       // Nothing was answered: the same reasons hold once the wait is over.
       final twice = _wait * 2;
-      _wait = _failed == null || _untried(paths) ? _againWait : (twice < _maxWait ? twice : _maxWait);
+      final over = _failed == null || twice < _againWait || _untried(paths);
+      _wait = over ? _againWait : (twice < _maxWait ? twice : _maxWait);
       _failed = clock.now();
       if (_tried.length > _maxAsked) _tried.clear();
       _tried.addAll(paths);

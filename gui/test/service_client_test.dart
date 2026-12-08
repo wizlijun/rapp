@@ -1013,7 +1013,10 @@ void main() {
         svc = FakeService('tok-f');
         await svc.start();
         m = ServiceMonitor(readToken: () async => 'tok-f', port: svc.port)..start();
-        await until(() => m.running);
+        // Its own watches are opened after it runs, each on a connection of its own: all three must be in before the list
+        // is cleared.
+        const own = {'watch_load', 'term_watch', 'watch_components'};
+        await until(() => {for (final r in svc.received) r['cmd']}.containsAll(own));
         files = ServiceFiles(m);
         svc.received.clear();
       });

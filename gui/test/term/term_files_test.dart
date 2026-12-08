@@ -309,6 +309,48 @@ void main() {
     });
   });
 
+  test('coming_into_view_again_starts_the_waits_over', () {
+    answer = () => Future.error('offline');
+    on(['docs/a.md'], (a) {
+      // 10, 20, 40, 80 s: the next one would be 160 s away.
+      a.elapse(const Duration(seconds: 150));
+      expect(asks, 5);
+      a.elapse(const Duration(seconds: 5));
+      files.active = false;
+      a.elapse(const Duration(seconds: 60));
+      expect(asks, 5);
+      files.active = true;
+      a.flushMicrotasks();
+      expect(asks, 6, reason: 'at once, the last try is long ago');
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, 7, reason: 'and the waits are short again');
+      // Right after a try it still waits for its 10 seconds.
+      a.elapse(const Duration(seconds: 1));
+      files.active = false;
+      files.active = true;
+      answer = () async => [tf('docs/a.md')];
+      a.elapse(const Duration(milliseconds: 8999));
+      expect((asks, files.files.length), (7, 0));
+      a.elapse(const Duration(milliseconds: 1));
+      expect((asks, files.files.length), (8, 1));
+    });
+  });
+
+  test('coming_into_view_again_starts_them_over_for_known_paths_too', () {
+    on(['docs/a.md'], (a) {
+      answer = () => Future.error('offline');
+      show(['docs/a.md', 'x']);
+      a.elapse(const Duration(seconds: 10 + 10 + 20 + 40));
+      expect(asks, 5);
+      files.active = false;
+      files.active = true;
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, 6);
+      a.elapse(const Duration(seconds: 10));
+      expect(asks, 7);
+    });
+  });
+
   test('a_screen_without_paths_is_not_asked_again_after_a_failure', () {
     answer = () => Future.error('offline');
     on(['hello'], (a) {

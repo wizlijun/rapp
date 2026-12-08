@@ -36,9 +36,11 @@ class _Get implements FileGet {
 class _Files implements FilesApi {
   final lists = <(String, String)>[];
   final gets = <_Get>[];
+  bool fails = false;
   @override
   Future<List<TermFile>?> list(String device, String term) async {
     lists.add((device, term));
+    if (fails) throw const FileError('offline');
     return const [TermFile(addr: 'a', path: '/w/docs/a.md', seen: ['docs/a.md'])];
   }
 
@@ -192,6 +194,22 @@ void main() {
     expect(s.entryFor('111/$app'), isNull);
     expect((s.termFilesOf(2), s.fileOpenerOf(2)), (null, null));
     expect(files.gets.single.stopped, isTrue);
+  });
+
+  test('after a reconnect it is asked at once, whatever failed before', () async {
+    files.fails = true;
+    await open(app);
+    expect((files.lists.length, s.termFilesOf(1)!.files.length), (1, 0));
+    term.play(const DisconnectedEvent(1, 'connection closed'));
+    await flush();
+    files.fails = false;
+    term.paneLists[2] = term.paneLists[1]!;
+    term.models[2] = model();
+    s.reconnectCurrent();
+    await flush();
+    term.play(windowsOf(2, term.paneLists[2]!));
+    await flush();
+    expect((files.lists.length, s.termFilesOf(2)!.files.length), (2, 1));
   });
 
   test('a computer asks its service, a phone its hub', () {
