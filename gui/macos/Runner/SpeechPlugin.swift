@@ -465,6 +465,8 @@ final class SpeechPlugin: NSObject, FlutterPlugin {
   /// then goes off unless a press took it (design §6).
   private func park() {
     guard engine != nil, tap.detach() else { return }
+    // What the system really did: the microphone in use may not support the mode the user picked.
+    if processed { log("voice: recorded with microphone mode \(Self.micMode(AVCaptureDevice.activeMicrophoneMode))") }
     cool?.cancel()
     let item = DispatchWorkItem { [weak self] in
       guard let self, !self.tap.attached else { return }
