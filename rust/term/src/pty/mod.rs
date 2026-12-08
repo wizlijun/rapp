@@ -1,3 +1,4 @@
+pub mod ask;
 #[cfg(windows)]
 pub mod conpty;
 pub mod consent;

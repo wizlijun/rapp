@@ -309,7 +309,7 @@ fn valid_id(id: &str) -> bool {
             .all(|s| !s.is_empty() && s.len() <= MAX_ID_SEGMENT && s.bytes().all(is_app_byte))
 }
 
-fn invisible(c: char) -> bool {
+pub(super) fn invisible(c: char) -> bool {
     let n = c as u32;
     n == 0x061c
         || (0x200b..=0x200f).contains(&n)
