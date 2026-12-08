@@ -318,7 +318,7 @@ void main() {
     expect((files.lists.length, s.currentKey), (asked, '111/com.x'));
   });
 
-  test('the page of a file can look for its card in the session; one of a card cannot', () async {
+  test('the page of a file can look for its card in the session, where it can have one', () async {
     final saved = caps;
     caps = PlatformCaps.forOs('ios');
     addTearDown(() => caps = saved);
@@ -346,6 +346,7 @@ void main() {
       files.gets.last.got('/c/card');
       expect((await got, s.copies.value), ('/c/card', before + 1));
       expect(await besideOf('/d/files/cards/w/docs/a.md.card.md'), isNull);
+      expect(await besideOf(r'\\?\UNC\server\share\a.md'), isNull);
     }
   });
 

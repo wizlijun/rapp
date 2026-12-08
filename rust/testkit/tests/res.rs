@@ -2165,15 +2165,15 @@ fn beside(a: &Rig, doc: &Path, end: &str) -> PathBuf {
 async fn cli_card_and_toc_lie_in_the_data_root() {
     let a = Rig::start().await;
     let (_win, t) = a.term("res", &[]).await;
-    let doc = PathBuf::from(a.file("a b.md", "# long"));
-    let there = names(&a.files);
+    // In a directory of its own: the session's program makes a file in the other, when it gets to it.
+    let doc = PathBuf::from(a.doc("a b.md"));
     let root = std::fs::canonicalize(&a.root).unwrap();
     for (verb, end) in [("card", ".card.md"), ("toc", ".toc.md")] {
         let at = beside(&a, &doc, end);
         let listed = root.join(at.strip_prefix(&a.root).unwrap());
         // The second one takes the place of the first.
         for text in ["结论", "新的结论\n"] {
-            let r = rapp_at(&a, &a.home, Some(&t), &[verb, "a b.md"], text.as_bytes()).await;
+            let r = rapp_at(&a, &a.home, Some(&t), &[verb, "docs/a b.md"], text.as_bytes()).await;
             assert_eq!((r.code, r.err.as_str()), (0, ""), "{}", r.out);
             assert_eq!(res_addr::parse(r.out.trim_end()), Some((a.id.clone(), t.clone(), listed.to_str().unwrap().into())), "{}", r.out);
             assert_eq!(std::fs::read_to_string(&at).unwrap(), text);
@@ -2184,15 +2184,14 @@ async fn cli_card_and_toc_lie_in_the_data_root() {
         assert!(item(&doc).get("own").is_none(), "{l}");
     }
     // Through a link it is that of the file itself.
-    std::os::unix::fs::symlink(&doc, a.files.join("link.md")).unwrap();
-    let r = rapp_at(&a, &a.home, Some(&t), &["card", "link.md", "--json"], b"x").await;
+    std::os::unix::fs::symlink(&doc, a.files.join("docs/link.md")).unwrap();
+    let r = rapp_at(&a, &a.home, Some(&t), &["card", "docs/link.md", "--json"], b"x").await;
     let v: Value = serde_json::from_str(&r.out).unwrap();
     let at = root.join(beside(&a, &doc, ".card.md").strip_prefix(&a.root).unwrap());
     assert_eq!(v, json!({"ok": true, "path": at, "addr": res_addr::format(&a.id, &t, at.to_str().unwrap()), "file": doc}));
-    std::fs::remove_file(a.files.join("link.md")).unwrap();
 
     // Nothing beside the document, and nothing half-written beside the companions.
-    assert_eq!(names(&a.files), there);
+    assert_eq!(names(doc.parent().unwrap()), ["a b.md", "link.md"]);
     assert_eq!(names(at.parent().unwrap()), ["a b.md.card.md", "a b.md.toc.md"]);
     assert_eq!(mode(&a.root.join("files/cards")), 0o700);
     // Only the document is told about.

@@ -7,7 +7,7 @@ import '../term/files_api.dart';
 
 /// The companions of one document, for the page that shows it.
 abstract class Beside {
-  /// Those there are now. Throws when that is not known.
+  /// Those there are now. Throws when that is not known; a [FileError] `no session`: the session has ended.
   Future<({TermFile? card, TermFile? toc})> look();
 
   /// Gets one of them, as part of the person's opening the document: the path of the copy. Fails with a [FileError].
@@ -61,6 +61,10 @@ bool isCompanion(String path) => _companion.hasMatch(path);
 /// Whether the file with this [path] on its device is a card, in the same way.
 bool isCard(String path) => isCompanion(path) && path.endsWith(_card);
 
+/// Whether the document [source] can have companions. One on a network share of Windows cannot: `store::below` in
+/// `rust/conn/src/res/store.rs` has no place for them.
+bool canHaveCompanions(String source) => !isCompanion(source) && !_told(source).startsWith(r'\\');
+
 /// Most bytes a reply takes (`MAX_TEXT` in `rust/term/src/pty/reply.rs`).
 const _maxRequest = 3000;
 
@@ -103,9 +107,16 @@ class SessionBeside implements Beside {
 
   @override
   Future<({TermFile? card, TermFile? toc})> look() async {
-    final list = await api.list(device, term) ?? (throw const FileError('old version'));
+    final FileList? list;
+    try {
+      list = await api.list(device, term);
+    } on HubException catch (e) {
+      throw FileError(e.message);
+    }
+    if (list == null) throw const FileError('old version');
+    final items = list.items;
     final place = _placeOf(source);
-    TermFile? of(String end) => list.items.where((f) => f.own && _slashed(f.path).endsWith('$place$end')).firstOrNull;
+    TermFile? of(String end) => items.where((f) => f.own && _slashed(f.path).endsWith('$place$end')).firstOrNull;
     return (card: of(_card), toc: of(_toc));
   }
 
@@ -122,8 +133,6 @@ class SessionBeside implements Beside {
 
   @override
   String? whyNotAsk() {
-    // On a network share of Windows: `store::below` in `rust/conn/src/res/store.rs` has no place for its companions.
-    if (_told(source).startsWith(r'\\')) return '这个位置的文件不能有卡片';
     final list = hub.termLists[device], row = _row, ps = row?.ps;
     if (list == null || list.error != null) return '连不上对方';
     if (row == null) return '那个会话已经结束';

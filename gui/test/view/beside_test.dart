@@ -16,12 +16,14 @@ class _Get implements FileGet {
 
 class _Files implements FilesApi {
   FileList? answer = const FileList([]);
+  Object? fails;
   final gets = <(String, String, int?, bool)>[];
   Future<GotFile> Function() getting = () async => const GotFile('/c/x');
 
   @override
   Future<FileList?> list(String device, String term) async {
     expect((device, term), ('m1', 'term:pty:a'));
+    if (fails case final e?) throw e;
     return answer;
   }
 
@@ -93,6 +95,11 @@ void main() {
       expect(await look('/t/a/b.md', [_file(card)]), (null, null));
     });
 
+    test('fails with the word of the device', () async {
+      files.fails = HubException('no session');
+      await expectLater(of('/t/a.md').look(), throwsA(isA<FileError>().having((e) => e.why, 'why', 'no session')));
+    });
+
     test('fails when the device is too old to say what it has', () async {
       files.answer = null;
       await expectLater(of('/t/a.md').look(), throwsA(isA<FileError>()));
@@ -104,6 +111,15 @@ void main() {
     expect(isCompanion(r'C:\d\files\cards\C\t\a.md.toc.md'), isTrue);
     for (final p in ['/d/files/cards/t/a.md', '/d/myfiles/cards/a.toc.md', '/t/a.card.md', '/t/a.md']) {
       expect(isCompanion(p), isFalse, reason: p);
+    }
+  });
+
+  test('neither a companion nor a document on a network share of Windows can have one', () {
+    for (final p in ['/d/files/cards/t/a.md.card.md', r'\\?\UNC\server\share\a.md', r'\\server\share\a.md']) {
+      expect(canHaveCompanions(p), isFalse, reason: p);
+    }
+    for (final p in ['/t/a.md', '/t/a.card.md', r'\\?\C:\t\a.md', r'C:\t\a.md', r'/t/\\a.md']) {
+      expect(canHaveCompanions(p), isTrue, reason: p);
     }
   });
 
@@ -172,16 +188,6 @@ void main() {
       t.emit({'event': 'terms', 'id': 'm1', 'error': 'offline'});
       await pumpEventQueue();
       expect(b.whyNotAsk(), '连不上对方');
-    });
-
-    test('a document on a network share of Windows can have no card', () async {
-      await list({'ps': ps, 'shell': false, 'reply': true});
-      for (final source in [r'\\?\UNC\server\share\a.md', r'\\server\share\a.md']) {
-        expect(of(source).whyNotAsk(), '这个位置的文件不能有卡片', reason: source);
-      }
-      for (final source in [r'\\?\C:\t\a.md', r'C:\t\a.md', r'/t/\\a.md']) {
-        expect(of(source).whyNotAsk(), isNull, reason: source);
-      }
     });
 
     test('askForCard sends once, for the state that was seen', () async {

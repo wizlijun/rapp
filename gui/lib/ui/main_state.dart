@@ -732,7 +732,7 @@ class MainState extends ChangeNotifier {
   /// The card and outline of the file [source] of session [term] of [device]; null: it can have none.
   Beside? _besideOf(FilesApi api, String device, String term, String source) {
     final h = hub;
-    if (h == null || isCompanion(source)) return null;
+    if (h == null || !canHaveCompanions(source)) return null;
     return SessionBeside(api: api, hub: h, device: device, term: term, source: source, askOver: _askOver, ended: copiesChanged);
   }
 

@@ -33,6 +33,9 @@ class _Beside implements Beside {
   var looks = 0, asks = 0;
   final fetched = <String>[];
 
+  /// Of each file, as the list has it.
+  int? size;
+
   /// What goes wrong.
   Object? lookFails, fetchFails, askFails;
   String? why;
@@ -45,7 +48,7 @@ class _Beside implements Beside {
     looks++;
     await lookHeld?.future;
     if (lookFails case final e?) throw e;
-    TermFile? file(String? path) => path == null ? null : TermFile(addr: path, path: path, own: true);
+    TermFile? file(String? path) => path == null ? null : TermFile(addr: path, path: path, size: size, own: true);
     return (card: file(card), toc: file(toc));
   }
 
@@ -651,6 +654,47 @@ void main() {
       final looks = b.looks;
       await t.pump(const Duration(minutes: 1));
       expect(b.looks, looks);
+    });
+
+    testWidgets('the session ended: no card is waited for', (t) async {
+      const over = '那个会话已经结束';
+      final b = _Beside();
+      await show(t, 'words', beside: b);
+      await t.tap(ask);
+      await t.pump();
+      b.lookFails = const FileError('no session');
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(find.text(over), findsOneWidget);
+      expect(find.text(waiting), findsNothing);
+      await t.pump(const Duration(minutes: 4));
+      expect((b.looks, find.text(over).evaluate().length), (2, 1));
+      // Nobody waits: nothing is said.
+      await show(t, 'words', beside: _Beside()..lookFails = const FileError('no session'));
+      expect(find.text(over), findsNothing);
+      expect(ask, findsNothing);
+    });
+
+    testWidgets('while it waits, an outline that did not come is got again only when it is another', (t) async {
+      for (final e in const [FileError('gone'), FileTooBig(6 << 20)]) {
+        final toc = companion('toc.md', '- 一');
+        final b = _Beside(toc: toc)..fetchFails = e;
+        await show(t, 'words', beside: b);
+        await t.tap(ask);
+        await t.pump();
+        for (var i = 0; i < 3; i++) {
+          await t.pump(const Duration(seconds: 5));
+        }
+        expect(b.looks, 4);
+        expect(b.fetched, [toc]);
+        b
+          ..fetchFails = null
+          ..size = 7;
+        await t.pump(const Duration(seconds: 5));
+        await settle(t);
+        expect(b.fetched, [toc, toc]);
+        expect(find.text('大纲'), findsOneWidget);
+      }
     });
 
     testWidgets('while one look takes long, no other begins', (t) async {

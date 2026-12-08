@@ -62,6 +62,9 @@ class _ViewerPageState extends State<ViewerPage> {
 
   _Companion? _card, _toc;
 
+  /// The outline that did not come, as it was listed: too big, or gone.
+  TermFile? _noToc;
+
   /// The session has said that there is no card.
   var _noCard = false;
 
@@ -119,7 +122,7 @@ class _ViewerPageState extends State<ViewerPage> {
   }
 
   /// Asks what there is beside the document, and gets what is not here yet. When that fails nothing is said, and all stays as
-  /// it is.
+  /// it is; but when the session has ended, no card is waited for any more.
   Future<void> _look() async {
     final beside = _file.beside;
     if (beside == null || _looking || !mounted) return;
@@ -134,8 +137,16 @@ class _ViewerPageState extends State<ViewerPage> {
             _noCard = c == null;
             if (c != null) _stopLooking();
           }),
-        if (_toc == null) _bring(beside, toc, (c) => _toc = c),
+        if (_toc == null && toc != _noToc)
+          _bring(beside, toc, (c) {
+            _toc = c;
+            _noToc = c == null ? toc : null;
+          }),
       ]);
+    } on FileError catch (e) {
+      if (e.why != 'no session' || !mounted || !(_again?.isActive ?? false)) return;
+      _stopLooking();
+      setState(() => _asked = '那个会话已经结束');
     } catch (_) {
       // The document is here: that is what was asked for.
     } finally {
