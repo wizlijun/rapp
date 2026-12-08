@@ -177,7 +177,7 @@ Future<void> main(List<String> args) async {
       stateRules: await StateRulesLibrary.load(data, builtinRules),
       builtinStateRules: builtinRules,
       monitor: monitor,
-      dictation: Platform.isMacOS ? Dictation() : null,
+      dictation: Platform.isMacOS || Platform.isWindows ? Dictation() : null,
       voiceIme: await voiceImeInstalled(env, os),
       log: stderr.writeln);
   mainState = state;

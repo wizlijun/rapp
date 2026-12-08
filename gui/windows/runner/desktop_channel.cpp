@@ -1,5 +1,7 @@
 #include "desktop_channel.h"
 
+#include "dictation_channel.h"
+
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -786,6 +788,7 @@ void DesktopChannel::HandleClipboardWrite(
       result->Success(flutter::EncodableValue(false));
       return;
     }
+    DictationChannel::NoteOwnClipboardChange();
     result->Success(flutter::EncodableValue(true));
     return;
   }
@@ -834,6 +837,9 @@ void DesktopChannel::HandleClipboardWrite(
       } else {
         ::GlobalFree(hdib);
       }
+    }
+    if (ok) {
+      DictationChannel::NoteOwnClipboardChange();
     }
     result->Success(flutter::EncodableValue(ok));
     return;
@@ -892,6 +898,7 @@ void DesktopChannel::HandleClipboardWrite(
       result->Success(flutter::EncodableValue(false));
       return;
     }
+    DictationChannel::NoteOwnClipboardChange();
     result->Success(flutter::EncodableValue(true));
     return;
   }
