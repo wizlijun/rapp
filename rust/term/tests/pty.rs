@@ -693,12 +693,24 @@ async fn a_killed_program_leaves_no_question() {
     let shell = w.children()[0];
     let out = Command::new("pgrep").args(["-P", &shell.to_string()]).output().unwrap();
     let sleep: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("one child");
-    // Two probes with it in front change nothing.
+    // Two probes with it in front change nothing; they have seen it there, which the clean-up needs.
     tokio::time::sleep(Duration::from_millis(2200)).await;
     wait_ps(d.path(), |s| s == Some("blocked")).await;
     unsafe { libc::kill(sleep, libc::SIGKILL) };
     wait_ps(d.path(), |s| s.is_none()).await;
     assert!(w.alive());
+}
+
+#[tokio::test]
+async fn a_live_program_under_a_shell_without_job_control_keeps_its_question() {
+    let d = short_dir();
+    // `sleep` shares the group of the shell, which is all a probe sees.
+    let script = "printf '\\033]7501;state=blocked:kind=permission\\007'; /bin/sleep 30; :";
+    let _w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", script]);
+    wait_ps(d.path(), |s| s == Some("blocked")).await;
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    let s = wait_status(d.path(), "t").await;
+    assert_eq!((s.fg.as_deref(), s.shell, s.ps.map(|p| p.state).as_deref()), (Some("sh"), Some(true), Some("blocked")));
 }
 
 fn by(name: &str) -> By {

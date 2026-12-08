@@ -378,7 +378,7 @@ async fn run_unix(
     let mut fg_tick = tokio::time::interval(FG_EVERY);
     fg_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut leftover_probes = 0;
-    let mut stale_probes = 0;
+    let mut stale = Stale::default();
     let end = loop {
         tokio::select! {
             // A signal first: a shutdown that stops everything ends the program too, and the snapshot is kept then.
@@ -393,7 +393,7 @@ async fn run_unix(
             _ = fg_tick.tick() => {
                 probe_fg(&shared, pair.master.process_group_leader(), child_pid.unwrap_or(0));
                 clear_leftovers(&window, &shared, &mut leftover_probes);
-                drop_stale(&shared, &mut stale_probes);
+                drop_stale(&shared, &mut stale);
             }
             _ = tick.tick() => {
                 tick_sync(&shared, Emu::tick);
@@ -701,27 +701,44 @@ fn clear_leftovers<W: Write>(window: &Mutex<Window<W>>, shared: &Shared, probes:
 #[cfg_attr(not(unix), allow(dead_code))]
 const STALE_PROBES: u8 = 2;
 
+/// What the main loop keeps for [`drop_stale`] from probe to probe.
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Default)]
+struct Stale {
+    /// A probe has seen another program in front: this shell gives its jobs groups of their own. Once set it stays.
+    /// One without job control (`sh -c 'claude; …'`, a script) shares its group with the program it runs, and looks
+    /// to be in front all the while: there the status of a live program would be dropped.
+    jobs: bool,
+    /// Probes in a row that saw the shell in front of a status to drop.
+    probes: u8,
+}
+
 /// A program killed while it worked or waited for an answer never says it is gone, and a shell without prompt marks does
-/// not either. Once `STALE_PROBES` probes in a row saw the shell in front, what only a running program can be (idle,
+/// not either. Once `STALE_PROBES` probes in a row saw the shell back in front, what only a running program can be (idle,
 /// working, blocked) is dropped; done and error stay. The tracker drops it, not `ps` alone: below a child that asks
 /// there may be a root that is done. Not on Windows yet: it waits for that machine's gate.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn drop_stale(shared: &Shared, probes: &mut u8) {
-    if !own_shell(&shared.fg.lock().unwrap_or_else(|e| e.into_inner())) {
-        *probes = 0;
+fn drop_stale(shared: &Shared, stale: &mut Stale) {
+    let shell = {
+        let fg = shared.fg.lock().unwrap_or_else(|e| e.into_inner());
+        stale.jobs |= fg.probed && !fg.shell;
+        own_shell(&fg)
+    };
+    if !shell || !stale.jobs {
+        stale.probes = 0;
         return;
     }
     let mut ps = shared.ps.lock().unwrap_or_else(|e| e.into_inner());
     let mut tracker = shared.tracker.lock().unwrap_or_else(|e| e.into_inner());
     if !tracker.as_ref().is_some_and(|t| t.has_transient()) {
-        *probes = 0;
+        stale.probes = 0;
         return;
     }
-    *probes += 1;
-    if *probes < STALE_PROBES {
+    stale.probes += 1;
+    if stale.probes < STALE_PROBES {
         return;
     }
-    *probes = 0;
+    stale.probes = 0;
     let changed = track(&mut tracker, |t| t.shell_is_back(now()));
     match tracker.as_ref() {
         Some(t) if changed == Some(true) => shared.put_ps(&mut ps, t.ps().cloned(), t.shell_last()),
@@ -1693,22 +1710,44 @@ mod tests {
         pump_output(Chunks(VecDeque::from([b])), &Mutex::new(Window::new(Vec::new())), sh, tx, Emu::feed, Some(t), |_: &Shared| {});
     }
 
+    /// A probe saw the program in front; now the shell is.
+    fn shell_after_claude(sh: &Shared) -> Stale {
+        let mut stale = Stale::default();
+        *sh.fg.lock().unwrap() = fg_of("claude", "/h", false, 9);
+        drop_stale(sh, &mut stale);
+        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
+        stale
+    }
+
     #[test]
     fn the_shell_back_in_front_twice_ends_a_question() {
         let (sh, _rx) = super::super::reply::tests::shared();
         print(&sh, ASKING);
-        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
-        let (mut streak, seq) = (0, sh.st().unwrap().seq);
-        drop_stale(&sh, &mut streak);
+        let seq = sh.st().unwrap().seq;
+        let mut stale = shell_after_claude(&sh);
+        drop_stale(&sh, &mut stale);
         assert_eq!(sh.status().ps.unwrap().state, "blocked", "one probe could be the moment the program exits");
-        drop_stale(&sh, &mut streak);
+        drop_stale(&sh, &mut stale);
         assert_eq!((sh.status().ps, sh.st()), (None, None));
         let after = sh.ps_seq.load(Ordering::Relaxed);
         assert!(after > seq);
         // Nothing left to drop.
-        drop_stale(&sh, &mut streak);
-        drop_stale(&sh, &mut streak);
-        assert_eq!((sh.ps_seq.load(Ordering::Relaxed), streak), (after, 0));
+        drop_stale(&sh, &mut stale);
+        drop_stale(&sh, &mut stale);
+        assert_eq!((sh.ps_seq.load(Ordering::Relaxed), stale.probes), (after, 0));
+    }
+
+    #[test]
+    fn a_shell_never_seen_to_give_way_keeps_the_status() {
+        let (sh, _rx) = super::super::reply::tests::shared();
+        print(&sh, ASKING);
+        let was = sh.status().ps;
+        *sh.fg.lock().unwrap() = fg_of("sh", "/h", true, 5);
+        let mut stale = Stale::default();
+        for _ in 0..5 {
+            drop_stale(&sh, &mut stale);
+            assert_eq!(sh.status().ps, was);
+        }
     }
 
     #[test]
@@ -1719,10 +1758,9 @@ mod tests {
             print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
             let was = sh.status().ps.unwrap();
             assert_eq!((was.state.as_str(), was.children.len()), ("blocked", 1));
-            *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
-            let mut streak = 0;
+            let mut stale = shell_after_claude(&sh);
             for _ in 0..4 {
-                drop_stale(&sh, &mut streak);
+                drop_stale(&sh, &mut stale);
             }
             let ps = sh.status().ps.unwrap();
             assert_eq!((ps.state.as_str(), ps.children.len(), ps.seq), (state, 0, was.seq + 1));
@@ -1735,10 +1773,10 @@ mod tests {
         let (sh, _rx) = super::super::reply::tests::shared();
         print(&sh, ASKING);
         let was = sh.status().ps;
-        let mut streak = 0;
+        let mut stale = Stale::default();
         let mut probe = |fg: super::super::fg::Fg| {
             *sh.fg.lock().unwrap() = fg;
-            drop_stale(&sh, &mut streak);
+            drop_stale(&sh, &mut stale);
             sh.status().ps
         };
         for _ in 0..5 {
@@ -1755,10 +1793,9 @@ mod tests {
     fn a_report_after_the_clean_up_counts_again() {
         let (sh, _rx) = super::super::reply::tests::shared();
         print(&sh, b"\x1b]7501;state=blocked:id=a:kind=question\x07");
-        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
-        let mut streak = 0;
-        drop_stale(&sh, &mut streak);
-        drop_stale(&sh, &mut streak);
+        let mut stale = shell_after_claude(&sh);
+        drop_stale(&sh, &mut stale);
+        drop_stale(&sh, &mut stale);
         let seq = sh.ps_seq.load(Ordering::Relaxed);
         assert_eq!(sh.status().ps, None);
         print(&sh, b"\x1b]7501;state=working\x07");
@@ -1774,10 +1811,9 @@ mod tests {
         print(&sh, b"\x1b]7502;state;cwd=L3Q=\x07\x1b]133;A;rapp=1\x07\x1b]7502;run;bHM=\x07");
         print(&sh, ASKING);
         assert_eq!(st(), ("blocked".into(), 3));
-        *sh.fg.lock().unwrap() = fg_of("zsh", "/h", true, 5);
-        let mut streak = 0;
-        drop_stale(&sh, &mut streak);
-        drop_stale(&sh, &mut streak);
+        let mut stale = shell_after_claude(&sh);
+        drop_stale(&sh, &mut stale);
+        drop_stale(&sh, &mut stale);
         assert_eq!(st(), ("working".into(), 4), "no new prompt yet");
         print(&sh, b"\x1b]133;A;rapp=1\x07");
         assert_eq!(st(), ("done".into(), 5));
