@@ -53,6 +53,40 @@ void main() {
     expect(m.items.take(2).map((i) => i.since), [5, 30]);
   });
 
+  test('a terminal says its name, unless that is only its program', () {
+    TermRow named(String id, String name, String state, {String? host, String? app}) => TermRow(
+        id, name, 'zsh', host, 1, 0, 100, false, true,
+        ps: TermPs(state, since: 1, seq: 1, app: app), fg: 'claude');
+    final m = build(
+      needs: [blocked('A', 'w', 1), blocked('B', 's', 2)],
+      lists: {
+        'A': TermList('A', terms: [
+          named('w', 'taichi-mori', 'blocked', app: 'claude-code'),
+          named('e', 'build', 'error', host: 'box', app: 'claude-code'),
+          named('d', 'claude', 'done', app: 'claude-code'),
+          named('k', 'night', 'working'),
+        ]),
+      },
+      sessions: [
+        ('B', {'session': 's', 'name': 'far', 'app': 'codex', 'state': 'blocked', 'seq': 1, 'since': 2, 'at': 5}),
+        ('B', {'session': 'x', 'name': 'codex', 'fg': 'codex', 'state': 'error', 'seq': 1, 'since': 2, 'at': 5}),
+        ('B', {'session': 'g', 'name': 'Ghostty', 'app': 'codex', 'src': 'app', 'state': 'error', 'seq': 1, 'since': 3, 'at': 5}),
+        ('B', {'session': 'y', 'name': 'long', 'fg': 'codex', 'state': 'working', 'seq': 1, 'since': 2, 'at': 5}),
+      ],
+      fromService: true,
+    );
+    expect({for (final i in m.items) i.id: (i.program, i.term)}, {
+      'term\nA\nw': ('claude-code', 'taichi-mori'),
+      'term\nB\ns': ('codex', 'far'),
+      'term\nA\ne': ('claude-code', 'build @box'),
+      'term\nB\nx': ('codex', ''),
+      'app\nB/g': ('codex', ''),
+      'term\nA\nd': ('claude-code', ''),
+    });
+    expect([for (final w in m.working) (w.program, w.term)], [('claude', 'night'), ('codex', 'long')]);
+    expect(m.recentDone.single.term, '');
+  });
+
   test('one terminal one item', () {
     final m = build(
       needs: [blocked('A', 't', 3)],
