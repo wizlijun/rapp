@@ -115,21 +115,19 @@ pub fn write_private(path: &Path, data: &[u8]) -> Result<()> {
     crate::private::file(&tmp).with_context(|| format!("make private {}", tmp.display()))?;
     f.write_all(data)?;
     f.sync_all()?;
-    #[cfg(not(windows))]
-    std::fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
-    #[cfg(windows)]
     rename_retrying(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
 }
 
-/// `rename`, retried while another program (antivirus, indexer) holds `to` open for a moment:
-/// 10 tries, 20 ms apart. The old `to` stays whole until one succeeds; on the last failure the
+/// `rename`, on Windows retried while another program (antivirus, indexer) holds `to` open for a
+/// moment: 10 tries, 20 ms apart. The old `to` stays whole until one succeeds; on the last failure the
 /// temporary file is removed.
-#[cfg(windows)]
-fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     const TRIES: u32 = 10;
     // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
-    let busy = |e: &std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    let busy = |e: &std::io::Error| {
+        cfg!(windows) && (e.kind() == std::io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(5 | 32 | 33)))
+    };
     let mut tried = 1;
     loop {
         match std::fs::rename(from, to) {
@@ -360,6 +358,15 @@ mod tests {
         }
         #[cfg(windows)]
         assert_eq!(crate::private::acl(&path).unwrap(), crate::private::expected_acl());
+    }
+
+    #[test]
+    fn a_file_that_cannot_take_its_place_is_not_left_beside_it() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("k.json");
+        std::fs::create_dir_all(path.join("in the way")).unwrap();
+        assert!(write_private(&path, b"x").is_err());
+        assert!(!d.path().join("k.tmp").exists());
     }
 
     /// Opens `path` the way a scanner might: readable, but without delete sharing, so it cannot be

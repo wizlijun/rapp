@@ -97,11 +97,21 @@ fn write(root: &Path, at: &Path, text: &str) -> std::io::Result<()> {
     }
     // Short: the name of the document may be as long as one can be. One program writes one companion.
     let part = at.with_file_name(format!(".{}.tmp", std::process::id()));
-    let done = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, at));
+    let done = std::fs::write(&part, text).and_then(|()| rapp_net::config::rename_retrying(&part, at));
     if done.is_err() {
         let _ = std::fs::remove_file(&part);
     }
     done
+}
+
+/// Why `write` failed, as people are told.
+fn unwritten(e: &std::io::Error) -> String {
+    match e.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "本机的磁盘满了，腾出空间再试".into(),
+        // That of the document fits, but not with the end.
+        ErrorKind::InvalidFilename => failure("bad name", HERE).1,
+        _ => failure("cannot write", HERE).1,
+    }
 }
 
 /// Hands over `paths`, the first of which people know as `name`: how it is on the list. Skipped, it ends the program.
@@ -127,16 +137,17 @@ pub async fn run(out: Out, kind: Kind, file: String) {
     let doc = doc["path"].as_str().unwrap_or("");
     let at = place(&root, doc, kind).unwrap_or_else(|_| out.fail("failed", &failure("bad name", HERE).1, None));
     if let Err(e) = write(&root, &at, &text) {
-        let line = match e.kind() {
-            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "本机的磁盘满了，腾出空间再试",
-            _ => "写不进本机的数据目录",
-        };
-        out.fail("failed", line, None);
+        out.fail("failed", &unwritten(&e), None);
     }
     // The document last, so it stays longer than the companion when the list is full.
     let added = add(out, &term, &[&at.to_string_lossy(), doc], kind.word()).await;
     if elsewhere(&term, &added["path"]).await {
-        out.fail("failed", "本机的 rApp 服务还在用原来的数据目录，重开 rApp 再试", None);
+        let line = if linked_out(&root, added["path"].as_str().unwrap_or("")) {
+            format!("数据目录里的 files 链接到了别处，rApp 里不会显示{}", kind.word())
+        } else {
+            "本机的 rApp 服务还在用原来的数据目录，重开 rApp 再试".into()
+        };
+        out.fail("failed", &line, None);
     }
     if let Some(line) = too_long(kind, &text) {
         out.progress(&line);
@@ -144,12 +155,18 @@ pub async fn run(out: Out, kind: Kind, file: String) {
     out.ok(json!({"path": added["path"], "addr": added["addr"], "file": doc}), &plain(added["addr"].as_str().unwrap_or("")));
 }
 
-/// Whether the service says that `path`, just handed over, is not in its data root. When the data directory has been moved,
-/// the token is there too, and until the service is started again it is still in the old one: the app would not know the
-/// file for a companion.
+/// Whether the service says that `path`, just handed over, is not in its data root: the app would not know the file for a
+/// companion. So it is when a link leads out of there (`linked_out`), and when the data directory has been moved: the token
+/// is in the new one too, and until the service is started again it is still in the old one.
 async fn elsewhere(term: &str, path: &Value) -> bool {
     let Ok(l) = ipc::call(json!({"cmd":"res_ls","term":term}), CALL).await else { return false };
     l["items"].as_array().into_iter().flatten().any(|i| i["path"] == *path && i["own"] != true)
+}
+
+/// Whether `path` (links followed), written below `root`, is not there: `files` or `cards` is a link. Starting the service
+/// again would not help.
+fn linked_out(root: &Path, path: &str) -> bool {
+    std::fs::canonicalize(root).is_ok_and(|root| !Path::new(path).starts_with(root))
 }
 
 #[cfg(test)]
@@ -177,6 +194,20 @@ mod tests {
             assert!(read(kind, std::io::repeat(b'x')).is_err());
         }
         assert_eq!(read(Kind::Card, " 结论\n".as_bytes()), Ok(" 结论\n".into()), "as it came");
+    }
+
+    #[test]
+    fn why_it_was_not_written_is_told() {
+        assert_eq!(unwritten(&ErrorKind::StorageFull.into()), "本机的磁盘满了，腾出空间再试");
+        assert_eq!(unwritten(&ErrorKind::PermissionDenied.into()), "写不进本机的数据目录");
+        // The document has a name that just fits; with the end it does not.
+        #[cfg(unix)]
+        {
+            let t = tempfile::tempdir().unwrap();
+            let at = place(t.path(), &format!("/t/{}.md", "a".repeat(250)), Kind::Card).unwrap();
+            assert_eq!(unwritten(&write(t.path(), &at, "x").unwrap_err()), "这个文件名在本机存不了");
+            assert_eq!(std::fs::read_dir(at.parent().unwrap()).unwrap().count(), 0);
+        }
     }
 
     #[test]

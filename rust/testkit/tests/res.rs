@@ -2283,6 +2283,20 @@ async fn cli_card_says_so_when_the_service_has_another_data_root() {
     assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (1, "", "本机的 rApp 服务还在用原来的数据目录，重开 rApp 再试"));
 }
 
+#[tokio::test]
+async fn cli_card_says_so_when_it_lies_outside_the_data_root() {
+    let a = Rig::start_on(bins()).await;
+    a.file("a.md", "x");
+    let out = tempfile::tempdir().unwrap();
+    let _ = std::fs::remove_dir_all(a.root.join("files"));
+    std::os::unix::fs::symlink(out.path(), a.root.join("files")).unwrap();
+    for (verb, word) in [("card", "卡片"), ("toc", "大纲")] {
+        let r = rapp_at(&a, &a.home, Some(WORK), &[verb, "a.md"], b"x").await;
+        let line = format!("数据目录里的 files 链接到了别处，rApp 里不会显示{word}");
+        assert_eq!((r.code, r.out.as_str(), r.err.trim_end()), (1, "", line.as_str()));
+    }
+}
+
 /// Every file under `dir`, relative to it.
 fn tree(dir: &Path) -> Vec<String> {
     let mut all = Vec::new();
