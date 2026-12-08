@@ -3034,7 +3034,7 @@ class _Mon extends ServiceMonitor {
   final fronted = <String>[];
 
   @override
-  Future<String> termOpen({String? shell, required String app, String? from}) {
+  Future<String> termOpen({String? shell, required String app, String? from, void Function(String app)? onInstead}) {
     opens++;
     return gate.future;
   }
