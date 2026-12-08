@@ -14,6 +14,23 @@ final class MicTapTests: XCTestCase {
 
   func first(_ b: AVAudioPCMBuffer) -> Float { b.floatChannelData![0][0] }
 
+  func testFirstTakesOnlyTheFirstChannel() {
+    for interleaved in [false, true] {
+      // Nine channels, as a Mac gives with voice processing; more than two need a layout.
+      let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 9)!
+      let nine = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: 48000, interleaved: interleaved, channelLayout: layout)
+      let b = AVAudioPCMBuffer(pcmFormat: nine, frameCapacity: 4)!
+      b.frameLength = 4
+      for c in 0..<9 { for i in 0..<4 { b.floatChannelData![c][i * b.stride] = Float(c * 10 + i) } }
+      let format = MicTap.mono(nine)!
+      XCTAssertEqual(format.channelCount, 1)
+      XCTAssertEqual(format.sampleRate, 48000)
+      let out = MicTap.first(b, as: format)!
+      XCTAssertEqual((0..<Int(out.frameLength)).map { out.floatChannelData![0][$0] }, [0, 1, 2, 3])
+    }
+  }
+
   func testBetweenRecordingsOnlyTheLastStretchIsKept() {
     let tap = MicTap(keep: 0.3)
     XCTAssertFalse(tap.attached)
