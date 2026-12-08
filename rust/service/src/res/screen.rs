@@ -4,6 +4,7 @@
 use super::grants::{Grant, How};
 use super::local::{here, in_turn, now_ms, user_home, Disk};
 use crate::state::State;
+use rapp_conn::res::fetch::MAX_SEEN;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{is_separator, Component, Path, PathBuf, Prefix};
@@ -15,8 +16,6 @@ use tokio::time::{timeout_at, Instant};
 const LOOK_WAIT: Duration = Duration::from_secs(3);
 /// Most files of one screen.
 const MAX_FILES: usize = 50;
-/// Most ways one file is written that a list tells.
-pub(super) const MAX_SEEN: usize = 8;
 
 /// A file as `look` found it.
 #[derive(Debug, PartialEq)]
