@@ -13,6 +13,11 @@ const DAY: u64 = 86_400;
 const MAX_AGE: u64 = 30 * DAY;
 const MAX_KEPT: usize = 50;
 const MAX_CMD: usize = 1000;
+/// Characters in one word of a reported command, and in all of them.
+const MAX_ARG: usize = 1000;
+const MAX_ARGV: usize = 4096;
+/// Bytes in the directory kept with it: as much as Linux takes for a path (macOS takes 1024).
+const MAX_CWD: usize = 4096;
 const MAX_FILE: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -52,6 +57,36 @@ pub struct Snapshot {
     /// The name it was to have, when another had it and it got a number behind it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// The command the program itself reported to take its session up again with.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "resume_or_none")]
+    pub resume: Option<Resume>,
+}
+
+/// A command a program reported (OSC 7577), and where to run it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Resume {
+    #[serde(default)]
+    pub argv: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The Unix second it was reported.
+    #[serde(default)]
+    pub at: u64,
+}
+
+impl Resume {
+    /// What is kept of a report; none when its command may not be stored. A directory that is too long or has control
+    /// characters is left out: one read from the system may hold anything.
+    pub fn of(argv: &[String], cwd: Option<&str>, at: u64) -> Option<Resume> {
+        let cwd = cwd.filter(|d| d.len() <= MAX_CWD && !d.chars().any(char::is_control));
+        resume_ok(argv).then(|| Resume { argv: argv.to_vec(), cwd: cwd.map(Into::into), at })
+    }
+}
+
+/// One that cannot be read (of a later version, or edited) is none, and the rest of the snapshot is still good.
+fn resume_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Resume>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Resume>(v).ok().filter(|r| !r.argv.is_empty()))
 }
 
 /// A terminal key: 16 lowercase hex characters. Guards file names against `../x`.
@@ -112,10 +147,14 @@ fn has_url_password(line: &str) -> bool {
     })
 }
 
+fn known_token(w: &str) -> bool {
+    let w = w.trim_start_matches(['\'', '"']);
+    SECRET_PREFIXES.iter().any(|p| w.starts_with(p))
+}
+
 fn token_like(w: &str) -> bool {
     let w = w.trim_matches(|c| c == '\'' || c == '"');
-    SECRET_PREFIXES.iter().any(|p| w.starts_with(p))
-        || (w.len() >= 32 && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    known_token(w) || (w.len() >= 32 && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
 }
 
 fn secret_name(name: &str) -> bool {
@@ -181,6 +220,20 @@ pub fn clean_cmd(raw: &str) -> (Option<String>, Option<String>) {
         return (None, prog);
     }
     (Some(line.to_string()), prog)
+}
+
+/// Whether a reported command may be stored: not too long, and without a known kind of secret. Narrower than
+/// `clean_cmd`, to which a session id, a long word of letters and digits, is a secret too. A word of `argv` may be a
+/// command line itself (`sh -c`), so the words in it are looked at.
+pub fn resume_ok(argv: &[String]) -> bool {
+    let lens = || argv.iter().map(|a| a.chars().count());
+    let secret = |w: &str| {
+        let name = w.rsplit_once('=').map(|(name, _)| name).or(w.starts_with('-').then_some(w));
+        name.is_some_and(secret_name) || w.split('=').any(known_token)
+    };
+    lens().all(|n| n <= MAX_ARG)
+        && lens().sum::<usize>() <= MAX_ARGV
+        && !argv.iter().any(|a| has_url_password(a) || a.split_whitespace().any(secret))
 }
 
 fn dir(term_dir: &Path) -> PathBuf {
@@ -528,6 +581,90 @@ mod tests {
             assert_eq!(clean_cmd(l).0.as_deref(), Some(l));
         }
         assert_eq!(clean_cmd("  "), (None, None));
+    }
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(Into::into).collect()
+    }
+
+    #[test]
+    fn a_reported_command_with_a_session_id_may_be_stored() {
+        for line in [
+            "claude --resume 0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4",
+            "codex resume 0b5c1d2e3f4a4b5c8d6e7f8091a2b3c4 -c model=o3",
+            "pi --session /Users/b/my/keys/0b5c.jsonl",
+            "git clone https://h/r?x=1 me@h:r",
+        ] {
+            assert!(resume_ok(&words(line)), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_reported_command_with_a_secret_may_not() {
+        for line in [
+            "claude --api-key x",
+            "tool --token=x",
+            "env API_KEY=x claude",
+            "docker run --env=API_KEY=x i",
+            "x sk-abc",
+            "x --with=ghp_abc",
+            "x --env=A=ghp_abc",
+            "git clone https://u:p@h/",
+        ] {
+            assert!(!resume_ok(&words(line)), "{line}");
+        }
+        // A command line inside a word.
+        for word in ["tool --token x", "curl -H 'Bearer abc'", "A='sk-abc' tool"] {
+            assert!(!resume_ok(&["sh".into(), "-c".into(), word.into()]), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_reported_command_has_a_length() {
+        // Characters, not bytes.
+        let of = |lens: &[usize]| lens.iter().map(|n| "中".repeat(*n)).collect::<Vec<_>>();
+        assert!(resume_ok(&of(&[1000])));
+        assert!(!resume_ok(&of(&[1001])));
+        assert!(resume_ok(&of(&[1000, 1000, 1000, 1000, 96])));
+        assert!(!resume_ok(&of(&[1000, 1000, 1000, 1000, 97])));
+    }
+
+    #[test]
+    fn a_resume_is_kept_and_a_strange_one_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        let resume = Resume { argv: words("claude --resume x"), cwd: Some("/w".into()), at: 7 };
+        let s = Snapshot { resume: Some(resume.clone()), ..snap(&k(1), 5, 6) };
+        write(d.path(), &s).unwrap();
+        assert_eq!(read(d.path(), &s.key), Some(s.clone()));
+        // Without one it is not in the file at all, as in those of older versions.
+        write(d.path(), &snap(&k(2), 5, 6)).unwrap();
+        assert!(!std::fs::read_to_string(path(d.path(), &k(2))).unwrap().contains("resume"));
+        assert_eq!(read(d.path(), &k(2)), Some(snap(&k(2), 5, 6)));
+        // One of a newer version, or edited by hand.
+        let with = |resume: &str| {
+            let text = serde_json::to_string(&snap(&k(3), 5, 6)).unwrap();
+            std::fs::write(path(d.path(), &k(3)), format!("{},\"resume\":{resume}}}", text.strip_suffix('}').unwrap())).unwrap();
+            read(d.path(), &k(3)).map(|s| (s.resume.clone(), Snapshot { resume: None, ..s }))
+        };
+        let rest = || snap(&k(3), 5, 6);
+        let more = r#"{"argv":["claude","--resume","x"],"cwd":"/w","at":7,"later":{"a":[1]}}"#;
+        assert_eq!(with(more), Some((Some(resume), rest())));
+        assert_eq!(with(r#"{"argv":["a"]}"#), Some((Some(Resume { argv: words("a"), ..Default::default() }), rest())));
+        for odd in [
+            "5",
+            "null",
+            "[]",
+            "{}",
+            r#""claude""#,
+            r#"{"argv":[]}"#,
+            r#"{"argv":"claude"}"#,
+            r#"{"argv":["a",1]}"#,
+            r#"{"argv":["a"],"cwd":["/w"]}"#,
+            r#"{"argv":["a"],"at":-1}"#,
+            r#"{"argv":["a"],"at":99999999999999999999999999}"#,
+        ] {
+            assert_eq!(with(odd), Some((None, rest())), "{odd}");
+        }
     }
 
     #[test]

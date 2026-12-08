@@ -4,7 +4,7 @@
 #[path = "common/pty.rs"]
 mod pty;
 
-use pty::{process_exists, short_dir, socket_of, wait_status, Viewer, Window, BIN, WAIT};
+use pty::{process_exists, reporter, short_dir, socket_of, wait_status, Viewer, Window, BIN, STAY, WAIT};
 use rapp_term::pty::local;
 use serde_json::json;
 use std::process::{Command, Stdio};
@@ -560,6 +560,154 @@ async fn restore_reuses_key_and_prefills_without_running() {
     assert_eq!((s.started, s.name.as_str(), s.named, s.cmd.as_deref()), (1234, "work", true, Some("echo RAN")));
     let real = cwd.canonicalize().unwrap();
     assert!(s.cwd.as_deref().is_some_and(|c| Path::new(c).canonicalize().ok() == Some(real.clone())), "{:?}", s.cwd);
+}
+
+/// A saved terminal `k` called `work` that ran `claude`, whose program had reported `argv` in `cwd`.
+fn save_reported(term: &Path, k: &str, argv: &[&str], cwd: &Path) -> Snapshot {
+    let resume = saved::Resume { argv: argv.iter().map(|a| a.to_string()).collect(), cwd: Some(cwd.display().to_string()), at: 1200 };
+    let snap = Snapshot {
+        v: 1,
+        key: k.into(),
+        name: "work".into(),
+        shell: "/bin/zsh".into(),
+        cmd: Some("claude".into()),
+        prog: Some("claude".into()),
+        started: 1234,
+        saved: 1300,
+        resume: Some(resume),
+        ..Default::default()
+    };
+    saved::write(term, &snap).unwrap();
+    snap
+}
+
+#[tokio::test]
+async fn restore_fills_what_the_program_reported() {
+    let Some((_d, term, home)) = zsh_setup() else { return };
+    let k = "00000000000000a6";
+    let (cwd, other) = (home.path().join("work dir"), home.path().join("other"));
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let snap = save_reported(&term, k, &["echo", "a b", "it's"], &cwd);
+    let mut w = zsh_window(&term, home.path(), &["--cwd", other.to_str().unwrap(), "--restore", k]);
+    wait_dir(&term);
+    let mut v = Viewer::connect(&term, "work").await;
+    v.open().await;
+    v.wait_text(r"echo 'a b' 'it'\''s'", 1).await;
+    // Typed, not run.
+    let end = Instant::now() + Duration::from_secs(3);
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let _ = tokio::time::timeout(left, v.next()).await;
+        assert_eq!(v.count("a b it's"), 0, "{:?}", v.lines);
+    }
+    // In the directory reported, and still known as long as it waits.
+    let s = wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.cwd.is_some());
+    assert_eq!((s.cmd.as_deref(), &s.resume), (Some("claude"), &snap.resume));
+    assert_eq!(Path::new(&s.cwd.unwrap()).canonicalize().unwrap(), cwd.canonicalize().unwrap());
+    // Run, it is a command like any other.
+    w.type_in(b"\r");
+    v.wait_text("a b it's", 1).await;
+    wait_snapshot(&term, k, WAIT, |s| s.resume.is_none() && s.cmd.is_none());
+}
+
+#[tokio::test]
+async fn with_program_resume_off_restore_fills_the_old_command() {
+    let Some((d, term, home)) = zsh_setup() else { return };
+    std::fs::write(d.path().join("term.json"), r#"{"programResume":false}"#).unwrap();
+    let k = "00000000000000a7";
+    save_reported(&term, k, &["echo", "reported"], home.path());
+    let w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output("claude --continue");
+    assert!(!w.output().contains("reported"), "{:?}", w.output());
+    wait_snapshot(&term, k, WAIT, |s| s.saved != 1300 && s.resume.is_none() && s.cmd.as_deref() == Some("claude"));
+}
+
+/// Whether the tests run as root, whose terminals take no reports.
+fn no_reports() -> bool {
+    // SAFETY: only reads who runs the test.
+    let root = unsafe { libc::geteuid() } == 0;
+    if root {
+        eprintln!("note: root gets no token; the test is skipped");
+    }
+    root
+}
+
+#[tokio::test]
+async fn a_restored_command_that_dies_at_once_leaves_nothing_to_fill() {
+    if no_reports() {
+        return;
+    }
+    let Some((d, term, home)) = zsh_setup() else { return };
+    let (first, second, up) = (d.path().join("first"), d.path().join("second"), d.path().join("up"));
+    let gone = d.path().join("gone");
+    // The first ends once the second, which lives on, has reported as well.
+    std::fs::write(&second, reporter(&["second"], &gone, &format!("echo $$ > {}; {STAY}", up.display()))).unwrap();
+    let then = format!("/bin/sh {} & until [ -s {} ]; do sleep 0.1; done; echo EN''DED", second.display(), up.display());
+    std::fs::write(&first, reporter(&["first"], &gone, &then)).unwrap();
+    let k = "00000000000000a8";
+    save_reported(&term, k, &["/bin/sh", first.to_str().unwrap()], home.path());
+    let mut w = zsh_window(&term, home.path(), &["--restore", k]);
+    w.wait_output(&format!("/bin/sh {}", first.display()));
+    w.type_in(b"\r");
+    w.wait_output("ENDED");
+    let pid: i32 = std::fs::read_to_string(&up).unwrap().trim().parse().unwrap();
+    // Longer than a record stays without its process and a change waits to be written.
+    std::thread::sleep(Duration::from_secs(6));
+    let (alive, s) = (process_exists(pid), saved::read(&term, k));
+    unsafe { libc::kill(pid, libc::SIGHUP) };
+    assert!(alive);
+    assert_eq!(s.expect("a snapshot").resume, None);
+}
+
+#[tokio::test]
+async fn two_terminals_in_one_directory_keep_their_own() {
+    if no_reports() {
+        return;
+    }
+    let d = short_dir();
+    let work = d.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let start = |name: &str, argv: &[&str]| {
+        let script = reporter(argv, &d.path().join(name), STAY);
+        Window::start(d.path(), &["--name", name, "--cwd", work.to_str().unwrap(), "--", "/bin/sh", "-c", &script])
+    };
+    let one = ["claude", "--resume", "0b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"];
+    let two = ["claude", "--resume", "1b5c1d2e-3f4a-4b5c-8d6e-7f8091a2b3c4"];
+    let _w = (start("a", &one), start("b", &two));
+    for (name, argv) in [("a", one), ("b", two)] {
+        let s = wait_snapshot(d.path(), &key_of(d.path(), name).await, WAIT, |s| s.resume.is_some());
+        let r = s.resume.unwrap();
+        assert_eq!(r.argv, argv, "{name}");
+        assert_eq!(Path::new(&r.cwd.unwrap()), work.canonicalize().unwrap(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_clear_on_the_way_out_keeps_the_snapshot() {
+    if no_reports() {
+        return;
+    }
+    // How the holder is ended; none: its window closes.
+    for (sig, code) in [(Some(libc::SIGTERM), 143), (Some(libc::SIGHUP), 129), (None, 129)] {
+        let d = short_dir();
+        let cleared = d.path().join("cleared");
+        let script = reporter(&["claude", "--resume", "x"], &cleared, STAY);
+        let mut w = Window::start(d.path(), &["--name", "t", "--", "/bin/sh", "-c", &script]);
+        let key = key_of(d.path(), "t").await;
+        let before = wait_snapshot(d.path(), &key, WAIT, |s| s.resume.is_some());
+        match sig {
+            Some(sig) => {
+                unsafe { libc::kill(w.pid() as i32, sig) };
+            }
+            None => w.close(),
+        }
+        assert_eq!(w.wait_exit(), code, "{sig:?}");
+        assert!(cleared.exists(), "{sig:?}: the program was not given the time");
+        assert_eq!(saved::read(d.path(), &key), Some(before), "{sig:?}");
+        if sig.is_some() {
+            w.wait_output(":clear=1:mac=");
+        }
+    }
 }
 
 #[tokio::test]

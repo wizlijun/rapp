@@ -91,7 +91,7 @@ pub fn quote_words(argv: &[String], fish: bool) -> Option<String> {
             return Some(w.clone());
         }
         // Between single quotes fish still takes a backslash for an escape.
-        Some(launch::quote(&if fish { w.replace('\\', r"\\") } else { w.clone() }))
+        Some(if fish { format!("'{}'", w.replace('\\', r"\\").replace('\'', r"\'")) } else { launch::quote(w) })
     };
     Some(argv.iter().map(word).collect::<Option<Vec<_>>>()?.join(" "))
 }

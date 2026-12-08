@@ -1,6 +1,9 @@
 //! What a restored terminal pre-types: the command it was running, rewritten for programs that can take up where
 //! they left off (`claude --continue`, `codex resume --last`). A prompt given on the old command line (a positional
 //! word, or the value of an option) is dropped, so it is not sent again. The rules are one table, to add programs to.
+//! A command the program itself reported for this (OSC 7577) goes before all that, as it is.
+
+use super::saved::{self, Snapshot};
 
 /// How one program takes up where it left off.
 struct Resume {
@@ -81,6 +84,42 @@ const TABLE: &[Resume] = &[
         },
     },
 ];
+
+/// What to pre-type in a restored terminal.
+#[derive(Debug, PartialEq)]
+pub struct Fill {
+    pub text: String,
+    /// Where a reported command is to run; none: where the terminal would start without it.
+    pub cwd: Option<String>,
+    /// The program reported it: not a guess from the command line it had.
+    pub reported: bool,
+}
+
+/// What a terminal restored from `s`, which runs `shell`, gets: the command its program reported, if that can be typed
+/// there and its directory `is_dir` still; else the one it had, through the table.
+pub fn fill(s: &Snapshot, shell: &str, is_dir: impl Fn(&str) -> bool) -> Option<Fill> {
+    // Checked again: the file may have been edited.
+    let usable = |r: &&saved::Resume| saved::resume_ok(&r.argv) && r.cwd.as_deref().is_none_or(is_dir);
+    let reported = s.resume.as_ref().filter(usable).and_then(|r| {
+        Some(Fill { text: line(&r.argv, shell)?, cwd: r.cwd.clone(), reported: true })
+    });
+    reported.or_else(|| {
+        let cmd = s.cmd.as_ref().or(s.prog.as_ref())?;
+        Some(Fill { text: prefill(cmd), cwd: None, reported: false })
+    })
+}
+
+/// `argv` as a line to type in `shell`, which hands the words on as they are. None for a shell whose quotes are not
+/// known here, and for what does not show as what it is, or would be a key.
+pub fn line(argv: &[String], shell: &str) -> Option<String> {
+    let shell = shell.rsplit('/').next().filter(|s| ["zsh", "bash", "fish"].contains(s))?;
+    // With a `=` the first word would set a variable, and the next one be run.
+    argv.first().filter(|p| !p.is_empty() && !p.contains('='))?;
+    if argv.iter().flat_map(|a| a.chars()).any(|c| c.is_control() || super::ps::invisible(c)) {
+        return None;
+    }
+    crate::serve::commands::quote_words(argv, shell == "fish")
+}
 
 /// The command as it is to be pre-typed (never with a line end: the user presses Enter).
 pub fn prefill(cmd: &str) -> String {
@@ -230,6 +269,94 @@ fn unquote(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// Every shell here hands the words on as they were reported.
+    #[cfg(unix)]
+    #[test]
+    fn odd_words_come_back_in_every_shell_here() {
+        let odd = ["", "a b", "it's", "'", "\"q\"", "$x", "$(id)", "`id`", "\\", "a\\b", "\\'", "*", "~", "=ls", "a=b", "!!", "#x", "中文"];
+        let mut argv = words(&["printf", "%s\\n"]);
+        argv.extend(words(&odd));
+        for shell in crate::shells::here().into_iter().filter(|s| ["zsh", "bash", "fish"].contains(&s.name.as_str())) {
+            let line = line(&argv, &shell.path).unwrap();
+            let out = std::process::Command::new(&shell.path).args(["-c", &line]).output().unwrap();
+            assert_eq!(String::from_utf8(out.stdout).unwrap().split_terminator('\n').collect::<Vec<_>>(), odd, "{}", shell.path);
+        }
+    }
+
+    #[test]
+    fn each_shell_has_its_quotes() {
+        let argv = words(&["claude", "--resume=x", "a b", r"a\b", "it's"]);
+        for shell in ["zsh", "/bin/bash"] {
+            assert_eq!(line(&argv, shell).unwrap(), r"claude --resume=x 'a b' 'a\b' 'it'\''s'", "{shell}");
+        }
+        assert_eq!(line(&argv, "/opt/bin/fish").unwrap(), r"claude --resume=x 'a b' 'a\\b' 'it\'s'");
+    }
+
+    #[test]
+    fn what_is_not_filled() {
+        assert_eq!(line(&words(&["claude", "x"]), "/bin/zsh").as_deref(), Some("claude x"));
+        for shell in ["/bin/sh", "tcsh", "", "/bin/zsh/", r"C:\Git\bin\bash.exe"] {
+            assert_eq!(line(&words(&["claude", "x"]), shell), None, "{shell}");
+        }
+        for bad in ["a\nb", "a\rb", "\t", "\x1b[A", "\u{9b}", "a\u{202e}b", "a\u{200b}b"] {
+            assert_eq!(line(&words(&["claude", bad]), "/bin/zsh"), None, "{bad:?}");
+            assert_eq!(line(&words(&[bad, "x"]), "/bin/zsh"), None, "{bad:?}");
+        }
+        // It would set a variable and run the next word.
+        assert_eq!(line(&words(&["a=b", "x"]), "/bin/zsh"), None);
+        assert_eq!(line(&words(&["", "x"]), "/bin/zsh"), None);
+        assert_eq!(line(&[], "/bin/zsh"), None);
+    }
+
+    #[test]
+    fn fill_takes_the_first_there_is() {
+        let resume = |argv: &[&str], cwd: Option<&str>| Some(saved::Resume { argv: words(argv), cwd: cwd.map(Into::into), at: 1 });
+        let is_dir = |d: &str| d == "/w";
+        let got = |s: &Snapshot| fill(s, "/bin/zsh", is_dir);
+        let guess = |text: &str| Some(Fill { text: text.into(), cwd: None, reported: false });
+        let mut s = Snapshot {
+            cmd: Some("claude --model opus".into()),
+            prog: Some("claude".into()),
+            resume: resume(&["claude", "--model", "a b"], Some("/w")),
+            ..Default::default()
+        };
+        // As it was reported: no `--continue` is added.
+        let whole = Fill { text: "claude --model 'a b'".into(), cwd: Some("/w".into()), reported: true };
+        assert_eq!(got(&s), Some(whole));
+        s.resume = resume(&["claude"], None);
+        assert_eq!(got(&s), Some(Fill { text: "claude".into(), cwd: None, reported: true }));
+        // Its directory is gone, it cannot be typed, or is not one we would have stored.
+        let long = "x".repeat(1001);
+        for bad in [
+            resume(&["claude"], Some("/gone")),
+            resume(&["claude"], Some("")),
+            resume(&["claude", "a\nb"], Some("/w")),
+            resume(&["claude", "--api-key", "x"], Some("/w")),
+            resume(&["claude", &long], Some("/w")),
+            resume(&[], None),
+            None,
+        ] {
+            s.resume = bad;
+            assert_eq!(got(&s), guess("claude --model opus --continue"), "{:?}", s.resume);
+        }
+        s.resume = resume(&["claude"], Some("/w"));
+        assert_eq!(fill(&s, "/bin/sh", is_dir), guess("claude --model opus --continue"));
+        s.resume = None;
+        s.cmd = Some("npm run dev".into());
+        assert_eq!(got(&s), guess("npm run dev"));
+        s.cmd = None;
+        assert_eq!(got(&s), guess("claude --continue"));
+        s.prog = None;
+        assert_eq!(got(&s), None);
+        // All there is.
+        s.resume = resume(&["claude"], Some("/w"));
+        assert_eq!(got(&s).map(|f| f.text).as_deref(), Some("claude"));
+    }
 
     #[test]
     fn claude_gets_continue() {

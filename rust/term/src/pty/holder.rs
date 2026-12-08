@@ -162,7 +162,7 @@ async fn prefill_due(prompted: &tokio::sync::Notify, hooked: bool) -> bool {
 }
 
 /// Run the program until it exits or the window goes; its exit code.
-pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
+pub async fn run(mut opts: RunOpts) -> anyhow::Result<i32> {
     // Windows: refuse to start rather than silently falling back to the system ConPTY.
     #[cfg(windows)]
     if super::conpty::bundled_dll_path().map(|p| !p.is_file()).unwrap_or(true) {
@@ -209,6 +209,11 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     };
     if restoring.as_ref().is_some_and(live_key) {
         restoring = None;
+    }
+    // Switched off since: what was reported before is not used either.
+    #[cfg(unix)]
+    if let Some(r) = restoring.as_mut().filter(|_| !opts.program_resume) {
+        r.resume = None;
     }
     let taken: Vec<String> = live.into_iter().map(|s| s.name).collect();
     let base = restoring.as_ref().and_then(|r| session_name(&r.name)).unwrap_or(base);
@@ -263,14 +268,23 @@ pub async fn run(opts: RunOpts) -> anyhow::Result<i32> {
     // The restored command waits for the user, pre-typed; its directory and (through the hook) environments are
     // the snapshot's until the shell reports its own.
     let prefill_text = restoring.as_ref().and_then(|r| {
+        let fill = super::resume::fill(r, &shell_of(&opts.command), |d| Path::new(d).is_dir());
+        let resume = r.resume.clone().filter(|_| fill.as_ref().is_some_and(|f| f.reported));
+        let prog = resume.as_ref().and_then(|r| r.argv.first()).map(|p| super::fg::prog_name(p));
+        // Over the one given: a session is often found only from the directory it was in.
+        let dir = fill.as_ref().and_then(|f| f.cwd.clone());
+        if let Some(d) = &dir {
+            opts.cwd = Some(d.into());
+        }
         let mut st = shared.shell.lock().unwrap_or_else(|e| e.into_inner());
-        st.pending = r.cmd.clone().or_else(|| r.prog.clone());
+        st.pending = r.cmd.clone().or_else(|| r.prog.clone()).or(prog);
+        st.pending_resume = resume;
         st.prefill = st.pending.is_some();
-        st.cwd = r.cwd.clone();
+        st.cwd = dir.or_else(|| r.cwd.clone());
         if hook.is_some() {
             (st.venv, st.conda, st.conda_name) = (r.venv.clone(), r.conda.clone(), r.conda_name.clone());
         }
-        st.pending.as_deref().map(super::resume::prefill)
+        fill.map(|f| f.text)
     });
     let started = restoring.as_ref().map_or_else(now, |r| r.started);
     let start_dir = restoring.as_ref().and_then(|r| r.cwd.as_ref()).map(PathBuf::from).filter(|d| d.is_dir());
@@ -332,7 +346,11 @@ async fn run_unix(
     match resume_token(opts.program_resume, euid) {
         Some(token) => {
             cmd.env(pr::TOKEN_ENV, token.as_str());
-            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(pr::Table::new(token, euid));
+            let mut table = pr::Table::new(token, euid);
+            if shared.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.is_some() {
+                table.restored();
+            }
+            *shared.resumes.lock().unwrap_or_else(|e| e.into_inner()) = Some(table);
         }
         None => cmd.env_remove(pr::TOKEN_ENV),
     }
@@ -782,15 +800,20 @@ fn with_resumes(shared: &Shared, f: impl FnOnce(&mut pr::Table) -> bool) -> bool
     changed.is_ok()
 }
 
-/// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too.
+/// Takes the OSC 7577 reports in a chunk of output. Without a table the scanner goes too. With the first record the
+/// restored command has run, so `pending_resume` goes: it must not come back when the record does not last.
 #[cfg(unix)]
 fn feed_resumes(scan: &mut Option<pr::Scanner>, shared: &Shared, bytes: &[u8], procs: &dyn pr::Procs) {
     let (Some(sc), Some((_, root))) = (scan.as_mut(), shared.pty.get()) else { return };
+    let mut changed = false;
     let on = with_resumes(shared, |t| {
-        let mut changed = false;
         sc.feed(bytes, |body| changed |= t.report(body, *root, now(), Instant::now(), procs));
         changed
     });
+    // With `resumes` free again.
+    if changed && shared.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.take().is_some() {
+        shared.touch();
+    }
     if !on {
         *scan = None;
     }
@@ -946,6 +969,7 @@ fn snapshot_with(
         pid: Some(shared.meta.pid),
         by: shared.meta.by.clone(),
         base,
+        resume: shared.resume(),
     }
 }
 
@@ -2175,6 +2199,124 @@ mod tests {
             pump(&sh, &resume_report(me, "Yg==", &token));
             sweep_resumes(&sh, Instant::now());
             assert_eq!(chosen(&sh).map(|(argv, _)| argv), Some(vec!["b".to_string()]), "{rest}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn resume_of(sh: &Shared) -> Option<saved::Resume> {
+        snapshot_with(sh, "/bin/zsh", 10, 20, |_| None).resume
+    }
+
+    /// The command a terminal was restored with waits for Enter; what was reported of it.
+    #[cfg(unix)]
+    fn wait_with_resume(sh: &Shared) -> saved::Resume {
+        let old = saved::Resume { argv: vec!["old".into()], cwd: Some("/w".into()), at: 5 };
+        let mut st = sh.shell.lock().unwrap();
+        (st.pending, st.pending_resume) = (Some("old".into()), Some(old.clone()));
+        old
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_snapshot_has_what_was_reported() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        assert_eq!(resume_of(&sh), None);
+        let before = now();
+        pump(&sh, &resume_report(me, "YQ==,YiBj", &token));
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap().to_str().unwrap().to_string();
+        let got = resume_of(&sh).unwrap();
+        assert_eq!((got.argv, got.cwd), (vec!["a".to_string(), "b c".into()], Some(here)));
+        assert!((before..=now()).contains(&got.at));
+        // It names "/r": that goes before where the process is.
+        pump(&sh, &report_7577(me, "argv=YQ==:cwd=L3I=", &token));
+        assert_eq!(resume_of(&sh).unwrap().cwd.as_deref(), Some("/r"));
+        pump(&sh, &report_7577(me, "clear=1", &token));
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_report_that_may_not_be_stored_is_none_and_not_the_one_before() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        let me = std::process::id();
+        let token = take_resumes(&sh, me);
+        // "a --token=x"
+        pump(&sh, &resume_report(me, "YQ==,LS10b2tlbj14", &token));
+        assert!(chosen(&sh).is_some());
+        wait_with_resume(&sh);
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_strange_directory_is_not_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let odd = d.path().join("a\nb");
+        std::fs::create_dir(&odd).unwrap();
+        let (sh, _rx) = shared_with_input(30, 4);
+        let token = take_resumes(&sh, std::process::id());
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").current_dir(&odd).spawn().unwrap();
+        pump(&sh, &resume_report(child.id(), "YQ==", &token));
+        let (read, control) = (chosen(&sh), resume_of(&sh));
+        // One byte more than fits, and one that fits.
+        let of_len = |n: usize| {
+            use base64::Engine as _;
+            let d = base64::engine::general_purpose::STANDARD.encode(format!("/{}", "x".repeat(n - 1)));
+            pump(&sh, &report_7577(child.id(), &format!("argv=YQ==:cwd={d}"), &token));
+            resume_of(&sh)
+        };
+        let (long, fits) = (of_len(4097), of_len(4096));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(read.is_some_and(|(_, cwd)| cwd.is_some_and(|c| c.ends_with("a\nb"))));
+        let got = |r: Option<saved::Resume>| r.map(|r| (r.argv.join(" "), r.cwd.map(|c| c.len())));
+        assert_eq!((got(control), got(long), got(fits)), (Some(("a".into(), None)), Some(("a".into(), None)), Some(("a".into(), Some(4096)))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_resume_is_kept_until_the_command_runs() {
+        let (sh, _rx) = shared_with_input(30, 4);
+        take_resumes(&sh, std::process::id());
+        let old = wait_with_resume(&sh);
+        pump(&sh, b"\x1b]7502;state;cwd=L3Q=\x07\x1b]133;A;rapp=1\x07");
+        assert_eq!(resume_of(&sh), Some(old));
+        pump(&sh, b"\x1b]7502;run;bHM=\x07");
+        assert_eq!(resume_of(&sh), None);
+    }
+
+    /// Without the hook no run is reported: the first record says that the command ran.
+    #[cfg(unix)]
+    #[test]
+    fn a_restored_resume_never_comes_back_after_the_first_record() {
+        // How that record goes: taken back later, in the same read, or with a process that did not last.
+        for how in ["later", "at once", "died"] {
+            let (sh, _rx) = shared_with_input(30, 4);
+            let token = take_resumes(&sh, std::process::id());
+            sh.resumes.lock().unwrap().as_mut().unwrap().restored();
+            let old = wait_with_resume(&sh);
+            let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            pump(&sh, &resume_report(child.id(), "YQ==", "dummy-token-replace-me"));
+            let forged = resume_of(&sh);
+            let mut bytes = resume_report(child.id(), "YQ==", &token);
+            let clear = report_7577(child.id(), "clear=1", &token);
+            if how == "at once" {
+                bytes.extend(&clear);
+            }
+            pump(&sh, &bytes);
+            let had = resume_of(&sh).map(|r| r.argv);
+            if how == "later" {
+                pump(&sh, &clear);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            if how == "died" {
+                sweep_resumes(&sh, Instant::now());
+            }
+            assert_eq!((forged, had), (Some(old), (how != "at once").then(|| vec!["a".to_string()])), "{how}");
+            assert_eq!(resume_of(&sh), None, "{how}");
         }
     }
 

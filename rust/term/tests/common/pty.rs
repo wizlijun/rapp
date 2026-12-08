@@ -27,6 +27,26 @@ pub fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new().prefix("rt").tempdir_in("/tmp").unwrap()
 }
 
+/// What a [`reporter`] does that is to stay.
+pub const STAY: &str = "sleep 60 & wait";
+
+/// A script for `sh` that reports `argv` (OSC 7577) and then does `then`. On SIGHUP it takes the report back, writes the
+/// file `cleared` and exits. That second report is made at the start: there is little time once the signal is there.
+pub fn reporter(argv: &[&str], cleared: &Path, then: &str) -> String {
+    use base64::Engine as _;
+    let argv: Vec<String> = argv.iter().map(|a| base64::engine::general_purpose::STANDARD.encode(a)).collect();
+    format!(
+        r#"sum() {{ if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }}
+sign() {{ s="pid=$$:time=$(date +%s):$1"; printf '%s:mac=%s' "$s" "$(printf %s "$s:$OSC7577_TOKEN" | sum | cut -c1-64)"; }}
+take=$(sign argv={}); back=$(sign clear=1)
+trap 'printf "\033]7577;%s\007" "$back"; : > "{}"; kill $!; exit 0' HUP
+printf '\033]7577;%s\007' "$take"
+{then}"#,
+        argv.join(","),
+        cleared.display()
+    )
+}
+
 /// `rapp-term run --dir <dir> <args…>` in a 100×30 pty, its output collected. Dropping it ends `run`.
 ///
 /// It reads and writes the pty through descriptors of its own rather than portable-pty's: that writer types an

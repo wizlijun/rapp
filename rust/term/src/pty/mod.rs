@@ -258,6 +258,23 @@ impl Shared {
         .flatten()
     }
 
+    /// How to take this terminal up again, as its programs reported it: for the snapshot and the status. None when that
+    /// may not be stored. With no report, the one it was restored with, while that still waits for the user.
+    pub fn resume(&self) -> Option<saved::Resume> {
+        #[cfg(unix)]
+        {
+            // Before the records: it goes only after the first of them is in, so one of the two is always seen.
+            let waiting = self.shell.lock().unwrap_or_else(|e| e.into_inner()).pending_resume.clone();
+            let resumes = self.resumes.lock().unwrap_or_else(|e| e.into_inner());
+            match resumes.as_ref().and_then(|t| t.choice()) {
+                Some(r) => saved::Resume::of(&r.argv, r.cwd.as_deref(), r.at),
+                None => waiting,
+            }
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
     /// Tells snapshot writers something changed.
     pub fn touch(&self) {
         self.dirty.send_modify(|v| *v += 1);

@@ -221,6 +221,8 @@ pub struct ShellState {
     pub running: Option<String>,
     /// The restored command still waiting for the user.
     pub pending: Option<String>,
+    /// That command as its program had reported it (OSC 7577), if it did. Goes with `pending`, or when a program reports.
+    pub pending_resume: Option<super::saved::Resume>,
     /// The hook said it reports no runs; once said, it holds for the shell.
     pub norun: bool,
     /// The hook marked a new command line and nothing has gone in since. Never true without the hook.
@@ -253,6 +255,7 @@ impl ShellState {
             Report::Run(c) => {
                 self.running = Some(c);
                 self.pending = None;
+                self.pending_resume = None;
                 self.empty = false;
                 self.ran = true;
                 self.turns += 1;
@@ -477,9 +480,12 @@ mod tests {
 
     #[test]
     fn run_clears_pending() {
-        let mut s = ShellState { pending: Some("claude -c".into()), ..Default::default() };
+        let mut s = ShellState { pending: Some("claude -c".into()), pending_resume: Some(Default::default()), ..Default::default() };
+        s.apply(parse_report(b"state;cwd=L3Q=").unwrap());
+        s.prompt(true);
+        assert!(s.pending.is_some() && s.pending_resume.is_some());
         s.apply(Report::Run("ls".into()));
-        assert_eq!((s.pending, s.running.as_deref()), (None, Some("ls")));
+        assert_eq!((s.pending, s.pending_resume, s.running.as_deref()), (None, None, Some("ls")));
     }
 
     #[test]
