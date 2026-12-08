@@ -15,7 +15,7 @@ use crate::list::TermRow;
 use crate::proto::{self, Out, MAX_LINE};
 use crate::pty::launch;
 use crate::pty::local::{self, Status};
-use crate::pty::records::Index;
+use crate::pty::records::{Index, Start};
 use crate::pty::reply::When;
 use crate::pty::saved;
 use crate::pty::sweep;
@@ -26,7 +26,7 @@ use crate::unread::Unread;
 use crate::wire::{Got, Lines, MAX_IN_LINE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -189,7 +189,7 @@ enum Req {
         #[serde(default)]
         app: Option<String>,
     },
-    /// Delete these saved terminals (all there are when none is named).
+    /// Never offer these saved terminals again (all that are offered, when none is named).
     Forget {
         #[serde(default)]
         keys: Vec<String>,
@@ -306,6 +306,9 @@ pub struct Worker {
     seen: Seen,
     /// The records of the terminals that are not alive.
     records: Arc<Mutex<Index>>,
+    /// The terminals being restored, by key: none while that is under way; after a start that failed, until when its window
+    /// may come all the same.
+    restoring: Arc<Mutex<HashMap<String, Option<Instant>>>>,
     /// True while an ended-tab sweep runs: one at a time.
     sweeping: Arc<AtomicBool>,
 }
@@ -369,6 +372,7 @@ impl Worker {
             rescan: tokio::sync::watch::channel(0).0,
             seen: Default::default(),
             records: Default::default(),
+            restoring: Default::default(),
             sweeping: Default::default(),
         };
         // Tabs whose holder ended while no worker ran.
@@ -643,24 +647,27 @@ impl Worker {
         self.opts.boot_with.map_or_else(saved::boot_time, |f| f())
     }
 
-    /// The keys of the terminals alive now: those of `live`, and those of every holder whose socket a scan saw and
-    /// is still there (one too slow to answer is not gone).
-    fn live_keys(&self, live: &[Status]) -> HashSet<String> {
-        let mut keys: HashSet<String> = live.iter().filter_map(|s| s.key.clone()).collect();
-        keys.extend(lock(&self.seen).keys().cloned());
-        keys
-    }
-
-    /// What `f` makes of the records, given the `term` directory, the keys alive now (`live` as for
-    /// [`Worker::live_keys`]) and the boot time.
+    /// What `f` makes of the records, given the `term` directory, the boot time and the keys of the terminals alive now: those of
+    /// `live`, and those of every holder whose socket a scan saw and is still there (one too slow to answer is not gone).
     async fn with_records<T: Default + Send + 'static>(
         &self,
         live: &[Status],
         f: impl FnOnce(&mut Index, &std::path::Path, &HashSet<String>, Option<u64>) -> T + Send + 'static,
     ) -> T {
-        let (records, dir, live, boot) = (self.records.clone(), self.opts.pty_dir.clone(), self.live_keys(live), self.boot_time());
+        let (records, restoring, seen) = (self.records.clone(), self.restoring.clone(), self.seen.clone());
+        let (dir, boot) = (self.opts.pty_dir.clone(), self.boot_time());
+        let mut live: HashSet<String> = live.iter().filter_map(|s| s.key.clone()).collect();
         // There can be thousands of files to read: not on the thread that carries what is typed and shown.
-        tokio::task::spawn_blocking(move || f(&mut lock(&records), &dir, &live, boot)).await.unwrap_or_default()
+        let work = move || {
+            let mut records = lock(&records);
+            // Only now, and in this order: a terminal that is not being restored any more is in `seen` by then.
+            records.starting = starting(&mut lock(&restoring), Instant::now());
+            live.extend(lock(&seen).keys().cloned());
+            // Its window came after all.
+            lock(&restoring).retain(|k, until| until.is_none() || !live.contains(k));
+            f(&mut records, &dir, &live, boot)
+        };
+        tokio::task::spawn_blocking(work).await.unwrap_or_default()
     }
 
     /// The terminals to offer to be restored, oldest start first ([`Index::restorable`]).
@@ -674,11 +681,10 @@ impl Worker {
         self.restorable(&live).await
     }
 
-    /// Delete the records `keys` of terminals that are not alive, for none all that can be restored ([`Index::forget`]); how
-    /// many went.
+    /// Never offer the saved terminals `keys` again, for none all that are offered now ([`Index::clear`]); how many.
     async fn forget(&self, keys: Vec<String>) -> usize {
         let live = self.pty_statuses().await;
-        self.with_records(&live, move |r, dir, live, boot| r.forget(dir, live, boot, unix_now(), &keys)).await
+        self.with_records(&live, move |r, dir, live, boot| r.clear(dir, live, boot, unix_now(), &keys)).await
     }
 
     /// The saved terminals not alive, with their directory and command: only for this machine's own CLI.
@@ -1099,20 +1105,37 @@ impl Worker {
                 _ = &mut gone => return (ids, Some(ASKER_GONE.into())),
                 one = self.opening.lock() => one,
             };
-            let Some(snap) = self.restorable_now().await.into_iter().find(|s| s.key == key) else { continue };
-            // Its shell when it is still installed, else the default one.
-            let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
-            let Some(shell) = shell.map(|s| s.path.clone()) else { return (ids, Some(NO_SHELL.into())) };
-            let cwd = snap.cwd.map(PathBuf::from).filter(|p| p.is_dir());
-            match self.start(&app, &shell, cwd.as_deref(), Some(&key), tty.as_deref()).await {
-                Ok(st) => {
+            // Before it is looked up again: who clears or deletes it does that before the lookup, or sees this.
+            lock(&self.restoring).insert(key.clone(), None);
+            let started = self.restore_one(&key, &app, &shells, tty.as_deref()).await;
+            if let Ok(Some(st)) = &started {
+                lock(&self.seen).insert(st.key.clone().unwrap_or_else(|| st.name.clone()), st.pid);
+            }
+            match &started {
+                Err(e) if may_come(e) => lock(&self.restoring).insert(key, Some(Instant::now() + LAUNCH_KEEP)),
+                _ => lock(&self.restoring).remove(&key),
+            };
+            match started {
+                Ok(Some(st)) => {
                     ids.push(pty_id(&st));
                     tty = st.tty.filter(|t| !t.is_empty()).or(tty);
                 }
+                Ok(None) => {}
                 Err(e) => return (ids, Some(e)),
             }
         }
         (ids, None)
+    }
+
+    /// Restore the saved terminal `key` beside `tty`: its status, none when it cannot be restored any more. The caller holds
+    /// `opening`.
+    async fn restore_one(&self, key: &str, app: &str, shells: &[Shell], tty: Option<&str>) -> Result<Option<Status>, String> {
+        let Some(snap) = self.restorable_now().await.into_iter().find(|s| s.key == key) else { return Ok(None) };
+        // Its shell when it is still installed, else the default one.
+        let shell = shells.iter().find(|s| s.path == snap.shell).or_else(|| shells.iter().find(|s| s.default));
+        let shell = shell.ok_or(NO_SHELL)?;
+        let cwd = snap.cwd.map(PathBuf::from).filter(|p| p.is_dir());
+        self.start(app, &shell.path, cwd.as_deref(), Some(key), tty).await.map(Some)
     }
 
     /// Open the window (the caller holds `opening`) and wait for its `run`: its status.
@@ -1151,10 +1174,8 @@ impl Worker {
         write_private(&file, &body).map_err(|_| FAILED)?;
         let how = if new.background { launch::How::Background } else { launch::How::Front };
         let res = self.wait_for(&file, app, &ticket, dir, &token, tty, how).await;
-        // A window that is slow to start may still read it after the wait: that one is left for the sweep. So is one
-        // held up by a system dialog: answered, the window starts after all. Not for one that must not come late.
-        if new.never_late || !matches!(&res, Err(e) if e == NOT_STARTED || launch::is_no_answer(e)
-            || e == launch::START_TIMEOUT || sysdialog::is_message(e)) {
+        // A window that may still read it is left its file, for the sweep. Not one that must not come late.
+        if new.never_late || !matches!(&res, Err(e) if may_come(e)) {
             let _ = std::fs::remove_file(&file);
         }
         res
@@ -1660,6 +1681,22 @@ async fn ask_pty(
 /// When the sweeps after an `end` run, from the end's answer.
 const SWEEP_AFTER_END: [Duration; 3] =
     [Duration::from_millis(1500), Duration::from_millis(3500), Duration::from_millis(6000)];
+
+/// Whether the window may still come though the open failed with `e`: it is slow to start, or held up by a system dialog, and
+/// once that is answered the window starts after all.
+fn may_come(e: &str) -> bool {
+    #[cfg(unix)]
+    let held_up = launch::is_no_answer(e) || sysdialog::is_message(e);
+    #[cfg(not(unix))]
+    let held_up = false;
+    held_up || e == NOT_STARTED || e == launch::START_TIMEOUT
+}
+
+/// The terminals in `restoring` (see [`Worker::restoring`]) at `now`. Those whose window did not come in time go.
+fn starting(restoring: &mut HashMap<String, Option<Instant>>, now: Instant) -> HashMap<String, Start> {
+    restoring.retain(|_, until| until.is_none_or(|t| now < t));
+    restoring.iter().map(|(k, until)| (k.clone(), if until.is_some() { Start::MayCome } else { Start::UnderWay })).collect()
+}
 
 /// How long `open` waits for the window's `run` to appear.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
@@ -2367,6 +2404,18 @@ mod tests {
         // The boot time unknown: none is from before it.
         let w = worker_in(d.path(), Some(|| None));
         assert!(w.hosts(&[]).await[0].saved.iter().all(|s| !s.boot));
+    }
+
+    #[test]
+    fn a_window_that_may_come_is_waited_for_a_while() {
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let mut r: HashMap<String, Option<Instant>> = [("a".into(), None), ("b".into(), Some(at(5))), ("c".into(), Some(at(9)))].into();
+        let of = |l: &[(&str, Start)]| l.iter().map(|(k, s)| (k.to_string(), *s)).collect::<HashMap<_, _>>();
+        assert_eq!(starting(&mut r, now), of(&[("a", Start::UnderWay), ("b", Start::MayCome), ("c", Start::MayCome)]));
+        assert_eq!(starting(&mut r, at(5)), of(&[("a", Start::UnderWay), ("c", Start::MayCome)]));
+        assert_eq!(starting(&mut r, at(9)), of(&[("a", Start::UnderWay)]));
+        assert!(may_come(NOT_STARTED) && may_come(launch::START_TIMEOUT) && !may_come(NO_SHELL));
     }
 
     #[test]

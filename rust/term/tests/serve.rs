@@ -1095,7 +1095,7 @@ async fn restore_skips_keys_that_came_alive() {
 }
 
 #[tokio::test]
-async fn forget_removes_only_restorable() {
+async fn forget_clears_only_restorable() {
     let w = Worker::start(None).await;
     let dir = w.pty_dir();
     let now = now_secs();
@@ -1108,15 +1108,15 @@ async fn forget_removes_only_restorable() {
     assert_eq!(saved["saved"].as_array().unwrap().iter().map(|s| s["key"].clone()).collect::<Vec<_>>(), [json!(K1)]);
     assert_eq!(w.ask(json!({"op": "forget", "keys": [K2, "../x"]})).await, [json!({"ok": true, "forgot": 0})]);
     assert_eq!(w.ask(json!({"op": "forget"})).await, [json!({"ok": true, "forgot": 1})]);
-    assert!(rapp_term::pty::saved::read(&dir, K1).is_none());
-    assert!(rapp_term::pty::saved::read(&dir, K2).is_some(), "a live terminal's snapshot stays");
+    assert!(rapp_term::pty::saved::read(&dir, K1).unwrap().cleared, "it stays, and is not offered");
+    assert!(!rapp_term::pty::saved::read(&dir, K2).unwrap().cleared);
     assert_eq!(w.ask(json!({"op": "saved"})).await, [json!({"ok": true, "saved": []})]);
     w.stop().await;
 }
 
-/// What the user ended is history: no list offers it, and only its key forgets it.
+/// What the user ended is history: no list offers it, and no `forget` touches it.
 #[tokio::test]
-async fn an_ended_terminal_is_not_offered_and_stays_until_named() {
+async fn an_ended_terminal_is_not_offered_and_stays() {
     use rapp_term::pty::{hist, saved};
     let w = Worker::start(None).await;
     let dir = w.pty_dir();
@@ -1130,10 +1130,72 @@ async fn an_ended_terminal_is_not_offered_and_stays_until_named() {
     assert_eq!(list["hosts"][0]["saved"].as_array().unwrap().iter().map(|s| s["key"].clone()).collect::<Vec<_>>(), [json!(K1)]);
     assert_eq!(w.ask(json!({"op": "restore", "keys": [key]})).await[0]["ids"], json!([]));
     assert_eq!(w.ask(json!({"op": "forget"})).await, [json!({"ok": true, "forgot": 1})]);
-    assert!(saved::read(&dir, K1).is_none());
-    assert!(saved::read(&dir, key).is_some() && hist::path(&dir, key).exists());
-    assert_eq!(w.ask(json!({"op": "forget", "keys": [key]})).await, [json!({"ok": true, "forgot": 1})]);
-    assert!(saved::read(&dir, key).is_none() && !hist::path(&dir, key).exists());
+    assert!(saved::read(&dir, K1).unwrap().cleared);
+    assert_eq!(w.ask(json!({"op": "forget", "keys": [key]})).await, [json!({"ok": true, "forgot": 0})]);
+    assert!(!saved::read(&dir, key).unwrap().cleared && hist::path(&dir, key).exists());
+    w.stop().await;
+}
+
+/// 「全部清掉」 sends the keys its dialog was opened with. One of them has been restored since, and ended by the user.
+#[tokio::test]
+async fn forgetting_a_stale_key_leaves_what_became_of_it() {
+    use rapp_term::pty::{hist, saved};
+    let w = Worker::start(None).await;
+    let dir = w.pty_dir();
+    for (k, name) in [(K1, "r1"), (K2, "r2")] {
+        write_snap(&dir, k, name, "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+    }
+    let list = &w.ask(json!({"op": "list"})).await[0];
+    let keys: Vec<Value> = list["hosts"][0]["saved"].as_array().unwrap().iter().map(|s| s["key"].clone()).collect();
+    assert_eq!(keys, [K1, K2]);
+    let mut win = Window::start(&dir, &["--restore", K1, "--", "/bin/cat"]);
+    pty::wait_status(&dir, "r1").await;
+    std::fs::create_dir_all(dir.join("hist")).unwrap();
+    std::fs::write(hist::path(&dir, K1), "{}\n").unwrap();
+    win.type_in(b"\x04");
+    win.wait_exit();
+    let before = saved::read(&dir, K1);
+    assert_eq!(before.as_ref().unwrap().end.as_ref().unwrap().how, "exited");
+    assert_eq!(w.ask(json!({"op": "forget", "keys": keys})).await, [json!({"ok": true, "forgot": 1})]);
+    assert_eq!(saved::read(&dir, K1), before);
+    assert_eq!(std::fs::read_to_string(hist::path(&dir, K1)).unwrap(), "{}\n");
+    assert!(saved::read(&dir, K2).unwrap().cleared);
+    w.stop().await;
+}
+
+/// Its window is on the way: until its holder answers, only the worker knows.
+#[tokio::test]
+async fn forget_leaves_one_that_is_being_restored() {
+    use rapp_term::pty::{hist, saved};
+    let d = short_dir();
+    let at = d.path().display().to_string();
+    let script = launcher(d.path(), &format!(": > '{at}/held'\nwhile [ ! -e '{at}/go' ]; do sleep 0.05; done\n"));
+    let w = Worker::start_with(d, None, None, Some(&script)).await;
+    let dir = w.pty_dir();
+    for (k, name) in [(K1, "r1"), (K2, "r2")] {
+        write_snap(&dir, k, name, "/bin/sh", None, now_secs() - 100, now_secs() - 5);
+        std::fs::create_dir_all(dir.join("hist")).unwrap();
+        std::fs::write(hist::path(&dir, k), "{}\n").unwrap();
+    }
+    let before = saved::read(&dir, K1);
+    let mut c = w.connect(&json!({"op": "restore", "keys": [K1]}), TOKEN).await;
+    let end = Instant::now() + WAIT;
+    while !Path::new(&at).join("held").exists() {
+        assert!(Instant::now() < end, "the launcher never ran");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(w.ask(json!({"op": "forget", "keys": [K1]})).await, [json!({"ok": true, "forgot": 0})]);
+    assert_eq!(w.ask(json!({"op": "forget"})).await, [json!({"ok": true, "forgot": 1})]);
+    assert_eq!(saved::read(&dir, K1), before);
+    assert!(hist::path(&dir, K1).exists() && saved::read(&dir, K2).unwrap().cleared);
+    std::fs::write(Path::new(&at).join("go"), "").unwrap();
+    assert_eq!(c.line(Duration::from_secs(15)).await.unwrap(), json!({"ok": true, "ids": [format!("term:pty:{K1}")]}));
+    assert_eq!(pty::wait_status(&dir, "r1").await.key.as_deref(), Some(K1));
+    // Once it has ended by a signal it is like any other.
+    end_all(&dir).await;
+    wait_gone(&w, &format!("term:pty:{K1}")).await;
+    assert_eq!(w.ask(json!({"op": "forget", "keys": [K1]})).await, [json!({"ok": true, "forgot": 1})]);
+    assert!(saved::read(&dir, K1).unwrap().cleared);
     w.stop().await;
 }
 

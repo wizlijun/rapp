@@ -554,12 +554,12 @@ async fn a_restored_terminal_has_no_end_and_keeps_what_it_was_for() {
     let d = short_dir();
     let k = "00000000000000b6";
     let end = saved::End { how: "signal".into(), at: 2, ..Default::default() };
-    let snap = Snapshot { v: 1, key: k.into(), name: "t".into(), started: 1, saved: 2, end: Some(end), first: Some("修崩溃".into()), ..Default::default() };
+    let snap = Snapshot { v: 1, key: k.into(), name: "t".into(), started: 1, saved: 2, end: Some(end), first: Some("修崩溃".into()), cleared: true, ..Default::default() };
     saved::write(d.path(), &snap).unwrap();
     let mut w = Window::start(d.path(), &["--restore", k, "--", "/bin/cat"]);
     assert_eq!(key_of(d.path(), "t").await, k);
     let s = wait_snapshot(d.path(), k, WAIT, |s| s.saved != 2);
-    assert_eq!((s.end, s.first.as_deref(), s.started), (None, Some("修崩溃"), 1));
+    assert_eq!((s.end, s.first.as_deref(), s.cleared, s.started), (None, Some("修崩溃"), false, 1));
     w.type_in(b"\x04");
     w.wait_exit();
     assert_eq!(how(d.path(), k), "exited");

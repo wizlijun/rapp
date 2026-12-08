@@ -63,6 +63,9 @@ pub struct Snapshot {
     /// What it was opened for: the first thing the user said in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<String>,
+    /// The user does not want to be asked about it any more. It stays in the history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
 }
 
 /// How a terminal ended.
@@ -83,9 +86,9 @@ pub struct End {
 }
 
 impl Snapshot {
-    /// Whether the terminal was cut off, so that the user is asked whether to restore it.
+    /// Whether the terminal was cut off, so that the user is asked whether to restore it, and has not cleared it.
     pub fn restorable(&self) -> bool {
-        self.end.as_ref().is_none_or(|e| e.how == "signal")
+        !self.cleared && self.end.as_ref().is_none_or(|e| e.how == "signal")
     }
 }
 
@@ -336,6 +339,59 @@ pub(super) fn sync(term_dir: &Path, key: &str) {
 }
 
 fn replace(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<()> {
+    let tmp = prepare(term_dir, s, sync)?;
+    // Without a turn it goes on all the same: a terminal must not wait for another process that is stuck.
+    let _turn = turn(term_dir);
+    put(&tmp, &path(term_dir, &s.key))
+}
+
+/// Marks the snapshot `was` as [`cleared`](Snapshot::cleared), unless there is another by now; whether it did.
+pub(super) fn mark_cleared(term_dir: &Path, was: &Snapshot) -> bool {
+    let Ok(tmp) = prepare(term_dir, &Snapshot { cleared: true, ..was.clone() }, true) else { return false };
+    let done = if_unchanged(term_dir, was, || put(&tmp, &path(term_dir, &was.key)));
+    if !done {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Does `f`, which replaces or deletes the snapshot `was`, unless a holder has written another meanwhile. Whether it was done.
+pub(super) fn if_unchanged(term_dir: &Path, was: &Snapshot, f: impl FnOnce() -> std::io::Result<()>) -> bool {
+    let Ok(_turn) = turn(term_dir) else { return false };
+    read(term_dir, &was.key).as_ref() == Some(was) && f().is_ok()
+}
+
+/// How long a turn is waited for. One takes no longer than a small file's read and a rename.
+#[cfg(unix)]
+const TURN_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The turn to change what is in `saved/`, until it is dropped: a lock on the directory, none where there are no locks. An
+/// error when another process does not give it back in time.
+#[cfg(unix)]
+fn turn(term_dir: &Path) -> Result<Option<std::fs::File>, ()> {
+    let Ok(d) = std::fs::File::open(dir(term_dir)) else { return Ok(None) };
+    let end = std::time::Instant::now() + TURN_WAIT;
+    loop {
+        match d.try_lock() {
+            Ok(()) => return Ok(Some(d)),
+            Err(std::fs::TryLockError::Error(_)) => return Ok(None),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() >= end => return Err(()),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(1)),
+        }
+    }
+}
+
+/// A directory cannot be locked there.
+#[cfg(not(unix))]
+fn turn(_term_dir: &Path) -> Result<Option<std::fs::File>, ()> {
+    Ok(None)
+}
+
+#[cfg(test)]
+thread_local!(pub(super) static SYNCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// Writes `s` to its temporary file, with `sync` as far as the disk; the file.
+fn prepare(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<PathBuf> {
     if !key_ok(&s.key) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad key"));
     }
@@ -353,20 +409,28 @@ fn replace(term_dir: &Path, s: &Snapshot, sync: bool) -> std::io::Result<()> {
         f.write_all(&serde_json::to_vec(&s).map_err(std::io::Error::other)?)?;
         if sync {
             f.sync_all()?;
+            #[cfg(test)]
+            SYNCED.set(SYNCED.get() + 1);
         }
         drop(f);
-        #[cfg(unix)]
-        {
-            std::fs::rename(&tmp, path(term_dir, &s.key))
-        }
         #[cfg(windows)]
-        {
-            rapp_net::private::file(&tmp)?;
-            super::local::imp::move_replace(&tmp, &path(term_dir, &s.key))
-        }
+        rapp_net::private::file(&tmp)?;
+        Ok(())
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
+    }
+    res.map(|()| tmp)
+}
+
+/// Renames `tmp` over `to`.
+fn put(tmp: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let res = std::fs::rename(tmp, to);
+    #[cfg(windows)]
+    let res = super::local::imp::move_replace(tmp, to);
+    if res.is_err() {
+        let _ = std::fs::remove_file(tmp);
     }
     res
 }
@@ -760,11 +824,15 @@ mod tests {
         std::fs::create_dir_all(d.path().join("saved")).unwrap();
         std::fs::write(path(d.path(), &k(1)), format!(r#"{{"v":1,"key":"{}","name":"t","started":5,"saved":6}}"#, k(1))).unwrap();
         let old = read(d.path(), &k(1)).unwrap();
-        assert_eq!((&old.end, &old.first, old.restorable()), (&None, &None, true));
+        assert_eq!((&old.end, &old.first, old.cleared, old.restorable()), (&None, &None, false, true));
         // Without them they are not in the file at all.
         write(d.path(), &old).unwrap();
         let text = std::fs::read_to_string(path(d.path(), &k(1))).unwrap();
-        assert!(!text.contains("\"end\"") && !text.contains("\"first\""), "{text}");
+        assert!(!text.contains("\"end\"") && !text.contains("\"first\"") && !text.contains("cleared"), "{text}");
+        let cleared = Snapshot { cleared: true, ..old };
+        write(d.path(), &cleared).unwrap();
+        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&cleared));
+        assert!(!cleared.restorable());
         let by = crate::by::By { dev: "d1".into(), term: "term:pty:ab".into(), name: "boss".into() };
         let end = End { how: "ended".into(), at: 9, state: Some("done".into()), by: Some(by) };
         let s = Snapshot { end: Some(end), first: Some("修崩溃".into()), ..snap(&k(2), 5, 9) };
@@ -787,6 +855,52 @@ mod tests {
             let s = read(d.path(), &k(3)).unwrap_or_else(|| panic!("{end}"));
             assert_eq!((s.restorable(), Snapshot { end: None, ..s }), (offered, snap(&k(3), 5, 6)), "{end}");
         }
+    }
+
+    /// What is done to a snapshot is done to the one that was looked at: no holder's write goes under.
+    #[cfg(unix)]
+    #[test]
+    fn a_snapshot_written_meanwhile_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let (was, new) = (snap(&k(1), 1, 100), snap(&k(1), 1, 200));
+        write(d.path(), &was).unwrap();
+        // A write that comes while it is done waits, and is there afterwards.
+        std::thread::scope(|on| {
+            let mut writer = None;
+            let done = if_unchanged(d.path(), &was, || {
+                writer = Some(on.spawn(|| write_unsynced(d.path(), &new).unwrap()));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&was));
+                std::fs::remove_file(path(d.path(), &k(1)))
+            });
+            writer.unwrap().join().unwrap();
+            assert!(done);
+        });
+        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&new));
+        // One that came before.
+        assert!(!if_unchanged(d.path(), &was, || panic!("it is another one by now")));
+        assert!(!mark_cleared(d.path(), &was));
+        assert_eq!(read(d.path(), &k(1)).as_ref(), Some(&new));
+        assert!(mark_cleared(d.path(), &new));
+        assert_eq!(read(d.path(), &k(1)), Some(Snapshot { cleared: true, ..new }));
+        remove(d.path(), &k(1));
+        assert!(!mark_cleared(d.path(), &was));
+        assert_eq!(std::fs::read_dir(d.path().join("saved")).unwrap().count(), 0, "nothing left over");
+    }
+
+    /// A process that is stopped just then: the holder must not stop with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_never_waits_long_for_its_turn() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), &snap(&k(1), 1, 100)).unwrap();
+        let held = std::fs::File::open(d.path().join("saved")).unwrap();
+        held.lock().unwrap();
+        let t = std::time::Instant::now();
+        write_unsynced(d.path(), &snap(&k(1), 1, 200)).unwrap();
+        assert!(t.elapsed() < std::time::Duration::from_millis(500), "{:?}", t.elapsed());
+        assert_eq!(read(d.path(), &k(1)).unwrap().saved, 200);
+        assert!(!mark_cleared(d.path(), &snap(&k(1), 1, 200)));
     }
 
     #[test]

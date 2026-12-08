@@ -62,11 +62,9 @@ fn note(last: &Path, key: &str) -> std::io::Result<()> {
     f.set_len(key.len() as u64)
 }
 
-/// Deletes the timeline of `key`.
-pub fn remove(term_dir: &Path, key: &str) {
-    if key::ok(key) {
-        let _ = std::fs::remove_file(path(term_dir, key));
-    }
+/// Deletes the timeline of `key`; whether there was one.
+pub fn remove(term_dir: &Path, key: &str) -> bool {
+    key::ok(key) && std::fs::remove_file(path(term_dir, key)).is_ok()
 }
 
 /// Deletes the timelines that nothing was written in for a day, but for those whose key `keep` takes. A terminal that failed

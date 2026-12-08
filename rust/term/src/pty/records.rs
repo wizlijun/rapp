@@ -3,7 +3,7 @@
 
 use super::hist;
 use super::saved::{self, Loaded, Snapshot};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -11,6 +11,8 @@ use std::time::{Duration, Instant, SystemTime};
 /// live terminals must have room in it.
 const MAX_AGE: u64 = 30 * 86_400;
 const MAX_OFFERED: usize = 50;
+/// Whether the records of ended terminals are kept. Not on Windows yet: there is only what can be restored.
+const HISTORY: bool = !cfg!(windows);
 /// How many records stay; past that the oldest go.
 const MAX_RECORDS: usize = 5000;
 /// File systems keep times in steps of up to this: a change less than this old may be followed by one with the same time.
@@ -27,8 +29,19 @@ pub struct Index {
     settled: Option<SystemTime>,
     /// When all was last looked at because of [`AGAIN`].
     looked: Option<Instant>,
+    /// The terminals being restored, by key. No holder answers for them yet, so whoever asks says which they are: they are
+    /// offered still, and not deleted.
+    pub starting: HashMap<String, Start>,
     #[cfg(test)]
     reads: usize,
+}
+
+/// How far a terminal being restored is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Start {
+    UnderWay,
+    /// It failed, and the window may come all the same. The user can clear it: that does not harm it.
+    MayCome,
 }
 
 struct File {
@@ -55,59 +68,141 @@ fn settled(changed: Option<SystemTime>, now: SystemTime) -> bool {
 }
 
 impl Index {
-    /// The terminals to offer to be restored, oldest `started` first: those cut off in the last 30 days, the 50 newest. Not
-    /// those in `live`, nor one whose holder is [`held`](saved::held) (`boot` as there).
+    /// The terminals to offer to be restored, oldest `started` first: those cut off in the last 30 days and not cleared, the 50
+    /// newest. Not those in `live`, nor one whose holder is [`held`](saved::held) (`boot` as there).
     pub fn restorable(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot> {
-        let dead = self.dead(term_dir, live, boot).into_iter();
-        let offered = dead.filter(|s| s.restorable() && now.saturating_sub(s.saved) <= MAX_AGE);
-        let mut out: Vec<Snapshot> = offered.take(MAX_OFFERED).cloned().collect();
+        if self.tidy(term_dir, live, boot) && !HISTORY {
+            self.prune(term_dir, live, boot, now);
+        }
+        let mut out = self.offered(term_dir, live, boot, now);
         out.sort_by(|a, b| (a.started, &a.key).cmp(&(b.started, &b.key)));
         out
     }
 
     /// All terminals that are not alive, the last to end first.
     pub fn ended(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<Snapshot> {
-        self.dead(term_dir, live, boot).into_iter().cloned().collect()
+        self.tidy(term_dir, live, boot);
+        self.not_alive(term_dir, live, boot).into_iter().cloned().collect()
     }
 
-    /// Deletes the records `keys`, their timelines too, but for those of terminals that are alive. With no keys only what
-    /// [`Index::restorable`] offers, never what the user ended. How many went.
-    pub fn forget(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String]) -> usize {
-        let go: Vec<String> = match keys {
-            [] => self.restorable(term_dir, live, boot, now).into_iter().map(|s| s.key).collect(),
-            _ => self.dead(term_dir, live, boot).into_iter().filter(|s| keys.contains(&s.key)).map(|s| s.key.clone()).collect(),
-        };
-        go.iter().for_each(|k| self.remove(term_dir, k));
-        go.len()
+    /// Never offers the terminals `keys` again, for none all that are offered now; how many that were. Only those that could
+    /// still be restored: the keys may be from a while ago. They stay in the history. Where none is kept they are deleted.
+    pub fn clear(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String]) -> usize {
+        self.clear_with(term_dir, live, boot, now, keys, HISTORY)
     }
 
-    /// The snapshots of all terminals that are not alive now, the last to end first. Cleans up as it goes: the oldest past
-    /// [`MAX_RECORDS`], files that are no snapshots, and timelines that were never begun.
-    fn dead(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<&Snapshot> {
-        let again = self.looked.is_none_or(|t| t.elapsed() >= AGAIN);
-        // Nothing is deleted for what is only remembered.
-        if self.refresh(term_dir, again) {
-            let bad = self.files.iter().filter(|(k, f)| f.got == Loaded::Bad && !live.contains(*k));
-            bad.for_each(|(k, _)| saved::remove(term_dir, k));
-            if self.files.len() > MAX_RECORDS {
-                let dead = not_alive(&self.files, term_dir, live, boot);
-                let oldest: Vec<String> = dead.into_iter().skip(MAX_RECORDS).map(|s| s.key.clone()).collect();
-                oldest.iter().for_each(|k| self.remove(term_dir, k));
-            }
-            if again {
-                hist::sweep(term_dir, |k| live.contains(k) || self.files.contains_key(k));
-                self.looked = Some(Instant::now());
-            }
+    fn clear_with(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64, keys: &[String], keep: bool) -> usize {
+        if !self.tidy(term_dir, live, boot) {
+            return 0;
         }
-        not_alive(&self.files, term_dir, live, boot)
+        let mut go = match keys {
+            [] => self.offered(term_dir, live, boot, now),
+            _ => {
+                let dead = self.not_alive(term_dir, live, boot).into_iter();
+                dead.filter(|s| s.restorable() && keys.contains(&s.key)).cloned().collect()
+            }
+        };
+        go.retain(|s| self.starting.get(&s.key) != Some(&Start::UnderWay));
+        let done = |s: &&Snapshot| if keep { self.mark_cleared(term_dir, s) } else { self.remove(term_dir, s) };
+        go.iter().filter(done).count()
     }
 
-    fn remove(&mut self, term_dir: &Path, key: &str) {
-        // First: without its snapshot nobody would find it again.
-        hist::remove(term_dir, key);
-        saved::remove(term_dir, key);
+    /// Deletes the records `keys`, snapshots and timelines; how many there were. A timeline is also deleted when its snapshot is
+    /// gone. Not those of terminals that are alive or being restored, nor one whose snapshot cannot be read now.
+    pub fn delete(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, keys: &[String]) -> usize {
+        if keys.is_empty() || !self.tidy(term_dir, live, boot) {
+            return 0;
+        }
+        let mut n = 0;
+        for key in keys.iter().collect::<BTreeSet<_>>() {
+            if live.contains(key) || self.starting.contains_key(key) {
+                continue;
+            }
+            let snap = match self.files.get(key).map(|f| &f.got) {
+                Some(Loaded::Snap(s)) if !saved::held(term_dir, s, boot) => Some(s.clone()),
+                Some(Loaded::Snap(_) | Loaded::Unreadable) => continue,
+                Some(Loaded::Bad | Loaded::Missing) | None => None,
+            };
+            n += usize::from(match snap {
+                Some(s) => self.remove(term_dir, &s),
+                None => hist::remove(term_dir, key),
+            });
+        }
+        n
+    }
+
+    /// Brings `files` up to date and cleans up: the oldest past [`MAX_RECORDS`], files that are no snapshots, and timelines that
+    /// were never begun. False when `files` are only what is remembered: nothing may be deleted or changed for that.
+    fn tidy(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> bool {
+        let again = self.looked.is_none_or(|t| t.elapsed() >= AGAIN);
+        if !self.refresh(term_dir, again) {
+            return false;
+        }
+        let in_use = |k: &str| live.contains(k) || self.starting.contains_key(k);
+        let bad = self.files.iter().filter(|(k, f)| f.got == Loaded::Bad && !in_use(k));
+        bad.for_each(|(k, _)| saved::remove(term_dir, k));
+        if again {
+            hist::sweep(term_dir, |k| in_use(k) || self.files.contains_key(k));
+            self.looked = Some(Instant::now());
+        }
+        if self.files.len() > MAX_RECORDS {
+            self.remove_past(term_dir, live, boot, MAX_RECORDS, |_| true);
+        }
+        true
+    }
+
+    /// Where no history is kept only what is offered stays.
+    fn prune(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) {
+        self.remove_past(term_dir, live, boot, MAX_OFFERED, |s| now.saturating_sub(s.saved) <= MAX_AGE);
+    }
+
+    /// Deletes the records of terminals neither alive nor being restored, but for the `max` newest of those that `keep` takes.
+    fn remove_past(&mut self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, max: usize, keep: impl Fn(&Snapshot) -> bool) {
+        let dead = self.not_alive(term_dir, live, boot).into_iter().filter(|s| !self.starting.contains_key(&s.key));
+        let (kept, mut go): (Vec<&Snapshot>, Vec<&Snapshot>) = dead.partition(|s| keep(s));
+        go.extend(kept.into_iter().skip(max));
+        for s in go.into_iter().cloned().collect::<Vec<_>>() {
+            self.remove(term_dir, &s);
+        }
+    }
+
+    /// What [`Index::restorable`] gives, the last to end first.
+    fn offered(&self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>, now: u64) -> Vec<Snapshot> {
+        let dead = self.not_alive(term_dir, live, boot).into_iter();
+        dead.filter(|s| s.restorable() && now.saturating_sub(s.saved) <= MAX_AGE).take(MAX_OFFERED).cloned().collect()
+    }
+
+    /// The snapshots of terminals that are neither in `live` nor held, the last to end first.
+    fn not_alive(&self, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<&Snapshot> {
+        let snaps = self.files.values().filter_map(|f| match &f.got {
+            Loaded::Snap(s) => Some(&**s),
+            _ => None,
+        });
+        let mut out: Vec<&Snapshot> = snaps.filter(|s| !live.contains(&s.key) && !saved::held(term_dir, s, boot)).collect();
+        // Of one that could not say when it ended, the last that is known of it.
+        let at = |s: &Snapshot| s.end.as_ref().map_or(s.saved, |e| e.at);
+        out.sort_by(|a, b| (at(b), &b.key).cmp(&(at(a), &a.key)));
+        out
+    }
+
+    fn mark_cleared(&mut self, term_dir: &Path, s: &Snapshot) -> bool {
+        self.look_again_at(&s.key);
+        saved::mark_cleared(term_dir, s)
+    }
+
+    /// Deletes the record `s` and its timeline, unless a holder has written another snapshot meanwhile; whether it did.
+    fn remove(&mut self, term_dir: &Path, s: &Snapshot) -> bool {
+        self.look_again_at(&s.key);
+        saved::if_unchanged(term_dir, s, || {
+            // First: without its snapshot nobody would find it again.
+            hist::remove(term_dir, &s.key);
+            std::fs::remove_file(saved::path(term_dir, &s.key))
+        })
+    }
+
+    /// The snapshot of `key` is about to change. It is read again the next time, also if that fails.
+    fn look_again_at(&mut self, key: &str) {
         self.files.remove(key);
-        // If it could not be deleted it is still there.
         self.settled = None;
     }
 
@@ -186,19 +281,6 @@ impl Index {
             got => self.files.insert(key.into(), File { stamp, settled: settled(stamp.0, now), got }),
         };
     }
-}
-
-/// The snapshots in `files` of terminals that are neither in `live` nor held, the last to end first.
-fn not_alive<'a>(files: &'a BTreeMap<String, File>, term_dir: &Path, live: &HashSet<String>, boot: Option<u64>) -> Vec<&'a Snapshot> {
-    let snaps = files.values().filter_map(|f| match &f.got {
-        Loaded::Snap(s) => Some(&**s),
-        _ => None,
-    });
-    let mut out: Vec<&Snapshot> = snaps.filter(|s| !live.contains(&s.key) && !saved::held(term_dir, s, boot)).collect();
-    // Of one that could not say when it ended, the last that is known of it.
-    let at = |s: &Snapshot| s.end.as_ref().map_or(s.saved, |e| e.at);
-    out.sort_by(|a, b| (at(b), &b.key).cmp(&(at(a), &a.key)));
-    out
 }
 
 #[cfg(test)]
@@ -356,21 +438,25 @@ mod tests {
         for n in 1..=dead {
             put(d.path(), &if n % 2 == 0 { cut(n, 1000 + n) } else { ended("exited", n, 1000 + n) });
         }
-        // Older than all of them: one alive, one whose holder is too busy to answer, and one that cannot be read now.
-        let [live, busy, locked] = [dead + 1, dead + 2, dead + 3];
+        // Older than all of them: one alive, one whose holder is too busy to answer, one that cannot be read now, and two being
+        // restored.
+        let [live, busy, locked, starts, late] = [1, 2, 3, 4, 5].map(|n| dead + n);
         put(d.path(), &cut(live, 1));
         put(d.path(), &Snapshot { pid: Some(std::process::id()), ..cut(busy, 2) });
         put(d.path(), &cut(locked, 3));
+        put(d.path(), &cut(starts, 4));
+        put(d.path(), &cut(late, 5));
         lock_out(&saved::path(d.path(), &k(locked)), 0);
-        let lines: Vec<_> = [1, 2, 3, 4, live, busy, locked].iter().map(|n| timeline(d.path(), *n, "{}\n")).collect();
-        let mut i = Index::default();
+        let seen = [1, 2, 3, 4, live, busy, locked, starts, late];
+        let lines: Vec<_> = seen.iter().map(|n| timeline(d.path(), *n, "{}\n")).collect();
+        let mut i = Index { starting: [(k(starts), Start::UnderWay), (k(late), Start::MayCome)].into(), ..Default::default() };
         assert_eq!(i.restorable(d.path(), &[k(live)].into(), Some(1), 10_000).len(), 50);
         let there = |n: u64| saved::path(d.path(), &k(n)).exists();
-        assert_eq!([1, 2, 3, 4, live, busy, locked].map(there), [false, false, false, true, true, true, true]);
-        assert_eq!(lines.iter().map(|p| p.exists()).collect::<Vec<_>>(), [false, false, false, true, true, true, true]);
+        assert_eq!(seen.map(|n| !there(n)), [true, true, true, false, false, false, false, false, false]);
+        assert_eq!(lines.iter().map(|p| p.exists()).collect::<Vec<_>>(), seen.map(there));
         let all = i.ended(d.path(), &[k(live)].into(), Some(1));
-        assert_eq!((all.len(), all[0].started, all[MAX_RECORDS - 1].started), (MAX_RECORDS, dead, 4));
-        assert_eq!(plates(d.path()), MAX_RECORDS + 3);
+        assert_eq!((all.len(), all[0].started, all[MAX_RECORDS - 1].started), (MAX_RECORDS + 2, dead, 4));
+        assert_eq!(plates(d.path()), MAX_RECORDS + 5);
     }
 
     /// Another terminal has the pid by now.
@@ -472,38 +558,142 @@ mod tests {
         assert_eq!((meanwhile, both(&mut i, d.path()).0), (vec![1, 2], vec![1, 2, 3]));
     }
 
+    /// Two cut off, two the user ended, one cut off too long ago to be offered, one alive, one whose holder is too busy to answer,
+    /// and two being restored. All have a timeline.
     #[cfg(unix)]
-    #[test]
-    fn forget_all_leaves_history() {
-        let d = short_dir();
-        let _l = holder_socket(d.path());
-        let [live, busy] = [7, 8];
+    fn some_of_each(d: &Path) -> (Index, HashSet<String>) {
         for s in [
             cut(1, NOW),
             ended("signal", 2, NOW),
             ended("exited", 3, NOW),
             ended("ended", 4, NOW),
-            // Too old to be offered.
             cut(5, NOW - 31 * DAY),
-            ended("exited", 6, NOW),
-            cut(live, NOW),
-            Snapshot { pid: Some(std::process::id()), ..cut(busy, NOW) },
+            cut(LIVE, NOW),
+            Snapshot { pid: Some(std::process::id()), ..cut(BUSY, NOW) },
+            cut(STARTS, NOW),
+            cut(LATE, NOW),
         ] {
-            timeline(d.path(), s.started, "{}\n");
-            put(d.path(), &s);
+            timeline(d, s.started, "{}\n");
+            put(d, &s);
         }
-        let left = || {
-            let there = |p: fn(&Path, &str) -> std::path::PathBuf| (1..=8).filter(|n| p(d.path(), &k(*n)).exists()).collect::<Vec<u64>>();
-            let plates = there(saved::path);
-            assert_eq!(there(hist::path), plates);
-            plates
-        };
-        let mut i = Index::default();
-        let mut forget = |keys: &[String]| i.forget(d.path(), &[k(live)].into(), None, NOW, keys);
-        assert_eq!((forget(&[]), left()), (2, vec![3, 4, 5, 6, 7, 8]));
-        assert_eq!((forget(&[]), left()), (0, vec![3, 4, 5, 6, 7, 8]));
-        assert_eq!((forget(&[k(3), k(5), k(live), k(busy), k(99), "../x".into()]), left()), (2, vec![4, 6, 7, 8]));
-        assert_eq!((forget(&[]), left()), (0, vec![4, 6, 7, 8]));
+        let starting = [(k(STARTS), Start::UnderWay), (k(LATE), Start::MayCome)].into();
+        (Index { starting, ..Default::default() }, [k(LIVE)].into())
+    }
+
+    const LIVE: u64 = 6;
+    const BUSY: u64 = 7;
+    const STARTS: u64 = 8;
+    const LATE: u64 = 9;
+
+    /// Which of them have a snapshot, and which a timeline.
+    fn left(d: &Path) -> (Vec<u64>, Vec<u64>) {
+        let there = |p: fn(&Path, &str) -> std::path::PathBuf| (1..=9).filter(|n| p(d, &k(*n)).exists()).collect();
+        (there(saved::path), there(hist::path))
+    }
+
+    fn all() -> (Vec<u64>, Vec<u64>) {
+        ((1..=9).collect(), (1..=9).collect())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_leaves_history() {
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        let cleared = |d: &Path| (1..=9).filter(|n| saved::read(d, &k(*n)).unwrap().cleared).collect::<Vec<u64>>();
+        let (mut i, live) = some_of_each(d.path());
+        let history = started(&i.ended(d.path(), &live, None));
+        assert_eq!(history.len(), 7);
+        // All that is offered, but what is being restored. One whose start failed is only offered again otherwise.
+        assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [1, 2, STARTS, LATE]);
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 3);
+        assert_eq!(started(&i.restorable(d.path(), &live, None, NOW)), [STARTS]);
+        assert_eq!((cleared(d.path()), left(d.path())), (vec![1, 2, LATE], all()));
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &[]), 0);
+        assert_eq!(started(&i.ended(d.path(), &live, None)), history);
+
+        // With keys, whatever became of them since they were copied.
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        let (mut i, live) = some_of_each(d.path());
+        let keys: Vec<String> = (2..=99).map(k).chain(["../x".into()]).collect();
+        assert_eq!(i.clear(d.path(), &live, None, NOW, &keys), 3);
+        assert_eq!((cleared(d.path()), left(d.path())), (vec![2, 5, LATE], all()));
+        assert_eq!(started(&i.ended(d.path(), &live, None)), history);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_named_record_is_deleted_and_never_one_in_use() {
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        let (mut i, live) = some_of_each(d.path());
+        assert_eq!((i.delete(d.path(), &live, None, &[]), left(d.path())), (0, all()));
+        let keys = [1, 1, 3, LIVE, BUSY, STARTS, LATE, 99].map(k);
+        let rest = vec![2, 4, 5, LIVE, BUSY, STARTS, LATE];
+        assert_eq!((i.delete(d.path(), &live, None, &keys), left(d.path())), (2, (rest.clone(), rest)));
+        assert_eq!(i.delete(d.path(), &live, None, &["../x".into()]), 0);
+        // One whose snapshot is gone or no good still has its timeline.
+        saved::remove(d.path(), &k(2));
+        std::fs::write(saved::path(d.path(), &k(4)), "{").unwrap();
+        saved::remove(d.path(), &k(LIVE));
+        saved::remove(d.path(), &k(STARTS));
+        assert_eq!(i.delete(d.path(), &live, None, &[2, 4, LIVE, STARTS].map(k)), 2);
+        assert_eq!(left(d.path()), (vec![5, BUSY, LATE], vec![5, LIVE, BUSY, STARTS, LATE]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_looked_at_is_neither_cleared_nor_deleted() {
+        if is_root() {
+            return;
+        }
+        let d = short_dir();
+        let (mut i, live) = some_of_each(d.path());
+        i.ended(d.path(), &live, None);
+        let (dir, locked) = (d.path().join("saved"), saved::path(d.path(), &k(3)));
+        lock_out(&locked, 0);
+        assert_eq!(i.delete(d.path(), &live, None, &[k(3)]), 0);
+        lock_out(&locked, 0o600);
+        // It can be written and not listed.
+        std::fs::write(dir.join(".new"), "").unwrap();
+        lock_out(&dir, 0o300);
+        let done = (i.clear(d.path(), &live, None, NOW, &[]), i.clear(d.path(), &live, None, NOW, &[k(1)]), i.delete(d.path(), &live, None, &[k(1), k(3)]));
+        lock_out(&dir, 0o700);
+        assert_eq!((done, left(d.path())), ((0, 0, 0), all()));
+        assert!(!saved::read(d.path(), &k(1)).unwrap().cleared);
+    }
+
+    /// As on Windows, which has no history to leave it in.
+    #[cfg(unix)]
+    #[test]
+    fn without_a_history_clearing_deletes() {
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        let (mut i, live) = some_of_each(d.path());
+        assert_eq!(i.clear_with(d.path(), &live, None, NOW, &[], false), 3);
+        let rest = vec![3, 4, 5, LIVE, BUSY, STARTS];
+        assert_eq!(left(d.path()), (rest.clone(), rest));
+    }
+
+    /// The same: 30 days, and the 50 newest.
+    #[cfg(unix)]
+    #[test]
+    fn without_a_history_the_old_ones_go() {
+        let d = short_dir();
+        let _l = holder_socket(d.path());
+        for n in 1..=55 {
+            put(d.path(), &cut(n, NOW - 100 + n));
+        }
+        let [live, busy, starts, old] = [56, 57, 58, 59];
+        for n in [live, busy, starts, old] {
+            put(d.path(), &Snapshot { pid: (n == busy).then(std::process::id), ..cut(n, NOW - 31 * DAY) });
+        }
+        let mut i = Index { starting: [(k(starts), Start::UnderWay)].into(), ..Default::default() };
+        i.restorable(d.path(), &[k(live)].into(), None, NOW);
+        i.prune(d.path(), &[k(live)].into(), None, NOW);
+        let there: Vec<u64> = (1..=59).filter(|n| saved::path(d.path(), &k(*n)).exists()).collect();
+        assert_eq!(there, (6..=58).collect::<Vec<_>>());
     }
 
     #[test]

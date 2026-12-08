@@ -60,6 +60,9 @@ const KILL_WAIT: Duration = Duration::from_secs(1);
 /// How long the program gets to end after closing ConPTY before `TerminateProcess`.
 #[cfg(windows)]
 const WIN_KILL_WAIT: Duration = Duration::from_secs(2);
+/// How long the end of run waits for the disk.
+#[cfg(unix)]
+const DISK_WAIT: Duration = Duration::from_millis(500);
 /// The size when the window's cannot be read.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// A snapshot is written once nothing changed for this long.
@@ -497,7 +500,14 @@ async fn run_unix(
         std::future::pending::<i32>().await
     };
     let end = settle(end, late).await;
-    finish_record(&end, &shared, &opts.dir, shared.end_by.get().cloned().flatten(), state);
+    let by = shared.end_by.get().cloned().flatten();
+    let cut_off = end.cut_off();
+    if cut_off {
+        let (sh, dir) = (shared.clone(), opts.dir.clone());
+        on_disk(move || finish_record(&end, &sh, &dir, by, state)).await;
+    } else {
+        finish_record(&end, &shared, &opts.dir, by, state);
+    }
     // The last screen is in before anyone is told it was the last; each viewer sends it before saying so.
     let _ = tokio::time::timeout(DRAIN_WAIT, drained).await;
     shared.ended.send_replace(true);
@@ -506,10 +516,11 @@ async fn run_unix(
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     drop(bound);
-    // Only now: it takes a while, and until the endpoint is gone the terminal counts as one that is open. Not on this thread,
-    // so that who asked just before still gets an answer.
-    let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
-    let _ = tokio::task::spawn_blocking(move || saved::sync(&dir, &key)).await;
+    // Only now: it takes a while, and until the endpoint is gone the terminal counts as one that is open.
+    if !cut_off {
+        let (dir, key) = (opts.dir.clone(), shared.meta.key.clone());
+        on_disk(move || saved::sync(&dir, &key)).await;
+    }
     drop(con);
     // Last: the marker tells `serve` the window is left empty and can be closed.
     if opts.ticket.is_some() && console::is_stdout_terminal() {
@@ -881,6 +892,11 @@ impl End {
             End::Signal(s) => Some(*s),
         }
     }
+
+    /// Whether neither the user nor the program ended it: the terminal is to be restored.
+    fn cut_off(&self) -> bool {
+        matches!(self, End::Exited { signaled: true, .. } | End::Signal(_))
+    }
 }
 
 /// The ending for the program's exit status.
@@ -903,6 +919,13 @@ async fn settle(end: End, late: impl std::future::Future<Output = i32>) -> End {
     }
 }
 
+/// Does `f`, which waits for the disk, on another thread: who asks for the status meanwhile gets an answer. After
+/// `DISK_WAIT` the end of run goes on without it.
+#[cfg(unix)]
+async fn on_disk(f: impl FnOnce() + Send + 'static) {
+    let _ = tokio::time::timeout(DISK_WAIT, tokio::task::spawn_blocking(f)).await;
+}
+
 /// The snapshot after a run ended: the last one written, with how it ended, the program's `state` before, and for an `end`
 /// whose command it was. After a signal from outside (a closed window, a logout or shutdown, an upgrade, a program killed by
 /// a signal) the terminal is offered to be restored; one the user ended (the program exited by itself, or `end`) is not.
@@ -914,7 +937,7 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
     };
     // No history is kept there yet: a snapshot that is left is one to restore.
     if cfg!(windows) {
-        if how != "signal" {
+        if !end.cut_off() {
             drop_record(shared, dir);
         }
         return;
@@ -926,7 +949,10 @@ fn finish_record(end: &End, shared: &Shared, dir: &Path, by: Option<By>, state: 
     s.first = shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone();
     s.saved = at;
     s.end = Some(saved::End { how: how.into(), at, state, by });
-    if saved::write_unsynced(dir, &s).is_err() && !s.restorable() {
+    s.cleared = false;
+    // One to restore is on the disk before it takes the place of the last one, which is: a power cut may come right after.
+    let write = if end.cut_off() { saved::write } else { saved::write_unsynced };
+    if write(dir, &s).is_err() && !end.cut_off() {
         // The one without its end would be offered to the user who ended it.
         saved::remove(dir, &meta.key);
     }
@@ -1034,6 +1060,7 @@ fn snapshot_with(
         resume: shared.resume(),
         end: None,
         first: shared.first.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        cleared: false,
     }
 }
 
@@ -1548,18 +1575,22 @@ mod tests {
         for (end, how, whose) in cases {
             let d = tempfile::tempdir().unwrap();
             let sh = shared(30, 4);
-            let last = Snapshot { cwd: Some("/w".into()), cmd: Some("vim x".into()), ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) };
+            // Cleared before it was restored, and never written since.
+            let last = Snapshot { cwd: Some("/w".into()), cmd: Some("vim x".into()), cleared: true, ..snapshot_with(&sh, "/bin/zsh", 10, 20, no_info) };
             saved::write(d.path(), &last).unwrap();
             // Since the last write.
             sh.meta.rename("mine".into());
             *sh.first.lock().unwrap() = Some("why".into());
             let before = now();
+            let synced = saved::SYNCED.get();
             finish_record(&end, &sh, d.path(), Some(by.clone()), Some("done".into()));
+            // One to restore must outlast a power cut that comes right after.
+            assert_eq!(saved::SYNCED.get() - synced, usize::from(how == "signal"), "{end:?}");
             let got = saved::read(d.path(), &last.key).unwrap();
             let at = got.end.as_ref().unwrap().at;
             assert!((before..=now()).contains(&at), "{at}");
             let ended = saved::End { how: how.into(), at, state: Some("done".into()), by: whose };
-            assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), saved: at, end: Some(ended), ..last });
+            assert_eq!(got, Snapshot { name: "mine".into(), named: true, first: Some("why".into()), cleared: false, saved: at, end: Some(ended), ..last });
         }
     }
 
@@ -1578,6 +1609,14 @@ mod tests {
             assert_eq!((s.name.as_str(), s.shell.as_str(), s.started), ("t", "/bin/zsh", 10));
             assert_eq!(s.end.map(|e| e.how).as_deref(), Some("ended"));
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stuck_disk_holds_up_no_end() {
+        let t = Instant::now();
+        on_disk(|| std::thread::sleep(Duration::from_secs(2))).await;
+        assert!(t.elapsed() < Duration::from_millis(1500), "{:?}", t.elapsed());
     }
 
     /// Without its end it would be offered to the user who ended it.
