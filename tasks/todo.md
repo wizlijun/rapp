@@ -3424,6 +3424,9 @@ OpenCode 默认什么都放行。要看到确认框，先在它的配置里把 `
 
 - [x] 规格 §10 第 1–9、11 条：`cargo test -p rapp-testkit --test auth`。第 6 条的「甲是老版本」只测了对回答的判断，没有用真的老版本
 - [x] 第 10 条：2026-12-09 用真的 OneCLI 3.1.0 和假钥匙，两台设备在同一台 Mac 上（`with_a_real_vault`，平时不跑）
+- [ ] 合并前的门禁，2026-12-09 00:34 按用户要求停下（机器负载太高），等用户发话再跑：
+  - `cargo test --workspace --no-fail-fast`：审查修改之后的代码、合并 main 之后的代码都没跑过全量。审查修改之前跑过一遍，3503 过、12 失败（`host_session` 4、`hub` 1、`res` 6、`route` 1）。单独重跑时负载 220，仍有 5 个失败：`set_stream_changes_mode`、`bare_id_prefers_lan`、`get_through_the_relay_goes_on_after_a_break`、`put_through_the_relay_goes_on_after_a_break`、`forcing_moves_new_requests_off_the_lan`。像是负载造成的，没有证实：机器闲下来先单独跑这 5 个，还失败就在 main 上对照
+  - 第 10 条用改过的 `rapp auth run` 再走一遍
 - 要真机做的：
   - [ ] 1 第 12 条：两台电脑，金库那台 Mac 真的睡一次。另一台正在跑的请求 30 秒左右报错，没有一直等；唤醒后再发就通。`rapp auth run` 在睡着时 10 秒左右报「连不上」
   - [ ] 2 另一台是 Linux：`rapp auth run -- curl` 通，`roots-plus.pem` 用的是那台自己的根证书
