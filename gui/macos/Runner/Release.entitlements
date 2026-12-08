@@ -7,5 +7,10 @@
 	<false/>
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- macOS asks "rApp wants to control Ghostty" in the name of this app, so under the hardened runtime the app needs
+	     this too, not only rapp-service and rapp-term (scripts/apple-events.entitlements): without it macOS refuses
+	     without asking. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
 </dict>
 </plist>
