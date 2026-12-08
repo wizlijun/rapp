@@ -8,7 +8,8 @@ import 'package:rapp/embed/attach_strip.dart';
 import 'package:rapp/embed/geometry.dart';
 import 'package:rapp/embed/session_port.dart';
 import 'package:rapp/embed/composer_model.dart' show VoiceAi, VoiceOrigin;
-import 'package:rapp/embed/voice_button.dart' show voiceWithAttachments;
+import 'package:rapp/embed/voice_button.dart' show voiceBlank, voiceBusy, voiceWithAttachments;
+import 'package:rapp/embed/voice_input.dart' show VoicePhase;
 import 'package:rapp/embed/voice_tidy_card.dart';
 import 'package:rapp/embed/voice_ring.dart' show VoicePick;
 import 'package:rapp/phone/phone_voice.dart';
@@ -23,12 +24,13 @@ import 'package:rapp/phone/reading_view.dart';
 import 'package:rapp/phone/reply_bar.dart';
 import 'package:rapp/phone/reply_card.dart';
 import 'package:rapp/phone/session_view.dart';
-import 'package:rapp/phone/widgets.dart' show phoneTap;
+import 'package:rapp/phone/widgets.dart' show PhoneButton, phoneTap;
 import 'package:rapp/platform_caps.dart';
 import 'package:rapp/state/state_sync.dart';
 import 'package:rapp/term/attach_source.dart';
 import 'package:rapp/term/files_api.dart';
 import 'package:rapp/term/term_painter.dart';
+import 'package:rapp/term/term_session_port.dart' show putWord;
 import 'package:rapp/term/term_stage.dart';
 import 'package:rapp/term/term_wire.dart';
 import 'package:rapp/ui/lamp.dart';
@@ -40,12 +42,19 @@ import 'package:rapp/ui/unlock.dart';
 import '../embed/voice_button_test.dart' show FakeVoice;
 import '../fakes.dart';
 import '../term/open_file_test.dart' show FakeFiles;
-import '../term/term_port_attach_test.dart' show FakeSource;
+import '../term/term_port_attach_test.dart' show FakePut, FakeSource;
 
 const _long = '这是一段比较长的中性测试文字';
 
 class _Files extends FakeFiles {
   List<TermFile> listed = const [];
+  final puts = <FakePut>[];
+  @override
+  FilePut put(String device, String term, String file, {void Function(int sent, int size)? onProgress, bool again = false}) {
+    puts.add(FakePut(device, term, file, again, onProgress));
+    return puts.last;
+  }
+
   @override
   Future<FileList?> list(String device, String term) async => FileList(listed);
 }
@@ -443,6 +452,20 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets("an app session's hint stands over its bar, which does not move", (tester) async {
+    await boot(tester, app: 'Safari');
+    final bar = find.byKey(const Key('phone-voice'));
+    final was = tester.getRect(bar);
+    await hold(tester, bar, ' ');
+    await tester.pump(const Duration(milliseconds: 400));
+    final hint = find.text(voiceBlank);
+    expect(hint, findsOneWidget);
+    expect(tester.getRect(bar), was);
+    expect(tester.getRect(hint).bottom, lessThanOrEqualTo(was.top));
+    await tester.pump(const Duration(seconds: 4));
+    expect(hint, findsNothing);
+  });
+
   testWidgets('no recognizer: no voice bar, the corner ⌨ still types', (tester) async {
     await boot(tester, withVoice: false);
     expect(find.byKey(const Key('phone-voice')), findsNothing);
@@ -762,7 +785,7 @@ void main() {
       expect(strip, findsOneWidget);
     });
 
-    testWidgets('a picture has none, nor a terminal that can take no attachment', (tester) async {
+    testWidgets('a picture has none', (tester) async {
       await boot(tester, app: 'Safari', attach: true);
       expect(bar, findsOneWidget);
       expect(plus, findsNothing);
@@ -884,6 +907,206 @@ void main() {
         await tester.pump(const Duration(seconds: 4));
       });
     }
+
+    /// Sends a.txt, with a long name when [name] is; its put is then on its way.
+    Future<void> sending(WidgetTester tester, {String name = 'a.txt'}) async {
+      source.picked = [made(name)];
+      await pick(tester, '文件');
+      await tester.tap(find.byKey(const Key('composer-send')));
+      await settle(tester);
+      expect(files.puts, hasLength(1));
+      expect(s.currentRemote!.composer.holdsAttachments, isFalse);
+    }
+
+    for (final reply in [true, false]) {
+      testWidgets('said while attachments are being sent (${reply ? 'reply' : 'own'} path): it waits in the panel', (tester) async {
+        await boot(tester, attach: true, reply: reply);
+        await sending(tester);
+        await hold(tester, bar, '再看看');
+        expect(find.text(voiceBusy), findsOneWidget);
+        await settle(tester);
+        expect([...sent, ...pasted()], isEmpty);
+        await tester.pump(const Duration(seconds: 3));
+        expect(draft(), '再看看');
+        files.puts.single.land();
+        await settle(tester);
+        expect(pasted(), ['/far/${files.puts.single.name}']);
+        expect(sent, isEmpty);
+        expect(draft(), '再看看');
+        await tester.pump(const Duration(seconds: 4));
+      });
+    }
+
+    testWidgets('said while a text alone is being sent: the reply goes out as ever', (tester) async {
+      await boot(tester, attach: true);
+      final c = s.currentRemote!.composer;
+      final wait = term.pasteWait = Completer<String?>();
+      c.open = true;
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('composer-field')), 'ls');
+      await tester.tap(find.byKey(const Key('composer-send')));
+      await settle(tester);
+      expect(c.busy, isTrue);
+      await hold(tester, bar, '好');
+      expect([for (final m in sent) m['text']], ['好']);
+      wait.complete(null);
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    for (final size in const [Size(568, 320), Size(667, 375), Size(844, 390)]) {
+      for (final reply in [true, false]) {
+        for (final (what, released, slow) in [
+          ('the pick lands during the hold', false, false),
+          ('the pick lands after the release, before the words', true, false),
+          ('正在准备附件… comes during the hold', false, true),
+          ('正在准备附件… comes after the release, before the words', true, true),
+        ]) {
+          final n = '${size.width.toInt()}x${size.height.toInt()}';
+          testWidgets('$n, ${reply ? 'reply' : 'own'} path, $what: the words are in the panel', (tester) async {
+            await boot(tester, attach: true, reply: reply, size: size);
+            final gate = Completer<void>(), words = voice.stopGate = Completer<String>();
+            source.picked = [made('a.txt')];
+            source.gate = gate;
+            final loading = slow ? source.loading = Completer<void>() : null;
+            await tester.tap(plus);
+            await settle(tester);
+            await tester.tap(find.text('照片'));
+            await settle(tester);
+            final c = s.currentRemote!.composer;
+            Future<void> lands() async {
+              gate.complete();
+              for (var i = 0; i < 100 && !c.open; i++) {
+                await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+                await tester.pump(const Duration(milliseconds: 10));
+              }
+              expect((c.open, c.bringing), (true, slow));
+              tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.55); // the panel took the caret
+              await settle(tester);
+            }
+
+            final g = await tester.startGesture(tester.getCenter(bar));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 240));
+            if (!released) await lands();
+            expect(voice.phase, VoicePhase.listening);
+            await g.up();
+            await tester.pump();
+            if (released) await lands();
+            expect(voice.phase, VoicePhase.finishing);
+            words.complete('看这个');
+            await settle(tester);
+            loading?.complete();
+            await work(tester);
+            await tester.pump(const Duration(seconds: 3));
+            expect(tester.takeException(), isNull);
+            expect(draft(), contains('看这个'));
+            expect(c.holdsAttachments, isTrue);
+            expect([...sent, ...pasted()], isEmpty);
+            expect(bar, findsNothing, reason: 'no room: it stands down once the words are in');
+            expect(plus, findsNothing);
+          });
+        }
+      }
+    }
+
+    testWidgets("a pick that lands during a hold on the pinned card's button: the card still gets its answer", (tester) async {
+      await boot(tester, attach: true, card: true, size: const Size(375, 667));
+      final gate = source.gate = Completer<void>();
+      source.picked = [made('a.txt')];
+      await tester.tap(plus);
+      await settle(tester);
+      await tester.tap(find.text('照片'));
+      await settle(tester);
+      voice.stopResult = '改一下';
+      final g = await tester.startGesture(tester.getCenter(find.text('要改')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+      expect(voice.phase, VoicePhase.listening);
+      gate.complete();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await work(tester);
+      expect(s.currentRemote!.composer.open, isTrue);
+      await g.up();
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(sent, isNotEmpty);
+      expect(find.text('要改'), findsNothing, reason: 'the card waits again until the panel closes');
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    for (final size in const [Size(320, 568), Size(568, 320)]) {
+      final n = '${size.width.toInt()}x${size.height.toInt()}';
+      testWidgets('$n: with the panel folded a send shows how far it is and 取消; what did not go opens the panel', (tester) async {
+        await boot(tester, attach: true, size: size);
+        await sending(tester, name: '一个名字很长很长很长很长很长很长很长很长很长很长的文件.docx');
+        final c = s.currentRemote!.composer;
+        final cancel = find.text('取消'), openIt = find.text('打开输入框');
+        expect(cancel, findsOneWidget, reason: "the open panel's own");
+        c.open = false;
+        await settle(tester);
+        files.puts.single.onProgress!(45, 100);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        final line = find.textContaining('正在送 1/1');
+        expect(tester.widget<Text>(line).data, endsWith('45%'));
+        final button = find.ancestor(of: cancel, matching: find.byType(PhoneButton));
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(phoneTap));
+        expect(tester.getRect(button).bottom, lessThanOrEqualTo(tester.getRect(bar).top));
+        expect(line.hitTestable(), findsOneWidget);
+
+        await tester.tap(cancel);
+        await settle(tester);
+        expect(files.puts.single.stopped, isTrue);
+        expect(cancel, findsNothing);
+        expect(find.text('已取消'), findsOneWidget);
+        expect([...sent, ...pasted()], isEmpty);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(openIt);
+        tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.4);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(c.open, isTrue);
+        expect(openIt, findsNothing, reason: 'the panel has it');
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await settle(tester);
+        await tester.tap(find.text('重试'));
+        await settle(tester);
+        expect(files.puts, hasLength(2));
+        c.open = false;
+        await settle(tester);
+        files.puts.last.fail('old version');
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text(putWord('old version')).hitTestable(), findsOneWidget);
+        await tester.tap(openIt);
+        await settle(tester);
+        await tester.tap(find.text('放回输入框'));
+        await settle(tester);
+        expect(c.holdsAttachments, isTrue);
+        c.open = false;
+        await settle(tester);
+        expect(openIt, findsNothing);
+        expect([...sent, ...pasted()], isEmpty);
+        await tester.pump(const Duration(seconds: 3));
+      });
+    }
+
+    testWidgets('a text alone that did not go has no line with the panel folded, as before', (tester) async {
+      await boot(tester, attach: true);
+      term.pasteReply = '没有贴进去';
+      final c = s.currentRemote!.composer..open = true;
+      await settle(tester);
+      await tester.enterText(find.byKey(const Key('composer-field')), 'ls');
+      await tester.tap(find.byKey(const Key('composer-send')));
+      await settle(tester);
+      expect(c.failed, hasLength(1));
+      c.open = false;
+      await settle(tester);
+      expect(find.text('打开输入框'), findsNothing);
+      await tester.pump(const Duration(seconds: 4));
+    });
 
     testWidgets('a reply that failed, then the panel with attachments on a small phone: nothing overflows', (tester) async {
       await boot(tester, attach: true, size: const Size(320, 568));

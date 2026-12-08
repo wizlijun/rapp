@@ -705,6 +705,34 @@ Widget _cornerRow(BuildContext context, MainState state, RemoteSession session, 
   );
 }
 
+/// A line over the stage while the text area is folded (an upload, what did not go) and its [button]. Where there is no room
+/// for all of [text] its middle is left out, as the end says how far an upload is; with [wrap] it takes more lines instead.
+Widget stageLine(BuildContext context, String text, Widget button, {bool wrap = false}) {
+  final t = RappTokens.of(context);
+  final style = DefaultTextStyle.of(context).style.merge(TextStyle(color: t.muted));
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: DecoratedBox(
+          decoration: t.floatBox(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: wrap
+                ? Text(text, style: style)
+                : LayoutBuilder(
+                    builder: (context, c) => Text(cutToWidth(context, text, style, c.maxWidth),
+                        semanticsLabel: text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+                  ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      button,
+    ],
+  );
+}
+
 /// iOS's stage stack, its bottom [bottom] up off the [stage]'s bottom: 语音, 输入 (收起 while the panel is open: one
 /// element either way, so its icon turns over) and the 快捷区 toggle; closed, 还原 and the upload strip too. [upright] as
 /// [stackUprightOf] has it: a portrait stage, or a column with no room above the block.
@@ -716,7 +744,6 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
   final zoomed = session.currentZoomed && !session.composer.open;
   // A disallowed panel hides 输入, so the strip shows here.
   if (transfer == null && !button && !zoomed) return const SizedBox.shrink();
-  final t = RappTokens.of(context);
   // An open panel keeps 语音 (user 2026-11-18: 「输入版打开的时候不要隐藏这个语音输入」), the 快捷区 toggle and 收起.
   final hint = hold == null || hold.hint == null || (open && hold.active)
       ? null
@@ -746,20 +773,8 @@ Widget _iosStack(BuildContext context, MainState state, RemoteSession session, S
         beside: [
           ?hint,
           if (transfer != null && !open)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DecoratedBox(
-                  decoration: t.floatBox(),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Text(transfer, style: TextStyle(color: t.muted)),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid)),
-              ],
-            ),
+            stageLine(context, transfer,
+                RappButton.secondary(label: '取消', onPicture: true, onPressed: () => port.cancelTransfer(session.sid))),
         ],
       ),
     ),

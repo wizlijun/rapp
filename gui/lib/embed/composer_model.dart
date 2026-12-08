@@ -74,6 +74,9 @@ class Outgoing {
   /// The blocks among [parts], in order.
   List<BlockChip> get blocks => [for (final p in parts) if (p is BlockChip) p];
 
+  /// It carries attachments of a text terminal.
+  bool get attaches => blocks.any((b) => b.path != null);
+
   /// The text runs joined (a record's text, a row's first line).
   String get text => parts.whereType<String>().join();
 

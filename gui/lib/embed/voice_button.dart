@@ -80,8 +80,10 @@ Future<void> openVoiceSettings(
 
 bool get _touch => touchPlatform(defaultTargetPlatform);
 
-/// What is said waits in [c], the writing panel of [port]'s session: it holds attachments, or is still getting one.
-bool voiceWaits(SessionPort port, ComposerModel c) => c.holdsAttachments || (port is TermSessionPort && c.bringing);
+/// What is said waits in [c], the writing panel of [port]'s session: it holds attachments, is still getting one, or is sending
+/// some (the words would be there before them).
+bool voiceWaits(SessionPort port, ComposerModel c) =>
+    c.holdsAttachments || (port is TermSessionPort && c.bringing) || (c.inFlight?.attaches ?? false);
 
 /// Sends [text] the way the writing panel does (spec §5.2). Returns the hint to show, or null when it went.
 /// A blocked or busy session keeps the text at the end of the draft instead; the panel stays as it is. A terminal whose

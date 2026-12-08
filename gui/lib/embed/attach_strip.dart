@@ -39,6 +39,20 @@ String cutMiddle(String name, bool Function(String s) fits) {
   return keep(low);
 }
 
+/// [text] as [cutMiddle] has it for one line [max] wide in [style].
+String cutToWidth(BuildContext context, String text, TextStyle style, double max) {
+  final painter =
+      TextPainter(textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context), maxLines: 1);
+  final shown = cutMiddle(text, (s) {
+    painter
+      ..text = TextSpan(text: s, style: style)
+      ..layout();
+    return painter.width <= max;
+  });
+  painter.dispose();
+  return shown;
+}
+
 IconData attachIcon(String name) {
   final dot = name.lastIndexOf('.');
   return switch (dot < 0 ? '' : name.substring(dot + 1).toLowerCase()) {
@@ -145,16 +159,8 @@ class AttachStrip extends StatelessWidget {
 
   Widget _name(BuildContext context, RappTokens t, String name, double room) {
     final style = DefaultTextStyle.of(context).style.merge(TextStyle(color: t.text));
-    final scaler = MediaQuery.textScalerOf(context);
-    final max = math.max(0.0, math.min(scaler.scale(180), room));
-    final painter = TextPainter(textDirection: Directionality.of(context), textScaler: scaler, maxLines: 1);
-    final shown = cutMiddle(name, (s) {
-      painter
-        ..text = TextSpan(text: s, style: style)
-        ..layout();
-      return painter.width <= max;
-    });
-    painter.dispose();
+    final max = math.max(0.0, math.min(MediaQuery.textScalerOf(context).scale(180), room));
+    final shown = cutToWidth(context, name, style, max);
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: max),
       child: Text(shown, semanticsLabel: name, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
